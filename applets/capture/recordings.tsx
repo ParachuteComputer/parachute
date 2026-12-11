@@ -9,7 +9,7 @@
 // A recording's note handed to Capture (open-with offers it to a copy of Capture through `opens`; Parachute's own are
 // not open-with's to offer, so there it opens in Vault) shows here: its words, and the sound when this device has it.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Field, link, List, Loading, Note, Problem, toast, vault, voice, when } from "parachute";
+import { Button, Drawer, Field, link, List, Loading, Note, Problem, toast, vault, voice, when, type Queued } from "parachute";
 
 export type Kept = { id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string; state: "recording" | "paused" | "done";
   stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true } };
@@ -35,9 +35,15 @@ export const recordingPath = (r: { name: string; started: number }) => {
   return `${FOLDER}${when.path(new Date(r.started))}${words ? ` ${words}` : ""}`;
 };
 /** What a row says under a recording's name. */
-export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null) => {
+export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
   if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
+  if (queued && queued.state !== "done") {
+    if (queued.state === "sending") return "Sending…";
+    if (queued.state === "needs-sign-in") return "Waiting for sign-in";
+    if (queued.state === "rejected") return queued.last || "Couldn't be sent";
+    return "Waiting to send";
+  }
   // (one list in every vault Capture works in: a recording sent from another is that vault's to open or finish)
   if (r.sent?.elsewhere) return r.sent.done ? "In another vault" : "Sent in part to another vault: open Capture there to send the rest";
   if (r.sent?.done) return "In your vault";
@@ -50,6 +56,9 @@ export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | nul
 /** attachRecording's word for a note a send began on that isn't in the vault any more. */
 const gone = (e: any) => /^gone:/.test(String(e?.message ?? ""));
 const clash = (e: any) => e?.status === 409 || /conflict|elsewhere/i.test(String(e?.message ?? e));
+const isOffline = (e: any) => (typeof navigator !== "undefined" && navigator.onLine === false)
+  || (typeof e?.status === "number" && [0, 502, 503, 504].includes(e.status))
+  || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed|couldn't be read/i.test(String(e?.message ?? e));
 
 export const RECORDING_CSS = `
 .rec-now { display: grid; justify-items: center; gap: var(--s3); padding: var(--s4) 0 var(--s3); }
@@ -65,7 +74,7 @@ export const RECORDING_CSS = `
 
 /** The long recorder: what this device keeps, the one going now, and what to do with each. `has` is false in an app
  *  older than the long recorder (before 12-01): Capture then has only its quick voice note. */
-export function useRecorder() {
+export function useRecorder(queued: readonly Queued[] = []) {
   const has = typeof voice?.start === "function" && typeof vault.attachRecording === "function";
   const [recs, setRecs] = useState<Kept[] | null>(has ? null : []);
   const [failed, setFailed] = useState<unknown>(null);
@@ -74,6 +83,9 @@ export function useRecorder() {
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [sending, setSending] = useState<Sending>({});
+  // unsent outbox attach items by recording id (for Waiting status and delete guard, §3.6)
+  const queuedByRec: Record<string, Queued> = {};
+  for (const q of queued) if (q.state !== "done" && q.kind === "attach" && q.recording) queuedByRec[q.recording] = q;
 
   const load = async () => { if (!has) return; setRecs(await voice.recordings!()); setFailed(null); };
   const start = async () => {
@@ -108,36 +120,79 @@ export function useRecorder() {
     if (to.trim() === r.name) return;
     try { await voice.rename!(r.id, to.trim()); await load(); } catch (e: any) { toast(`Not renamed: ${e?.message ?? e}`, { error: true }); }
   };
+  const notePayload = (r: Kept, named: string) => {
+    const rec = { ...r, name: named };
+    return {
+      rec,
+      path: recordingPath(rec),
+      made: {
+        body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`,
+        types: [RECORDING],
+        fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() },
+      },
+    };
+  };
   // a new note for it, named by when it was recorded
   const newNote = async (r: Kept, named: string): Promise<{ id: string }> => {
-    const rec = { ...r, name: named };
-    // typed `recording`, the type its record opens in Recordings/ (capture.json `opens`): Vault lists them as a table, and
-    // open-with offers them to a copy of Capture
-    const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, types: [RECORDING], fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
-    for (const path of [recordingPath(rec), `${recordingPath(rec)} ${when.stamp(new Date())}`]) {
+    const { path: basePath, made } = notePayload(r, named);
+    for (const path of [basePath, `${basePath} ${when.stamp(new Date())}`]) {
       try { return await vault.createRecord({ path, ...made }); } catch (e) { if (!clash(e)) throw e; }
     }
     throw new Error("a note of that name is there already");
   };
+  const canQueueRecording = () => typeof vault.queue === "function" && typeof vault.queueAttachRecording === "function";
+  const queueSend = async (r: Kept, named: string, existingNoteId?: string) => {
+    let noteId = existingNoteId ?? r.sent?.note;
+    let after: string[] | undefined;
+    if (!noteId) {
+      const { path, made } = notePayload(r, named);
+      const q = await vault.queue!({ path, ...made }, { madeAt: new Date(r.started).toISOString() });
+      noteId = q.id;
+      after = [q.queuedId ?? q.id];
+    }
+    await vault.queueAttachRecording!(noteId, r.id, { transcribe: true, ...(after ? { after } : {}) });
+    toast("Kept on this device. It goes to your vault when it can be reached.");
+  };
   const send = async (r: Kept, name: string) => {
     const named = name.trim();
+    if (queuedByRec[r.id]) return;
     setSending((s) => ({ ...s, [r.id]: { sent: r.sent?.parts ?? 0, parts: r.parts } }));
+    let madeNoteId: string | undefined;
     try {
       if (named !== r.name) await voice.rename!(r.id, named);
-      const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: true, onProgress: (p: { sent: number; parts: number }) => setSending((s) => ({ ...s, [r.id]: p })) });
-      // a send that began goes on onto the same note (the vault out of reach is an error: Send again goes on); a new
-      // note only when that one isn't there any more
-      if (!r.sent) await onto((await newNote(r, named)).id);
-      else await onto(r.sent.note).catch(async (e: any) => { if (!gone(e)) throw e; await onto((await newNote(r, named)).id); });
-      toast("Sent to your vault. Its words follow, part by part.");
-    } catch (e: any) { toast(`Not all of it was sent: ${e?.message ?? e}. It is kept here; Send goes on from where it stopped.`, { error: true }); }
+      if (typeof navigator !== "undefined" && navigator.onLine === false && canQueueRecording()) {
+        await queueSend(r, named);
+      } else {
+        const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: true, onProgress: (p: { sent: number; parts: number }) => setSending((s) => ({ ...s, [r.id]: p })) });
+        // a send that began goes on onto the same note (the vault out of reach queues automatically); a new
+        // note only when that one isn't there any more
+        if (!r.sent) {
+          madeNoteId = (await newNote(r, named)).id;
+          await onto(madeNoteId);
+        } else {
+          await onto(r.sent.note).catch(async (e: any) => {
+            if (!gone(e)) throw e;
+            madeNoteId = (await newNote(r, named)).id;
+            await onto(madeNoteId);
+          });
+        }
+        toast("Sent to your vault. Its words follow, part by part.");
+      }
+    } catch (e: any) {
+      if (isOffline(e) && canQueueRecording()) {
+        try { await queueSend(r, named, madeNoteId); }
+        catch (qe: any) { toast(`Not all of it was sent: ${qe?.message ?? qe}. It is kept here; Send goes on from where it stopped.`, { error: true }); }
+      } else {
+        toast(`Not all of it was sent: ${e?.message ?? e}. It is kept here; Send goes on from where it stopped.`, { error: true });
+      }
+    }
     setSending((s) => { const { [r.id]: _done, ...rest } = s; return rest; });
     await load().catch(() => {});
   };
   const remove = async (r: Kept) => {
     try { await voice.remove!(r.id); setOpenId(null); await load(); toast("Removed from this device."); } catch (e: any) { toast(`Not removed: ${e?.message ?? e}`, { error: true }); }
   };
-  return { has, recs, failed, live, levels, busy, openId, setOpenId, sending, load, start, record, pause, stop, rename, send, remove };
+  return { has, recs, failed, live, levels, busy, openId, setOpenId, sending, queuedByRec, load, start, record, pause, stop, rename, send, remove };
 }
 export type Recorder = ReturnType<typeof useRecorder>;
 
@@ -186,10 +241,11 @@ function Player({ rec }: { rec: Kept }) {
 
 /** The recordings this device keeps (but the one going), each a tap from its drawer: play, name, send, remove. */
 export function RecordingList({ r }: { r: Recorder }) {
-  const { recs, failed, live, sending, openId } = r;
+  const { recs, failed, live, sending, queuedByRec, openId } = r;
   const [name, setName] = useState("");
   const [sure, setSure] = useState(false);
   const opened = recs?.find((x) => x.id === openId) ?? null;
+  const openedQueued = opened ? queuedByRec[opened.id] ?? null : null;
   // a drawer opened (a tap, or Stop) starts with its name and no "are you sure"
   useEffect(() => { setName(opened?.name ?? ""); setSure(false); }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!r.has) return null;
@@ -198,18 +254,21 @@ export function RecordingList({ r }: { r: Recorder }) {
   return <>
     {shown.length > 0 && <List label="Recordings on this device" rows={shown.map((x) => ({
       key: x.id, title: titleOf(x), aside: when.short(new Date(x.started)), onPress: () => r.setOpenId(x.id),
-      meta: `${long(x.seconds)} · ${size(x.bytes)}`, under: x.sent?.done && !x.sent.elsewhere && !sending[x.id] ? undefined : stateOf(x, sending[x.id]), badge: x.sent?.done ? "sent" : undefined,
+      meta: `${long(x.seconds)} · ${size(x.bytes)}`, under: x.sent?.done && !x.sent.elsewhere && !sending[x.id] && !queuedByRec[x.id] ? undefined : stateOf(x, sending[x.id], queuedByRec[x.id]), badge: x.sent?.done ? "sent" : undefined,
     }))} />}
     <Drawer open={!!opened} onClose={() => r.setOpenId(null)} title={opened ? titleOf(opened) : ""}>
       {opened && <div className="rec-open">
-        <p className="rec-facts">{long(opened.seconds)} · {size(opened.bytes)} · {when.full(new Date(opened.started))}<br />{stateOf(opened, sending[opened.id])}{opened.gaps?.length ? ` · ${opened.gaps.length === 1 ? "one stretch without the microphone was left out" : `${opened.gaps.length} stretches without the microphone were left out`}` : ""}</p>
+        <p className="rec-facts">{long(opened.seconds)} · {size(opened.bytes)} · {when.full(new Date(opened.started))}<br />{stateOf(opened, sending[opened.id], openedQueued)}{opened.gaps?.length ? ` · ${opened.gaps.length === 1 ? "one stretch without the microphone was left out" : `${opened.gaps.length} stretches without the microphone were left out`}` : ""}</p>
         <Player rec={opened} />
         <Field label="Name" placeholder="What is it?" value={name} onChange={setName} action="Rename" onAction={(t: string) => void r.rename(opened, t)} clearOnAction={false} />
+        {openedQueued && <p className="rec-facts">Kept on this device. It goes to your vault when it can be reached.</p>}
+        {sure && openedQueued && <p className="rec-facts">This recording is still waiting to be sent to your vault. Removing it cancels sending it.</p>}
         {opened.state === "done" && <div className="rec-actions">
-          {opened.sent?.elsewhere ? null : opened.sent?.done
+          {opened.sent?.elsewhere || openedQueued ? null : opened.sent?.done
             ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>
             : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent ? "Send the rest" : "Send to your vault"}</Button>}
-          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (opened.sent?.done ? "Remove it from this device?" : opened.sent ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
+          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (openedQueued ? "Waiting to send. Remove anyway?" : opened.sent?.done ? "Remove it from this device?" : opened.sent ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
+          {sure && <Button kind="quiet" onClick={() => setSure(false)}>Keep it</Button>}
         </div>}
       </div>}
     </Drawer>

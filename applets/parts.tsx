@@ -436,7 +436,7 @@ const PARTS: Part[] = [
     code: "const [choices, save, state] = useSettings(\"Capture\", { folder: \"Inbox/\" }, { explain: (v) => `Captures land in ${v.folder}.` });\n\n<Field label=\"Captures land in\" value={choices.folder} onChange={(folder) => void save({ ...choices, folder })} />",
     props: [["useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }]",""]],
     Example: null },
-  { name: "useQueued", group: "Time and state", level: 18, what: "Its writes kept on this device until its vault is reached (`vault.queue`).", use: "To say in its own screen what hasn't gone yet: the app's foot line already says it for every applet.", instead: "Not `useSaved` for a write that should reach the vault.", detail: "`[{ id, record, kind, path, state, madeAt, last }]`, kept up to date; `[]` before an app of 12-11. See [Writing offline](#writing-offline). Level 18.", why: "it needs a vault",
+  { name: "useQueued", group: "Time and state", level: 18, what: "Its writes kept on this device until its vault is reached (`vault.queue`).", use: "To say in its own screen what hasn't gone yet: the app's foot line already says it for every applet.", instead: "Not `useSaved` for a write that should reach the vault.", detail: "`[{ id, record, kind, path, state, madeAt, last, recording?, copy? }]`, kept up to date; `[]` before an app of 12-11. See [Writing offline](#writing-offline). Level 18.", why: "it needs a vault",
     code: "const queued = useQueued();\n\n<span>{queued.length} kept</span>",
     props: [["useQueued(): Queued[]",""]],
     Example: null },

@@ -4,6 +4,8 @@
 // as file).
 import { deviceGrants } from "../../applet/grants";
 import { inScope } from "../../applet/contract";
+import { canVaultsWrite } from "../../applet/tiers";
+import { inShell } from "../oauth";
 import { bodyRev } from "../bodyRev";
 import { onHubAnswered } from "../client";
 import { findVault, listVaults, originOf, subscribeVaults, type VaultRecord } from "../store";
@@ -11,7 +13,7 @@ import { createFlusher, pathWith, type Flusher } from "./flusher";
 import { accountOf, hubFor } from "./hub";
 import { deviceOutbox, type OutboxStore } from "./store";
 import { ulid } from "./ulid";
-import { unsent, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
+import { BLOB_MAX_NATIVE, BLOB_MAX_WEB, recordingIdsOf, unsent, type OutboxBlob, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
 
 export type { OutboxItem } from "./types";
 
@@ -32,6 +34,10 @@ export function allowedNow(item: OutboxItem, path: string | null): string | null
     if (!g || (g.expires && Date.parse(g.expires) <= Date.now())) return `${s.name} is no longer allowed here: open it and allow it again, or save this as a plain note.`;
     // allowed again since, for other folders or other rights: what it queued under the old grant waits for you
     if (s.scope !== undefined && g.scope !== s.scope) return `${s.name} is allowed differently now: save this as a plain note, or discard it.`;
+  }
+  if (s.vaults) {
+    if (path !== null && !canVaultsWrite(path)) return `${s.name} may no longer write there.`;
+    return null;
   }
   const folders = item.kind === "create" ? s.create : s.update;
   if (path !== null && !inScope(folders, path)) return `${s.name} may no longer write there.`;
@@ -83,18 +89,28 @@ export const outboxSender = (): Flusher => flusher ?? startOutbox();
 /** Tests. */
 export const stopOutbox = () => { flusher?.stop(); flusher = null; seenTokens.clear(); };
 
+export type StagedBlob = { key: string; bytes: ArrayBuffer; type: string; transcribe?: boolean };
+
 /** Queue a write: kept on disk before this answers. `after`: items it waits on (in the same vault). */
-export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { kind: "create" | "change" | "attach"; record?: string; payload: OutboxPayload; after?: string[]; blobs?: OutboxItem["blobs"] }, store: OutboxStore = deviceOutbox()): Promise<OutboxItem> {
+export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { kind: "create" | "change" | "attach"; record?: string; madeAt?: string; payload: OutboxPayload; after?: string[]; blobs?: OutboxItem["blobs"]; staged?: StagedBlob[] }, store: OutboxStore = deviceOutbox()): Promise<OutboxItem> {
   await store.ready();
   const id = ulid();
+  const max = inShell() ? BLOB_MAX_NATIVE : BLOB_MAX_WEB;
+  const blobs: OutboxBlob[] = [...(w.blobs ?? [])];
+  for (const s of w.staged ?? []) {
+    if (s.bytes.byteLength > max) throw new Error(`A file kept for later is ${Math.round(max / (1024 * 1024))} MB at most.`);
+    await store.backend.blobPut(id, s.key, s.bytes);
+    blobs.push({ key: s.key, type: s.type, size: s.bytes.byteLength, ...(s.transcribe ? { transcribe: true } : {}) });
+  }
   const after = (w.after ?? []).filter((a) => store.get(a)?.vault.key === rec.key);
+  const madeAt = w.madeAt && !Number.isNaN(Date.parse(w.madeAt)) ? new Date(w.madeAt).toISOString() : new Date().toISOString();
   const item: OutboxItem = {
     id, kind: w.kind, record: w.kind === "create" ? id : w.record!,
     vault: { origin: originOf(rec.issuer), name: rec.vault, key: rec.key, account: accountOf(rec) },
-    subject, madeAt: new Date().toISOString(), payload: w.payload, state: "waiting", tries: 0,
-    ...(after.length ? { after } : {}), ...(w.blobs?.length ? { blobs: w.blobs } : {}),
+    subject, madeAt, payload: w.payload, state: "waiting", tries: 0,
+    ...(after.length ? { after } : {}), ...(blobs.length ? { blobs } : {}),
   };
-  await store.put(item);
+  try { await store.put(item); } catch (e) { if (w.staged?.length) await store.backend.drop(id).catch(() => {}); throw e; }
   void outboxSender().kick();
   return item;
 }
@@ -151,4 +167,26 @@ export const unsentFor = (key: string, store: OutboxStore = deviceOutbox()) => s
 export async function discardVault(key: string, store: OutboxStore = deviceOutbox()): Promise<void> {
   await store.ready().catch(() => {});
   for (const i of store.all()) if (i.vault.key === key) await store.drop(i.id).catch(() => {});
+}
+
+/** Unsent outbox attach items still referencing a local device recording (delete guard, §3.6). */
+export const unsentForRecording = (recordingId: string, store: OutboxStore = deviceOutbox()): OutboxItem[] =>
+  store.all().filter((i) => unsent(i) && i.kind === "attach" && recordingIdsOf(i).includes(recordingId));
+
+/** Drop unsent attach items referencing a recording after the person confirmed removing it from this device. */
+export async function discardRecordingAttaches(recordingId: string, store: OutboxStore = deviceOutbox()): Promise<void> {
+  await store.ready().catch(() => {});
+  for (const i of unsentForRecording(recordingId, store)) await store.drop(i.id).catch(() => {});
+}
+
+/** Unresolved conflict items whose original note is `recordId` in `vaultKey`. */
+export const conflictsFor = (vaultKey: string, recordId: string, store: OutboxStore = deviceOutbox()): OutboxItem[] =>
+  store.all().filter((i) => i.vault.key === vaultKey && i.state === "conflict" && i.copy?.of === recordId);
+
+/** Mark a conflict item resolved after Keep mine / Use theirs / Keep both. */
+export async function resolveConflictItem(id: string, last: string, store: OutboxStore = deviceOutbox()): Promise<void> {
+  await store.ready();
+  const item = store.get(id);
+  if (!item) return;
+  await store.put({ ...item, state: "done", doneAt: new Date().toISOString(), last });
 }

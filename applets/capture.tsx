@@ -10,7 +10,7 @@
 //
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useSaved, useSettings, useTranscripts, vault, vaults, when, Write } from "parachute";
+import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
 import { LiveRecording, OpenedRecording, RECORDING_CSS, RecordingList, useRecorder } from "./recordings";
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
@@ -20,7 +20,7 @@ import {
 
 export { folderOf };
 
-type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[] };
+type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[]; waiting?: boolean; queuedId?: string };
 /** How many captures the list shows at first, and adds with More. */
 const PAGE = 12;
 
@@ -83,10 +83,9 @@ export default function Capture() {
   const [failed, setFailed] = useState<unknown>(null);
   // what is being written is kept on this device as it is typed
   const [text, setText] = useSaved("draft", "");
-  // a Save the vault couldn't take yet (offline): when it was tapped and in which mode, kept with the draft, so the
-  // capture lands where and when it was meant to even when it goes after midnight, or after the app was closed (T-679)
-  const [held, setHeld] = useSaved<{ at: string; mode: string; text?: string } | null>("saving", null);
   const [busy, setBusy] = useState(false);
+  // what waits on this device to go to the vault (shell Outbox: vault.queue / vaults.queue)
+  const queued = typeof useQueued === "function" ? useQueued() : [];
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
   const [here, setHere] = useState<string | null>(null);
   const [types, setTypes] = useState<string[]>([]);
@@ -98,20 +97,18 @@ export default function Capture() {
   const defaultModeId = resolved.defaultMode;
   const defaultMode: CaptureMode = modes.find((m) => m.id === defaultModeId) ?? modes[0];
   // Sitting persistence: stays on the picked mode during this sitting, resets to defaultMode on fresh open.
-  const [activeModeId, setActiveModeId] = useState<string | null>(() => held?.mode ?? null);
+  const [activeModeId, setActiveModeId] = useState<string | null>(null);
   const activeMode: CaptureMode = (here && activeModeId ? modes.find((m) => m.id === activeModeId) : null) ?? defaultMode;
 
   const [modeSheet, setModeSheet] = useState<"pick" | "add" | null>(null);
   const [routing, setRouting] = useState<Rec | null>(null);
   const [screen, setScreen] = useState<"capture" | "settings">("capture");
   // the long recorder, and a recording's note the app opened here (a tap on one in Vault, a link)
-  const rec = useRecorder();
+  const rec = useRecorder(queued);
   const [opened, setOpened] = useState<string | null>(null);
   // how many captures the list shows (More adds a page), and the one just saved (Open + Move to mode under the box)
   const [shownN, setShownN] = useState(PAGE);
-  const [just, setJust] = useState<{ r: Rec; mode: CaptureMode; said: string } | null>(null);
-  // a save the vault couldn't take (offline): said in plain words under the box, and tried again when the device is back
-  const [away, setAway] = useState(false);
+  const [just, setJust] = useState<{ r: Rec; mode: CaptureMode; said: string; waiting?: boolean } | null>(null);
 
   // the list shows the active mode's folder (a dated one from its fixed part: Journal/), or today's when it has none
   const listed = here ? modeFolderPrefix(activeMode.folder) || resolveFolderTemplate(activeMode.folder) : INBOX;
@@ -144,14 +141,47 @@ export default function Capture() {
 
   const words = useTranscripts((items ?? []).map((r) => r.body), load);
 
-  const saveRef = useRef<() => Promise<void>>(async () => {});
+  // when any queued capture finishes sending, refresh the captured list and recordings list
+  const doneCount = queued.filter((q) => q.state === "done").length;
+  const prevDone = useRef(doneCount);
   useEffect(() => {
-    if (!away) return;
-    const back = () => { void saveRef.current(); };
-    window.addEventListener("online", back);
-    return () => window.removeEventListener("online", back);
-  }, [away]);
+    if (doneCount > prevDone.current) {
+      void load().catch(() => {});
+      void rec.load().catch(() => {});
+    }
+    prevDone.current = doneCount;
+  }, [doneCount]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => (screen === "settings" ? onBack(() => setScreen("capture"), "Capture") : undefined), [screen]);
+
+  const plainInbox = (mode: CaptureMode, targetFolder: string, path: string, h = here) =>
+    !h || (targetFolder === INBOX && path.startsWith(INBOX) && !mode.type && !(mode.tags?.length));
+
+  const canQueueFor = (mode: CaptureMode, targetFolder: string, path: string, h = here) =>
+    plainInbox(mode, targetFolder, path, h)
+      ? typeof vault.queue === "function"
+      : typeof (vaults as { queue?: unknown } | undefined)?.queue === "function";
+
+  /** Queue a new capture in the shell Outbox, locking its folder, mode tags/type, and save-time timestamp immediately. */
+  const queueCreate = async (mode: CaptureMode, body: string, targetFolder: string, path: string, at: Date, h = here): Promise<Rec> => {
+    const tags = mode.tags ?? [];
+    const type = mode.type ?? "";
+    const madeAt = at.toISOString();
+    const res = plainInbox(mode, targetFolder, path, h)
+      ? await vault.queue!({ path, body }, { madeAt })
+      : await (vaults as unknown as { queue: (v: string, r: Record<string, unknown>, o?: { madeAt?: string }) => Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }> })
+          .queue(h!, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) }, { madeAt });
+    return {
+      id: res.id,
+      path: res.path ?? path,
+      updatedAt: null,
+      createdAt: madeAt,
+      body,
+      types: type ? [type] : [],
+      tags,
+      waiting: true,
+      queuedId: res.queuedId ?? res.id,
+    };
+  };
 
   /** Makes a capture for a mode: plain Inbox/ notes use vault.createRecord; typed, tagged, or other folders use vaults.create. */
   const creator = (mode: CaptureMode, body: string, targetFolder: string, h = here) => (path: string): Promise<Rec> => {
@@ -233,50 +263,69 @@ export default function Capture() {
     saving.current = true;
     setBusy(true);
     const mode = activeMode;
-    // the moment Save was first tapped for these words: a retry (back online, Try again, the app opened again) files
-    // them by that moment, never by when the vault took them (a journal entry at 23:50 stays on its day)
-    // (the same capture: the words held, written on or cut short; other words are a capture of their own moment)
-    const same = !!held && (held.text === undefined || body.startsWith(held.text) || held.text.startsWith(body));
-    const was = held && same ? new Date(held.at) : null;
-    const at = was && !Number.isNaN(was.getTime()) ? was : new Date();
+    const at = new Date();
     const targetFolder = resolveFolderTemplate(mode.folder, at);
+    const path = pathFor(body, at, targetFolder);
+    const canQueue = canQueueFor(mode, targetFolder, path);
     let made: Rec;
     try {
-      made = await make(creator(mode, body, targetFolder), pathFor(body, at, targetFolder), at);
+      if (typeof navigator !== "undefined" && navigator.onLine === false && canQueue) {
+        made = await queueCreate(mode, body, targetFolder, path, at);
+      } else {
+        made = await make(creator(mode, body, targetFolder), path, at);
+      }
     } catch (e: any) {
-      if (offline(e)) { setAway(true); setHeld({ at: at.toISOString(), mode: mode.id, text: body }); }
-      else toast(`Not saved: ${e?.message ?? e}. Your words are still here.`, { error: true });
-      saving.current = false; setBusy(false); return;
+      if (offline(e) && canQueue) {
+        try {
+          made = await queueCreate(mode, body, targetFolder, path, at);
+        } catch (qe: any) {
+          toast(`Not saved: ${qe?.message ?? qe}. Your words are still here.`, { error: true });
+          saving.current = false; setBusy(false); return;
+        }
+      } else {
+        toast(`Not saved: ${e?.message ?? e}. Your words are still here.`, { error: true });
+        saving.current = false; setBusy(false); return;
+      }
     }
-    setAway(false);
-    setHeld(null);
     setText("");
     // (the mode picked stays for the next capture, this sitting)
-    setJust({ r: made, mode, said: `Saved to ${mode.name}.` });
-    await load().catch(() => {});
+    if (made.waiting) {
+      setJust({ r: made, mode, said: "Kept on this device. It goes to your vault when it can be reached.", waiting: true });
+    } else {
+      setJust({ r: made, mode, said: `Saved to ${mode.name}.` });
+      await load().catch(() => {});
+    }
     saving.current = false; setBusy(false);
   };
-  saveRef.current = saveText;
-  // the words emptied by hand: a held Save goes with them (the next words are a capture of their own moment)
-  useEffect(() => { if (held && !text.trim() && !saving.current) setHeld(null); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Voice recording refs: Record captures its callbacks when recording starts, so reading from refs guarantees
   // that a mode picked while recording is the one the recording lands in.
-  const liveCtx = useRef({ activeMode, here, modes, load, moveSafe, applyModeMetadata, keepSeconds });
-  liveCtx.current = { activeMode, here, modes, load, moveSafe, applyModeMetadata, keepSeconds };
+  const liveCtx = useRef({ activeMode, here, modes, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate });
+  liveCtx.current = { activeMode, here, modes, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate };
   const voiceCreated = useRef<{ mode: CaptureMode; at: Date } | null>(null);
 
-  const voiced = (body: string, at: Date) => {
-    const { activeMode: mode, here: h } = liveCtx.current;
+  const voiced = async (body: string, at: Date): Promise<Rec> => {
+    const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate } = liveCtx.current;
     voiceCreated.current = { mode, at };
-    // Always create in Inbox/ first so vault.attach is allowed while recording; recorded() moves it cleanly.
+    const targetFolder = resolveFolderTemplate(mode.folder, at);
+    const offlinePath = `${targetFolder}Voice note ${when.stamp(at)}`;
+    const canQueue = canQ(mode, targetFolder, offlinePath, h);
+    if (typeof navigator !== "undefined" && navigator.onLine === false && canQueue) {
+      return qCreate(mode, body, targetFolder, offlinePath, at, h);
+    }
+    // Online: create in Inbox/ first so vault.attach is allowed while recording; recorded() moves it cleanly.
     const createInInbox = (path: string): Promise<Rec> => {
       const tags = mode.tags ?? [];
       const type = mode.type ?? "";
       if (!h || (!type && !tags.length)) return vault.createRecord({ path, body });
       return vaults.create(h, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) });
     };
-    return make(createInInbox, voicePath(at), at, true);
+    try {
+      return await make(createInInbox, voicePath(at), at, true);
+    } catch (e: any) {
+      if (offline(e) && canQueue) return qCreate(mode, body, targetFolder, offlinePath, at, h);
+      throw e;
+    }
   };
 
   const recorded = async (r: { note: Rec; duration: number }) => {
@@ -288,6 +337,16 @@ export default function Capture() {
     const createdMode = created?.mode ?? ctx.activeMode;
     const targetMode = ctx.activeMode;
     const targetFolder = resolveFolderTemplate(targetMode.folder, at);
+
+    // made offline (its create waits in the outbox, in its mode's folder already): nothing to move yet. A note the vault
+    // has whose sound alone waits (the line dropped as it stopped) is filed in its mode as any other
+    if (r.note.waiting && r.note.queuedId) {
+      if (r.duration > 0 && typeof vault.queue === "function") {
+        await vault.queue({ id: r.note.id, fields: { seconds: Math.round(r.duration) } }).catch(() => {});
+      }
+      setJust({ r: r.note, mode: createdMode, said: "Kept on this device. It goes to your vault when it can be reached.", waiting: true });
+      return;
+    }
 
     let finalRec: Rec = r.note;
     let landedMode = targetMode;
@@ -310,7 +369,9 @@ export default function Capture() {
       }
     }
     await ctx.keepSeconds(r.note.id, r.duration, ctx.here).catch(() => {});
-    setJust({ r: finalRec, mode: landedMode, said: `Saved ${long(r.duration)} of voice to ${landedMode.name}. The words follow in a moment.` });
+    setJust({ r: finalRec, mode: landedMode, said: r.note.waiting
+      ? `Saved to ${landedMode.name}. The recording is kept on this device and goes to your vault when it can be reached.`
+      : `Saved ${long(r.duration)} of voice to ${landedMode.name}. The words follow in a moment.` });
     await ctx.load().catch(() => {});
   };
 
@@ -365,6 +426,27 @@ export default function Capture() {
 
   const listLabel = listed === INBOX ? "Captured" : activeMode.name;
 
+  // Quiet Waiting list: one row a capture (what follows its create, its sound and its length, folded into it)
+  const unsentQueued = queued.filter((q) => q.state !== "done");
+  const waitingCreates = new Set(unsentQueued.filter((q) => q.kind === "create").map((q) => q.record));
+  const attachedRecords = new Set(unsentQueued.filter((q) => q.kind === "attach").map((q) => q.record));
+  const waitingRows = unsentQueued.filter((q) => q.kind === "create" || !waitingCreates.has(q.record));
+  const waitingTitle = (q: Queued) => {
+    const p = q.path ?? "";
+    const last = p.slice(p.lastIndexOf("/") + 1);
+    if (VOICE.test(last)) return "Voice note";
+    return last || (q.kind === "attach" ? "Voice note" : "Note");
+  };
+  const waitingMeta = (q: Queued) => {
+    const folder = q.path && q.path.includes("/") ? q.path.slice(0, q.path.lastIndexOf("/")) : "";
+    const status = q.state === "sending" ? "Sending…"
+      : q.state === "needs-sign-in" ? "Sign in again to send"
+      : q.state === "rejected" ? (q.last || "Couldn't be sent")
+      : attachedRecords.has(q.record) ? "Audio waiting to send"
+      : "Waiting to send";
+    return [folder, status].filter(Boolean).join(" · ");
+  };
+
   return (
     <Page
       title="Capture"
@@ -389,11 +471,9 @@ export default function Capture() {
           </Button>
         )}
       </Write>
-      {away && text.trim() ? (
-        <Row quiet>You're offline. Your words are kept here and will be ready when you're back. <Button small kind="quiet" busy={busy} onClick={() => void saveText()}>Try again</Button></Row>
-      ) : just && !text ? (
+      {just && !text && (
         <div className="cap-said-wrap">
-          <Said then={
+          <Said then={just.waiting ? undefined : (
             <span className="cap-said-actions">
               <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
               {here && (
@@ -402,9 +482,24 @@ export default function Capture() {
                 </Button>
               )}
             </span>
-          }>{just.said}</Said>
+          )}>{just.said}</Said>
         </div>
-      ) : null}
+      )}
+      {waitingRows.length > 0 && (
+        <>
+          <List
+            label="Waiting"
+            rows={waitingRows.map((q) => ({
+              key: q.id,
+              title: waitingTitle(q),
+              aside: when.short(q.madeAt),
+              meta: waitingMeta(q),
+            }))}
+          />
+          {/* (said once: just after a Save it is said above) */}
+          {!(just?.waiting && !text) && <Row quiet>Kept on this device. It goes to your vault when it can be reached.</Row>}
+        </>
+      )}
       <RecordingList r={rec} />
       {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {(listed || activeMode.name).replace(/\/$/, "")}</Problem>
         : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (

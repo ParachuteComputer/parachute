@@ -3,7 +3,17 @@
 // has no `onQueued`: then always [].
 import { useEffect, useState } from "react";
 
-export type Queued = { id: string; record: string; kind: "create" | "change"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null };
+export type Queued = {
+  id: string;
+  record: string;
+  kind: "create" | "change" | "attach";
+  path: string | null;
+  state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done";
+  madeAt: string;
+  last: string | null;
+  recording?: string | null;
+  copy?: { id: string; path: string; of: string } | null;
+};
 type Kit = { onQueued?(cb: (items: Queued[]) => void): () => void; vault?: { queued?(): Promise<Queued[]> } };
 const kit = () => (globalThis as unknown as { parachute?: Kit }).parachute;
 

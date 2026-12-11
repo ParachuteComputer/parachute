@@ -26,6 +26,8 @@ import { sendingNow } from "../shell/recorder/send";
 import { clock } from "../shell/RecordingLine";
 import { answerWithin, askedAgain, deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
+import { unsentForRecording } from "../vault/outbox";
+import { deviceOutbox } from "../vault/outbox/store";
 
 /** `tell(sealed, recording)`: the applet makes a note of it (`voice.record({id})`), and is told each time a part is
  *  whole, so it can send it while the recording goes on. */
@@ -393,9 +395,11 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
   useEffect(() => {
     let on = true;
     const of = sheetOf(key);
-    void deviceRecorder().then((d) => d.list(of)).then((recs) => {
+    // (one an unsent outbox item will send is not left over: the outbox holds it, and sends it on its own)
+    const outbox = deviceOutbox();
+    void Promise.all([deviceRecorder().then((d) => d.list(of)), outbox.ready().catch(() => {})]).then(([recs]) => {
       if (!on) return;
-      for (const r of recs) if (r.state === "done" && !handed.has(r.id) && !openNow.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
+      for (const r of recs) if (r.state === "done" && !handed.has(r.id) && !openNow.has(r.id) && !unsentForRecording(r.id, outbox).length) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
         ...(r.sent ? sentTo(r.sent) : {}) });
     }, () => {});
     return () => { on = false; };

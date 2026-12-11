@@ -20,7 +20,7 @@
 //   5xx      the item backs off; after 8 tries over a day while others to that vault land, parked.
 import { ulid } from "./ulid";
 import { inOrder, type OutboxStore } from "./store";
-import type { Names, OutboxItem } from "./types";
+import type { Names, OutboxBlob, OutboxItem } from "./types";
 
 /** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's Retry-After (s). */
 export type HubAnswer = { status: number; body: unknown; retryAfter?: number | null };
@@ -38,7 +38,9 @@ export type OutboxHub = {
   /** Each of its kept versions: the sha-256 (hex) of its body and when it was replaced; null when the hub keeps none. */
   versions(id: string): Promise<{ hash: string; at: string }[] | null>;
   /** A file onto a record. */
-  attach(id: string, bytes: ArrayBuffer, type: string): Promise<HubAnswer>;
+  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean): Promise<HubAnswer>;
+  /** A device recording onto a record, part by part (shell/recorder/send.ts). */
+  attachRecording?(id: string, blob: Extract<OutboxBlob, { recording: string }>, item: OutboxItem): Promise<HubAnswer>;
   /** One refresh of the sign-in: whether a fresh token came. */
   refresh(): Promise<boolean>;
 };
@@ -292,7 +294,8 @@ export function createFlusher(deps: FlusherDeps) {
       const wantsBody = p.body !== undefined;
       let send: PatchBody | null;
       if (wantsBody && body === p.body) send = hasTyped ? { ...typed, if_updated_at: cur.updatedAt ?? undefined } : null;
-      else if (!p.base || cur.updatedAt === p.base.updatedAt) send = { ...(wantsBody ? { content: p.body } : {}), ...typed, ...(p.base ? { if_updated_at: p.base.updatedAt } : {}), ...(wantsBody && p.base?.bodyRev ? { if_body_rev: p.base.bodyRev } : {}) };
+      // (no base: written on the device's own create, sent just before it: laid on the version that create made)
+      else if (!p.base || cur.updatedAt === p.base.updatedAt) send = { ...(wantsBody ? { content: p.body } : {}), ...typed, if_updated_at: p.base ? p.base.updatedAt : cur.updatedAt ?? undefined, ...(wantsBody && p.base?.bodyRev ? { if_body_rev: p.base.bodyRev } : {}) };
       else if (!wantsBody) send = { ...typed, if_updated_at: cur.updatedAt ?? undefined };
       else {
         // moved since it was read: only its fields, or its body too?
@@ -348,18 +351,29 @@ export function createFlusher(deps: FlusherDeps) {
   }
 
   async function sendAttach(item: OutboxItem, hub: OutboxHub) {
+    const refused = deps.allowed?.(item, item.payload.path ?? null);
+    if (refused) return park(item, "rejected", refused);
     for (const b of item.blobs ?? []) {
-      if (!("key" in b)) return park(item, "rejected", "This build can't send a recording from here yet.");
+      if (!("key" in b)) {
+        if (!hub.attachRecording) return park(item, "rejected", "This build can't send a recording from here yet.");
+        await put({ ...item, state: "sending", sentOnce: true });
+        const a = await ask(item, hub, () => hub.attachRecording!(item.record, b, item), true);
+        if (a === true) return;
+        if (a.status === 410) return park(item, "rejected", "The recording it was to send isn't on this device any more.");
+        if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
+        if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+        continue;
+      }
       const bytes = await store.backend.blobGet(item.id, b.key).catch(() => null);
       if (!bytes) return park(item, "rejected", "The file it was to send isn't on this device any more.");
       await put({ ...item, state: "sending", sentOnce: true });
-      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type), true);
+      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type, b.transcribe === true), true);
       if (a === true) return;
       if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
       if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
     }
     landed.set(item.vault.key, now());
-    return finish(item, { result: { id: item.record } });
+    return finish(item, { result: { id: item.record, path: item.payload.path ?? null } });
   }
 
   async function sendOne(item: OutboxItem) {

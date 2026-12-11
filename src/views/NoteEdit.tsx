@@ -4,19 +4,23 @@
 // an app's own note (settings, frame, theme, pointers) or code, which the note view offers no Edit for either.
 import { heldLevel } from "../vault/reach";
 import { cleanFolder } from "../vault/folder";
-import { DRAFT_LATEST, DRAFT_RETURN } from "../vault/writeAsk";
+import { canWrite, DRAFT_LATEST, DRAFT_RETURN, isWriteRefusal, needWrite, NeedsWriteError } from "../vault/writeAsk";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { VaultConflictError, type Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
-import { clientFor } from "../vault/client";
+import { clientFor, keptClientFor } from "../vault/client";
 import { endedWords, signInAgainHref } from "../vault/failure";
 import type { VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { formatJsonText, structuredBadge, structuredFormatOf, validateStructured } from "../vault/structured";
 import { atFirstEntry } from "../ui/history";
 import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
+import { queueWrite } from "../vault/outbox";
+import { deviceOutbox } from "../vault/outbox/store";
+import { going } from "../vault/outbox/types";
+import { useOutbox } from "../shell/Outbox";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** A new note's path, from its first line: plain words, no folder (where Parachute Cloud keeps a person's notes). */
@@ -33,22 +37,63 @@ const conflictRevOf = (e: VaultConflictError) => {
 };
 /** May this device write in the vault? Its sign-in's scope says (a vault given to read only can't be changed here). */
 
-/** The words typed before the app left for the hub's write ask, if this opening is the way back from it. */
-function takeDraft(k: string): { text: string; base: string | null; baseRev: string | null; into: string | null } | null {
+const EDITOR_DRAFT_PREFIX = "parachute.editor-draft.v1:";
+const compareHref = (vaultKey: string, itemId: string) => `/v/${encodeURIComponent(vaultKey)}/compare/${encodeURIComponent(itemId)}`;
+
+/** True when a save or read failed because the vault couldn't be reached (offline / network / 502-504), not a 4xx or 409. */
+function isOfflineError(e: unknown): boolean {
+  if (e instanceof VaultConflictError) return false;
+  const err = e as { status?: unknown; name?: unknown; message?: unknown } | null;
+  if (err?.name === "VaultAuthError") return false;
+  if (typeof err?.status === "number") {
+    if (err.status >= 400 && err.status < 500) return false;
+    if ([0, 502, 503, 504].includes(err.status)) return true;
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  return /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(String(err?.message ?? e));
+}
+
+type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; fromReturn?: boolean };
+
+function parseDraft(raw: string | null): StoredDraft | null {
+  if (!raw) return null;
   try {
-    const back = sessionStorage.getItem(DRAFT_RETURN) === k;
-    sessionStorage.removeItem(DRAFT_RETURN);
-    const raw = sessionStorage.getItem(k);
-    sessionStorage.removeItem(k);
-    if (!back || !raw) return null;
-    const d = JSON.parse(raw) as { text?: unknown; base?: unknown; baseRev?: unknown; into?: unknown };
-    return typeof d.text === "string"
-      ? { text: d.text, base: typeof d.base === "string" ? d.base : null, baseRev: typeof d.baseRev === "string" && d.baseRev ? d.baseRev : null, into: typeof d.into === "string" ? d.into : null }
-      : null;
+    const d = JSON.parse(raw) as { text?: unknown; base?: unknown; baseRev?: unknown; into?: unknown; values?: unknown };
+    if (typeof d.text !== "string") return null;
+    const values = d.values && typeof d.values === "object" && !Array.isArray(d.values)
+      ? Object.fromEntries(Object.entries(d.values as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>
+      : undefined;
+    return {
+      text: d.text,
+      base: typeof d.base === "string" ? d.base : null,
+      baseRev: typeof d.baseRev === "string" && d.baseRev ? d.baseRev : null,
+      into: typeof d.into === "string" ? d.into : null,
+      ...(values && Object.keys(values).length ? { values } : {}),
+    };
   } catch { return null; }
 }
-function keepDraft(k: string, text: string, base: string | null, baseRev: string | null, into: string) {
-  try { sessionStorage.setItem(k, JSON.stringify({ text, base, ...(baseRev ? { baseRev } : {}), into })); sessionStorage.setItem(DRAFT_LATEST, k); } catch { /* this screen only */ }
+
+/** Restore either a WriteAsk return draft (sessionStorage) or a durable unsaved draft (localStorage, survives Back/reload). */
+function takeDraft(sessionKey: string, durableKey: string): StoredDraft | null {
+  try {
+    const back = sessionStorage.getItem(DRAFT_RETURN) === sessionKey;
+    sessionStorage.removeItem(DRAFT_RETURN);
+    const sRaw = sessionStorage.getItem(sessionKey);
+    sessionStorage.removeItem(sessionKey);
+    if (back && sRaw) {
+      const parsed = parseDraft(sRaw);
+      if (parsed) return { ...parsed, fromReturn: true };
+    }
+  } catch { /* ignore */ }
+  try {
+    return parseDraft(localStorage.getItem(durableKey));
+  } catch { return null; }
+}
+
+function keepDraft(sessionKey: string, durableKey: string, text: string, base: string | null, baseRev: string | null, into: string, values: Record<string, string> = {}) {
+  const payload = JSON.stringify({ text, base, ...(baseRev ? { baseRev } : {}), into, ...(Object.keys(values).length ? { values } : {}) });
+  try { sessionStorage.setItem(sessionKey, payload); sessionStorage.setItem(DRAFT_LATEST, sessionKey); } catch { /* this screen only */ }
+  try { localStorage.setItem(durableKey, payload); } catch { /* storage full */ }
 }
 const leavingForHub = () => { try { return !!sessionStorage.getItem(DRAFT_RETURN); } catch { return false; } };
 
@@ -57,29 +102,43 @@ export default function NoteEdit() {
   const rec = useVault(key);
   const vaults = useVaults();
   const nav = useNavigate();
+  const outboxItems = useOutbox();
   const isNew = id === undefined;
   // a new note in a folder (New vault's "Just me, for a topic" starts a folder: T-476): the folder's plain name
   const [params] = useSearchParams();
   const folder = isNew ? cleanFolder(params.get("folder") ?? "") ?? "" : "";
   const [note, setNote] = useState<Note | null>(null);
-  // what the person typed, kept for this tab while the hub is asked for write (shell/WriteAsk.tsx leaves the page):
-  // back here, it is as they left it
-  // Only on the way back from that ask (WriteAsk marks it): any other opening of the editor starts from the note.
+  // durable draft: kept in localStorage until the person saves or explicitly discards it (Back/reload never drops words),
+  // and mirrored to sessionStorage while WriteAsk leaves for the hub
   const draftKey = `parachute.draft.v1:${key ?? ""}:${id ?? "new"}`;
-  const [draft] = useState(() => takeDraft(draftKey));
+  // (a new note's, per folder it was begun in: words begun in one folder never come back into another)
+  const durableKey = `${EDITOR_DRAFT_PREFIX}${key ?? ""}:${id ?? `new${folder ? `:${folder}` : ""}`}`;
+  const [draft] = useState(() => takeDraft(draftKey, durableKey));
+  const [restored, setRestored] = useState(() => !!draft && !draft.fromReturn && (isNew ? !!draft.text.trim() : true));
   const [text, setTextNow] = useState(draft?.text ?? "");
   // the version the person's words were written against: the conflict check is against it, not a later read
   const base = useRef<string | null>(draft?.base ?? null);
   const baseRev = useRef<string | null>(draft?.baseRev ?? null);
   const intoRef = useRef<string>(draft?.into ?? key ?? "");
-  const setText = (t: string) => { setTextNow(t); keepDraft(draftKey, t, base.current, baseRev.current, intoRef.current); };
-  const dropDraft = () => { try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ } };
-  useEffect(() => () => { if (!leavingForHub()) dropDraft(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const valuesRef = useRef<Record<string, string>>(draft?.values ?? {});
+  const textRef = useRef<string>(draft?.text ?? "");
+  textRef.current = text;
+  const dropDraft = () => {
+    try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ }
+    try { localStorage.removeItem(durableKey); } catch { /* nothing kept */ }
+  };
+  const syncDraft = (nextText: string, nextInto: string, nextValues: Record<string, string>) => {
+    if (isNew && !nextText && !Object.keys(nextValues).length) { dropDraft(); return; }
+    keepDraft(draftKey, durableKey, nextText, base.current, baseRev.current, nextInto, nextValues);
+  };
+  const setText = (t: string) => { setTextNow(t); textRef.current = t; syncDraft(t, intoRef.current, valuesRef.current); };
+  useEffect(() => () => { if (!leavingForHub()) { try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ } } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the vault a new note goes into, kept with the draft: back from the hub, it is the one the person chose
   const [into, setIntoNow] = useState(draft?.into ?? key ?? "");
-  const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); keepDraft(draftKey, text, base.current, baseRev.current, v); };
+  const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); syncDraft(textRef.current, v, valuesRef.current); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   const [error, setError] = useState("");
+  const [queuedNotice, setQueuedNotice] = useState(false);
   // a structured record's words that don't parse (.csv, .yaml, .json): said apart from a save's error, and gone as they change
   const [parseIssue, setParseIssue] = useState("");
   const [endedRec, setEndedRec] = useState<VaultRecord | null>(null);
@@ -91,19 +150,59 @@ export default function NoteEdit() {
   const box = useRef<HTMLTextAreaElement>(null);
   // the record's fields: the inputs (from its types' definitions and what it holds) and what the person typed
   const [fields, setFields] = useState<FieldInput[]>([]);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValuesNow] = useState<Record<string, string>>(draft?.values ?? {});
+  const setValues = (updater: (was: Record<string, string>) => Record<string, string>) => {
+    setValuesNow((was) => {
+      const next = updater(was);
+      valuesRef.current = next;
+      syncDraft(textRef.current, intoRef.current, next);
+      return next;
+    });
+  };
   // the types' field definitions, kept to rebuild the inputs from their version on "Use theirs"
   const declaredRef = useRef<Record<string, FieldSpec>>({});
+
+  // queued outbox items for this note (waiting edit indicator & conflict copy notice)
+  const pendingChange = !isNew && rec && id
+    ? [...outboxItems].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && going(i)) ?? null
+    : null;
+  const conflictItem = !isNew && rec && id
+    ? outboxItems.find((i) => i.vault.key === rec.key && i.state === "conflict" && i.copy?.of === id) ?? null
+    : null;
 
   useEffect(() => {
     if (isNew || !rec || !id) return;
     let live = true;
-    clientFor(rec).getNote(id).then((n) => {
+    const readNote = () => clientFor(rec).getNote(id).catch((e: unknown) => {
+      if (isOfflineError(e)) return keptClientFor(rec).getNote(id).catch(() => { throw e; });
+      throw e;
+    });
+    // (what is queued for it is read once the outbox has read the disk: a restart shows the words waiting to go, never
+    // the older ones, so the next save can't put back what an earlier offline save changed)
+    const store = deviceOutbox();
+    const queuedBody = () => [...store.all()].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && going(i))?.payload.body;
+    Promise.all([readNote(), store.ready().catch(() => {})]).then(([n]) => {
       if (!live) return;
       if (!n) { setState("error"); setError("There's no such note."); return; }
       if (isCodeNote(n) || isAppOwn(n)) { setState("error"); setError("This note is the app's own, or code: it isn't changed here."); return; }
-      if (!draft) { base.current = updatedOf(n); baseRev.current = bodyRevOf(n); }
-      setNote(n); setTextNow(draft?.text ?? n.content ?? ""); setState("ready");
+      const noteText = n.content ?? "";
+      const hasDraftDiff = !!draft && (draft.text !== noteText || Object.keys(draft.values ?? {}).length > 0);
+      if (hasDraftDiff) {
+        if (!base.current) base.current = updatedOf(n);
+        if (!baseRev.current) baseRev.current = bodyRevOf(n);
+        setTextNow(draft!.text);
+        textRef.current = draft!.text;
+        if (!draft!.fromReturn) setRestored(true);
+      } else {
+        if (draft) dropDraft();
+        setRestored(false);
+        base.current = updatedOf(n);
+        baseRev.current = bodyRevOf(n);
+        const startText = queuedBody() ?? noteText;
+        setTextNow(startText);
+        textRef.current = startText;
+      }
+      setNote(n); setState("ready");
       // its types' field definitions (the vault's own), so each field gets the right input; a type that can't be read
       // leaves its fields as plain text
       const types = ((n as { types?: string[] }).types ?? n.tags ?? []).slice(0, 6);
@@ -140,21 +239,55 @@ export default function NoteEdit() {
       if (!check.ok) { setParseIssue(check.error); if (!theirs && !conflictAt && !conflictRev && !endedRec) setError(""); return; }
       setParseIssue("");
     }
-    setState("saving"); setError(""); setEndedRec(null);
+    setState("saving"); setError(""); setEndedRec(null); setQueuedNotice(false);
     const c = clientFor(target);
+    const queueNew = async () => {
+      const basePath = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
+      await queueWrite(target, { kind: "shell", name: "Parachute" }, { kind: "create", payload: { path: basePath, body: text, naming: "time" } });
+      dropDraft();
+      setRestored(false);
+      setTextNow("");
+      textRef.current = "";
+      setQueuedNotice(true);
+      setState("ready");
+    };
+    const queueEdit = async () => {
+      const at = base.current ?? updatedOf(note);
+      const rev = baseRev.current;
+      const changed = fieldChanges(fields, values);
+      await queueWrite(target, { kind: "shell", name: "Parachute" }, {
+        kind: "change",
+        record: note!.id,
+        payload: {
+          path: note!.path ?? undefined,
+          body: text,
+          ...(Object.keys(changed).length ? { fields: changed } : {}),
+          base: { updatedAt: at ?? "", bodyRev: rev },
+        },
+      });
+      dropDraft();
+      setRestored(false);
+      // back to the note, as a save that reached the vault does (its waiting line says it is kept): staying here would
+      // write the next words over the version this one was written on
+      if (atFirstEntry()) nav(noteHref(target.key, note!.id), { replace: true }); else nav(-1);
+    };
     try {
+      // a vault this device may only read: the write ask, offline as online (the vault client asks only when it sends)
+      if (!canWrite(target.key)) needWrite(target.key);
       if (isNew) {
-        const base = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) { await queueNew(); return; }
+        const basePath = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
         // a note already at that path: the next free name
         for (let n = 1; ; n++) {
           try {
-            const made = await c.createNote({ path: n === 1 ? base : `${base} ${n}`, content: text });
+            const made = await c.createNote({ path: n === 1 ? basePath : `${basePath} ${n}`, content: text });
             dropDraft();
             nav(noteHref(target.key, made.id), { replace: true });
             return;
           } catch (e) { if (!(e instanceof VaultConflictError) || n >= 20) throw e; }
         }
       }
+      if (!force && typeof navigator !== "undefined" && navigator.onLine === false) { await queueEdit(); return; }
       const at = force ? (updatedOf(theirs) ?? conflictAt ?? base.current ?? updatedOf(note)) : base.current ?? updatedOf(note);
       const rev = force ? (bodyRevOf(theirs) ?? conflictRev) : baseRev.current;
       const changed = fieldChanges(fields, values);
@@ -165,6 +298,7 @@ export default function NoteEdit() {
         ...(rev ? { if_body_rev: rev } : {}),
       } as Parameters<typeof c.updateNote>[1]);
       dropDraft();
+      setRestored(false);
       // back to the note the person came from (it reads itself again), so Back after it doesn't show it twice
       if (atFirstEntry()) nav(noteHref(target.key, note!.id), { replace: true }); else nav(-1);
     } catch (e) {
@@ -177,10 +311,32 @@ export default function NoteEdit() {
         return;
       }
       const ended = endedWords(target, e);
+      // (a vault this device may only read refuses before anything is sent: that is the write ask's, never "offline")
+      if (!ended && !force && !isWriteRefusal(e, target.vault) && !(e instanceof NeedsWriteError) && isOfflineError(e)) {
+        try {
+          if (isNew) await queueNew(); else await queueEdit();
+          return;
+        } catch (qe) {
+          setState("ready"); setError(qe instanceof Error ? qe.message : "That couldn't be kept for later.");
+          return;
+        }
+      }
       setEndedRec(ended ? target : null);
       setState("ready"); setError(ended ?? (e instanceof Error ? e.message : "That couldn't be saved."));
     }
   }
+
+  const discardDraft = () => {
+    dropDraft();
+    setRestored(false);
+    setParseIssue("");
+    const resetText = isNew ? "" : (note?.content ?? "");
+    setTextNow(resetText);
+    textRef.current = resetText;
+    valuesRef.current = {};
+    setValuesNow({});
+    if (!isNew && note) { base.current = updatedOf(note); baseRev.current = bodyRevOf(note); }
+  };
 
   if (!rec) return <main className="screen"><Bar title="Note" back={true} /><p className="error" role="alert">This device doesn't hold that vault.</p></main>;
   return (
@@ -188,6 +344,21 @@ export default function NoteEdit() {
       <Bar title={isNew ? "New note" : "Edit"} back={true} />
       {state === "loading" && <p className="quiet" role="status">Reading the note…</p>}
       {state !== "loading" && state !== "error" && <>
+        {conflictItem && conflictItem.copy && (
+          <aside className="conflict-notice" role="status">
+            Your offline edit was saved as a copy, because this note changed meanwhile.{" "}
+            <Link to={compareHref(rec.key, conflictItem.id)}>Compare</Link>
+          </aside>
+        )}
+        {(queuedNotice || pendingChange) && (
+          <p className="quiet small" role="status">Waiting to send · Kept on this device. It goes to your vault when it can be reached.</p>
+        )}
+        {restored && (
+          <p className="quiet small" role="status">
+            Restored unsaved draft.{" "}
+            <button type="button" className="quiet-button" onClick={discardDraft}>Discard draft</button>
+          </p>
+        )}
         {isNew && writable.length > 1 && (
           <label className="field note-into"><span>In</span>
             <select value={into} onChange={(e) => setInto(e.target.value)}>
@@ -208,7 +379,7 @@ export default function NoteEdit() {
             <p className="small">Keep mine saves your words over theirs. Use theirs drops your changes.</p>
             <div className="row-buttons">
               <button type="button" className="secondary" onClick={() => void save(true)}>Keep mine</button>
-              {theirs && <button type="button" className="secondary" onClick={() => { base.current = updatedOf(theirs); baseRev.current = bodyRevOf(theirs); setNote(theirs); setText(theirs.content ?? ""); setFields(fieldInputs(theirs.metadata, declaredRef.current)); setValues({}); setTheirs(null); setConflictAt(null); setConflictRev(null); setError(""); }}>Use theirs</button>}
+              {theirs && <button type="button" className="secondary" onClick={() => { base.current = updatedOf(theirs); baseRev.current = bodyRevOf(theirs); setNote(theirs); dropDraft(); setRestored(false); setTextNow(theirs.content ?? ""); textRef.current = theirs.content ?? ""; setFields(fieldInputs(theirs.metadata, declaredRef.current)); valuesRef.current = {}; setValuesNow({}); setTheirs(null); setConflictAt(null); setConflictRev(null); setError(""); }}>Use theirs</button>}
             </div>
           </>}
         </div>}

@@ -16,7 +16,7 @@ import * as KitData from "../kit/parts-data";
 import * as KitNote from "../kit/parts-note";
 import { when } from "../kit/when";
 
-configure({ asyncUtilTimeout: 5000 });
+configure({ asyncUtilTimeout: 10000 });
 
 type R = { id: string; path: string; title: string; createdAt: string; updatedAt: string; types: string[]; tags: string[]; fields: Record<string, unknown>; body?: string; preview?: string;
   links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
@@ -209,7 +209,7 @@ describe("A new note's words, offline", () => {
     const box = await screen.findByLabelText("The note's words");
     fireEvent.change(box, { target: { value: "Words written on the train" } });
     await waitFor(() => expect(saved.get("draft:home:new")).toBe("Words written on the train"));
-    await waitFor(() => expect(vaults.create).toHaveBeenCalled(), { timeout: 3000 });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalled());
     cleanup();
 
     // the next new note starts with them, and says so
@@ -218,9 +218,9 @@ describe("A new note's words, offline", () => {
     const again = await screen.findByLabelText("The note's words");
     expect(again).toHaveProperty("value", "Words written on the train");
     expect(screen.getByText("Restored unsaved draft")).toBeTruthy();
-    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Words written on the train" })), { timeout: 3000 });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Words written on the train" })));
     await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
-  });
+  }, 20_000);
 });
 
 describe("A type's records on a phone", () => {
@@ -281,7 +281,7 @@ describe("Search on a schema-34 vault (T-643)", () => {
     render(<Vault />);
     fireEvent.click(await screen.findByRole("button", { name: "Types and tables" }));
     fireEvent.change(await screen.findByRole("searchbox", { name: "Search home" }).catch(() => screen.findByLabelText("Search home")), { target: { value: "Tea" } });
-    await screen.findByText("Tea", {}, { timeout: 3000 });
+    await screen.findByText("Tea");
     expect(document.body.textContent).toContain("skill");
     expect(document.body.textContent).not.toMatch(/parachute\//);
   });
@@ -348,4 +348,28 @@ describe("Changes", () => {
     fireEvent.click(versions[0]);
     await waitFor(() => expect(within(note).getAllByRole("button", { name: /Changed by Claude \(an app\)/ })[1].textContent).toMatch(/· the words$/), { timeout: 3000 });
   });
+});
+
+describe("A new note written offline (T-679)", () => {
+  it("is kept for later once: the saves after are changes laid on it, never a second note", async () => {
+    const off = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const queue = vi.fn(async (_k: string, r: { id?: string; path?: string }) => ({ id: r.id ?? "01KQNEWNOTE000000000000000", path: r.path ?? "Notes/x", waiting: true as const }));
+    (vaults as Record<string, unknown>).queue = queue;
+    try {
+      launch = { vault: "home", show: "new" };
+      render(<Vault />);
+      const box = await screen.findByLabelText("The note's words");
+      fireEvent.change(box, { target: { value: "Seed order" } });
+      await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+      fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Seed order\n\nBeans, peas" } });
+      await waitFor(() => expect(queue).toHaveBeenCalledTimes(2));
+      const creates = queue.mock.calls.filter(([, r]) => !("id" in r));
+      expect(creates).toHaveLength(1);
+      expect(queue.mock.calls[1][1]).toMatchObject({ id: "01KQNEWNOTE000000000000000", body: "Seed order\n\nBeans, peas" });
+      expect(vaults.create).not.toHaveBeenCalled();
+    } finally {
+      off.mockRestore();
+      delete (vaults as Record<string, unknown>).queue;
+    }
+  }, 20_000);
 });

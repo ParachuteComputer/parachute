@@ -45,7 +45,7 @@
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
 import { attachedMedia, attachmentLists, FILE_MAX, listedPicture, mediaType, storagePath } from "../files.ts";
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
-import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, type RecordRef } from "../tiers.ts";
+import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWrite, type RecordRef } from "../tiers.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
@@ -120,19 +120,26 @@ export type VaultDeps = {
   watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
 };
 /** One of the applet's own writes kept on this device until its vault can be reached (vault/outbox, `vault.queue`). */
-export type QueuedRow = { id: string; record: string; kind: "create" | "change"; path: string | null; state: string; madeAt: string; last: string | null };
+export type QueuedRow = { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: string; madeAt: string; last: string | null; recording?: string | null; copy?: { id: string; path: string; of: string } | null };
 /** A write to keep for later, judged here against the grant first. */
-export type QueuedWrite = { kind: "create"; item: CreateItem; after: string[] }
-  | { kind: "change"; id: string; path: string | null; content?: string; more: RecordChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] };
+export type QueuedWrite =
+  | { kind: "create"; item: CreateItem; after: string[]; madeAt?: string }
+  | { kind: "change"; id: string; path: string | null; content?: string; more: RecordChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] }
+  | { kind: "attach"; id: string; path: string | null; bytes: ArrayBuffer; type: string; transcribe: boolean; after: string[] }
+  | { kind: "attachRecording"; id: string; path: string | null; recording: string; subject: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe: boolean; after: string[] };
 /** What waits on this device to go to the applet's vault, its own items only (vault/outbox/applet.ts). Absent: the host
  *  keeps nothing for later, and `vault.queue` is not_granted. */
 export type AppletOutbox = {
   /** Answers only once it is kept on disk: its row. `folders`: what the grant lets it add to and change now. */
   queue(w: QueuedWrite, folders: { create: string[]; update: string[] }): Promise<QueuedRow>;
+  /** Wait until the store has read from disk (prevents empty race on page reload). */
+  ready?(): Promise<void>;
   /** Its own items: waiting, needing the person, and those sent in the last week. */
   mine(): QueuedRow[];
   /** A create of its own not sent yet, as the record it will be (read your own writes); null for any other id. */
   created(id: string): VaultNote | null;
+  /** Whether an unsent create of its own was queued through the `vaults` module (full-vault tier scope). */
+  createdViaVaults?(id: string): boolean;
   /** Called when its items change. */
   subscribe(cb: () => void): () => void;
 };
@@ -141,7 +148,7 @@ export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { r
 /** What attachRecording says when the note a recording's send began on is gone: removed, or moved where the applet may not change it. */
 export const RECORD_GONE = "gone: the record it was being sent to isn't there any more (removed, or moved out of its folders)";
 /** One of an applet's long recordings, as the send needs it: what it is, its parts' bytes, and where to note what landed. */
-export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
+export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; subject?: string; inherits?: string[]; sheetFor?: string; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
   /** The whole of it as one file (null: none kept whole). */ whole(): Promise<{ bytes: ArrayBuffer; type: string } | null>; keep(sent: Sent): Promise<void>;
   /** Its send after it stopped failed (a quick sheet's: kept for its screen, with Send again). */ failed?(): void };
 type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
@@ -322,6 +329,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   /** Its live watches (vault.watch), by id: each one's stop. */
   const watches = new Map<string, () => void>();
   let watchN = 0;
+  // what it made in this sitting: a file queued onto one just made (its line dropped as it stopped) finds it, though no
+  // kept copy has it yet
+  const made = new Map<string, VaultNote>();
+  const madeHere = (id: string, note: VaultNote) => { made.delete(id); made.set(id, note); while (made.size > 50) made.delete(made.keys().next().value as string); };
   const remember = (key: string, note: VaultNote) => {
     cache.delete(key);
     cache.set(key, { at: now(), note });
@@ -711,6 +722,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     try {
       const note = await deps.create(it.path, it.content, it.tags, it.more);
       forget(note.id, note.path, it.path);
+      madeHere(note.id, { ...note, path: note.path ?? it.path });
       return json(201, "Created", publicNote({ ...note, path: note.path ?? it.path }, false, null, true));
     } catch (e) {
       if (e instanceof ContractError) throw e;
@@ -845,12 +857,14 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (p.bytes.byteLength > LIMITS.maxWriteBytes) throw new ContractError(ERROR_CODES.tooLarge, "a write kept for later is 2 MB at most");
           let raw: unknown;
           try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(p.bytes)); } catch { return { ok: false }; }
-          if (!plain(raw) || !hasOnly(raw, ["record", "after"]) || !plain(raw.record)) return { ok: false };
+          if (!plain(raw) || !hasOnly(raw, ["record", "after", "madeAt"]) || !plain(raw.record)) return { ok: false };
           const after = raw.after === undefined ? [] : raw.after;
           if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return { ok: false };
-          return { ok: true, value: { record: raw.record as Record<string, unknown>, after: after as string[] } };
+          const madeAt = raw.madeAt === undefined ? undefined : (typeof raw.madeAt === "string" && raw.madeAt.length <= 40 && !Number.isNaN(Date.parse(raw.madeAt)) ? raw.madeAt : null);
+          if (madeAt === null) return { ok: false };
+          return { ok: true, value: { record: raw.record as Record<string, unknown>, after: after as string[], madeAt } };
         },
-        async run({ record, after }: { record: Record<string, unknown>; after: string[] }, scopes, ctx) {
+        async run({ record, after, madeAt }: { record: Record<string, unknown>; after: string[]; madeAt?: string }, scopes, ctx) {
           const ob = opts.outbox;
           if (!ob) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no writes for later");
           const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
@@ -860,8 +874,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             if (!create.length) throw new ContractError(ERROR_CODES.notGranted, CANT_ADD);
             const checked = checkCreate(raw, create);
             if (!checked.ok) throw refusal(checked.err);
-            const row = await ob.queue({ kind: "create", item: checked.item, after }, { create, update });
-            return { id: row.record, path: row.path, waiting: true };
+            const row = await ob.queue({ kind: "create", item: checked.item, after, madeAt }, { create, update });
+            return { id: row.record, path: row.path, waiting: true, queuedId: row.id };
           }
           if (!update.length) throw new ContractError(ERROR_CODES.notGranted, CANT_CHANGE);
           const ref = raw.id;
@@ -878,20 +892,102 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             try { note = await getNote(ref, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = null; }
           }
           if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
-          const refused = checkUpdateNote(note, checked.more, checked.typed, update, scopes["vault.read"] ?? []);
-          if (refused) throw refusal(refused);
+          const viaVaults = ob.createdViaVaults?.(ref) === true;
+          if (viaVaults) {
+            if (!canVaultsWrite(note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, NOT_CHANGEABLE);
+            // its names, and anything that publishes, are `vaults.queue`'s to judge (the publishing guard is there): here
+            // only words and plain fields
+            if (checked.more.types || checked.more.tags || (checked.more.metadata && Object.keys(checked.more.metadata).some((k) => /^publish/i.test(k)))) {
+              throw new ContractError(ERROR_CODES.outOfScope, "its names change through vaults.queue");
+            }
+          } else {
+            const refused = checkUpdateNote(note, checked.more, checked.typed, update, scopes["vault.read"] ?? []);
+            if (refused) throw refusal(refused);
+          }
           const asked = raw.if_updated_at;
           const base = ob.created(ref) ? null : { updatedAt: typeof asked === "string" && asked ? asked : note.updatedAt ?? "", bodyRev: typeof raw.if_body_rev === "string" ? raw.if_body_rev : note.body_rev ?? null };
           const row = await ob.queue({ kind: "change", id: note.id, path: note.path ?? null, ...(checked.content !== undefined ? { content: checked.content } : {}), more: checked.more, base, after }, { create, update });
           forget(ref, note.id, note.path);
-          return { id: note.id, path: row.path ?? note.path ?? null, waiting: true };
+          return { id: note.id, path: row.path ?? note.path ?? null, waiting: true, queuedId: row.id };
+        },
+      },
+      // vault.queueAttach({noteId, bytes, type, transcribe?, after?}): stage a file/voice clip in the outbox to attach
+      // to a queued or existing note when the vault can be reached.
+      queueAttach: {
+        cap: "vault.update",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["noteId", "bytes", "type", "transcribe", "after"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
+          const type = mediaType(p.type);
+          if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX || (p.transcribe !== undefined && typeof p.transcribe !== "boolean")) return { ok: false };
+          const after = p.after === undefined ? [] : p.after;
+          if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return { ok: false };
+          return { ok: true, value: { noteId: p.noteId, bytes: p.bytes, type, transcribe: p.transcribe === true, after: after as string[] } };
+        },
+        async run(v: AttachParams & { after: string[] }, scopes, ctx) {
+          const ob = opts.outbox;
+          if (!ob) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no writes for later");
+          const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
+          ctx.charge(1);
+          let note: VaultNote | null = ob.created(v.noteId);
+          const viaVaults = !!note && ob.createdViaVaults?.(v.noteId) === true;
+          if (!note) {
+            const d: Reads = deps.kept ?? deps;
+            try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
+          }
+          if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+            throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          }
+          const row = await ob.queue({ kind: "attach", id: note.id, path: note.path ?? null, bytes: v.bytes, type: v.type, transcribe: v.transcribe, after: v.after }, { create, update });
+          return { id: row.id, record: note.id, path: row.path, waiting: true };
+        },
+      },
+      // vault.queueAttachRecording({noteId, recording, transcribe?, after?}): queue a local device recording to be
+      // uploaded and attached automatically by the shell outbox flusher.
+      queueAttachRecording: {
+        cap: "vault.update",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["noteId", "recording", "transcribe", "after"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
+          if (typeof p.recording !== "string" || !/^r[a-z0-9]{6,24}$/.test(p.recording) || (p.transcribe !== undefined && typeof p.transcribe !== "boolean")) return { ok: false };
+          const after = p.after === undefined ? [] : p.after;
+          if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return { ok: false };
+          return { ok: true, value: { noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, after: after as string[] } };
+        },
+        async run(v: { noteId: string; recording: string; transcribe: boolean; after: string[] }, scopes, ctx) {
+          const ob = opts.outbox;
+          if (!ob || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no recordings for later");
+          const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
+          ctx.charge(1);
+          let note: VaultNote | null = ob.created(v.noteId);
+          const viaVaults = !!note && ob.createdViaVaults?.(v.noteId) === true;
+          if (!note) {
+            const d: Reads = deps.kept ?? deps;
+            try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
+          }
+          if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+            throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          }
+          const from = await opts.recordings(v.recording).catch(() => null);
+          if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
+          const row = await ob.queue({
+            kind: "attachRecording",
+            id: note.id,
+            path: note.path ?? null,
+            recording: v.recording,
+            subject: from.subject ?? "",
+            inherits: from.inherits,
+            sheetFor: from.sheetFor,
+            type: from.rec.type,
+            transcribe: v.transcribe,
+            after: v.after,
+          }, { create, update });
+          return { id: row.id, record: note.id, path: row.path, waiting: true };
         },
       },
       // vault.queued(): its writes kept for later, waiting, needing the person, or sent this week
       queued: {
         cap: null,
         validate: (p: unknown) => (plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }),
-        async run() { return opts.outbox?.mine() ?? []; },
+        async run() { await opts.outbox?.ready?.().catch(() => {}); return opts.outbox?.mine() ?? []; },
       },
       watch: {
         cap: "vault.read",

@@ -100,3 +100,18 @@ describe("vault.queue", () => {
     await expect(router.call("vault", "queue", { bytes: bytes({ record: { path: "Recipes/A", body: "x" } }) }, GRANT, ctx)).rejects.toMatchObject({ code: "not_granted" });
   });
 });
+
+describe("what follows a create queued through vaults (Capture's typed modes, T-679)", () => {
+  it("a change queued beside it while it is sending goes as that create went: judged as a vaults write, not by the applet's folders", async () => {
+    const s = setup();
+    const ob = appletOutbox(REC, SUBJECT, "Soup", s.store);
+    const { queueWrite } = await import("../vault/outbox/index");
+    // a create in a folder outside the applet's own grant, queued through `vaults`, and on its way (so nothing is laid on it)
+    const create = await queueWrite(REC, { kind: "applet", subject: SUBJECT, name: "Soup", create: [], update: [], vaults: true }, { kind: "create", payload: { path: "Brainstorming/Voice note", body: "_pending_" } }, s.store);
+    await s.store.put({ ...create, state: "sending" });
+    const row = await ob.queue({ kind: "change", id: create.record, path: null, more: { metadata: { seconds: 12 } }, base: null, after: [] }, { create: ["Recipes/"], update: ["Recipes/"] });
+    const change = s.store.get(row.id)!;
+    expect(change.kind).toBe("change");
+    expect(change.subject).toMatchObject({ kind: "applet", subject: SUBJECT, vaults: true });
+  });
+});

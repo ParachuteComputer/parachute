@@ -67,7 +67,7 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
         {needs.length > 0 && (
           <section aria-label="Needs you">
             <h3>Needs you</h3>
-            <ul className="outbox-list">{needs.map((i) => <NeedsYou key={i.id} item={i} />)}</ul>
+            <ul className="outbox-list">{needs.map((i) => <NeedsYou key={i.id} item={i} onClose={onClose} />)}</ul>
           </section>
         )}
         {waiting.length > 0 && (
@@ -104,7 +104,9 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-function NeedsYou({ item }: { item: OutboxItem }) {
+const compareHref = (vaultKey: string, itemId: string) => `/v/${encodeURIComponent(vaultKey)}/compare/${encodeURIComponent(itemId)}`;
+
+function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const [said, setSaid] = useState("");
   const rec = findVault(item.vault.key);
@@ -119,8 +121,9 @@ function NeedsYou({ item }: { item: OutboxItem }) {
         {item.state === "needs-sign-in" && rec && <button type="button" className="quiet-button" onClick={signIn}>Sign in to {item.vault.name}</button>}
         {item.state === "conflict" && item.copy && rec && (
           <>
-            <Link className="quiet-button" to={noteHref(item.vault.key, item.copy.id)}>Open your copy</Link>
-            <Link className="quiet-button" to={noteHref(item.vault.key, item.copy.of)}>Open the note</Link>
+            <Link className="quiet-button" to={compareHref(item.vault.key, item.id)} onClick={onClose}>Compare</Link>
+            <Link className="quiet-button" to={noteHref(item.vault.key, item.copy.id)} onClick={onClose}>Open your copy</Link>
+            <Link className="quiet-button" to={noteHref(item.vault.key, item.copy.of)} onClick={onClose}>Open the note</Link>
             <button type="button" className="quiet-button" onClick={() => void deviceOutbox().put({ ...item, state: "done", doneAt: new Date().toISOString() })}>Done</button>
           </>
         )}

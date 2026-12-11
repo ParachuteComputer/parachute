@@ -10,7 +10,7 @@ export type OutboxVault = { origin: string; name: string; key: string; account: 
  *  when it queued), or the shell itself. */
 /** an applet: its grant subject, and the folders and scope that grant gave when it queued (sent only while the grant
  *  still gives the same scope) */
-export type OutboxSubject = { kind: "applet"; subject: string; name: string; create: string[]; update: string[]; scope?: string } | { kind: "shell"; name?: string };
+export type OutboxSubject = { kind: "applet"; subject: string; name: string; create: string[]; update: string[]; scope?: string; vaults?: true } | { kind: "shell"; name?: string };
 
 export type OutboxKind = "create" | "change" | "attach" | "follow-up";
 export type OutboxState = "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done";
@@ -33,7 +33,9 @@ export type OutboxPayload = {
 };
 
 /** A file an item stages: kept beside it on this device (`key`), or one of the device's long recordings (`recording`). */
-export type OutboxBlob = { key: string; type: string; size: number } | { recording: string; type?: string };
+export type OutboxBlob =
+  | { key: string; type: string; size: number; transcribe?: boolean }
+  | { recording: string; subject?: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe?: boolean };
 
 export type OutboxItem = {
   /** a ULID the device made: for a create, the record's own id */
@@ -82,6 +84,8 @@ export const unsent = (i: OutboxItem) => i.state !== "done";
 export const needsYou = (i: OutboxItem) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected";
 /** Those still going on their own. */
 export const going = (i: OutboxItem) => i.state === "waiting" || i.state === "sending";
+/** Device recording ids referenced by an item's blobs (for delete guards and Capture's recording list). */
+export const recordingIdsOf = (i: OutboxItem): string[] => (i.blobs ?? []).flatMap((b) => ("recording" in b ? [b.recording] : []));
 
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const STATES: readonly OutboxState[] = ["waiting", "sending", "needs-sign-in", "conflict", "rejected", "done"];

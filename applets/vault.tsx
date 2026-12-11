@@ -14,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // Table, Fields and the vaults calls are level 3, Changes' calls (vaults.changes, compare, restore, remove) level 5, and
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
-import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
+import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
 import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
@@ -1057,11 +1057,23 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const [busy, setBusy] = useState(false);
   // the words as you write them are kept as you go (a new note is made with its first words): what the vault has now,
   // whether a save is under way, and one waiting behind it
-  const [state, setState] = useState<"" | "saving" | "saved" | "failed" | "changed">("");
+  const [state, setState] = useState<"" | "saving" | "saved" | "queued" | "failed" | "changed">("");
   const [why, setWhy] = useState("");
   const [parseIssue, setParseIssue] = useState("");
   const [more, setMore] = useState<boolean | null>(null);
-  const kept = useRef<string | null>(null), stuck = useRef(false), gone = useRef(false);
+  // outbox items for this vault (waiting edits and unresolved conflict copies)
+  type QueuedItem = { id: string; vault: string; record: string; kind: "create" | "change" | "attach"; path: string | null; body?: string; state: string; madeAt: string; last: string | null; copy?: { id: string; path: string; of: string } | null };
+  const [queued, setQueued] = useState<QueuedItem[]>([]);
+  useEffect(() => {
+    const vq = vaults as unknown as { queued?: (k?: string) => Promise<QueuedItem[]>; onQueued?: (cb: (items: QueuedItem[]) => void) => () => void };
+    if (typeof vq.queued !== "function") return;
+    let live = true;
+    const take = (items: QueuedItem[]) => { if (live) setQueued(items.filter((i) => i.vault === v.key)); };
+    void vq.queued(v.key).then(take, () => {});
+    const off = typeof vq.onQueued === "function" ? vq.onQueued(take) : undefined;
+    return () => { live = false; off?.(); };
+  }, [v.key]);
+  const kept = useRef<string | null>(null), stuck = useRef(false), gone = useRef(false), queuedRef = useRef(false);
   const chain = useRef<Promise<boolean>>(Promise.resolve(true));
   const idRef = useRef(id);
   idRef.current = id;
@@ -1135,15 +1147,66 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const canWrite = mayChange(v);
   // its words: never code's or the app's own here (the hub refuses those changes too); its fields, place and sharing as before
   const canEdit = canWrite && !isProtected;
+  const isOffline = (e: unknown) => {
+    const err = e as { status?: unknown; code?: unknown; message?: unknown } | null;
+    const m = said(e);
+    if (/conflict|not_confirmed|needs_tap|out_of_scope|not_granted|bad_params/.test(m)) return false;
+    if (typeof err?.status === "number" && err.status >= 400 && err.status < 500) return false;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+    return (typeof err?.status === "number" && [0, 502, 503, 504].includes(err.status))
+      || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(m);
+  };
+  const vqQueue = (vaults as unknown as { queue?: (k: string, rec: Record<string, unknown>) => Promise<{ id: string; path: string | null; waiting: true }> }).queue;
+  const pendingChange = id
+    ? [...queued].reverse().find((q) => q.record === id && (q.kind === "change" || q.kind === "create") && (q.state === "waiting" || q.state === "sending")) ?? null
+    : null;
+  const conflictItem = id
+    ? queued.find((q) => q.state === "conflict" && q.copy?.of === id && q.copy?.id) ?? null
+    : null;
+  // when a queued change for this note lands or turns into a conflict, re-read the note from the hub
+  const hadPending = useRef(false);
+  useEffect(() => {
+    if (pendingChange) { hadPending.current = true; return; }
+    if (hadPending.current) {
+      hadPending.current = false;
+      queuedRef.current = false;
+      if (editingRef.current === null) { void load(); return; }
+      // still writing: the vault's version now is the one the next save is written over (its words are the ones sent,
+      // so a later save never meets the person's own edit as "changed meanwhile")
+      if (conflictItem) return;
+      const n = ++seq.current;
+      vaults.get(v.key, idRef.current!).then((y: Rec) => {
+        if (n !== seq.current || y.body !== kept.current) return;
+        const cur = rRef.current, x = cur ? { ...cur, ...y, links: cur.links } : y;
+        shownRef.current = x; rRef.current = x; setR(x);
+        if (draftRef.current) setDraft({ ...draftRef.current, at: y.updatedAt ?? null, bodyRev: y.body_rev ?? null });
+      }, () => {});
+    }
+  }, [!!pendingChange, !!conflictItem]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const change = async (c: Record<string, unknown>, done?: string) => {
     if (!r) return;
+    const canQ = typeof vqQueue === "function" && !(r.fields.published === true || [...r.types, ...r.tags].some((t) => t === "publish"));
+    const queueIt = async () => {
+      await vqQueue!(v.key, { id: r.id, path: r.path, if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
+      setR((cur: Rec | null) => {
+        if (!cur) return cur;
+        const nextFields = c.fields ? { ...cur.fields, ...(c.fields as Record<string, unknown>) } : cur.fields;
+        const n = { ...cur, ...(c.body !== undefined ? { body: c.body as string } : {}), fields: nextFields };
+        shownRef.current = n; rRef.current = n; return n;
+      });
+      toast("Kept on this device. It goes to your vault when it can be reached.");
+      return rRef.current;
+    };
     try {
+      if (canQ && typeof navigator !== "undefined" && navigator.onLine === false) return await queueIt();
       const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
       // what the save hands back shows at once (its links come with the read after)
       if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, body_rev: c.body !== undefined ? x.body_rev : cur.body_rev, links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
       await load(c.body === undefined && editingRef.current !== null); if (done) toast(done); return x;
     }
     catch (e: any) {
+      if (canQ && isOffline(e)) { try { return await queueIt(); } catch { /* fall through */ } }
       if (/not_confirmed|needs_tap/.test(said(e))) { quiet(e, "Not saved"); throw e; }
       toast(/conflict/.test(said(e)) ? "It changed meanwhile. It's read again: try once more." : `Not saved: ${said(e)}`, { error: true });
       if (/conflict/.test(said(e))) void load(c.body === undefined && editingRef.current !== null);
@@ -1171,7 +1234,45 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     const check = form ? validateStructured(form, text) : null;
     if (check && !check.ok) { if (!gone.current) { setParseIssue(check.issue); setState((s) => (s === "failed" ? "" : s)); } return false; }
     if (!gone.current) setState("saving");
+    const canQueue = typeof vqQueue === "function" && !(rRef.current && (rRef.current.fields.published === true || [...rRef.current.types, ...rRef.current.tags].some((t) => t === "publish")));
+    const queueSave = async (): Promise<boolean> => {
+      if (!idRef.current) {
+        const q = await vqQueue!(v.key, { path: `Notes/${hexId()}`, body: text });
+        const n: Rec = { ...NEW_NOTE, id: q.id, path: q.path ?? `Notes/${q.id}`, title: pathTitle(q.path ?? ""), body: text, updatedAt: new Date().toISOString() };
+        // (the note it will be: later saves are changes laid on this queued create, never a second note)
+        idRef.current = q.id; kept.current = text; queuedRef.current = true; ++seq.current; shownRef.current = n; rRef.current = n;
+        setNewDraft(null);
+        if (!gone.current) { setR(n); setState("queued"); setMadeId(q.id); onMade?.(q.id); } else onSaved?.(n);
+        return true;
+      }
+      const baseAt = draftRef.current?.at ?? rRef.current?.updatedAt ?? null;
+      const baseRev = draftRef.current?.bodyRev ?? rRef.current?.body_rev ?? null;
+      await vqQueue!(v.key, {
+        id: idRef.current,
+        path: rRef.current?.path,
+        body: text,
+        ...(baseAt ? { if_updated_at: baseAt } : {}),
+        ...(baseRev ? { if_body_rev: baseRev } : {}),
+      });
+      kept.current = text; queuedRef.current = true;
+      const cur = rRef.current;
+      if (cur) {
+        // keep base updatedAt / body_rev on rRef so any further offline edit uses the same base
+        const n = { ...cur, body: text };
+        shownRef.current = n; rRef.current = n;
+        if (!gone.current) setR(n);
+      }
+      if (!gone.current) {
+        setState("queued");
+        const now = editingRef.current;
+        if (text === now) setDraft(null);
+        else if (idRef.current && now !== null) setDraft({ text: now, at: baseAt, bodyRev: baseRev });
+      }
+      return true;
+    };
     try {
+      if (canQueue && typeof navigator !== "undefined" && navigator.onLine === false) return await queueSave();
+      queuedRef.current = false;
       if (!idRef.current) {
         const x: Rec = await vaults.create(v.key, { path: `Notes/${hexId()}`, body: text });
         const n = { ...x, body: text };
@@ -1189,9 +1290,12 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         onSaved?.(n);
       }
       // (the vault has these words: the device's copy goes, or, with more written since, it is over the version now)
-      if (!gone.current) { setState("saved"); const now = editingRef.current; if (text === now) setDraft(null); else if (idRef.current && now !== null) setDraft({ text: now, at: rRef.current?.updatedAt ?? null }); }
+      if (!gone.current) { setState("saved"); const now = editingRef.current; if (text === now) setDraft(null); else if (idRef.current && now !== null) setDraft({ text: now, at: rRef.current?.updatedAt ?? null, bodyRev: rRef.current?.body_rev ?? null }); }
       return true;
     } catch (e) {
+      if (canQueue && isOffline(e)) {
+        try { return await queueSave(); } catch { /* fall through to error handling */ }
+      }
       const m = said(e);
       // (left meanwhile: the words as they were when the person left, not as this save began with them)
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
@@ -1210,7 +1314,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   };
   // the words being written are kept on this device too, until the vault has them: a save that fails, the app closed,
   // a published note left with Cancel unasked: they come back the next time it opens (`at`: the version written over)
-  const [draft, setDraft] = useSaved<{ text: string; at: string | null } | null>(`draft:${v.key}:${id ?? ""}`, null);
+  const [draft, setDraft] = useSaved<{ text: string; at: string | null; bodyRev?: string | null } | null>(`draft:${v.key}:${id ?? ""}`, null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [restored, setRestored] = useState(given === null && !!newDraft);
@@ -1244,12 +1348,13 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   };
   const write = () => {
     const cur = rRef.current;
+    const latestBody = pendingChange?.body ?? cur?.body ?? "";
     toWrite.current = readingPlace();
-    kept.current = cur?.body ?? ""; stuck.current = false; setState(""); setParseIssue(""); setRestored(false); setAsking(false);
+    kept.current = latestBody; stuck.current = false; setState(""); setParseIssue(""); setRestored(false); setAsking(false);
     // (words kept on this device that the vault doesn't have yet, a save that failed as Back was tapped: they are what
     // is written in, not the vault's older words)
     const d = idRef.current && cur ? draftRef.current : null;
-    if (d && d.text !== (cur?.body ?? "")) openDraft(d, cur!); else setEditing(cur?.body ?? "");
+    if (d && d.text !== latestBody) openDraft(d, cur!); else setEditing(latestBody);
     // (held in the tap that opened it, as the app asks)
     if (idRef.current && !backOff.current && typeof onBack === "function") backOff.current = onBack(() => leaveRef.current(), rRef.current?.title ?? "The note");
   };
@@ -1276,7 +1381,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     if (editing === kept.current) { if (draftRef.current && !stuck.current) setDraft(null); return; }
     // (under "It changed somewhere else" the copy keeps the version it was written over: the next open asks again,
     // never saving over theirs unasked)
-    setDraft((was: { text: string; at: string | null } | null) => ({ text: editing, at: stuck.current && was ? was.at : rRef.current?.updatedAt ?? null }));
+    setDraft((was: { text: string; at: string | null; bodyRev?: string | null } | null) => ({ text: editing, at: stuck.current && was ? was.at : rRef.current?.updatedAt ?? null, bodyRev: stuck.current && was ? was.bodyRev : rRef.current?.body_rev ?? null }));
   }, [editing]);
   /** Write in the words kept on this device, over the record as the vault has it; over a version changed since they
    *  were written, Keep mine or Use theirs first. */
@@ -1361,7 +1466,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     if (!autoRef.current) return;
     const ok = await saveWords();
     if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; }
-    if (ok) { toReading(); setState(""); void load(); }
+    // (a save kept on this device for later: its words show, and the vault is read again once it has them)
+    if (ok) { toReading(); if (!queuedRef.current) { setState(""); void load(); } }
   };
   // (their version read; the words written here, not in it, kept as a note of their own: nothing is lost unasked)
   const useTheirs = () => { const text = editingRef.current; if (text !== null && text.trim() && text !== kept.current) keepAside(text); stuck.current = false; setState(""); setDraft(null); toReading(); void load(); };
@@ -1436,11 +1542,12 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     setEditing(res.formatted);
   };
   // the line at the note's head: what it is while it is read; while it is written, where the words are
-  const say = editing === null ? (isNew ? `A new note in ${v.name}` : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
+  const say = editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? "Waiting to send" : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
     : state === "saving" || busy ? "Saving…"
+    : state === "queued" ? "Waiting to send"
     : restored && dirty ? (auto ? "Restored unsaved draft" : "Restored unsaved draft · Save to update")
     : publishedNow ? (dirty ? "Published · Save to update" : "Published")
     : fmt ? (dirty ? `${structuredBadge(fmt)} · Save to update` : `Editing ${structuredBadge(fmt)}`)
@@ -1462,6 +1569,14 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         <p className={`rbar-say${state === "failed" || state === "changed" || asking ? " heed" : ""}`} role={editing !== null ? "status" : undefined}>{say}</p>
         {acts && <div className="rbar-acts">{acts}</div>}
       </div>
+      {conflictItem && conflictItem.copy && (
+        <Said then={<Button small kind="quiet" onClick={() => void (vaults as unknown as { openCompare?: (k: string, itemId: string) => Promise<void> }).openCompare?.(v.key, conflictItem.id)}>Compare</Button>}>
+          Your offline edit was saved as a copy, because this note changed meanwhile.
+        </Said>
+      )}
+      {editing === null && pendingChange && (
+        <p className="note-meta">Kept on this device. It goes to your vault when it can be reached.</p>
+      )}
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       {/* (a type or tag is taken off while writing, never by a stray tap while reading) */}
@@ -1482,10 +1597,10 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); if (auto) void done(); else if (!busy) void saveNow(); } }} />)
         : <>
             {/* reading is reading: a tap in the words selects, follows a link, opens a picture; Edit (or E) writes */}
-            <div className={`words${!fmt && saysItsName(r) && opensWithItsName(r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
+            <div className={`words${!fmt && saysItsName(r) && opensWithItsName(pendingChange?.body ?? r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
               {fmt
-                ? <StructuredView format={fmt} body={r.body ?? ""} canWrite={canEdit} onStartWriting={write} />
-                : (r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
+                ? <StructuredView format={fmt} body={pendingChange?.body ?? r.body ?? ""} canWrite={canEdit} onStartWriting={write} />
+                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
                   const hit = linkTo(target);
                   // (followed: Back comes back here, where it was read)
                   if (hit) { if (follow && hit.id !== r.id) follow(hit.id, { id: r.id, title: r.title, scroll: top.current ? scrollerOf(top.current).scrollTop : 0 }); else open(hit.id); return; }
