@@ -16,9 +16,23 @@ export type OutboxBackend = {
   /** Other copies of the app (a browser's other tabs) write the same store: told after each write here, and `cb` when
    *  one of them wrote. */
   shared?: { tell(): void; listen(cb: () => void): () => void };
-  /** Runs `f` only while this copy of the app is the one sending (a Web Lock); null when another one is. */
-  exclusive?<T>(f: () => Promise<T>): Promise<T | null>;
+  /** Runs `f` while it holds the send (a pass, or a change laid on a queued create): waits its turn, or with
+   *  `ifAvailable` answers null at once while another holds it. A browser's tabs share one (a Web Lock). */
+  exclusive<T>(f: () => Promise<T>, o?: { ifAvailable?: boolean }): Promise<T | null>;
 };
+
+/** The send held within this copy of the app (the device app has one; tests too). */
+function localLock(): OutboxBackend["exclusive"] {
+  // (held: the one running and those waiting behind it)
+  let last: Promise<unknown> = Promise.resolve(), held = 0;
+  return async <T>(f: () => Promise<T>, o?: { ifAvailable?: boolean }): Promise<T | null> => {
+    if (o?.ifAvailable && held) return null;
+    held++;
+    const turn = last.then(f).finally(() => { held--; });
+    last = turn.catch(() => {});
+    return turn;
+  };
+}
 
 // ── in the app on a device: Rust's files ──
 
@@ -32,6 +46,7 @@ const fromB64 = (s: string) => { const bin = atob(s); const u = new Uint8Array(b
 export const nativeBackend = (call: typeof invoke = invoke): OutboxBackend => ({
   async list() { return (await call<string[]>("outbox_list")).flatMap((t) => { try { const i = itemOf(JSON.parse(t)); return i ? [i] : []; } catch { return []; } }); },
   async put(item) { await call("outbox_put", { id: item.id, json: JSON.stringify(item) }); },
+  exclusive: localLock(),
   async drop(id) { await call("outbox_drop", { id }); },
   async blobPut(id, key, bytes) { await call("outbox_blob_put", { id, key, body: toB64(bytes) }); },
   async blobGet(id, key) { const b = await call<string | null>("outbox_blob_get", { id, key }); return b === null ? null : fromB64(b); },
@@ -45,6 +60,7 @@ const done = (tx: IDBTransaction) => new Promise<void>((res, rej) => { tx.oncomp
 
 export function browserBackend(idb: IDBFactory | undefined = typeof indexedDB === "undefined" ? undefined : indexedDB): OutboxBackend {
   let dbP: Promise<IDBDatabase> | null = null;
+  const own = localLock();
   const db = () => (dbP ??= new Promise<IDBDatabase>((res, rej) => {
     if (!idb) { rej(new Error("This browser keeps nothing for later.")); return; }
     const r = idb.open(DB, 1);
@@ -71,11 +87,11 @@ export function browserBackend(idb: IDBFactory | undefined = typeof indexedDB ==
     async blobPut(id, key, bytes) { const t = await tx([BLOBS], "readwrite"); t.objectStore(BLOBS).put(bytes, `${id}\u0000${key}`); await done(t); },
     async blobGet(id, key) { const t = await tx([BLOBS], "readonly"); return ((await req(t.objectStore(BLOBS).get(`${id}\u0000${key}`))) as ArrayBuffer | undefined) ?? null; },
     ...(channel ? { shared: { tell: () => channel.postMessage("changed"), listen: (cb: () => void) => { const f = () => cb(); channel.addEventListener("message", f); return () => channel.removeEventListener("message", f); } } } : {}),
-    async exclusive<T>(f: () => Promise<T>): Promise<T | null> {
+    async exclusive<T>(f: () => Promise<T>, o?: { ifAvailable?: boolean }): Promise<T | null> {
       const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-      if (!locks?.request) return f();
-      // another tab sending: this one waits its turn (each pass reads the store again first)
-      return locks.request("parachute-outbox-send", () => f()) as Promise<T | null>;
+      if (!locks?.request) return own(f, o);
+      // another tab sending: this one waits its turn (each pass reads the store again first), or doesn't
+      return locks.request("parachute-outbox-send", { ifAvailable: !!o?.ifAvailable }, (l) => (l ? f() : null)) as Promise<T | null>;
     },
   };
 }
@@ -91,6 +107,7 @@ export function memoryBackend(): OutboxBackend & { items: Map<string, OutboxItem
     async drop(id: string) { items.delete(id); for (const k of [...blobs.keys()]) if (k.startsWith(`${id}\u0000`)) blobs.delete(k); },
     async blobPut(id: string, key: string, bytes: ArrayBuffer) { blobs.set(`${id}\u0000${key}`, bytes); },
     async blobGet(id: string, key: string) { return blobs.get(`${id}\u0000${key}`) ?? null; },
+    exclusive: localLock(),
   };
   return b;
 }
@@ -104,10 +121,13 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
   let loaded: Promise<void> | null = null;
   let version = 0;
   const tell = () => { version++; for (const f of [...listeners]) { try { f(); } catch { /* a listener's trouble is its own */ } } };
+  // writes on their way to disk: a read that started before one lands doesn't lose it, or bring back a dropped one
+  const putting = new Map<string, OutboxItem>(), dropping = new Set<string>();
   const fill = async () => {
     const list = await backend.list();
     items.clear();
-    for (const i of list) items.set(i.id, i);
+    for (const i of list) if (!dropping.has(i.id)) items.set(i.id, i);
+    for (const [id, i] of putting) items.set(id, i);
     // a week after it went, a sent item leaves the Sent list
     for (const i of list) if (i.state === "done" && i.doneAt && now() - Date.parse(i.doneAt) > DONE_KEEP_MS) { items.delete(i.id); void backend.drop(i.id).catch(() => {}); }
     tell();
@@ -126,16 +146,18 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
     async put(item: OutboxItem): Promise<void> {
       const was = items.get(item.id);
       items.set(item.id, item);
+      putting.set(item.id, item); dropping.delete(item.id);
       try { await backend.put(item); } catch (e) {
         if (items.get(item.id) === item) { if (was) items.set(item.id, was); else items.delete(item.id); }
         throw e;
-      }
+      } finally { if (putting.get(item.id) === item) putting.delete(item.id); }
       backend.shared?.tell();
       tell();
     },
     async drop(id: string): Promise<void> {
-      await backend.drop(id);
+      dropping.add(id); putting.delete(id);
       items.delete(id);
+      try { await backend.drop(id); } finally { dropping.delete(id); }
       backend.shared?.tell();
       tell();
     },

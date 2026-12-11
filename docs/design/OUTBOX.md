@@ -26,7 +26,8 @@ recordings and the note editor move onto it next (Slice 2).
 `src/vault/outbox/store.ts`. On a device, one JSON file per item (`src-tauri/src/outbox.rs`), written whole, synced and
 renamed like the saved state; an item is answered only once it is on disk. In a browser, IndexedDB with strict
 durability, `navigator.storage.persist()`, a BroadcastChannel so tabs see each other's writes, and a Web Lock so one tab
-sends. Done items stay a week (the Sent list); nothing unsent is ever dropped but by the person.
+sends (on a device, a lock in the app). An applet's change to its own unsent create is laid on it only while nothing
+is sending; otherwise it is queued on its own, behind the create, so `vault.queue` never waits on a send. Done items stay a week (the Sent list); nothing unsent is ever dropped but by the person.
 
 ## The sender
 
@@ -64,7 +65,7 @@ create at once. `createRecord` is unchanged: it still waits for the hub.
 sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; an offline copy with both to open, what a vault refused: Save as plain note,
 Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign out of a vault, or of a whole Parachute, with
 unsent work asks first: Send now, Save as files, Sign out and discard unsent. Leaving a shared vault says what is unsent
-and offers Send now. A refused sign-in drops nothing.
+and offers Send now (in Settings); the Vault applet's Leave refuses until it is sent or discarded. A refused sign-in drops nothing.
 
 ## Subtract
 

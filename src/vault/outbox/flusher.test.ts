@@ -17,13 +17,13 @@ class Hub implements OutboxHub {
   versionsOf = new Map<string, { hash: string; at: string }[]>();
   calls: string[] = [];
   /** answers put in the way of the next calls of a kind ("create", "get", "patch"): a status, or "lost" (done, no answer) */
-  queue: Record<string, (number | "lost")[]> = {};
+  queue: Record<string, (number | "lost" | "hang")[]> = {};
   idAware = true;
   refreshes = 0;
   refreshOk = false;
   tick = 0;
   private stamp() { return new Date(Date.UTC(2026, 11, 10, 12, 0, this.tick++)).toISOString(); }
-  private take(kind: string): number | "lost" | undefined { return this.queue[kind]?.shift(); }
+  private take(kind: string): number | "lost" | "hang" | undefined { return this.queue[kind]?.shift(); }
   private byPath(p: string) { return [...this.records.values()].find((r) => r.path === p); }
   put(r: Partial<Rec> & { path: string; content: string }): Rec {
     const rec: Rec = { id: r.id ?? ulid(), path: r.path, content: r.content, updatedAt: this.stamp(), metadata: r.metadata ?? {}, tags: r.tags ?? [] };
@@ -44,6 +44,8 @@ class Hub implements OutboxHub {
     if (this.byPath(b.path)) return { status: 409, body: { error: "path_conflict", error_type: "path_conflict" } };
     const rec = this.put({ ...(this.idAware ? { id: b.id } : {}), path: b.path, content: b.content, metadata: b.metadata ?? {}, tags: b.tags ?? [] });
     if (t === "lost") return { status: 0, body: null };
+    // landed, and the app stopped before the answer came
+    if (t === "hang") return new Promise<HubAnswer>(() => {});
     return { status: 201, body: { ...rec } };
   }
   async get(ref: string): Promise<HubAnswer> {
@@ -424,6 +426,60 @@ describe("the outbox's sender", () => {
     expect(s.hubs.kitchen.records.size).toBe(0);
   });
 
+  it("a device clock ahead of the hub's: a change that landed is still found among the versions, no copy", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/R", content: "v1" });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    s.hubs.kitchen.edit(r.id, { content: "mine" });
+    s.hubs.kitchen.edit(r.id, { content: "theirs after" });
+    // (the hub's clock says 12:00; this device's says 13:00)
+    const c = await s.queue({ kind: "change", record: r.id, madeAt: "2026-12-10T13:00:00.000Z", payload: { body: "mine", base } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(1);
+  });
+
+  it("words changed again after the app stopped while an offline copy was being made are not folded into it", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Plan.md", content: "v1" });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    s.hubs.kitchen.edit(r.id, { content: "theirs" });
+    s.hubs.kitchen.queue.create = ["hang"];
+    await s.queue({ kind: "change", record: r.id, payload: { body: "mine", path: "Notes/Plan.md", base } });
+    void s.f.kick();
+    for (let k = 0; k < 50 && ![...s.hubs.kitchen.records.values()].some((x) => x.content === "mine"); k++) await new Promise((res) => setTimeout(res, 0));
+    s.f.stop();
+    // the app again (the send it held let go): the same disk, a later change, a sender of its own
+    const store = createOutboxStore({ ...s.backend, exclusive: async (f) => f() });
+    await store.ready();
+    await store.put(s.item({ kind: "change", record: r.id, payload: { body: "mine, later", path: "Notes/Plan.md", base } }));
+    const f2 = createFlusher({ store, hubFor: () => s.hubs.kitchen, now: () => Date.UTC(2026, 11, 10, 9, 1), random: () => 0.5, setTimer: () => 0, clearTimer: () => {}, bodyRev: async (x) => rev(x), sha256: async (x) => sha(x) });
+    await f2.kick(); await f2.settled();
+    const words = [...s.hubs.kitchen.records.values()].map((x) => x.content);
+    expect(words.filter((w) => w === "mine")).toHaveLength(1);
+    expect(words).toContain("mine, later");
+  });
+
+  it("a gone record's words are judged where they will be written, not only where the change said", async () => {
+    const s = setup({ kitchen: new Hub() }, { allowed: (i, p) => (i.kind === "create" && p !== null && !p.startsWith("Kitchen/") ? "Helper may no longer add notes there." : null) });
+    const c = await s.queue({ kind: "change", record: ulid(), payload: { body: "kept words", base: { updatedAt: "x" } } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("rejected");
+    expect(s.hubs.kitchen.records.size).toBe(0);
+  });
+
+  it("a pass the disk broke tries again after a while, not only on the next event", async () => {
+    const s = setup();
+    const c = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    s.backend.failPuts = true;
+    await s.pass();
+    expect(s.state(c.id)).toBe("waiting");
+    expect(s.timers).toHaveLength(1);
+    s.backend.failPuts = false;
+    await s.advance(30_000);
+    expect(s.state(c.id)).toBe("done");
+  });
+
   it("names a path with words before its extension", () => {
     expect(pathWith("Notes/Walk.md", " 14-05")).toBe("Notes/Walk 14-05.md");
     expect(pathWith("Notes/v1.2 plan", " x")).toBe("Notes/v1.2 plan x");
@@ -440,6 +496,37 @@ describe("the outbox's store", () => {
     b.failPuts = true;
     await expect(s.put({ id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: {}, state: "waiting", tries: 0 })).rejects.toThrow();
     expect(s.get(id)).toBeNull();
+  });
+
+  it("a read that lands while a write is on its way to disk keeps the write, and doesn't bring back a dropped one", async () => {
+    const b = memoryBackend();
+    let release = () => {};
+    const slow = { ...b, put: async (i: OutboxItem) => { await new Promise<void>((r) => { release = r; }); await b.put(i); } };
+    const s = createOutboxStore(slow);
+    await s.ready();
+    const id = ulid();
+    const writing = s.put({ id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: {}, state: "waiting", tries: 0 });
+    await s.reload();
+    expect(s.get(id)).not.toBeNull();
+    release();
+    await writing;
+    expect(s.get(id)).not.toBeNull();
+  });
+
+  it("a change to a queued create waits for nothing: while a pass holds the send, it is queued on its own", async () => {
+    const { changeQueuedCreate } = await import("./index");
+    const b = memoryBackend();
+    const s = createOutboxStore(b);
+    await s.ready();
+    const id = ulid();
+    const create: OutboxItem = { id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: { path: "Notes/A", body: "a" }, state: "waiting", tries: 0 };
+    await s.put(create);
+    let release = () => {};
+    const held = b.exclusive(() => new Promise<void>((r) => { release = r; }));
+    expect(await changeQueuedCreate(create, { body: "b" }, s)).toBeNull();
+    release();
+    await held;
+    expect((await changeQueuedCreate(create, { body: "b" }, s))?.payload.body).toBe("b");
   });
 
   it("keeps sent items a week, then lets them go; never an unsent one", async () => {

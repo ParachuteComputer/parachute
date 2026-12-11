@@ -101,9 +101,10 @@ export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { 
 
 /** A change to a create still waiting (not sent yet) from the same writer: laid on it, so the record goes once, whole. */
 export async function changeQueuedCreate(create: OutboxItem, payload: OutboxPayload, store: OutboxStore = deviceOutbox()): Promise<OutboxItem | null> {
-  // while no tab is sending (a create being sent can't take more): read again, then lay it on
+  // only while no pass is sending (a create being sent can't take more): read again, then lay it on. A pass sending
+  // now: null at once, and the change is queued on its own, after the create (the flusher holds it behind it)
   const lay = async () => { await store.reload(); return layOn(create.id, payload, store); };
-  return (store.backend.exclusive ? await store.backend.exclusive(lay) : await lay()) ?? null;
+  return (await store.backend.exclusive(lay, { ifAvailable: true })) ?? null;
 }
 async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Promise<OutboxItem | null> {
   const now = store.get(id);

@@ -57,7 +57,7 @@ export type FlusherDeps = {
   sha256(body: string): Promise<string | null>;
 };
 
-const BACKOFF_FIRST = 2000, BACKOFF_MAX = 5 * 60_000;
+const BACKOFF_FIRST = 2000, BACKOFF_MAX = 5 * 60_000, BROKE_WAIT = 30_000;
 const SERVER_TRIES = 8, SERVER_SPAN = 24 * 3600_000;
 const two = (n: number) => String(n).padStart(2, "0");
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -262,7 +262,8 @@ export function createFlusher(deps: FlusherDeps) {
       if (was.status >= 200 && was.status < 300) return noteOf(was) ?? item.beside;
     }
     const id = item.beside?.id ?? ulid(now());
-    await put({ ...item, beside: { id, path } });
+    // (sent once from here: a later change is not folded into words that may have reached the vault already)
+    await put({ ...item, beside: { id, path }, sentOnce: true });
     item = store.get(item.id) ?? item;
     for (let n = 1; n <= 5; n++) {
       const at = n === 1 ? path : pathWith(path, ` ${n}`);
@@ -300,10 +301,11 @@ export function createFlusher(deps: FlusherDeps) {
         else {
           // landed before and changed again since: its body among the versions
           const hash = await deps.sha256(p.body!);
-          // (only versions replaced since it was written: words the person went back to aren't a landing)
-          const since = Date.parse(item.madeAt) || 0;
+          // (only versions replaced since the one it was written against, by the hub's own clock: words the person
+          // went back to aren't a landing)
+          const since = Date.parse(p.base?.updatedAt ?? "") || 0;
           const versions = hash ? await hub.versions(item.record).catch(() => null) : null;
-          if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) >= since))) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
+          if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) > since))) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
           return conflictCopy(item, hub, cur);
         }
       }
@@ -334,10 +336,10 @@ export function createFlusher(deps: FlusherDeps) {
   async function rescue(item: OutboxItem, hub: OutboxHub) {
     if (item.payload.body === undefined) return park(item, "rejected", "The note it changes isn't in your vault any more.");
     // a new note: only where what queued it may still add one
-    const refused = deps.allowed?.({ ...item, kind: "create" }, item.payload.path ?? null);
-    if (refused) return park(item, "rejected", `The note it changes isn't in your vault any more. ${refused}`);
     const at = local(now());
-    const path = pathWith(item.payload.path ?? "Notes/Recovered", ` (recovered ${at.day} ${at.time})`);
+    const path = item.beside?.path ?? pathWith(item.payload.path ?? "Notes/Recovered", ` (recovered ${at.day} ${at.time})`);
+    const refused = deps.allowed?.({ ...item, kind: "create" }, path);
+    if (refused) return park(item, "rejected", `The note it changes isn't in your vault any more. ${refused}`);
     const made = await writeBeside(item, hub, path, item.payload.body, { ...(item.payload.fields ?? {}) });
     if (made === true) return;
     if (!made) return park(item, "rejected", "The note it changes isn't in your vault any more, and it couldn't be saved as a new one.");
@@ -423,8 +425,10 @@ export function createFlusher(deps: FlusherDeps) {
       if (held) await put({ ...i, state: "needs-sign-in", last: held.last });
     }
     const keys = [...new Set(store.all().filter((i) => i.state === "waiting").map((i) => i.vault.key))];
-    await Promise.all(keys.map((k) => lane(k).catch(() => {})));
+    // a lane that broke (the disk refused a write) tries again after a while, not only on the next event
+    await Promise.all(keys.map((k) => lane(k).catch(() => { broke = true; })));
   }
+  let broke = false;
 
   /** The next wake for a backoff: the soonest of the vaults' and the items' waits. */
   function arm() {
@@ -434,6 +438,7 @@ export function createFlusher(deps: FlusherDeps) {
     // only what could go once its wait is over: an item held by another (parked, or waiting for sign-in) wakes nothing
     const keys = [...new Set(store.all().map((i) => i.vault.key))];
     const waits = keys.flatMap((k) => free(k).map((i) => Math.max(i.nextAttemptAt ?? 0, lanes.get(k)?.until ?? 0))).filter((w) => w > t);
+    if (broke) { broke = false; waits.push(t + BROKE_WAIT); }
     if (!waits.length) return;
     const soonest = Math.min(...waits);
     timer = setTimer(() => { timer = null; kick(); }, Math.max(0, soonest - t));
@@ -448,7 +453,7 @@ export function createFlusher(deps: FlusherDeps) {
         do {
           again = false;
           const run = () => pass();
-          if (store.backend.exclusive) await store.backend.exclusive(run); else await run();
+          await store.backend.exclusive(run);
         } while (again && !stopped);
       } catch { /* the store couldn't be read: the next event tries again */ } finally { running = null; arm(); }
     })();

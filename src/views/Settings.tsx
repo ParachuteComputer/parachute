@@ -1,4 +1,4 @@
-import { useSignOutGuard } from "../shell/Outbox";
+import { useOutbox, useSignOutGuard } from "../shell/Outbox";
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
@@ -30,7 +30,8 @@ import { AskWhose, WhoseLine } from "./Whose";
 import { useParachutes, type ParachuteLine } from "../shell/parachutes";
 import { listHub } from "../shell/homeSettings";
 import { askVault, vaultsOn } from "../vault/signInFlow";
-import { outboxSender, unsentFor } from "../vault/outbox";
+import { outboxSender } from "../vault/outbox";
+import { unsent as isUnsent } from "../vault/outbox/types";
 import { signOutVault } from "../vault/signOut";
 import { copyOf, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
@@ -131,6 +132,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
   const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
   const [asking, setAsking] = useState(false);
   const [said, setSaid] = useState("");
+  const unsent = useOutbox().filter((i) => i.vault.key === v.key && isUnsent(i)).length;
   const copy = () => {
     setBusy("copy"); setSaid("");
     // (the most this device can save as one file, asked before the copy is read: device.ts SAVE_MOST)
@@ -143,7 +145,6 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
       (e: unknown) => { setSaid((e as { status?: number })?.status === 404 ? `You aren't on ${v.vault} any more.` : e instanceof Error ? e.message : "Not left."); setBusy(null); setAsking(false); });
   };
   if (!guest) return null;
-  const unsent = unsentFor(v.key).length;
   return (
     <div className="vault-shared">
       <p className="small">Shared with you. You can take a copy of everything in it before you leave.</p>
