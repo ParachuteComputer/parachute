@@ -8,6 +8,7 @@ import type { VaultRecord } from "../vault/store";
 import { homeVault } from "../shell/frameSource";
 import { isMine, whoseOf } from "../vault/whose";
 import { forgetSaved } from "../shell/saved";
+import { revokeAppletKept } from "../vault/kept/lifecycle";
 import type { GrantStore } from "./grants";
 import { carriesHere, type AskedNow, type CarriedSubject, type Trusted } from "./carried";
 import { carriedSubject, heldHere, onCloud, readCarried, withdrawnAt } from "./carriedStore";
@@ -69,7 +70,7 @@ export function useCarried(o: {
       const r = grants.record(subject);
       if (t.ok && r && Date.parse(r.grantedAt) < Date.parse(t.carried.at) && (!t.carried.allowed || (t.carried.held?.includes(keys.html) && r.code === keys.html))) {
         grants.revoke(subject);
-        if (!t.carried.allowed) forgetSaved(subject);
+        if (!t.carried.allowed) { forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); }
         live.current.stopped();
         return finish(null);
       }

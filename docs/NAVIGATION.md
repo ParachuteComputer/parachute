@@ -127,7 +127,8 @@ A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen
 | Look | `/settings/look` | The look, with its preview |
 | Vaults | `/settings/vaults` | Your Parachutes and their vaults; **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
 | Your AI | `/settings/ai` | **Connect an AI** (Parts for building applets is on Applets) |
-| Applets | `/settings/applets` | What each applet reaches, Revoke, services, the sections your applets draw |
+| Applets | `/settings/applets` | What each applet reaches, Revoke, services, the folders it keeps offline (a toggle each), the sections your applets draw |
+| Storage | `/settings/storage` | Folders kept offline on this device, per vault: size, items, when synced, files skipped, the vault's limit, **Remove from this device** |
 | Your account | `/settings/account` | On Parachute Cloud only: Download, and what opens Cloud's own page |
 | This device | `/settings/device` | Unlock and notifications, where the device has them |
 | About and updates | `/settings/about` | Updates, the build, Privacy |

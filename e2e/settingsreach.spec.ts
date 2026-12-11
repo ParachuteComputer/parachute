@@ -12,7 +12,7 @@ const line = (page: Page, vault: string) => page.locator("details.vault-more").f
 test("Settings is a few groups; each vault is one line of what Parachute holds and why, the rest behind a tap", async ({ page }) => {
   await page.goto("/settings");
   // the pages, in order; one none of whose sections shows (This device, on the web) isn't listed
-  await expect(page.getByRole("region", { name: "Settings" }).getByRole("button")).toHaveText([/^You/, /^Look/, /^Vaults/, /^Your AI/, /^Applets/, /^About and updates/]);
+  await expect(page.getByRole("region", { name: "Settings" }).getByRole("button")).toHaveText([/^You/, /^Look/, /^Vaults/, /^Your AI/, /^Applets/, /^Storage/, /^About and updates/]);
   await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: /^Vaults/ }).click();
   await expect(page).toHaveURL(/\/settings\/vaults$/);
   await expect(page.getByText("Parachute reaches your main vault, and another vault only when you open it or allow an applet there.")).toBeVisible();

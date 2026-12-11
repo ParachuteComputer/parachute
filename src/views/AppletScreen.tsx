@@ -73,6 +73,7 @@ import { vaultsDeps } from "../shell/vaultsDeps";
 import { createStorageModule } from "../applet/modules/storage";
 import { storageFor } from "../shell/device";
 import { deviceSaved, forgetSaved } from "../shell/saved";
+import { revokeAppletKept } from "../vault/kept/lifecycle";
 import { dOf } from "../applet/approvals";
 import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signPick, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
@@ -113,6 +114,7 @@ import { runDecision } from "../applet/selftest/gate";
 import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
 import { appletOutbox } from "../vault/outbox/applet";
+import { appletKept, applyManifestKeeps, localVaultReads } from "../vault/kept";
 import { chosenFiles } from "../applet/upload";
 import { approvedReleases, asksForOf, codeOf, markUpdate, releaseOf, scopeOf, verifyRelease } from "../applet/approvedStore";
 import { takeMark } from "../open/mark";
@@ -465,7 +467,7 @@ export default function AppletScreen() {
           const d = await approvalFor(approvalSubject(rec, n.id, l.entry.manifest.id), code, (p) => l.asksFor(p.vaults, p.circles)).catch(() => undefined);
           if (d !== null) return !!d?.run;
           // a device that checks no signed approvals: on Cloud, a carried Allow of this version
-          const g = { ...grantOf(l.entry.manifest, rec.key, l.entry.opens, l.entry.app, l.entry.services, l.entry.signals, l.entry.settings, l.entry.techne, !!l.entry.pickOne), embedsFrom: l.from };
+          const g = { ...grantOf(l.entry.manifest, rec.key, l.entry.opens, l.entry.app, l.entry.services, l.entry.signals, l.entry.settings, l.entry.techne, !!l.entry.pickOne, l.entry.offline ?? []), embedsFrom: l.from };
           const said = askedOf(g, ownFolder(l.entry.path), lineOptions(keyringRef.current), l.imports);
           return carriedFor(rec, n.id, l.entry.manifest.id, subjectOf(rec.key, n.id), { code, asks: l.asks, face: said.face, others: said.others, runs: modeRef.current === "approved-code" ? "approved-code" : "sealed" }).catch(() => false);
         };
@@ -685,7 +687,7 @@ export default function AppletScreen() {
     const r = grants.record(subject);
     // taken back by the person on another device: what it saved here goes too, as with Revoke here
     if (!r || Date.parse(r.grantedAt) >= Date.parse(signedNow.newest.at)) return;
-    grants.revoke(subject); if (signedNow.why === "withdrawn") forgetSaved(subject);
+    grants.revoke(subject); if (signedNow.why === "withdrawn") { forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); }
     // a release running while a newer version waited (T-625), and that newer version is the one approved: the screen
     // reads it again and runs it, as approved (no stop in between)
     if (loaded.state === "ok" && loaded.pinned && signedNow.why === "other" && update && signedNow.newest.code === update.keys.html) { bump(); return; }
@@ -702,7 +704,7 @@ export default function AppletScreen() {
   const hubCovers = !!entry && !!rec && covers(heldLevel(rec), appletLevel(entry.manifest));
   // fewer Allows on Parachute Cloud (applet/useCarried.ts): allowed on another device. What the card would say is the
   // measure: worked out as the card does
-  const cardGrant = useMemo(() => (entry && rec ? { ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] } : null), [entry, rec?.key, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cardGrant = useMemo(() => (entry && rec ? { ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne, entry.offline ?? []), embedsFrom: loaded.state === "ok" ? loaded.from : [] } : null), [entry, rec?.key, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const cardAsked = useMemo(() => (cardGrant && entry && loaded.state === "ok" ? askedOf(cardGrant, ownFolder(entry.path), lineOptions(keyring), loaded.imports) : null), [cardGrant, keyring]); // eslint-disable-line react-hooks/exhaustive-deps
   const carried = useCarried({ grants, rec, subject, keys, status, runs: mode === "approved-code" || mode === "sealed" ? mode : null, asked: cardAsked, signed: signedNow, brought: !!brought, hubCovers, recheck,
     at: entry && loaded.state === "ok" && !loaded.official ? { noteId: entry.noteId, applet: entry.manifest.id, asks: loaded.asks } : null,
@@ -757,6 +759,12 @@ export default function AppletScreen() {
     if (!keepKey || !rec || loaded.state !== "ok" || !keys) return;
     void approvedReleases().put(releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks, roles: loaded.roles }), subjectOf(rec.key, loaded.entry.noteId)).catch(() => {});
   }, [keepKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // manifest `offline.keep`: once the applet is granted, register its declared kept folders (unless toggled off in settings)
+  const offlineKey = granted && rec && subject && entry?.offline?.length ? `${rec.key}|${subject}|${JSON.stringify(entry.offline)}` : null;
+  useEffect(() => {
+    if (!offlineKey || !rec || !subject || !entry?.offline?.length) return;
+    void applyManifestKeeps(rec, subject, entry.offline).catch(() => {});
+  }, [offlineKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Review: the card for the vault's version, in place of the release (Allow runs it; Keep current goes back)
   const heldRelease = useRef<{ loaded: LoadedOk; keys: Keys; update: NonNullable<typeof update> } | null>(null);
   const review = () => {
@@ -940,6 +948,9 @@ export default function AppletScreen() {
       { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
         // what it writes while the vault can't be reached, kept on this device under its own subject (vault/outbox)
         outbox: appletOutbox(h, subjectOf(rec.key, entry.noteId), entry.manifest.name),
+        // Tier-2 kept folders & local offline query/file reads strictly under this applet's read scope
+        kept: appletKept(h, subjectOf(rec.key, entry.noteId)),
+        local: localVaultReads(h),
         // its own long recordings (voice.recordings), for attachRecording
         ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
     createThemeModule({ theme: tokensNow }),
@@ -1346,7 +1357,7 @@ export default function AppletScreen() {
       {hubError && <p className="error" role="alert">{hubError}</p>}
       {needsPasscode && !approvedElsewhere && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
       <GrantCard name={name} glyph={entry.manifest.glyph} vault={rec.vault} whose={whoseOf(rec)} host={hostOf(rec.issuer)} runs={mode === "approved-code" ? "approved-code" : "sealed"}
-        grant={{ ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] }} ownFolder={ownFolder(entry.path)} keyring={lineOptions(keyring)}
+        grant={{ ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne, entry.offline ?? []), embedsFrom: loaded.state === "ok" ? loaded.from : [] }} ownFolder={ownFolder(entry.path)} keyring={lineOptions(keyring)}
         imports={loaded.state === "ok" ? loaded.imports : []} scope={keys.scope} code={keys.html} status={status} was={grants.record(subject)}
         broughtChanged={pinMoved} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())} settle={LINK_OUT_HOLD_MS}
         hubAsk={covers(heldLevel(rec), appletLevel(entry.manifest)) ? null : { host: hostOf(rec.issuer), level: appletLevel(entry.manifest) }}
@@ -1420,7 +1431,7 @@ export default function AppletScreen() {
       const said = await takeBack(rec, entry.noteId, name, entry.manifest.id, seen?.n ?? null);
       stoppedHere.add(`${rec.key} ${entry.noteId}`);
       void approvedReleases().drop(rec, entry.noteId);
-      grants.revoke(subject); forgetSaved(subject); if (approvalAt) setDevicePick(dOf(approvalAt), null); setSigned(null); setStarted(false); setHubError(said); bump(); setRecheck((n) => n + 1);
+      grants.revoke(subject); forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); if (approvalAt) setDevicePick(dOf(approvalAt), null); setSigned(null); setStarted(false); setHubError(said); bump(); setRecheck((n) => n + 1);
       void giveBack(rec.key, `${location.pathname}${location.search}`);
     })();
   };

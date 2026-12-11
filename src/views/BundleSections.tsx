@@ -21,6 +21,7 @@ import { kitFor } from "../applet/kits/kitFor";
 import { importsOf } from "../applet/imports";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { forgetSaved } from "../shell/saved";
+import { revokeAppletKept } from "../vault/kept/lifecycle";
 import { onFresh } from "../vault/readCache";
 import { runDecision } from "../applet/selftest/gate";
 import { useGate } from "../applet/selftest/run";
@@ -127,7 +128,7 @@ function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
       const answer = approvalFor(approvalSubject(rec, a.noteId, a.manifest.id), a.keys.html, asks).catch(() => null);
       // taken back elsewhere: taken back here too, as the applet's own screen does (its saved state goes only with a
       // withdrawal, not when older code was put back over a newer approval)
-      const giveUp = (d: Awaited<ReturnType<typeof approvalFor>>) => { grants.revoke(subject); if (d && !d.run && d.why === "withdrawn") forgetSaved(subject); if (on) setRead({ state: "gone" }); };
+      const giveUp = (d: Awaited<ReturnType<typeof approvalFor>>) => { grants.revoke(subject); if (d && !d.run && d.why === "withdrawn") { forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); } if (on) setRead({ state: "gone" }); };
       void answer.then((d) => { if (takenBack(d)) giveUp(d); });
       // the first answer may be the copy kept of the approvals: when the home vault's own answer differs, read again
       offFresh = onFresh((vault, key) => {

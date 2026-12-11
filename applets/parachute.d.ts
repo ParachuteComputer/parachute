@@ -126,6 +126,27 @@ declare module "parachute" {
     includeContent?: boolean;
     includeMetadata?: boolean;
   }
+  /** A file skipped while keeping a folder offline (>100 MB single-file cap or per-vault storage cap). */
+  export interface SkippedKeptFile {
+    recordId: string;
+    recordPath: string | null;
+    path: string;
+    size: number;
+    mimeType?: string | null;
+    reason: "over_file_cap" | "vault_cap";
+  }
+  /** Status of a folder kept on this device (`vault.keep`, `vault.kept`). */
+  export interface KeptFolderInfo {
+    pathPrefix: string;
+    files: "all" | "none";
+    state: "syncing" | "ready" | "paused_cap" | "locked";
+    syncedAt: number | null;
+    itemCount: number;
+    byteSize: number;
+    skippedFiles: SkippedKeptFile[];
+    /** What went wrong at its last sync (no answer, a read refused); null when it went through. */
+    lastError: string | null;
+  }
   export interface AppletVault {
     queryRecords(q?: RecordQuery): Promise<AppletRecord[]>;
     getRecord(idOrPath: string, opts?: { includeLinks?: boolean }): Promise<AppletRecord | null>;
@@ -147,6 +168,13 @@ declare module "parachute" {
     queueAttachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
     /** Its kept writes: waiting, needing the person, sent this week. */
     queued?(): Promise<Queued[]>;
+    /** Keep a folder inside this applet's read grants on this device for offline queries and `vault.file` reads.
+     *  `files`: `"all"` keeps attached files (up to 100 MB per file, subject to per-vault storage cap); `"none"` keeps records only. */
+    keep?(opts: { pathPrefix: string; files?: "all" | "none" }): Promise<KeptFolderInfo>;
+    /** Stop keeping a folder for this applet (preserved if another applet or the person also keeps it). */
+    unkeep?(opts: { pathPrefix: string } | string): Promise<{ ok: true }>;
+    /** Folders kept on this device within this applet's own read grants. */
+    kept?(): Promise<KeptFolderInfo[]>;
     updateRecord(id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
     /** Batch-update up to 500 records in one frame call: every record is checked (grant, scope, types) before any is
      *  written, then the shell saves them in order. Not all-or-none: a conflict partway rejects (409) with the earlier

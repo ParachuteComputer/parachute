@@ -884,7 +884,7 @@ export const FRAME_KIT = String.raw`(function () {
     // a folder it may not add to), that is the message, so the AI that wrote the applet can mend it; the error's status
     // and kind stay, and its code is the shell's (not_granted, out_of_scope).
     var said = function (e) {
-      if (e && e.status === 403 && typeof e.body === "string") {
+      if (e && (e.status === 403 || e.status === 502 || e.status === 503) && typeof e.body === "string") {
         try { var b = JSON.parse(e.body); if (b && typeof b.error === "string" && typeof b.message === "string" && b.message) { e.message = b.message; e.code = b.error; } } catch (err) {}
       }
       throw e;
@@ -948,6 +948,16 @@ export const FRAME_KIT = String.raw`(function () {
       return call("vault", "queueAttachRecording", p);
     };
     vc.queued = function () { return call("vault", "queued", {}); };
+    // Tier-2 kept folders: keep/unkeep/list folders within this applet's own read grants for offline queries & files
+    vc.keep = function (o) {
+      var p = { pathPrefix: o && o.pathPrefix };
+      if (o && o.files !== undefined) p.files = o.files;
+      return call("vault", "keep", p);
+    };
+    vc.unkeep = function (o) {
+      return call("vault", "unkeep", { pathPrefix: typeof o === "string" ? o : o && o.pathPrefix });
+    };
+    vc.kept = function () { return call("vault", "kept", {}); };
     vc.updateNotes = function (changes) {
       if (!Array.isArray(changes)) return Promise.reject(new TypeError("updateNotes takes an array"));
       return vc.request("/api/notes", { method: "PATCH", body: JSON.stringify({ notes: changes }) }).then(null, said);

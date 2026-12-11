@@ -78,7 +78,7 @@ const originOf = (issuer: string) => { try { return new URL(issuer).origin; } ca
 
 /** The grant key of an applet as read: what the device's Allow is stored under (grants.ts). */
 export const scopeOf = (vaultKey: string, entry: AppletEntry, from: readonly string[]) =>
-  grantKey({ ...grantOf(entry.manifest, vaultKey, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: [...from] }, entry.path);
+  grantKey({ ...grantOf(entry.manifest, vaultKey, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne, entry.offline ?? []), embedsFrom: [...from] }, entry.path);
 /** Its code hash: its code, and what it imports (each module's hash worked out again from its code). */
 export const codeOf = async (kind: CodeKind, source: string, imports: Imported[]) =>
   imports.length && kind !== "html" ? compositeHash(kind, source, imports) : codeHash(kind, source);

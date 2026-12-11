@@ -16,6 +16,7 @@ import { originOf, parseServices, type Service } from "./services.ts";
 import { isTechneOrigin, parseTechne, type Techne } from "./techne.ts";
 import { parseSignals, type Signal } from "./signals.ts";
 import { parseSettings, type SettingsSection } from "./settingsSection.ts";
+import { parseOffline, type OfflineKeep } from "./offline.ts";
 import { inParachuteSpace } from "./parachuteSource.ts";
 import { copiedFromOf, type CopiedFrom } from "./mine.ts";
 import { marked } from "../vault/builtins";
@@ -56,6 +57,10 @@ export type AppletEntry = {
   techne?: Techne;
   /** why `techne` was refused, when it was (the applet then reaches nothing on Techne) */
   techneError?: string;
+  /** Folders kept offline on this device (`fields.offline.keep`, offline.ts). */
+  offline?: OfflineKeep[];
+  /** why `offline` was refused, when it was */
+  offlineError?: string;
   /** Which of the note's asks this device left out (someone else's vault here, a server at one of this device's hubs, a
    *  field it couldn't read). Part of the asks' hash (approvals.ts): an approval made where its card left something out
    *  doesn't allow the applet on a device that leaves nothing out. */
@@ -115,6 +120,8 @@ export function readApplet(r: Row, vault: string, theirs = false, isHub: (origin
   const signals = parseSignals(meta.signals, parsed.manifest, services.ok ? services.services : [], theirs, isHub);
   // as with `opens`: a bad `settings` costs the applet its section, not the applet; someone else's applet has none
   const settings = theirs ? { ok: true as const, value: null } : parseSettings(meta.settings, parsed.manifest);
+  // as with `opens`: a bad `offline` costs the applet its automatic offline keep, not the applet
+  const offline = parseOffline(meta.offline, parsed.manifest);
   if (meta.app !== undefined && !app.ok) left.push("app");
   if (!services.ok) left.push("services");
   if (!signals.ok) left.push("signals");
@@ -122,6 +129,7 @@ export function readApplet(r: Row, vault: string, theirs = false, isHub: (origin
   return { ok: true, entry: { manifest: parsed.manifest, vault, noteId: r.id, path: r.path, opens: opens.ok ? opens.opens : [], app: app.ok ? app.app : [], embeds: theirs ? [] : parseEmbeds(meta.embeds), services: services.ok ? services.services : [],
     signals: signals.ok ? signals.value : [], ...(left.length ? { left } : {}), ...(meta.pick === "one" && app.ok && asksVaults(app.app) ? { pickOne: true as const } : {}), ...(settings.ok && settings.value ? { settings: settings.value } : {}), ...(settings.ok ? {} : { settingsError: settings.error }),
     ...(t ? { techne: t } : {}), ...(techne.ok ? {} : { techneError: techne.error }),
+    ...(offline.ok && offline.offline.length ? { offline: offline.offline } : {}), ...(offline.ok ? {} : { offlineError: offline.error }),
     ...(!theirs && copiedFromOf(meta.copied_from) ? { copiedFrom: copiedFromOf(meta.copied_from)! } : {}),
     ...(app.ok ? {} : { appError: app.error }), ...(opens.ok ? {} : { opensError: opens.error }), ...(services.ok ? {} : { servicesError: services.error }), ...(signals.ok ? {} : { signalsError: signals.error }) } };
 }

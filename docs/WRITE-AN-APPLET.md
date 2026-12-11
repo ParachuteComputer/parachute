@@ -27,6 +27,7 @@ version runs with a quiet line naming you, and the person can stop it
 | `types` | `["parachute/applet"]`. That built-in type is what makes it an applet on a current vault (Core 0.9.2+ / Schema 34). *(Pre-Schema-34 hubs use `"tags": ["applet"]` and nest the manifest under `fields.applet`; see below.)* |
 | `fields` | Flat top-level manifest fields (`contract`, `slug`, `name`, `glyph`, `note`, `access`, `search`, `screens`, `reach` — below), beside the optional capability fields listed next. |
 | `fields.opens` | Optional: which kind of note opens in it when the person taps one. |
+| `fields.offline` | Optional: folders to keep on this device for offline reading (`{ keep: [{ folder: "Books/", files?: "all" \| "none" }] }`). Each folder must sit inside one of the applet's `read` rules. Shown on the approval card ("Keeps Books/ on this device") and toggleable in Settings. |
 | `fields.app` | Optional: what it asks of the app beyond its vault: any of `recent`, `pins`, `open`, `links`, `pictures`, `save`, `attach`, `storage`, `vaults`, `sharing`, `copy`, `changes` (below). Anything else is ignored, and the applet then asks nothing of the app. `recent`, `changes`, `vaults` and `sharing` reach across vaults: the card asks the person which vaults (the home and the applet's own vault ticked), and the applet reaches only those; so does `links`, for such an applet ([ACCESS.md](ACCESS.md) proposal 5). The pick is the person's, kept in their signed approval: the applet can open the shell's sheet during a tap (`vaults.ask()`), never set it. |
 | `fields.pick` | Optional: `"one"` for an applet that reaches across vaults one vault at a time (a whole-vault applet held to one vault): the card asks which one, its own vault chosen. Absent: as many as the person ticks. |
 | `fields.services` | Optional: the servers it talks to, through the app (below). |
@@ -291,6 +292,7 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `onOpen(cb)` | `cb({ note: { id, path }, screen })` when the person opened a note in it (now, and each time after). |
 | `vault.queryRecords({ pathPrefix, tag, type, search, limit, includeBody, includeFields, orderBy, sort, offset, fields, includeLinks })` | Records in folders it may read: `{ id, path, updatedAt }`, and with `tag`, `type`, `includeBody` or `includeFields` also `tags` and `fields` (and with `includeBody` the `body`). `type`, as an AI's `query-records` takes it: a type and the types declared under it, or a list, any of them; with `tag`, records with both. It never reaches past its folders. An app from before 12-04 refuses it (a 400). 50 at most a page when asking for bodies (`includeBody`) or links (`includeLinks`), and 50 by default when `limit` is omitted; a field- or path-only listing (no bodies or links) may ask for up to **500** per page (`limit: 500`; older apps clamp every page to 50). Newest changed first; `offset` (up to 5,000) gives the next: asked within a minute at the offset the last page ended at, with the same words, it goes on from there, one read, not a read of every page before it. With nothing changed it hands back what reading from the start would; if more than five records before where it reads are removed meanwhile (records it can't see too; and in an order by when changed or by a field, ones changed, which move), one is missed for each past five: read again from `offset: 0` to be sure. The hub's own words, the folder kept: `orderBy` (`updated_at`, `created_at`, or a field's name; not `link_count`), `sort` (`asc`, `desc`), `fields` to filter by a field (a value, `{ course: "soup" }` or `{ done: true }`, or operators, `{ serves: { gte: 2 } }`, with eq, ne, gt, gte, lt, lte, in, not_in, exists, for text and numbers), `includeLinks` (below). Ordering by a field takes one folder (`pathPrefix`, when it may read more than one). A `search` is one page, ranked by the hub: no `offset`, `orderBy` or `sort` with it, and with `includeBody` or `includeLinks` at most 20. On a 0.8 hub, `created_at` and a field the vault doesn't index can't order, nor take an operator (a 400). An app from before 11-23 refuses these words (a 400). |
 | `vault.queue(record, { after? })`, `vault.queued()`, `onQueued(cb)` | A write kept on this device until the vault can be reached, then sent by the app, in order, once: a new record (`{ path, body, types?, tags?, fields? }`) or a change to one read here (`{ id, body?, fields?, types?, tags?, if_updated_at?, if_body_rev? }`). Judged as `createRecord` / `updateRecord` are, and answered `{ id, path, waiting: true }` once it is on disk. `queued()` lists its kept writes, `onQueued(cb)` tells of each change. See [Writing offline](#writing-offline). An app from before 12-11 doesn't have them. |
+| `vault.keep({ pathPrefix, files? })`, `vault.unkeep({ pathPrefix })`, `vault.kept()` | Mark a folder inside the applet's read grants to be kept on this device for offline queries and `vault.file` reads (`files: "all" \| "none"`, default `"none"`). See [Keeping folders offline](#keeping-folders-offline). An app from before 12-11 doesn't have them. |
 | `vault.getRecord(idOrPath, { includeLinks? })` | One record it may read, with its body and its `body_rev` (the body's revision, for `updateRecord`'s `if_body_rev`), and its fields and tags. With `includeLinks`, its `links` both ways (`{ sourceId, targetId, relationship, fields, createdAt, sourceNote, targetNote }`, each end `{ id, path, tags, fields, createdAt, updatedAt }`), only those whose other end is in a folder it may read. |
 | `vault.listTags()` | The tags (and types) on the records in its folders, each with how many there carry it: `[{ name, count }]`, from the first 5,000 records of each folder. Never a tag only on records outside them. |
 | `vault.createRecord({ path, body, types?, tags?, fields? })` | A new record, in a folder it may `create` in, with its types, tags and fields: `{ id, path, types, tags, fields, updatedAt }` (`getRecord` for its body). Its types and tags are only those its card's `fields.opens` names for that folder: another is refused (403, `not_granted`), as is a path outside its folders (`out_of_scope`), the error's message saying which. A write payload may be up to 2 MB, here and in `updateRecord` / batch writes (500 KB before, 7 KB before 11-23). |
@@ -512,6 +514,42 @@ const queued = useQueued();   // [{ id, record, kind, path, state, madeAt, last,
 - The app's foot line says "2 waiting to send" for every applet; `useQueued()` (or `vault.queued()` and
   `onQueued(cb)`) is for saying it in your own screen. An app from before 12-11 has none of these: check
   `typeof vault.queue === "function"` and fall back to `createRecord`.
+
+### Keeping folders offline
+
+To let an applet query records and open attached files while offline, declare the folders it keeps in `fields.offline`
+or call `vault.keep` at runtime:
+
+```json
+"offline": {
+  "keep": [{ "folder": "Books/", "files": "all" }]
+}
+```
+
+```tsx
+await vault.keep?.({ pathPrefix: "Books/", files: "all" });
+const kept = await vault.kept?.();   // [{ pathPrefix, files, state, syncedAt, itemCount, byteSize, skippedFiles }]
+await vault.unkeep?.({ pathPrefix: "Books/" });
+```
+
+- **Scoped to read grants:** `fields.offline.keep`, `vault.keep` and `vault.kept` take only folders the applet may read
+  (`vault.unkeep` lets go of the applet's own keep of any folder, and never of another's). Every offline query, local search, and `vault.file` read enforces the exact same read-folder
+  grant check as the hub.
+- **Online vs offline:** while online, the hub remains the authority. When offline inside a kept folder, `vault.queryRecords`,
+  `vault.getRecord`, `vault.listTags`, and `vault.file` evaluate locally over the kept records and files, merging pending
+  outbox writes so offline creations and edits appear immediately. Local `search` runs a plain case-insensitive word match
+  over title, path, tags, fields, and body ("On this device"; the answer carries `x-parachute-local-search`). A folder
+  answers offline once it has been read from the hub (`syncedAt` set); before that, and outside a kept folder, reads fall
+  back to the copies kept of earlier reads, otherwise fail with the message `"not on this device"`.
+- **Storage limits & lifecycle:** per-vault defaults are 1 GB on native and 200 MB on web (adjustable in Settings → Storage),
+  with a 100 MB single-file cap (files over 100 MB are skipped and listed in `skippedFiles`). Kept folders are never silently
+  evicted; when a vault cap is reached, syncing pauses (`state: "paused_cap"`). Signing out wipes kept data; the hub
+  refusing the sign-in itself wipes someone else's shared vault and locks your own (`state: "locked"`) until you sign in
+  again (a refusal of one read is only that folder's `lastError`); revoking an applet removes folders kept only by that
+  applet.
+- **The person decides:** Settings → Applets lists each applet's kept folders with a toggle, and Settings → Storage shows
+  every kept folder's size with **Remove from this device**. A folder the person turned off or removed isn't kept again
+  from `fields.offline` when the applet next opens.
 
 ### Its settings
 
