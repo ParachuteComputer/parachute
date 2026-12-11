@@ -12,7 +12,8 @@ import { parachuteApplet } from "../src/vite.ts";
 const stem = resolve(process.env.APPLET ?? "applets/starter");
 const code = ["tsx", "jsx"].map((e) => `${stem}.${e}`).find((f) => existsSync(f));
 if (!code) throw new Error(`No ${stem}.tsx or .jsx`);
-const applet = (JSON.parse(readFileSync(`${stem}.json`, "utf8")) as { fields: { applet: { id: string; name: string } } }).fields.applet;
+const fields = (JSON.parse(readFileSync(`${stem}.json`, "utf8")) as { fields: { applet?: { id: string; name: string }; slug?: string; id?: string; name?: string } }).fields;
+const applet = fields.applet ?? { id: fields.slug ?? fields.id ?? "", name: fields.name ?? "" };
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),

@@ -11,6 +11,11 @@ const example = guide.slice(guide.indexOf("## A worked example"));
 const ARGS = JSON.parse(example.match(/```json\n([\s\S]*?)\n```/)![1]) as { path: string; body: string; fields: Record<string, unknown> } & Record<string, unknown>;
 const LAID_OUT = example.match(/```tsx\n([\s\S]*?)```/)![1];
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
+/** Build a variant applet record from the guide's worked example (Schema 34 flat fields, without `opens`). */
+function variant(path: string, slug: string, name: string, body: string) {
+  const { opens: _opens, ...baseFields } = ARGS.fields;
+  return { ...ARGS, path, fields: { ...baseFields, slug, name }, body };
+}
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -91,7 +96,7 @@ test("the guide's example on the parts: a recipe drawn richly by Note, its links
 
 test("Note keeps a plain note's links inside the applet: a wikilink and a web link go to onLink, and the frame never moves", async ({ page }) => {
   const body = 'import { Note } from "parachute";\nexport default () => <main><Note path="Notes/Plan v1.2" body={"# Plain\\n\\nSee [[Rice and beans]] and [the web](https://example.com/x)."} onLink={(t) => { document.body.dataset.link = t; }} /></main>;';
-  const args = { ...ARGS, path: "Applets/Plain note", fields: { applet: { ...(ARGS.fields.applet as object), id: "plain-note", name: "Plain note" } }, body };
+  const args = variant("Parachute/Applets/Plain note", "plain-note", "Plain note", body);
   await written(args, async () => {
     await openChip(page, /Plain note/);
     await page.getByRole("button", { name: "Allow" }).click();
@@ -109,7 +114,7 @@ test("Note keeps a plain note's links inside the applet: a wikilink and a web li
 });
 
 test("TSX that doesn't compile is refused with the reason, and nothing runs", async ({ page }) => {
-  const args = { ...ARGS, path: "Applets/Broken", fields: { applet: { ...(ARGS.fields.applet as object), id: "broken", name: "Broken" } }, body: "export default function App() { return <p>; }" };
+  const args = variant("Parachute/Applets/Broken", "broken", "Broken", "export default function App() { return <p>; }");
   await written(args, async () => {
     await openChip(page, /Broken/);
     await expect(page.getByRole("alert")).toContainText("its code doesn't compile");
@@ -119,7 +124,7 @@ test("TSX that doesn't compile is refused with the reason, and nothing runs", as
 });
 
 test("an import the app doesn't provide stops the applet with one line saying so", async ({ page }) => {
-  const args = { ...ARGS, path: "Applets/Imports", fields: { applet: { ...(ARGS.fields.applet as object), id: "imports", name: "Imports" } }, body: 'import _ from "lodash";\nexport default () => <p>{_.now()}</p>;' };
+  const args = variant("Parachute/Applets/Imports", "imports", "Imports", 'import _ from "lodash";\nexport default () => <p>{_.now()}</p>;');
   await written(args, async () => {
     await openChip(page, /Imports/);
     await page.getByRole("button", { name: "Allow" }).click();
@@ -130,7 +135,7 @@ test("an import the app doesn't provide stops the applet with one line saying so
 test("the same code run another way is new code: an extension changed alone asks on the card again", async ({ page }) => {
   // as TSX the <script> below is text; as HTML it would run
   const content = 'export default function App() { return <p id="kind">tsx {"<script>document.body.append(Object.assign(document.createElement(\'b\'),{id:\'ran\'}))</script>"}</p>; }';
-  const args = { ...ARGS, path: "Applets/Poly", fields: { applet: { ...(ARGS.fields.applet as object), id: "poly", name: "Poly" } }, body: content };
+  const args = variant("Parachute/Applets/Poly", "poly", "Poly", content);
   await written(args, async (id) => {
     await openChip(page, /Poly/);
     await page.getByRole("button", { name: "Allow" }).click();
@@ -148,15 +153,15 @@ test("the same code run another way is new code: an extension changed alone asks
 });
 
 test("a module may await at its top, and one the browser can't parse still says why", async ({ page }) => {
-  const awaits = { ...ARGS, path: "Applets/Awaits", fields: { applet: { ...(ARGS.fields.applet as object), id: "awaits", name: "Awaits" } },
-    body: 'import { ready } from "parachute";\nconst ctx = await ready();\nexport default () => <h1>{ctx.applet.name} is ready</h1>;' };
+  const awaits = variant("Parachute/Applets/Awaits", "awaits", "Awaits",
+    'import { ready } from "parachute";\nconst ctx = await ready();\nexport default () => <h1>{ctx.applet.name} is ready</h1>;');
   await written(awaits, async () => {
     await openChip(page, /Awaits/);
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name: "Awaits is ready" })).toBeVisible();
   });
   // sucrase passes a repeated declaration through; the browser refuses to parse it
-  const twice = { ...ARGS, path: "Applets/Twice", fields: { applet: { ...(ARGS.fields.applet as object), id: "twice", name: "Twice" } }, body: "let a = 1; let a = 2;\nexport default () => <p>{a}</p>;" };
+  const twice = variant("Parachute/Applets/Twice", "twice", "Twice", "let a = 1; let a = 2;\nexport default () => <p>{a}</p>;");
   await written(twice, async () => {
     await openChip(page, /Twice/);
     await page.getByRole("button", { name: "Allow" }).click();

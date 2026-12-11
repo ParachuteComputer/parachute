@@ -8,12 +8,14 @@ import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, pl
 import { PART_LEVEL, PART_NAMES } from "./kits/modules.ts";
 import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
+import { typedOf, unshape } from "../vault/builtins.ts";
 import { MAX_CODE_CHARS } from "../vault/limited.ts";
 
 export type AppletRecordInput = {
   path: string;
   extension: string;
-  tags: string[];
+  types?: string[];
+  tags?: string[];
   fields: Record<string, unknown>;
   body: string;
   /** Its own files, as the records beside it in its folder hold them (\`Applets/Reading/shelf\`): name, extension, body. */
@@ -97,15 +99,26 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
   const kind = codeKindOf({ extension: record.extension });
   if (!kind) errors.push(`extension must be tsx, jsx or html (got ${JSON.stringify(record.extension)})`);
 
-  // 2. The record as the app reads it in your own vault: path, tag, manifest, then each field it may leave out
-  const meta = record.fields && typeof record.fields === "object" ? record.fields : {};
+  // 2. The record as the app reads it in your own vault: path, type/tag, manifest, then each field it may leave out.
+  // Accepts both schema-34 records (`types: ["parachute/applet"]` + flat fields with `slug`) and legacy records
+  // (`tags: ["applet"]` + nested `fields.applet` with `id`).
+  const rawMeta = record.fields && typeof record.fields === "object" ? record.fields : {};
+  const rawTypes = Array.isArray(record.types) ? record.types : [];
+  const rawTags = Array.isArray(record.tags) ? record.tags : [];
+  const v34 = !!typedOf(rawTypes);
+  const shaped = v34 ? unshape({ types: rawTypes, tags: rawTags, fields: rawMeta }) : null;
+  const meta = shaped ? shaped.fields : rawMeta;
+  const readRow = shaped
+    ? { id: "local-check", path: record.path, shape: "v34" as const, types: shaped.types, tags: shaped.tags, metadata: meta }
+    // a 0.9.0–0.9.1 hub's `types: ["applet"]` is read as the app reads it from that hub: among its tags
+    : { id: "local-check", path: record.path, tags: [...new Set([...rawTags, ...rawTypes])], metadata: meta };
   let entry: AppletEntry | null = null;
   // `needs` above this build: this app lists it and never runs it. Its fields are still read, as the newer app will.
   if (tooNew(meta.needs, APP_LEVEL)) errors.push(`this app would list it but not run it: ${neededWhy(meta.needs, APP_LEVEL)}`);
   {
-    const read = readApplet({ id: "local-check", path: record.path, tags: record.tags, metadata: meta }, "here", false, () => false, Math.max(APP_LEVEL, levelNeeded(meta.needs)));
-    const isComponent = Array.isArray(record.tags) && record.tags.includes("component");
-    if (!read.ok) errors.push(isComponent ? "it is a component (tagged component): this checks applets only" : read.error.replace(/^it /, "the record "));
+    const read = readApplet(readRow, "here", false, () => false, Math.max(APP_LEVEL, levelNeeded(meta.needs)));
+    const isComponent = rawTypes.includes("parachute/component") || rawTypes.includes("component") || rawTags.includes("component");
+    if (!read.ok) errors.push(isComponent ? "it is a component: this checks applets only" : read.error.replace(/^it /, "the record "));
     else if (read.entry.newer) errors.push(`this app would list it but not run it: ${read.entry.newerWhy ?? "written for a newer app"}`);
     else {
       entry = read.entry;

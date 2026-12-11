@@ -15,20 +15,27 @@ import { BUNDLED } from "./parachuteSource";
 import { copyNoteOf, shippedCopy, type CopyNote } from "./mine";
 import { answerOut } from "../vault/records";
 import { answerFrom34 } from "../vault/shape";
-import { reshape, unshape } from "../vault/builtins";
+import { reshape, typedOf, unshape } from "../vault/builtins";
 import type { VaultRecord } from "../vault/store";
 
 const rec = { key: "k-home", issuer: "https://hub.example", vault: "home", tokenEndpoint: "", clientId: "", accessToken: "", scope: "", addedAt: "" } as VaultRecord;
-type Shipped = { path: string; extension: string; tags: string[]; fields: Record<string, unknown> };
+type Shipped = { path: string; extension: string; types?: string[]; tags?: string[]; fields: Record<string, unknown> };
 const NAMES = ["capture", "vault", "parts", "starter"] as const;
 const shipped = (name: string) => JSON.parse(readFileSync(join(process.cwd(), "applets", `${name}.json`), "utf8")) as Shipped;
 const body = (name: string) => readFileSync(join(process.cwd(), "applets", `${name}.tsx`), "utf8");
+/** Normalize a shipped record to its old (pre-34) shape regardless of whether its .json uses schema 34 or legacy shape. */
+const asOld = (s: Shipped) => (Array.isArray(s.types) && typedOf(s.types)
+  ? unshape({ types: s.types, tags: s.tags ?? [], fields: s.fields })
+  : { types: [] as string[], tags: s.tags ?? [], fields: s.fields });
 
 /** The record as the hub's record door answers it, read by the app: from an older vault, and from a schema-34 one. */
 const wire = (s: Shipped, code: string) => ({ id: "rec-1", path: s.path, extension: s.extension, body: code, updated_at: "2026-12-01T00:00:00Z" });
-const readOld = (s: Shipped, code: string) => answerOut({ ...wire(s, code), tags: s.tags, types: [], fields: s.fields }) as Record<string, unknown>;
+const readOld = (s: Shipped, code: string) => {
+  const o = asOld(s);
+  return answerOut({ ...wire(s, code), tags: o.tags, types: [], fields: o.fields }) as Record<string, unknown>;
+};
 const readNew = (s: Shipped, code: string) => {
-  const r = reshape({ tags: s.tags, fields: s.fields });
+  const r = reshape({ types: s.types, tags: s.tags, fields: s.fields });
   return answerOut(answerFrom34({ ...wire(s, code), tags: r.tags, types: r.types, fields: r.fields })) as Record<string, unknown>;
 };
 
@@ -60,7 +67,7 @@ describe("approvals and device grants survive the move, byte for byte (§8.3)", 
       expect(after.code).toBe(before.code);
       expect(after.entry.manifest).toEqual(before.entry.manifest);
       // and what was hashed is the very object the old record held
-      expect((readNew(s, code).metadata as Record<string, unknown>).applet).toEqual(s.fields.applet);
+      expect((readNew(s, code).metadata as Record<string, unknown>).applet).toEqual(asOld(s).fields.applet);
     });
   }
 });

@@ -5,12 +5,14 @@
 // along with the applet, so both go into the vault together; so do the applet's own files (<name>/<file>.tsx|css). Runs under Node (type stripping) and the tests.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { importsOf } from "../src/applet/imports.ts";
+import { typedOf, unshape } from "../src/vault/builtins.ts";
 
 export type AppletRecord = { path: string; extension: string; tags: string[]; fields: Record<string, unknown>; body: string };
+type RawAppletMeta = { path: string; extension: string; types?: string[]; tags?: string[]; fields: Record<string, unknown> };
 
 /** `dir`: the folder it is in (this one; the end-to-end tests keep applets of their own in e2e/fixtures/applets/). */
 export function appletRecord(name: string, vars: Record<string, string> = {}, dir: URL = new URL("./", import.meta.url)): AppletRecord {
-  const meta = JSON.parse(readFileSync(new URL(`${name}.json`, dir), "utf8")) as Omit<AppletRecord, "body">;
+  const meta = JSON.parse(readFileSync(new URL(`${name}.json`, dir), "utf8")) as RawAppletMeta;
   const file = ["tsx", "jsx", "html"].map((e) => new URL(`${name}.${e}`, dir)).find((u) => existsSync(u));
   if (!file) throw new Error(`no code for ${name}`);
   // {{name}} must be given; {{name?}} may be left out (an empty value), and a notify gateway left empty is dropped
@@ -28,7 +30,14 @@ export function appletRecord(name: string, vars: Record<string, string> = {}, di
   // in the code, only a whole quoted "{{name}}" is filled (as a string literal): JSX's {{ }} is left alone. The value is
   // then part of the code, so its card asks again when it changes; `<` is escaped, so a value can't end an html applet's <script>
   const fillCode = (s: string) => s.replace(/"\{\{(\w+)\}\}"/g, (_m, k: string) => { if (!(k in vars)) throw new Error(`${name} needs ${k}`); return JSON.stringify(vars[k]).replace(/</g, "\\u003c"); });
-  return { path: fill(meta.path), extension: meta.extension, tags: meta.tags, fields: dropEmpty(JSON.parse(fill(JSON.stringify(meta.fields)))), body: fillCode(readFileSync(file, "utf8")) };
+  const filledFields = dropEmpty(JSON.parse(fill(JSON.stringify(meta.fields))));
+  // A schema-34 file (`types: ["parachute/applet"]` + flat fields) is unshaped to the canonical internal record shape
+  // so installers and tests work identically across pre-34 (including core 0.8.0) and schema-34 vaults.
+  if (Array.isArray(meta.types) && typedOf(meta.types)) {
+    const u = unshape({ types: meta.types, tags: meta.tags ?? [], fields: filledFields });
+    return { path: fill(meta.path), extension: meta.extension, tags: u.tags, fields: u.fields, body: fillCode(readFileSync(file, "utf8")) };
+  }
+  return { path: fill(meta.path), extension: meta.extension, tags: meta.tags ?? [], fields: filledFields, body: fillCode(readFileSync(file, "utf8")) };
 }
 
 /** An applet's own files (src/applet/imports.ts), here as <name>/<file>.tsx|jsx|css: each the record it is in a vault,

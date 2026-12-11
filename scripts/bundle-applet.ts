@@ -1,7 +1,7 @@
 // Make a React project of many files into one applet record, then check it as the app reads it:
 //   npx vite-node scripts/bundle-applet.ts ../my-applet/src/main.tsx --record ../my-applet/applet.json [--out <dir>] [--minify]
 // (run from this repo: the paths are your project's)
-// <applet.json> is the record's path, tags and fields (as applets/starter.json); its extension becomes jsx. It writes
+// <applet.json> is the record's path, types (or legacy tags) and fields (as applets/starter.json); its extension becomes jsx. It writes
 // <dir>/<stem>.json and <dir>/<stem>.jsx (by default beside applet.json, the stem its name with .bundled), which
 // scripts/check-applet.ts reads, and which go into a vault as any record does (STARTER.md). Exits 1 when the bundle
 // fails or the check finds an error.
@@ -27,7 +27,7 @@ if (!entry || !recordPath) {
   process.exit(2);
 }
 
-let meta: { path?: unknown; tags?: unknown; fields?: unknown };
+let meta: { path?: unknown; types?: unknown; tags?: unknown; fields?: unknown };
 try { meta = JSON.parse(readFileSync(resolve(recordPath), "utf8")); } catch (e) {
   console.error(`${recordPath} isn't JSON: ${e instanceof Error ? e.message : e}`);
   process.exit(2);
@@ -42,7 +42,7 @@ for (const w of built.warnings) console.warn(`  WARN:  ${w}`);
 const stem = basename(recordPath, ".json").replace(/\.bundled$/, "") + ".bundled";
 const dir = resolve(out || dirname(recordPath));
 mkdirSync(dir, { recursive: true });
-const record = { path: meta.path as string, extension: "jsx", tags: meta.tags as string[], fields: meta.fields as Record<string, unknown> };
+const record = { path: meta.path as string, extension: "jsx", ...(Array.isArray(meta.types) ? { types: meta.types as string[] } : {}), ...(Array.isArray(meta.tags) ? { tags: meta.tags as string[] } : {}), fields: meta.fields as Record<string, unknown> };
 writeFileSync(join(dir, `${stem}.json`), JSON.stringify({ version: 1, ...record }, null, 2) + "\n");
 writeFileSync(join(dir, `${stem}.jsx`), built.code);
 

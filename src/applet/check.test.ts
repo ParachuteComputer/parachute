@@ -29,12 +29,48 @@ describe("checkAppletRecord", () => {
     expect(res.conformance).toEqual([]);
 
     const starterMeta = JSON.parse(readFileSync(join(process.cwd(), "applets", "starter.json"), "utf8")) as Omit<AppletRecordInput, "body">;
+    expect(starterMeta.types).toEqual(["parachute/applet"]);
+    expect(starterMeta.fields.slug).toBe("starter");
+    expect(starterMeta.fields).not.toHaveProperty("applet");
     const starter: AppletRecordInput = { ...starterMeta, body: readFileSync(join(process.cwd(), "applets", "starter.tsx"), "utf8") };
     const starterRes = await checkAppletRecord(starter);
     expect(starterRes.ok).toBe(true);
     expect(starterRes.errors).toEqual([]);
     expect(starterRes.warnings).toEqual([]);
     expect(starterRes.conformance).toEqual([]);
+  });
+
+  it("validates the Schema 34 worked examples in docs/WRITE-AN-APPLET.md and rejects wrong Schema 34 field names", async () => {
+    const guide = readFileSync(join(process.cwd(), "docs", "WRITE-AN-APPLET.md"), "utf8");
+    const worked = guide.slice(guide.indexOf("## A worked example"), guide.indexOf("## A home applet"));
+    const home = guide.slice(guide.indexOf("## A home applet"), guide.indexOf("## An applet for an area"));
+    for (const [label, sec] of [["worked example", worked], ["home applet", home]] as const) {
+      const rec = JSON.parse(sec.match(/```json\n([\s\S]*?)\n```/)![1]) as AppletRecordInput;
+      const laidOut = sec.match(/```tsx\n([\s\S]*?)```/)![1];
+      expect(rec.types, label).toEqual(["parachute/applet"]);
+      expect(rec.fields, label).not.toHaveProperty("applet");
+      expect(typeof rec.fields.slug, label).toBe("string");
+      expect(rec.body, label).toBe(laidOut);
+      const res = await checkAppletRecord(rec);
+      expect(res.ok, `${label}: ${res.errors.join("; ")}`).toBe(true);
+      expect(res.errors, label).toEqual([]);
+    }
+    // Using legacy `id` instead of `slug` on a parachute/applet record is caught
+    const badSlug = await checkAppletRecord({
+      path: "Parachute/Applets/Bad",
+      extension: "tsx",
+      types: ["parachute/applet"],
+      fields: { contract: 2, id: "bad", name: "Bad" },
+      body: VALID.body,
+    });
+    expect(badSlug.ok).toBe(false);
+  });
+
+  it("reads a 0.9.0–0.9.1 hub's legacy `types: [\"applet\"]` record as the app does (among its tags)", async () => {
+    const { tags: _t, ...rest } = VALID;
+    const res = await checkAppletRecord({ ...rest, types: ["applet"] });
+    expect(res.errors).toEqual([]);
+    expect(res.ok).toBe(true);
   });
 
   it("rejects npm / relative imports that the sealed frame does not provide", async () => {

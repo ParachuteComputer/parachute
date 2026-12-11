@@ -39,7 +39,7 @@ function readLocal(jsonPath: string): AppletRecordInput {
     process.exit(2);
   }
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
-    console.error(`${jsonPath} isn't a record: it should be an object with path, extension, tags and fields`);
+    console.error(`${jsonPath} isn't a record: it should be an object with path, extension, types (or legacy tags) and fields`);
     process.exit(2);
   }
   const codePath = `${jsonPath.replace(/\.json$/, "")}.${meta.extension}`;
@@ -54,7 +54,7 @@ function readLocal(jsonPath: string): AppletRecordInput {
     if (!m) { console.warn(`  WARN:  ${f} in ${dir} isn't a file an applet can have (lower-case name, .tsx, .jsx or .css): left out`); return []; }
     return [{ name: m[1], extension: m[2], body: readFileSync(join(dir, f), "utf8") }];
   }) : [];
-  return { path: meta.path, extension: meta.extension, tags: meta.tags, fields: meta.fields, body: readFileSync(codePath, "utf8"), ...(files.length ? { files } : {}) };
+  return { path: meta.path, extension: meta.extension, ...(Array.isArray(meta.types) ? { types: meta.types } : {}), ...(Array.isArray(meta.tags) ? { tags: meta.tags } : {}), fields: meta.fields, body: readFileSync(codePath, "utf8"), ...(files.length ? { files } : {}) };
 }
 
 /** One of this repo's applets/, as install-applets.ts puts it in: its {{placeholders}} filled from --set. */
