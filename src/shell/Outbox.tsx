@@ -2,7 +2,7 @@
 // line above the bar while anything waits ("2 waiting to send", "1 needs you"), and its sheet, Waiting to send: what
 // waits, what needs the person (a sign-in, an offline copy, what a vault refused) with what they can do about it, and
 // what was sent this week. And the ask before signing out of a vault that still holds unsent work or unsaved drafts.
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { deviceOutbox } from "../vault/outbox/store";
 import { discard, discardVault, fileOf, outboxSender, saveAsPlainNote, unsentFor } from "../vault/outbox";
@@ -150,12 +150,18 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
   const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
   const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
+  // (a second tap while the first looks is the same ask, not a second sign-out)
+  const looking = useRef(false);
   const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
-    const list = Array.isArray(vs) ? vs : [vs];
-    await deviceOutbox().ready().catch(() => {});
-    const drafts = (await Promise.all(list.map((v) => draftsFor(v.key)))).flat();
-    if (drafts.length || list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault, drafts });
-    else out(list);
+    if (looking.current) return;
+    looking.current = true;
+    try {
+      const list = Array.isArray(vs) ? vs : [vs];
+      await deviceOutbox().ready().catch(() => {});
+      const drafts = (await Promise.all(list.map((v) => draftsFor(v.key)))).flat();
+      if (drafts.length || list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault, drafts });
+      else out(list);
+    } finally { looking.current = false; }
   };
   const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
   return { ask, sheet };

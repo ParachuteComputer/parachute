@@ -35,6 +35,7 @@ import { askVault, vaultsOn } from "../vault/signInFlow";
 import { outboxSender } from "../vault/outbox";
 import { unsent as isUnsent } from "../vault/outbox/types";
 import { signOutVault } from "../vault/signOut";
+import { draftsFor } from "../vault/drafts";
 import { downloadVault, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
@@ -141,9 +142,16 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
     downloadVault(v, "copy", `${v.vault}.tar`).then(() => setSaid(`A copy of ${v.vault} is in your downloads.`))
       .catch((e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
   };
-  const leave = () => {
+  const leave = async () => {
     setBusy("leave"); setSaid("");
-    leaveVault(v).then((left) => { if (left) { signOutVault(v); return; } setSaid("You weren't on it any more."); setBusy(null); setAsking(false); },
+    // a note begun for it and not saved would go with it: said first, never dropped unasked (vault/drafts.ts)
+    const ds = await draftsFor(v.key).catch(() => []);
+    if (ds.length) {
+      setSaid(`${ds.length === 1 ? "A note you began for" : `${ds.length} notes you began for`} ${v.vault} ${ds.length === 1 ? "isn't" : "aren't"} saved yet: ${ds.map((d) => d.words || d.what).join(", ")}. Save or discard ${ds.length === 1 ? "it" : "them"}, then leave.`);
+      setBusy(null); setAsking(false);
+      return;
+    }
+    await leaveVault(v).then((left) => { if (left) { signOutVault(v); return; } setSaid("You weren't on it any more."); setBusy(null); setAsking(false); },
       (e: unknown) => { setSaid((e as { status?: number })?.status === 404 ? `You aren't on ${v.vault} any more.` : e instanceof Error ? e.message : "Not left."); setBusy(null); setAsking(false); });
   };
   if (!guest) return null;
@@ -158,7 +166,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
         {/* (as the Vault applet's Leave: not while what you wrote here hasn't reached it) */}
         {unsent > 0 && <p className="small">{unsent === 1 ? "One thing you wrote hasn't" : `${unsent} things you wrote haven't`} reached it yet. Send or discard {unsent === 1 ? "it" : "them"} first. <button type="button" className="quiet-button" onClick={() => void outboxSender().sendNow(v.key)}>Send now</button></p>}
         <div className="vault-acts">
-          <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null || unsent > 0} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
+          <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null || unsent > 0} onClick={() => void leave()}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
           <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => setAsking(false)}>Not now</button>
         </div>
       </>}

@@ -21,38 +21,55 @@ export type Draft = { what: string; words: string; text: string };
 const textOf = (v: unknown): string => typeof v === "string" ? v : v && typeof v === "object" && typeof (v as { text?: unknown }).text === "string" ? (v as { text: string }).text : "";
 const draftOf = (what: string, text: string): Draft | null => text.trim() ? { what, words: firstWords(text) || "", text } : null;
 
-/** Keys in a Storage that begin with `prefix`. */
-function keysIn(storage: Storage | undefined, prefix: string): string[] {
+/** Does storage key `k` begin with `before + key + ":"` for this vault, and not for another whose key only begins with
+ *  this one's? (A key is `name@host`, and a host may carry a port: `notes@hub.example` and `notes@hub.example:8443`.) */
+const isOf = (k: string, before: string, key: string, others: readonly string[] = listVaults().map((v) => v.key)) =>
+  k.startsWith(`${before}${key}:`) && !others.some((o) => o !== key && o.startsWith(`${key}:`) && k.startsWith(`${before}${o}:`));
+
+/** Keys in a Storage of vault `key`, after `before`. */
+function keysIn(storage: Storage | undefined, before: string, key: string): string[] {
   const out: string[] = [];
-  try { if (storage) for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (k?.startsWith(prefix)) out.push(k); } } catch { /* no storage */ }
+  try { if (storage) for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (k && isOf(k, before, key)) out.push(k); } } catch { /* no storage */ }
   return out;
 }
 const local = () => (typeof localStorage === "undefined" ? undefined : localStorage);
 const session = () => (typeof sessionStorage === "undefined" ? undefined : sessionStorage);
 
 /** A Vault-applet key about vault `key`, in the saved store of any vault it ran in. */
-const vaultsOwn = (key: string) => (k: string) => k.startsWith(`draft:${key}:`) || k.startsWith(`view:${key}:`) || k === `open:${key}` || k === `puts:${key}`;
+const vaultsOwn = (key: string) => (k: string) => isOf(k, "draft:", key) || isOf(k, "view:", key) || k === `open:${key}` || k === `puts:${key}`;
+/** "A new note" for `draft:<vault>:new` (Vault) and the editor's `new` or `new:<folder>`; else a change to one. */
+const whatOf = (rest: string) => (rest === "new" || rest.startsWith("new:") ? "A new note" : "A change to a note");
 
-/** Every unsaved draft of vault `key` on this device. A place that can't be read is passed over (never a refusal to
- *  sign out: what can be read is still named). */
+/** Every unsaved draft that signing out of vault `key` would remove from this device: its own, wherever kept, and
+ *  those Vault, running in it, kept of other vaults (its saved store goes with it: signOut.ts). A place that can't be
+ *  read is passed over (never a refusal to sign out: what can be read is still named). */
 export async function draftsFor(key: string): Promise<Draft[]> {
   const found: Draft[] = [];
-  for (const k of keysIn(local(), `${EDITOR_DRAFT_PREFIX}${key}:`)) {
+  const editor = `${EDITOR_DRAFT_PREFIX}${key}:`;
+  for (const k of keysIn(local(), EDITOR_DRAFT_PREFIX, key)) {
     let text = "";
     try { text = textOf(JSON.parse(local()!.getItem(k) ?? "null")); } catch { /* not a draft */ }
-    const d = draftOf(k.slice(`${EDITOR_DRAFT_PREFIX}${key}:`.length).startsWith("new") ? "A new note" : "A change to a note", text);
+    const d = draftOf(whatOf(k.slice(editor.length)), text);
     if (d) found.push(d);
   }
   const saved = deviceSaved();
   const capture = await saved.read(subjectOf(key, "parachute:capture")).catch(() => ({}) as Record<string, unknown>);
   const c = draftOf("Capture", textOf(capture.draft));
   if (c) found.push(c);
-  for (const v of listVaults()) {
+  const vaults = listVaults();
+  for (const v of vaults) {
     const all = await saved.read(subjectOf(v.key, "parachute:vault")).catch(() => ({}) as Record<string, unknown>);
     for (const [k, value] of Object.entries(all)) {
-      if (!k.startsWith(`draft:${key}:`)) continue;
-      const d = draftOf(k === `draft:${key}:new` ? "A new note" : "A change to a note", textOf(value));
-      if (d) found.push(d);
+      if (v.key === key && k.startsWith("draft:")) {
+        // Vault in this vault: each of its drafts, of any vault (another's said by name)
+        const of = vaults.find((o) => isOf(k, "draft:", o.key, vaults.map((x) => x.key)));
+        const what = of ? whatOf(k.slice(`draft:${of.key}:`.length)) : "A note";
+        const d = draftOf(of && of.key !== key ? `${what} in ${of.vault}` : what, textOf(value));
+        if (d) found.push(d);
+      } else if (v.key !== key && isOf(k, "draft:", key)) {
+        const d = draftOf(whatOf(k.slice(`draft:${key}:`.length)), textOf(value));
+        if (d) found.push(d);
+      }
     }
   }
   return found;
@@ -62,8 +79,8 @@ export async function draftsFor(key: string): Promise<Draft[]> {
  *  with the rest of its store: signOut.ts; and what Vault, run in any other vault, kept of this one). Resolves when the
  *  saved stores are written. */
 export async function forgetDrafts(key: string): Promise<void> {
-  for (const k of keysIn(local(), `${EDITOR_DRAFT_PREFIX}${key}:`)) { try { local()!.removeItem(k); } catch { /* no storage */ } }
-  for (const k of keysIn(session(), `${RETURN_DRAFT_PREFIX}${key}:`)) { try { session()!.removeItem(k); } catch { /* no storage */ } }
+  for (const k of keysIn(local(), EDITOR_DRAFT_PREFIX, key)) { try { local()!.removeItem(k); } catch { /* no storage */ } }
+  for (const k of keysIn(session(), RETURN_DRAFT_PREFIX, key)) { try { session()!.removeItem(k); } catch { /* no storage */ } }
   const saved = deviceSaved();
   await Promise.all(listVaults().filter((v) => v.key !== key).map(async (v) => {
     const s = subjectOf(v.key, "parachute:vault");

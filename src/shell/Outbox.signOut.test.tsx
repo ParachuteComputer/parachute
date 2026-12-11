@@ -101,3 +101,28 @@ describe("signing out with work this device hasn't sent", () => {
     await vi.waitFor(() => expect(listVaults().map((v) => v.key)).toEqual(["letters"]));
   });
 });
+
+describe("which drafts are a vault's", () => {
+  it("a vault whose key only begins with another's (a port) keeps its own drafts when the other goes", async () => {
+    const at = (issuer: string) => saveVault({ issuer, vault: "notes", tokenEndpoint: `${issuer}/oauth/token`, clientId: "c", accessToken: "t", scope: "vault:notes:read", addedAt: "" });
+    at("https://first.example");
+    // (a second and third hub's "notes" are keyed notes@<host>, and the host may carry a port)
+    const plain = at("https://hub.example"), port = at("https://hub.example:8443");
+    expect([plain.key, port.key]).toEqual(["notes@hub.example", "notes@hub.example:8443"]);
+    localStorage.setItem(`${EDITOR_DRAFT_PREFIX}${port.key}:new`, JSON.stringify({ text: "the port's own" }));
+    await saved().put(vaultApplet("letters"), { [`draft:${port.key}:new`]: "the port's in Vault" });
+    expect(await draftsFor(plain.key)).toEqual([]);
+    expect((await draftsFor(port.key)).map((d) => d.words).sort()).toEqual(["the port's in Vault", "the port's own"]);
+    signOutVault(plain);
+    await vi.waitFor(() => expect(listVaults().map((v) => v.key)).not.toContain(plain.key));
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await draftsFor(port.key)).map((d) => d.words).sort()).toEqual(["the port's in Vault", "the port's own"]);
+  });
+
+  it("signing out of the vault Vault runs in names the drafts it kept of other vaults, which go with its store", async () => {
+    // Vault, running in kitchen, with a change begun to a note of letters
+    await saved().put(vaultApplet("kitchen"), { "draft:letters:n9": { text: "Letter to the landlord", at: null } });
+    const words = (await draftsFor("kitchen")).map((d) => `${d.what}: ${d.words}`);
+    expect(words).toContain("A change to a note in letters: Letter to the landlord");
+  });
+});

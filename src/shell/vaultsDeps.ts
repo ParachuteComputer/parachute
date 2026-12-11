@@ -14,6 +14,7 @@ import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
 import { connectorAddress, findVault, hostOf, listVaults, originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
 import { signOutVault } from "../vault/signOut";
+import { draftsFor } from "../vault/drafts";
 import { isMine } from "../vault/whose";
 import { heldLevel, giveBack, appletLevel } from "../vault/reach";
 import { forgetOwnWrite } from "../vault/writeAsk";
@@ -352,6 +353,9 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       await deviceOutbox().ready();
       const waiting = unsentFor(v.key).length;
       if (waiting) throw new Error(`${waiting === 1 ? "One thing you wrote hasn't" : `${waiting} things you wrote haven't`} reached ${v.vault} yet. Send or discard ${waiting === 1 ? "it" : "them"} under Waiting to send, then leave.`);
+      // and a note begun for it and not saved (vault/drafts.ts): leaving would remove it from this device unasked
+      const drafts = (await draftsFor(v.key)).length;
+      if (drafts) throw new Error(`${drafts === 1 ? "A note you began for" : `${drafts} notes you began for`} ${v.vault} ${drafts === 1 ? "isn't" : "aren't"} saved yet. Save or discard ${drafts === 1 ? "it" : "them"}, then leave.`);
       const left = await leaveVault(v);
       // the vault's sign-in ended at Cloud with the membership: it is off this device too, with all it left here
       if (left) signOutVault(v);

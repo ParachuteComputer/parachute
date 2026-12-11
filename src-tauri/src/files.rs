@@ -189,7 +189,7 @@ async fn save<R: Runtime>(app: &AppHandle<R>, name: String, bytes: Vec<u8>, _mim
 async fn save<R: Runtime>(app: &AppHandle<R>, name: String, bytes: Vec<u8>, mime: String) -> Result<String, String> {
     use tauri::Manager;
     let handle = app.try_state::<FilesHandle<R>>().map(|h| h.0.clone()).ok_or("The file plugin isn't registered")?;
-    let part = Part(Some(cache_part(app)?));
+    let part = Part(Some(cache_part(app).await?));
     let tmp = part.path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || std::fs::write(&tmp, &bytes))
         .await
@@ -222,20 +222,27 @@ async fn publish<R: Runtime>(handle: &tauri::plugin::PluginHandle<R>, path: &std
 /// Android: a new file's place in `cache/save/` (the one folder FilesPlugin.kt reads from), and that folder cleared of
 /// what an earlier save left there over an hour ago (the app stopped mid-save).
 #[cfg(target_os = "android")]
-fn cache_part<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
+async fn cache_part<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tauri::Manager;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("save");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save to Downloads: {e}"))?;
-    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    for old in std::fs::read_dir(&dir).map_err(|e| format!("Couldn't save to Downloads: {e}"))?.flatten() {
-        if old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago) {
-            let _ = std::fs::remove_file(old.path());
-        }
-    }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    Ok(dir.join(format!("{nanos}-{}.part", NEXT.fetch_add(1, Ordering::Relaxed))))
+    let part = dir.join(format!("{nanos}-{}.part", NEXT.fetch_add(1, Ordering::Relaxed)));
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)?;
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for old in std::fs::read_dir(&dir)?.flatten() {
+            if old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago) {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        Ok::<_, std::io::Error>(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("Couldn't save to Downloads: {e}"))?;
+    Ok(part)
 }
 
 #[cfg(not(any(desktop, target_os = "android", target_os = "ios")))]
@@ -249,7 +256,8 @@ async fn save<R: Runtime>(_app: &AppHandle<R>, _name: String, _bytes: Vec<u8>, _
 // Download. `download_export` asks the vault for its export itself and writes it to disk as it arrives: a chunk at a time
 // into a temporary file beside where it goes (Downloads on a desktop, the app's Documents on an iPhone, the app's cache
 // on Android, where FilesPlugin.kt copies it into Downloads), then moved into place under a free name. Whatever stops it
-// (the network, a full disk, the app closing) removes the temporary file. The sign-in's token goes only into the request's
+// (the network, a full disk, the page going) removes the temporary file; one left by the app closing mid-way is removed
+// by a later download (after a day in Downloads, an hour in Android's cache). The sign-in's token goes only into the request's
 // Authorization header, marked sensitive, and is never logged or said back.
 
 /// How long the export may go quiet mid-stream before the download is given up.
@@ -267,7 +275,13 @@ pub fn export_url(raw: &str) -> Result<url::Url, String> {
         return refuse();
     }
     let Ok(u) = url::Url::parse(raw) else { return refuse() };
-    let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    // this machine: localhost, ::1 or 127.0.0.0/8 (as the web side's isLoopback, src/vault/address.ts)
+    let loopback = match u.host() {
+        Some(url::Host::Domain(d)) => d == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
     let scheme_ok = u.scheme() == "https" || (u.scheme() == "http" && loopback);
     if !scheme_ok || u.host_str().map_or(true, str::is_empty) || !u.username().is_empty() || u.password().is_some()
         || u.query().is_some() || u.fragment().is_some() || !u.path().ends_with("/api/export")
@@ -394,13 +408,37 @@ fn place_free(part: &mut Part, dir: &std::path::Path, name: &str) -> std::io::Re
     Err(std::io::Error::new(ErrorKind::AlreadyExists, "too many files with this name"))
 }
 
+/// Removes what a download stopped by the app closing left in `dir` (`.<name>.<n>-<k>.part`, older than `age`: one
+/// still being written is younger).
+#[cfg(any(desktop, target_os = "ios", test))]
+fn sweep_parts(dir: &std::path::Path, age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let before = std::time::SystemTime::now() - age;
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') && name.ends_with(".part") && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < before) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// Streams the export at `url` into `dir` as `name` (or a free numbered name), through a hidden temporary file in the
-/// same folder. Removes the temporary file on any error or when dropped mid-way.
+/// same folder. Removes the temporary file on any error or when dropped mid-way; one the app closing left behind is
+/// removed by the next download into the folder after a day.
 #[cfg(any(desktop, target_os = "ios", test))]
 async fn download_into(http: &reqwest::Client, url: url::Url, token: &str, dir: &std::path::Path, name: &str, step: impl FnMut(Progress)) -> Result<Downloaded, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    tokio::fs::create_dir_all(dir).await.map_err(|e| format!("Couldn't save the download: {e}"))?;
+    let swept = dir.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&swept)?;
+        sweep_parts(&swept, std::time::Duration::from_secs(24 * 3600));
+        Ok::<_, std::io::Error>(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("Couldn't save the download: {e}"))?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut part = Part(Some(dir.join(format!(".{name}.{nanos}-{}.part", NEXT.fetch_add(1, Ordering::Relaxed)))));
     if let Some(status) = stream_into(http, url, token, part.path(), step).await? {
@@ -448,7 +486,7 @@ async fn download_to_device<R: Runtime>(app: &AppHandle<R>, http: &reqwest::Clie
 async fn download_to_device<R: Runtime>(app: &AppHandle<R>, http: &reqwest::Client, url: url::Url, token: &str, name: &str, step: impl FnMut(Progress)) -> Result<Downloaded, String> {
     use tauri::Manager;
     let handle = app.try_state::<FilesHandle<R>>().map(|h| h.0.clone()).ok_or("The file plugin isn't registered")?;
-    let part = Part(Some(cache_part(app)?));
+    let part = Part(Some(cache_part(app).await?));
     if let Some(status) = stream_into(http, url, token, part.path(), step).await? {
         return Ok(Downloaded::Answered { status });
     }
@@ -548,14 +586,14 @@ mod tests {
     #[test]
     fn only_a_vaults_export_address_is_fetched_with_a_sign_in() {
         for ok in ["https://hub.example/vault/notes/api/export", "https://cloud.example:8443/vault/a%20b/api/export",
-            "http://127.0.0.1:1939/vault/default/api/export", "http://localhost:1939/api/export", "http://[::1]:1939/api/export"] {
+            "http://127.0.0.1:1939/vault/default/api/export", "http://localhost:1939/api/export", "http://[::1]:1939/api/export", "http://127.0.0.2:1939/api/export"] {
             assert!(export_url(ok).is_ok(), "{ok:?}");
         }
         for bad in [
             "file:///etc/passwd", "http://hub.example/vault/notes/api/export", "https://hub.example/vault/notes/api/notes",
             "https://user:pw@hub.example/api/export", "https://hub.example/api/export?x=1", "https://hub.example/api/export#x",
             "https://hub.example/api/export\r\nX-Evil: 1", "https://hub.example/api/export\u{202e}", "ftp://hub.example/api/export",
-            "http://10.0.0.2/api/export", "http://127.0.0.1.example/api/export", "data:text/plain,x", "", "/api/export",
+            "http://10.0.0.2/api/export", "http://127.0.0.1.example/api/export", "http://[::2]/api/export", "data:text/plain,x", "", "/api/export",
         ] {
             assert!(export_url(bad).is_err(), "{bad:?}");
         }
@@ -722,6 +760,19 @@ mod tests {
         assert_eq!(said, Ok(Downloaded::Answered { status: 401 }));
         assert_eq!(seen.await.unwrap(), "Bearer old");
         assert!(listing(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_part_the_app_closing_left_is_swept_after_a_day_and_nothing_else() {
+        let dir = temp_dir("sweep");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+        for (n, at) in [(".vault.tar.1-0.part", Some(old)), (".vault.tar.2-0.part", None), ("vault.part", Some(old)), ("notes.tar", Some(old))] {
+            let f = std::fs::File::create(dir.join(n)).unwrap();
+            if let Some(t) = at { f.set_modified(t).unwrap(); }
+        }
+        sweep_parts(&dir, std::time::Duration::from_secs(24 * 3600));
+        assert_eq!(listing(&dir), vec![".vault.tar.2-0.part".to_string(), "notes.tar".to_string(), "vault.part".to_string()]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
