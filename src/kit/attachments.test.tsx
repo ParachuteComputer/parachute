@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "./attachments";
 import { Note } from "./parts-note";
-import type { Attachment as AttType } from "../applet/files";
+import { normalizeAttachments, type Attachment as AttType } from "../applet/files";
 
 const photo1: AttType = {
   id: "a1",
@@ -144,6 +144,25 @@ describe("Attachment kit parts & useAttachments", () => {
     expect(screen.getAllByRole("button", { name: /^Play / })).toHaveLength(2);
     expect(screen.getByText(/30:00/)).toBeTruthy();
     expect(screen.getByText(/20:00/)).toBeTruthy();
+  });
+
+  it("<Attachments>: a recording sent in parts says how many parts have their words; all still pending says nothing", async () => {
+    const part = (i: number, st: AttType["transcribeStatus"], p?: AttType["transcribeProgress"]): AttType => ({ ...memo, id: `p${i}`, path: `2026-12-11/rec-${i}.webm`, name: `rec-${i}.webm`, seconds: 600, segment: i, createdAt: "2026-12-11T10:00:00Z", transcribeStatus: st, ...(p ? { transcribeProgress: p } : {}) });
+    const show = async (list: AttType[]) => {
+      cleanup();
+      (globalThis as unknown as { parachute: unknown }).parachute = {
+        vault: { attachments: vi.fn(async () => list) },
+        audio: { play: vi.fn(), now: () => null, onState: () => () => {}, state: async () => null },
+      };
+      render(<Attachments record="r1" />);
+      await screen.findByRole("button", { name: "Play rec-0.webm" });
+      return screen.queryByRole("status")?.textContent ?? null;
+    };
+    expect(await show([part(0, "done"), part(1, "done"), part(2, "pending")])).toBe("Transcribing 2 of 3…");
+    // a hub with no engine leaves every part pending: no claim of work going on
+    expect(await show([part(0, "pending"), part(1, "pending"), part(2, "pending")])).toBeNull();
+    // none done, the hub working the first in windows: its own count
+    expect(await show([part(0, "transcribing", { done: 4, of: 9 }), part(1, "pending"), part(2, "pending")])).toBe("Transcribing 4 of 9…");
   });
 
   it("<Attachments onRemove> offers Remove on pictures too, and reads the list again after", async () => {
@@ -313,5 +332,46 @@ describe("Attachment kit parts & useAttachments", () => {
     // Tapping stored file link opens shared viewer
     fireEvent.click(screen.getByText("report.pdf"));
     expect(viewMock).toHaveBeenCalledWith("r1", "/api/storage/2026-12-11/report.pdf", undefined);
+  });
+
+  it("renders transcribe_progress ('Transcribing 4 of 9…') in <Player>, <Attachment>, and <Attachments> from normalized metadata", async () => {
+    const normalized = normalizeAttachments(
+      [
+        {
+          id: "a-prog",
+          path: "2026-12-12/long-talk.ogg",
+          mimeType: "audio/ogg",
+          size: 24000,
+          metadata: {
+            seconds: 540,
+            transcribe_status: "transcribing",
+            transcribe_progress: { done: 4, of: 9 },
+          },
+        },
+      ],
+      { id: "r9" },
+    );
+    expect(normalized[0].transcribeStatus).toBe("transcribing");
+    expect(normalized[0].transcribeProgress).toEqual({ done: 4, of: 9 });
+
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { attachments: vi.fn(async () => normalized) },
+      audio: { now: () => null, onState: () => () => {}, state: async () => null },
+    };
+
+    const { rerender } = render(<Player of={normalized[0]} />);
+    expect(screen.getByRole("status").textContent).toBe("Transcribing 4 of 9…");
+
+    // Works for transcribe_status: "pending" + transcribe_progress too
+    rerender(<Attachment of={{ ...normalized[0], transcribeStatus: "pending" }} as="row" />);
+    expect(screen.getByRole("status").textContent).toBe("Transcribing 4 of 9…");
+
+    // Thumb tile shows progress cleanly too
+    rerender(<Attachment of={normalized[0]} as="thumb" />);
+    expect(screen.getByText(/Transcribing 4 of 9…/)).toBeTruthy();
+
+    // <Attachments> preserves transcribe_progress on audio rows
+    rerender(<Attachments record="r9" />);
+    expect(await screen.findByText("Transcribing 4 of 9…")).toBeTruthy();
   });
 });

@@ -1,27 +1,23 @@
-# A record's files on screen: one viewer, one player, ready-made parts (T-684 Phase 1 slice 2)
+# Recording says up front whether the words will come (T-701 A1a)
 
-**What is judged:** two lines of applet code (`<Note>` and `<Attachments add />`) show a record's words, its other
-photos as a grid, and its sound as a player; a tap opens the app's own full-screen viewer, and a sound keeps playing
-when the applet is left. Look at: no photo drawn twice, the viewer's swipe, and the line above the bar.
+**What is judged:** before anyone records, Capture says when this Parachute can't transcribe, and that the recording
+is still saved; a long recording the hub transcribes in windows says how far it has got. Look at: the line under the
+Save / Say it row, and "Transcribing 4 of 9…" in the recording's drawer.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core 0.9.0> WALKTHROUGH_DIR=walkthrough/t684 npx playwright test
-e2e/attachments.spec.ts --project=phone`. It starts a throwaway hub (`e2e/hub.ts`) and opens the Photo Journal applet
-(`e2e/fixtures/photo-journal.tsx`). The screenshots are from that run. (The hub keeps no name given with a file, so
-files show under the hub's own stored names.)
+**Run it:** `PARACHUTE_CORE=<parachute-core 0.8.0 or 0.9.1> WALKTHROUGH_DIR=walkthrough/t701 npx playwright test
+e2e/capture.spec.ts --project=phone -g "transcription:"`. It starts a throwaway hub with no transcription engine
+(`e2e/hub.ts`), so its `GET /api/vault` says `transcription: { enabled: false }`. The test hubs have no engine, so for
+step 2 the test gives that one note's attachment list the progress a hub with an engine writes (`transcribe_progress`).
 
-1. **Two lines, the whole record** (`walkthrough/t684/06-player.png`)
-   Say: "The note draws its words and the photo written into it. Under it, Attachments shows the two other photos
-   and the voice memo. The photo the note already shows isn't drawn again."
+1. **Before recording** (`walkthrough/t701/01-notice.png`)
+   Say: "This Parachute has no transcription engine. Capture says so before you record: it can't transcribe right
+   now, and recordings are still saved. A hub that works shows nothing here."
 
-2. **The app's viewer** (`walkthrough/t684/05-viewer.png`)
-   Say: "A tap on a photo opens the app's own viewer, outside the applet. One of two: swipe or the arrows for the
-   next, plus and minus to zoom, Save to keep a copy. Every applet gets this without writing it."
+2. **A long recording on its way** (`walkthrough/t701/02-progress.png`)
+   Say: "A long recording the hub transcribes in pieces says how far it has got: four of nine."
 
-3. **One sound at a time** (`walkthrough/t684/06-player.png`)
-   Say: "Play goes to the app's one player: any length, fetched by the app, and starting another sound stops this one."
-
-4. **It plays on** (`walkthrough/t684/07-playing-line.png`)
-   Say: "Leave the applet and it keeps playing, with Pause and Stop above the bar."
-
-Not shown: text files read in the viewer and an SVG refused as a picture, offered as text or Save (unit-tested in
-`src/shell/mediaViewer.test.tsx`). A website applet draws the same viewer on its own page (`packages/applet-kit/src/web.test.ts`, in jsdom).
+Not shown, unit-tested: the same line on the app's recorder sheet for any applet that records (`src/views/DeviceSheets.test.tsx`);
+Settings → a vault's details reads "Transcription: Remote server", "Off" or "Not working"; engine names
+(`whisper-cpp`, `scribe-http`, `workers-ai`) never show (`src/vault/transcription.test.ts`). A hub that says
+outright it is off or broken (the newer `available` / `reason` fields) gets no `transcribe: true`, and its own fix is
+shown (`src/applet/captureApplet.test.tsx`).

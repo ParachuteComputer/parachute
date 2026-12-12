@@ -1,0 +1,199 @@
+// Whether a vault can transcribe, in one vocabulary, and how far a long recording's words have got (T-701 A1a).
+//
+// What hubs send in `GET /api/vault` → `transcription` (checked against parachute-core, 12-12):
+//   - core 0.8 / 0.9.0, self-host: `{ enabled, provider? }`, provider one of whisper-cpp, transcribe-cpp,
+//     parakeet-mlx, onnx-asr (local engines) or scribe-http (a remote one);
+//   - core 0.9.1+: `{ enabled, provider?: "local" | "http", long_audio? }`; `enabled: false` covers off, no engine
+//     installed and a broken engine alike;
+//   - Cloud: `{ enabled, minutes_remaining }` (its own landing; its `/api/vault` carries none); Workers AI is `workers-ai`;
+//   - older hubs: no `transcription` at all. That is "unknown", never "off".
+// The newer readiness fields the design adds (`available`, `reason`, `hint`) are read when a hub sends them.
+// A hub that can't transcribe still takes the recording; on 0.9.1+ it marks the attachment failed with a reason and
+// can retry it once fixed, so the app keeps asking (`askTranscribe`) unless the hub says outright it is off or broken.
+
+export type TranscriptionProvider = "local" | "http" | "cloud" | "off";
+export type TranscriptionState = "ready" | "off" | "broken" | "unknown";
+export type TranscribeStatus = "pending" | "transcribing" | "done" | "failed" | "skipped";
+export interface TranscribeProgress { done: number; of: number }
+
+export interface TranscriptionReadiness {
+  state: TranscriptionState;
+  /** `local` | `http` | `cloud` | `off`, or null when the hub doesn't say. */
+  provider: TranscriptionProvider | null;
+  /** Plain words for the provider ("On this device", "Remote server", "Cloud", "Off"), never an engine's own name. */
+  providerLabel: string | null;
+  /** The hub's reason when it can't (`off`, `missing_provider`, `engine_broken`), or null. */
+  reason: string | null;
+  /** The hub's own fix, when it gives one and transcription is off or broken. */
+  hint: string | null;
+  /** The hub transcribes a long recording itself, window by window. */
+  longAudio: boolean;
+  /** Ask the hub for words with a recording (`transcribe: true`). False only when the hub said it is off or broken. */
+  askTranscribe: boolean;
+}
+
+/** What an applet reads in `GET /api/vault` → `transcription` (the shell's own answer, already in this vocabulary). */
+export interface VaultTranscriptionInfo {
+  state: TranscriptionState;
+  enabled: boolean;
+  provider: TranscriptionProvider | null;
+  provider_label: string | null;
+  reason: string | null;
+  hint: string | null;
+  long_audio: boolean;
+  ask_transcribe: boolean;
+  /** The line to show before recording when it can't transcribe; null when it can or isn't known. */
+  notice: string | null;
+}
+
+const PROVIDERS: Record<string, TranscriptionProvider> = {
+  local: "local", "whisper-cpp": "local", "transcribe-cpp": "local", "parakeet-mlx": "local", "onnx-asr": "local",
+  http: "http", "scribe-http": "http",
+  cloud: "cloud", "workers-ai": "cloud",
+  off: "off",
+};
+const LABELS: Record<TranscriptionProvider, string> = { local: "On this device", http: "Remote server", cloud: "Cloud", off: "Off" };
+const BROKEN = new Set(["engine_broken"]);
+const STATUSES = new Set<TranscribeStatus>(["pending", "transcribing", "done", "failed", "skipped"]);
+const isPlain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+
+/** A provider name, new or legacy, in the one vocabulary; null when it isn't one we know. */
+export function normalizeTranscriptionProvider(raw: unknown): TranscriptionProvider | null {
+  return typeof raw === "string" ? PROVIDERS[raw.trim().toLowerCase()] ?? null : null;
+}
+
+/** Plain words for a provider name; an unknown one is "Transcription service", never its raw name. */
+export function transcriptionProviderLabel(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const p = normalizeTranscriptionProvider(raw);
+  return p ? LABELS[p] : "Transcription service";
+}
+
+export const UNKNOWN_READINESS: TranscriptionReadiness = Object.freeze({
+  state: "unknown", provider: null, providerLabel: null, reason: null, hint: null, longAudio: false, askTranscribe: true,
+});
+
+const cleanHint = (raw: unknown): string | null => {
+  if (typeof raw !== "string") return null;
+  const s = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  return s || null;
+};
+
+/** Readiness from a `GET /api/vault` body: its `transcription`. Missing fields read as unknown. */
+export function parseTranscriptionCapability(body: unknown): TranscriptionReadiness {
+  const t = isPlain(body) ? body.transcription : null;
+  if (!isPlain(t)) return UNKNOWN_READINESS;
+  const provider = normalizeTranscriptionProvider(t.provider) ?? (typeof t.minutes_remaining === "number" ? "cloud" : null);
+  const reason = typeof t.reason === "string" && t.reason.trim() ? t.reason.trim().toLowerCase() : null;
+
+  let state: TranscriptionState;
+  // said outright: off or broken, so don't ask (a bare `enabled: false` is not this: see the header)
+  let said = true;
+  if (t.state === "broken" || (reason && BROKEN.has(reason))) state = "broken";
+  else if (t.available === true || t.state === "ready") state = "ready";
+  else if (t.available === false || t.state === "off" || provider === "off" || reason) state = "off";
+  else if (t.enabled === true) state = "ready";
+  else if (t.enabled === false) { state = "off"; said = false; }
+  else if (provider) state = "ready";
+  else return UNKNOWN_READINESS;
+
+  const ask = typeof t.ask_transcribe === "boolean" ? t.ask_transcribe : state === "ready" || !said;
+  const down = state === "off" || state === "broken";
+  return {
+    state,
+    provider,
+    providerLabel: provider ? LABELS[provider] : transcriptionProviderLabel(t.provider),
+    reason,
+    hint: down ? cleanHint(t.hint ?? t.fix_hint ?? t.fix_command) : null,
+    longAudio: t.long_audio === true,
+    askTranscribe: ask,
+  };
+}
+
+/** The line to show before recording when the vault can't transcribe; null when it can or it isn't known. */
+export function transcriptionNotice(r: TranscriptionReadiness | null | undefined): string | null {
+  if (!r || (r.state !== "off" && r.state !== "broken")) return null;
+  const first = r.state === "broken" ? "Transcription isn't working on this Parachute."
+    : r.reason || r.provider === "off" ? "Transcription is off on this Parachute."
+    : "This Parachute can't transcribe right now.";
+  return [first, "Recordings are still saved.", r.hint].filter(Boolean).join(" ");
+}
+
+/** A short status for Settings: "On this device", "Off", "Not working"; null when unknown. */
+export function transcriptionStatusLabel(r: TranscriptionReadiness | null | undefined): string | null {
+  if (!r || r.state === "unknown") return null;
+  if (r.state === "broken") return "Not working";
+  if (r.state === "off") return r.reason || r.provider === "off" ? "Off" : "Not available";
+  return r.providerLabel ?? "On";
+}
+
+/** The shell's answer to an applet's `GET /api/vault` → `transcription`. */
+export function toVaultTranscriptionInfo(r: TranscriptionReadiness): VaultTranscriptionInfo {
+  return {
+    state: r.state,
+    enabled: r.state === "ready",
+    provider: r.provider,
+    provider_label: r.providerLabel,
+    reason: r.reason,
+    hint: r.hint,
+    long_audio: r.longAudio,
+    ask_transcribe: r.askTranscribe,
+    notice: transcriptionNotice(r),
+  };
+}
+
+/** An attachment's `transcribe_status`, or null. */
+export function parseTranscribeStatus(raw: unknown): TranscribeStatus | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase() as TranscribeStatus;
+  return STATUSES.has(s) ? s : null;
+}
+
+/** An attachment's `transcribe_progress: { done, of }`, or null. */
+export function parseTranscribeProgress(raw: unknown): TranscribeProgress | null {
+  if (!isPlain(raw) || typeof raw.done !== "number" || typeof raw.of !== "number") return null;
+  if (!Number.isFinite(raw.done) || !Number.isFinite(raw.of)) return null;
+  const of = Math.floor(raw.of);
+  if (of <= 0) return null;
+  return { done: Math.min(of, Math.max(0, Math.floor(raw.done))), of };
+}
+
+/** The line for a sound whose words are coming: "Transcribing 4 of 9…", "Transcribing…", "Transcription failed". A bare
+ *  `pending` says nothing: on a hub with no engine it can stay pending, and the note's own line already says it waits. */
+export function formatTranscribeStatus(status: unknown, progress: unknown): string | null {
+  const s = parseTranscribeStatus(status);
+  const p = parseTranscribeProgress(progress);
+  if (p && (s === "transcribing" || s === "pending" || !s)) return `Transcribing ${p.done} of ${p.of}…`;
+  if (s === "transcribing") return "Transcribing…";
+  if (s === "failed") return "Transcription failed";
+  return null;
+}
+
+// ── What this session knows per vault: filled from the `GET /api/vault` shape.ts already makes, so no extra calls ──
+
+const known = new Map<string, TranscriptionReadiness>();
+const listeners = new Set<() => void>();
+const notify = () => { for (const cb of listeners) { try { cb(); } catch { /* the listener's own trouble */ } } };
+
+/** Keep what a `GET /api/vault` body says (`vaultApi`: the vault's `…/api`). */
+export function noteVaultTranscription(vaultApi: string, body: unknown): TranscriptionReadiness {
+  const r = parseTranscriptionCapability(body);
+  const was = known.get(vaultApi);
+  known.set(vaultApi, r);
+  if (!was || JSON.stringify(was) !== JSON.stringify(r)) notify();
+  return r;
+}
+
+/** What this session knows of a vault's transcription, without asking it. */
+export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | null => known.get(vaultApi) ?? null;
+
+export function subscribeTranscription(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
+}
+
+/** Forget it all (tests, and with shape.ts's own forgetting). */
+export function forgetTranscriptions(): void {
+  known.clear();
+  notify();
+}

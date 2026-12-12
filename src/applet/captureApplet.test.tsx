@@ -23,6 +23,9 @@ import { useQueued, type Queued } from "../kit/queued";
 import { when } from "../kit/when";
 import { RECORD_GONE } from "./modules/vault";
 import { ulid } from "../vault/outbox/ulid";
+import { parseTranscriptionCapability, toVaultTranscriptionInfo } from "../vault/transcription";
+/** What the shell answers an applet's GET /api/vault with, for a hub that sends `t`. */
+const shellSays = (t: Record<string, unknown>) => toVaultTranscriptionInfo(parseTranscriptionCapability({ transcription: t }));
 
 configure({ asyncUtilTimeout: 8000 });
 
@@ -87,6 +90,8 @@ const vault = {
     return out(change(id, c));
   }),
   attach: vi.fn(async (id: string) => { const r = byId(id); if (!r || !r.path.startsWith("Inbox/")) throw Object.assign(new Error("it may attach files only to notes it may change"), { status: 403 }); return {}; }),
+  vaultInfo: vi.fn(async () => ({ name: HERE }) as Record<string, unknown>),
+  attachments: vi.fn(async () => [] as Record<string, unknown>[]),
   queue: vi.fn(async (r: Record<string, unknown>, o?: { after?: string[]; madeAt?: string }) => {
     const id = ulid();
     if ("id" in r && typeof r.id === "string") {
@@ -149,8 +154,8 @@ const keptHere = new Map<string, unknown>();
 const saved = { get: (k: string) => keptHere.get(k), set: vi.fn((k: string, v: unknown) => { if (v === null) keptHere.delete(k); else keptHere.set(k, v); }) };
 /** The shell's recorder: on Send it made the voice note through `note` and attached the recording to it. */
 const voice = {
-  record: vi.fn(async (o: { note?: (body: string, at: Date) => Promise<{ id: string }> }) => {
-    const made = await o.note!("_Transcript pending (part 1)._", new Date("2026-12-04T09:30:00Z"));
+  record: vi.fn(async (o: { note?: (body: string, at: Date) => Promise<{ id: string }>; transcribe?: boolean }) => {
+    const made = await o.note!(o.transcribe === false ? "" : "_Transcript pending (part 1)._", new Date("2026-12-04T09:30:00Z"));
     await vault.attach(made.id);
     return { note: made, type: "audio/ogg", duration: 12, parts: 1 };
   }),
@@ -189,7 +194,11 @@ async function capture(text: string) {
 const paths = () => [...recs.keys()].sort();
 async function settle() { await screen.findByRole("heading", { name: "Capture" }); await waitFor(() => expect(vault.queryRecords.mock.calls.length + vaults.query.mock.calls.length).toBeGreaterThan(0)); }
 
-beforeEach(() => { recs = new Map(); keptHere.clear(); queuedItems = []; n = 0; });
+beforeEach(() => {
+  recs = new Map(); keptHere.clear(); queuedItems = []; n = 0;
+  vault.vaultInfo.mockResolvedValue({ name: HERE });
+  vault.attachments.mockResolvedValue([]);
+});
 afterEach(() => { cleanup(); toasts.length = 0; vi.clearAllMocks(); });
 
 describe("Capture with nothing set", () => {
@@ -780,6 +789,93 @@ describe("Capture's long recordings", () => {
     const drawer = await screen.findByRole("dialog");
     await within(drawer).findByText("The queen lays in spring.");
     expect(await within(drawer).findByLabelText("Play Bee course")).toBeTruthy();
+  });
+
+  it("shows a calm notice before recording when transcription is off and saves audio cleanly without transcribe: true", async () => {
+    vault.vaultInfo.mockResolvedValue({
+      name: HERE,
+      transcription: shellSays({ available: false, reason: "off", provider: "off" }),
+    });
+    kept = [keptRec()];
+    render(<Capture />);
+    await settle();
+    expect(await screen.findByText("Transcription is off on this Parachute. Recordings are still saved.")).toBeTruthy();
+
+    // Quick voice note stays enabled, skips transcribe: true, and saves cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
+    await waitFor(() => expect(voice.record).toHaveBeenCalledWith(expect.objectContaining({ transcribe: false })));
+    expect(await screen.findByText(/Audio saved without transcription\./)).toBeTruthy();
+
+    // Long recording drawer also shows the notice and sends with transcribe: false
+    fireEvent.click(await screen.findByText("Bee course"));
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByText("Transcription is off on this Parachute. Recordings are still saved.")).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Send to your vault" }));
+    await waitFor(() => expect(attachRecording).toHaveBeenCalled());
+    expect(attachRecording.mock.calls[0][2]).toMatchObject({ transcribe: false });
+    expect(toasts.some((t) => !t.error && /Audio saved without transcription\./.test(t.text))).toBe(true);
+  });
+
+  it("shows a calm notice with fix hint when transcription is engine_broken and still records safely", async () => {
+    vault.vaultInfo.mockResolvedValue({
+      name: HERE,
+      transcription: shellSays({ available: false, reason: "engine_broken", provider: "whisper-cpp", hint: "Reinstall whisper in Box settings." }),
+    });
+    render(<Capture />);
+    await settle();
+    const notice = await screen.findByText(
+      "Transcription isn't working on this Parachute. Recordings are still saved. Reinstall whisper in Box settings.",
+    );
+    expect(notice).toBeTruthy();
+    expect(notice.textContent).not.toContain("whisper-cpp");
+
+    fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
+    await waitFor(() => expect(voice.record).toHaveBeenCalledWith(expect.objectContaining({ transcribe: false })));
+    expect(await screen.findByText(/Audio saved without transcription\./)).toBeTruthy();
+  });
+
+  it("a hub with no engine (bare `enabled: false`, all core sends today): the notice, and it still asks", async () => {
+    vault.vaultInfo.mockResolvedValue({ name: HERE, transcription: shellSays({ enabled: false }) });
+    render(<Capture />);
+    await settle();
+    expect(await screen.findByText("This Parachute can't transcribe right now. Recordings are still saved.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
+    await waitFor(() => expect(voice.record).toHaveBeenCalled());
+    expect(voice.record.mock.calls[0][0]).not.toHaveProperty("transcribe", false);
+    // saved, and no promise of words the hub said it can't give
+    expect((await screen.findByRole("status")).textContent).toMatch(/Saved 12 s of voice to Inbox\.(?! The words)/);
+  });
+
+  it("shows no notice and asks for transcription when hub is ready or omits capability fields (core 0.8.0)", async () => {
+    vault.vaultInfo.mockResolvedValue({ name: HERE, transcription: shellSays({ enabled: true, provider: "local", long_audio: true }) });
+    render(<Capture />);
+    await settle();
+    expect(screen.queryByText(/Recordings are still saved/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
+    await waitFor(() => expect(voice.record).toHaveBeenCalled());
+    expect(voice.record.mock.calls[0][0]).not.toHaveProperty("transcribe", false);
+  });
+
+  it("renders transcribe_progress ('Transcribing 4 of 9…') in Capture's opened recording view", async () => {
+    const note = make({ path: "Recordings/2026/12-12/10-00 Long talk", body: "# Long talk", types: ["recording"] });
+    vault.attachments.mockResolvedValue([
+      {
+        id: "att-long",
+        path: "2026-12-12/long-talk.ogg",
+        name: "long-talk.ogg",
+        type: "audio/ogg",
+        kind: "audio",
+        size: 120000,
+        embed: "![long-talk.ogg](/api/storage/2026-12-12/long-talk.ogg)",
+        recordId: note.id,
+        transcribeStatus: "transcribing",
+        transcribeProgress: { done: 4, of: 9 },
+      },
+    ]);
+    (kit.ready as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ open: { note: { id: note.id, path: note.path }, screen: "home" } });
+    render(<Capture />);
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("Transcribing 4 of 9…")).toBeTruthy();
   });
 });
 void act;

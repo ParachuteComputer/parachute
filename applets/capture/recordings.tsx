@@ -9,7 +9,24 @@
 // A recording's note handed to Capture (open-with offers it to a copy of Capture through `opens`; Parachute's own are
 // not open-with's to offer, so there it opens in Vault) shows here: its words, and the sound when this device has it.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Field, link, List, Loading, Note, Problem, toast, vault, voice, when, type Queued } from "parachute";
+import { Button, Drawer, Field, link, List, Loading, Note, Problem, toast, vault, voice, when, type Attachment, type Queued, type VaultInfo } from "parachute";
+
+/** Whether this vault transcribes, as the app says it (`vault.vaultInfo().transcription`): `ask` is whether to ask for
+ *  words with a recording, `notice` the line to show before recording when it can't. An app that doesn't say: ask. */
+export type TranscriptionInfo = { ask: boolean; notice: string | null };
+export const DEFAULT_TX: TranscriptionInfo = { ask: true, notice: null };
+export function readTranscription(info: VaultInfo | null | undefined): TranscriptionInfo {
+  const t = info?.transcription;
+  return {
+    ask: typeof t?.ask_transcribe === "boolean" ? t.ask_transcribe : true,
+    notice: typeof t?.notice === "string" && t.notice ? t.notice : null,
+  };
+}
+
+/** "Transcribing 4 of 9…" while the hub writes a sound's words (the shell reads its `transcribe_progress`), else null. */
+const transcribing = (a: Attachment) => a.transcribeProgress && a.transcribeStatus !== "done" && a.transcribeStatus !== "failed"
+  ? `Transcribing ${a.transcribeProgress.done} of ${a.transcribeProgress.of}…`
+  : a.transcribeStatus === "transcribing" ? "Transcribing…" : null;
 
 export type Kept = { id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string; state: "recording" | "paused" | "done";
   stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true } };
@@ -74,7 +91,7 @@ export const RECORDING_CSS = `
 
 /** The long recorder: what this device keeps, the one going now, and what to do with each. `has` is false in an app
  *  older than the long recorder (before 12-01): Capture then has only its quick voice note. */
-export function useRecorder(queued: readonly Queued[] = []) {
+export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInfo = DEFAULT_TX) {
   const has = typeof voice?.start === "function" && typeof vault.attachRecording === "function";
   const [recs, setRecs] = useState<Kept[] | null>(has ? null : []);
   const [failed, setFailed] = useState<unknown>(null);
@@ -150,7 +167,7 @@ export function useRecorder(queued: readonly Queued[] = []) {
       noteId = q.id;
       after = [q.queuedId ?? q.id];
     }
-    await vault.queueAttachRecording!(noteId, r.id, { transcribe: true, ...(after ? { after } : {}) });
+    await vault.queueAttachRecording!(noteId, r.id, { transcribe: r.sent ? r.sent.transcribe : tx.ask, ...(after ? { after } : {}) });
     toast("Kept on this device. It goes to your vault when it can be reached.");
   };
   const send = async (r: Kept, name: string) => {
@@ -163,7 +180,9 @@ export function useRecorder(queued: readonly Queued[] = []) {
       if (typeof navigator !== "undefined" && navigator.onLine === false && canQueueRecording()) {
         await queueSend(r, named);
       } else {
-        const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: true, onProgress: (p: { sent: number; parts: number }) => setSending((s) => ({ ...s, [r.id]: p })) });
+        // a send that began goes on as it began: its parts' places in the note wait for words only if they were asked
+        const ask = r.sent ? r.sent.transcribe : tx.ask;
+        const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: ask, onProgress: (p: { sent: number; parts: number }) => setSending((s) => ({ ...s, [r.id]: p })) });
         // a send that began goes on onto the same note (the vault out of reach queues automatically); a new
         // note only when that one isn't there any more
         if (!r.sent) {
@@ -176,7 +195,7 @@ export function useRecorder(queued: readonly Queued[] = []) {
             await onto(madeNoteId);
           });
         }
-        toast("Sent to your vault. Its words follow, part by part.");
+        toast(!ask ? "Sent to your vault. Audio saved without transcription." : tx.notice ? "Sent to your vault." : "Sent to your vault. Its words follow, part by part.");
       }
     } catch (e: any) {
       if (isOffline(e) && canQueueRecording()) {
@@ -192,7 +211,7 @@ export function useRecorder(queued: readonly Queued[] = []) {
   const remove = async (r: Kept) => {
     try { await voice.remove!(r.id); setOpenId(null); await load(); toast("Removed from this device."); } catch (e: any) { toast(`Not removed: ${e?.message ?? e}`, { error: true }); }
   };
-  return { has, recs, failed, live, levels, busy, openId, setOpenId, sending, queuedByRec, load, start, record, pause, stop, rename, send, remove };
+  return { has, recs, failed, live, levels, busy, openId, setOpenId, sending, queuedByRec, tx, load, start, record, pause, stop, rename, send, remove };
 }
 export type Recorder = ReturnType<typeof useRecorder>;
 
@@ -262,6 +281,7 @@ export function RecordingList({ r }: { r: Recorder }) {
         <Player rec={opened} />
         <Field label="Name" placeholder="What is it?" value={name} onChange={setName} action="Rename" onAction={(t: string) => void r.rename(opened, t)} clearOnAction={false} />
         {openedQueued && <p className="rec-facts">Kept on this device. It goes to your vault when it can be reached.</p>}
+        {!opened.sent?.done && !openedQueued && r.tx.notice && <p className="rec-facts">{r.tx.notice}</p>}
         {sure && openedQueued && <p className="rec-facts">This recording is still waiting to be sent to your vault. Removing it cancels sending it.</p>}
         {opened.state === "done" && <div className="rec-actions">
           {opened.sent?.elsewhere || openedQueued ? null : opened.sent?.done
@@ -279,13 +299,17 @@ export function RecordingList({ r }: { r: Recorder }) {
  *  its sound when this device still has the recording. */
 export function OpenedRecording({ id, r, close }: { id: string; r: Recorder; close: () => void }) {
   const [rec, setRec] = useState<{ id: string; path: string; body?: string } | null | undefined>(undefined);
+  const [atts, setAtts] = useState<Attachment[]>([]);
   const [failed, setFailed] = useState<unknown>(null);
   useEffect(() => {
     let on = true;
-    setRec(undefined); setFailed(null);
+    setRec(undefined); setAtts([]); setFailed(null);
     vault.getRecord(id).then((x: { id: string; path: string; body?: string } | null) => { if (on) setRec(x); }, (e: unknown) => { if (on) setFailed(e); });
+    if (typeof vault.attachments === "function") vault.attachments(id).then((list: Attachment[]) => { if (on && Array.isArray(list)) setAtts(list); }, () => {});
     return () => { on = false; };
   }, [id]);
+  // how far its words have got, as the vault says when it opens (a long one the hub transcribes in windows)
+  const audioProgress = atts.filter((a) => a.kind === "audio").map(transcribing).find((x): x is string => !!x) ?? null;
   const kept = r.recs?.find((x) => x.sent?.note === id && !x.sent.elsewhere) ?? null;
   const title = rec ? rec.path.slice(rec.path.lastIndexOf("/") + 1) : "Recording";
   return <Drawer open onClose={close} title={title}>
@@ -295,6 +319,7 @@ export function OpenedRecording({ id, r, close }: { id: string; r: Recorder; clo
         : rec === null ? <p className="rec-facts">This recording's note isn't in this vault any more.</p>
         : <>
           {kept && <Player rec={kept} />}
+          {audioProgress && <p className="rec-facts">{audioProgress}</p>}
           <Note id={rec.id} path={rec.path} body={rec.body ?? ""} />
         </>}
       {kept && !kept.sent?.done && <Button kind="primary" onClick={() => { close(); r.setOpenId(kept.id); }}>Send the rest</Button>}

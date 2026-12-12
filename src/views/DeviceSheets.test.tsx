@@ -207,4 +207,37 @@ describe("PickSheet camera option (T-684 Phase 1)", () => {
     expect(input.getAttribute("accept")).toBe("image/*");
     expect(screen.getByRole("button", { name: "Take a photo" })).toBeTruthy();
   });
+
+  it("shows a calm transcription readiness notice in RecorderSheet without blocking recording", async () => {
+    const spool = memorySpool();
+    setRecorderBackend(webRecorder(spool, {
+      can: () => true,
+      open: async () => ({ getTracks: () => [{ stop() {} }], getAudioTracks: () => [{ addEventListener() {} }] }) as unknown as MediaStream,
+      recorder: () => {
+        const listeners: (() => void)[] = [];
+        const r = {
+          state: "inactive", mimeType: "audio/webm", ondataavailable: null as ((e: { data: Blob }) => void) | null, onerror: null,
+          start() { r.state = "recording"; }, pause() {}, resume() {},
+          stop() { if (r.state === "inactive") return; r.state = "inactive"; r.ondataavailable?.({ data: new Blob(["ok"]) }); listeners.splice(0).forEach((f) => f()); },
+          addEventListener(_: string, f: () => void) { listeners.push(f); },
+        };
+        return r as unknown as MediaRecorder;
+      },
+      mime: () => "audio/webm", meter: () => null, hold: () => () => {}, elsewhere: async () => false, awake: async () => () => {}, now: () => performance.now(),
+    }));
+    try {
+      const notice = "Transcription is off on this Parachute. Recordings are still saved.";
+      function Sheet() {
+        const d = useDeviceSheets("Capture", true, "kitchen|cap-tx-off", undefined, notice);
+        return createElement("div", null, createElement("button", { onClick: () => void d.record(60) }, "Rec"), d.ui);
+      }
+      render(createElement(Sheet));
+      screen.getByText("Rec").click();
+      await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+      expect(screen.getByText(notice)).toBeTruthy();
+      screen.getByRole("button", { name: "Cancel" }).click();
+    } finally {
+      setRecorderBackend(null);
+    }
+  });
 });

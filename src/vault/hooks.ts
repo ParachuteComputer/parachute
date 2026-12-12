@@ -1,14 +1,44 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { VaultServerError, VaultUnreachableError, type Note } from "@openparachute/surface-client";
-import { listVaults, subscribeVaults, type VaultRecord } from "./store";
+import { listVaults, subscribeVaults, vaultUrlOf, type VaultRecord } from "./store";
 import { clientFor } from "./client";
 import { failureNow, failureOf } from "./failure";
 import { SIGN_IN_ENDED_ANY } from "../copy/signInEnded";
+import { noteVaultTranscription, subscribeTranscription, transcriptionKnown, UNKNOWN_READINESS, type TranscriptionReadiness } from "./transcription";
 
 export const useVaults = (): VaultRecord[] => useSyncExternalStore(subscribeVaults, () => listVaults(), () => []);
 export function useVault(key: string | undefined): VaultRecord | null {
   const list = useVaults();
   return list.find((r) => r.key === key) ?? null;
+}
+
+const vaultApiOf = (rec: VaultRecord | null | undefined): string | null => {
+  if (!rec) return null;
+  try {
+    return `${vaultUrlOf(rec).replace(/\/+$/, "")}/api`;
+  } catch {
+    return null;
+  }
+};
+
+/** Reactive transcription readiness for a vault (reads session cache from `GET /api/vault`, fetching once if unknown). */
+export function useTranscriptionReadiness(rec: VaultRecord | null | undefined): TranscriptionReadiness {
+  const vaultApi = vaultApiOf(rec);
+  const readiness = useSyncExternalStore(
+    subscribeTranscription,
+    () => (vaultApi ? transcriptionKnown(vaultApi) ?? UNKNOWN_READINESS : UNKNOWN_READINESS),
+    () => UNKNOWN_READINESS,
+  );
+  useEffect(() => {
+    if (!rec || !vaultApi || transcriptionKnown(vaultApi)) return;
+    let alive = true;
+    void clientFor(rec).vaultInfo(false).then(
+      (info) => { if (alive) noteVaultTranscription(vaultApi, info); },
+      () => {},
+    );
+    return () => { alive = false; };
+  }, [rec?.key, rec?.issuer, rec?.vault, rec?.url, vaultApi]);
+  return readiness;
 }
 
 export type Load<T> = { state: "loading" } | { state: "error"; error: string } | { state: "ok"; data: T };

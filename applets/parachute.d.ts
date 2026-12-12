@@ -71,6 +71,31 @@ declare module "parachute" {
   export interface AppletLink { sourceId: string; targetId: string; relationship: string | null; fields: Record<string, unknown>; createdAt: string | null; sourceNote?: AppletLinkEnd; targetNote?: AppletLinkEnd }
   /** Normalized attachment kind shared across the shell and applets. */
   export type AttachmentKind = "image" | "audio" | "video" | "pdf" | "text" | "file";
+  export type TranscribeStatus = "pending" | "transcribing" | "done" | "failed" | "skipped";
+  export interface TranscribeProgress {
+    done: number;
+    of: number;
+  }
+  /** Whether the vault transcribes, as the app says it (in plain words; an engine's own name never shows). */
+  export interface VaultTranscriptionInfo {
+    state?: "ready" | "off" | "broken" | "unknown";
+    enabled?: boolean;
+    provider?: "local" | "http" | "cloud" | "off" | null;
+    /** "On this device", "Remote server", "Cloud", "Off" */
+    provider_label?: string | null;
+    reason?: string | null;
+    hint?: string | null;
+    long_audio?: boolean;
+    /** Ask for words with a recording (`transcribe`): false only when the vault said it is off or broken. */
+    ask_transcribe?: boolean;
+    /** The line to show before recording when it can't transcribe ("Recordings are still saved."); null when it can. */
+    notice?: string | null;
+  }
+  export interface VaultInfo {
+    name?: string;
+    scope?: string[];
+    transcription?: VaultTranscriptionInfo;
+  }
   /** A file attached to a record (collapsing multi-part upload manifests into a single logical entry). */
   export interface Attachment {
     id: string | null;
@@ -93,6 +118,8 @@ declare module "parachute" {
      *  only the first; its `<Player>` plays every part in order. */
     segment?: number;
     transcribe?: boolean;
+    transcribeStatus?: TranscribeStatus;
+    transcribeProgress?: TranscribeProgress;
     done?: false;
     createdAt?: string | null;
   }
@@ -205,6 +232,8 @@ declare module "parachute" {
     getRecord(idOrPath: string, opts?: { includeLinks?: boolean; includeAttachments?: boolean }): Promise<AppletRecord | null>;
     /** The tags (and types) on the records in its folders, each with how many there carry it. */
     listTags(): Promise<{ name: string; count: number }[]>;
+    /** Basic vault metadata and normalized transcription readiness (absent in older apps: check `typeof vault.vaultInfo`). */
+    vaultInfo?(includeStats?: boolean): Promise<VaultInfo>;
     /** A body up to 2 MB (before T-476, 500 KB; before 11-23, 7 KB). */
     createRecord(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }): Promise<AppletRecord>;
     /** Batch-create up to 500 records in one frame call (core's batch create: all or none).
@@ -438,7 +467,7 @@ declare module "parachute" {
     /** The app's recorder, on the person's tap; no length unless `max_s` asks for one. `bytes` on Send (a long one also
      *  `parts`, the pieces it was kept in, for a place that takes sound a few minutes at a time), null on Cancel. `bytes` is the whole of it. With `note`: see the kit's Record, which is built on it. */
     record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] } | null>;
-    record<R extends { id: string }>(opts: { max_s?: number; note: (body: string, at: Date) => Promise<R> }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
+    record<R extends { id: string }>(opts: { max_s?: number; note: (body: string, at: Date) => Promise<R>; transcribe?: boolean }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
     /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
      *  the device as it is heard. The app shows its own line with the time and Stop while it goes. */
     start?(opts?: { name?: string }): Promise<LiveRecording>;
@@ -568,7 +597,7 @@ declare module "parachute" {
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long
    *  one is sent while it records. Without, `onRecorded` gets the sound as one file (a long one also `parts`, its pieces). */
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
-  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; transcribe?: boolean; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). `onView`: open a stored file in the shared viewer. */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob>; onView?: (src: string, among?: readonly string[]) => unknown }): ReactNode;
@@ -630,7 +659,7 @@ declare module "parachute" {
    *  choices at once and keeps them in `Settings/<name>`. */
   export function useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }];
   export function useTheme(): Record<string, string> | null;
-  export function voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>): Promise<R>;
+  export function voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean }): Promise<R>;
   export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void; /** the reads by themselves ran out with a note still waiting: offer "Check again" (again(), then read) */ stalled?: boolean };
   export const when: {
     time(t: unknown): string;

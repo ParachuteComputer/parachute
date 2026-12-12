@@ -280,3 +280,41 @@ test("offline: queues immediately on the outbox, clears the box, shows Waiting, 
   await expect(app.getByRole("region", { name: "Waiting" })).toHaveCount(0, { timeout: 30_000 });
   await expect.poll(async () => textOf(await byPath(`Inbox/Written on the train ${stamp}`)), { timeout: 30_000 }).toBe(`Written on the train ${stamp}`);
 });
+
+// T-701 A1a: before recording, Capture says what the hub says about transcription (core's `transcription` in
+// GET /api/vault: absent on older hubs, `{ enabled: false }` with no engine, as on these test hubs); and a recording the
+// hub transcribes window by window says how far it has got.
+test("transcription: the line before recording follows the hub, and a long recording says how far its words have got", async ({ page }) => {
+  const h = hub();
+  const info = await (await fetch(`${h.origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${h.token}` } })).json() as { transcription?: { enabled?: boolean } };
+  const app = await open(page);
+  const line = app.getByText(/Recordings are still saved\./);
+  if (info.transcription?.enabled === false) {
+    await expect(line.first()).toHaveText("This Parachute can't transcribe right now. Recordings are still saved.");
+  } else {
+    await expect(app.getByRole("button", { name: /Say it/ })).toBeVisible();
+    await expect(line).toHaveCount(0);
+  }
+  await shot(page, "t701-01-notice");
+
+  // a recording's note whose sound the hub is transcribing in windows. These hubs have no engine (core marks the sound
+  // failed at once), so the hub's answer for this one note's attachments is given the metadata core 0.9.1 writes as
+  // it goes; the rest (the shell reading it, the frame, Capture) is the real thing
+  const fd = new FormData();
+  fd.append("file", new Blob([new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2, 0, 0])], { type: "audio/ogg" }), "talk.ogg");
+  const up = await fetch(`${h.origin}/vault/${VAULT}/api/storage/upload`, { method: "POST", headers: { authorization: `Bearer ${h.token}` }, body: fd });
+  expect(up.ok).toBe(true);
+  const { path } = await up.json() as { path: string };
+  const rec = await createRec({ path: `Inbox/Long talk ${stamp}`, body: `# Long talk ${stamp}\n\n_Transcript pending._` });
+  made.add(rec.id);
+  await api(h, "POST", `notes/${rec.id}/attachments`, { path, mimeType: "audio/ogg" });
+  await page.route(new RegExp(`/api/(notes|records)/${rec.id}/attachments`), async (route) => {
+    const res = await route.fetch();
+    const list = await res.json() as { metadata?: Record<string, unknown> }[];
+    await route.fulfill({ response: res, json: list.map((a) => ({ ...a, metadata: { ...a.metadata, transcribe_status: "transcribing", transcribe_progress: { done: 4, of: 9 } } })) });
+  });
+  await page.goto(`${at}?record=${rec.id}`);
+  const drawer = frame(page).getByRole("dialog");
+  await expect(drawer.getByText("Transcribing 4 of 9…")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "t701-02-progress");
+});

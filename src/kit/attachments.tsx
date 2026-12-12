@@ -7,6 +7,7 @@
 //   <Attach to={id | onFiles} />     -> picker/camera trigger calling unified vault.attach with progress
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { recordingRuns, storagePath, type Attachment, type AttachmentKind, type PickedFile } from "../applet/files";
+import { formatTranscribeStatus } from "../vault/transcription";
 import { notifyAttachmentsChanged, subscribeAttachmentsChanged, useInlinePaths } from "./inlineMedia";
 import { Button, toast } from "./screen";
 import "./parts.css";
@@ -223,6 +224,7 @@ export function Player({
   const currentTime = isMe ? audio!.currentTime : 0;
   const duration = isMe && audio!.duration > 0 ? audio!.duration : (attachment.seconds ?? 0);
   const errMsg = localError ?? (isMe ? audio?.error ?? null : null);
+  const txStatus = formatTranscribeStatus(attachment.transcribeStatus, attachment.transcribeProgress);
 
   const togglePlay = async () => {
     const bridge = host().audio;
@@ -323,6 +325,7 @@ export function Player({
           </button>
         )}
       </span>
+      {txStatus && <span className="pa-player-status" role="status">{txStatus}</span>}
       {errMsg && <span className="pa-player-err" role="alert">{errMsg}</span>}
       {transcript && showTx && (
         <span className="pa-player-tx">
@@ -429,7 +432,8 @@ export function Attachment({
   }
 
   const aspect = attachment.width && attachment.height ? `${attachment.width} / ${attachment.height}` : undefined;
-  const meta = [fmtSize(attachment.size), attachment.parts && attachment.parts > 1 ? `${attachment.parts} parts` : ""].filter(Boolean).join(" · ");
+  const txStatus = attachment.kind === "audio" ? formatTranscribeStatus(attachment.transcribeStatus, attachment.transcribeProgress) : null;
+  const meta = [txStatus, fmtSize(attachment.size), attachment.parts && attachment.parts > 1 ? `${attachment.parts} parts` : ""].filter(Boolean).join(" · ");
 
   if (as === "thumb" || (as === "full" && isRasterImage)) {
     return (
@@ -611,7 +615,17 @@ function oneRowPerRecording(files: readonly Attachment[]): Attachment[] {
   const hidden = new Set<Attachment>();
   for (const run of recordingRuns(files.filter((a) => a.kind === "audio"), (a) => a.segment)) {
     const total = run.every((a) => typeof a.seconds === "number") ? run.reduce((n, a) => n + a.seconds!, 0) : undefined;
-    stand.set(run[0], total !== undefined && run.length > 1 ? { ...run[0], seconds: total } : run[0]);
+    let first: Attachment = total !== undefined && run.length > 1 ? { ...run[0], seconds: total } : run[0];
+    // a recording sent in parts: how many parts have their words, while any still waits for them
+    // (every part still pending says nothing: a hub with no engine leaves them so)
+    const done = run.filter((a) => a.transcribeStatus === "done").length;
+    const waiting = run.filter((a) => a.transcribeStatus === "transcribing" || a.transcribeStatus === "pending").length;
+    // (none done yet and the hub working one in windows: its own count says more than "0 of 3")
+    const windows = done === 0 ? run.find((a) => a.transcribeStatus === "transcribing" && a.transcribeProgress)?.transcribeProgress : undefined;
+    if (run.length > 1 && waiting > 0 && (done > 0 || run.some((a) => a.transcribeStatus === "transcribing"))) {
+      first = { ...first, transcribeStatus: "transcribing", transcribeProgress: windows ?? { done, of: run.length } };
+    }
+    stand.set(run[0], first);
     for (const a of run.slice(1)) hidden.add(a);
   }
   return files.filter((a) => !hidden.has(a)).map((a) => stand.get(a) ?? a);
