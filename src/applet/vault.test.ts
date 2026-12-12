@@ -739,13 +739,18 @@ describe("vault.file: a picture attached to a record in the applet's folders, an
     r1: [{ path: OWL, mimeType: "image/png" }, { path: TOUR, mimeType: "video/mp4" }],
     j1: [{ path: DIARY, mimeType: "image/png" }, { path: OWL, mimeType: "image/png" }],
   };
+  const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const make = (o: { files?: boolean; big?: boolean; served?: string } = {}) => {
     const fetched: string[] = [], listed: string[] = [];
     const deps: VaultDeps = {
       ...vault,
       ...(o.files === false ? {} : {
         async attachments(id: string) { listed.push(id); return ATTACHED[id] ?? []; },
-        async file(p: string) { fetched.push(p); return new NodeBlob([new Uint8Array(o.big ? 25 * 1024 * 1024 + 1 : 4)], { type: o.served ?? "image/png" }) as unknown as Blob; },
+        async file(p: string) {
+          fetched.push(p);
+          const data = o.big ? new Uint8Array(25 * 1024 * 1024 + 1) : PNG_BYTES;
+          return new NodeBlob([data], { type: o.served ?? "image/png" }) as unknown as Blob;
+        },
       }),
     };
     const router = createRouter([createVaultModule(deps)]);
@@ -757,7 +762,7 @@ describe("vault.file: a picture attached to a record in the applet's folders, an
     const { call, fetched } = make();
     const got = await call({ id: "r1", path: `/api/storage/${OWL}` });
     expect(got.type).toBe("image/png");
-    expect(got.bytes.byteLength).toBe(4);
+    expect(got.bytes.byteLength).toBe(8);
     expect((await call({ id: "Recipes/Toast", path: OWL })).type).toBe("image/png");
     expect(fetched).toEqual([OWL, OWL]);
   });
@@ -805,7 +810,7 @@ describe("vault.file: a picture attached to a record in the applet's folders, an
   });
   it("costs read budget each call, even when the record and its list are kept", async () => {
     let spent = 0;
-    const router = createRouter([createVaultModule({ ...vault, attachments: async (id) => ATTACHED[id] ?? [], file: async () => new NodeBlob([new Uint8Array(4)], { type: "image/png" }) as unknown as Blob })]);
+    const router = createRouter([createVaultModule({ ...vault, attachments: async (id) => ATTACHED[id] ?? [], file: async () => new NodeBlob([PNG_BYTES], { type: "image/png" }) as unknown as Blob })]);
     const charged = () => router.call("vault", "file", { id: "r1", path: OWL }, { "vault.read": ["Recipes/"] }, { charge(n: number) { spent += n; }, closed: () => false });
     await charged();
     const first = spent;
@@ -856,7 +861,7 @@ describe("vault.attachFrom: a picture attached to a record it reads, attached to
     const deps: VaultDeps = {
       ...vault,
       async attachments(id) { return (attached[id] ?? []).map((a) => ({ ...a })); },
-      async file() { return new NodeBlob([new Uint8Array(4)], { type: "image/png" }) as unknown as Blob; },
+      async file() { return new NodeBlob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" }) as unknown as Blob; },
       async attachPath(id, path, mimeType) { added.push([id, path, mimeType]); const a = { id: `att${added.length + 2}`, path, mimeType }; (attached[id] ??= []).push(a); return a; },
     };
     const router = createRouter([createVaultModule(deps)]);

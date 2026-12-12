@@ -43,7 +43,7 @@
 // shown on a second record is that record's own as well. It never attaches a file it couldn't already name.
 
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
-import { attachedMedia, attachmentLists, FILE_MAX, listedPicture, mediaType, storagePath } from "../files.ts";
+import { attachedMedia, attachmentLists, bareName, checkListedAttachment, DEFAULT_TEXT_WINDOW, displayNameOfPath, embedMarkdown, FILE_MAX, fileKind, imageDimensions, isSafeTextBytes, listedPicture, MAX_TEXT_WINDOW, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment } from "../files.ts";
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
 import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWrite, type RecordRef } from "../tiers.ts";
 import type { CallCtx, UniModule } from "../router.ts";
@@ -51,9 +51,10 @@ import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
 import type { FetchResult } from "./frameFetch.ts";
 import type { ChosenFile } from "./app.ts";
-import type { Manifest, Progress } from "../upload.ts";
+import { asManifest, type Manifest, type Progress } from "../upload.ts";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
 import { linksOf } from "../../vault/links";
+import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
 
 export type PathRow = { id: string; path: string | null; extension?: string | null; updatedAt?: string | null };
 /** One end of a link as the hub summarises it (`include_links`). */
@@ -63,10 +64,12 @@ export type NoteLink = { sourceId: string; targetId: string; relationship?: stri
 export type VaultNote = { id: string; path?: string | null; extension?: string | null; content?: string | null; tags?: string[] | null; types?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null; body_rev?: string | null;
   /** schema 34 and before: every link hydrated; from 35 (`links_shape: "v35"`, records.ts) the engine's groups, which
    *  `linksIn` hands on in the hydrated shape this module has always answered in (src/vault/links.ts) */
-  links?: NoteLink[] | Record<string, unknown> | null; links_shape?: "v35" };
+  links?: NoteLink[] | Record<string, unknown> | null; links_shape?: "v35";
+  /** Attachments hydrated inline by the hub (`include_attachments=true`) or kept store. */
+  attachments?: unknown[] | null };
 /** A folder's notes as the hub orders, pages and filters them (`query`): what the module passes on, checked. */
 /** `alsoTag`: the notes must carry it too (all of them, the hub's tag_match=all): `type` asked with a `tag`. */
-export type FolderQuery = { limit: number; offset: number; tag: string | null; alsoTag?: string | null; search: string | null; content: boolean; links: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
+export type FolderQuery = { limit: number; offset: number; tag: string | null; alsoTag?: string | null; search: string | null; content: boolean; links: boolean; attachments?: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
 /** A change to a record's types or tags: names to add and to remove. */
 export type NameChange = { add?: string[]; remove?: string[] };
 /** What a typed write sets beside the text: fields (merged; null removes a key), types, tags, and an optional body_rev guard. */
@@ -78,14 +81,14 @@ export type UpdateItem = { id: string; content?: string; ifUpdatedAt: string; mo
 export type VaultDeps = {
   /** Newest paths under `pathPrefix` (or across the vault when omitted/empty), up to `limit` (default 500). */
   listPaths(pathPrefix?: string, limit?: number): Promise<PathRow[]>;
-  /** By id or path; rejects when missing. `links`: with its links, both ways (`include_links`). */
-  getNote(ref: string, o?: { links?: boolean }): Promise<VaultNote>;
+  /** By id or path; rejects when missing. `links`: with its links, both ways (`include_links`). `attachments`: inline attachments. */
+  getNote(ref: string, o?: { links?: boolean; attachments?: boolean }): Promise<VaultNote>;
   search(query: string, limit: number, pathPrefix: string | null): Promise<{ id: string; path: string | null; snippet: string }[]>;
   /** The newest notes under a folder with their tags and metadata, no content, in one ask. Absent: fields are read note by note. */
   listFields?(pathPrefix: string, limit: number): Promise<VaultNote[]>;
   /** The newest notes under a folder (with a tag, when given) with their tags, metadata and, when asked, content, in one
    *  ask. Absent, or failing: they are read note by note, as before. */
-  list?(pathPrefix: string, o: { limit: number; tag: string | null; content: boolean }): Promise<VaultNote[]>;
+  list?(pathPrefix: string, o: { limit: number; tag: string | null; content: boolean; attachments?: boolean }): Promise<VaultNote[]>;
   /** The notes under a folder as the hub orders, pages and filters them, with their tags and metadata (and content and
    *  links when asked). Absent: those query words are refused (400). */
   query?(pathPrefix: string, q: FolderQuery): Promise<VaultNote[]>;
@@ -102,7 +105,9 @@ export type VaultDeps = {
   /** Batch-update notes in one hub call (or sequential fallback inside the dep for hubs without batch PATCH). Absent: falls back to sequential `save` inside the shell. */
   saveMany?(items: readonly UpdateItem[]): Promise<VaultNote[]>;
   /** Upload the bytes to the vault's storage and attach them to the note `id`. Absent: the host can't, and attach is not_granted. */
-  attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean): Promise<{ id?: string; path: string; mimeType?: string }>;
+  attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean, meta?: { name?: string; width?: number; height?: number; seconds?: number }): Promise<{ id?: string; path: string; mimeType?: string }>;
+  /** Detach an attachment by its attachment id from note `id`. Absent: detach is not_granted. */
+  detach?(id: string, attachmentId: string): Promise<void>;
   /** The note `id`'s attachments as the hub lists them ({path: `<date>/<file>`, mimeType}). Absent (with `file`): no
    *  file is handed to the applet, and `file` is not_granted. */
   attachments?(id: string): Promise<unknown>;
@@ -180,6 +185,7 @@ export type LocalVaultReads = {
   }): Promise<{ notes: VaultNote[]; localSearch: boolean }>;
   getNote(ref: string, granted: readonly string[]): Promise<VaultNote | null>;
   tags(granted: readonly string[]): Promise<{ name: string; count: number }[]>;
+  attachments?(id: string, granted: readonly string[]): Promise<unknown[] | "not_kept">;
   file(id: string, storagePath: string, granted: readonly string[]): Promise<{ bytes: ArrayBuffer; type: string } | "not_kept">;
 };
 /** What the live query says: the folder's notes as they are (on each connect), a note new or changed, one gone. */
@@ -190,8 +196,15 @@ export const RECORD_GONE = "gone: the record it was being sent to isn't there an
 export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; subject?: string; inherits?: string[]; sheetFor?: string; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
   /** The whole of it as one file (null: none kept whole). */ whole(): Promise<{ bytes: ArrayBuffer; type: string } | null>; keep(sent: Sent): Promise<void>;
   /** Its send after it stopped failed (a quick sheet's: kept for its screen, with Send again). */ failed?(): void };
+type AttachBytesParams = { kind: "bytes"; noteId: string; bytes: ArrayBuffer; type: string; name?: string; transcribe: boolean; seconds?: number };
+type AttachFileParams = { kind: "file"; noteId: string; file: string; id: string | null };
+type AttachRecordingParams = { kind: "recording"; noteId: string; recording: string; transcribe: boolean; id: string | null };
+type AttachFromUnifiedParams = { kind: "from"; noteId: string; from: string; path: string };
+type UnifiedAttachParams = AttachBytesParams | AttachFileParams | AttachRecordingParams | AttachFromUnifiedParams;
 type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
-type FileParams = { id: string; path: string };
+type FileParams = { id: string; path: string; width?: number };
+type DetachParams = { id: string; path: string };
+type TextParams = { id: string; path: string; offset: number; length: number };
 type AttachFromParams = { noteId: string; from: string; path: string };
 type UploadParams = { noteId: string; file: string; id: string | null };
 type RecordingParams = { noteId: string; recording: string; transcribe: boolean; id: string | null };
@@ -208,7 +221,7 @@ const CACHE_MAX = 40;
 const CACHE_MAX_CONTENT = 200_000;
 // include_metadata (true, or a list of fields: either way, all of them) brings each note's tags and metadata (its fields):
 // one ask per folder where the host can, else note by note as a tag filter is
-const NOTES_PARAMS = ["path_prefix", "tag", "type", "search", "limit", "id", "path", "include_content", "include_metadata", "order_by", "sort", "offset", "include_links"];
+const NOTES_PARAMS = ["path_prefix", "tag", "type", "search", "limit", "id", "path", "include_content", "include_metadata", "order_by", "sort", "offset", "include_links", "include_attachments"];
 /** `type` (query-records' word, T-476 gptsim): a type and its subtypes; several (repeated, or by commas) mean any of them.
  *  It only narrows: each is a hub ask of its own inside the folders the applet may read, each note judged again. */
 const MAX_TYPES = 10;
@@ -217,7 +230,7 @@ const typesOf = (q: URLSearchParams): string[] | null => {
   return names.length <= MAX_TYPES && names.every((t) => t.length <= 100 && !hasHidden(t)) ? names : null;
 };
 
-const NOTE_PARAMS = ["include_content", "include_links"];
+const NOTE_PARAMS = ["include_content", "include_links", "include_attachments"];
 /** The hub's query words beside the folder's: any of them asks the hub (`query`), the folder pinned. */
 const HUB_WORDS = ["order_by", "sort", "offset", "include_links"];
 /** `meta[field]` or `meta[field][op]` (`[in][]`, `[not_in][]` for a list): the hub's field filter. */
@@ -355,18 +368,25 @@ const groupedIn = (n: VaultNote, prefixes: readonly string[]) => (linksOf(n as u
 });
 /** `links`: the folders its links are judged on (asked with include_links); null leaves links out. */
 /** `rev`: with the body's revision, for a save to send as if_body_rev: where the body comes too, or a body was just saved. */
-const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null, rev = content) => {
+const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null, rev = content, attachments?: Attachment[]) => {
   const out: Record<string, unknown> = { id: n.id, path: n.path ?? null, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null, ...(rev && typeof n.body_rev === "string" && n.body_rev ? { body_rev: n.body_rev } : {}), tags: n.tags ?? [], ...(n.types ? { types: n.types } : {}), metadata: n.metadata ?? {} };
   if (content) out.content = n.content ?? "";
   if (links) out.links = linksIn(n, links);
+  if (attachments !== undefined) out.attachments = attachments;
   return out;
 };
 
+/** A download that failed under another caller's identical ask (the media cache shares one fetch between them): this
+ *  caller's own offline mark was never set, so its failure (`failed`, never a refusal) may be the network's too, and the
+ *  copy kept on the device is tried as it would be. */
+const sharedFetchFailed = (e: unknown) => e instanceof ContractError && e.code === ERROR_CODES.failed;
+
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress); `recordings`: this applet's long recordings by id (voice.recordings), for attachRecording. */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads } = {}): UniModule & { stop(): void } {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
+  const vaultKey = opts.vaultKey ?? opts.name ?? "vault";
   /** Each note's attachments as the hub listed them in the last 10 s: a note's pictures ask once, not once each. */
   const lists = attachmentLists((id) => deps.attachments!(id));
   const cache = new Map<string, { at: number; note: VaultNote }>();
@@ -390,9 +410,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   type Reads = Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query">;
   /** Notes by ref, cached 10 s. Each underlying read costs one limiter token; a cache hit is free. A read from the kept
    *  copies (`d` is deps.kept) uses this cache too, and is never put in it (its copy may be older than the hub's). */
-  async function getNote(ref: string, ctx: CallCtx, d: Reads = deps, links = false): Promise<VaultNote> {
-    // with its links: asked each time (the cache keeps notes without them)
-    if (links) { ctx.charge(1); return d.getNote(ref, { links: true }); }
+  async function getNote(ref: string, ctx: CallCtx, d: Reads = deps, links = false, attachments = false): Promise<VaultNote> {
+    // with its links or attachments: asked each time (the cache keeps notes without them)
+    if (links || attachments) { ctx.charge(1); return d.getNote(ref, { ...(links ? { links: true } : {}), ...(attachments ? { attachments: true } : {}) }); }
     const hit = cache.get(ref);
     if (hit && now() - hit.at < NOTE_TTL_MS) return hit.note;
     if (d !== deps) { ctx.charge(1); return d.getNote(ref); }
@@ -402,6 +422,49 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     return note;
   }
 
+  /** Normalized attachments for one readable note: uses inline `note.attachments` when present, else kept local list
+   *  (offline) or `deps.attachments` via the 10 s attachment-list cache. null: not known here (offline and not kept, or
+   *  a host that lists none), and the record goes without `attachments` rather than with an empty list. */
+  async function attachmentsForNote(note: VaultNote, ctx: CallCtx, granted: readonly string[], fresh = false, charge: () => void = () => ctx.charge(1)): Promise<Attachment[] | null> {
+    const rec = { id: note.id, metadata: note.metadata };
+    if (!fresh && Array.isArray(note.attachments)) return normalizeAttachments(note.attachments, rec);
+    if (opts.local?.isOffline?.() && opts.local.attachments) {
+      const loc = await opts.local.attachments(note.id, granted);
+      if (loc !== "not_kept") return normalizeAttachments(loc, rec);
+    }
+    if (!deps.attachments) return null;
+    try {
+      const raw = await lists(note.id, charge, fresh);
+      return normalizeAttachments(raw, rec);
+    } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (opts.local?.attachments && isOfflineFailure(e)) {
+        const loc = await opts.local.attachments(note.id, granted);
+        if (loc !== "not_kept") return normalizeAttachments(loc, rec);
+        return null;
+      }
+      // never "no attachments" for a list that couldn't be read
+      throw new ContractError(ERROR_CODES.failed, "a record's attachments couldn't be read just now");
+    }
+  }
+
+  /** Hydrate normalized attachments for a page of notes with bounded concurrency (6). Notes that already carry inline
+   *  `attachments` resolve without extra hub calls. */
+  async function hydrateAttachments(notesList: readonly VaultNote[], ctx: CallCtx, granted: readonly string[]): Promise<Map<string, Attachment[] | null>> {
+    const out = new Map<string, Attachment[] | null>();
+    const CONC = 6;
+    // the lists asked of the hub cost one for each six asked together (a page of 50 isn't 50 of the applet's 60 reads,
+    // nor one): a list the hub sent inline, or one asked a moment ago, costs nothing
+    for (let i = 0; i < notesList.length; i += CONC) {
+      const chunk = notesList.slice(i, i + CONC);
+      let charged = false;
+      const once = () => { if (!charged) { charged = true; ctx.charge(1); } };
+      const settled = await Promise.all(chunk.map(async (n) => [n.id, await attachmentsForNote(n, ctx, granted, false, once)] as const));
+      for (const [id, atts] of settled) out.set(id, atts);
+    }
+    return out;
+  }
+
   /** A kept folder's status as an applet sees it: the files skipped there only on records it may read. */
   const ownStatus = (st: AppletKeptFolderStatus, folders: readonly string[]): AppletKeptFolderStatus =>
     ({ ...st, skippedFiles: st.skippedFiles.filter((s) => !!s.recordPath && readable(folders, s.recordPath)) });
@@ -409,29 +472,37 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   class OfflineNotKeptError extends Error { constructor() { super("not on this device"); } }
 
   /** `links`: the folders its links are judged on, when asked with include_links. */
-  async function lookup(ref: string, prefixes: string[], content: boolean, ctx: CallCtx, d: Reads = deps, links: readonly string[] | null = null) {
+  async function lookup(ref: string, prefixes: string[], content: boolean, ctx: CallCtx, d: Reads = deps, links: readonly string[] | null = null, attachments = false) {
     if (!safeRef(ref)) return null;
     // a path it may not read is none, without asking the hub (an id has no slash): the settings kit asks for
     // Parachute/Settings/<Name> before a legacy Settings/<Name>, and an applet granted only the legacy one gets null at once
     if (ref.includes("/") && !readable(prefixes, ref)) return null;
     if (opts.local?.isOffline?.()) {
       const localNote = await opts.local.getNote(ref, prefixes);
-      if (localNote && readable(prefixes, localNote)) return publicNote(localNote, content, links);
+      if (localNote && readable(prefixes, localNote)) {
+        const atts = attachments ? (await attachmentsForNote(localNote, ctx, prefixes)) ?? undefined : undefined;
+        return publicNote(localNote, content, links, content, atts);
+      }
       if (await opts.local.hasCoverage(prefixes, true)) return null;
     }
     let note: VaultNote;
-    try { note = await getNote(ref, ctx, d, !!links); } catch (e) {
+    try { note = await getNote(ref, ctx, d, !!links, attachments); } catch (e) {
       if (e instanceof ContractError) throw e;
       if (opts.local && isOfflineFailure(e)) {
         const localNote = await opts.local.getNote(ref, prefixes);
-        if (localNote && readable(prefixes, localNote)) return publicNote(localNote, content, links);
+        if (localNote && readable(prefixes, localNote)) {
+          const atts = attachments ? (await attachmentsForNote(localNote, ctx, prefixes)) ?? undefined : undefined;
+          return publicNote(localNote, content, links, content, atts);
+        }
         if (await opts.local.hasCoverage(prefixes, true)) return null;
         throw new OfflineNotKeptError();
       }
       return null;
     }
     // Scope and tier are judged on the note we got back, not on the key it was asked for by.
-    return readable(prefixes, note) ? publicNote(note, content, links) : null;
+    if (!readable(prefixes, note)) return null;
+    const atts = attachments ? (await attachmentsForNote(note, ctx, prefixes)) ?? undefined : undefined;
+    return publicNote(note, content, links, content, atts);
   }
 
   /** A list in the hub's own words (order_by, sort, offset, meta[...], include_links): asked of the hub one folder at a
@@ -447,11 +518,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
    *  Ordering by a field takes one folder (path_prefix, or a grant of one): two folders' fields can't be put together. */
   async function hubList(q: URLSearchParams, prefixes: string[], granted: string[], limit: number, content: boolean, ctx: CallCtx, d: Reads, types: readonly string[] = []): Promise<FetchResult> {
     if (!d.query) return fail(400, "bad_params");
-    const rawOrder = q.get("order_by"), rawSort = q.get("sort"), rawOffset = q.get("offset"), rawLinks = q.get("include_links");
+    const rawOrder = q.get("order_by"), rawSort = q.get("sort"), rawOffset = q.get("offset"), rawLinks = q.get("include_links"), rawAtts = q.get("include_attachments");
     if (rawOrder !== null && !orderable(rawOrder)) return fail(400, "bad_params");
     if (rawSort !== null && rawSort !== "asc" && rawSort !== "desc") return fail(400, "bad_params");
     if (rawOffset !== null && (!/^\d{1,9}$/.test(rawOffset) || Number(rawOffset) > MAX_OFFSET)) return fail(400, "bad_params");
     if (rawLinks !== null && rawLinks !== "true" && rawLinks !== "false") return fail(400, "bad_params");
+    if (rawAtts !== null && rawAtts !== "true" && rawAtts !== "false") return fail(400, "bad_params");
     const offset = rawOffset === null ? 0 : Number(rawOffset);
     const meta: [string, string][] = [];
     for (const [k, v] of q) {
@@ -469,6 +541,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const sort: "asc" | "desc" = rawSort === "desc" || (rawSort === null && rawOrder === null) ? "desc" : "asc";
     const byField = orderBy !== "updated_at" && orderBy !== "created_at";
     const links = rawLinks === "true";
+    const attsAsked = rawAtts === "true";
     const tag = q.get("tag")?.replace(/^#/, "") || null;
     const evalLocal = async (): Promise<FetchResult | null> => {
       if (!opts.local || !(await opts.local.hasCoverage(prefixes))) return null;
@@ -486,7 +559,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         offset,
       });
       const safe = res.notes.filter((n) => n && n.path && readable(prefixes, n) && codeKindOf(n) === null);
-      return json(200, "OK", safe.map((n) => publicNote(n, content, links ? granted : null)), {
+      const attsMap = attsAsked ? await hydrateAttachments(safe, ctx, granted) : null;
+      return json(200, "OK", safe.map((n) => publicNote(n, content, links ? granted : null, content, attsMap?.get(n.id) ?? undefined)), {
         "x-parachute-local": "1",
         ...(res.localSearch ? { "x-parachute-local-search": "1" } : {}),
       });
@@ -504,10 +578,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const want = offset + limit;
     // a search is one page, so it is read whole (bodies and links for the notes it keeps are read after, one by one);
     // a list's page with bodies or links is smaller (what the hub sends for it is bigger)
-    const later = !!search && (content || links);
-    const size = !later && (content || links) ? HUB_PAGE_FULL : limit > HUB_PAGE ? HUB_PAGE_WIDE : HUB_PAGE;
+    const later = !!search && (content || links || attsAsked);
+    const size = !later && (content || links || attsAsked) ? HUB_PAGE_FULL : limit > HUB_PAGE ? HUB_PAGE_WIDE : HUB_PAGE;
     // the last page of this same list ended at this offset, a moment ago: go on from there
-    const key = asks.length === 1 && !search ? JSON.stringify([prefixes[0], tag, types, content, links, orderBy, sort, meta, d === deps.kept]) : null;
+    const key = asks.length === 1 && !search ? JSON.stringify([prefixes[0], tag, types, content, links, attsAsked, orderBy, sort, meta, d === deps.kept]) : null;
     const slot = key !== null ? `${key}@${offset}` : null;
     const last = slot !== null ? resumes.get(slot) : undefined;
     const go = last && now() - last.time < RESUME_TTL_MS ? last : null;
@@ -540,7 +614,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const asked = go && first ? Math.max(0, at - RESUME_BACK) : at;
           const lim = Math.min(size, bound - asked);
           // a search too is asked for a whole page and cut after judging: the hub ranks it and drops offset, never limit
-          const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, ...(types.length && tag ? { alsoTag: tag } : {}), search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
+          const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, ...(types.length && tag ? { alsoTag: tag } : {}), search: search || null, content: content && !later, links: links && !later, ...(attsAsked && !later ? { attachments: true } : {}), orderBy, sort, meta });
           at = Math.max(at, asked + rows.length);
           for (const n of rows) {
             if (!n || !n.path || seen.has(n.id) || !readable(prefixes, n) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag))) continue;
@@ -584,11 +658,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (later) {
       const full: (VaultNote & { path: string })[] = [];
       for (const n of page) {
-        try { const x = await getNote(n.id, ctx, d, links); if (readable(prefixes, x)) full.push({ ...x, path: x.path as string }); } catch (e) { if (e instanceof ContractError) throw e; }
+        try { const x = await getNote(n.id, ctx, d, links, attsAsked); if (readable(prefixes, x)) full.push({ ...x, path: x.path as string }); } catch (e) { if (e instanceof ContractError) throw e; }
       }
       page = full;
     }
-    return json(200, "OK", page.map((n) => publicNote(n, content, links ? granted : null)));
+    const attsMap = attsAsked ? await hydrateAttachments(page, ctx, granted) : null;
+    return json(200, "OK", page.map((n) => publicNote(n, content, links ? granted : null, content, attsMap?.get(n.id) ?? undefined)));
   }
 
   /** GET /api/tags: the tags on the notes in its folders, each with how many of those notes carry it. Never the vault's
@@ -639,8 +714,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     }
     const content = q.get("include_content") === "true";
     const linksAsked = q.get("include_links") === "true";
+    const rawAtts = q.get("include_attachments");
+    if (rawAtts !== null && rawAtts !== "true" && rawAtts !== "false") return fail(400, "bad_params");
+    const attsAsked = rawAtts === "true";
     const fields = q.has("include_metadata") && q.get("include_metadata") !== "false";
-    const maxLimit = content || linksAsked ? LIMITS.maxNotes : LIMITS.maxListNotes;
+    const maxLimit = content || linksAsked || attsAsked ? LIMITS.maxNotes : LIMITS.maxListNotes;
     const rawLimit = q.get("limit");
     let limit: number = LIMITS.maxNotes;
     if (rawLimit !== null) {
@@ -652,7 +730,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (key !== null) {
       const links = q.get("include_links");
       if (links !== null && links !== "true" && links !== "false") return fail(400, "bad_params");
-      const n = await lookup(key, prefixes, content, ctx, d, links === "true" ? granted : null);
+      const n = await lookup(key, prefixes, content, ctx, d, links === "true" ? granted : null, attsAsked);
       return json(200, "OK", n ? [n] : []);
     }
     const types = typesOf(q);
@@ -673,8 +751,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       });
       const safe = res.notes.filter((n) => n && n.path && readable(prefixes, n) && codeKindOf(n) === null);
       const headers = { "x-parachute-local": "1", ...(res.localSearch ? { "x-parachute-local-search": "1" } : {}) };
-      if (tagAsked || content || fields) {
-        return json(200, "OK", safe.map((n) => publicNote(n, content)), headers);
+      if (tagAsked || content || fields || attsAsked) {
+        const attsMap = attsAsked ? await hydrateAttachments(safe, ctx, granted) : null;
+        return json(200, "OK", safe.map((n) => publicNote(n, content, null, content, attsMap?.get(n.id) ?? undefined)), headers);
       }
       return json(200, "OK", safe.map((n) => ({ id: n.id, path: n.path, updatedAt: n.updatedAt ?? null })), headers);
     };
@@ -685,13 +764,13 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     try {
       // a tag or the notes' content, without a search: one ask per granted folder, the hub filtering by tag (each note
       // still judged on its own path and tags, as any list is). Read note by note (below) where the host can't.
-      if ((tagAsked || content) && !searchAsked && d.list) {
+      if ((tagAsked || content || attsAsked) && !searchAsked && d.list) {
         const got = await (async () => {
           const seen = new Set<string>();
           const out: (VaultNote & { path: string })[] = [];
           for (const p of prefixes) {
             ctx.charge(1);
-            for (const n of await d.list!(p, { limit, tag: tagAsked, content })) {
+            for (const n of await d.list!(p, { limit, tag: tagAsked, content, ...(attsAsked ? { attachments: true } : {}) })) {
               if (!n.path || seen.has(n.id) || !readable(prefixes, n) || codeKindOf(n) !== null || (tagAsked && !(n.tags ?? []).includes(tagAsked))) continue;
               seen.add(n.id); out.push(n as VaultNote & { path: string });
             }
@@ -700,7 +779,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         })().catch((e: unknown) => { if (e instanceof ContractError) throw e; return null; });
         if (got) {
           got.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
-          return json(200, "OK", got.slice(0, limit).map((n) => publicNote(n, content)));
+          const page = got.slice(0, limit);
+          const attsMap = attsAsked ? await hydrateAttachments(page, ctx, granted) : null;
+          return json(200, "OK", page.map((n) => publicNote(n, content, null, content, attsMap?.get(n.id) ?? undefined)));
         }
       }
 
@@ -728,7 +809,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           }
         }
         out.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
-        return json(200, "OK", out.slice(0, limit).map((n) => publicNote(n, false)));
+        const page = out.slice(0, limit);
+        const attsMap = attsAsked ? await hydrateAttachments(page, ctx, granted) : null;
+        return json(200, "OK", page.map((n) => publicNote(n, false, null, false, attsMap?.get(n.id) ?? undefined)));
       } else {
         // one folder-scoped path listing per granted prefix, each row judged on its own path and type (uncharged, as the
         // one whole-vault listing it replaces was: a plain list costs an applet nothing more for having several folders)
@@ -743,16 +826,17 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         }
         rows.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
       }
-      if (tag || content || fields) {
+      if (tag || content || fields || attsAsked) {
         // Tags and bodies need the notes themselves (the deps expose no tag filter, so
         // this is a bounded scan): read at most maxScan, charge each read, judge scope again on what comes back.
         const out: Record<string, unknown>[] = [];
         for (const r of rows.slice(0, LIMITS.maxScan)) {
           if (out.length >= limit) break;
           let note: VaultNote;
-          try { note = await getNote(r.id, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; continue; }
+          try { note = await getNote(r.id, ctx, d, false, attsAsked); } catch (e) { if (e instanceof ContractError) throw e; continue; }
           if (!readable(prefixes, note) || (tag && !(note.tags ?? []).includes(tag))) continue;
-          out.push(publicNote(note, content));
+          const atts = attsAsked ? (await attachmentsForNote(note, ctx, granted)) ?? undefined : undefined;
+          out.push(publicNote(note, content, null, content, atts));
         }
         return json(200, "OK", out);
       }
@@ -978,6 +1062,211 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       if (e instanceof ContractError) throw e;
       return (e as { status?: number })?.status === 409 || /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
     }
+  }
+
+  /** Single shared implementation behind `vault.attach` (bytes), keeping real file names and image dimensions. */
+  async function attachBytesImpl(v: AttachBytesParams, scopes: Resolved, ctx: CallCtx): Promise<Attachment & { transcribe: boolean }> {
+    if (!deps.attach) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
+    const folders = scopes["vault.update"] ?? [];
+    ctx.charge(1);
+    let note: VaultNote;
+    try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+    // judged as a PATCH is: on the note as read now, never a code note or one the app guards
+    if (!writable(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+    if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+    const cleanName = v.name ? bareName(v.name) : undefined;
+    const dims = fileKind({ mimeType: v.type, name: cleanName, bytes: v.bytes }) === "image" ? imageDimensions(v.bytes) : null;
+    const meta = (cleanName || dims || v.seconds !== undefined)
+      ? {
+          ...(cleanName ? { name: cleanName } : {}),
+          ...(dims ? { width: dims.width, height: dims.height } : {}),
+          ...(v.seconds !== undefined ? { seconds: v.seconds } : {}),
+        }
+      : undefined;
+    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+    forget(v.noteId, note.id, note.path);
+    lists.forget(note.id);
+    const path = a.path;
+    const type = a.mimeType ?? v.type;
+    const name = cleanName ?? displayNameOfPath(path);
+    return {
+      id: a.id ?? null,
+      path,
+      name,
+      type,
+      kind: fileKind({ mimeType: type, name, path, bytes: v.bytes }),
+      size: v.bytes.byteLength,
+      embed: embedMarkdown(name, path),
+      recordId: note.id,
+      ...(dims ? { width: dims.width, height: dims.height } : {}),
+      ...(v.seconds !== undefined ? { seconds: v.seconds } : {}),
+      transcribe: v.transcribe,
+    };
+  }
+
+  /** Single shared implementation behind `vault.attach` (picked file handle) and legacy `vault.upload`. */
+  async function attachFileImpl(v: UploadParams, scopes: Resolved, ctx: CallCtx): Promise<{ manifest: Manifest; attachment: Attachment }> {
+    if (!deps.upload || !opts.files) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
+    const chosen = opts.files(v.file);
+    if (!chosen) throw new ContractError(ERROR_CODES.outOfScope, "only a file picked on this screen");
+    ctx.charge(1);
+    let note: VaultNote;
+    try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+    if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+    if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+    const dims = fileKind({ mimeType: chosen.type, name: chosen.name }) === "image" && chosen.file && typeof chosen.file.slice === "function"
+      // a phone's photo can carry 64 KB of EXIF before its size: read past it
+      ? await chosen.file.slice(0, 262144).arrayBuffer().then((b) => imageDimensions(b)).catch(() => null)
+      : null;
+    const say = (p: Progress) => { if (v.id && !ctx.closed()) opts.emit?.("vault.upload", { id: v.id, sent: p.sent, size: p.size }); };
+    try {
+      const manifest = await deps.upload(note.id, chosen, say, ctx.closed);
+      const first = manifest.parts[0];
+      const path = first?.path ?? "";
+      const name = bareName(manifest.name || chosen.name);
+      const type = manifest.type || chosen.type || "application/octet-stream";
+      const attachment: Attachment = {
+        id: first?.id ?? null,
+        path,
+        name,
+        type,
+        kind: fileKind({ mimeType: type, name, path }),
+        size: manifest.size,
+        embed: path && manifest.parts.length === 1 ? embedMarkdown(name, path) : "",
+        recordId: note.id,
+        ...(dims ? { width: dims.width, height: dims.height } : {}),
+        ...(manifest.parts.length > 1 ? { parts: manifest.parts.length } : {}),
+      };
+      return { manifest, attachment };
+    } catch (e) {
+      throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+    } finally {
+      forget(v.noteId, note.id, note.path);
+      lists.forget(note.id);
+    }
+  }
+
+  /** Single shared implementation behind `vault.attach` (recording) and legacy `vault.attachRecording`. */
+  /** `withId`: read the record's list for the attachment's id (vault.attach's answer; the older attachRecording's has none). */
+  async function attachRecordingImpl(v: RecordingParams, scopes: Resolved, ctx: CallCtx, withId = false): Promise<{ result: { parts: number; done?: false }; attachment: Attachment & { parts: number; done?: false; transcribe: boolean } }> {
+    if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no recordings from applets here");
+    ctx.charge(1);
+    // a stopped recording whose send fails here, however it fails (the vault out of reach, the note moved), is
+    // told of: a quick sheet's comes back to its screen with Send again
+    const told = await opts.recordings(v.recording).catch(() => null);
+    return (async () => {
+      if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted);
+      let note: VaultNote;
+      const sentHere = async () => { const was = await opts.recordings!(v.recording).catch(() => null); return !!was && was.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault; };
+      const refused = async () => (await sentHere()) ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+      try { note = await deps.getNote(v.noteId); } catch (e) {
+        if (e instanceof ContractError) throw e;
+        const x = e as { message?: string; status?: number; name?: string } | null;
+        if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
+        throw await refused();
+      }
+      if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
+      const from = await opts.recordings(v.recording).catch(() => null);
+      if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
+      if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+      const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
+      try {
+        const result = await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
+        const after = await opts.recordings(v.recording).catch(() => null);
+        const rec = after?.rec ?? from.rec;
+        // the one file on the record that is the recording: the whole once it is attached, or its only part; while
+        // several parts stand for it, none is (path and embed empty, `parts` says how many)
+        const sentPath = rec.sent?.whole && rec.sent.wholeOn ? rec.sent.whole : rec.sent?.parts?.length === 1 ? rec.sent.parts[0] : "";
+        let attId: string | null = null;
+        if (sentPath && withId) {
+          // the recording is sent by now: a list that can't be read leaves its id unknown, never the send failed
+          // (its charge can refuse at once, before any promise: caught the same)
+          let listed: unknown[] = [];
+          try { listed = await lists(note.id, () => ctx.charge(1), true); } catch { /* id unknown */ }
+          const hit = listed.find((a): a is Record<string, unknown> => plain(a) && a.path === sentPath);
+          attId = hit && typeof hit.id === "string" ? hit.id : null;
+        }
+        const type = rec.type || "audio/webm";
+        const name = bareName(rec.name || (sentPath ? displayNameOfPath(sentPath) : "recording"));
+        const attachment: Attachment & { parts: number; done?: false; transcribe: boolean } = {
+          id: attId,
+          path: sentPath,
+          name,
+          type,
+          kind: fileKind({ mimeType: type, name, path: sentPath }),
+          size: typeof rec.bytes === "number" ? rec.bytes : 0,
+          embed: sentPath ? embedMarkdown(name, sentPath) : "",
+          recordId: note.id,
+          ...(typeof rec.seconds === "number" && Number.isFinite(rec.seconds) ? { seconds: rec.seconds } : {}),
+          parts: result.parts,
+          ...(result.done === false ? { done: false } : {}),
+          transcribe: v.transcribe,
+        };
+        return { result, attachment };
+      } catch (e) {
+        throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+      } finally {
+        forget(v.noteId, note.id, note.path);
+        lists.forget(note.id);
+      }
+    })().catch((e: unknown) => { if (told?.rec.state === "done") told.failed?.(); throw e; });
+  }
+
+  /** Single shared implementation behind `vault.attach` (existing Attachment) and legacy `vault.attachFrom`. */
+  async function attachFromImpl(v: AttachFromParams, scopes: Resolved, ctx: CallCtx): Promise<Attachment> {
+    const want = storagePath(v.path);
+    if (!want) throw notAttached();
+    if (!deps.attachments || !deps.attachPath) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
+    // the file: one attached to a record it reads, as the hub lists it now
+    ctx.charge(1);
+    let from: VaultNote;
+    try { from = await deps.getNote(v.from); } catch (e) { if (e instanceof ContractError) throw e; throw notAttached(); }
+    if (!readable(scopes["vault.read"] ?? [], from)) throw notAttached();
+    let had: unknown[];
+    try { had = await lists(from.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
+    // a picture only: one it could read itself (vault.file), never a document carried to a record others may see
+    const att = had.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
+    const type = att && listedPicture(att, want);
+    if (!att || !type) throw notAttached();
+    const rawSize = typeof att.size === "number" && Number.isFinite(att.size) ? att.size : (typeof att.fileSize === "number" && Number.isFinite(att.fileSize) ? att.fileSize : 0);
+    const rawName = typeof att.name === "string" && att.name.trim() ? bareName(att.name) : displayNameOfPath(want);
+    // the record it goes onto: judged as attach is, on the note as read now
+    ctx.charge(1);
+    let note: VaultNote;
+    try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+    if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+    // there already: nothing to do (a save that attaches each time it is made stays one attachment)
+    let has: unknown[];
+    try { has = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
+    const there = has.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
+    if (there) {
+      return {
+        id: typeof there.id === "string" ? there.id : null,
+        path: want,
+        name: rawName,
+        type,
+        kind: fileKind({ mimeType: type, name: rawName, path: want }),
+        size: rawSize,
+        embed: embedMarkdown(rawName, want),
+        recordId: note.id,
+      };
+    }
+    if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+    const a = await deps.attachPath(note.id, want, type).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+    forget(v.noteId, note.id, note.path);
+    lists.forget(note.id);
+    const finalPath = a.path ?? want;
+    const finalType = a.mimeType ?? type;
+    return {
+      id: a.id ?? null,
+      path: finalPath,
+      name: rawName,
+      type: finalType,
+      kind: fileKind({ mimeType: finalType, name: rawName, path: finalPath }),
+      size: rawSize,
+      embed: embedMarkdown(rawName, finalPath),
+      recordId: note.id,
+    };
   }
 
   // its writes kept for later, as they change (the kit's onQueued, useQueued)
@@ -1241,158 +1530,332 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["id"]) && typeof p.id === "string" && /^v\d{1,9}$/.test(p.id) ? { ok: true, value: { id: p.id } } : { ok: false }),
         run: async ({ id }: { id: string }) => { watches.get(id)?.(); watches.delete(id); return null; },
       },
-      attach: {
-        cap: "vault.update",
-        validate: (p: unknown) => {
-          if (!plain(p) || !hasOnly(p, ["noteId", "bytes", "type", "transcribe"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
-          const type = mediaType(p.type);
-          if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX || (p.transcribe !== undefined && typeof p.transcribe !== "boolean")) return { ok: false };
-          return { ok: true, value: { noteId: p.noteId, bytes: p.bytes, type, transcribe: p.transcribe === true } };
-        },
-        async run(v: AttachParams, scopes, ctx) {
-          if (!deps.attach) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
-          const folders = scopes["vault.update"] ?? [];
+      attachments: {
+        cap: "vault.read",
+        validate: (p: unknown) => (plain(p) && hasOnly(p, ["id"]) && typeof p.id === "string" && safeRef(p.id)
+          ? { ok: true, value: { id: p.id } } : { ok: false }),
+        async run({ id }: { id: string }, scopes, ctx) {
           ctx.charge(1);
+          const granted = scopes["vault.read"] ?? [];
+          const tryLocal = async (): Promise<Attachment[] | null> => {
+            if (!opts.local) return null;
+            const localNote = await opts.local.getNote(id, granted);
+            if (!localNote || !readable(granted, localNote)) return null;
+            const rec = { id: localNote.id, metadata: localNote.metadata };
+            if (opts.local.attachments) {
+              const loc = await opts.local.attachments(localNote.id, granted);
+              if (loc !== "not_kept") return normalizeAttachments(loc, rec);
+            }
+            if (Array.isArray(localNote.attachments)) return normalizeAttachments(localNote.attachments, rec);
+            return null;
+          };
+          if (opts.local?.isOffline?.()) {
+            const hit = await tryLocal();
+            if (hit) return hit;
+            if (!deps.attachments) throw new ContractError(ERROR_CODES.failed, "not on this device");
+          }
+          if (!deps.attachments) throw new ContractError(ERROR_CODES.notGranted, "this screen reads no attachments");
           let note: VaultNote;
-          try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          // judged as a PATCH is: on the note as read now, never a code note or one the app guards
-          if (!writable(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
-          if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-          const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
-          forget(v.noteId, note.id, note.path);
-          lists.forget(note.id);
-          return { id: a.id ?? null, path: a.path, type: a.mimeType ?? v.type, transcribe: v.transcribe };
+          try { note = await getNote(id, ctx); } catch (e) {
+            if (e instanceof ContractError) throw e;
+            if (opts.local && isOfflineFailure(e)) {
+              const hit = await tryLocal();
+              if (hit) return hit;
+              throw new ContractError(ERROR_CODES.failed, "not on this device");
+            }
+            throw notAttached();
+          }
+          if (!readable(granted, note)) throw notAttached();
+          let raw: unknown[];
+          try { raw = await lists(note.id, () => ctx.charge(1)); } catch (e) {
+            if (e instanceof ContractError) throw e;
+            if (opts.local && isOfflineFailure(e)) {
+              const hit = await tryLocal();
+              if (hit) return hit;
+              throw new ContractError(ERROR_CODES.failed, "not on this device");
+            }
+            throw new ContractError(ERROR_CODES.failed);
+          }
+          return normalizeAttachments(raw, { id: note.id, metadata: note.metadata });
         },
       },
-      // a file the person picked on this screen (its handle), carried onto a note it may change, judged as attach is;
-      // `id` names its progress events (`vault.upload` {id, sent, size}). The applet never holds the bytes.
+      attach: {
+        cap: "vault.update",
+        validate: (p: unknown): { ok: true; value: UnifiedAttachParams } | { ok: false } => {
+          if (!plain(p) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
+          // Picked file handle
+          if ("file" in p) {
+            if (!hasOnly(p, ["noteId", "file", "id"]) || typeof p.file !== "string" || !/^f\d{1,9}$/.test(p.file)) return { ok: false };
+            if (p.id !== undefined && (typeof p.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(p.id))) return { ok: false };
+            return { ok: true, value: { kind: "file", noteId: p.noteId, file: p.file, id: typeof p.id === "string" ? p.id : null } };
+          }
+          // Kept device recording
+          if ("recording" in p) {
+            if (!hasOnly(p, ["noteId", "recording", "transcribe", "id"]) || typeof p.recording !== "string" || !/^r[a-z0-9]{6,24}$/.test(p.recording)) return { ok: false };
+            if (p.transcribe !== undefined && typeof p.transcribe !== "boolean") return { ok: false };
+            if (p.id !== undefined && (typeof p.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(p.id))) return { ok: false };
+            return { ok: true, value: { kind: "recording", noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, id: typeof p.id === "string" ? p.id : null } };
+          }
+          // Existing attachment on another readable record
+          if ("from" in p) {
+            if (!hasOnly(p, ["noteId", "from", "path"]) || typeof p.from !== "string" || !safeRef(p.from) || typeof p.path !== "string") return { ok: false };
+            return { ok: true, value: { kind: "from", noteId: p.noteId, from: p.from, path: p.path } };
+          }
+          // Raw bytes / Blob / legacy 4-arg
+          if (!hasOnly(p, ["noteId", "bytes", "type", "name", "transcribe", "seconds"])) return { ok: false };
+          const type = mediaType(p.type);
+          if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX) return { ok: false };
+          if (p.transcribe !== undefined && typeof p.transcribe !== "boolean") return { ok: false };
+          if (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim() || p.name.length > 200 || hasHidden(p.name))) return { ok: false };
+          if (p.seconds !== undefined && (typeof p.seconds !== "number" || !Number.isFinite(p.seconds) || p.seconds < 0 || p.seconds > 604800)) return { ok: false };
+          return {
+            ok: true,
+            value: {
+              kind: "bytes",
+              noteId: p.noteId,
+              bytes: p.bytes,
+              type,
+              ...(typeof p.name === "string" ? { name: p.name } : {}),
+              transcribe: p.transcribe === true,
+              ...(typeof p.seconds === "number" ? { seconds: p.seconds } : {}),
+            },
+          };
+        },
+        async run(v: UnifiedAttachParams, scopes, ctx) {
+          if (v.kind === "bytes") return attachBytesImpl(v, scopes, ctx);
+          if (v.kind === "file") return (await attachFileImpl(v, scopes, ctx)).attachment;
+          if (v.kind === "recording") return (await attachRecordingImpl(v, scopes, ctx, true)).attachment;
+          return attachFromImpl(v, scopes, ctx);
+        },
+      },
+      // Legacy alias: a file the person picked on this screen (its handle), carried onto a note it may change;
+      // returns Manifest for backwards compatibility while sharing attachFileImpl with `vault.attach`.
       upload: {
         cap: "vault.update",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "file", "id"]) && typeof p.noteId === "string" && safeRef(p.noteId)
           && typeof p.file === "string" && /^f\d{1,9}$/.test(p.file) && (p.id === undefined || (typeof p.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(p.id)))
           ? { ok: true, value: { noteId: p.noteId, file: p.file, id: typeof p.id === "string" ? p.id : null } } : { ok: false }),
         async run(v: UploadParams, scopes, ctx) {
-          if (!deps.upload || !opts.files) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
-          const chosen = opts.files(v.file);
-          if (!chosen) throw new ContractError(ERROR_CODES.outOfScope, "only a file picked on this screen");
-          ctx.charge(1);
-          let note: VaultNote;
-          try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
-          if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-          const say = (p: Progress) => { if (v.id && !ctx.closed()) opts.emit?.("vault.upload", { id: v.id, sent: p.sent, size: p.size }); };
-          try {
-            return await deps.upload(note.id, chosen, say, ctx.closed);
-          } catch (e) {
-            throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
-          } finally {
-            forget(v.noteId, note.id, note.path);
-            lists.forget(note.id);
-          }
+          return (await attachFileImpl(v, scopes, ctx)).manifest;
         },
       },
-      // one of its long recordings (voice.recordings) onto a note it may change, judged as attach is. The shell sends it
-      // part by part and notes what landed, so sending again goes on from there; `id` names its progress events
-      // (`vault.recording` {id, sent, parts}). The applet never holds the bytes. One still being recorded sends the
-      // parts that are whole and answers `done: false`; sent again after it stops, the rest go.
+      // Legacy alias: one of its long recordings (voice.recordings) onto a note it may change;
+      // returns `{ parts, done? }` for backwards compatibility while sharing attachRecordingImpl with `vault.attach`.
       attachRecording: {
         cap: "vault.update",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "recording", "transcribe", "id"]) && typeof p.noteId === "string" && safeRef(p.noteId)
-          && typeof p.recording === "string" && /^r[a-z0-9]{6,24}$/.test(p.recording) && (p.transcribe === undefined || typeof p.transcribe === "boolean")
+          && typeof p.recording === "string" && /^r[a-z0-9]{6,24}$/.test(p.recording) && (p.transcribe !== undefined && typeof p.transcribe !== "boolean" ? false : true)
           && (p.id === undefined || (typeof p.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(p.id)))
           ? { ok: true, value: { noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, id: typeof p.id === "string" ? p.id : null } } : { ok: false }),
         async run(v: RecordingParams, scopes, ctx) {
-          if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no recordings from applets here");
-          ctx.charge(1);
-          // a stopped recording whose send fails here, however it fails (the vault out of reach, the note moved), is
-          // told of: a quick sheet's comes back to its screen with Send again
-          const told = await opts.recordings(v.recording).catch(() => null);
-          return (async () => {
-            if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted);
-            let note: VaultNote;
-            // a note that couldn't be read just now (the hub out of reach) is said apart from one that is gone: a send
-            // that goes on later goes on with the same note, and makes another only when it is gone. Gone (deleted, or
-            // moved where this applet may no longer change it) is said only of the note this recording was sent to: of
-            // any other note, missing and out of its folders are the same answer, so nothing tells an applet which
-            // notes there are. (The hub answers a missing note with a 404, VaultNotFoundError in the client.)
-            const sentHere = async () => { const was = await opts.recordings!(v.recording).catch(() => null); return !!was && was.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault; };
-            const refused = async () => (await sentHere()) ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
-            try { note = await deps.getNote(v.noteId); } catch (e) {
-              if (e instanceof ContractError) throw e;
-              const x = e as { message?: string; status?: number; name?: string } | null;
-              if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
-              throw await refused();
-            }
-            if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
-            const from = await opts.recordings(v.recording).catch(() => null);
-            if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
-            if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-            const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
-            try {
-              return await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
-            } catch (e) {
-              throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
-            } finally {
-              forget(v.noteId, note.id, note.path);
-              lists.forget(note.id);
-            }
-          })().catch((e: unknown) => { if (told?.rec.state === "done") told.failed?.(); throw e; });
+          return (await attachRecordingImpl(v, scopes, ctx)).result;
         },
       },
+      // Legacy alias: a picture already attached to `from`, attached to `noteId` too; shares attachFromImpl with `vault.attach`.
       attachFrom: {
         cap: "vault.update",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "from", "path"]) && typeof p.noteId === "string" && safeRef(p.noteId)
           && typeof p.from === "string" && safeRef(p.from) && typeof p.path === "string" ? { ok: true, value: { noteId: p.noteId, from: p.from, path: p.path } } : { ok: false }),
         async run(v: AttachFromParams, scopes, ctx) {
-          const want = storagePath(v.path);
-          if (!want) throw notAttached();
-          if (!deps.attachments || !deps.attachPath) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
-          // the file: one attached to a record it reads, as the hub lists it now
-          ctx.charge(1);
-          let from: VaultNote;
-          try { from = await deps.getNote(v.from); } catch (e) { if (e instanceof ContractError) throw e; throw notAttached(); }
-          if (!readable(scopes["vault.read"] ?? [], from)) throw notAttached();
-          let had: unknown[];
-          try { had = await lists(from.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
-          // a picture only: one it could read itself (vault.file), never a document carried to a record others may see
-          const att = had.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
-          const type = att && listedPicture(att, want);
-          if (!att || !type) throw notAttached();
-          // the record it goes onto: judged as attach is, on the note as read now
-          ctx.charge(1);
-          let note: VaultNote;
-          try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
-          // there already: nothing to do (a save that attaches each time it is made stays one attachment)
-          let has: unknown[];
-          try { has = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
-          const there = has.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
-          if (there) return { id: typeof there.id === "string" ? there.id : null, path: want, type };
-          if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-          const a = await deps.attachPath(note.id, want, type).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
-          forget(v.noteId, note.id, note.path);
-          lists.forget(note.id);
-          return { id: a.id ?? null, path: a.path ?? want, type: a.mimeType ?? type };
+          return attachFromImpl(v, scopes, ctx);
         },
       },
-      file: {
-        cap: "vault.read",
+      detach: {
+        cap: "vault.update",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["id", "path"]) && typeof p.id === "string" && safeRef(p.id) && typeof p.path === "string"
           ? { ok: true, value: { id: p.id, path: p.path } } : { ok: false }),
-        // no more reach than a read: a picture the hub lists as attached to a note in its folders, judged on the note
-        // as the hub gives it back (whatever it was asked for by), under the sign-in its reads use; when offline, served
-        // from kept file bytes after enforcing the exact same scope and attachment checks.
-        async run({ id, path }: FileParams, scopes, ctx) {
-          // each call costs one, as vaults.file does: the bytes are read every time, whatever is kept
+        async run({ id, path }: DetachParams, scopes, ctx) {
+          const want = storagePath(path);
+          if (!want) throw notAttached();
+          if (!deps.detach || !deps.attachments) throw new ContractError(ERROR_CODES.notGranted, "this vault detaches no files from applets here");
+          ctx.charge(1);
+          let note: VaultNote;
+          try { note = await deps.getNote(id); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may detach files only from notes it may change"); }
+          if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may detach files only from notes it may change");
+          let raw: unknown[];
+          try { raw = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
+          const manifest = asManifest(note.metadata?.upload);
+          if (manifest && manifest.parts.some((p) => p.path === want)) {
+            if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+            const partIds: string[] = [];
+            // only the pieces still on the record: a detach that stopped part way goes on from there
+            for (const part of manifest.parts) {
+              const hit = raw.find((a): a is Record<string, unknown> => plain(a) && a.path === part.path);
+              const attId = hit ? (typeof hit.id === "string" && hit.id ? hit.id : part.id) : null;
+              if (attId) partIds.push(attId);
+            }
+            let off = 0;
+            try {
+              for (const attId of partIds) { await deps.detach(note.id, attId); off++; }
+            } catch (e) {
+              // what came off is gone from what is kept here too; detaching again takes the rest
+              for (const part of manifest.parts) opts.mediaCache?.evictPath(vaultKey, part.path);
+              forget(id, note.id, note.path);
+              lists.forget(note.id);
+              if (e instanceof ContractError) throw e;
+              throw new ContractError(ERROR_CODES.failed, `the vault detached ${off} of its ${partIds.length} pieces, then didn't: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"} (detach it again for the rest)`);
+            }
+            for (const part of manifest.parts) opts.mediaCache?.evictPath(vaultKey, part.path);
+            // its upload record goes too, or a later upload of the same file would find every piece "already there"
+            // (upload.ts) and attach none. Judged on the note as read after the detach (which may have moved it).
+            if (deps.save) {
+              try {
+                const now = await deps.getNote(note.id);
+                // still one it may change (it may have moved meanwhile)
+                if (asManifest(now.metadata?.upload) && now.updatedAt && writable(scopes["vault.update"] ?? [], now.path) && !unwritable(now)) await deps.save(note.id, undefined, now.updatedAt, { metadata: { upload: null } });
+              } catch (e) {
+                forget(id, note.id, note.path);
+                lists.forget(note.id);
+                throw new ContractError(ERROR_CODES.failed, `the file is detached, but its upload record stayed on the note: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+              }
+            }
+          } else {
+            const att = raw.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
+            const attId = att && typeof att.id === "string" && att.id ? att.id : null;
+            if (!att || !attId) throw notAttached();
+            if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+            await deps.detach(note.id, attId).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't detach it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+            opts.mediaCache?.evictPath(vaultKey, want);
+          }
+          forget(id, note.id, note.path);
+          lists.forget(note.id);
+          return null;
+        },
+      },
+      text: {
+        cap: "vault.read",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["id", "path", "offset", "length"])) return { ok: false };
+          if (typeof p.id !== "string" || !safeRef(p.id) || typeof p.path !== "string") return { ok: false };
+          const offset = p.offset === undefined ? 0 : p.offset;
+          const length = p.length === undefined ? DEFAULT_TEXT_WINDOW : p.length;
+          if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 50_000_000) return { ok: false };
+          if (typeof length !== "number" || !Number.isInteger(length) || length < 1 || length > MAX_TEXT_WINDOW) return { ok: false };
+          return { ok: true, value: { id: p.id, path: p.path, offset, length } };
+        },
+        async run({ id, path, offset, length }: TextParams, scopes, ctx) {
           ctx.charge(1);
           const want = storagePath(path);
           if (!want) throw notAttached();
           const granted = scopes["vault.read"] ?? [];
+          let note: VaultNote | null = null;
+          let list: unknown[] | null = null;
+          let offline = false;
+          if (opts.local?.isOffline?.()) {
+            note = await opts.local.getNote(id, granted);
+            if (note && readable(granted, note)) {
+              const loc = opts.local.attachments ? await opts.local.attachments(note.id, granted) : (Array.isArray(note.attachments) ? note.attachments : "not_kept");
+              if (loc !== "not_kept") { list = loc; offline = true; }
+            }
+          }
+          if (!note || !list) {
+            if (!deps.attachments) throw new ContractError(ERROR_CODES.notGranted, "this screen reads no attachments");
+            try { note = await getNote(id, ctx); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              if (opts.local && isOfflineFailure(e)) {
+                const localNote = await opts.local.getNote(id, granted);
+                if (localNote && readable(granted, localNote)) {
+                  const loc = opts.local.attachments ? await opts.local.attachments(localNote.id, granted) : (Array.isArray(localNote.attachments) ? localNote.attachments : "not_kept");
+                  if (loc !== "not_kept") { note = localNote; list = loc; offline = true; }
+                }
+                if (!note || !list) throw new ContractError(ERROR_CODES.failed, "not on this device");
+              } else {
+                throw notAttached();
+              }
+            }
+            if (!readable(granted, note)) throw notAttached();
+            if (!list) {
+              try { list = await lists(note.id, () => ctx.charge(1)); } catch (e) {
+                if (e instanceof ContractError) throw e;
+                if (opts.local && isOfflineFailure(e)) {
+                  const loc = opts.local.attachments ? await opts.local.attachments(note.id, granted) : "not_kept";
+                  if (loc !== "not_kept") { list = loc; offline = true; }
+                  else throw new ContractError(ERROR_CODES.failed, "not on this device");
+                } else {
+                  throw new ContractError(ERROR_CODES.failed);
+                }
+              }
+            }
+          }
+          const rawEntry = list.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
+          if (!rawEntry) throw notAttached();
+          const mime = mediaType(rawEntry.mimeType ?? rawEntry.mime_type ?? rawEntry.type) ?? "";
+          const kind = fileKind({ mimeType: mime, path: want });
+          if (kind === "audio") {
+            const meta = plain(rawEntry.metadata) ? rawEntry.metadata : null;
+            // the hub writes a sound's words into its record's own body (its transcription worker, at the
+            // "_Transcript pending_" place) and marks the attachment `transcribe_status`: done, pending or failed
+            const status = typeof meta?.transcribe_status === "string" ? meta.transcribe_status : null;
+            // the words as they are now, not a body read before they landed (the note kept 10 s)
+            if (status === "done") {
+              if (offline) return sliceTextWindow(note.content ?? "", offset, length);
+              ctx.charge(1);
+              const now = await deps.getNote(note.id).catch(() => note!);
+              return sliceTextWindow((readable(granted, now) ? now : note).content ?? "", offset, length);
+            }
+            // a list kept on the device doesn't carry how its transcription went
+            if (status === null && offline) throw new ContractError(ERROR_CODES.failed, "not on this device");
+            if (status === "pending") throw new ContractError(ERROR_CODES.failed, "its transcript isn't ready yet");
+            if (status === "failed") throw new ContractError(ERROR_CODES.failed, "its transcription failed");
+            throw new ContractError(ERROR_CODES.failed, "this sound has no transcript (attach it with transcribe: true)");
+          }
+          if (kind !== "text") throw new ContractError(ERROR_CODES.outOfScope, "vault.text reads only text files and audio transcripts");
+          checkListedAttachment(want, list, { sounds: false, text: true });
+          const tryLocalBytes = async (): Promise<ArrayBuffer | null> => {
+            if (!opts.local) return null;
+            const res = await opts.local.file(note!.id, want, granted);
+            if (res === "not_kept") return null;
+            if (res.bytes.byteLength > FILE_MAX) throw new ContractError(ERROR_CODES.tooLarge);
+            if (!isSafeTextBytes(res.bytes)) throw new ContractError(ERROR_CODES.outOfScope);
+            return res.bytes;
+          };
+          let bytes: ArrayBuffer | null = offline ? await tryLocalBytes() : null;
+          if (!bytes) {
+            if (!deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen hands over no files");
+            let unreached = false;
+            try {
+              const res = opts.mediaCache
+                ? await opts.mediaCache.resolve(vaultKey, want, { isImage: false, kind: "text" }, () => attachedMedia(want, list!, (p) => deps.file!(p).catch((e: unknown) => { if (isOfflineFailure(e)) unreached = true; throw e; }), (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed))))
+                : await attachedMedia(want, list, (p) => deps.file!(p).catch((e: unknown) => { if (isOfflineFailure(e)) unreached = true; throw e; }), (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed)));
+              bytes = res.bytes;
+            } catch (e) {
+              if (opts.local && (unreached || isOfflineFailure(e) || sharedFetchFailed(e))) {
+                const hit = await tryLocalBytes();
+                if (hit) bytes = hit;
+                else if (unreached || isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, "not on this device");
+                else throw e;
+              } else if (e instanceof ContractError) throw e;
+              else throw new ContractError(ERROR_CODES.failed);
+            }
+          }
+          const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+          return sliceTextWindow(decoded, offset, length);
+        },
+      },
+      file: {
+        cap: "vault.read",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["id", "path", "width"]) || typeof p.id !== "string" || !safeRef(p.id) || typeof p.path !== "string") return { ok: false };
+          // a width worked out from the screen (CSS width × pixel ratio) may be a fraction: taken to the nearest
+          if (p.width !== undefined && (typeof p.width !== "number" || !Number.isFinite(p.width) || Math.round(p.width) < MIN_THUMB_WIDTH || Math.round(p.width) > MAX_THUMB_WIDTH)) return { ok: false };
+          return { ok: true, value: { id: p.id, path: p.path, ...(typeof p.width === "number" ? { width: Math.round(p.width) } : {}) } };
+        },
+        // no more reach than a read: a picture, text file, or short sound the hub lists as attached to a note in its
+        // folders, judged on the note as the hub gives it back (whatever it was asked for by), under the sign-in its
+        // reads use; when offline, served from kept file bytes after enforcing the exact same scope and attachment checks.
+        async run({ id, path, width }: FileParams, scopes, ctx) {
+          // each call costs one, as vaults.file does
+          ctx.charge(1);
+          const want = storagePath(path);
+          if (!want) throw notAttached();
+          const granted = scopes["vault.read"] ?? [];
+          const maybeResize = async (hit: { bytes: ArrayBuffer; type: string }) =>
+            width && fileKind({ mimeType: hit.type, path: want, bytes: hit.bytes }) === "image" ? resizeImage(hit.bytes, hit.type, width) : hit;
           const tryLocal = async () => {
             if (!opts.local) return null;
             const res = await opts.local.file(id, want, granted);
             if (res === "not_kept") return null;
-            return res;
+            return maybeResize(res);
           };
           if (opts.local?.isOffline?.()) {
             const localHit = await tryLocal();
@@ -1421,15 +1884,28 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             }
             throw new ContractError(ERROR_CODES.failed);
           }
+          // Check attachment list + listed size + allowed kind BEFORE hitting cache or downloading
+          const { rule } = checkListedAttachment(want, list, { sounds: true, text: true });
           // the download itself reaching no one (attachedMedia says it as `failed`): marked here, before it is worded
           let unreached = false;
+          const fetchVerified = () => attachedMedia(
+            want,
+            list,
+            (p) => deps.file!(p).catch((e: unknown) => { if (isOfflineFailure(e)) unreached = true; throw e; }),
+            (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed)),
+          );
           try {
-            return await attachedMedia(want, list, (p) => deps.file!(p).catch((e: unknown) => { if (isOfflineFailure(e)) unreached = true; throw e; }), (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed)));
+            if (opts.mediaCache) {
+              return await opts.mediaCache.resolve(vaultKey, want, { width, isImage: rule.kind === "image", kind: rule.kind }, fetchVerified);
+            }
+            const res = await fetchVerified();
+            return width && rule.kind === "image" ? await resizeImage(res.bytes, res.type, width) : res;
           } catch (e) {
-            if (opts.local && (unreached || isOfflineFailure(e))) {
+            if (opts.local && (unreached || isOfflineFailure(e) || sharedFetchFailed(e))) {
               const localHit = await tryLocal();
               if (localHit) return localHit;
-              throw new ContractError(ERROR_CODES.failed, "not on this device");
+              // a hub that answered (a 404, a 500) is said as it was, never as the network
+              if (unreached || isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, "not on this device");
             }
             if (e instanceof ContractError) throw e;
             throw new ContractError(ERROR_CODES.failed);
@@ -1477,10 +1953,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               if (!only(NOTE_PARAMS)) return fail(400, "bad_params");
               const links = query.get("include_links");
               if (links !== null && links !== "true" && links !== "false") return fail(400, "bad_params");
+              const atts = query.get("include_attachments");
+              if (atts !== null && atts !== "true" && atts !== "false") return fail(400, "bad_params");
               // its own record, made while offline and not sent yet: as it will be (read your own writes)
               const mineNow = opts.outbox?.created(ref);
-              if (mineNow) return json(200, "OK", publicNote(mineNow, true, null, false));
-              const n = await lookup(ref, granted, true, ctx, d, links === "true" ? granted : null);
+              if (mineNow) return json(200, "OK", publicNote(mineNow, true, null, false, atts === "true" ? [] : undefined));
+              const n = await lookup(ref, granted, true, ctx, d, links === "true" ? granted : null, atts === "true");
               return n ? json(200, "OK", n) : notFound();
             }
             return notFound();

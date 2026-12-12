@@ -121,7 +121,13 @@ export const FRAME_KIT = String.raw`(function () {
   var readied = false;
   // the person may take a while: a recording for as long as the person speaks and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
-  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
+  // an Attachment's path is the hub's own, as listed (a stored name may hold a % or a #): sent as a link writes it, each
+  // part encoded, as the shell reads a path (decoded once); a path given as a string is sent as it is
+  function fileRef(file) {
+    if (!file || typeof file !== "object") return file;
+    return typeof file.path === "string" ? file.path.split("/").map(encodeURIComponent).join("/") : file.path;
+  }
+  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vault.attachments": 30000, "vault.detach": 30000, "vault.text": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vaults.attachments": 30000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
     "vault.upload": 8 * 3600000,
     // a long recording sent part by part (hours of sound over a slow line); the microphone's first ask, a part read
@@ -206,7 +212,9 @@ export const FRAME_KIT = String.raw`(function () {
       var id = "k" + (++n);
       // a server can take a while (an upload, a relay's history): services calls wait longer; so do the person (a
       // recording for as long as the person speaks, a file being chosen) and a file going out
-      send(pending, id, { uni: 1, id: id, ns: ns, method: method, params: params || {} }, ns === "services" ? 120000 : WAITS[ns + "." + method] || 20000, res, rej, FIRST[ns + "." + method] === 1, loose ? null : LANE[ns + "." + method]);
+      var longAttach = ns === "vault" && method === "attach" && params && (params.file || params.recording);
+      var ms = ns === "services" ? 120000 : longAttach ? 8 * 3600000 : WAITS[ns + "." + method] || 20000;
+      send(pending, id, { uni: 1, id: id, ns: ns, method: method, params: params || {} }, ms, res, rej, FIRST[ns + "." + method] === 1, loose ? null : LANE[ns + "." + method]);
     });
   }
   function applyTheme(t) {
@@ -373,10 +381,11 @@ export const FRAME_KIT = String.raw`(function () {
       if (readied) {
         Object.keys(pending).forEach(function (id) {
           var j = pending[id], what = j.msg.ns + "." + j.msg.method;
-          if (!j.out || (what !== "voice.record" && what !== "app.pick" && what !== "vault.upload")) return;
+          var isFileUpload = what === "vault.upload" || (what === "vault.attach" && j.msg.params && j.msg.params.file);
+          if (!j.out || (what !== "voice.record" && what !== "app.pick" && !isFileUpload)) return;
           delete pending[id]; free(j); j.out = false; out--;
           // an upload the old session was carrying stopped with it: what landed is on the record, for a resume
-          if (what === "vault.upload") { j.rej(new Error("the upload stopped: pick the file again to go on")); return; }
+          if (isFileUpload) { j.rej(new Error("the upload stopped: pick the file again to go on")); return; }
           j.res(what === "app.pick" ? [] : null);
         });
         pump();
@@ -841,8 +850,16 @@ export const FRAME_KIT = String.raw`(function () {
         }, function () {});
         return function () { stopped = true; if (id) { delete vaultWatches[id]; call("vaults", "unwatch", { id: id }).catch(function () {}); } };
       },
-      // a file attached to the record, as a Blob (to draw its pictures: the kit's Note takes it as fetchBlob)
-      file: function (vault, id, path) { return call("vaults", "file", { vault: vault, id: id, path: path }).then(function (r) { return new Blob([r.bytes], { type: r.type }); }); },
+      // attachments listed on a record (collapsing legacy .part upload manifests into one entry)
+      attachments: function (vault, id) { return call("vaults", "attachments", { vault: vault, id: id }); },
+      // a file attached to the record, as a Blob (to draw its pictures: the kit's Note takes it as fetchBlob);
+      // accepts an Attachment or storage path, and optional { width } for on-device thumbnails
+      file: function (vault, id, file, o) {
+        var path = fileRef(file);
+        var p = { vault: vault, id: id, path: path };
+        if (o && o.width !== undefined) p.width = o.width;
+        return call("vaults", "file", p).then(function (r) { return new Blob([r.bytes], { type: r.type }); });
+      },
       applets: function (vault) { return call("vaults", "applets", { vault: vault }); },
       packs: function (vault) { return call("vaults", "packs", { vault: vault }); },
       addPack: function (vault, id) { return call("vaults", "addPack", { vault: vault, id: id }); },
@@ -918,7 +935,12 @@ export const FRAME_KIT = String.raw`(function () {
       return p;
     };
     vc.queryRecords = function (o) { return vc.queryNotes(withType(o || {})).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; }); };
-    vc.getRecord = function (id, o) { return vc.getNote(id, o && o.includeLinks ? { includeLinks: true } : {}).then(rec); };
+    vc.getRecord = function (id, o) {
+      var opts = {};
+      if (o && o.includeLinks) opts.includeLinks = true;
+      if (o && o.includeAttachments) opts.includeAttachments = true;
+      return vc.getNote(id, opts).then(rec);
+    };
     vc.createRecord = function (o) { return vc.createNote(renamed(o || {}, IN)).then(rec); };
     vc.createRecords = function (list) {
       if (!Array.isArray(list)) return Promise.reject(new TypeError("createRecords takes an array"));
@@ -966,18 +988,90 @@ export const FRAME_KIT = String.raw`(function () {
       if (!Array.isArray(list)) return Promise.reject(new TypeError("updateRecords takes an array"));
       return vc.updateNotes(list.map(function (o) { return renamed(o || {}, IN); })).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; });
     };
-    // a file onto a note it may change (the hub's upload and attach routes, through the shell); transcribe asks the
-    // hub to transcribe audio
-    vc.attach = function (noteId, bytes, type, o) {
-      var b = buf(bytes);
-      if (!b) return Promise.reject(new TypeError("attach takes bytes (an ArrayBuffer)"));
-      var p = { noteId: noteId, bytes: b, type: type };
-      if (o && o.transcribe !== undefined) p.transcribe = o.transcribe === true;
-      return call("vault", "attach", p);
+    // Normalized attachments on a record (collapsing legacy .part upload manifests into one entry)
+    vc.attachments = function (id) { return call("vault", "attachments", { id: id }); };
+    // Unified attach: accepts PickedFile (handle or bytes), Blob/File, { bytes, type, name? }, KeptRecording,
+    // Attachment (re-attach from another readable record), OR the legacy 4-arg (noteId, bytes, type, opts?) overload.
+    vc.attach = function (noteId, source, optsOrType, legacyOpts) {
+      // Legacy 4-arg: attach(noteId, bytes, type, opts?)
+      var rawBuf = buf(source);
+      if (rawBuf && typeof optsOrType === "string") {
+        var lp = { noteId: noteId, bytes: rawBuf, type: optsOrType };
+        if (legacyOpts && legacyOpts.transcribe !== undefined) lp.transcribe = legacyOpts.transcribe === true;
+        if (legacyOpts && typeof legacyOpts.name === "string" && legacyOpts.name) lp.name = legacyOpts.name;
+        if (legacyOpts && typeof legacyOpts.seconds === "number") lp.seconds = legacyOpts.seconds;
+        return call("vault", "attach", lp);
+      }
+      // the old form with a Blob: attach(noteId, blob, type, opts?)
+      var o = typeof optsOrType === "string" ? Object.assign({}, legacyOpts || {}, { type: optsOrType }) : optsOrType && typeof optsOrType === "object" ? optsOrType : {};
+      // Blob / File
+      if ((typeof Blob !== "undefined" && source instanceof Blob) || (source && typeof source === "object" && typeof source.arrayBuffer === "function")) {
+        return source.arrayBuffer().then(function (ab) {
+          var bp = { noteId: noteId, bytes: ab, type: o.type || source.type || "application/octet-stream" };
+          var nm = o.name || (typeof source.name === "string" && source.name ? source.name : "");
+          if (nm) bp.name = nm;
+          if (o.transcribe !== undefined) bp.transcribe = o.transcribe === true;
+          if (typeof o.seconds === "number") bp.seconds = o.seconds;
+          return call("vault", "attach", bp);
+        });
+      }
+      if (source && typeof source === "object") {
+        // Picked file handle ({ file: "f..." })
+        if (typeof source.file === "string") {
+          var uid = "u" + Math.random().toString(36).slice(2, 12);
+          if (typeof o.onProgress === "function") uploadCbs[uid] = o.onProgress;
+          var doneUp = function () { delete uploadCbs[uid]; };
+          return call("vault", "attach", { noteId: noteId, file: source.file, id: uid }).then(function (r) { doneUp(); return r; }, function (e) { doneUp(); throw e; });
+        }
+        // Raw bytes object ({ bytes, type, name? }) including PickedFile with bytes
+        var objBuf = buf(source.bytes);
+        if (objBuf) {
+          var op = { noteId: noteId, bytes: objBuf, type: source.type || o.type || "application/octet-stream" };
+          var onm = o.name || (typeof source.name === "string" && source.name ? source.name : "");
+          if (onm) op.name = onm;
+          if (o.transcribe !== undefined) op.transcribe = o.transcribe === true;
+          if (typeof o.seconds === "number") op.seconds = o.seconds;
+          return call("vault", "attach", op);
+        }
+        // Kept recording ({ id: "r...", parts } or { recording: "r..." })
+        if (typeof source.recording === "string" || (typeof source.id === "string" && /^r[a-z0-9]{6,24}$/.test(source.id) && typeof source.path !== "string")) {
+          var rid = typeof source.recording === "string" ? source.recording : source.id;
+          var ruid = "r" + Math.random().toString(36).slice(2, 12);
+          if (typeof o.onProgress === "function") recordingCbs[ruid] = o.onProgress;
+          var doneRec = function () { delete recordingCbs[ruid]; };
+          return call("vault", "attach", { noteId: noteId, recording: rid, transcribe: !!o.transcribe, id: ruid }).then(function (r) { doneRec(); return r; }, function (e) { doneRec(); throw e; });
+        }
+        // Existing Attachment ({ path, recordId } or { from, path })
+        if (typeof source.path === "string") {
+          var fromId = o.from || source.from || source.recordId;
+          if (!fromId) return Promise.reject(new TypeError("attaching an existing Attachment requires recordId or { from }"));
+          return call("vault", "attach", { noteId: noteId, from: fromId, path: fileRef(source) });
+        }
+      }
+      return Promise.reject(new TypeError("attach takes bytes (ArrayBuffer), a Blob, a picked file, a recording, or an attachment"));
     };
-    // a picture attached to a record in its folders, as a Blob (to draw its pictures: the kit's Note asks it by itself)
-    vc.file = function (id, path) { return call("vault", "file", { id: id, path: path }).then(function (r) { return new Blob([r.bytes], { type: r.type }); }); };
-    // a picture shown on another record attached to this one too (no new bytes): {id, path, type}
+    // Detach an attachment (by Attachment or storage path) from a record it may change
+    vc.detach = function (id, file) {
+      var path = fileRef(file);
+      return call("vault", "detach", { id: id, path: path });
+    };
+    // Character-windowed reading for text attachments and audio transcripts
+    vc.text = function (id, file, o) {
+      var path = fileRef(file);
+      var p = { id: id, path: path };
+      if (o && o.offset !== undefined) p.offset = o.offset;
+      if (o && o.length !== undefined) p.length = o.length;
+      return call("vault", "text", p);
+    };
+    // A picture, text file, or short sound attached to a record in its folders, as a Blob;
+    // accepts an Attachment or storage path, and optional { width } for on-device thumbnails
+    vc.file = function (id, file, o) {
+      var path = fileRef(file);
+      var p = { id: id, path: path };
+      if (o && o.width !== undefined) p.width = o.width;
+      return call("vault", "file", p).then(function (r) { return new Blob([r.bytes], { type: r.type }); });
+    };
+    // a picture shown on another record attached to this one too (no new bytes): Attachment
     vc.attachFrom = function (noteId, fromId, path) { return call("vault", "attachFrom", { noteId: noteId, from: fromId, path: path }); };
     // a file the person picked (app.pick({bytes: false}): its "file", or the picked object itself), carried by the shell
     // onto a note it may change, in pieces; onProgress({sent, size}) as they land. Resolves the record's "upload" field:

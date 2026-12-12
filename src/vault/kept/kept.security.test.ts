@@ -383,3 +383,26 @@ describe("§4.1 Lifecycle boundaries: sign-out wipe, 401/403 lock vs wipe, apple
     expect(await store.getRecord(v.key, "su1")).not.toBeNull();
   });
 });
+
+describe("a kept record's attachments offline (review, T-684)", () => {
+  afterEach(() => { setDeviceKept(null); });
+
+  it("lists them where its folder keeps files, and says not on this device where it keeps none (never an empty list)", async () => {
+    localStorage.clear();
+    const store = createKeptStore(memoryKeptBackend(), { defaultCap: () => 50 * 1024 * 1024 });
+    setDeviceKept(store);
+    const rec = makeVaultRec("attachments-vault");
+    setWhose(rec, "mine");
+    await store.keepFolder({ vault: rec.key, who: WHO, pathPrefix: "Photos/", filesMode: "all", keeper: `${rec.key}\u0000a` });
+    await store.keepFolder({ vault: rec.key, who: WHO, pathPrefix: "Notes/", filesMode: "none", keeper: `${rec.key}\u0000a` });
+    for (const p of ["Photos/", "Notes/"]) await store.updateFolder(rec.key, p, { state: "ready", syncedAt: 1000, complete: true });
+    await store.putRecordChecked(makeKeptRecord(rec.key, { id: "ph1", path: "Photos/Lake.md", attachments: [{ id: "att-lake", path: "2026-12-01/lake.png", mimeType: "image/png", size: 10 }] }));
+    await store.putRecordChecked(makeKeptRecord(rec.key, { id: "nt1", path: "Notes/Trip.md", attachments: [] }));
+    const mod = createVaultModule(offlineDeps(), { name: rec.vault, local: localVaultReads(rec, store, createOutboxStore(memoryBackend()), { isOffline: () => true }) });
+    const router = createRouter([mod]);
+    const grant = { "vault.read": ["Photos/", "Notes/"] };
+    const listed = await router.call("vault", "attachments", { id: "ph1" }, grant) as { path: string }[];
+    expect(listed.map((a) => a.path)).toEqual(["2026-12-01/lake.png"]);
+    await expect(router.call("vault", "attachments", { id: "nt1" }, grant)).rejects.toThrow(/not on this device/);
+  });
+});

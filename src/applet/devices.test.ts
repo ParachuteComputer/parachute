@@ -385,7 +385,17 @@ describe("vault.attach", () => {
   const r = createRouter([createVaultModule(deps)]);
   const call = (p: Record<string, unknown>, grant = journal(["read", "create", "update"])) => r.call("vault", "attach", p, grant, CTX);
   it("onto a note it may change, transcribe asked", async () => {
-    expect(await call({ noteId: "j1", bytes: new ArrayBuffer(5), type: "audio/webm", transcribe: true })).toEqual({ id: "att1", path: "2026/11/voice.webm", type: "audio/webm", transcribe: true });
+    expect(await call({ noteId: "j1", bytes: new ArrayBuffer(5), type: "audio/webm", transcribe: true })).toEqual({
+      id: "att1",
+      path: "2026/11/voice.webm",
+      name: "voice.webm",
+      type: "audio/webm",
+      kind: "audio",
+      size: 5,
+      embed: "![voice.webm](/api/storage/2026/11/voice.webm)",
+      recordId: "j1",
+      transcribe: true,
+    });
     expect(made).toEqual(["j1 5 audio/webm true"]);
   });
   it("refused without update, outside its folders, on code, and with nothing to attach", async () => {

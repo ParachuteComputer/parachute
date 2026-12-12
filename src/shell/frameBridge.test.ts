@@ -29,6 +29,8 @@ function setup(tap = false, shown = true) {
     tapNow: () => tap,
     mark: { tap: vi.fn(), carry: vi.fn(() => true), clear: vi.fn() },
     copy: vi.fn(async () => true), openOut: vi.fn(async () => true),
+    file: vi.fn(async () => ({ bytes: new ArrayBuffer(8), type: "image/png" })),
+    saveFile: vi.fn(async () => ({ saved: "doc.pdf" })),
     message: (e: unknown) => (e instanceof Error ? e.message : "failed"),
     now: () => 0,
   } satisfies HostDeps;
@@ -46,8 +48,10 @@ const PARAMS: Record<string, unknown> = {
   "pointers.list": {}, "home.bringIn": { vault: "kitchen", noteId: "a1" }, "components.list": { vault: "kitchen" }, "home.addEmbed": { vault: "kitchen", noteId: "c1" },
   "home.addVault": { hub: "https://hub.example", vault: "playground" }, "home.dismissVault": { hub: "https://hub.example", vault: "playground" },
   "home.notNow": { vault: "kitchen", noteId: "a1" },
+  "vault.file": { vault: "kitchen", id: "n1", path: "2026-11-23/a.png" },
+  "vault.saveFile": { vault: "kitchen", id: "n1", path: "2026-11-23/doc.pdf" },
 };
-const TAP_ONLY = ["defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow"];
+const TAP_ONLY = ["defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "vault.saveFile"];
 
 describe("a frame's calls", () => {
   it("every call answers without a token, a client id or a refresh token", async () => {

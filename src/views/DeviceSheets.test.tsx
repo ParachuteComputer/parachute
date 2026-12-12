@@ -191,3 +191,20 @@ describe("Send while the recorder answers late", () => {
     expect(stops).toBeGreaterThan(1);
   }, 12_000);
 });
+
+describe("PickSheet camera option (T-684 Phase 1)", () => {
+  afterEach(() => { cleanup(); });
+  it("sets capture=environment and defaults accept=image/* when camera is requested", async () => {
+    function Sheet() {
+      const d = useDeviceSheets("Journal", true, "kitchen|cam");
+      return createElement("div", null, createElement("button", { onClick: () => void d.pick([], false, undefined, undefined, true) }, "Camera"), d.ui);
+    }
+    const { container } = render(createElement(Sheet));
+    screen.getByText("Camera").click();
+    await waitFor(() => expect(container.querySelector('input[type="file"]')).not.toBeNull());
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input.getAttribute("capture")).toBe("environment");
+    expect(input.getAttribute("accept")).toBe("image/*");
+    expect(screen.getByRole("button", { name: "Take a photo" })).toBeTruthy();
+  });
+});

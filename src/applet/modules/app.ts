@@ -67,9 +67,9 @@ export type AppDeps = {
   /** Save it into Downloads (`name` already bare): the name it was saved as. Throws `notTapped()` without a tap. */
   save(name: string, bytes: ArrayBuffer, type: string): Promise<string>;
   /** The shell's own picker over the applet: what the person picked ([] for none). Throws `notTapped()` without a tap. */
-  pick(accept: string[], multiple: boolean): Promise<PickedFile[]>;
+  pick(accept: string[], multiple: boolean, camera?: boolean): Promise<PickedFile[]>;
   /** The same picker, the files kept by the shell and handed over as handles. Absent: `bytes: false` is not_granted. */
-  choose?(accept: string[], multiple: boolean): Promise<HandedFile[]>;
+  choose?(accept: string[], multiple: boolean, camera?: boolean): Promise<HandedFile[]>;
 };
 
 /** What a call that needs the person's tap answers without one. */
@@ -252,14 +252,14 @@ export function createAppModule(allowed: readonly AppWord[], deps: AppDeps, now:
         cap: null,
         validate: (p) => {
           need("attach");
-          if (!plain(p) || !hasOnly(p, ["accept", "multiple", "bytes"]) || (p.multiple !== undefined && typeof p.multiple !== "boolean") || (p.bytes !== undefined && typeof p.bytes !== "boolean")) return { ok: false };
+          if (!plain(p) || !hasOnly(p, ["accept", "multiple", "bytes", "camera"]) || (p.multiple !== undefined && typeof p.multiple !== "boolean") || (p.bytes !== undefined && typeof p.bytes !== "boolean") || (p.camera !== undefined && typeof p.camera !== "boolean")) return { ok: false };
           const accept = parseAccept(p.accept);
-          return accept ? { ok: true, value: { accept, multiple: p.multiple === true, bytes: p.bytes !== false } } : { ok: false };
+          return accept ? { ok: true, value: { accept, multiple: p.multiple === true, bytes: p.bytes !== false, camera: p.camera === true } } : { ok: false };
         },
-        run: async (v: { accept: string[]; multiple: boolean; bytes: boolean }) => {
-          if (v.bytes) return deps.pick(v.accept, v.multiple);
+        run: async (v: { accept: string[]; multiple: boolean; bytes: boolean; camera: boolean }) => {
+          if (v.bytes) return v.camera ? deps.pick(v.accept, v.multiple, true) : deps.pick(v.accept, v.multiple);
           if (!deps.choose) throw new ContractError(ERROR_CODES.notGranted, "this app can't carry a file for it here");
-          return deps.choose(v.accept, v.multiple);
+          return v.camera ? deps.choose(v.accept, v.multiple, true) : deps.choose(v.accept, v.multiple);
         },
       },
     },

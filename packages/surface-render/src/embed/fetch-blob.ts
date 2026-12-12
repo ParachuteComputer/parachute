@@ -48,7 +48,8 @@ export function vaultClientFetchBlob(
 
   if (typeof client.fetchAttachmentBlob === "function") {
     const bound = client.fetchAttachmentBlob.bind(client);
-    return (url: string) => bound(url);
+    // a bare storage path (`<date>/<file>`) is asked for under /api/storage/, as the hub serves it
+    return (url: string) => bound(isBareStoragePath(url) ? `/api/storage/${url}` : url);
   }
 
   if (typeof client.storageUrl === "function") {
@@ -148,12 +149,24 @@ function parseHttpUrl(url: string): URL | null {
 }
 
 /**
+ * True if `src` is a bare vault storage path as the hub names a stored file: `<date>/<file>.<ext>`
+ * (e.g. `2026-11-23/1763-owl.png`). Only that shape: an ordinary relative link (`Projects/Plan`,
+ * `example.com/about`) stays a link.
+ */
+export function isBareStoragePath(src: string): boolean {
+  if (!src || src.length > 500 || hasTraversal(src) || hasControlChar(src)) return false;
+  return /^\d{4}-\d{2}-\d{2}\/[^/?#\\]+\.[A-Za-z0-9]{1,8}$/.test(src);
+}
+
+/**
  * True if `src` points at the vault's auth-gated storage endpoint — the only
  * kind of URL surface-render ever fetches, and the only kind the vault token
  * is sent with.
  *
  * - A relative `/api/storage/…` path (what the Obsidian import writes) is
  *   storage.
+ * - A bare storage path (`2026-11-23/1763-owl.png`, as hand-written or
+ *   agent-written image embeds may use) is also storage.
  * - An absolute `http(s)://` URL is storage only when `vaultUrl` (the vault's
  *   base URL, e.g. `https://hub.example/vault/default`) is given and `src` is
  *   under it: same origin, and its path starts with the vault's path +
@@ -164,7 +177,8 @@ function parseHttpUrl(url: string): URL | null {
  */
 export function isVaultStorageUrl(src: string, vaultUrl?: string): boolean {
   if (!isAbsoluteUrl(src)) {
-    return src.startsWith("/api/storage/") && !hasTraversal(src);
+    if (src.startsWith("/api/storage/")) return !hasTraversal(src);
+    return isBareStoragePath(src);
   }
   if (!vaultUrl || !/^https?:\/\//i.test(src) || hasControlChar(src) || src.includes("\\"))
     return false;
@@ -182,6 +196,16 @@ export function isVaultStorageUrl(src: string, vaultUrl?: string): boolean {
     !hasTraversal(target.pathname + target.search)
   );
 }
+
+/** Unified picture state labels shared between MarkdownView (VaultImage) and RichNoteView (rich-notes-kit). */
+export const pictureLoadingText = (alt?: string): string => (alt ? `Loading ${alt}…` : "Loading image…");
+export const pictureMissingText = (alt?: string): string => (alt ? `${alt} (not loaded)` : "Image (not loaded)");
+export const pictureErrorText = (alt?: string): string => (alt ? `${alt} (couldn't load)` : "Image (couldn't load)");
+/** A picture its words link that isn't attached to the record: said so, so the writer knows to attach it. */
+export const pictureNotAttachedText = (alt?: string): string => `${alt || "Image"} (not attached to this record)`;
+export const isNotAttachedError = (msg: string | null | undefined): boolean => !!msg && /not attached/i.test(msg);
+export const isMissingMediaError = (msg: string | null | undefined): boolean =>
+  !msg || /not attached|not found|404|no authenticated fetcher|not a vault attachment/i.test(msg);
 
 /** How a media `src` from note content may be shown. */
 export type MediaSrcKind =

@@ -468,21 +468,31 @@ describe("vaults.importNotion: shell wiring for attachments and re-import", () =
 
 describe("vaults.file: a picture's bytes, only of a file attached to the record (docs/design/PICTURES.md)", () => {
   const OWL = "2026-11-22/1763-owl.png", OTHER = "2026-11-22/1764-letter.png";
+  const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const make = (o: { words?: ("vaults" | "sharing")[]; file?: boolean; big?: boolean } = {}) => {
     const fetched: string[] = [], listed: string[] = [];
+    const recs: Record<string, { id: string; path: string; types: string[]; tags: string[]; fields: Record<string, unknown> }> = {
+      ideas: { id: "ideas", path: "Notes/Ideas", types: [], tags: [], fields: {} },
+      letter: { id: "letter", path: "Notes/Letter", types: [], tags: [], fields: {} },
+      song: { id: "song", path: "Notes/Song", types: [], tags: [], fields: {} },
+      memo: { id: "memo", path: "Notes/Memo", types: [], tags: [], fields: {} },
+    };
     const deps = {
       list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "read", connector: "", view: null, reach: "anyone" }],
       door: async () => "records",
       // the hub's list of each record's attachments: Ideas has the owl, Letter (another record) has a letter
       async request(_v: string, method: string, path: string) {
-        listed.push(path);
+        if (method === "GET" && path.startsWith("/types")) return [];
+        const recMatch = method === "GET" && /^\/records\/([^/?]+)\?/.exec(path);
+        if (recMatch && recs[recMatch[1]]) return recs[recMatch[1]];
+        if (path.endsWith("/attachments")) listed.push(path);
         if (method === "GET" && path === "/records/memo/attachments") return [{ id: "att6", path: "2026-11-22/1768-memo.webm", mimeType: "image/png" }];
         if (method === "GET" && path === "/records/ideas/attachments") return [{ id: "att1", path: OWL, mimeType: "image/png" }];
         if (method === "GET" && path === "/records/song/attachments") return [{ id: "att4", path: "2026-11-22/1766-song.png", mimeType: "image/jpeg" }, { id: "att5", path: "2026-11-22/1767-memo.webm", mimeType: "audio/webm" }];
         if (method === "GET" && path === "/records/letter/attachments") return [{ id: "att2", path: OTHER, mimeType: "image/png" }, { id: "att3", path: "2026-11-22/1765-tour.mp4", mimeType: "video/mp4" }];
         throw new Error("404 not found");
       },
-      ...(o.file === false ? {} : { file: async (_v: string, p: string) => { fetched.push(p); return new NodeBlob([new Uint8Array(o.big ? 25 * 1024 * 1024 + 1 : 4)], { type: p.endsWith(".webm") ? "audio/webm" : "image/png" }); } }),
+      ...(o.file === false ? {} : { file: async (_v: string, p: string) => { fetched.push(p); return new NodeBlob([o.big ? new Uint8Array(25 * 1024 * 1024 + 1) : PNG_BYTES], { type: p.endsWith(".webm") ? "audio/webm" : "image/png" }); } }),
     } as unknown as VaultsDeps;
     const router = createRouter([createVaultsModule(o.words ?? ["vaults"], deps)]);
     return { fetched, listed, call: (params: unknown) => router.call("vaults", "file", params, {}, { charge() {}, closed: () => false }) as Promise<{ type: string; bytes: ArrayBuffer }> };
@@ -491,7 +501,7 @@ describe("vaults.file: a picture's bytes, only of a file attached to the record 
     const { call, fetched } = make();
     const got = await call({ vault: "home", id: "ideas", path: `/api/storage/${OWL}` });
     expect(got.type).toBe("image/png");
-    expect(got.bytes.byteLength).toBe(4);
+    expect(got.bytes.byteLength).toBe(8);
     expect(fetched).toEqual([OWL]);
   });
   it("refuses another record's file, one attached to nothing, and a way out of storage, and fetches none of them", async () => {

@@ -87,8 +87,9 @@
 import { CODE_PATH, isCodeExtension } from "../code.ts";
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
 import { canVaultsRead, canVaultsReadRecord, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type RecordRef, type SafeCreateExtension } from "../tiers.ts";
-import { attachedPicture, attachmentLists, storagePath } from "../files.ts";
+import { attachedVaultsMedia, attachmentLists, checkListedAttachment, normalizeAttachments, storagePath } from "../files.ts";
 export { storagePath };
+import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
 import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
 import { packMethods } from "./packs.ts";
@@ -254,6 +255,8 @@ export type VaultsDeps = {
   /** The bytes of a file in the vault's storage (`path` as the hub lists a record's attachment: `<date>/<file>`);
    *  absent: no file is handed to an applet. Asked only for a path the hub lists as the record's own (`file`). */
   file?(vault: string, path: string): Promise<Blob>;
+  /** Optional bounded on-device media/rendition cache shared across screens for `vaults.file`. */
+  mediaCache?: MediaCache;
   /** The shell's own file picker over the applet, during a tap of the person's (Import from Notion); absent: none. */
   pick?(accept: string[], multiple: boolean): Promise<{ name: string; type: string; bytes: ArrayBuffer }[]>;
   /** The vault's record door: `records` (core 0.9) or `notes` (0.8). */
@@ -928,17 +931,45 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           } catch (e) { throw failed(e); }
         },
       },
+      attachments: {
+        cap: null,
+        validate: one((p) => (vaultOnly(["id"])(p) && typeof p.id === "string" && ID.test(p.id) ? p as { vault: string; id: string } : null)),
+        async run({ vault, id }: { vault: string; id: string }, _s, ctx) {
+          held(vault); ctx.charge(1);
+          let rec: Rec;
+          try { rec = await getRec(vault, id, false, true); } catch (e) { throw failed(e); }
+          if (!canVaultsReadRecord(rec)) throw refuse("this record is private to Parachute");
+          let list: unknown[];
+          try { list = await attachmentsOf(vault, rec.id, ctx); } catch (e) { throw failed(e); }
+          return normalizeAttachments(list, { id: rec.id, fields: rec.fields });
+        },
+      },
       file: {
-        cap: null, validate: one((p) => (vaultOnly(["id", "path"])(p) && typeof p.id === "string" && ID.test(p.id) && typeof p.path === "string" ? p as { vault: string; id: string; path: string } : null)),
-        // no more reach than `get`: a file the hub lists as attached to a record this device reads, under its sign-in
-        async run({ vault, id, path }: { vault: string; id: string; path: string }, _s, ctx) {
+        cap: null,
+        validate: one((p) => {
+          if (!vaultOnly(["id", "path", "width"])(p) || typeof p.id !== "string" || !ID.test(p.id) || typeof p.path !== "string") return null;
+          if (p.width !== undefined && (typeof p.width !== "number" || !Number.isFinite(p.width) || Math.round(p.width) < MIN_THUMB_WIDTH || Math.round(p.width) > MAX_THUMB_WIDTH)) return null;
+          return { ...(p as { vault: string; id: string; path: string }), ...(typeof p.width === "number" ? { width: Math.round(p.width) } : {}) };
+        }),
+        // no more reach than `get`: check the record first (tier/scope), check listed size and kind before downloading,
+        // and verify first-bytes magic numbers locally (refusing SVG so SVG can never execute in a frame).
+        async run({ vault, id, path, width }: { vault: string; id: string; path: string; width?: number }, _s, ctx) {
           held(vault); ctx.charge(1);
           const want = storagePath(path);
           if (!want) throw refuse("not attached to this record");
           if (!deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen hands over no files");
+          let rec: Rec;
+          try { rec = await getRec(vault, id, false, true); } catch (e) { throw failed(e); }
+          if (!canVaultsReadRecord(rec)) throw refuse("this record is private to Parachute");
           let list: unknown[];
-          try { list = await attachmentsOf(vault, id, ctx); } catch (e) { throw failed(e); }
-          return attachedPicture(want, list, (p) => deps.file!(vault, p), failed);
+          try { list = await attachmentsOf(vault, rec.id, ctx); } catch (e) { throw failed(e); }
+          const { rule } = checkListedAttachment(want, list, { sounds: false, text: true });
+          const fetchVerified = () => attachedVaultsMedia(want, list, (p) => deps.file!(vault, p), failed);
+          if (deps.mediaCache) {
+            return deps.mediaCache.resolve(vault, want, { width, isImage: rule.kind === "image", kind: rule.kind }, fetchVerified);
+          }
+          const res = await fetchVerified();
+          return width && rule.kind === "image" ? resizeImage(res.bytes, res.type, width) : res;
         },
       },
       history: {

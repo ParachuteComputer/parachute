@@ -40,9 +40,9 @@ export const tappingIn = (frame: () => HTMLIFrameElement | null) => {
 };
 
 /** The shell's own picker sheet (views/DeviceSheets.tsx). */
-export type Picker = { pick(accept: string[], multiple: boolean): Promise<PickedFile[]>;
+export type Picker = { pick(accept: string[], multiple: boolean, camera?: boolean): Promise<PickedFile[]>;
   /** The files kept by the shell, handed over as handles (`app.pick({bytes: false})`, for `vault.upload`). */
-  choose?(accept: string[], multiple: boolean): Promise<HandedFile[]> };
+  choose?(accept: string[], multiple: boolean, camera?: boolean): Promise<HandedFile[]> };
 
 export const MISS_MS = 60_000;
 /** How long a link's read may take before its hub counts as not answering (links/resolve.ts: such a note is still a
@@ -204,10 +204,10 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
       if (!tappingInApplet()) throw notTapped();
       return saveFileOut(name, bytes, type);
     },
-    pick(accept, multiple) {
+    pick(accept, multiple, camera) {
       if (!tappingInApplet()) return Promise.reject(notTapped());
-      return picker.pick(accept, multiple);
+      return camera ? picker.pick(accept, multiple, true) : picker.pick(accept, multiple);
     },
-    ...(picker.choose ? { choose: (accept: string[], multiple: boolean) => (tappingInApplet() ? picker.choose!(accept, multiple) : Promise.reject(notTapped())) } : {}),
+    ...(picker.choose ? { choose: (accept: string[], multiple: boolean, camera?: boolean) => (tappingInApplet() ? (camera ? picker.choose!(accept, multiple, true) : picker.choose!(accept, multiple)) : Promise.reject(notTapped())) } : {}),
   };
 }

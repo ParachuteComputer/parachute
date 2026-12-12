@@ -62,10 +62,59 @@ declare module "parachute" {
     content?: string;
     /** With includeLinks: its links both ways, only those whose other end is in a folder it may read. */
     links?: AppletLink[];
+    /** With includeAttachments: its attachments, as `vault.attachments` gives them. Absent when they aren't known on
+     *  this device (offline, in a kept folder that keeps no files). */
+    attachments?: Attachment[];
   }
   /** One end of a link: a record in a folder it may read. */
   export interface AppletLinkEnd { id: string; path: string | null; tags: string[]; fields: Record<string, unknown>; createdAt: string | null; updatedAt: string | null }
   export interface AppletLink { sourceId: string; targetId: string; relationship: string | null; fields: Record<string, unknown>; createdAt: string | null; sourceNote?: AppletLinkEnd; targetNote?: AppletLinkEnd }
+  /** Normalized attachment kind shared across the shell and applets. */
+  export type AttachmentKind = "image" | "audio" | "video" | "pdf" | "text" | "file";
+  /** A file attached to a record (collapsing multi-part upload manifests into a single logical entry). */
+  export interface Attachment {
+    id: string | null;
+    path: string;
+    name: string;
+    type: string;
+    kind: AttachmentKind;
+    /** Bytes, as the hub lists it; null when it doesn't say. */
+    size: number | null;
+    /** Markdown that shows it in a record's words: `![name](/api/storage/<path>)`. */
+    embed: string;
+    recordId?: string;
+    width?: number;
+    height?: number;
+    seconds?: number;
+    /** A file carried in pieces (`vault.upload`): how many. Its `path` is the first piece's; it has no `embed`, and
+     *  `vault.file` and `vault.text` don't read it (its `kind` says what the whole is). */
+    parts?: number;
+    transcribe?: boolean;
+    done?: false;
+    createdAt?: string | null;
+  }
+  /** Accepted inputs for unified `vault.attach(id, source, opts?)`. An `Attachment` (from a record it reads) is attached
+   *  again with no new bytes, and only a picture: any other kind is refused. */
+  export type AttachSource =
+    | PickedFile
+    | Blob
+    | { bytes: ArrayBuffer | ArrayBufferView; type: string; name?: string }
+    | KeptRecording
+    | Attachment;
+  export interface AttachOptions {
+    name?: string;
+    type?: string;
+    transcribe?: boolean;
+    seconds?: number;
+    from?: string;
+    onProgress?(p: { sent: number; size?: number; parts?: number }): void;
+  }
+  /** Character-windowed slice of a text file or audio transcript (`vault.text`). */
+  export interface TextWindow {
+    text: string;
+    total: number;
+    next: number | null;
+  }
   /** A file picked for the app to carry (`app.pick({ bytes: false })`): its name, type and size, and a handle. */
   export type PickedFile = { name: string; type: string; size: number; file: string };
   /** What landed on a record (its `upload` field): the file, and its pieces in order (one: the whole file). */
@@ -119,6 +168,7 @@ declare module "parachute" {
     /** Filter by fields: { course: "soup" }, { serves: { gte: 2 } }. */
     fields?: Record<string, FieldFilter>;
     includeLinks?: boolean;
+    includeAttachments?: boolean;
     id?: string;
     path?: string;
     includeBody?: boolean;
@@ -149,7 +199,7 @@ declare module "parachute" {
   }
   export interface AppletVault {
     queryRecords(q?: RecordQuery): Promise<AppletRecord[]>;
-    getRecord(idOrPath: string, opts?: { includeLinks?: boolean }): Promise<AppletRecord | null>;
+    getRecord(idOrPath: string, opts?: { includeLinks?: boolean; includeAttachments?: boolean }): Promise<AppletRecord | null>;
     /** The tags (and types) on the records in its folders, each with how many there carry it. */
     listTags(): Promise<{ name: string; count: number }[]>;
     /** A body up to 2 MB (before T-476, 500 KB; before 11-23, 7 KB). */
@@ -184,22 +234,31 @@ declare module "parachute" {
     getNote(idOrPath: string): Promise<AppletRecord | null>;
     createNote(rec: { path: string; content: string; types?: string[]; tags?: string[]; metadata?: Record<string, unknown> }): Promise<AppletRecord>;
     updateNote(id: string, change: { if_updated_at?: string; if_body_rev?: string; content?: string; metadata?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
-    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
-    /** A picture attached to a record in its folders, as its words link it (`/api/storage/…`), or a short sound (audio/mpeg,
-     *  ogg, webm or mp4 by its first bytes, 1 MB at most; 512 KB before 11-29). The Note asks for pictures by itself when given the record's id.
-     *  Absent in an app before 11-23. */
-    file?(id: string, path: string): Promise<Blob>;
-    /** A picture attached to record `fromId` (one it reads) attached to `noteId` (one it may change) too, with no new bytes:
-     *  a picture shown on a second record. Already there: nothing more. Absent in an app before 11-23. */
-    attachFrom?(noteId: string, fromId: string, path: string): Promise<{ id: string | null; path: string; type: string }>;
-    /** A file picked with `app.pick({ bytes: false })`, carried by the app onto `noteId` (one it may change) in pieces,
-     *  with `onProgress` as they land. The record's `upload` field says what landed, so picking the same file again and
-     *  uploading it onto the same record goes on from there. Absent in an app before 11-24. */
+    /** Normalized attachments on a record (collapsing legacy `.part` upload manifests into one logical entry). */
+    attachments(id: string): Promise<Attachment[]>;
+    /** Unified attach: accepts a picked file handle, Blob/File, `{ bytes, type, name? }`, kept recording, or existing Attachment. */
+    attach(noteId: string, source: AttachSource, opts?: AttachOptions): Promise<Attachment>;
+    /** Legacy 4-arg attach overload: raw bytes + MIME type + options. */
+    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean; name?: string; seconds?: number }): Promise<Attachment & { transcribe: boolean }>;
+    /** Detach an attachment (by `Attachment` or storage path) from a record it may change. */
+    detach(id: string, file: Attachment | string): Promise<null>;
+    /** Character-windowed reading of a text attachment, or of a sound's transcript. The hub writes a sound's words into
+     *  its record's own body, so for a transcribed sound this is that body; one not yet transcribed, or never asked to
+     *  be (`transcribe: true`), is refused with words saying which. */
+    text(id: string, file: Attachment | string, opts?: { offset?: number; length?: number }): Promise<TextWindow>;
+    /** A picture, text file, or short sound (audio/mpeg, ogg, webm or mp4 by its first bytes, 1 MB at most) attached to
+     *  a record in its folders. Pass `{ width }` for a cached on-device resized thumbnail. */
+    file(id: string, file: Attachment | string, opts?: { width?: number }): Promise<Blob>;
+    /** Older form of `attach(noteId, attachment)`: a picture attached to record `fromId` (one it reads) attached to
+     *  `noteId` (one it may change) too, with no new bytes. Already there: nothing more. Absent in an app before 11-23. */
+    attachFrom?(noteId: string, fromId: string, path: string): Promise<Attachment>;
+    /** Older form of `attach(noteId, pickedFile)`, answering the record's `upload` field: a file picked with
+     *  `app.pick({ bytes: false })`, carried by the app onto `noteId` in pieces, with `onProgress` as they land. Picking
+     *  the same file again and uploading it onto the same record goes on from what landed. Absent in an app before 11-24. */
     upload?(noteId: string, file: PickedFile | string, opts?: { onProgress?(p: { sent: number; size: number }): void }): Promise<UploadManifest>;
-    /** One of its long recordings (`voice.recordings`) sent by the app onto a record it may change, part by part. With
-     *  `transcribe` the hub writes each part's words into the record. Once stopped, the record keeps it as one file
-     *  (the parts come off it once their words are in). Sending again goes on from what landed. Absent in an app
-     *  before 12-01. */
+    /** Older form of `attach(noteId, recording)`: one of its long recordings (`voice.recordings`) sent by the app onto a
+     *  record it may change, part by part. With `transcribe` the hub writes each part's words into the record. Sending
+     *  again goes on from what landed. Absent in an app before 12-01. */
     attachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; onProgress?(p: { sent: number; parts: number }): void }): Promise<{ parts: number }>;
     /** The records under one of its read folders as they are, then as they change (the vault's live query): `{ upsert }`
      *  for each there now and each new or changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
@@ -280,8 +339,10 @@ declare module "parachute" {
       /** each record says who made it: `madeBy`, `maker` (T-641) */
       named?: boolean }): Promise<{ records: VaultsRecord[]; more: boolean }>;
     get(vault: string, id: string): Promise<VaultsRecord>;
-    /** A picture attached to that record, as its words link it (`/api/storage/…`): give it to the Note as fetchBlob. */
-    file(vault: string, id: string, path: string): Promise<Blob>;
+    /** Normalized attachments on a record (collapsing legacy `.part` upload manifests into one logical entry). */
+    attachments(vault: string, id: string): Promise<Attachment[]>;
+    /** A picture or text file attached to that record (pass `{ width }` for a cached on-device resized thumbnail). */
+    file(vault: string, id: string, file: Attachment | string, opts?: { width?: number }): Promise<Blob>;
     history(vault: string, id: string): Promise<unknown[]>;
     version(vault: string, id: string, ix: number): Promise<unknown>;
     create(vault: string, rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }): Promise<VaultsRecord>;
@@ -348,9 +409,9 @@ declare module "parachute" {
     /** With `pictures`: a web picture the shell fetched (public addresses only, 10 MB, PNG/JPEG/GIF/WebP). */
     picture(url: string): Promise<{ type: string; bytes: ArrayBuffer }>;
     save(name: string, bytes: ArrayBuffer | ArrayBufferView, type: string): Promise<{ saved: string }>;
-    pick(opts?: { accept?: string; multiple?: boolean; bytes?: true }): Promise<{ name: string; type: string; bytes: ArrayBuffer }[]>;
-    /** With `bytes: false`: no bytes, a handle (`file`) for `vault.upload`, which the app carries; up to 2 GB a file. */
-    pick(opts: { accept?: string; multiple?: boolean; bytes: false }): Promise<PickedFile[]>;
+    pick(opts?: { accept?: string; multiple?: boolean; bytes?: true; camera?: boolean }): Promise<{ name: string; type: string; bytes: ArrayBuffer }[]>;
+    /** With `bytes: false`: no bytes, a handle (`file`) for `vault.attach` / `vault.upload`, which the app carries; up to 2 GB a file. */
+    pick(opts: { accept?: string; multiple?: boolean; bytes: false; camera?: boolean }): Promise<PickedFile[]>;
   };
   /** A long recording kept on this device (`voice.recordings`). `parts`: the files it is kept in, each ending in a
    *  pause (about 2 MB at the most). `stopped`: why it ended when

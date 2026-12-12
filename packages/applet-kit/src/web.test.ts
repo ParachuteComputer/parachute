@@ -86,10 +86,10 @@ describe("the website's parachute", () => {
       const u = new URL(url);
       asked.push(u.pathname);
       if (u.pathname.endsWith("/attachments")) return new Response(JSON.stringify([{ id: "a1", path: OWL, mimeType: "image/png" }]), { status: 200, headers: { "content-type": "application/json" } });
-      return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "content-type": "image/png" } });
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), { status: 200, headers: { "content-type": "image/png" } });
     }) as unknown as typeof fetch }));
     const blob = await vault.file("n1", `/api/storage/${OWL}`);
-    expect([blob.type, blob.size]).toEqual(["image/png", 4]);
+    expect([blob.type, blob.size]).toEqual(["image/png", 8]);
     expect(asked).toEqual(["/vault/home/api/notes/n1/attachments", `/vault/home/api/storage/${OWL}`]);
     await expect(vault.file("n1", "/api/storage/2026-11-23/other.png")).rejects.toThrow(/attached/);
     await expect(vault.file("n1", `https://elsewhere.example/api/storage/${OWL}`)).rejects.toThrow(/attached/);

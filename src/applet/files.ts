@@ -63,10 +63,96 @@ export function pictureUrlOk(url: unknown): url is string {
 }
 /** What a picture's first bytes say it is: PNG, JPEG, GIF or WebP (never SVG: it is a document), or null. */
 export function pictureType(b: Uint8Array): string | null {
+  const m = imageMagicType(b);
+  return m === "image/png" || m === "image/jpeg" || m === "image/gif" || m === "image/webp" ? m : null;
+}
+
+/** True when the leading bytes look like SVG / XML-SVG (active content: never treated as a safe raster image). */
+export function isSvgBytes(bytes: Uint8Array | ArrayBuffer): boolean {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let i = 0;
+  if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) i = 3; // UTF-8 BOM
+  while (i < b.length && (b[i] === 0x20 || b[i] === 0x09 || b[i] === 0x0a || b[i] === 0x0d)) i++;
+  if (i >= b.length || b[i] !== 0x3c) return false; // '<'
+  // a document that opens with markup (a prolog, a comment, a doctype however long) and has SVG or XHTML in its head
+  const head = new TextDecoder("ascii", { fatal: false }).decode(b.subarray(i, Math.min(b.length, i + 4096))).toLowerCase();
+  return /<svg[\s>/]/.test(head) || /<html[\s>:]/.test(head) || head.includes("http://www.w3.org/1999/xhtml");
+}
+
+/** What a safe raster image's first bytes say it is (PNG, JPEG, GIF, WebP, BMP, AVIF, HEIC); null for SVG or anything else. */
+export function imageMagicType(bytes: Uint8Array | ArrayBuffer): string | null {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-  if (b.length >= 6 && String.fromCharCode(...b.subarray(0, 6)).match(/^GIF8[79]a$/)) return "image/gif";
-  if (b.length >= 12 && String.fromCharCode(...b.subarray(0, 4)) === "RIFF" && String.fromCharCode(...b.subarray(8, 12)) === "WEBP") return "image/webp";
+  if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38 && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return "image/gif";
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  // BMP: "BM", then a DIB header of a size BMP has (12, 40, 52, 56, 108 or 124): two letters alone are words ("BMW…")
+  if (b.length >= 18 && b[0] === 0x42 && b[1] === 0x4d && [12, 40, 52, 56, 108, 124].includes(b[14] | (b[15] << 8) | (b[16] << 16) | (b[17] << 24))) return "image/bmp";
+  if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+    const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
+    if (brand === "avif" || brand === "avis") return "image/avif";
+    // a general HEIF brand (mif1, msf1) with avif among its compatible brands is an AVIF
+    const compat = String.fromCharCode(...b.subarray(16, Math.min(b.length, 64)));
+    if ((brand === "mif1" || brand === "msf1") && /avi[fs]/.test(compat)) return "image/avif";
+    if (brand === "heic" || brand === "heix" || brand === "hevc" || brand === "hevx" || brand === "mif1" || brand === "msf1" || brand === "heif") return "image/heic";
+  }
+  return null;
+}
+
+/** Pure-JS width/height measurement from raster image headers (PNG, JPEG, GIF, WebP, BMP); null if unrecognized. */
+export function imageDimensions(bytes: ArrayBuffer | Uint8Array): { width: number; height: number } | null {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const ok = (w: number, h: number) => (w >= 1 && w <= 65535 && h >= 1 && h <= 65535 ? { width: w, height: h } : null);
+  // PNG: IHDR chunk at offset 12..24
+  if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52) {
+    return ok(view.getUint32(16, false), view.getUint32(20, false));
+  }
+  // GIF: little-endian width/height at 6..10
+  if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
+    return ok(view.getUint16(6, true), view.getUint16(8, true));
+  }
+  // BMP: DIB header width/height at 18..26
+  if (b.length >= 26 && imageMagicType(b) === "image/bmp") {
+    return ok(Math.abs(view.getInt32(18, true)), Math.abs(view.getInt32(22, true)));
+  }
+  // WebP: RIFF....WEBP + VP8 / VP8L / VP8X
+  if (b.length >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+    const chunk = String.fromCharCode(b[12], b[13], b[14], b[15]);
+    if (chunk === "VP8 " && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) {
+      return ok(view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff);
+    }
+    if (chunk === "VP8L" && b[20] === 0x2f) {
+      const w = (b[21] | ((b[22] & 0x3f) << 8)) + 1;
+      const h = (((b[22] >> 6) | (b[23] << 2) | ((b[24] & 0x0f) << 10))) + 1;
+      return ok(w, h);
+    }
+    if (chunk === "VP8X") {
+      const w = (b[24] | (b[25] << 8) | (b[26] << 16)) + 1;
+      const h = (b[27] | (b[28] << 8) | (b[29] << 16)) + 1;
+      return ok(w, h);
+    }
+  }
+  // JPEG: walk markers to SOF0..SOF15 (excluding DHT 0xC4, JPG 0xC8, DAC 0xCC)
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 3 < b.length) {
+      if (b[i] !== 0xff) break;
+      while (i < b.length && b[i] === 0xff) i++;
+      if (i >= b.length) break;
+      const marker = b[i++];
+      if (marker === 0xd9 || marker === 0xda) break; // EOI / SOS
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue; // standalone markers
+      if (i + 1 >= b.length) break;
+      const segLen = view.getUint16(i, false);
+      if (segLen < 2 || i + segLen > b.length) break;
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        if (i + 7 <= b.length) return ok(view.getUint16(i + 5, false), view.getUint16(i + 3, false));
+        break;
+      }
+      i += segLen;
+    }
+  }
   return null;
 }
 
@@ -113,17 +199,85 @@ export function asJson(x: unknown): unknown {
   try { const s = JSON.stringify(x); return s === undefined ? undefined : JSON.parse(s); } catch { return undefined; }
 }
 
-// ── Pictures (and sounds) attached to a record (docs/design/PICTURES.md): one check for `vaults.file` and `vault.file` ──
+// ── Consolidated attachment classification, normalization & verification (T-684 Phase 0.6 + Phase 1) ──
 
-/** What a note draws: a picture (a sound, a video or a document is opened, not drawn). */
-const DRAWN = /^image\//;
+export type AttachmentKind = "image" | "audio" | "video" | "pdf" | "text" | "file";
+
+export interface Attachment {
+  id: string | null;
+  path: string;
+  name: string;
+  type: string;
+  kind: AttachmentKind;
+  size: number | null;
+  embed: string;
+  createdAt?: string | null;
+  width?: number;
+  height?: number;
+  seconds?: number;
+  transcribe?: boolean;
+  recordId?: string;
+  parts?: number;
+}
+
 /** A sound `vault.file` hands over, to play (PICTURES.md "Sounds"): 1 MB at most (a sentence, about a minute; a
  *  voice memo is longer, and a note doesn't need its bytes), its first bytes its container's. 512 KB before 11-29. */
 export const AUDIO_MAX = 1024 * 1024;
+/** Default and maximum character window sizes for `vault.text`. */
+export const DEFAULT_TEXT_WINDOW = 16_000;
+export const MAX_TEXT_WINDOW = 100_000;
+
 const PLAYED = new Set(["audio/mpeg", "audio/ogg", "audio/webm", "audio/mp4"]);
+/** Safe raster image MIME types (SVG is explicitly excluded: active XML/script content). */
+const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/heic", "image/heif"]);
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "heic", "heif"]);
+const AUDIO_EXTS = new Set(["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac", "weba"]);
+const VIDEO_EXTS = new Set(["mp4", "m4v", "mov", "mkv", "avi", "ogv", "webm"]);
+const SAFE_TEXT_MIMES = new Set([
+  "text/plain", "text/markdown", "text/csv", "text/tab-separated-values", "text/yaml", "text/x-yaml",
+  "text/css", "text/javascript", "text/calendar", "text/vcard",
+  "application/json", "application/ld+json", "application/yaml", "application/x-yaml",
+  "application/toml", "application/javascript", "application/x-ndjson",
+]);
+const TEXT_EXTS = new Set([
+  "txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "ndjson", "yaml", "yml", "toml",
+  "ini", "cfg", "conf", "log", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx",
+  "py", "rb", "rs", "go", "java", "c", "h", "cpp", "hpp", "sh", "bash", "zsh", "sql",
+  "diff", "patch", "ics", "vcf",
+]);
+const EXT_TO_MIME: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  avif: "image/avif", bmp: "image/bmp", heic: "image/heic", heif: "image/heif",
+  mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg",
+  wav: "audio/wav", flac: "audio/flac", aac: "audio/aac", webm: "video/webm",
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", mkv: "video/x-matroska",
+  pdf: "application/pdf",
+  txt: "text/plain", md: "text/markdown", markdown: "text/markdown", csv: "text/csv", tsv: "text/tab-separated-values",
+  json: "application/json", yaml: "text/yaml", yml: "text/yaml", toml: "application/toml",
+  xml: "application/xml", css: "text/css", js: "text/javascript", log: "text/plain",
+  epub: "application/epub+zip", zip: "application/zip",
+};
+
+/** The extension a stored file of `type` is named with (the hub serves a stored file by its name): the name's own when
+ *  it already means that type (notes.txt as text/plain), else the type's usual one (text/plain: txt), else null. */
+export function extensionFor(type: string, name?: string | null): string | null {
+  const own = extOf(name);
+  if (own && EXT_TO_MIME[own] === type) return own;
+  const sub = (type.split("/")[1] ?? "").toLowerCase();
+  if (EXT_TO_MIME[sub] === type) return sub;
+  return Object.keys(EXT_TO_MIME).find((e) => EXT_TO_MIME[e] === type) ?? null;
+}
+
+const extOf = (nameOrPath?: string | null): string => {
+  if (!nameOrPath) return "";
+  const base = nameOrPath.split(/[\\/]/).pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  return dot > 0 && dot < base.length - 1 ? base.slice(dot + 1).toLowerCase() : "";
+};
+
 /** The sound type its first bytes say, of the four played; null for anything else (a page dressed up as a sound). */
-export function audioMagicType(bytes: ArrayBuffer): string | null {
-  const b = new Uint8Array(bytes.slice(0, 8));
+export function audioMagicType(bytes: ArrayBuffer | Uint8Array): string | null {
+  const b = bytes instanceof Uint8Array ? bytes.subarray(0, 8) : new Uint8Array(bytes.slice(0, 8));
   if (b.length < 4) return null;
   if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "audio/webm"; // EBML (WebM)
   if (b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) return "audio/ogg"; // OggS
@@ -131,22 +285,200 @@ export function audioMagicType(bytes: ArrayBuffer): string | null {
   if (b.length >= 8 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return "audio/mp4"; // ftyp (M4A)
   return null;
 }
-/** A stored file's name that the hub serves as a picture (it types storage by the file's name; never SVG). */
-const PICTURE_NAME = /\.(png|jpe?g|gif|webp|avif|bmp|heic|heif)$/i;
-/** A record's attachment that is a picture both ways: listed as one (what the attacher wrote), and named as one (what
- *  the hub will serve it as), for a call that never reads the bytes (attachFrom). */
+
+/** True when bytes contain no NUL byte in the first 8 KiB and do not look like SVG. */
+export function isSafeTextBytes(bytes: ArrayBuffer | Uint8Array): boolean {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (isSvgBytes(b)) return false;
+  const n = Math.min(b.length, 8192);
+  for (let i = 0; i < n; i++) if (b[i] === 0) return false;
+  return true;
+}
+
+/** The one shared file-kind classifier in the shell: `"image" | "audio" | "video" | "pdf" | "text" | "file"`.
+ *  SVG (`image/svg+xml`, `.svg`, or `<svg` bytes) is NEVER classified as `"image"` so it cannot execute inside a frame. */
+export function fileKind(opts: { mimeType?: string | null; path?: string | null; name?: string | null; bytes?: Uint8Array | ArrayBuffer | null }): AttachmentKind {
+  const mime = mediaType(opts.mimeType);
+  const ext = extOf(opts.name) || extOf(opts.path);
+  if (opts.bytes && isSvgBytes(opts.bytes)) return "file";
+  if (mime === "image/svg+xml" || ext === "svg" || ext === "svgz") return "file";
+  if (mime === "text/html" || mime === "application/xhtml+xml" || ext === "html" || ext === "htm" || ext === "xhtml") return "file";
+  // XML can be SVG or XHTML: a document, never "text" handed to a frame
+  if (mime === "text/xml" || mime === "application/xml" || mime?.endsWith("+xml") || ext === "xml") return "file";
+  if (mime) {
+    if (IMAGE_MIMES.has(mime)) return "image";
+    if (mime.startsWith("audio/")) return "audio";
+    if (mime.startsWith("video/")) return "video";
+    if (mime === "application/pdf") return "pdf";
+    if (SAFE_TEXT_MIMES.has(mime) || mime.startsWith("text/")) return "text";
+  }
+  if (ext) {
+    if (IMAGE_EXTS.has(ext)) return "image";
+    if (AUDIO_EXTS.has(ext)) return "audio";
+    if (VIDEO_EXTS.has(ext)) return "video";
+    if (ext === "pdf") return "pdf";
+    if (TEXT_EXTS.has(ext)) return "text";
+  }
+  if (opts.bytes) {
+    const b = opts.bytes instanceof Uint8Array ? opts.bytes : new Uint8Array(opts.bytes);
+    if (imageMagicType(b)) return "image";
+    if (audioMagicType(b)) return "audio";
+    if (b.length >= 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d) return "pdf";
+  }
+  return "file";
+}
+
+/** A record's attachment that is a safe raster picture both ways: listed as one (what the attacher wrote), and named
+ *  as one (what the hub will serve it as; never SVG), for a call that never reads the bytes (attachFrom). */
 export const listedPicture = (att: Record<string, unknown>, path: string): string | null => {
   const type = mediaType(att.mimeType ?? att.mime_type);
-  return type && DRAWN.test(type) && PICTURE_NAME.test(path) ? type : null;
+  // any listed image/* (image/jpg and the like too, as before) but SVG, on a picture's name
+  if (!type || !type.startsWith("image/") || fileKind({ mimeType: type, path }) !== "image") return null;
+  return fileKind({ path }) === "image" ? type : null;
 };
+
 /** A file's place in the vault's storage, from a link in a record's words (`/api/storage/<date>/<file>`, or the bare
  *  `<date>/<file>`): decoded once; null for anything else (a query, a fragment, a dot segment, a backslash, a control). */
 export function storagePath(src: string): string | null {
   if (src.length > 500) return null;
   let p = src.startsWith("/api/storage/") ? src.slice("/api/storage/".length) : src;
+  // a query or a fragment is judged on the link as written; a stored name's own # or ? (written %23, %3F) is its name
+  if (/[?#]/.test(p)) return null;
   try { p = decodeURIComponent(p); } catch { return null; }
-  if (!p || /[?#\\\u0000-\u001f\u007f]/.test(p) || p.startsWith("/") || p.includes("//")) return null;
+  if (!p || /[\\\u0000-\u001f\u007f]/.test(p) || p.startsWith("/") || p.includes("//")) return null;
   return p.split("/").length >= 2 && p.split("/").every((s) => s !== "" && !/^\.+$/.test(s.trim())) ? p : null;
+}
+
+/** A path as the hub lists it (`<date>/<file>`): taken as written, never decoded; null for anything else. */
+export function listedPath(p: string): string | null {
+  if (!p || p.length > 500 || /[\\\u0000-\u001f\u007f]/.test(p) || p.startsWith("/") || p.includes("//")) return null;
+  const segs = p.split("/");
+  return segs.length >= 2 && segs.every((s) => s !== "" && !/^\.+$/.test(s.trim())) ? p : null;
+}
+
+/** Human display name for a storage path (`2026-11-23/1763912345678-owl.png` → `owl.png`). */
+export function displayNameOfPath(path: string): string {
+  const base = path.split("/").pop() ?? "file";
+  const stripped = base
+    .replace(/^\d{10,14}-(.+)$/, "$1")
+    .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-(.+)$/i, "$1");
+  return bareName(stripped || base);
+}
+
+/** Markdown embed string `![<escaped-name>](/api/storage/<encoded-path>)` for an attachment. */
+export function embedMarkdown(name: string, path: string): string {
+  const clean = (name || displayNameOfPath(path)).replace(/[\r\n\u0000-\u001f\u007f]/g, " ").trim() || "file";
+  const escaped = clean.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
+  const encoded = path.split("/").map((s) => encodeURIComponent(s).replace(/\(/g, "%28").replace(/\)/g, "%29")).join("/");
+  return `![${escaped}](/api/storage/${encoded})`;
+}
+
+/** Parse a legacy `.part` upload manifest (`note.metadata.upload`) without importing upload.ts. */
+function readUploadManifest(raw: unknown): { name: string; type: string; size: number; parts: { path: string; size: number; sha256: string; id: string | null }[] } | null {
+  if (!plain(raw)) return null;
+  if (typeof raw.name !== "string" || typeof raw.type !== "string" || typeof raw.size !== "number" || !Array.isArray(raw.parts) || !raw.parts.length) return null;
+  const parts: { path: string; size: number; sha256: string; id: string | null }[] = [];
+  for (const p of raw.parts) {
+    if (!plain(p) || typeof p.path !== "string" || typeof p.size !== "number" || typeof p.sha256 !== "string") return null;
+    parts.push({ path: p.path, size: p.size, sha256: p.sha256, id: typeof p.id === "string" ? p.id : null });
+  }
+  return { name: raw.name, type: raw.type, size: raw.size, parts };
+}
+
+const finitePos = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+/** Normalize raw hub attachment rows into the unified `Attachment[]` shape, collapsing legacy `.part` upload manifests
+ *  (stored in `note.fields.upload` / `note.metadata.upload`) into a single logical `Attachment` entry. */
+export function normalizeAttachments(
+  rawList: readonly unknown[],
+  note?: { id?: string; metadata?: Record<string, unknown> | null; fields?: Record<string, unknown> | null },
+): Attachment[] {
+  const uploadRaw = note?.fields?.upload ?? note?.metadata?.upload;
+  const manifest = readUploadManifest(uploadRaw);
+  const manifestPaths = manifest ? new Set(manifest.parts.map((p) => p.path)) : null;
+  let collapsed = false;
+  const out: Attachment[] = [];
+
+  for (const item of rawList) {
+    if (!plain(item) || typeof item.path !== "string") continue;
+    // the hub's own path, as it is (not decoded: a stored name may hold a % or a #), its shape checked
+    const sp = listedPath(item.path);
+    if (!sp) continue;
+    if (manifest && manifestPaths?.has(sp)) {
+      if (collapsed) continue;
+      collapsed = true;
+      const firstPath = listedPath(manifest.parts[0].path) ?? sp;
+      const name = bareName(manifest.name);
+      const type = mediaType(manifest.type) ?? EXT_TO_MIME[extOf(name)] ?? "application/octet-stream";
+      const kind = fileKind({ mimeType: type, name, path: firstPath });
+      const createdAt = typeof item.createdAt === "string" ? item.createdAt : typeof item.created_at === "string" ? item.created_at : null;
+      out.push({
+        id: ((): string | null => {
+          const first = rawList.find((a): a is Record<string, unknown> => plain(a) && typeof a.path === "string" && listedPath(a.path) === firstPath);
+          return (first && typeof first.id === "string" ? first.id : null) ?? manifest.parts[0].id ?? null;
+        })(),
+        path: firstPath,
+        name,
+        type,
+        kind,
+        size: manifest.size,
+        // in several pieces no one link shows it: no embed (its first piece alone is no picture)
+        embed: manifest.parts.length > 1 ? "" : embedMarkdown(name, firstPath),
+        ...(createdAt ? { createdAt } : {}),
+        ...(note?.id ? { recordId: note.id } : {}),
+        ...(manifest.parts.length > 1 ? { parts: manifest.parts.length } : {}),
+      });
+      continue;
+    }
+    const meta = plain(item.metadata) ? item.metadata : {};
+    const rawName = typeof item.filename === "string" && item.filename.trim()
+      ? item.filename
+      : typeof item.name === "string" && item.name.trim()
+        ? item.name
+        : typeof meta.name === "string" && meta.name.trim()
+          ? meta.name
+          // the hub's own word for the name a file came with (its upload tickets keep it)
+          : typeof meta.original_name === "string" && meta.original_name.trim()
+            ? meta.original_name
+            : null;
+    const name = rawName ? bareName(rawName) : displayNameOfPath(sp);
+    const type = mediaType(item.mimeType ?? item.mime_type) ?? EXT_TO_MIME[extOf(name) || extOf(sp)] ?? "application/octet-stream";
+    const kind = fileKind({ mimeType: type, name, path: sp });
+    const size = typeof item.size === "number" && Number.isFinite(item.size)
+      ? item.size
+      : typeof item.byteSize === "number" && Number.isFinite(item.byteSize)
+        ? item.byteSize
+        : null;
+    const createdAt = typeof item.createdAt === "string" ? item.createdAt : typeof item.created_at === "string" ? item.created_at : null;
+    const width = finitePos(item.width ?? meta.width);
+    const height = finitePos(item.height ?? meta.height);
+    const seconds = finitePos(item.seconds ?? item.duration ?? meta.seconds ?? meta.duration);
+    out.push({
+      id: typeof item.id === "string" ? item.id : null,
+      path: sp,
+      name,
+      type,
+      kind,
+      size,
+      embed: embedMarkdown(name, sp),
+      ...(createdAt ? { createdAt } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(seconds !== undefined ? { seconds } : {}),
+      ...(note?.id ? { recordId: note.id } : {}),
+    });
+  }
+  return out;
+}
+
+/** Character-windowed slice for `vault.text`. */
+export function sliceTextWindow(full: string, offset = 0, length = DEFAULT_TEXT_WINDOW): { text: string; total: number; next: number | null } {
+  const total = full.length;
+  const start = Math.max(0, Math.min(offset, total));
+  let end = Math.min(total, start + length);
+  // never between the two halves of a character (an emoji): the window ends before it
+  if (end < total && end > start + 1 && /[\uD800-\uDBFF]/.test(full[end - 1] ?? "")) end--;
+  return { text: full.slice(start, end), total, next: end < total ? end : null };
 }
 
 /** Each record's attachments as the hub listed them in the last 10 s, 20 records at most: a note's pictures ask once,
@@ -168,32 +500,97 @@ export function attachmentLists(read: (key: string) => Promise<unknown>) {
   return Object.assign(of, { forget: (key: string) => { lists.delete(key); } });
 }
 
-type Kind = { is: (type: string) => boolean; max: number; tooLarge: string; magic?: (bytes: ArrayBuffer) => string | null };
-const PICTURE: Kind = { is: (t) => DRAWN.test(t), max: FILE_MAX, tooLarge: "too_large: a file over 25 MB isn't handed over" };
-const SOUND: Kind = { is: (t) => PLAYED.has(t), max: AUDIO_MAX, tooLarge: "too_large: a sound over 1 MB isn't handed over", magic: audioMagicType };
+type KindRule = {
+  kind: AttachmentKind;
+  max: number;
+  tooLarge: string;
+  servedOk: (type: string) => boolean;
+  verify: (bytes: ArrayBuffer, servedType: string) => string | null;
+};
 
-/** The file at storage path `want` (from storagePath), only when it is in the record's attachment list: listed as a
- *  picture (or, with `sounds`, a sound) before it is read, served as the same kind by the hub (the type the hub gives
- *  from the file's name: the listed one is whatever the attacher wrote), 25 MB at most for a picture; a sound 1 MB at
- *  most, its first bytes the type it is served as. `failed` turns the read's failure into the caller's error. */
-async function attachedFile(want: string, list: unknown[], read: (path: string) => Promise<Blob>, failed: (e: unknown) => ContractError, sounds: boolean): Promise<{ type: string; bytes: ArrayBuffer }> {
+const PICTURE_RULE: KindRule = {
+  kind: "image",
+  max: FILE_MAX,
+  tooLarge: "too_large: a file over 25 MB isn't handed over",
+  servedOk: (t) => fileKind({ mimeType: t }) === "image",
+  verify: (bytes) => imageMagicType(bytes),
+};
+
+const SOUND_RULE: KindRule = {
+  kind: "audio",
+  max: AUDIO_MAX,
+  tooLarge: "too_large: a sound over 1 MB isn't handed over",
+  servedOk: (t) => PLAYED.has(t),
+  verify: (bytes, servedType) => (audioMagicType(bytes) === servedType ? servedType : null),
+};
+
+/** The type the hub gives a stored file it can't type by its name. */
+const UNTYPED = new Set(["application/octet-stream"]);
+
+const TEXT_RULE: KindRule = {
+  kind: "text",
+  max: FILE_MAX,
+  tooLarge: "too_large: a file over 25 MB isn't handed over",
+  // the hub types a stored file by its name: one it can't (.conf, .ini) comes as octet-stream; its bytes are checked
+  servedOk: (t) => fileKind({ mimeType: t }) === "text" || UNTYPED.has(t),
+  verify: (bytes, servedType) => (isSafeTextBytes(bytes) ? servedType : null),
+};
+
+/** What a refusal says is handed over, as the call's rules allow. */
+const handedOver = (opts: { sounds?: boolean; text?: boolean }) =>
+  `only ${["a picture", ...(opts.sounds ? ["a short sound"] : []), ...(opts.text ? ["a text file"] : [])].join(", ").replace(/, ([^,]*)$/, " or $1")} is handed over`;
+
+/** Pre-flight check of an attachment row from the hub's list (before any bytes are downloaded or read from cache). */
+export function checkListedAttachment(
+  want: string,
+  list: unknown[],
+  opts: { sounds?: boolean; text?: boolean },
+): { att: Record<string, unknown>; rule: KindRule } {
   const att = list.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
   if (!att) throw new ContractError(ERROR_CODES.outOfScope, "not attached to this record");
-  const refused = () => new ContractError(ERROR_CODES.outOfScope, sounds ? "only a picture or a sound is handed over" : "only a picture is handed over");
-  const listed = mediaType(att.mimeType ?? att.mime_type) ?? "";
-  const kind = [PICTURE, ...(sounds ? [SOUND] : [])].find((k) => k.is(listed));
-  if (!kind) throw refused();
+  const refused = () => new ContractError(ERROR_CODES.outOfScope, handedOver(opts));
+  const listedMime = mediaType(att.mimeType ?? att.mime_type);
+  const k = fileKind({ mimeType: listedMime, path: want });
+  const rules: KindRule[] = [PICTURE_RULE, ...(opts.sounds ? [SOUND_RULE] : []), ...(opts.text ? [TEXT_RULE] : [])];
+  const rule = rules.find((r) => r.kind === k);
+  if (!rule) throw refused();
+  if (rule.kind === "audio" && listedMime && !PLAYED.has(listedMime)) throw refused();
+  // Check listed attachment size BEFORE downloading bytes
+  const listedSize = typeof att.size === "number" ? att.size : typeof att.byteSize === "number" ? att.byteSize : null;
+  if (listedSize !== null && listedSize > rule.max) throw new ContractError(ERROR_CODES.tooLarge, rule.tooLarge);
+  return { att, rule };
+}
+
+/** The file at storage path `want` (from storagePath), only when it is in the record's attachment list:
+ *  checked by kind and listed size BEFORE downloading, then verified on served type, actual size, and first-bytes magic
+ *  numbers (refusing SVG locally so SVG can never execute inside a frame). */
+async function attachedFile(
+  want: string,
+  list: unknown[],
+  read: (path: string) => Promise<Blob>,
+  failed: (e: unknown) => ContractError,
+  opts: { sounds: boolean; text: boolean },
+): Promise<{ type: string; bytes: ArrayBuffer; kind: AttachmentKind }> {
+  const { rule } = checkListedAttachment(want, list, opts);
+  const refused = () => new ContractError(ERROR_CODES.outOfScope, handedOver(opts));
   let blob: Blob;
   try { blob = await read(want); } catch (e) { throw failed(e); }
   const type = mediaType(blob.type);
-  if (!type || !kind.is(type)) throw refused();
-  if (blob.size > kind.max) throw new ContractError(ERROR_CODES.tooLarge, kind.tooLarge);
+  if (!type || !rule.servedOk(type)) throw refused();
+  if (blob.size > rule.max) throw new ContractError(ERROR_CODES.tooLarge, rule.tooLarge);
   const bytes = await blob.arrayBuffer();
-  if (kind.magic && kind.magic(bytes) !== type) throw refused();
-  return { type, bytes };
+  if (bytes.byteLength > rule.max) throw new ContractError(ERROR_CODES.tooLarge, rule.tooLarge);
+  const verified = rule.verify(bytes, type);
+  if (!verified) throw refused();
+  return { type: verified, bytes, kind: rule.kind };
 }
 
-/** A picture attached to the record (`vaults.file`: Vault draws pictures, and plays nothing). */
-export const attachedPicture = (want: string, list: unknown[], read: (path: string) => Promise<Blob>, failed: (e: unknown) => ContractError) => attachedFile(want, list, read, failed, false);
-/** A picture or a short sound attached to the record (`vault.file`: an applet draws the one and plays the other). */
-export const attachedMedia = (want: string, list: unknown[], read: (path: string) => Promise<Blob>, failed: (e: unknown) => ContractError) => attachedFile(want, list, read, failed, true);
+/** A picture attached to the record (strict image-only with first-bytes raster verification; refuses SVG). */
+export const attachedPicture = (want: string, list: unknown[], read: (path: string) => Promise<Blob>, failed: (e: unknown) => ContractError) =>
+  attachedFile(want, list, read, failed, { sounds: false, text: false });
+/** A picture or safe text file attached to the record (`vaults.file`: draws pictures & reads text, refuses SVG/audio/video). */
+export const attachedVaultsMedia = (want: string, list: unknown[], read: (path: string) => Promise<Blob>, failed: (e: unknown) => ContractError) =>
+  attachedFile(want, list, read, failed, { sounds: false, text: true });
+/** A picture, a short sound (≤ 1 MiB), or a safe text file attached to the record (`vault.file`). */
+export const attachedMedia = (want: string, list: unknown[], read: (path: string) => Promise<Blob>, failed: (e: unknown) => ContractError) =>
+  attachedFile(want, list, read, failed, { sounds: true, text: true });

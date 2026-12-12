@@ -32,6 +32,10 @@ import { offered, offersIn, offersOwn, namesApplet, type Bundle } from "./bundle
 import { chooseStart, forgetStart, START_WAIT_MS } from "./start";
 import { parachutesNow } from "./parachutes";
 import { goTo } from "../vault/hubPage";
+import { attachedPicture, attachmentLists, bareName, checkListedAttachment, displayNameOfPath, FILE_MAX, mediaType, storagePath } from "../applet/files";
+import { ContractError, ERROR_CODES, plain } from "../applet/contract";
+import { deviceMediaCache } from "../vault/mediaCache";
+import { saveFileOut } from "./device";
 
 /** The bar and the home as the frame may see them, and the two changes it may ask for on a tap. A frame's tap can't
  *  tell which of its elements was tapped, so a frame of the person's (from their vault) only writes the settings note:
@@ -278,6 +282,18 @@ const tapIn = (frame: () => HTMLIFrameElement | null) => () => {
 
 /** `from`: a frame of the person's (from their vault) asks the shell before it opens an address outside the app. */
 export function shellDeps(go: (to: string, replace: boolean) => void, frame: () => HTMLIFrameElement | null, from: "built-in" | "vault", shown: () => boolean): HostDeps {
+  const attLists = attachmentLists((key) => {
+    const [vaultKey, id] = JSON.parse(key) as [string, string];
+    const r = listVaults().find((v) => v.key === vaultKey);
+    if (!r) throw new Error("This device doesn't hold that vault.");
+    return clientFor(r).listAttachments(id);
+  });
+  // the list as read a moment ago, or read again when it doesn't name the file (an applet just attached it)
+  const listNaming = async (rec: VaultRecord, id: string, want: string) => {
+    const key = JSON.stringify([rec.key, id]);
+    const was = await attLists(key, () => {});
+    return was.some((a) => plain(a) && a.path === want) ? was : attLists(key, () => {}, true);
+  };
   return {
     shown,
     vaults: listVaults,
@@ -303,6 +319,40 @@ export function shellDeps(go: (to: string, replace: boolean) => void, frame: () 
     mark: { tap: markTap, carry: carryMark, clear: clearMark },
     copy: (text) => navigator.clipboard?.writeText(text).then(() => true, () => false) ?? Promise.resolve(false),
     openOut: (url) => (from === "vault" ? confirmLinkOut(url) : Promise.resolve(true)).then(async (yes) => { if (yes) await openOut(url); return yes; }).catch(() => false),
+    async file(rec, id, path) {
+      const want = storagePath(path);
+      if (!want) throw new Error("not attached to this record");
+      const list = await listNaming(rec, id, want);
+      checkListedAttachment(want, list, { sounds: false, text: false });
+      const cache = deviceMediaCache();
+      return cache.resolve(rec.key, want, { isImage: true, kind: "image" }, async () => {
+        const res = await attachedPicture(
+          want,
+          list,
+          (p) => clientFor(rec).fetchAttachmentBlob(`/api/storage/${p.split("/").map(encodeURIComponent).join("/")}`),
+          (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed, e instanceof Error ? e.message : "failed")),
+        );
+        return { type: res.type, bytes: res.bytes };
+      });
+    },
+    async saveFile(rec, id, path) {
+      const want = storagePath(path);
+      if (!want) throw new Error("not attached to this record");
+      const list = await listNaming(rec, id, want);
+      const att = list.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
+      if (!att) throw new Error("not attached to this record");
+      const listedSize = typeof att.size === "number" ? att.size : typeof att.byteSize === "number" ? att.byteSize : null;
+      if (listedSize !== null && listedSize > FILE_MAX) throw new Error("This file is over 25 MB.");
+      // under the stored file's own name (its extension the one it is served by), never one the frame picks
+      const fileName = bareName(typeof att.filename === "string" && att.filename ? att.filename : displayNameOfPath(want));
+      // a frame of the person's (from their vault) asks the person first, as a link out of it does, before anything is read
+      if (from === "vault" && !(await confirmWrite({ title: `Save ${fileName}?`, body: `Into your Downloads, from ${rec.vault}.`, act: "Save" }))) throw new Error("not_allowed");
+      const blob = await clientFor(rec).fetchAttachmentBlob(`/api/storage/${want.split("/").map(encodeURIComponent).join("/")}`);
+      if (blob.size > FILE_MAX) throw new Error("This file is over 25 MB.");
+      const bytes = await blob.arrayBuffer();
+      const mime = mediaType(blob.type) ?? mediaType(att.mimeType ?? att.mime_type) ?? "application/octet-stream";
+      return { saved: await saveFileOut(fileName, bytes, mime) };
+    },
     message: messageOf,
   };
 }

@@ -7,6 +7,7 @@ import { listVaults, removeVault, saveVault } from "./store";
 import { deviceSaved } from "../shell/saved";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { CAPTURE_RECORDINGS } from "../shell/recorder/forApplet";
+import { deviceMediaCache } from "./mediaCache";
 
 const rec = (vault: string) => ({ issuer: "https://hub.example", vault, tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "t", refreshToken: "r", scope: "", addedAt: "" });
 const signOut = (key: string) => { removeVault(key); forgetVault(key); };
@@ -51,5 +52,18 @@ describe("signing out of a vault (T-679 0.5)", () => {
     signOut(home.key);
     await after();
     expect(await deviceSaved().read(s)).toEqual({});
+  });
+  it("clears the on-device media/thumbnail cache for the signed-out vault while leaving other vaults intact", () => {
+    const home = saveVault(rec("home")), work = saveVault(rec("work"));
+    const cache = deviceMediaCache();
+    cache.clear();
+    cache.set(home.key, "2026-12-11/a.png", { bytes: new ArrayBuffer(8), type: "image/png" });
+    cache.set(home.key, "2026-12-11/a.png", { bytes: new ArrayBuffer(4), type: "image/png" }, 200);
+    cache.set(work.key, "2026-12-11/b.png", { bytes: new ArrayBuffer(8), type: "image/png" });
+    signOut(home.key);
+    expect(cache.has(home.key, "2026-12-11/a.png")).toBe(false);
+    expect(cache.has(home.key, "2026-12-11/a.png", 200)).toBe(false);
+    expect(cache.has(work.key, "2026-12-11/b.png")).toBe(true);
+    cache.clear();
   });
 });

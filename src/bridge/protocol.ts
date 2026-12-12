@@ -84,6 +84,10 @@ export type Calls = {
   /** `kept`: answered at once from the copy this device kept of that read (vault/readCache.ts), the hub asked behind
    *  it; the frame is told (`changed`, what: "note") when the hub's answer differs. */
   "vault.note": [{ vault: string; id: string; kept?: boolean }, Note | null];
+  /** A picture attached to a note in `vault`, verified by first bytes (never SVG). */
+  "vault.file": [{ vault: string; id: string; path: string }, { type: string; bytes: ArrayBuffer }];
+  /** Save a stored file attached to a note in `vault` to Downloads; only during a tap. */
+  "vault.saveFile": [{ vault: string; id: string; path: string }, { saved: string }];
   /** The vault's role tags; null when they couldn't be read (open-with then opens nothing in an applet). */
   "vault.roles": [{ vault: string }, string[] | null];
   /** `fresh`: read the vault's applets again before answering. */
@@ -126,7 +130,7 @@ export type Calls = {
 export type Method = keyof Calls;
 export type Params<M extends Method> = Calls[M][0];
 export type Result<M extends Method> = Calls[M][1];
-export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
+export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.saveFile", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
 
 export type Events = { location: FrameLocation;
   /** what: "note": the hub's answer for a note the frame read from the copy (`vault.note` with `kept`) differs from it */
@@ -167,6 +171,8 @@ function paramsOk(m: Method, p: Record<string, unknown>): boolean {
     case "home.pin": return only(p, ["vault", "noteId", "on"]) && str(p.vault, 120) && str(p.noteId) && typeof p.on === "boolean";
     case "home.start": return only(p, ["vault", "noteId"]) && str(p.vault, 120) && (p.noteId === null || str(p.noteId));
     case "vault.note": return only(p, ["vault", "id", "kept"]) && str(p.vault, 120) && str(p.id) && optBool(p.kept);
+    case "vault.file": return only(p, ["vault", "id", "path"]) && str(p.vault, 120) && str(p.id) && str(p.path, 500);
+    case "vault.saveFile": return only(p, ["vault", "id", "path"]) && str(p.vault, 120) && str(p.id) && str(p.path, 500);
     case "vault.roles": case "defaults.get": return only(p, ["vault"]) && str(p.vault, 120);
     case "applets.list": return only(p, ["vault", "fresh"]) && str(p.vault, 120) && typeof p.fresh === "boolean";
     case "defaults.set": return only(p, ["vault", "type", "choice"]) && str(p.vault, 120) && str(p.type, 120) && (p.choice === null || str(p.choice, 120));

@@ -7,7 +7,7 @@
 //   4. Adding a custom mode (Essays -> Essays/, tag `essay`) persists in Parachute/Settings/Capture and works immediately.
 //   5. Backwards-compatible legacy Settings/Capture (folder/type/tag) migrates cleanly to Parachute/Settings/Capture, manual Move to… / Make it a…, and offline queuing.
 import { expect, test, type Page } from "./test";
-import { api, hubState, VAULT } from "./hub";
+import { api, defineType, hubState, VAULT } from "./hub";
 
 // Screenshots for the walkthrough only when WALKTHROUGH_DIR is set:
 //   default: 390x844 phone; WALKTHROUGH_DESKTOP=1: 1280x800 desktop; WALKTHROUGH_DAYLIGHT=1: 1600x1000 Daylight.
@@ -239,6 +239,9 @@ test("legacy Settings/Capture (folder/type/tag) is preserved as the default mode
 });
 
 test("manual Move to… (rename) and Make it a… remain available in the capture sheet", async ({ page }) => {
+  // "book" a type whatever ran before: a spec run earlier (severalfiles') can leave it a plain tag, which the hub
+  // won't take as a type (422 tag_kind), so this test held only when it ran first (T-684)
+  await defineType("book", { kind: "type" });
   const rye = await createRec({ path: `Inbox/rye ${stamp}`, body: "rye flour from the mill" });
   const book = await createRec({ path: `Inbox/The Overstory ${stamp}`, body: "a book to read" });
   made.add(rye.id); made.add(book.id);
