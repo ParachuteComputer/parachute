@@ -573,7 +573,7 @@ A record's words and its files take two lines:
 - **Each file once.** `Attachments` leaves out what the `Note` above draws (its pictures, and its sounds where it
   plays them), shows the other pictures as a `Gallery`, sounds as a `Player`, and other files as rows.
 - **One viewer.** A tap on a picture or a file opens the app's full-screen viewer (`vault.view`), outside the frame:
-  zoom, swipe to the next, read a text file, Save or Share the rest. An SVG is never drawn as a picture.
+  zoom, swipe to the next, read a text file, Save or Share the rest (64 MB at most). An SVG is never drawn as a picture.
 - **One player.** `Player` plays on the app's player: one sound at a time, of any length, a recording sent in parts
   as one, and it plays on above the bar when the applet is left.
 - **Your own layout.** `useAttachments(rec.id)` gives the files; draw them with `Gallery`, `Attachment` and

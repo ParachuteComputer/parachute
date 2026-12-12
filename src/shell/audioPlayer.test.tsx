@@ -100,13 +100,17 @@ describe("Shell audio player controller", () => {
     const segs = audioSegmentPaths("2026-12-11/part0.webm", listed);
     expect(segs).toEqual(["2026-12-11/part0.webm", "2026-12-11/part1.webm", "2026-12-11/part2.webm"]);
     expect(audioSegmentPaths("2026-12-11/other1.webm", listed)).toEqual(["2026-12-11/other0.webm", "2026-12-11/other1.webm"]);
-    // a part attached twice is one part; with no created_at the record's parts are one recording, by number
-    expect(audioSegmentPaths("2026-12-11/p0.webm", [
-      { path: "2026-12-11/p1.webm", segment_index: 1 },
+    // a part attached twice is one part; with no created_at, as the hub lists them (two recordings kept apart)
+    const noTimes = [
       { path: "2026-12-11/p0.webm", segment_index: 0 },
       { path: "2026-12-11/p1.webm", segment_index: 1 },
+      { path: "2026-12-11/p1.webm", segment_index: 1 },
       { path: "2026-12-11/p2.webm", segment_index: 2 },
-    ])).toEqual(["2026-12-11/p0.webm", "2026-12-11/p1.webm", "2026-12-11/p2.webm"]);
+      { path: "2026-12-11/q0.webm", segment_index: 0 },
+      { path: "2026-12-11/q1.webm", segment_index: 1 },
+    ];
+    expect(audioSegmentPaths("2026-12-11/p0.webm", noTimes)).toEqual(["2026-12-11/p0.webm", "2026-12-11/p1.webm", "2026-12-11/p2.webm"]);
+    expect(audioSegmentPaths("2026-12-11/q1.webm", noTimes)).toEqual(["2026-12-11/q0.webm", "2026-12-11/q1.webm"]);
 
     const fetched: string[] = [];
     await ctrl.play({

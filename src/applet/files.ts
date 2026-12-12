@@ -394,7 +394,7 @@ const createdAtOf = (row: unknown): unknown => {
   return o && typeof o === "object" ? o.createdAt ?? o.created_at : undefined;
 };
 /** A record's recordings sent in parts, each its parts in order. Parts carry only their number (`segment_index`), so
- *  in the order the hub lists them a part numbered no higher than the one before starts another recording. */
+ *  in the order they were sent a part numbered no higher than the one before starts another recording. */
 export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number | null | undefined, createdOf: (row: T) => unknown = createdAtOf, pathOf: (row: T) => unknown = pathOfRow): T[][] {
   // a part attached twice (an attach tried again after a lost answer) is one part
   const seen = new Set<unknown>();
@@ -404,10 +404,9 @@ export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number
     seen.add(path);
     return [{ row, index, at: createdOf(row) }];
   });
-  // in the order they were sent, where the hub says when each came (a part goes up after the one before it; parts sent
-  // in the same second by their number). Where it doesn't, the record's parts are one recording, by their number.
-  if (parts.every((p) => typeof p.at === "string" && p.at)) parts.sort((a, b) => (a.at as string).localeCompare(b.at as string) || a.index - b.index);
-  else return parts.length ? [parts.sort((a, b) => a.index - b.index).map((p) => p.row)] : [];
+  // in the order they were sent: where the hub says when each came, by that (a part goes up after the one before it),
+  // else as the hub lists them; the hub's order between parts of the same moment
+  if (parts.every((p) => typeof p.at === "string" && p.at)) parts.sort((a, b) => (a.at as string).localeCompare(b.at as string));
   const runs: { row: T; index: number }[][] = [];
   let run: { row: T; index: number }[] | null = null;
   for (const { row, index } of parts) {

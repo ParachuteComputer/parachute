@@ -770,7 +770,7 @@ describe("an AVIF under a general HEIF brand (review, T-684)", () => {
 });
 
 describe("vault.view & vaults.view scope, attachment membership & among verification (Phase 1 Slice 2)", () => {
-  it("vault.view: a sound past what the viewer holds says it is too large, unfetched; a large video is still saved whole", async () => {
+  it("vault.view: a file past what the viewer holds (a sound, a video to save) says it is too large, unfetched", async () => {
     const opened: { items: readonly { fetchBytes: () => Promise<unknown> }[] }[] = [];
     const file = vi.fn(async () => new NodeBlob([new Uint8Array(8)], { type: "video/mp4" }) as unknown as Blob);
     const big = 400 * 1024 * 1024;
@@ -789,10 +789,10 @@ describe("vault.view & vaults.view scope, attachment membership & among verifica
     await router.call("vault", "view", { id: "r1", path: "2026-12-11/talk.m4a" }, grant);
     await expect(opened[0].items[0].fetchBytes()).rejects.toThrow(/too large to open here/);
     expect(file).not.toHaveBeenCalled();
-    // a video isn't drawn here, only saved or shared: as it is, whatever its size
+    // a video to save or share is held whole too: the same cap
     await router.call("vault", "view", { id: "r1", path: "2026-12-11/long.mp4" }, grant);
-    await expect(opened[1].items[0].fetchBytes()).resolves.toMatchObject({ type: "video/mp4" });
-    expect(file).toHaveBeenCalledTimes(1);
+    await expect(opened[1].items[0].fetchBytes()).rejects.toThrow(/too large to open here/);
+    expect(file).not.toHaveBeenCalled();
   });
 
   it("vault.view enforces read scope and attachment membership, filters out-of-scope among items, and opens viewer at target index", async () => {
