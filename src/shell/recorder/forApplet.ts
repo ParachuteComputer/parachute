@@ -38,7 +38,7 @@ export const toKept = (r: Rec, here?: string): Kept => {
   // (`sealed` is the shell's own: how far a send may go while it records)
   const { sent, sealed: _s, ...rest } = r;
   // (sent only when every part it has now is there: one recovered late may hold more than was sent)
-  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe, ...(here && sent.vault !== here ? { elsewhere: true as const } : {}) } } : {}) };
+  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe, ...(sent.diarize !== undefined ? { diarize: sent.diarize } : {}), ...(here && sent.vault !== here ? { elsewhere: true as const } : {}) } } : {}) };
 };
 const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ id: l.id, name: l.name, state: l.state, held: l.held, seconds: l.seconds, levels, background });
 
@@ -88,11 +88,11 @@ export function onSheetSendFailed(f: (sheet: string, id: string) => void): () =>
 
 /** What was sent of a sheet's recording while it went, written beside it on the device (its note is then known
  *  after a restart, and to a kept recording's Send again). The note it went to, or null. */
-export async function keepSent(sheet: string, id: string): Promise<{ vault: string; note: string; parts: number } | null> {
+export async function keepSent(sheet: string, id: string): Promise<{ vault: string; note: string; parts: number; diarize?: Sent["diarize"] } | null> {
   const s = sentWhileGoing.get(id);
   if (!s) return null;
   await deviceRecorder().then((r) => r.note(sheet, id, s)).catch(() => {});
-  return { vault: s.vault, note: s.note, parts: s.parts.length };
+  return { vault: s.vault, note: s.note, parts: s.parts.length, ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) };
 }
 
 /** What was sent of a recording, as this page last noted it (the device keeps a `sent` only beside one that is done): here, in this

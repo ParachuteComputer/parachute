@@ -83,6 +83,25 @@ describe("readiness from GET /api/vault", () => {
       expect(parseTranscriptionCapability({ transcription: wire })).toEqual(r);
     }
   });
+
+  it("parses transcription.diarize capability when present without breaking legacy payloads (T-701 A2)", () => {
+    const legacy = parseTranscriptionCapability({ transcription: { enabled: true, provider: "local" } });
+    expect("diarize" in legacy).toBe(false);
+    expect("diarize" in toVaultTranscriptionInfo(legacy)).toBe(false);
+
+    const canDiarize = parseTranscriptionCapability({ transcription: { enabled: true, provider: "http", diarize: true } });
+    expect(canDiarize).toMatchObject({ state: "ready", provider: "http", diarize: true });
+    expect(toVaultTranscriptionInfo(canDiarize)).toMatchObject({ enabled: true, diarize: true });
+    expect(parseTranscriptionCapability({ transcription: toVaultTranscriptionInfo(canDiarize) })).toEqual(canDiarize);
+
+    const noDiarize = parseTranscriptionCapability({ transcription: { enabled: true, provider: "local", diarize: false } });
+    expect(noDiarize).toMatchObject({ state: "ready", provider: "local", diarize: false });
+    expect(toVaultTranscriptionInfo(noDiarize)).toMatchObject({ enabled: true, diarize: false });
+    expect(parseTranscriptionCapability({ transcription: toVaultTranscriptionInfo(noDiarize) })).toEqual(noDiarize);
+
+    const badDiarize = parseTranscriptionCapability({ transcription: { enabled: true, provider: "local", diarize: "yes" } });
+    expect("diarize" in badDiarize).toBe(false);
+  });
 });
 
 describe("transcribe_progress", () => {

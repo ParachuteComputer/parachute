@@ -1,7 +1,7 @@
 // The asks the vault module's deps make, on surface-client's real VaultClient: what goes over the wire.
 import { describe, expect, it, vi } from "vitest";
 import { VaultClient } from "@openparachute/surface-client";
-import { vaultDeps } from "./vaultDeps";
+import { vaultDeps, sendRecordingTo } from "./vaultDeps";
 import { embedVaultDeps } from "../views/Embeds";
 
 describe("fields on a list", () => {
@@ -422,5 +422,135 @@ describe("whether it transcribes, for an applet's GET /api/vault (T-701 A1a)", (
       expect(await ask()).toMatchObject({ state: "off" });
       expect(reads).toBe(atFail + 1);
     } finally { forgetTranscriptions(); }
+  });
+});
+
+describe("diarize upload hint on vaultDeps.attach and sendRecordingTo (T-701 A2)", () => {
+  it("sends transcription: { diarize } when set, omits it when unset", async () => {
+    const payloads: Record<string, unknown>[] = [];
+    let failStatus: number | null = null;
+    const c = {
+      vaultBaseUrl: "https://hub.example/vault/kitchen",
+      uploadStorageFile: async (f: File) => ({ path: `2026-12-12/1-${f.name}` }),
+      addAttachment: async (_id: string, body: Record<string, unknown>) => {
+        payloads.push(body);
+        if (failStatus !== null) {
+          const st = failStatus;
+          failStatus = null;
+          throw Object.assign(new Error(`POST /api/notes/r1/attachments failed (${st})`), { status: st });
+        }
+        return { id: "a1", path: body.path, mimeType: body.mimeType };
+      },
+    } as unknown as VaultClient;
+    const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
+
+    await vaultDeps(c).attach!("r1", bytes, "audio/ogg", true);
+    expect(payloads[0]).toEqual({ path: "2026-12-12/1-voice.ogg", mimeType: "audio/ogg", transcribe: true });
+    expect("transcription" in payloads[0]).toBe(false);
+
+    for (const d of [true, false, "auto"] as const) {
+      await vaultDeps(c).attach!("r1", bytes, "audio/ogg", true, { diarize: d });
+      expect(payloads.at(-1)).toEqual({
+        path: "2026-12-12/1-voice.ogg",
+        mimeType: "audio/ogg",
+        transcribe: true,
+        transcription: { diarize: d },
+      });
+    }
+
+    // no words asked (a hub that can't transcribe): the hint still goes, for an engine that comes later
+    await vaultDeps(c).attach!("r1", bytes, "audio/ogg", false, { diarize: true });
+    expect(payloads.at(-1)).toEqual({ path: "2026-12-12/1-voice.ogg", mimeType: "audio/ogg", transcription: { diarize: true } });
+
+    // a picture has no speakers: no hint
+    await vaultDeps(c).attach!("r1", bytes, "image/png", false, { diarize: true });
+    expect("transcription" in payloads.at(-1)!).toBe(false);
+
+    // a refusal is the caller's to see, never retried without words behind its back
+    payloads.length = 0;
+    failStatus = 503;
+    await expect(vaultDeps(c).attach!("r1", bytes, "audio/ogg", true, { diarize: true })).rejects.toThrow("503");
+    expect(payloads).toHaveLength(1);
+  });
+
+  it("sendRecordingTo sends transcription: { diarize } on transcribed parts and omits it on archival whole (and when unset)", async () => {
+    const attached: Record<string, unknown>[] = [];
+    let bodyText = "# Meeting";
+    const c = {
+      vaultBaseUrl: "https://hub.example/vault/kitchen",
+      getNote: async (id: string) => ({ id, path: "Recordings/Meeting", content: bodyText, updatedAt: "v1" }),
+      updateNote: async (_id: string, p: { content?: string }) => { if (p.content !== undefined) bodyText = p.content; return { id: "n1", updatedAt: "v2" }; },
+      uploadStorageFile: async (f: File) => ({ path: `2026-12-12/${f.name}` }),
+      addAttachment: async (_id: string, body: Record<string, unknown>) => { attached.push(body); return { id: `a${attached.length}`, ...body }; },
+      listAttachments: async () => attached,
+    } as unknown as VaultClient;
+    const makeFrom = () => ({
+      vault: "kitchen",
+      rec: { id: "r1abcdefg", name: "Meeting", started: 1, seconds: 1200, parts: 2, bytes: 20, type: "audio/ogg", state: "done" as const },
+      part: async (n: number) => ({ bytes: new Uint8Array([n + 1]).buffer, type: "audio/ogg" }),
+      whole: async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" }),
+      keep: async () => {},
+    });
+
+    await sendRecordingTo(c, "n1", makeFrom() as never, true, () => {}, () => false, true);
+    expect(attached).toEqual([
+      { path: "2026-12-12/Meeting 01.ogg", mimeType: "audio/ogg", transcribe: true, transcription: { diarize: true }, segment_index: 0 },
+      { path: "2026-12-12/Meeting 02.ogg", mimeType: "audio/ogg", transcribe: true, transcription: { diarize: true }, segment_index: 1 },
+      { path: "2026-12-12/Meeting.ogg", mimeType: "audio/ogg", transcribe: false },
+    ]);
+    expect("transcription" in attached[2]).toBe(false);
+
+    // Unset diarize: omits transcription on every part and whole
+    attached.length = 0;
+    bodyText = "# Solo";
+    await sendRecordingTo(c, "n2", makeFrom() as never, true, () => {}, () => false);
+    expect(attached).toEqual([
+      { path: "2026-12-12/Meeting 01.ogg", mimeType: "audio/ogg", transcribe: true, segment_index: 0 },
+      { path: "2026-12-12/Meeting 02.ogg", mimeType: "audio/ogg", transcribe: true, segment_index: 1 },
+      { path: "2026-12-12/Meeting.ogg", mimeType: "audio/ogg", transcribe: false },
+    ]);
+    for (const a of attached) expect("transcription" in a).toBe(false);
+  });
+
+  it("end-to-end router -> vaultModule -> vaultDeps -> VaultClient -> recordsFetch preserves transcription.diarize and omits when unset", async () => {
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    const { recordsFetch, forgetDoors } = await import("../vault/records");
+    forgetDoors();
+    const wireBodies: Record<string, unknown>[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(String(input));
+      if (u.pathname.endsWith("/records") && u.searchParams.get("limit") === "1" && (init?.method ?? "GET") === "GET") {
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (u.pathname.endsWith("/vault")) {
+        return new Response(JSON.stringify({ name: "kitchen", schema_version: 34 }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if ((u.pathname.endsWith("/records/n1") || (u.pathname.endsWith("/records") && u.searchParams.get("id") === "n1")) && (init?.method ?? "GET") === "GET") {
+        const rec = { id: "n1", path: "Inbox/Voice note", body: "_Transcript pending._", tags: [], types: [], fields: {}, updatedAt: "t1" };
+        return new Response(JSON.stringify(u.pathname.endsWith("/records") ? [rec] : rec), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (u.pathname.endsWith("/records/n1/attachments") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+        wireBodies.push(parsed);
+        return new Response(JSON.stringify({ id: `a${wireBodies.length}`, path: parsed.path, mimeType: parsed.mimeType }), { status: 201, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const c = new VaultClient({ vaultUrl: "https://hub.example/vault/kitchen", accessToken: "t", fetchImpl: recordsFetch(fetchImpl) });
+    c.uploadStorageFile = async (f: File) => ({ path: `2026-12-12/${f.name}`, mimeType: f.type, size: f.size });
+    const router = createRouter([createVaultModule(vaultDeps(c))]);
+    const grant = { "vault.update": ["Inbox/"], "vault.read": ["Inbox/"] };
+    const ctx = { charge() {}, closed: () => false };
+    const bytes = new Uint8Array([0x4f, 0x67, 0x67, 0x53]).buffer;
+
+    // Default (no diarize): no transcription key on wire
+    await router.call("vault", "attach", { noteId: "n1", bytes: bytes.slice(0), type: "audio/ogg", transcribe: true }, grant, ctx);
+    expect(wireBodies[0]).toEqual({ path: "2026-12-12/voice.ogg", mimeType: "audio/ogg", transcribe: true });
+    expect("transcription" in wireBodies[0]).toBe(false);
+
+    // With diarize: true: sends transcription: { diarize: true } on wire
+    await router.call("vault", "attach", { noteId: "n1", bytes: bytes.slice(0), type: "audio/ogg", transcribe: true, diarize: true }, grant, ctx);
+    expect(wireBodies[1]).toEqual({ path: "2026-12-12/voice.ogg", mimeType: "audio/ogg", transcribe: true, transcription: { diarize: true } });
   });
 });

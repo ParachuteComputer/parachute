@@ -57,7 +57,7 @@ import { linksOf } from "../../vault/links";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
 import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
 import { audioSegmentPaths } from "../../shell/audioPlayer";
-import { parseTranscribeProgress, parseTranscribeStatus, type VaultTranscriptionInfo } from "../../vault/transcription";
+import { isDiarizeOption, parseTranscribeProgress, parseTranscribeStatus, type DiarizeOption, type VaultTranscriptionInfo } from "../../vault/transcription";
 
 export type PathRow = { id: string; path: string | null; extension?: string | null; updatedAt?: string | null };
 /** One end of a link as the hub summarises it (`include_links`). */
@@ -108,7 +108,7 @@ export type VaultDeps = {
   /** Batch-update notes in one hub call (or sequential fallback inside the dep for hubs without batch PATCH). Absent: falls back to sequential `save` inside the shell. */
   saveMany?(items: readonly UpdateItem[]): Promise<VaultNote[]>;
   /** Upload the bytes to the vault's storage and attach them to the note `id`. Absent: the host can't, and attach is not_granted. */
-  attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean, meta?: { name?: string; width?: number; height?: number; seconds?: number }): Promise<{ id?: string; path: string; mimeType?: string }>;
+  attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean, meta?: { name?: string; width?: number; height?: number; seconds?: number; diarize?: DiarizeOption }): Promise<{ id?: string; path: string; mimeType?: string }>;
   /** Detach an attachment by its attachment id from note `id`. Absent: detach is not_granted. */
   detach?(id: string, attachmentId: string): Promise<void>;
   /** The note `id`'s attachments as the hub lists them ({path: `<date>/<file>`, mimeType}). Absent (with `file`): no
@@ -123,7 +123,7 @@ export type VaultDeps = {
   upload?(id: string, file: ChosenFile, progress: (p: Progress) => void, closed: () => boolean): Promise<Manifest>;
   /** One of the applet's long recordings (shell/recorder), carried onto the note `id` part by part, each attached with
    *  its number so the hub transcribes it part by part (shell/recorder/send.ts). Absent: not_granted. */
-  sendRecording?(id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }>;
+  sendRecording?(id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean, diarize?: DiarizeOption): Promise<{ parts: number; done?: false }>;
   /** The vault's live query for the notes under a folder, without their content: what is there on each (re)connect,
    *  then each change. Returns the function that stops it. Absent: watch is not_granted. */
   watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
@@ -136,8 +136,8 @@ export type QueuedRow = { id: string; record: string; kind: "create" | "change" 
 export type QueuedWrite =
   | { kind: "create"; item: CreateItem; after: string[]; madeAt?: string }
   | { kind: "change"; id: string; path: string | null; content?: string; more: RecordChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] }
-  | { kind: "attach"; id: string; path: string | null; bytes: ArrayBuffer; type: string; transcribe: boolean; after: string[] }
-  | { kind: "attachRecording"; id: string; path: string | null; recording: string; subject: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe: boolean; after: string[] };
+  | { kind: "attach"; id: string; path: string | null; bytes: ArrayBuffer; type: string; transcribe: boolean; diarize?: DiarizeOption; after: string[] }
+  | { kind: "attachRecording"; id: string; path: string | null; recording: string; subject: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe: boolean; diarize?: DiarizeOption; after: string[] };
 /** What waits on this device to go to the applet's vault, its own items only (vault/outbox/applet.ts). Absent: the host
  *  keeps nothing for later, and `vault.queue` is not_granted. */
 export type AppletOutbox = {
@@ -201,18 +201,18 @@ export const RECORD_GONE = "gone: the record it was being sent to isn't there an
 export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; subject?: string; inherits?: string[]; sheetFor?: string; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
   /** The whole of it as one file (null: none kept whole). */ whole(): Promise<{ bytes: ArrayBuffer; type: string } | null>; keep(sent: Sent): Promise<void>;
   /** Its send after it stopped failed (a quick sheet's: kept for its screen, with Send again). */ failed?(): void };
-type AttachBytesParams = { kind: "bytes"; noteId: string; bytes: ArrayBuffer; type: string; name?: string; transcribe: boolean; seconds?: number };
+type AttachBytesParams = { kind: "bytes"; noteId: string; bytes: ArrayBuffer; type: string; name?: string; transcribe: boolean; diarize?: DiarizeOption; seconds?: number };
 type AttachFileParams = { kind: "file"; noteId: string; file: string; id: string | null };
-type AttachRecordingParams = { kind: "recording"; noteId: string; recording: string; transcribe: boolean; id: string | null };
+type AttachRecordingParams = { kind: "recording"; noteId: string; recording: string; transcribe: boolean; diarize?: DiarizeOption; id: string | null };
 type AttachFromUnifiedParams = { kind: "from"; noteId: string; from: string; path: string };
 type UnifiedAttachParams = AttachBytesParams | AttachFileParams | AttachRecordingParams | AttachFromUnifiedParams;
-type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
+type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean; diarize?: DiarizeOption };
 type FileParams = { id: string; path: string; width?: number };
 type DetachParams = { id: string; path: string };
 type TextParams = { id: string; path: string; offset: number; length: number };
 type AttachFromParams = { noteId: string; from: string; path: string };
 type UploadParams = { noteId: string; file: string; id: string | null };
-type RecordingParams = { noteId: string; recording: string; transcribe: boolean; id: string | null };
+type RecordingParams = { noteId: string; recording: string; transcribe: boolean; diarize?: DiarizeOption; id: string | null };
 /** One refusal for a record outside the folders, one it can't find and a file not attached to it: none tells it more. */
 const notAttached = () => new ContractError(ERROR_CODES.outOfScope, "only a file attached to a record it reads");
 type FetchParams = { method: string; path: string; headers: Record<string, string>; body: string | null };
@@ -1081,11 +1081,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
     const cleanName = v.name ? bareName(v.name) : undefined;
     const dims = fileKind({ mimeType: v.type, name: cleanName, bytes: v.bytes }) === "image" ? imageDimensions(v.bytes) : null;
-    const meta = (cleanName || dims || v.seconds !== undefined)
+    const meta = (cleanName || dims || v.seconds !== undefined || v.diarize !== undefined)
       ? {
           ...(cleanName ? { name: cleanName } : {}),
           ...(dims ? { width: dims.width, height: dims.height } : {}),
           ...(v.seconds !== undefined ? { seconds: v.seconds } : {}),
+          ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
         }
       : undefined;
     const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
@@ -1176,7 +1177,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
       const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
       try {
-        const result = await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
+        const result = await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed, v.diarize);
         const after = await opts.recordings(v.recording).catch(() => null);
         const rec = after?.rec ?? from.rec;
         // the one file on the record that is the recording: the whole once it is attached, or its only part; while
@@ -1354,17 +1355,17 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           return { id: note.id, path: row.path ?? note.path ?? null, waiting: true, queuedId: row.id };
         },
       },
-      // vault.queueAttach({noteId, bytes, type, transcribe?, after?}): stage a file/voice clip in the outbox to attach
+      // vault.queueAttach({noteId, bytes, type, transcribe?, diarize?, after?}): stage a file/voice clip in the outbox to attach
       // to a queued or existing note when the vault can be reached.
       queueAttach: {
         cap: "vault.update",
         validate: (p: unknown) => {
-          if (!plain(p) || !hasOnly(p, ["noteId", "bytes", "type", "transcribe", "after"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
+          if (!plain(p) || !hasOnly(p, ["noteId", "bytes", "type", "transcribe", "diarize", "after"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
           const type = mediaType(p.type);
-          if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX || (p.transcribe !== undefined && typeof p.transcribe !== "boolean")) return { ok: false };
+          if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX || (p.transcribe !== undefined && typeof p.transcribe !== "boolean") || (p.diarize !== undefined && !isDiarizeOption(p.diarize))) return { ok: false };
           const after = p.after === undefined ? [] : p.after;
           if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return { ok: false };
-          return { ok: true, value: { noteId: p.noteId, bytes: p.bytes, type, transcribe: p.transcribe === true, after: after as string[] } };
+          return { ok: true, value: { noteId: p.noteId, bytes: p.bytes, type, transcribe: p.transcribe === true, ...(isDiarizeOption(p.diarize) ? { diarize: p.diarize } : {}), after: after as string[] } };
         },
         async run(v: AttachParams & { after: string[] }, scopes, ctx) {
           const ob = opts.outbox;
@@ -1380,22 +1381,22 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           }
-          const row = await ob.queue({ kind: "attach", id: note.id, path: note.path ?? null, bytes: v.bytes, type: v.type, transcribe: v.transcribe, after: v.after }, { create, update });
+          const row = await ob.queue({ kind: "attach", id: note.id, path: note.path ?? null, bytes: v.bytes, type: v.type, transcribe: v.transcribe, ...(v.diarize !== undefined ? { diarize: v.diarize } : {}), after: v.after }, { create, update });
           return { id: row.id, record: note.id, path: row.path, waiting: true };
         },
       },
-      // vault.queueAttachRecording({noteId, recording, transcribe?, after?}): queue a local device recording to be
+      // vault.queueAttachRecording({noteId, recording, transcribe?, diarize?, after?}): queue a local device recording to be
       // uploaded and attached automatically by the shell outbox flusher.
       queueAttachRecording: {
         cap: "vault.update",
         validate: (p: unknown) => {
-          if (!plain(p) || !hasOnly(p, ["noteId", "recording", "transcribe", "after"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
-          if (typeof p.recording !== "string" || !/^r[a-z0-9]{6,24}$/.test(p.recording) || (p.transcribe !== undefined && typeof p.transcribe !== "boolean")) return { ok: false };
+          if (!plain(p) || !hasOnly(p, ["noteId", "recording", "transcribe", "diarize", "after"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
+          if (typeof p.recording !== "string" || !/^r[a-z0-9]{6,24}$/.test(p.recording) || (p.transcribe !== undefined && typeof p.transcribe !== "boolean") || (p.diarize !== undefined && !isDiarizeOption(p.diarize))) return { ok: false };
           const after = p.after === undefined ? [] : p.after;
           if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return { ok: false };
-          return { ok: true, value: { noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, after: after as string[] } };
+          return { ok: true, value: { noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, ...(isDiarizeOption(p.diarize) ? { diarize: p.diarize } : {}), after: after as string[] } };
         },
-        async run(v: { noteId: string; recording: string; transcribe: boolean; after: string[] }, scopes, ctx) {
+        async run(v: { noteId: string; recording: string; transcribe: boolean; diarize?: DiarizeOption; after: string[] }, scopes, ctx) {
           const ob = opts.outbox;
           if (!ob || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no recordings for later");
           const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
@@ -1421,6 +1422,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             sheetFor: from.sheetFor,
             type: from.rec.type,
             transcribe: v.transcribe,
+            ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
             after: v.after,
           }, { create, update });
           return { id: row.id, record: note.id, path: row.path, waiting: true };
@@ -1596,10 +1598,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           }
           // Kept device recording
           if ("recording" in p) {
-            if (!hasOnly(p, ["noteId", "recording", "transcribe", "id"]) || typeof p.recording !== "string" || !/^r[a-z0-9]{6,24}$/.test(p.recording)) return { ok: false };
+            if (!hasOnly(p, ["noteId", "recording", "transcribe", "diarize", "id"]) || typeof p.recording !== "string" || !/^r[a-z0-9]{6,24}$/.test(p.recording)) return { ok: false };
             if (p.transcribe !== undefined && typeof p.transcribe !== "boolean") return { ok: false };
+            if (p.diarize !== undefined && !isDiarizeOption(p.diarize)) return { ok: false };
             if (p.id !== undefined && (typeof p.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(p.id))) return { ok: false };
-            return { ok: true, value: { kind: "recording", noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, id: typeof p.id === "string" ? p.id : null } };
+            return { ok: true, value: { kind: "recording", noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, ...(isDiarizeOption(p.diarize) ? { diarize: p.diarize } : {}), id: typeof p.id === "string" ? p.id : null } };
           }
           // Existing attachment on another readable record
           if ("from" in p) {
@@ -1607,10 +1610,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             return { ok: true, value: { kind: "from", noteId: p.noteId, from: p.from, path: p.path } };
           }
           // Raw bytes / Blob / legacy 4-arg
-          if (!hasOnly(p, ["noteId", "bytes", "type", "name", "transcribe", "seconds"])) return { ok: false };
+          if (!hasOnly(p, ["noteId", "bytes", "type", "name", "transcribe", "diarize", "seconds"])) return { ok: false };
           const type = mediaType(p.type);
           if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX) return { ok: false };
           if (p.transcribe !== undefined && typeof p.transcribe !== "boolean") return { ok: false };
+          if (p.diarize !== undefined && !isDiarizeOption(p.diarize)) return { ok: false };
           if (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim() || p.name.length > 200 || hasHidden(p.name))) return { ok: false };
           if (p.seconds !== undefined && (typeof p.seconds !== "number" || !Number.isFinite(p.seconds) || p.seconds < 0 || p.seconds > 604800)) return { ok: false };
           return {
@@ -1622,6 +1626,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               type,
               ...(typeof p.name === "string" ? { name: p.name } : {}),
               transcribe: p.transcribe === true,
+              ...(isDiarizeOption(p.diarize) ? { diarize: p.diarize } : {}),
               ...(typeof p.seconds === "number" ? { seconds: p.seconds } : {}),
             },
           };
@@ -1648,10 +1653,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       // returns `{ parts, done? }` for backwards compatibility while sharing attachRecordingImpl with `vault.attach`.
       attachRecording: {
         cap: "vault.update",
-        validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "recording", "transcribe", "id"]) && typeof p.noteId === "string" && safeRef(p.noteId)
+        validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "recording", "transcribe", "diarize", "id"]) && typeof p.noteId === "string" && safeRef(p.noteId)
           && typeof p.recording === "string" && /^r[a-z0-9]{6,24}$/.test(p.recording) && (p.transcribe !== undefined && typeof p.transcribe !== "boolean" ? false : true)
+          && (p.diarize === undefined || isDiarizeOption(p.diarize))
           && (p.id === undefined || (typeof p.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(p.id)))
-          ? { ok: true, value: { noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, id: typeof p.id === "string" ? p.id : null } } : { ok: false }),
+          ? { ok: true, value: { noteId: p.noteId, recording: p.recording, transcribe: p.transcribe === true, ...(isDiarizeOption(p.diarize) ? { diarize: p.diarize } : {}), id: typeof p.id === "string" ? p.id : null } } : { ok: false }),
         async run(v: RecordingParams, scopes, ctx) {
           return (await attachRecordingImpl(v, scopes, ctx)).result;
         },

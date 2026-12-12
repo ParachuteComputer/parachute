@@ -72,23 +72,23 @@ class Hub implements OutboxHub {
     if (t === "lost") return { status: 0, body: null };
     return { status: 200, body: { ...this.records.get(id)! } };
   }
-  attached: { id: string; size: number; type: string; transcribe?: boolean }[] = [];
-  attachedRecordings: { id: string; recording: string; transcribe?: boolean }[] = [];
+  attached: { id: string; size: number; type: string; transcribe?: boolean; diarize?: boolean | "auto" }[] = [];
+  attachedRecordings: { id: string; recording: string; transcribe?: boolean; diarize?: boolean | "auto" }[] = [];
   async versions(id: string) { return this.versionsOf.get(id) ?? []; }
-  async attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean): Promise<HubAnswer> {
+  async attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: boolean | "auto"): Promise<HubAnswer> {
     this.calls.push(`attach ${id}`);
     const t = this.take("attach");
     if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
     if (!this.records.has(id)) return { status: 404, body: { error: "not_found" } };
-    this.attached.push({ id, size: bytes.byteLength, type, transcribe });
+    this.attached.push({ id, size: bytes.byteLength, type, transcribe, ...(diarize !== undefined ? { diarize } : {}) });
     return { status: 201, body: {} };
   }
-  async attachRecording(id: string, blob: { recording: string; transcribe?: boolean }): Promise<HubAnswer> {
+  async attachRecording(id: string, blob: { recording: string; transcribe?: boolean; diarize?: boolean | "auto" }): Promise<HubAnswer> {
     this.calls.push(`attachRecording ${id} ${blob.recording}`);
     const t = this.take("attachRecording");
     if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
     if (!this.records.has(id)) return { status: 404, body: { error: "not_found" } };
-    this.attachedRecordings.push({ id, recording: blob.recording, transcribe: blob.transcribe });
+    this.attachedRecordings.push({ id, recording: blob.recording, transcribe: blob.transcribe, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) });
     return { status: 201, body: {} };
   }
   async refresh() { this.refreshes++; return this.refreshOk; }
@@ -679,6 +679,35 @@ describe("chained create + attach (voice notes and long recordings)", () => {
     expect(s.state(c2.id)).toBe("done");
     expect(s.state(a2.id)).toBe("rejected");
     expect(s.store.get(a2.id)?.last).toContain("isn't on this device any more");
+  });
+
+  it("preserves diarize on queued audio blobs and queued recordings through flush (T-701 A2)", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const c1 = await s.queue({ kind: "create", payload: { path: "Meetings/Sync", body: "_Transcript pending._" } });
+    const a1Id = ulid();
+    await s.backend.blobPut(a1Id, "file", new Uint8Array([1, 2, 3, 4]).buffer);
+    const a1 = await s.queue({
+      id: a1Id,
+      kind: "attach",
+      record: c1.record,
+      after: [c1.id],
+      payload: { path: c1.payload.path },
+      blobs: [{ key: "file", type: "audio/ogg", size: 4, transcribe: true, diarize: true } as never],
+    });
+    const c2 = await s.queue({ kind: "create", payload: { path: "Recordings/Standup", body: "# Standup" } });
+    const a2 = await s.queue({
+      kind: "attach",
+      record: c2.record,
+      after: [c2.id],
+      payload: { path: c2.payload.path },
+      blobs: [{ recording: "r9diarize", subject: "parachute\u0000parachute:capture", type: "audio/ogg", transcribe: true, diarize: "auto" } as never],
+    });
+    await s.pass();
+    expect(s.state(a1.id)).toBe("done");
+    expect(s.state(a2.id)).toBe("done");
+    expect(hub.attached).toEqual([{ id: c1.record, size: 4, type: "audio/ogg", transcribe: true, diarize: true }]);
+    expect(hub.attachedRecordings).toEqual([{ id: c2.record, recording: "r9diarize", transcribe: true, diarize: "auto" }]);
   });
 });
 

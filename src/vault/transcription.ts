@@ -14,6 +14,14 @@
 export type TranscriptionProvider = "local" | "http" | "cloud" | "off";
 export type TranscriptionState = "ready" | "off" | "broken" | "unknown";
 export type TranscribeStatus = "pending" | "transcribing" | "done" | "failed" | "skipped";
+export type DiarizeOption = boolean | "auto";
+export const isDiarizeOption = (v: unknown): v is DiarizeOption => typeof v === "boolean" || v === "auto";
+/** The speakers hint on a sound's attach (core C6 `transcription: { diarize }`): nothing at all when none was given,
+ *  so a hub before it sees the request it always saw. Never held back for a hub that can't transcribe or doesn't say
+ *  it separates speakers: core marks it wanted, and another engine can write the turns in later. A picture or a
+ *  document gets none: it has no speakers. */
+export const diarizeHint = (d: unknown, mimeType: string): { transcription?: { diarize: DiarizeOption } } =>
+  (isDiarizeOption(d) && /^(audio|video)\//i.test(mimeType) ? { transcription: { diarize: d } } : {});
 export interface TranscribeProgress { done: number; of: number }
 
 export interface TranscriptionReadiness {
@@ -30,6 +38,8 @@ export interface TranscriptionReadiness {
   longAudio: boolean;
   /** Ask the hub for words with a recording (`transcribe: true`): it can, or doesn't say. */
   askTranscribe: boolean;
+  /** Whether the hub itself can separate speakers (`GET /api/vault` → `transcription.diarize`), when advertised. Informational only. */
+  diarize?: boolean;
 }
 
 /** What an applet reads in `GET /api/vault` → `transcription` (the shell's own answer, already in this vocabulary). */
@@ -42,6 +52,8 @@ export interface VaultTranscriptionInfo {
   hint: string | null;
   long_audio: boolean;
   ask_transcribe: boolean;
+  /** Whether the hub itself can separate speakers, when advertised by `GET /api/vault`. Informational only. */
+  diarize?: boolean;
   /** The line to show before recording when it can't transcribe; null when it can or isn't known. */
   notice: string | null;
 }
@@ -95,6 +107,7 @@ export function parseTranscriptionCapability(body: unknown): TranscriptionReadin
 
   const ask = typeof t.ask_transcribe === "boolean" ? t.ask_transcribe : state === "ready";
   const down = state === "off" || state === "broken";
+  const diarize = typeof t.diarize === "boolean" ? t.diarize : undefined;
   return {
     state,
     provider,
@@ -103,6 +116,7 @@ export function parseTranscriptionCapability(body: unknown): TranscriptionReadin
     hint: down ? [t.hint, t.fix_hint, t.fix_command].map(cleanHint).find((h) => h !== null) ?? null : null,
     longAudio: t.long_audio === true,
     askTranscribe: ask,
+    ...(diarize !== undefined ? { diarize } : {}),
   };
 }
 
@@ -134,6 +148,7 @@ export function toVaultTranscriptionInfo(r: TranscriptionReadiness): VaultTransc
     hint: r.hint,
     long_audio: r.longAudio,
     ask_transcribe: r.askTranscribe,
+    ...(typeof r.diarize === "boolean" ? { diarize: r.diarize } : {}),
     notice: transcriptionNotice(r),
   };
 }

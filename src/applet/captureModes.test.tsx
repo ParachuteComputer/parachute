@@ -524,3 +524,90 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     expect(within(reopened).getByRole("button", { name: /Essays/ })).toBeTruthy();
   });
 });
+
+describe("Optional speakers field on Capture modes (T-701 A2, D9)", () => {
+  it("ships NO built-in Meeting mode and sets no speakers field on STARTER_MODES", () => {
+    const starter = modesMod!.STARTER_MODES as { id: string; name: string; speakers?: unknown }[];
+    expect(starter.some((m) => /meeting/i.test(m.id) || /meeting/i.test(m.name))).toBe(false);
+    for (const m of starter) expect("speakers" in m).toBe(false);
+  });
+
+  it("ModeEditorDrawer toggles Ask for speakers, round-trips through Parachute/Settings/Capture, keeps speakers: auto until tapped, and passes diarize on voice capture", async () => {
+    const first = render(<Capture />);
+    await settle();
+
+    // Default Inbox voice capture omits diarize completely
+    fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
+    await waitFor(() => expect(voice.record).toHaveBeenCalledTimes(1));
+    // (Record hands the app a function: the hint is read as the note is made)
+    expect((voice.record.mock.calls[0][0] as { diarize: () => unknown }).diarize()).toBeUndefined();
+
+    // Add a custom Meeting mode with "Ask for speakers" toggled on
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: "+ Add mode" }));
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Meeting" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Meetings/" } });
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "meeting" } });
+    const speakersBtn = within(addSheet).getByRole("button", { name: "Ask for speakers" });
+    expect(speakersBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(speakersBtn);
+    expect(speakersBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Capture mode: Meeting/ })).toBeTruthy());
+    const savedSettings = recs.get("Parachute/Settings/Capture")!;
+    expect(savedSettings.body).toContain("speakers");
+    const sanitizeModes = modesMod!.sanitizeModes as (raw: unknown) => { id: string; speakers?: boolean | "auto" }[];
+    expect(sanitizeModes(savedSettings.fields.modes).find((m) => m.id === "meeting")?.speakers).toBe(true);
+    expect(sanitizeModes(savedSettings.fields.modes).find((m) => m.id === "inbox")?.speakers).toBeUndefined();
+
+    // Voice capture under Meeting mode passes diarize: true
+    voice.record.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
+    await waitFor(() => expect(voice.record).toHaveBeenCalledTimes(1));
+    expect((voice.record.mock.calls[0][0] as { diarize: () => unknown }).diarize()).toBe(true);
+
+    // Reload with AI-configured speakers: "auto" on a mode -> preserved when editing other fields!
+    first.unmount();
+    const cur = recs.get("Parachute/Settings/Capture")!;
+    recs.set(cur.path, {
+      ...cur,
+      updatedAt: stamp(),
+      fields: {
+        ...cur.fields,
+        modes: [
+          "inbox | Inbox | Inbox/",
+          "auto-meet | Auto Meet | Meetings/ | #meeting | speakers:auto",
+        ],
+      },
+    });
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: "Capture settings" }));
+    await screen.findByRole("heading", { name: "Capture settings" });
+    fireEvent.click(screen.getByRole("button", { name: /Auto Meet/ }));
+    const editSheet = await screen.findByRole("dialog", { name: "Edit Auto Meet" });
+    fireEvent.change(within(editSheet).getByLabelText("Tags"), { target: { value: "meeting, team" } });
+    fireEvent.click(within(editSheet).getByRole("button", { name: "Save mode" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const afterAutoEdit = sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes);
+    expect(afterAutoEdit.find((m) => m.id === "auto-meet")?.speakers).toBe("auto");
+
+    // the settings' "auto" shows as on; one tap turns it off (none), another on (true)
+    fireEvent.click(screen.getByRole("button", { name: /Auto Meet/ }));
+    const editSheetB = await screen.findByRole("dialog", { name: "Edit Auto Meet" });
+    expect(within(editSheetB).getByRole("button", { name: "Ask for speakers" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(editSheetB).getByRole("button", { name: "Ask for speakers" }));
+    fireEvent.click(within(editSheetB).getByRole("button", { name: "Save mode" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes).find((m) => m.id === "auto-meet")?.speakers).toBeUndefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Auto Meet/ }));
+    const editSheetC = await screen.findByRole("dialog", { name: "Edit Auto Meet" });
+    fireEvent.click(within(editSheetC).getByRole("button", { name: "Ask for speakers" }));
+    fireEvent.click(within(editSheetC).getByRole("button", { name: "Save mode" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes).find((m) => m.id === "auto-meet")?.speakers).toBe(true);
+  });
+});

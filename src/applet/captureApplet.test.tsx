@@ -708,6 +708,28 @@ describe("Capture's long recordings", () => {
     expect(attachRecording.mock.calls[0][2]).toMatchObject({ transcribe: true });
   });
 
+  it("a long recording asks for speakers as the mode it was made in did, whatever is picked at Send (T-701 A2)", async () => {
+    make({ path: "Parachute/Settings/Capture", body: "", fields: { defaultMode: "inbox", modes: ["inbox | Inbox | Inbox/", "meeting | Meeting | Inbox/Meetings/ | speakers:true"] } });
+    long.start.mockResolvedValueOnce({ id: "r1abcdefg", name: "", state: "recording", held: "", seconds: 0, levels: [], background: false });
+    long.stop.mockResolvedValueOnce(null);
+    render(<Capture />);
+    const pick = async (name: RegExp) => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Capture mode:/ }));
+      fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Capture mode" })).toBeNull());
+    };
+    await pick(/^Meeting/);
+    fireEvent.click(await screen.findByRole("button", { name: /^Long recording/ }));
+    await screen.findByRole("timer", { name: "Recording time" });
+    kept = [keptRec()];
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await pick(/^Inbox/);
+    fireEvent.click(await screen.findByText("Bee course"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send to your vault" }));
+    await waitFor(() => expect(attachRecording).toHaveBeenCalled());
+    expect(attachRecording.mock.calls[0][2]).toMatchObject({ diarize: true });
+  });
+
   it("Send the rest goes on onto the note it began on, even when that note can't be read just now", async () => {
     kept = [keptRec({ sent: { note: "n-first", parts: 3, done: false, transcribe: true } })];
     render(<Capture />);
@@ -875,6 +897,37 @@ describe("Capture's long recordings", () => {
     render(<Capture />);
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText("Transcribing 4 of 9…")).toBeTruthy();
+  });
+
+  it("passes active mode speakers as diarize on long recordings and omits it on default modes (T-701 A2)", async () => {
+    make({
+      path: "Parachute/Settings/Capture",
+      body: "# Capture settings",
+      fields: {
+        modes: ["inbox | Inbox | Inbox/", "meeting | Meeting | Meetings/ | #meeting | speakers:true"],
+        defaultMode: "inbox",
+      },
+    });
+    kept = [keptRec({ id: "r1solo123", name: "Solo walk" }), keptRec({ id: "r2meet123", name: "Team sync" })];
+    render(<Capture />);
+    await settle();
+
+    // Default Inbox mode: omits diarize
+    fireEvent.click(await screen.findByText("Solo walk"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send to your vault" }));
+    await waitFor(() => expect(attachRecording).toHaveBeenCalledTimes(1));
+    expect("diarize" in (attachRecording.mock.calls[0][2] as Record<string, unknown>)).toBe(false);
+
+    // Close drawer, switch to Meeting mode (speakers: true), send Team sync -> passes diarize: true
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Meeting/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Capture mode: Meeting/ })).toBeTruthy());
+
+    fireEvent.click(await screen.findByText("Team sync"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send to your vault" }));
+    await waitFor(() => expect(attachRecording).toHaveBeenCalledTimes(2));
+    expect(attachRecording.mock.calls[1][2]).toMatchObject({ transcribe: true, diarize: true });
   });
 });
 void act;

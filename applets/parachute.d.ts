@@ -88,6 +88,8 @@ declare module "parachute" {
     long_audio?: boolean;
     /** Ask for words with a recording (`transcribe`): the vault can, or doesn't say. */
     ask_transcribe?: boolean;
+    /** Whether the hub itself can separate speakers (`GET /api/vault` → `transcription.diarize`), when advertised. Informational only. */
+    diarize?: boolean;
     /** The line to show before recording when it can't transcribe ("Recordings are still saved."); null when it can. */
     notice?: string | null;
   }
@@ -135,6 +137,8 @@ declare module "parachute" {
     name?: string;
     type?: string;
     transcribe?: boolean;
+    /** Optional speaker-diarization hint (`true`, `false`, or `"auto"`), sent as `transcription: { diarize }`. */
+    diarize?: boolean | "auto";
     seconds?: number;
     from?: string;
     onProgress?(p: { sent: number; size?: number; parts?: number }): void;
@@ -245,9 +249,9 @@ declare module "parachute" {
      *  once. `after`: queued items it waits on. Not on an app before 12-11 (`typeof vault.queue`). */
     queue?(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[]; madeAt?: string }): Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }>;
     /** Queue a file/audio clip onto a queued or existing note for the shell flusher to upload and attach when reachable. */
-    queueAttach?(noteId: string, bytes: ArrayBuffer | Uint8Array, type: string, opts?: { transcribe?: boolean; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
+    queueAttach?(noteId: string, bytes: ArrayBuffer | Uint8Array, type: string, opts?: { transcribe?: boolean; diarize?: boolean | "auto"; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
     /** Queue a local device recording onto a queued or existing note for the shell flusher to send when reachable. */
-    queueAttachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
+    queueAttachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; diarize?: boolean | "auto"; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
     /** Its kept writes: waiting, needing the person, sent this week. */
     queued?(): Promise<Queued[]>;
     /** Keep a folder inside this applet's read grants on this device for offline queries and `vault.file` reads.
@@ -271,7 +275,7 @@ declare module "parachute" {
     /** Unified attach: accepts a picked file handle, Blob/File, `{ bytes, type, name? }`, kept recording, or existing Attachment. */
     attach(noteId: string, source: AttachSource, opts?: AttachOptions): Promise<Attachment>;
     /** Legacy 4-arg attach overload: raw bytes + MIME type + options. */
-    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean; name?: string; seconds?: number }): Promise<Attachment & { transcribe: boolean }>;
+    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean; diarize?: boolean | "auto"; name?: string; seconds?: number }): Promise<Attachment & { transcribe: boolean }>;
     /** Detach an attachment (by `Attachment` or storage path) from a record it may change. */
     detach(id: string, file: Attachment | string): Promise<null>;
     /** Character-windowed reading of a text attachment, or of a sound's transcript. The hub writes a sound's words into
@@ -294,7 +298,7 @@ declare module "parachute" {
     /** Older form of `attach(noteId, recording)`: one of its long recordings (`voice.recordings`) sent by the app onto a
      *  record it may change, part by part. With `transcribe` the hub writes each part's words into the record. Sending
      *  again goes on from what landed. Absent in an app before 12-01. */
-    attachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; onProgress?(p: { sent: number; parts: number }): void }): Promise<{ parts: number }>;
+    attachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; diarize?: boolean | "auto"; onProgress?(p: { sent: number; parts: number }): void }): Promise<{ parts: number }>;
     /** The records under one of its read folders as they are, then as they change (the vault's live query): `{ upsert }`
      *  for each there now and each new or changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
      *  a time. Absent in an app before 11-29. */
@@ -458,7 +462,7 @@ declare module "parachute" {
   export type KeptRecording = {
     id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
     state: "recording" | "paused" | "done"; stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[];
-    sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true };
+    sent?: { note: string; parts: number; done: boolean; transcribe: boolean; diarize?: boolean | "auto"; elsewhere?: true };
   };
   /** The recording going now. `levels`: how loud each tenth of a second was, 0 to 1. `held`: "call" while something
    *  else has the microphone. `background`: it goes on with the screen off (Android); else only while the app is in front. */
@@ -467,7 +471,7 @@ declare module "parachute" {
     /** The app's recorder, on the person's tap; no length unless `max_s` asks for one. `bytes` on Send (a long one also
      *  `parts`, the pieces it was kept in, for a place that takes sound a few minutes at a time), null on Cancel. `bytes` is the whole of it. With `note`: see the kit's Record, which is built on it. */
     record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] } | null>;
-    record<R extends { id: string }>(opts: { max_s?: number; note: (body: string, at: Date) => Promise<R>; transcribe?: boolean }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
+    record<R extends { id: string }>(opts: { max_s?: number; note: (body: string, at: Date) => Promise<R>; transcribe?: boolean; diarize?: boolean | "auto" }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
     /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
      *  the device as it is heard. The app shows its own line with the time and Stop while it goes. */
     start?(opts?: { name?: string }): Promise<LiveRecording>;
@@ -597,7 +601,7 @@ declare module "parachute" {
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long
    *  one is sent while it records. Without, `onRecorded` gets the sound as one file (a long one also `parts`, its pieces). */
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
-  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; transcribe?: boolean; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; transcribe?: boolean; diarize?: boolean | "auto"; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). `onView`: open a stored file in the shared viewer. */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob>; onView?: (src: string, among?: readonly string[]) => unknown }): ReactNode;
@@ -659,7 +663,7 @@ declare module "parachute" {
    *  choices at once and keeps them in `Settings/<name>`. */
   export function useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }];
   export function useTheme(): Record<string, string> | null;
-  export function voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean }): Promise<R>;
+  export function voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean; diarize?: boolean | "auto" }): Promise<R>;
   export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void; /** the reads by themselves ran out with a note still waiting: offer "Check again" (again(), then read) */ stalled?: boolean };
   export const when: {
     time(t: unknown): string;

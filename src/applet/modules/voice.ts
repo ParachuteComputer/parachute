@@ -45,7 +45,7 @@ export type RecordingKept = { recording: string; type: string; duration: number;
 export type Kept = {
   id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
   state: "recording" | "paused" | "done"; stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[];
-  sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true };
+  sent?: { note: string; parts: number; done: boolean; transcribe: boolean; diarize?: boolean | "auto"; elsewhere?: true };
 };
 /** The one going now. `background`: it goes on with the screen off (Android); else only while this page is in front. */
 export type Going = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };

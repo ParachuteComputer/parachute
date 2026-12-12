@@ -208,4 +208,50 @@ describe("the website's parachute", () => {
     await vault.detach("n1", txt);
     expect((await vault.attachments("n1")).map((a) => a.kind)).toEqual(["image"]);
   });
+
+  it("sends transcription: { diarize } when set, omits it when unset (T-701 A2)", async () => {
+    const sentBodies: Record<string, unknown>[] = [];
+    let failNextStatus: number | null = null;
+    const vc = new VaultClient({
+      vaultUrl: "https://hub.test/vault/home",
+      accessToken: "t",
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        const u = new URL(url);
+        if (u.pathname.endsWith("/attachments") && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          sentBodies.push(body);
+          if (failNextStatus !== null) {
+            const st = failNextStatus;
+            failNextStatus = null;
+            return new Response(JSON.stringify({ error: "transcription_unavailable" }), { status: st, headers: { "content-type": "application/json" } });
+          }
+          return new Response(JSON.stringify({ id: "a1", path: body.path, mimeType: body.mimeType }), { status: 201, headers: { "content-type": "application/json" } });
+        }
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+    vc.uploadStorageFile = async (f: File) => ({ path: `2026-12-12/${f.name}`, mimeType: f.type, size: f.size });
+    linkClient(vc, "home");
+
+    const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
+    await vault.attach("n1", bytes, "audio/webm", { transcribe: true });
+    expect("transcription" in sentBodies[0]).toBe(false);
+    expect(sentBodies[0]).toMatchObject({ transcribe: true });
+
+    for (const d of [true, false, "auto"] as const) {
+      await vault.attach("n1", { bytes, type: "audio/webm" }, { transcribe: true, diarize: d });
+      expect(sentBodies.at(-1)).toMatchObject({ transcribe: true, transcription: { diarize: d } });
+    }
+
+    // no words asked (a hub that can't transcribe): the hint still goes, for an engine that comes later
+    await vault.attach("n1", bytes, "audio/webm", { transcribe: false, diarize: true });
+    expect(sentBodies.at(-1)).toMatchObject({ transcription: { diarize: true } });
+    expect("transcribe" in sentBodies.at(-1)!).toBe(false);
+
+    // a refusal is the applet's to see, never retried without words behind its back
+    sentBodies.length = 0;
+    failNextStatus = 503;
+    await expect(vault.attach("n1", bytes, "audio/webm", { transcribe: true, diarize: true })).rejects.toThrow();
+    expect(sentBodies).toHaveLength(1);
+  });
 });

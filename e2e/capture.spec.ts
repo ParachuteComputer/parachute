@@ -85,7 +85,7 @@ test.beforeEach(async ({ page }) => {
   if (DAYLIGHT) await page.addInitScript(() => { try { localStorage.setItem("parachute.screen.v1", "daylight"); } catch { /* none */ } });
 });
 test.afterEach(async () => {
-  for (const p of ["Inbox/", "Journal/", "Work/", "Brainstorming/", "Essays/", "Ideas/", "Projects/"]) {
+  for (const p of ["Inbox/", "Journal/", "Work/", "Brainstorming/", "Essays/", "Ideas/", "Projects/", "Meetings/"]) {
     for (const r of await under(p)) {
       if (r.path.includes(stamp) || (textOf(r) ?? "").includes(stamp) || made.has(r.id)) await deleteRec(r.id);
     }
@@ -317,4 +317,63 @@ test("transcription: the line before recording follows the hub, and a long recor
   const drawer = frame(page).getByRole("dialog");
   await expect(drawer.getByText("Transcribing 4 of 9…")).toBeVisible({ timeout: 30_000 });
   await shot(page, "t701-02-progress");
+});
+
+// T-701 A2: default Inbox omits `transcription` on audio attach; a custom Capture mode with "Ask for speakers" on
+// sends `transcription: { diarize: true }` on audio attach and round-trips through Parachute/Settings/Capture.
+test("speakers hint: default Inbox omits transcription on audio attach; custom mode with Ask for speakers sends transcription.diarize: true", async ({ page }) => {
+  const attachBodies: Record<string, unknown>[] = [];
+  await page.route(/\/api\/(?:notes|records)\/[^/]+\/attachments$/, async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      try { attachBodies.push(JSON.parse(req.postData() ?? "{}") as Record<string, unknown>); } catch { /* ignore */ }
+    }
+    await route.continue();
+  });
+
+  const app = await open(page);
+  const inboxBefore = new Set((await under("Inbox/")).map((r) => r.id));
+
+  // 1. Default Inbox voice note: omits `transcription` completely
+  await app.getByRole("button", { name: "Say it: record a voice note" }).click();
+  const recSheet1 = page.getByRole("dialog", { name: "Recording for Capture" });
+  await expect(recSheet1.getByRole("timer")).toContainText("Recording");
+  await page.waitForTimeout(1000);
+  await recSheet1.getByRole("button", { name: "Send" }).click();
+  await expect(app.getByText(/Saved \d+ s of voice to Inbox\./)).toBeVisible({ timeout: 30_000 });
+  expect(attachBodies.length).toBeGreaterThanOrEqual(1);
+  expect("transcription" in attachBodies[attachBodies.length - 1]).toBe(false);
+  for (const r of await under("Inbox/")) if (!inboxBefore.has(r.id)) made.add(r.id);
+
+  // 2. Create custom Meeting mode with "Ask for speakers" enabled
+  await app.getByRole("button", { name: "Capture mode: Inbox" }).click();
+  await app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: "+ Add mode" }).click();
+  const addSheet = app.getByRole("dialog", { name: "Add mode" });
+  await addSheet.getByLabel("Name").fill("Meeting");
+  await addSheet.getByLabel("Folder").fill("Meetings/");
+  await addSheet.getByLabel("Tags").fill("meeting");
+  const speakersBtn = addSheet.getByRole("button", { name: "Ask for speakers" });
+  await expect(speakersBtn).toHaveAttribute("aria-pressed", "false");
+  await speakersBtn.click();
+  await expect(speakersBtn).toHaveAttribute("aria-pressed", "true");
+  await shot(page, "t701a2-01-ask-for-speakers");
+  await addSheet.getByRole("button", { name: "Add mode" }).click();
+  await expect(app.getByRole("button", { name: "Capture mode: Meeting" })).toBeVisible();
+
+  const settingsRec = await byPath("Parachute/Settings/Capture");
+  expect(textOf(settingsRec)).toContain("ask for speakers");
+
+  // 3. Record voice note in Meeting mode: sends `transcription: { diarize: true }`
+  const beforeMeetingAttach = attachBodies.length;
+  const meetingsBefore = new Set((await under("Meetings/")).map((r) => r.id));
+  await app.getByRole("button", { name: "Say it: record a voice note" }).click();
+  const recSheet2 = page.getByRole("dialog", { name: "Recording for Capture" });
+  await expect(recSheet2.getByRole("timer")).toContainText("Recording");
+  await page.waitForTimeout(1000);
+  await recSheet2.getByRole("button", { name: "Send" }).click();
+  await expect(app.getByText(/Saved \d+ s of voice to Meeting\./)).toBeVisible({ timeout: 30_000 });
+  await shot(page, "t701a2-02-saved-to-meeting");
+  expect(attachBodies.length).toBeGreaterThan(beforeMeetingAttach);
+  expect(attachBodies[attachBodies.length - 1]).toMatchObject({ transcription: { diarize: true } });
+  for (const r of await under("Meetings/")) if (!meetingsBefore.has(r.id)) made.add(r.id);
 });

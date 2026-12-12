@@ -4,10 +4,10 @@ import { VaultConflictError, type CreateNotePayload, type UpdateNotePayload, typ
 import type { RecordingSource, VaultDeps, VaultNote } from "./modules/vault";
 import { bareName, extensionFor, mediaType } from "./files";
 import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
-import { sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
+import { partAttachment, sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../shell/recorder/tidy";
 import { parachuteNames, type RecordRef } from "./tiers";
-import { noteVaultTranscription, toVaultTranscriptionInfo, transcriptionKnown, type TranscriptionReadiness } from "../vault/transcription";
+import { diarizeHint, noteVaultTranscription, toVaultTranscriptionInfo, transcriptionKnown, type DiarizeOption, type TranscriptionReadiness } from "../vault/transcription";
 
 /** A piece of an upload that sends nothing for this long is cut off and sent again. */
 const STALL_MS = 60_000;
@@ -139,6 +139,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
         path: up.path,
         mimeType: type,
         ...(transcribe ? { transcribe: true } : {}),
+        ...diarizeHint(meta?.diarize, type),
         ...(extraMeta ? { metadata: extraMeta } : {}),
       } as Parameters<VaultClient["addAttachment"]>[1]);
       return { id: a.id, path: a.path ?? up.path, mimeType: a.mimeType ?? type };
@@ -191,7 +192,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     },
     // a long recording onto the note, a part at a time, each with its number (shell/recorder/send.ts): the hub's own
     // upload and attach routes, and a place in the note's words for each part's transcript
-    sendRecording: (id, from, transcribe, progress, closed) => sendRecordingTo(c, id, from, transcribe, progress, closed),
+    sendRecording: (id, from, transcribe, progress, closed, diarize) => sendRecordingTo(c, id, from, transcribe, progress, closed, diarize),
     // whether it can transcribe: what this session knows (shape.ts's read of GET /api/vault) at once, read again behind
     // it once per applet open so a hub fixed since shows; read and waited for only when nothing is known yet.
     // A hub that doesn't say (core 0.8 without the flag, Cloud) gives none, not "off".
@@ -214,20 +215,20 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
 /** A long recording onto the record `id`, a part at a time, each with its number (shell/recorder/send.ts): the hub's
  *  own upload and attach routes, and a place in the record's words for each part's transcript. Then the one file, and
  *  the parts come off once their words are in. */
-export async function sendRecordingTo(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
+export async function sendRecordingTo(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean, diarize?: DiarizeOption): Promise<{ parts: number; done?: false }> {
   // one send of a recording at a time: a second (Send again while a slow one still goes) would send it twice
   if (sendingNow.has(from.rec.id)) throw new Error("it is being sent already");
   sendingNow.add(from.rec.id);
-  try { return await sendOnce(c, id, from, transcribe, progress, closed); } finally { sendingNow.delete(from.rec.id); }
+  try { return await sendOnce(c, id, from, transcribe, progress, closed, diarize); } finally { sendingNow.delete(from.rec.id); }
 }
-async function sendOnce(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
+async function sendOnce(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean, diarize?: DiarizeOption): Promise<{ parts: number; done?: false }> {
   const io: SendIo = {
     read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; },
     write: async (content, at) => { await c.updateNote(id, { content, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
     put: async (bytes, name, type) => ({ path: (await c.uploadStorageFile(new File([bytes], name, { type }))).path }),
     // a part with its number, its words asked; the whole of it with none asked (said, so no hub guesses and
     // transcribes it again: its words came by the parts)
-    attach: async (path, mimeType, transcribe, index) => { await c.addAttachment(id, { path, mimeType, ...(index === null ? { transcribe: false } : { ...(transcribe ? { transcribe: true } : {}), segment_index: index }) } as Parameters<VaultClient["addAttachment"]>[1]); },
+    attach: async (path, mimeType, transcribe, index, diarize) => { await c.addAttachment(id, partAttachment(path, mimeType, transcribe, index, diarize) as Parameters<VaultClient["addAttachment"]>[1]); },
     attached: async (path) => { const l = await c.listAttachments(id) as unknown; return Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path); },
     online: () => typeof navigator === "undefined" || navigator.onLine !== false,
     whenOnline: () => new Promise<void>((r) => {
@@ -240,7 +241,7 @@ async function sendOnce(c: VaultClient, id: string, from: RecordingSource, trans
   };
   // (one still going: the parts that are whole; the rest when it is sent again after it stops)
   const going = from.rec.state !== "done";
-  const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep,
+  const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe, ...(diarize !== undefined ? { diarize } : {}) }, from.part, io, from.keep,
     { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole });
   // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
   if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
