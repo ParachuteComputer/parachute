@@ -396,17 +396,13 @@ const createdAtOf = (row: unknown): unknown => {
 /** A record's recordings sent in parts, each its parts in order. Parts carry only their number (`segment_index`), so
  *  in the order they were sent a part numbered no higher than the one before starts another recording. */
 export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number | null | undefined, createdOf: (row: T) => unknown = createdAtOf, pathOf: (row: T) => unknown = pathOfRow): T[][] {
-  // a part attached twice (an attach tried again after a lost answer) is one part
+  const all = rows.flatMap((row) => { const index = indexOf(row); return typeof index === "number" ? [{ row, index, at: createdOf(row), path: pathOf(row) }] : []; });
+  // in the order they were sent: the hub lists a record's files by when each came (core: ORDER BY created_at); sorted
+  // again where every row says so, as a list handed on may not keep that order
+  if (all.every((p) => typeof p.at === "string" && p.at)) all.sort((a, b) => (a.at as string).localeCompare(b.at as string));
+  // a part attached twice (an attach tried again after a lost answer) is one part, the first
   const seen = new Set<unknown>();
-  const parts = rows.flatMap((row) => {
-    const index = indexOf(row), path = pathOf(row);
-    if (typeof index !== "number" || seen.has(path)) return [];
-    seen.add(path);
-    return [{ row, index, at: createdOf(row) }];
-  });
-  // in the order they were sent: where the hub says when each came, by that (a part goes up after the one before it),
-  // else as the hub lists them; the hub's order between parts of the same moment
-  if (parts.every((p) => typeof p.at === "string" && p.at)) parts.sort((a, b) => (a.at as string).localeCompare(b.at as string));
+  const parts = all.filter((p) => !seen.has(p.path) && (seen.add(p.path), true));
   const runs: { row: T; index: number }[][] = [];
   let run: { row: T; index: number }[] | null = null;
   for (const { row, index } of parts) {

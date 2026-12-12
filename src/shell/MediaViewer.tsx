@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type WheelEvent } from "react";
 import { bareName, DEFAULT_TEXT_WINDOW, imageMagicType, isSvgBytes, sliceTextWindow } from "../applet/files";
 import { saveFileOut } from "./device";
-import { bytesToDataUrl, closeMediaViewer, formatBytes, stepMediaViewer, useMediaViewer, type MediaViewerItem } from "./mediaViewerState";
+import { bytesToDataUrl, closeMediaViewer, formatBytes, MEDIA_MAX, stepMediaViewer, TOO_LARGE, useMediaViewer, type MediaViewerItem } from "./mediaViewerState";
 import { shellAudio, useAudioPlayer } from "./audioPlayer";
 import "./media-viewer.css";
 import { holdNativeBack } from "./nativeBack";
@@ -295,6 +295,8 @@ export default function MediaViewer() {
   if (!session || !item) return null;
 
   const att = item.attachment;
+  // past what the viewer holds: said here, with no Save or Share that could only fail
+  const tooLarge = typeof att.size === "number" && att.size > MEDIA_MAX;
   const metaParts = [
     kindLabel(att.kind),
     formatBytes(att.size),
@@ -345,10 +347,10 @@ export default function MediaViewer() {
               <button type="button" className="mv-btn" aria-label="Zoom in" disabled={scale >= 4} onClick={() => zoomBy(0.5)}>+</button>
             </>
           )}
-          {!(att.parts && att.parts > 1) && (
+          {!(att.parts && att.parts > 1) && !tooLarge && (
             <button type="button" className="mv-btn" disabled={saving} onClick={() => void handleSave()}>Save</button>
           )}
-          {canShare && !(att.parts && att.parts > 1) && (
+          {canShare && !(att.parts && att.parts > 1) && !tooLarge && (
             <button type="button" className="mv-btn" disabled={saving} onClick={() => void handleShare()}>Share</button>
           )}
           <button ref={closeBtnRef} type="button" className="mv-btn mv-close" aria-label="Close viewer" onClick={closeMediaViewer}>Close</button>
@@ -388,9 +390,11 @@ export default function MediaViewer() {
           {state.kind === "error" && (
             <div className="mv-card">
               <p role="alert">Couldn't load {att.name}: {state.message}</p>
-              <div className="mv-card-acts">
-                <button type="button" className="mv-btn" onClick={() => void handleSave()}>Save</button>
-              </div>
+              {!tooLarge && (
+                <div className="mv-card-acts">
+                  <button type="button" className="mv-btn" onClick={() => void handleSave()}>Save</button>
+                </div>
+              )}
             </div>
           )}
 
@@ -443,7 +447,7 @@ export default function MediaViewer() {
                 <button type="button" className="mv-btn mv-primary" onClick={toggleViewerAudio}>
                   {isAudioPlaying ? "Pause" : "Play"}
                 </button>
-                <button type="button" className="mv-btn" disabled={saving} onClick={() => void handleSave()}>Save</button>
+                {!tooLarge && <button type="button" className="mv-btn" disabled={saving} onClick={() => void handleSave()}>Save</button>}
               </div>
             </div>
           )}
@@ -454,6 +458,8 @@ export default function MediaViewer() {
               <p className="mv-card-note">{[att.type, ...metaParts].filter(Boolean).join(" · ")}</p>
               {att.parts && att.parts > 1 ? (
                 <p className="mv-card-note">This file is stored in {att.parts} pieces and can't be previewed inline yet.</p>
+              ) : tooLarge ? (
+                <p className="mv-card-note">This file is {TOO_LARGE}.</p>
               ) : (
                 <div className="mv-card-acts">
                   <button type="button" className="mv-btn mv-primary" disabled={saving} onClick={() => void handleSave()}>Open / Save</button>

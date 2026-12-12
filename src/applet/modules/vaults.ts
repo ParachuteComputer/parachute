@@ -1029,7 +1029,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
 
           const makeItem = (recEntry: Entry, att: Attachment): MediaViewerItem => {
             const fetchRaw = (segPath: string) => async (): Promise<{ type: string; bytes: ArrayBuffer }> => {
-              // held whole in memory to draw, save or share it: capped (the app's Save of a stored file holds 25 MB)
+              // held whole in memory to draw, save or share it: MEDIA_MAX at most (a phone's webview runs out well before a large video)
               const pull = async () => {
                 if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
                 const blob = await deps.file!(vault, segPath);

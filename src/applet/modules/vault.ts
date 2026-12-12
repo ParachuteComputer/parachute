@@ -2002,7 +2002,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
                 if (hit.bytes.byteLength > MEDIA_MAX) throw new Error(TOO_LARGE);
                 return hit;
               };
-              // held whole in memory to draw, save or share it: capped (the app's Save of a stored file holds 25 MB)
+              // held whole in memory to draw, save or share it: MEDIA_MAX at most (a phone's webview runs out well before a large video)
               if (opts.local?.isOffline?.()) {
                 const hit = await tryLocal();
                 if (hit) return hit;

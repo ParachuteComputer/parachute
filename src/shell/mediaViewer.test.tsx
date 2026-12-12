@@ -113,6 +113,17 @@ describe("Shared shell MediaViewer", () => {
     await waitFor(() => expect(saveFileOut).toHaveBeenCalled());
   });
 
+  it("a file past what the viewer holds says so at once, with no Save or Share to fail", async () => {
+    const big = makeAtt({ path: "2026-12-11/film.mp4", name: "film.mp4", type: "video/mp4", kind: "video", size: 200 * 1024 * 1024 });
+    const fetchBytes = vi.fn(async () => ({ type: "video/mp4", bytes: PDF_BYTES }));
+    openMediaViewer({ vault: "home", items: [makeItem(big, PDF_BYTES, { fetchBytes })], index: 0 });
+    render(<MediaViewer />);
+    await screen.findByText(/too large to open here \(64 MB at most\)/);
+    expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(fetchBytes).not.toHaveBeenCalled();
+  });
+
   it("reads text files with Load more pagination and offers Save for PDFs", async () => {
     const txt = makeAtt({ path: "2026-12-11/notes.txt", name: "notes.txt", type: "text/plain", kind: "text" });
     const pdf = makeAtt({ id: "a3", path: "2026-12-11/doc.pdf", name: "doc.pdf", type: "application/pdf", kind: "pdf", size: 2048 });
