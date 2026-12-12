@@ -72,12 +72,16 @@ test("one tap records with its time and shape, and the app says so on its own li
   // typed as the applet's record says its notes are (`opens`), so Vault lists recordings as a table
   expect(notes[0].tags).toContain("recording");
   expect(notes[0].content).toContain("# Bee course");
-  expect(notes[0].metadata).toMatchObject({ source: "voice", transcribe_stub: true });
+  // its words asked for only of a hub that can transcribe (T-701: one that says it can't is told so, not asked)
+  const info = await (await fetch(`${hubState().origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${hubState().token}` } })).json() as { transcription?: { enabled?: boolean; available?: boolean } };
+  if (info.transcription?.enabled === false || info.transcription?.available === false) expect(notes[0].content).not.toMatch(/_Transcript pending/);
+  else expect(notes[0].metadata).toMatchObject({ source: "voice", transcribe_stub: true });
   const atts = (await api(hubState(), "GET", `notes/${notes[0].id}/attachments`)) as { path: string; mimeType: string; metadata?: Record<string, unknown> }[];
   expect(atts).toHaveLength(1);
   expect(atts[0].mimeType).toBe("audio/webm");
   expect(atts[0].metadata).toMatchObject({ segment_index: 0 });
-  expect(["pending", "failed", "done"]).toContain(atts[0].metadata?.transcribe_status);
+  // (a hub may transcribe a sound it wasn't asked about: core 0.8 does, and with no engine marks it failed)
+  expect(["pending", "failed", "done", undefined]).toContain(atts[0].metadata?.transcribe_status);
   // the bytes in the vault are the sound that was recorded: a WebM file
   const stored = await fetch(`${hubState().origin}/vault/${VAULT}/api/storage/${atts[0].path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
   const bytes = new Uint8Array(await stored.arrayBuffer());

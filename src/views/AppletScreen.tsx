@@ -24,7 +24,8 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { subscribeNewVaults } from "../vault/newVaults";
 import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
-import { useVault } from "../vault/hooks";
+import { useTranscriptionReadiness, useVault } from "../vault/hooks";
+import { transcriptionNotice } from "../vault/transcription";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
 import { askAgain, keptAt, onFresh, onReach, unreachable } from "../vault/readCache";
 import { noteHref, titleOf } from "../vault/notes";
@@ -867,9 +868,12 @@ export default function AppletScreen() {
   shownRef.current = kept.shown;
   // the recorder and the file picker (docs/design/KEYRING.md "Voice, files, links, storage"): stable, as the router keeps them
   // a quick sheet's recording whose send failed, sent again onto its note as the applet's own call (its grant judges it)
+  // whether its vault transcribes, for an applet that records (the recorder says so before it starts)
+  const txReadiness = useTranscriptionReadiness(entry?.manifest.reach?.includes("voice") ? rec : null);
   const resendRef = useRef<((note: string, id: string) => Promise<unknown>) | null>(null);
   const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
-    (note, id) => (resendRef.current ? resendRef.current(note, id) : Promise.reject(new Error("not open"))));
+    (note, id) => (resendRef.current ? resendRef.current(note, id) : Promise.reject(new Error("not open"))),
+    transcriptionNotice(txReadiness));
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
   const chosen = useRef(chosenFiles());

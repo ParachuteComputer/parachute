@@ -25,6 +25,7 @@ import {
   type Attachment,
   type PickedFile,
 } from "../../../src/applet/files.ts";
+import { parseTranscribeProgress, parseTranscriptionCapability, toVaultTranscriptionInfo } from "../../../src/vault/transcription.ts";
 import { createMediaCache, MAX_THUMB_WIDTH, MIN_THUMB_WIDTH } from "../../../src/vault/mediaCache.ts";
 import { cappedBytes, closeMediaViewer, MEDIA_MAX, openMediaViewer, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../../src/shell/mediaViewerState.ts";
 import { audioSegmentPaths, playableAudioMagicType, shellAudio, type AudioActiveState } from "../../../src/shell/audioPlayer.ts";
@@ -205,6 +206,12 @@ export const vault = {
     return out;
   },
   listTags: async () => need().listTags(),
+  // as the app answers it: whether it transcribes in the one vocabulary, with its notice; none when the hub doesn't say
+  vaultInfo: async (includeStats = false) => {
+    const { transcription: _raw, ...info } = (await need().vaultInfo(includeStats)) as unknown as Rec;
+    const r = parseTranscriptionCapability({ transcription: _raw });
+    return r.state === "unknown" ? info : { ...info, transcription: toVaultTranscriptionInfo(r) };
+  },
   queryNotes: (q: Rec = {}) => need().queryNotes(q as never),
   getNote: (id: string, o?: { includeLinks?: boolean; includeAttachments?: boolean }) => need().getNote(id, o),
   createNote: (p: Rec) => need().createNote(p as never),
@@ -332,11 +339,13 @@ export const vault = {
     if (kind === "audio") {
       const meta = entry.metadata && typeof entry.metadata === "object" ? (entry.metadata as Rec) : null;
       const status = typeof meta?.transcribe_status === "string" ? meta.transcribe_status : null;
+      const prog = parseTranscribeProgress(meta?.transcribe_progress);
+      const progText = prog ? ` (Transcribing ${prog.done} of ${prog.of}…)` : "";
       if (status === "done") {
         const note = await c.getNote(id);
         return sliceTextWindow(note?.content ?? "", offset, length);
       }
-      if (status === "pending") throw new Error("its transcript isn't ready yet");
+      if (status === "pending" || status === "transcribing") throw new Error(`its transcript isn't ready yet${progText}`);
       if (status === "failed") throw new Error("its transcription failed");
       throw new Error("this sound has no transcript (attach it with transcribe: true)");
     }

@@ -23,6 +23,7 @@
 import { BUILTINS, blobFieldsOf, builtinOf, LISTED_TYPES, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
 
 import { linksShapeOfVersion, type LinksShape } from "./links";
+import { forgetTranscriptions, noteVaultTranscription } from "./transcription";
 
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
@@ -50,7 +51,7 @@ const versions = new Map<string, number>();
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { versions.clear(); hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { versions.clear(); hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); forgetTranscriptions(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -67,6 +68,7 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
       if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
       const body = (await r.json()) as { schema_version?: unknown } | null;
       if (!body || typeof body !== "object") return null;
+      noteVaultTranscription(vaultApi, body);
       const s = shapeOfVersion(body.schema_version);
       const n = typeof body.schema_version === "number" && Number.isFinite(body.schema_version) ? body.schema_version : null;
       shapes.set(vaultApi, s);

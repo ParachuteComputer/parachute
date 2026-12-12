@@ -11,7 +11,7 @@
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
 import { useEffect, useRef, useState } from "react";
 import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
-import { LiveRecording, OpenedRecording, RECORDING_CSS, RecordingList, useRecorder } from "./recordings";
+import { DEFAULT_TX, LiveRecording, OpenedRecording, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
@@ -103,8 +103,9 @@ export default function Capture() {
   const [modeSheet, setModeSheet] = useState<"pick" | "add" | null>(null);
   const [routing, setRouting] = useState<Rec | null>(null);
   const [screen, setScreen] = useState<"capture" | "settings">("capture");
+  const [tx, setTx] = useState<TranscriptionInfo>(DEFAULT_TX);
   // the long recorder, and a recording's note the app opened here (a tap on one in Vault, a link)
-  const rec = useRecorder(queued);
+  const rec = useRecorder(queued, tx);
   const [opened, setOpened] = useState<string | null>(null);
   // how many captures the list shows (More adds a page), and the one just saved (Open + Move to mode under the box)
   const [shownN, setShownN] = useState(PAGE);
@@ -119,12 +120,15 @@ export default function Capture() {
     setItems(rows);
     setFailed(null);
   };
+  const loadTx = () => (typeof vault.vaultInfo === "function"
+    ? vault.vaultInfo(false).then((info) => setTx(readTranscription(info)), () => {})
+    : Promise.resolve());
   const start = () => ready().then(load).catch((e: unknown) => setFailed(e));
 
   useEffect(() => {
     const take = (l: { record?: string } | null | undefined) => { if (l?.record) setOpened(l.record); };
     const given = (o: { note?: { id: string } } | null | undefined) => { if (o?.note?.id) setOpened(o.note.id); };
-    ready().then((r: { launch?: { record?: string }; open?: { note: { id: string } } }) => { take(r.launch); given(r.open); return rec.start(); }, () => {});
+    ready().then((r: { launch?: { record?: string }; open?: { note: { id: string } } }) => { take(r.launch); given(r.open); void loadTx(); return rec.start(); }, () => {});
     const offs = [onLaunch(take), onOpen(given)];
     return () => offs.forEach((off) => off());
   }, []);
@@ -300,13 +304,14 @@ export default function Capture() {
 
   // Voice recording refs: Record captures its callbacks when recording starts, so reading from refs guarantees
   // that a mode picked while recording is the one the recording lands in.
-  const liveCtx = useRef({ activeMode, here, modes, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate });
-  liveCtx.current = { activeMode, here, modes, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate };
-  const voiceCreated = useRef<{ mode: CaptureMode; at: Date } | null>(null);
+  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate });
+  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate };
+  const voiceCreated = useRef<{ mode: CaptureMode; at: Date; asked: boolean } | null>(null);
 
   const voiced = async (body: string, at: Date): Promise<Rec> => {
     const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate } = liveCtx.current;
-    voiceCreated.current = { mode, at };
+    // (its words were asked for when it starts with the pending line: the recorder writes none when not)
+    voiceCreated.current = { mode, at, asked: body !== "" };
     const targetFolder = resolveFolderTemplate(mode.folder, at);
     const offlinePath = `${targetFolder}Voice note ${when.stamp(at)}`;
     const canQueue = canQ(mode, targetFolder, offlinePath, h);
@@ -371,7 +376,8 @@ export default function Capture() {
     await ctx.keepSeconds(r.note.id, r.duration, ctx.here).catch(() => {});
     setJust({ r: finalRec, mode: landedMode, said: r.note.waiting
       ? `Saved to ${landedMode.name}. The recording is kept on this device and goes to your vault when it can be reached.`
-      : `Saved ${long(r.duration)} of voice to ${landedMode.name}. The words follow in a moment.` });
+      // (words promised only when they were asked for: not of a vault that said it can't transcribe)
+      : `Saved ${long(r.duration)} of voice to ${landedMode.name}.${created?.asked ?? ctx.tx.ask ? " The words follow in a moment." : ""}` });
     await ctx.load().catch(() => {});
   };
 
@@ -450,13 +456,13 @@ export default function Capture() {
   return (
     <Page
       title="Capture"
-      onRefresh={() => Promise.all([load(), state.reload(), rec.load()])}
+      onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx()])}
       aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}
     >
       <style>{`${RECORDING_CSS}${MODE_CSS}`}</style>
       <LiveRecording r={rec} />
       <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
-        <Record note={voiced} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
+        <Record note={voiced} transcribe={tx.ask} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
         {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
         {here && (
           <Button
@@ -471,6 +477,7 @@ export default function Capture() {
           </Button>
         )}
       </Write>
+      {tx.notice && <Row quiet>{tx.notice}</Row>}
       {just && !text && (
         <div className="cap-said-wrap">
           <Said then={just.waiting ? undefined : (

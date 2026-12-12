@@ -11,7 +11,8 @@ import { useTheme } from "../theme/store";
 import { onCloud } from "../vault/onCloud";
 import { inShell } from "../vault/oauth";
 import { useVaults } from "../vault/hooks";
-import { listVaults, type VaultRecord } from "../vault/store";
+import { listVaults, vaultUrlOf, type VaultRecord } from "../vault/store";
+import { subscribeTranscription, transcriptionKnown, transcriptionStatusLabel } from "../vault/transcription";
 import { siteOf } from "../vault/site";
 import AppletSettings from "./AppletSettings";
 import StorageSettings from "./StorageSettings";
@@ -94,6 +95,9 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // what they need isn't known, so the vault is never called unused
   const unknown = here.length > 0 && (read?.state !== "ok" || entries.some((e) => e?.newer));
   const level = heldLevel(v);
+  const vaultApi = (() => { try { return `${vaultUrlOf(v).replace(/\/+$/, "")}/api`; } catch { return null; } })();
+  const txReadiness = useSyncExternalStore(subscribeTranscription, () => (vaultApi ? transcriptionKnown(vaultApi) : null), () => null);
+  const txLabel = transcriptionStatusLabel(txReadiness);
   const home = homeVault()?.key === v.key;
   // the applets that reach it through their pick (docs/ACCESS.md proposal 5), read again with the grants and the
   // applets here, so a Revoke elsewhere on this screen shows at once
@@ -110,6 +114,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
         <summary><strong className="vault-name">{v.vault}</strong><span className="vault-reach">{reachLine(facts)}</span></summary>
         <div className="vault-detail">
           <p className="small">{why(facts).long}</p>
+          {txLabel && <p className="small quiet">Transcription: {txLabel}{txReadiness?.hint ? `. ${txReadiness.hint}` : ""}</p>}
           <WhoseLine v={v} />
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}

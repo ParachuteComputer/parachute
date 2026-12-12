@@ -184,6 +184,7 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
       // the hub writes a sound's words into its record's body
       r4: { id: "r4", path: "Recipes/Voice memo", content: "Hello world from Parachute", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
       r6: { id: "r6", path: "Recipes/Snake", content: "words", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      r7: { id: "r7", path: "Recipes/Long", content: "_Transcript pending._", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
       r5: { id: "r5", path: "Recipes/Untranscribed", content: "my own words", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
       r3: {
         id: "r3",
@@ -214,6 +215,7 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
       r5: [{ id: "a-bare", path: AUDIO, mimeType: "audio/webm", size: 8 }],
       // a hub that lists its type as mime_type
       r6: [{ id: "a-snake", path: AUDIO, mime_type: "audio/webm", size: 8, metadata: { transcribe_status: "done" } }],
+      r7: [{ id: "a-prog", path: AUDIO, mimeType: "audio/webm", size: 8, metadata: { transcribe_status: "transcribing", transcribe_progress: { done: 4, of: 9 } } }],
       r2: [],
       r3: [
         { id: "dp1", path: PART1, mimeType: "application/octet-stream", size: 500 },
@@ -413,6 +415,7 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
     expect(t2).toEqual({ text: "from Parachute", total: 26, next: null });
     // not yet transcribed, or never asked to be: said, never an empty transcript
     await expect(router.call("vault", "text", { id: "r1", path: AUDIO }, grant, ctx)).rejects.toThrow(/isn't ready yet/);
+    await expect(router.call("vault", "text", { id: "r7", path: AUDIO }, grant, ctx)).rejects.toThrow(/isn't ready yet \(Transcribing 4 of 9…\)/);
     await expect(router.call("vault", "text", { id: "r5", path: AUDIO }, grant, ctx)).rejects.toThrow(/no transcript/);
     expect(await router.call("vault", "text", { id: "r6", path: AUDIO }, grant, ctx)).toEqual({ text: "words", total: 5, next: null });
 

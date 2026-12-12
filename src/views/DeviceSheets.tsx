@@ -95,7 +95,7 @@ const ending = (ext: string) => (/ogg/.test(ext) ? "ogg" : /mp4/.test(ext) ? "m4
 
 /** The applet's quick recorder, on the device's own (shell/recorder: Android's service, else the page's, both keeping
  *  the sound on the device in parts as it is heard, never in memory). No length but the one the applet asks for. */
-function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { name: string; subject: string; max: number | null; tell?: Tell; away: boolean; keep: (h: Held) => void; done: (r: Recording | RecordingKept | null) => void }) {
+function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNotice, keep, done }: { name: string; subject: string; max: number | null; tell?: Tell; away: boolean; transcriptionNotice?: string | null; keep: (h: Held) => void; done: (r: Recording | RecordingKept | null) => void }) {
   const [phase, setPhase] = useState<Phase>("starting");
   const [why, setWhy] = useState("");
   const [stopped, setStopped] = useState<Stopped | null>(null);
@@ -275,7 +275,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
         )}
         {phase === "stopped" && stopped && <p className="quiet small" role="status">{stopped === "left" ? STOPPED.left : `${STOPPED[stopped]} What was recorded is here.`}</p>}
         {phase !== "failed" && why && <p role="alert">{why}</p>}
-        {phase !== "failed" && <p className="quiet small">{told > 0 ? `Its words are going to ${name} as you speak.` : `${name} gets it only when you press Send.`}</p>}
+        {phase !== "failed" && transcriptionNotice && <p className="quiet small" role="status">{transcriptionNotice}</p>}
+        {phase !== "failed" && <p className="quiet small">{told > 0 ? `${transcriptionNotice ? "It's" : "Its words are"} going to ${name} as you speak.` : `${name} gets it only when you press Send.`}</p>}
       </section>
     </div>
   );
@@ -384,7 +385,7 @@ const size = (n: number) => (n >= 1024 ** 3 ? `${Math.round(n / 1024 ** 3)} GB` 
 /** The shell's recorder and picker for one applet's screen. `record` and `pick` are stable (the frame's router keeps
  *  them); one sheet at a time, and an open one answers "none" when the screen goes or `cancel` is called (its frame's
  *  session ended). `ui` goes last in the applet's screen: the recorder rests at its foot, the picker over the frame. */
-export function useDeviceSheets(name: string, shown = true, screen: string | null = null, resend?: Resend) {
+export function useDeviceSheets(name: string, shown = true, screen: string | null = null, resend?: Resend, transcriptionNotice: string | null = null) {
   const key = screen ?? name;
   const [asking, setAsking] = useState<Asking | null>(null);
   const keptHere = useHeld(key);
@@ -425,7 +426,7 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     };
   }
   const keep = (h: Held) => hold(key, h);
-  const ui = asking?.kind === "record" ? <RecorderSheet key={asking.id} name={name} subject={sheetOf(key)} max={asking.max} tell={asking.tell} away={!shown} keep={keep} done={asking.done} />
+  const ui = asking?.kind === "record" ? <RecorderSheet key={asking.id} name={name} subject={sheetOf(key)} max={asking.max} tell={asking.tell} away={!shown} transcriptionNotice={transcriptionNotice} keep={keep} done={asking.done} />
     : asking?.kind === "pick" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={asking.max} note={asking.note} camera={asking.camera} done={asking.done} />
     : asking?.kind === "choose" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={UPLOAD_MAX} camera={asking.camera} done={() => asking.done([])} chosen={asking.done} />
     : keptHere.length ? <HeldSheet key={`${keptHere[0].id}|${keptHere.length}`} name={name} held={keptHere[0]} more={keptHere.length - 1} resend={resend} onGone={() => release1(key)} /> : null;

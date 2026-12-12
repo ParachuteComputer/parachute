@@ -42,4 +42,25 @@ describe("a voice note", () => {
     const done = renderHook(() => useTranscripts(["Words in."], () => {}, { every: 5, times: 0 }));
     expect(done.result.current.stalled).toBe(false);
   });
+
+  it("skips _Transcript pending._ and transcribe: true when transcribe: false is passed", async () => {
+    const calls: { transcribe?: boolean }[] = [];
+    (globalThis as { parachute?: unknown }).parachute = {
+      vault: {
+        attach: async (_id: string, _bytes: ArrayBuffer, _t: string, o?: { transcribe?: boolean }) => {
+          calls.push({ transcribe: o?.transcribe });
+          return { transcribe: o?.transcribe === true };
+        },
+        updateRecord: async () => {},
+      },
+    };
+    let body = "unset";
+    await voiceNote(
+      { bytes: new ArrayBuffer(5), type: "audio/webm", duration: 12 },
+      async (b) => { body = b; return { id: "n2" }; },
+      { transcribe: false },
+    );
+    expect(body).toBe("");
+    expect(calls).toEqual([{ transcribe: false }]);
+  });
 });

@@ -1,5 +1,5 @@
 // The asks the vault module's deps make, on surface-client's real VaultClient: what goes over the wire.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { VaultClient } from "@openparachute/surface-client";
 import { vaultDeps } from "./vaultDeps";
 import { embedVaultDeps } from "../views/Embeds";
@@ -372,5 +372,55 @@ describe("folder-scoped listing past 500 vault records and embeds wiring (T-700 
     expect((await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Journal/")).status).toBe(403);
     expect(fx.singleGets()).toBe(0);
     expect(watched).toBe(4);
+  });
+});
+
+describe("whether it transcribes, for an applet's GET /api/vault (T-701 A1a)", () => {
+  it("answers at once from what shape.ts read, in the one vocabulary with its notice, and a hub fixed since shows on the next ask", async () => {
+    const { noteVaultTranscription, forgetTranscriptions } = await import("../vault/transcription");
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    let hub: Record<string, unknown> = { name: "kitchen", transcription: { enabled: true, provider: "scribe-http" } };
+    let reads = 0;
+    const fakeClient = {
+      vaultBaseUrl: "https://hub.example/vault/kitchen",
+      vaultInfo: async () => { reads++; return hub; },
+    } as unknown as VaultClient;
+    let router = createRouter([createVaultModule(vaultDeps(fakeClient), { name: "kitchen" })]);
+    const ask = async () => {
+      const res = await router.call("vault", "fetch", { method: "GET", path: "/api/vault", headers: {}, body: null },
+        { "vault.read": ["Inbox/"] }, { charge() {}, closed: () => false }) as { status: number; body: string };
+      expect(res.status).toBe(200);
+      return (JSON.parse(res.body) as { transcription?: Record<string, unknown> }).transcription;
+    };
+    try {
+      // shape.ts read it already (core 0.9.1, no engine): answered from that
+      noteVaultTranscription("https://hub.example/vault/kitchen/api", { name: "kitchen", transcription: { enabled: false } });
+      expect(await ask()).toMatchObject({ state: "off", enabled: false, ask_transcribe: false,
+        notice: "This Parachute can't transcribe right now. Recordings are still saved." });
+      // the read behind it found the hub fixed: the next ask says so, a legacy engine name in plain words
+      await vi.waitFor(() => expect(reads).toBe(1));
+      expect(await ask()).toMatchObject({ state: "ready", provider: "http", provider_label: "Remote server", notice: null });
+      // read again once per applet open, not on every ask
+      await ask();
+      expect(reads).toBe(1);
+      // a hub that doesn't say (core 0.8 without the flag): no transcription at all, not "off"
+      forgetTranscriptions();
+      hub = { name: "kitchen" };
+      router = createRouter([createVaultModule(vaultDeps(fakeClient), { name: "kitchen" })]); // the applet opened again
+      const before = reads;
+      expect(await ask()).toBeUndefined();
+      // the read just made isn't made again at once by the next ask
+      await ask();
+      expect(reads).toBe(before + 1);
+      // a re-read that fails (the hub out of reach) isn't tried again on every ask: the known answer stands
+      noteVaultTranscription("https://hub.example/vault/kitchen/api", { name: "kitchen", transcription: { enabled: false } });
+      router = createRouter([createVaultModule(vaultDeps({ ...fakeClient, vaultInfo: async () => { reads++; throw new Error("unreachable"); } } as unknown as VaultClient), { name: "kitchen" })]);
+      const atFail = reads;
+      expect(await ask()).toMatchObject({ state: "off" });
+      await vi.waitFor(() => expect(reads).toBe(atFail + 1));
+      expect(await ask()).toMatchObject({ state: "off" });
+      expect(reads).toBe(atFail + 1);
+    } finally { forgetTranscriptions(); }
   });
 });

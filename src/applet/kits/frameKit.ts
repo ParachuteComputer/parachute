@@ -663,7 +663,7 @@ export const FRAME_KIT = String.raw`(function () {
         if (!noteSend) return Promise.reject(new TypeError("a voice note needs the vault: this applet has none"));
         var vid = "v" + Math.random().toString(36).slice(2, 12);
         // (the note is made when a part of it is whole, or on Send: it is named for when the recording began)
-        var st = { make: o.note, at: new Date(), rec: null, note: null, chain: Promise.resolve() };
+        var st = { make: o.note, at: new Date(), rec: null, note: null, transcribe: o.transcribe !== false, chain: Promise.resolve() };
         voiceNotes[vid] = st;
         var p = { id: vid };
         if (o.max_s !== undefined) p.max_s = o.max_s;
@@ -1158,18 +1158,19 @@ export const FRAME_KIT = String.raw`(function () {
     // now (vault.attachRecording on one still going), one send at a time. A send that fails is tried with the next
     // one, and the last (after Send) carries the rest
     noteSend = function (st, final) {
+      var ask = st.transcribe !== false;
       st.chain = st.chain.catch(function () {}).then(function () {
-        if (!st.note) { st.note = Promise.resolve().then(function () { return st.make("_Transcript pending (part 1)._", st.at); }); st.note.catch(function () { st.note = null; }); }
+        if (!st.note) { st.note = Promise.resolve().then(function () { return st.make(ask ? "_Transcript pending (part 1)._" : "", st.at); }); st.note.catch(function () { st.note = null; }); }
         return st.note.then(function (rec) {
           if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
           if (rec.waiting) {
             if (!final) return rec;
             var after = rec.queuedId ? [rec.queuedId] : undefined;
-            return vc.queueAttachRecording(rec.id, st.rec, { transcribe: true, after: after }).then(function () { return rec; });
+            return vc.queueAttachRecording(rec.id, st.rec, { transcribe: ask, after: after }).then(function () { return rec; });
           }
-          return vc.attachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return rec; }, function (e) {
+          return vc.attachRecording(rec.id, st.rec, { transcribe: ask }).then(function () { return rec; }, function (e) {
             if (final && typeof vc.queueAttachRecording === "function" && ((typeof navigator !== "undefined" && navigator.onLine === false) || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed|couldn't be read/i.test(String(e && e.message || e)))) {
-              return vc.queueAttachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return Object.assign({}, rec, { waiting: true }); });
+              return vc.queueAttachRecording(rec.id, st.rec, { transcribe: ask }).then(function () { return Object.assign({}, rec, { waiting: true }); });
             }
             throw e;
           });
