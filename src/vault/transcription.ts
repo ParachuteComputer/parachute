@@ -8,8 +8,8 @@
 //   - Cloud: `{ enabled, minutes_remaining }` (its own landing; its `/api/vault` carries none); Workers AI is `workers-ai`;
 //   - older hubs: no `transcription` at all. That is "unknown", never "off".
 // The newer readiness fields the design adds (`available`, `reason`, `hint`) are read when a hub sends them.
-// A hub that can't transcribe still takes the recording; on 0.9.1+ it marks the attachment failed with a reason and
-// can retry it once fixed, so the app keeps asking (`askTranscribe`) unless the hub says outright it is off or broken.
+// A hub that can't transcribe still takes the recording. The app asks for words (`askTranscribe`) only when the hub
+// can, or doesn't say: asked of one that can't, the note would wait for words that never come.
 
 export type TranscriptionProvider = "local" | "http" | "cloud" | "off";
 export type TranscriptionState = "ready" | "off" | "broken" | "unknown";
@@ -28,7 +28,7 @@ export interface TranscriptionReadiness {
   hint: string | null;
   /** The hub transcribes a long recording itself, window by window. */
   longAudio: boolean;
-  /** Ask the hub for words with a recording (`transcribe: true`). False only when the hub said it is off or broken. */
+  /** Ask the hub for words with a recording (`transcribe: true`): it can, or doesn't say. */
   askTranscribe: boolean;
 }
 
@@ -87,24 +87,20 @@ export function parseTranscriptionCapability(body: unknown): TranscriptionReadin
   const reason = typeof t.reason === "string" && t.reason.trim() ? t.reason.trim().toLowerCase() : null;
 
   let state: TranscriptionState;
-  // said outright: off or broken, so don't ask (a bare `enabled: false` is not this: see the header)
-  let said = true;
   if (t.state === "broken" || (reason && BROKEN.has(reason))) state = "broken";
   else if (t.available === true || t.state === "ready") state = "ready";
-  else if (t.available === false || t.state === "off" || provider === "off" || reason) state = "off";
-  else if (t.enabled === true) state = "ready";
-  else if (t.enabled === false) { state = "off"; said = false; }
-  else if (provider) state = "ready";
+  else if (t.available === false || t.state === "off" || t.enabled === false || provider === "off" || reason) state = "off";
+  else if (t.enabled === true || provider) state = "ready";
   else return UNKNOWN_READINESS;
 
-  const ask = typeof t.ask_transcribe === "boolean" ? t.ask_transcribe : state === "ready" || !said;
+  const ask = typeof t.ask_transcribe === "boolean" ? t.ask_transcribe : state === "ready";
   const down = state === "off" || state === "broken";
   return {
     state,
     provider,
     providerLabel: provider ? LABELS[provider] : transcriptionProviderLabel(t.provider),
     reason,
-    hint: down ? cleanHint(t.hint ?? t.fix_hint ?? t.fix_command) : null,
+    hint: down ? [t.hint, t.fix_hint, t.fix_command].map(cleanHint).find((h) => h !== null) ?? null : null,
     longAudio: t.long_audio === true,
     askTranscribe: ask,
   };
@@ -169,31 +165,44 @@ export function formatTranscribeStatus(status: unknown, progress: unknown): stri
   return null;
 }
 
-// ── What this session knows per vault: filled from the `GET /api/vault` shape.ts already makes, so no extra calls ──
+// ── What is known per vault: filled from the `GET /api/vault` shape.ts already makes (no extra calls), and kept on
+// the device so it is there at once after a reload; each applet open reads it again behind the answer (vaultDeps) ──
 
-const known = new Map<string, TranscriptionReadiness>();
+const KEY = "parachute.transcription.v1";
+let known: Map<string, TranscriptionReadiness> | null = null;
 const listeners = new Set<() => void>();
 const notify = () => { for (const cb of listeners) { try { cb(); } catch { /* the listener's own trouble */ } } };
+const kept = (): Map<string, TranscriptionReadiness> => {
+  if (known) return known;
+  known = new Map();
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>;
+    for (const [api, r] of Object.entries(raw)) if (isPlain(r) && typeof r.state === "string") known.set(api, r as unknown as TranscriptionReadiness);
+  } catch { /* none kept */ }
+  return known;
+};
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept()))); } catch { /* this session only */ } };
 
 /** Keep what a `GET /api/vault` body says (`vaultApi`: the vault's `…/api`). */
 export function noteVaultTranscription(vaultApi: string, body: unknown): TranscriptionReadiness {
   const r = parseTranscriptionCapability(body);
-  const was = known.get(vaultApi);
-  known.set(vaultApi, r);
-  if (!was || JSON.stringify(was) !== JSON.stringify(r)) notify();
+  const was = kept().get(vaultApi);
+  kept().set(vaultApi, r);
+  if (!was || JSON.stringify(was) !== JSON.stringify(r)) { keep(); notify(); }
   return r;
 }
 
-/** What this session knows of a vault's transcription, without asking it. */
-export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | null => known.get(vaultApi) ?? null;
+/** What is known of a vault's transcription, without asking it. */
+export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | null => kept().get(vaultApi) ?? null;
 
 export function subscribeTranscription(cb: () => void): () => void {
   listeners.add(cb);
   return () => { listeners.delete(cb); };
 }
 
-/** Forget it all (tests, and with shape.ts's own forgetting). */
+/** Forget it all (tests, sign-out with shape.ts's own forgetting). */
 export function forgetTranscriptions(): void {
-  known.clear();
+  known = new Map();
+  try { localStorage.removeItem(KEY); } catch { /* none kept */ }
   notify();
 }

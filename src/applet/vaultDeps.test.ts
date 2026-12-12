@@ -397,11 +397,14 @@ describe("whether it transcribes, for an applet's GET /api/vault (T-701 A1a)", (
     try {
       // shape.ts read it already (core 0.9.1, no engine): answered from that
       noteVaultTranscription("https://hub.example/vault/kitchen/api", { name: "kitchen", transcription: { enabled: false } });
-      expect(await ask()).toMatchObject({ state: "off", enabled: false, ask_transcribe: true,
+      expect(await ask()).toMatchObject({ state: "off", enabled: false, ask_transcribe: false,
         notice: "This Parachute can't transcribe right now. Recordings are still saved." });
       // the read behind it found the hub fixed: the next ask says so, a legacy engine name in plain words
       await vi.waitFor(() => expect(reads).toBe(1));
       expect(await ask()).toMatchObject({ state: "ready", provider: "http", provider_label: "Remote server", notice: null });
+      // read again once per applet open, not on every ask
+      await ask();
+      expect(reads).toBe(1);
       // a hub that doesn't say (core 0.8 without the flag): no transcription at all, not "off"
       forgetTranscriptions();
       hub = { name: "kitchen" };

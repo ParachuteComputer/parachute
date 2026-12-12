@@ -77,6 +77,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
   // the vault's `…/api`, the key shape.ts keeps what it read of GET /api/vault under
   const vaultApi = `${c.vaultBaseUrl}/api`;
   let txRead: Promise<TranscriptionReadiness | null> | null = null;
+  let txAgain = false;
   const noBatch = (e: unknown) => {
     const st = (e as { status?: number })?.status;
     return st === 405 || st === 501 || /\bfailed \((?:405|501)\)/.test(String((e as Error)?.message ?? e));
@@ -191,19 +192,19 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     // a long recording onto the note, a part at a time, each with its number (shell/recorder/send.ts): the hub's own
     // upload and attach routes, and a place in the note's words for each part's transcript
     sendRecording: (id, from, transcribe, progress, closed) => sendRecordingTo(c, id, from, transcribe, progress, closed),
-    // whether it can transcribe: what this session knows (shape.ts's read of GET /api/vault) at once, read again
-    // behind it so a hub fixed since shows on the applet's next ask; read and waited for only when nothing is known.
+    // whether it can transcribe: what is known (shape.ts's read of GET /api/vault, kept on the device) at once, read
+    // again behind it once per applet open so a hub fixed since shows; read and waited for only when nothing is known.
     // A hub that doesn't say (core 0.8 without the flag, Cloud) gives none, not "off".
     transcription: () => {
       const hit = transcriptionKnown(vaultApi);
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      const read = offline ? null : (txRead ??= c.vaultInfo(false).then(
-        (info) => noteVaultTranscription(vaultApi, info),
-        () => null,
-      ).finally(() => { txRead = null; }));
+      const read = () => (txRead ??= c.vaultInfo(false).then((info) => noteVaultTranscription(vaultApi, info), () => null).finally(() => { txRead = null; }));
       const said = (r: TranscriptionReadiness | null) => (r && r.state !== "unknown" ? toVaultTranscriptionInfo(r) : null);
-      if (hit || !read) return Promise.resolve(said(hit));
-      return read.then(said);
+      if (hit) {
+        if (!txAgain && !offline) { txAgain = true; void read(); }
+        return Promise.resolve(said(hit));
+      }
+      return offline ? Promise.resolve(null) : read().then(said);
     },
   };
 }

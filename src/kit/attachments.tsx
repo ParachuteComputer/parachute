@@ -620,10 +620,14 @@ function oneRowPerRecording(files: readonly Attachment[]): Attachment[] {
     // (every part still pending says nothing: a hub with no engine leaves them so)
     const done = run.filter((a) => a.transcribeStatus === "done").length;
     const waiting = run.filter((a) => a.transcribeStatus === "transcribing" || a.transcribeStatus === "pending").length;
+    const failed = run.some((a) => a.transcribeStatus === "failed");
     // (none done yet and the hub working one in windows: its own count says more than "0 of 3")
     const windows = done === 0 ? run.find((a) => a.transcribeStatus === "transcribing" && a.transcribeProgress)?.transcribeProgress : undefined;
     if (run.length > 1 && waiting > 0 && (done > 0 || run.some((a) => a.transcribeStatus === "transcribing"))) {
       first = { ...first, transcribeStatus: "transcribing", transcribeProgress: windows ?? { done, of: run.length } };
+    } else if (run.length > 1 && failed && waiting === 0) {
+      // a part's words that won't come: said, not hidden behind the first part's own status
+      first = { ...first, transcribeStatus: "failed" };
     }
     stand.set(run[0], first);
     for (const a of run.slice(1)) hidden.add(a);

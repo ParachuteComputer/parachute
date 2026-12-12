@@ -804,7 +804,7 @@ describe("Capture's long recordings", () => {
     // Quick voice note stays enabled, skips transcribe: true, and saves cleanly
     fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
     await waitFor(() => expect(voice.record).toHaveBeenCalledWith(expect.objectContaining({ transcribe: false })));
-    expect(await screen.findByText(/Audio saved without transcription\./)).toBeTruthy();
+    expect((await screen.findByRole("status")).textContent).toMatch(/Saved 12 s of voice to Inbox\.(?! The words)/);
 
     // Long recording drawer also shows the notice and sends with transcribe: false
     fireEvent.click(await screen.findByText("Bee course"));
@@ -813,7 +813,7 @@ describe("Capture's long recordings", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "Send to your vault" }));
     await waitFor(() => expect(attachRecording).toHaveBeenCalled());
     expect(attachRecording.mock.calls[0][2]).toMatchObject({ transcribe: false });
-    expect(toasts.some((t) => !t.error && /Audio saved without transcription\./.test(t.text))).toBe(true);
+    expect(toasts.some((t) => !t.error && t.text === "Sent to your vault.")).toBe(true);
   });
 
   it("shows a calm notice with fix hint when transcription is engine_broken and still records safely", async () => {
@@ -831,17 +831,16 @@ describe("Capture's long recordings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
     await waitFor(() => expect(voice.record).toHaveBeenCalledWith(expect.objectContaining({ transcribe: false })));
-    expect(await screen.findByText(/Audio saved without transcription\./)).toBeTruthy();
+    expect((await screen.findByRole("status")).textContent).toMatch(/Saved 12 s of voice to Inbox\.(?! The words)/);
   });
 
-  it("a hub with no engine (bare `enabled: false`, all core sends today): the notice, and it still asks", async () => {
+  it("a hub with no engine (bare `enabled: false`, all core sends today): the notice, and no words asked for", async () => {
     vault.vaultInfo.mockResolvedValue({ name: HERE, transcription: shellSays({ enabled: false }) });
     render(<Capture />);
     await settle();
     expect(await screen.findByText("This Parachute can't transcribe right now. Recordings are still saved.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
-    await waitFor(() => expect(voice.record).toHaveBeenCalled());
-    expect(voice.record.mock.calls[0][0]).not.toHaveProperty("transcribe", false);
+    await waitFor(() => expect(voice.record).toHaveBeenCalledWith(expect.objectContaining({ transcribe: false })));
     // saved, and no promise of words the hub said it can't give
     expect((await screen.findByRole("status")).textContent).toMatch(/Saved 12 s of voice to Inbox\.(?! The words)/);
   });

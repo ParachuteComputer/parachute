@@ -306,12 +306,12 @@ export default function Capture() {
   // that a mode picked while recording is the one the recording lands in.
   const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate });
   liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate };
-  const voiceCreated = useRef<{ mode: CaptureMode; at: Date; asked: boolean; notice: boolean } | null>(null);
+  const voiceCreated = useRef<{ mode: CaptureMode; at: Date; asked: boolean } | null>(null);
 
   const voiced = async (body: string, at: Date): Promise<Rec> => {
     const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate } = liveCtx.current;
     // (its words were asked for when it starts with the pending line: the recorder writes none when not)
-    voiceCreated.current = { mode, at, asked: body !== "", notice: !!liveCtx.current.tx.notice };
+    voiceCreated.current = { mode, at, asked: body !== "" };
     const targetFolder = resolveFolderTemplate(mode.folder, at);
     const offlinePath = `${targetFolder}Voice note ${when.stamp(at)}`;
     const canQueue = canQ(mode, targetFolder, offlinePath, h);
@@ -376,12 +376,8 @@ export default function Capture() {
     await ctx.keepSeconds(r.note.id, r.duration, ctx.here).catch(() => {});
     setJust({ r: finalRec, mode: landedMode, said: r.note.waiting
       ? `Saved to ${landedMode.name}. The recording is kept on this device and goes to your vault when it can be reached.`
-      : !(created?.asked ?? ctx.tx.ask)
-        ? `Saved ${long(r.duration)} of voice to ${landedMode.name}. Audio saved without transcription.`
-        // (the vault said it can't transcribe now: no promise of words)
-        : created?.notice ?? !!ctx.tx.notice
-          ? `Saved ${long(r.duration)} of voice to ${landedMode.name}.`
-          : `Saved ${long(r.duration)} of voice to ${landedMode.name}. The words follow in a moment.` });
+      // (words promised only when they were asked for: not of a vault that said it can't transcribe)
+      : `Saved ${long(r.duration)} of voice to ${landedMode.name}.${created?.asked ?? ctx.tx.ask ? " The words follow in a moment." : ""}` });
     await ctx.load().catch(() => {});
   };
 

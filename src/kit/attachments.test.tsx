@@ -163,6 +163,8 @@ describe("Attachment kit parts & useAttachments", () => {
     expect(await show([part(0, "pending"), part(1, "pending"), part(2, "pending")])).toBeNull();
     // none done, the hub working the first in windows: its own count
     expect(await show([part(0, "transcribing", { done: 4, of: 9 }), part(1, "pending"), part(2, "pending")])).toBe("Transcribing 4 of 9…");
+    // a part whose words won't come is said, not hidden behind the first part's "done"
+    expect(await show([part(0, "done"), part(1, "failed"), part(2, "done")])).toBe("Transcription failed");
   });
 
   it("<Attachments onRemove> offers Remove on pictures too, and reads the list again after", async () => {

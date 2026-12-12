@@ -86,7 +86,7 @@ declare module "parachute" {
     reason?: string | null;
     hint?: string | null;
     long_audio?: boolean;
-    /** Ask for words with a recording (`transcribe`): false only when the vault said it is off or broken. */
+    /** Ask for words with a recording (`transcribe`): the vault can, or doesn't say. */
     ask_transcribe?: boolean;
     /** The line to show before recording when it can't transcribe ("Recordings are still saved."); null when it can. */
     notice?: string | null;

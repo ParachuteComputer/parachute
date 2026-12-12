@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  noteVaultTranscription,
   forgetTranscriptions,
   formatTranscribeStatus,
   normalizeTranscriptionProvider,
@@ -56,10 +57,9 @@ describe("readiness from GET /api/vault", () => {
     expect(parseTranscriptionCapability({ transcription: { enabled: true, minutes_remaining: 120 } }).providerLabel).toBe("Cloud");
   });
 
-  it("a bare `enabled: false` (no engine, or a broken one: core can't tell them apart here) says so and still asks", () => {
-    // still asking: core 0.9.1+ marks the attachment failed with its reason and can retry it once fixed
+  it("a bare `enabled: false` (no engine, or a broken one: core can't tell them apart here) says so and doesn't ask", () => {
     const r = parseTranscriptionCapability({ name: "v", transcription: { enabled: false } });
-    expect(r).toMatchObject({ state: "off", askTranscribe: true });
+    expect(r).toMatchObject({ state: "off", askTranscribe: false });
     expect(transcriptionNotice(r)).toBe("This Parachute can't transcribe right now. Recordings are still saved.");
     expect(transcriptionStatusLabel(r)).toBe("Not available");
   });
@@ -71,6 +71,8 @@ describe("readiness from GET /api/vault", () => {
     const broken = parseTranscriptionCapability({ transcription: { available: false, reason: "engine_broken", provider: "whisper-cpp", fix_command: "parachute restart" } });
     expect(broken).toMatchObject({ state: "broken", provider: "local", askTranscribe: false, hint: "parachute restart" });
     expect(transcriptionNotice(broken)).toBe("Transcription isn't working on this Parachute. Recordings are still saved. parachute restart");
+    // an empty hint doesn't hide the fix the hub gives in another field
+    expect(parseTranscriptionCapability({ transcription: { available: false, reason: "missing_provider", hint: " ", fix_command: "parachute install" } }).hint).toBe("parachute install");
     expect(transcriptionStatusLabel(broken)).toBe("Not working");
   });
 
@@ -99,6 +101,15 @@ describe("transcribe_progress", () => {
 });
 
 describe("kept from the GET /api/vault shape.ts already makes", () => {
+  it("is kept on the device: there at once after a reload", async () => {
+    const api = "https://hub.example/vault/pantry/api";
+    noteVaultTranscription(api, { transcription: { enabled: false } });
+    vi.resetModules();
+    const fresh = await import("./transcription");
+    expect(fresh.transcriptionKnown(api)).toMatchObject({ state: "off", askTranscribe: false });
+    fresh.forgetTranscriptions();
+  });
+
   it("no extra call: shape.ts's read fills it, and listeners hear it", async () => {
     const vaultApi = "https://hub.example/vault/kitchen/api";
     const f = vi.fn(async () => Response.json({ name: "kitchen", schema_version: 34, transcription: { enabled: false } })) as unknown as typeof fetch;

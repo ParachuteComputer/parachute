@@ -24,7 +24,7 @@ export function readTranscription(info: VaultInfo | null | undefined): Transcrip
 }
 
 /** "Transcribing 4 of 9…" while the hub writes a sound's words (the shell reads its `transcribe_progress`), else null. */
-const transcribing = (a: Attachment) => a.transcribeProgress && a.transcribeStatus !== "done" && a.transcribeStatus !== "failed"
+const transcribing = (a: Attachment) => a.transcribeProgress && (!a.transcribeStatus || a.transcribeStatus === "pending" || a.transcribeStatus === "transcribing")
   ? `Transcribing ${a.transcribeProgress.done} of ${a.transcribeProgress.of}…`
   : a.transcribeStatus === "transcribing" ? "Transcribing…" : null;
 
@@ -195,7 +195,7 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
             await onto(madeNoteId);
           });
         }
-        toast(!ask ? "Sent to your vault. Audio saved without transcription." : tx.notice ? "Sent to your vault." : "Sent to your vault. Its words follow, part by part.");
+        toast(ask ? "Sent to your vault. Its words follow, part by part." : "Sent to your vault.");
       }
     } catch (e: any) {
       if (isOffline(e) && canQueueRecording()) {
