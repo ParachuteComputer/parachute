@@ -100,6 +100,15 @@ describe("transcribe_progress", () => {
 });
 
 describe("kept from the GET /api/vault shape.ts already makes", () => {
+  it("for this session only: after a reload nothing is known (a hub fixed since isn't taken as off)", async () => {
+    const api = "https://hub.example/vault/pantry/api";
+    const { noteVaultTranscription } = await import("./transcription");
+    noteVaultTranscription(api, { transcription: { enabled: false } });
+    vi.resetModules();
+    const fresh = await import("./transcription");
+    expect(fresh.transcriptionKnown(api)).toBeNull();
+  });
+
 
   it("no extra call: shape.ts's read fills it, and listeners hear it", async () => {
     const vaultApi = "https://hub.example/vault/kitchen/api";

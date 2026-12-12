@@ -198,8 +198,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     transcription: () => {
       const hit = transcriptionKnown(vaultApi);
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      // (a read that fails may be tried again on the next ask)
-      const read = () => (txRead ??= c.vaultInfo(false).then((info) => noteVaultTranscription(vaultApi, info), () => { txAgain = false; return null; }).finally(() => { txRead = null; }));
+      const read = () => (txRead ??= c.vaultInfo(false).then((info) => noteVaultTranscription(vaultApi, info), () => null).finally(() => { txRead = null; }));
       const said = (r: TranscriptionReadiness | null) => (r && r.state !== "unknown" ? toVaultTranscriptionInfo(r) : null);
       if (hit) {
         if (!txAgain && !offline) { txAgain = true; void read(); }
