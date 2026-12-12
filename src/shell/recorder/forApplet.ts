@@ -88,11 +88,11 @@ export function onSheetSendFailed(f: (sheet: string, id: string) => void): () =>
 
 /** What was sent of a sheet's recording while it went, written beside it on the device (its note is then known
  *  after a restart, and to a kept recording's Send again). The note it went to, or null. */
-export async function keepSent(sheet: string, id: string): Promise<{ vault: string; note: string; parts: number; diarize?: Sent["diarize"] } | null> {
+export async function keepSent(sheet: string, id: string): Promise<{ vault: string; note: string; parts: number; transcribe: boolean; diarize?: Sent["diarize"] } | null> {
   const s = sentWhileGoing.get(id);
   if (!s) return null;
   await deviceRecorder().then((r) => r.note(sheet, id, s)).catch(() => {});
-  return { vault: s.vault, note: s.note, parts: s.parts.length, ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) };
+  return { vault: s.vault, note: s.note, parts: s.parts.length, transcribe: s.transcribe, ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) };
 }
 
 /** What was sent of a recording, as this page last noted it (the device keeps a `sent` only beside one that is done): here, in this

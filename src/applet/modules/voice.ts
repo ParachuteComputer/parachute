@@ -11,8 +11,10 @@
 //                              most it may be, if the applet wants one
 //   voice.record({id})       → for a note made of it (the kit's Record with `note`): each time a part of it is whole,
 //                              the event `voice.part` {id, recording, sealed}, so the applet sends it at once
-//                              (vault.attachRecording) while it goes on. On Send, one part: {bytes, type, duration};
-//                              longer, {recording, type, duration, parts}: kept on the device for attachRecording
+//                              (vault.attachRecording) while it goes on. On Send, however short: {recording, type,
+//                              duration, parts}, kept on the device for attachRecording until its vault has it (a
+//                              refused send brings it back to its screen with Send again; then the event
+//                              `voice.sent` {note, recording, type, duration} once it lands)
 //
 // The long one (a talk, a meeting, an hour of thinking aloud). The device's recorder (shell/recorder) keeps it on this
 // device as it is heard, in parts, with no length but the storage; on Android it goes on with the

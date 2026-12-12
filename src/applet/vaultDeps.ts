@@ -241,8 +241,12 @@ async function sendOnce(c: VaultClient, id: string, from: RecordingSource, trans
   };
   // (one still going: the parts that are whole; the rest when it is sent again after it stops)
   const going = from.rec.state !== "done";
+  // a short voice note from the recorder sheet (one part, stopped): as when its bytes went up in one, a hub out of reach
+  // isn't waited on for minutes. It fails soon, and the applet keeps it for later (the outbox), or its screen keeps it
+  // with Send again; the sound stays on the device meanwhile (T-700 P0-1)
+  const quick = !going && from.rec.parts === 1 && !!from.failed;
   const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe, ...(diarize !== undefined ? { diarize } : {}) }, from.part, io, from.keep,
-    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole });
+    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole, patient: !quick });
   // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
   if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
   return { parts: sent.parts.length, ...(going ? { done: false } : {}) };

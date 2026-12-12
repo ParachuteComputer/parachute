@@ -82,7 +82,9 @@ export function asManifest(raw: unknown): Manifest | null {
  *  an offline device, longer after each failure, and stops when the applet's screen closes. `renew` is asked after a
  *  401 (a read takes the renewed sign-in, which the next try then goes with). Also what a recording is sent with
  *  (shell/recorder/send.ts). */
-export function stepper(io: Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep">, renew: () => Promise<unknown> = async () => {}) {
+/** `patient: false`: a send something else keeps for later when it fails (a short voice note, which the outbox takes):
+ *  tried once more at most (a sign-in renewed), with no wait for the device to be back online. */
+export function stepper(io: Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep">, renew: () => Promise<unknown> = async () => {}, patient = true) {
   // looks at an offline device in this spell offline: the device back online starts the count again (one that says
   // offline all along is waited on once, about ten minutes, for the whole upload)
   let waited = 0;
@@ -90,9 +92,9 @@ export function stepper(io: Pick<UploadIo, "closed" | "online" | "whenOnline" | 
     for (let tries = 0; ; ) {
       if (io.closed()) throw new UploadError("the applet's screen closed");
       // offline: wait for it, but not for ever on the device's word (a webview can say offline while it isn't)
-      if (!io.online() && waited++ < OFFLINE_LOOKS) { await io.whenOnline(); continue; }
+      if (patient && !io.online() && waited++ < OFFLINE_LOOKS) { await io.whenOnline(); continue; }
       try { const r = await run(); if (io.online()) waited = 0; return r; } catch (e) {
-        if (e instanceof UploadError || !again(e) || tries >= WAITS.length) throw new UploadError(`${what}: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+        if (e instanceof UploadError || !again(e) || tries >= (patient ? WAITS.length : 1)) throw new UploadError(`${what}: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
         await io.sleep(WAITS[tries++]);
         // a sign-in renewed meanwhile: a read takes the new one, which the next piece then goes with
         if (statusOf(e) === 401) await renew().catch(() => {});

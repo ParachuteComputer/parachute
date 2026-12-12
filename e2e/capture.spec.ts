@@ -377,3 +377,110 @@ test("speakers hint: default Inbox omits transcription on audio attach; custom m
   expect(attachBodies[attachBodies.length - 1]).toMatchObject({ transcription: { diarize: true } });
   for (const r of await under("Meetings/")) if (!meetingsBefore.has(r.id)) made.add(r.id);
 });
+
+// T-700 P0-1: a voice note whose sound the vault refuses (a 413 here; a 409 is said the same way) is never lost. It
+// stays on the device at the foot of Capture's screen, across a reload, and the toast says why in plain words (no
+// request line, no JSON). Send again lands the sound on the same note, with its speakers hint, and Capture files it in
+// the mode it was made for.
+test("a voice note the vault refuses stays on the device (across a reload); Send again lands it and files it in its mode", async ({ page }) => {
+  test.setTimeout(150_000);
+  const attachBodies: Record<string, unknown>[] = [];
+  let refuse = true;
+  await page.route(/\/api\/(?:notes|records)\/[^/]+\/attachments$/, async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.continue();
+    if (refuse) return route.fulfill({ status: 413, contentType: "application/json", body: JSON.stringify({ error: "payload_too_large", message: "the file is over this vault's limit" }) });
+    try { attachBodies.push(JSON.parse(req.postData() ?? "{}") as Record<string, unknown>); } catch { /* ignore */ }
+    return route.continue();
+  });
+  const app = await open(page);
+  // a mode of its own that asks for speakers (Meetings/)
+  await app.getByRole("button", { name: "Capture mode: Inbox" }).click();
+  await app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: "+ Add mode" }).click();
+  const addSheet = app.getByRole("dialog", { name: "Add mode" });
+  await addSheet.getByLabel("Name").fill("Meeting");
+  await addSheet.getByLabel("Folder").fill("Meetings/");
+  await addSheet.getByLabel("Tags").fill("meeting");
+  await addSheet.getByRole("button", { name: "Ask for speakers" }).click();
+  await addSheet.getByRole("button", { name: "Add mode" }).click();
+  await expect(app.getByRole("button", { name: "Capture mode: Meeting" })).toBeVisible();
+  const meetingsBefore = new Set((await under("Meetings/")).map((r) => r.id));
+  const inboxBefore = new Set((await under("Inbox/")).map((r) => r.id));
+
+  await app.getByRole("button", { name: "Say it: record a voice note" }).click();
+  const recSheet = page.getByRole("dialog", { name: "Recording for Capture" });
+  await expect(recSheet.getByRole("timer")).toContainText("Recording");
+  await page.waitForTimeout(1200);
+  await recSheet.getByRole("button", { name: "Send" }).click();
+  // said plainly, and kept
+  const toastLine = app.locator(".pa-toast-error");
+  await expect(toastLine).toContainText("Not sent: the recording is too big for your vault to take.", { timeout: 30_000 });
+  await expect(toastLine).toContainText("kept on this device");
+  expect(await toastLine.textContent()).not.toMatch(/POST|\/api\/|\{/);
+  const kept = page.getByRole("dialog", { name: "Kept recording for Capture" });
+  await expect(kept.getByRole("button", { name: "Send again" })).toBeVisible({ timeout: 30_000 });
+  const fresh = (await under("Inbox/")).filter((r) => !inboxBefore.has(r.id));
+  expect(fresh).toHaveLength(1);
+  const note = fresh[0];
+  made.add(note.id);
+
+  // a reload: still kept, still Send again
+  await page.reload();
+  await expect(frame(page).getByRole("textbox", { name: "Write it down" })).toBeVisible({ timeout: 30_000 });
+  await expect(kept.getByRole("button", { name: "Send again" })).toBeVisible({ timeout: 30_000 });
+
+  // the vault takes it now
+  refuse = false;
+  await kept.getByRole("button", { name: "Send again" }).click();
+  await expect(kept).toBeHidden({ timeout: 30_000 });
+  await expect(frame(page).getByText(/Saved \d+ s of voice to Meeting\./)).toBeVisible({ timeout: 30_000 });
+  // the speakers hint went with the sound, and the note is filed in Meetings/, not left in Inbox/
+  expect(attachBodies.length).toBeGreaterThanOrEqual(1);
+  expect(attachBodies[0]).toMatchObject({ transcription: { diarize: true } });
+  await expect.poll(async () => (await under("Meetings/")).filter((r) => !meetingsBefore.has(r.id)).map((r) => r.id), { timeout: 15_000 }).toEqual([note.id]);
+  expect((await under("Inbox/")).some((r) => r.id === note.id)).toBe(false);
+  const d = await door();
+  expect((await api(hub(), "GET", `${d}/${note.id}/attachments`) as unknown[]).length).toBeGreaterThan(0);
+  // nothing left on the device
+  expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
+});
+
+// T-700 P0-1: a short voice note whose vault is out of reach (a 503) is kept for later at once, as before: the outbox
+// takes it (not the kept-recording sheet as well), and it lands when the vault is back, with no speakers hint asked.
+test("a voice note whose vault is out of reach (503) waits in the outbox and lands when it is back", async ({ page }) => {
+  test.setTimeout(150_000);
+  const attachBodies: Record<string, unknown>[] = [];
+  let outage = true;
+  await page.route(/\/api\/(?:notes|records)\/[^/]+\/attachments$/, async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.continue();
+    if (outage) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+    try { attachBodies.push(JSON.parse(req.postData() ?? "{}") as Record<string, unknown>); } catch { /* ignore */ }
+    return route.continue();
+  });
+  const app = await open(page);
+  const inboxBefore = new Set((await under("Inbox/")).map((r) => r.id));
+  await app.getByRole("button", { name: "Say it: record a voice note" }).click();
+  const recSheet = page.getByRole("dialog", { name: "Recording for Capture" });
+  await expect(recSheet.getByRole("timer")).toContainText("Recording");
+  await page.waitForTimeout(1200);
+  const sent = Date.now();
+  await recSheet.getByRole("button", { name: "Send" }).click();
+  await expect(app.getByText("Saved to Inbox. The recording is kept on this device and goes to your vault when it can be reached.")).toBeVisible({ timeout: 30_000 });
+  // at once, as when its bytes went up in one: not after minutes of tries
+  expect(Date.now() - sent).toBeLessThan(20_000);
+  await expect(page.getByRole("button", { name: /1 waiting to send/ })).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1500);
+  await expect(page.getByRole("dialog", { name: "Kept recording for Capture" })).toHaveCount(0);
+  const fresh = (await under("Inbox/")).filter((r) => !inboxBefore.has(r.id));
+  expect(fresh).toHaveLength(1);
+  made.add(fresh[0].id);
+  // back: the outbox sends it
+  outage = false;
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  const d = await door();
+  await expect.poll(async () => (await api(hub(), "GET", `${d}/${fresh[0].id}/attachments`) as unknown[]).length, { timeout: 60_000 }).toBeGreaterThan(0);
+  expect(attachBodies.length).toBeGreaterThanOrEqual(1);
+  expect("transcription" in attachBodies[attachBodies.length - 1]).toBe(false);
+});

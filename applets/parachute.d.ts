@@ -471,6 +471,8 @@ declare module "parachute" {
     /** The app's recorder, on the person's tap; no length unless `max_s` asks for one. `bytes` on Send (a long one also
      *  `parts`, the pieces it was kept in, for a place that takes sound a few minutes at a time), null on Cancel. `bytes` is the whole of it. With `note`: see the kit's Record, which is built on it. */
     record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] } | null>;
+    /** With `note`: the note, made and sent from the device, however short (an older app hands one part's `bytes`). A
+     *  send the vault refuses rejects with `kept: true`: the app keeps the sound on this screen, with Send again. */
     record<R extends { id: string }>(opts: { max_s?: number; note: (body: string, at: Date) => Promise<R>; transcribe?: boolean; diarize?: boolean | "auto" }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
     /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
      *  the device as it is heard. The app shows its own line with the time and Stop while it goes. */
@@ -485,6 +487,9 @@ declare module "parachute" {
     remove?(id: string): Promise<null>;
     /** `cb(live)` as its own recording goes (`levels`: only the new ones), `cb(null)` when it ends. Returns the way to stop. */
     onLive?(cb: (live: LiveRecording | null) => void): () => void;
+    /** A voice note's recording the vault refused at first (the app kept it on the device, with Send again) is on its
+     *  note now: `note` its id. The kit's Record hands it to `onRecorded` again by itself. Absent in an older app. */
+    onSent?(cb: (sent: { note: string; recording: string; type: string; duration: number }) => void): () => void;
   };
   export const saved: {
     get(key: string): unknown;

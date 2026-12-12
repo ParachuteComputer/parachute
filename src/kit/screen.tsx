@@ -35,8 +35,10 @@ type Kit = {
   reach?(): Reach;
   onReach?(cb: (r: Reach) => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
-  voice?: { record(o?: { max_s?: number; note?: MakeNote; transcribe?: boolean; diarize?: DiarizeOption | (() => DiarizeOption | undefined) }): Promise<Recording | (Noted & { parts: number }) | null> };
+  voice?: { record(o?: { max_s?: number; note?: MakeNote; transcribe?: boolean; diarize?: DiarizeOption | (() => DiarizeOption | undefined) }): Promise<Recording | (Noted & { parts: number }) | null>;
+    onSent?(cb: (s: { note: string; type: string; duration: number }) => void): () => void };
   vault?: {
+    getRecord?(ref: string): Promise<Rec | null>;
     attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; diarize?: DiarizeOption }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null; if_body_rev?: string | null }): Promise<unknown>;
   };
@@ -418,7 +420,7 @@ export function Record<R extends Rec = Rec>(props: {
     const note = props.note;
     const began = new Date();
     open.current = true; setOn(true);
-    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note, ...(transcribe ? {} : { transcribe: false }), diarize: () => diarize.current } : {}) }); } catch (e) { toast(`Not ${note ? "saved" : "recorded"}: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
+    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note, ...(transcribe ? {} : { transcribe: false }), diarize: () => diarize.current } : {}) }); } catch (e) { toast(notSent(e, !!note), { error: true }); return; } finally { open.current = false; setOn(false); }
     if (!r) return;
     setBusy(true);
     try {
@@ -428,10 +430,31 @@ export function Record<R extends Rec = Rec>(props: {
         const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, (body) => note(body, began), { transcribe, ...(diarize.current !== undefined ? { diarize: diarize.current } : {}) }), type: r.type, duration: r.duration };
         await props.onRecorded?.(made);
       }
-    } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } finally { setBusy(false); }
+    } catch (e) { toast(notSent(e, true), { error: true }); } finally { setBusy(false); }
   };
+  // a recording kept after its send was refused, sent again (the app's Send again) and on its note now: finished as on
+  // Send, so the applet files it its way (Capture: into its mode's folder)
+  const recordedRef = useRef(props.onRecorded);
+  recordedRef.current = props.onRecorded;
+  const forNote = !!props.note;
+  useEffect(() => {
+    const v = kit();
+    if (!forNote || !v?.voice?.onSent) return;
+    return v.voice.onSent((s) => {
+      void (async () => {
+        const rec = await kit()?.vault?.getRecord?.(s.note).catch(() => null);
+        if (rec) await (recordedRef.current as ((r: Noted) => unknown) | undefined)?.({ note: rec, type: s.type, duration: s.duration });
+      })().catch((e) => toast(`Not filed: ${said(e)}`, { error: true }));
+    });
+  }, [forNote]);
   return <Button kind={kind} small={small} className="pa-record" busy={busy} disabled={disabled} aria-pressed={on || undefined} aria-label={label ?? "Record"} onClick={() => void tap()}>{children ?? "Record"}</Button>;
 }
+
+/** What a recording that didn't reach the applet's note says: a voice note the vault refused is kept on the device (the
+ *  frame kit marks it `kept`), at the foot of the screen with Send again, so it says so rather than "Not saved". */
+const notSent = (e: unknown, note: boolean) => ((e as { kept?: unknown } | null)?.kept
+  ? `Not sent: ${said(e).replace(/\.$/, "")}. The recording is kept on this device: send it again below.`
+  : `Not ${note ? "saved" : "recorded"}: ${said(e)}`);
 
 // ── voice notes ──
 

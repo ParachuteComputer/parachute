@@ -83,6 +83,9 @@ export default function Capture() {
   const [failed, setFailed] = useState<unknown>(null);
   // what is being written is kept on this device as it is typed
   const [text, setText] = useSaved("draft", "");
+  // the mode each voice note was made for, by its id, kept on this device until it is filed there: one whose sound the
+  // vault refused at first is filed when Send again lands it, after a reload too (T-700 P0-1)
+  const [voiceModes, setVoiceModes] = useSaved<Record<string, { mode: string; at: number }>>("voiceModes", {});
   const [busy, setBusy] = useState(false);
   // what waits on this device to go to the vault (shell Outbox: vault.queue / vaults.queue)
   const queued = typeof useQueued === "function" ? useQueued() : [];
@@ -304,8 +307,8 @@ export default function Capture() {
 
   // Voice recording refs: Record captures its callbacks when recording starts, so reading from refs guarantees
   // that a mode picked while recording is the one the recording lands in.
-  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate });
-  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate };
+  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, voiceModes, setVoiceModes });
+  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, voiceModes, setVoiceModes };
   const voiceCreated = useRef<{ mode: CaptureMode; at: Date; asked: boolean } | null>(null);
 
   const voiced = async (body: string, at: Date): Promise<Rec> => {
@@ -326,7 +329,10 @@ export default function Capture() {
       return vaults.create(h, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) });
     };
     try {
-      return await make(createInInbox, voicePath(at), at, true);
+      const made = await make(createInInbox, voicePath(at), at, true);
+      // (a week at most: one never sent again is let go)
+      liveCtx.current.setVoiceModes((was) => ({ ...Object.fromEntries(Object.entries(was).filter(([, v]) => v.at > Date.now() - 7 * 86_400_000)), [made.id]: { mode: mode.id, at: at.getTime() } }));
+      return made;
     } catch (e: any) {
       if (offline(e) && canQueue) return qCreate(mode, body, targetFolder, offlinePath, at, h);
       throw e;
@@ -336,11 +342,17 @@ export default function Capture() {
   const recorded = async (r: { note: Rec; duration: number }) => {
     words.again();
     const ctx = liveCtx.current;
-    const created = voiceCreated.current;
+    // (null: not just recorded here, but sent again once the vault took it: filed in the mode it was made for)
+    const created = voiceCreated.current ?? (() => {
+      const kept = ctx.voiceModes[r.note.id];
+      const mode = kept && ctx.modes.find((m) => m.id === kept.mode);
+      return mode ? { mode, at: new Date(kept.at), asked: ctx.tx.ask, again: true } : null;
+    })();
     voiceCreated.current = null;
+    if (ctx.voiceModes[r.note.id]) ctx.setVoiceModes((was) => { const { [r.note.id]: _gone, ...rest } = was; return rest; });
     const at = created?.at ?? new Date();
     const createdMode = created?.mode ?? ctx.activeMode;
-    const targetMode = ctx.activeMode;
+    const targetMode = created && "again" in created ? created.mode : ctx.activeMode;
     const targetFolder = resolveFolderTemplate(targetMode.folder, at);
 
     // made offline (its create waits in the outbox, in its mode's folder already): nothing to move yet. A note the vault

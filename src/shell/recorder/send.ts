@@ -44,6 +44,9 @@ export type SendOpts = {
   upTo?: number;
   /** The whole recording as one file (null: none kept whole: its parts stay on the record as they are). */
   whole?: () => Promise<{ bytes: ArrayBuffer; type: string } | null>;
+  /** false: no long tries on a hub out of reach (applet/upload.ts `stepper`): the send fails soon, for something else to
+   *  keep it for later (the outbox). */
+  patient?: boolean;
 };
 
 /** The attach body for part `index` of a recording, its words asked (with the speakers hint when one was given), or
@@ -61,12 +64,12 @@ export type SendTo = { vault: string; note: string; transcribe: boolean; diarize
  * one file's.
  */
 export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => Promise<{ bytes: ArrayBuffer; type: string }>,
-  io: SendIo, keep: (sent: Sent) => Promise<void>, { progress = () => {}, upTo, whole }: SendOpts = {}): Promise<Sent> {
+  io: SendIo, keep: (sent: Sent) => Promise<void>, { progress = () => {}, upTo, whole, patient = true }: SendOpts = {}): Promise<Sent> {
   if (rec.state !== "done" && upTo === undefined) throw new Error("it is still recording");
   const base = (rec.name || "recording").replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "recording";
   const until = rec.state === "done" ? rec.parts : Math.min(upTo ?? 0, rec.parts);
   if (!rec.parts) throw new Error("the recording is empty");
-  const step = stepper(io, () => io.read());
+  const step = stepper(io, () => io.read(), patient);
   // going on with what landed before, when it was sent to this same record
   const was = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
   const diarize = to.diarize !== undefined ? to.diarize : was?.diarize;

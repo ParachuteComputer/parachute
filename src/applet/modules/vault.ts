@@ -52,6 +52,7 @@ import { typesFor, type Opens } from "../opens.ts";
 import type { FetchResult } from "./frameFetch.ts";
 import type { ChosenFile } from "./app.ts";
 import { asManifest, type Manifest, type Progress } from "../upload.ts";
+import { refusedWords } from "../../vault/refused";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
 import { linksOf } from "../../vault/links";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
@@ -1089,7 +1090,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
         }
       : undefined;
-    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, refusedWords(e)); });
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const path = a.path;
@@ -1145,7 +1146,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       };
       return { manifest, attachment };
     } catch (e) {
-      throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+      throw new ContractError(ERROR_CODES.failed, refusedWords(e));
     } finally {
       forget(v.noteId, note.id, note.path);
       lists.forget(note.id);
@@ -1210,7 +1211,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         };
         return { result, attachment };
       } catch (e) {
-        throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+        // (in plain words: a refusal by what it means, never the request line or the hub's answer, T-700 P0-1)
+        throw new ContractError(ERROR_CODES.failed, refusedWords(e, "the recording"));
       } finally {
         forget(v.noteId, note.id, note.path);
         lists.forget(note.id);
@@ -1258,7 +1260,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       };
     }
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-    const a = await deps.attachPath(note.id, want, type).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+    const a = await deps.attachPath(note.id, want, type).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, refusedWords(e)); });
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const finalPath = a.path ?? want;
