@@ -579,7 +579,7 @@ declare module "parachute" {
   /** Draws one attachment for its `kind` (`"thumb" | "row" | "full"`); tapping opens the shared Media Viewer (level 19). */
   export function Attachment(props: { of: Attachment; as?: "thumb" | "row" | "full"; record?: string; among?: readonly Attachment[]; onPress?: (attachment: Attachment) => void; onRemove?: (attachment: Attachment) => unknown }): ReactNode;
   /** Lazy, aspect-sized photo grid; tapping any item opens the shared Media Viewer with `among` swipe navigation (level 19). */
-  export function Gallery(props: { of: readonly Attachment[]; record?: string; columns?: number; onPress?: (attachment: Attachment) => void }): ReactNode;
+  export function Gallery(props: { of: readonly Attachment[]; record?: string; columns?: number; onPress?: (attachment: Attachment) => void; onRemove?: (attachment: Attachment) => unknown }): ReactNode;
   /** App-owned audio player control wired to the shell's single-sound audio service, with optional transcript (level 19). */
   export function Player(props: { of: Attachment; transcript?: boolean | string; record?: string; vault?: string }): ReactNode;
   /** File picker or camera trigger calling unified `vault.attach` with progress feedback (level 19). */

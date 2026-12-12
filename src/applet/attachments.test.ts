@@ -770,6 +770,22 @@ describe("an AVIF under a general HEIF brand (review, T-684)", () => {
 });
 
 describe("vault.view & vaults.view scope, attachment membership & among verification (Phase 1 Slice 2)", () => {
+  it("vault.view opens a file past what the viewer holds, and says it is too large instead of fetching it", async () => {
+    const opened: { items: readonly { fetchBytes: () => Promise<unknown> }[] }[] = [];
+    const file = vi.fn(async () => new NodeBlob([new Uint8Array(8)], { type: "video/mp4" }) as unknown as Blob);
+    const deps: VaultDeps = {
+      listPaths: async () => [],
+      search: async () => [],
+      getNote: async () => ({ id: "r1", path: "Journal/Trip", content: "", tags: [], metadata: {}, updatedAt: "1" }),
+      attachments: async () => [{ id: "a1", path: "2026-12-11/long.mp4", mimeType: "video/mp4", size: 400 * 1024 * 1024 }],
+      file,
+    };
+    const router = createRouter([createVaultModule(deps, { vaultKey: "home", view: (s) => opened.push(s) })]);
+    await router.call("vault", "view", { id: "r1", path: "2026-12-11/long.mp4" }, { "vault.read": ["Journal/"] });
+    await expect(opened[0].items[0].fetchBytes()).rejects.toThrow(/too large to open here/);
+    expect(file).not.toHaveBeenCalled();
+  });
+
   it("vault.view enforces read scope and attachment membership, filters out-of-scope among items, and opens viewer at target index", async () => {
     const opened: { vault: string; items: readonly { recordId: string; attachment: { path: string } }[]; index: number }[] = [];
     const notes: Record<string, VaultNote> = {

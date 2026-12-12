@@ -55,7 +55,7 @@ import { asManifest, type Manifest, type Progress } from "../upload.ts";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
 import { linksOf } from "../../vault/links";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
-import type { MediaViewerItem, MediaViewerSession } from "../../shell/mediaViewerState";
+import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
 import { audioSegmentPaths } from "../../shell/audioPlayer";
 
 export type PathRow = { id: string; path: string | null; extension?: string | null; updatedAt?: string | null };
@@ -2006,8 +2006,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               }
               if (!deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen reads no files");
               const pull = async () => {
+                if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
                 const blob = await deps.file!(segPath);
-                const bytes = await blob.arrayBuffer();
+                const bytes = await cappedBytes(blob);
                 return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes };
               };
               try {

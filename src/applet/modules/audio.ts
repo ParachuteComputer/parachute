@@ -10,9 +10,10 @@ import type { LocalVaultReads, VaultDeps, VaultNote } from "./vault.ts";
 import { isOfflineFailure } from "./vault.ts";
 import { audioSegmentPaths, playableAudioMagicType, type AudioActiveState, type AudioSegment, type ShellAudioController } from "../../shell/audioPlayer";
 import type { MediaCache } from "../../vault/mediaCache";
+import { MEDIA_MAX } from "../../shell/mediaViewerState";
 
 /** Maximum bytes per audio segment fetched by the shell audio player (matches media cache cap, removing 1 MiB applet cap). */
-export const SHELL_AUDIO_MAX = 64 * 1024 * 1024;
+export const SHELL_AUDIO_MAX = MEDIA_MAX;
 
 export interface AppletAudioState {
   recordId: string;
@@ -85,6 +86,8 @@ export function createAudioModule(deps: AudioModuleDeps): UniModule & { stop(): 
         const now = Date.now();
         const key = view ? `${view.vault ?? ""}\0${view.recordId}\0${view.path}` : null;
         const status = view?.status ?? null;
+        // nothing this applet may see, said once (not on every tick of another applet's sound)
+        if (!view && lastPushAt > 0 && lastKey === null) return;
         // Throttle pure timeupdate ticks (~4Hz); emit immediately on track/status transitions
         if (key === lastKey && status === lastStatus && status === "playing" && now - lastPushAt < 240) return;
         lastKey = key;
@@ -207,7 +210,10 @@ export function createAudioModule(deps: AudioModuleDeps): UniModule & { stop(): 
           const entry = rawList.find((a): a is Record<string, unknown> => plain(a) && a.path === want);
           if (!entry) throw new ContractError(ERROR_CODES.outOfScope, "not attached to this record");
           const mime = mediaType(entry.mimeType ?? entry.mime_type) ?? "";
-          if (fileKind({ mimeType: mime, path: want }) !== "audio") {
+          // a .webm is a sound or a video by what it holds: listed as a video (or with no type), its sound plays (the
+          // Note draws an embedded .webm as a Player; its bytes are checked for a container below)
+          const kind = fileKind({ mimeType: mime, path: want });
+          if (kind !== "audio" && !(kind === "video" && /\.webm$/i.test(want))) {
             throw new ContractError(ERROR_CODES.outOfScope, "not an audio attachment");
           }
           const meta = plain(entry.metadata) ? entry.metadata : {};

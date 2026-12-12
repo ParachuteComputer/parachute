@@ -49,6 +49,7 @@ import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
 import MediaViewer from "./MediaViewer";
+import { closeMediaViewer } from "./mediaViewerState";
 import { setAudioFront } from "./audioPlayer";
 import { subjectOf } from "../applet/grants";
 
@@ -84,6 +85,8 @@ function Taps() {
   useEffect(() => { arrived(location.pathname); lookAtTheHour(); if (first.current) first.current = false; else arrivePlace(how); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // which entry of the tab's history is where, so a ‹ can name the screen behind it (ui/history.ts)
   useEffect(() => { noteEntry(location.key, location.pathname); }, [location.key, location.pathname]);
+  // the full-screen viewer is the screen it was opened on: going anywhere else closes it
+  useEffect(() => { closeMediaViewer(); }, [location.key, location.pathname]);
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
   useEffect(() => { void import("../applet/parachuteSource").then((s) => s.syncParachuteSource()); }, []);
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it

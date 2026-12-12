@@ -22,6 +22,19 @@ export interface MediaViewerSession {
   index: number;
 }
 
+/** The most the viewer and the player hold of one file (its bytes, then a data: address of them): a phone's webview
+ *  runs out of memory well before a large video's size. A larger file says so, before it is fetched where its size is
+ *  listed. */
+export const MEDIA_MAX = 64 * 1024 * 1024;
+export const TOO_LARGE = "too large to open here (64 MB at most)";
+/** A fetched file's bytes, refused past MEDIA_MAX. */
+export async function cappedBytes(blob: Blob): Promise<ArrayBuffer> {
+  if (blob.size > MEDIA_MAX) throw new Error(TOO_LARGE);
+  const bytes = await blob.arrayBuffer();
+  if (bytes.byteLength > MEDIA_MAX) throw new Error(TOO_LARGE);
+  return bytes;
+}
+
 let current: MediaViewerSession | null = null;
 const listeners = new Set<() => void>();
 

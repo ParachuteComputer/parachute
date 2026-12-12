@@ -6,7 +6,7 @@
 //   <Player of={attachment} />       -> drives app-owned shell audio player + optional transcript
 //   <Attach to={id | onFiles} />     -> picker/camera trigger calling unified vault.attach with progress
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { storagePath, type Attachment, type AttachmentKind, type PickedFile } from "../applet/files";
+import { recordingRuns, storagePath, type Attachment, type AttachmentKind, type PickedFile } from "../applet/files";
 import { notifyAttachmentsChanged, subscribeAttachmentsChanged, useInlinePaths } from "./inlineMedia";
 import { Button, toast } from "./screen";
 import "./parts.css";
@@ -214,7 +214,8 @@ export function Player({
   const isMe = !!audio
     && audio.recordId === recordId
     && normPath(audio.path) === myPath
-    && ((audio.vault ?? "") === (vaultKey ?? ""));
+    // the app leaves out `vault` for the applet's own: a Player given its own vault's key is the same sound
+    && (!audio.vault || audio.vault === vaultKey);
 
   const status = isMe ? audio!.status : "idle";
   const playing = status === "playing";
@@ -488,11 +489,13 @@ export function Gallery({
   record,
   columns,
   onPress,
+  onRemove,
 }: {
   of: readonly Attachment[];
   record?: string;
   columns?: number;
   onPress?: (attachment: Attachment) => void;
+  onRemove?: (attachment: Attachment) => unknown;
 }) {
   if (!attachments.length) return null;
   const style = columns && columns > 0
@@ -502,7 +505,7 @@ export function Gallery({
     <div className="pa-gallery" role="list" aria-label="Gallery" style={style}>
       {attachments.map((att) => (
         <div className="pa-gallery-item" role="listitem" key={`${att.recordId ?? record ?? ""}:${att.path}`}>
-          <Attachment of={att} as="thumb" record={record ?? att.recordId} among={attachments} onPress={onPress} />
+          <Attachment of={att} as="thumb" record={record ?? att.recordId} among={attachments} onPress={onPress} onRemove={onRemove} />
         </div>
       ))}
     </div>
@@ -602,15 +605,16 @@ export function Attach({
 /** Renders all attachments on a record, automatically deduping any attachment already drawn inline by a `<Note id={record} />`
  *  on the same screen, with an optional `add` picker trigger. */
 /** A recording sent in parts is one sound: its first part stands for it (its Player plays them all in order), with
- *  the parts' seconds added up when each says its own. */
+ *  the parts' seconds added up when each says its own. A record may hold several (files.ts recordingRuns). */
 function oneRowPerRecording(files: readonly Attachment[]): Attachment[] {
-  const parts = files.filter((a) => a.kind === "audio" && a.segment !== undefined);
-  if (parts.length < 2) return [...files];
-  const first = parts.reduce((m, a) => (a.segment! < m.segment! ? a : m));
-  const total = parts.every((a) => typeof a.seconds === "number") ? parts.reduce((n, a) => n + a.seconds!, 0) : undefined;
-  return files
-    .filter((a) => a === first || !parts.includes(a))
-    .map((a) => (a === first && total !== undefined ? { ...a, seconds: total } : a));
+  const stand = new Map<Attachment, Attachment>();
+  const hidden = new Set<Attachment>();
+  for (const run of recordingRuns(files.filter((a) => a.kind === "audio"), (a) => a.segment)) {
+    const total = run.every((a) => typeof a.seconds === "number") ? run.reduce((n, a) => n + a.seconds!, 0) : undefined;
+    stand.set(run[0], total !== undefined && run.length > 1 ? { ...run[0], seconds: total } : run[0]);
+    for (const a of run.slice(1)) hidden.add(a);
+  }
+  return files.filter((a) => !hidden.has(a)).map((a) => stand.get(a) ?? a);
 }
 
 export function Attachments({
@@ -633,6 +637,7 @@ export function Attachments({
   const images = useMemo(() => visible.filter((a) => a.kind === "image"), [visible]);
   const others = useMemo(() => visible.filter((a) => a.kind !== "image"), [visible]);
 
+  const remove = onRemove ? async (a: Attachment) => { await onRemove(a); await reload(); } : undefined;
   const addOpts = typeof add === "object" && add !== null ? add : null;
   const showAdd = Boolean(add);
 
@@ -644,7 +649,7 @@ export function Attachments({
       {error ? (
         <p className="pa-att-meta" role="alert">Couldn't load attachments.</p>
       ) : null}
-      {images.length > 0 && <Gallery of={images} record={record} />}
+      {images.length > 0 && <Gallery of={images} record={record} onRemove={remove} />}
       {others.length > 0 && (
         <div className="pa-att-list">
           {others.map((att) => (
@@ -654,7 +659,7 @@ export function Attachments({
               as="row"
               record={record}
               among={others}
-              onRemove={onRemove ? async (a) => { await onRemove(a); await reload(); } : undefined}
+              onRemove={remove}
             />
           ))}
         </div>

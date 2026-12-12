@@ -434,7 +434,7 @@ const PARTS: Part[] = [
     Example: null },
   { name: "Gallery", group: "Files and media", level: 19, what: "Pictures in a grid; a tap opens them full screen, to swipe through.", use: "A record's photos, or photos from many records.", instead: "", detail: "A grid of thumbnails, loaded as they scroll into view, each its picture's shape. A tap opens the app's viewer on that picture, with the rest of `of` to swipe through. Level 19.", why: "it reads a vault",
     code: "<Gallery of={photos} />",
-    props: [["of","readonly Attachment[]"],["record?","string"],["columns?","number"],["onPress?","(attachment: Attachment) => void"]],
+    props: [["of","readonly Attachment[]"],["record?","string"],["columns?","number"],["onPress?","(attachment: Attachment) => void"],["onRemove?","(attachment: Attachment) => unknown"]],
     Example: null },
   { name: "Player", group: "Files and media", level: 19, what: "A sound to play, on the app's one player.", use: "Any sound attached to a record; `transcript` shows its words.", instead: "", detail: "Plays on the app's own player: one sound at a time in the whole app, of any length (not `vault.file`'s 1 MB), a recording sent in parts as one. Leave the applet and it plays on, with Pause and Stop above the bar. `transcript` (`true` reads it with `vault.text`, or give the words) shows what was said. Level 19.", why: "it plays from a vault",
     code: "<Player of={clip} transcript />",

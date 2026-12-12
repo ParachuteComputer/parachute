@@ -8,6 +8,7 @@ import { saveFileOut } from "./device";
 import { bytesToDataUrl, closeMediaViewer, formatBytes, stepMediaViewer, useMediaViewer, type MediaViewerItem } from "./mediaViewerState";
 import { shellAudio, useAudioPlayer } from "./audioPlayer";
 import "./media-viewer.css";
+import { holdNativeBack } from "./nativeBack";
 
 type LoadState =
   | { kind: "idle" }
@@ -62,9 +63,11 @@ export default function MediaViewer() {
     setStatus(null);
   }, [item?.vault, item?.recordId, item?.attachment.path]);
 
-  // Move focus to Close button when opening
+  // Move focus to Close button when opening; while open, the phone's Back closes it and only it (as a sheet's: nativeBack.ts)
   useEffect(() => {
-    if (session) closeBtnRef.current?.focus();
+    if (!session) return;
+    closeBtnRef.current?.focus();
+    return holdNativeBack(closeMediaViewer);
   }, [Boolean(session)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load current item's preview content

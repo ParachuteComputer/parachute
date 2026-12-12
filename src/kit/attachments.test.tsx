@@ -131,16 +131,19 @@ describe("Attachment kit parts & useAttachments", () => {
     await screen.findByRole("button", { name: "Play memo.webm" });
   });
 
-  it("<Attachments> shows a recording sent in three parts as one Player, its seconds added up", async () => {
-    const part = (i: number): AttType => ({ ...memo, id: `s${i}`, path: `2026-12-11/rec-${i}.webm`, name: `rec-${i}.webm`, seconds: 600, segment: i });
+  it("<Attachments> shows each recording sent in parts as one Player, its seconds added up", async () => {
+    const part = (i: number, rec = "rec", min = i): AttType => ({ ...memo, id: `${rec}${i}`, path: `2026-12-11/${rec}-${i}.webm`, name: `${rec}-${i}.webm`, seconds: 600, segment: i, createdAt: `2026-12-11T10:${String(min).padStart(2, "0")}:00Z` });
     (globalThis as unknown as { parachute: unknown }).parachute = {
-      vault: { attachments: vi.fn(async () => [part(1), part(0), part(2)]) },
+      // listed out of order, and a second recording (two parts) sent after the first on the same record
+      vault: { attachments: vi.fn(async () => [part(1), part(1, "late", 11), part(0), part(0, "late", 10), part(2)]) },
       audio: { play: vi.fn(), now: () => null, onState: () => () => {}, state: async () => null },
     };
     render(<Attachments record="r1" />);
     await screen.findByRole("button", { name: "Play rec-0.webm" });
-    expect(screen.getAllByRole("button", { name: /^Play / })).toHaveLength(1);
+    await screen.findByRole("button", { name: "Play late-0.webm" });
+    expect(screen.getAllByRole("button", { name: /^Play / })).toHaveLength(2);
     expect(screen.getByText(/30:00/)).toBeTruthy();
+    expect(screen.getByText(/20:00/)).toBeTruthy();
   });
 
   it("<Attachment> renders thumb/row/full using { width } thumbnails for images and opens viewer on tap", async () => {

@@ -26,7 +26,7 @@ import {
   type PickedFile,
 } from "../../../src/applet/files.ts";
 import { createMediaCache, MAX_THUMB_WIDTH, MIN_THUMB_WIDTH } from "../../../src/vault/mediaCache.ts";
-import { openMediaViewer, type MediaViewerItem, type MediaViewerSession } from "../../../src/shell/mediaViewerState.ts";
+import { cappedBytes, closeMediaViewer, MEDIA_MAX, openMediaViewer, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../../src/shell/mediaViewerState.ts";
 import { audioSegmentPaths, playableAudioMagicType, shellAudio, type AudioActiveState } from "../../../src/shell/audioPlayer.ts";
 
 export type AppletInfo = { id: string; name: string };
@@ -393,8 +393,9 @@ export const vault = {
     const makeItem = (recId: string, entry: { raw: unknown[]; atts: Attachment[] }, att: Attachment): MediaViewerItem => {
       const pull = (segPath: string) => async () => {
         const fetchRaw = async () => {
+          if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
           const blob = await c.fetchAttachmentBlob(`/api/storage/${segPath.split("/").map(encodeURIComponent).join("/")}`);
-          return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes: await blob.arrayBuffer() };
+          return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes: await cappedBytes(blob) };
         };
         if (att.kind === "image" || att.kind === "text" || att.kind === "audio") {
           return webMediaCache.resolve(vk, segPath, { isImage: false, kind: `viewer:${att.kind}` }, fetchRaw);
@@ -586,7 +587,7 @@ const webAudioBridge = {
         path: sp,
         fetchBytes: () => webMediaCache.resolve(vk, sp, { isImage: false, kind: "audio-full" }, async () => {
           const blob = await c.fetchAttachmentBlob(`/api/storage/${sp.split("/").map(encodeURIComponent).join("/")}`);
-          const bytes = await blob.arrayBuffer();
+          const bytes = await cappedBytes(blob);
           const verified = playableAudioMagicType(bytes);
           if (!verified) throw new Error("not a playable audio file");
           return { type: verified, bytes };
@@ -626,6 +627,8 @@ export function installWebKit(info: AppletInfo) {
 /** The VaultClient the visitor linked (or null when they unlink), and whose vault it is (hub and vault). */
 export function linkClient(c: VaultClient | null, to = "") {
   if (!c || to !== linkedTo) {
+    // what was open was read through the client going away: nothing of it stays on the page
+    closeMediaViewer();
     webAudio.stop();
     webMediaCache.clear();
     pickedHandles.clear();

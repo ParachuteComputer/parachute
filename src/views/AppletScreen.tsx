@@ -974,8 +974,9 @@ export default function AppletScreen() {
       emit: (event, data) => sessionNow.current?.sendEvent(event, data),
       ...(entry.app.includes("vaults") ? {
         vaultsGiven: pickNow.given,
-        vaultsResolve: async (vaultKey: string, recordId: string, wantPath: string) => {
+        vaultsResolve: async (vaultKey: string, recordId: string, wantPath: string, ctx) => {
           if (!pickNow.given(vaultKey)) throw new ContractError(ERROR_CODES.outOfScope, "not one of the vaults you gave it");
+          ctx.charge(2); // the record and its files, read from the hub
           const targetVault = findVault(vaultKey);
           if (!targetVault) throw new ContractError(ERROR_CODES.outOfScope, "vault not found");
           const c = clientFor(targetVault);
@@ -986,7 +987,9 @@ export default function AppletScreen() {
           const hit = list.find((a): a is Record<string, unknown> => !!a && typeof a === "object" && (a as Record<string, unknown>).path === wantPath);
           if (!hit) throw new ContractError(ERROR_CODES.outOfScope, "not attached to this record");
           const mime = mediaType(hit.mimeType ?? hit.mime_type) ?? "";
-          if (fileKind({ mimeType: mime, path: wantPath }) !== "audio") throw new ContractError(ERROR_CODES.outOfScope, "not an audio attachment");
+          const kind = fileKind({ mimeType: mime, path: wantPath });
+          // a .webm listed as a video plays its sound, as in the applet's own vault (modules/audio.ts)
+          if (kind !== "audio" && !(kind === "video" && /\.webm$/i.test(wantPath))) throw new ContractError(ERROR_CODES.outOfScope, "not an audio attachment");
           const meta = hit.metadata && typeof hit.metadata === "object" ? hit.metadata as Record<string, unknown> : {};
           const rawName = typeof hit.filename === "string" && hit.filename.trim() ? hit.filename : typeof meta.name === "string" && meta.name.trim() ? meta.name : null;
           const name = rawName ? bareName(rawName) : displayNameOfPath(wantPath);

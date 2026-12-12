@@ -756,6 +756,7 @@ Not drawn in Parts: it reads a vault.
 | `record?` | `string` |
 | `columns?` | `number` |
 | `onPress?` | `(attachment: Attachment) => void` |
+| `onRemove?` | `(attachment: Attachment) => unknown` |
 
 Level 19.
 

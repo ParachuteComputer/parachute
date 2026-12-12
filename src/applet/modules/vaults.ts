@@ -90,7 +90,7 @@ import { canVaultsRead, canVaultsReadRecord, canVaultsWrite, isShellPath, SAFE_C
 import { attachedVaultsMedia, attachmentLists, checkListedAttachment, DEFAULT_TEXT_WINDOW, isSafeTextBytes, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment } from "../files.ts";
 export { storagePath };
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
-import type { MediaViewerItem, MediaViewerSession } from "../../shell/mediaViewerState";
+import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
 import { audioSegmentPaths } from "../../shell/audioPlayer";
 import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
@@ -1030,8 +1030,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const makeItem = (recEntry: Entry, att: Attachment): MediaViewerItem => {
             const fetchRaw = (segPath: string) => async (): Promise<{ type: string; bytes: ArrayBuffer }> => {
               const pull = async () => {
+                if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
                 const blob = await deps.file!(vault, segPath);
-                const bytes = await blob.arrayBuffer();
+                const bytes = await cappedBytes(blob);
                 return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes };
               };
               if (deps.mediaCache && (att.kind === "image" || att.kind === "text" || att.kind === "audio")) {

@@ -388,6 +388,25 @@ function readUploadManifest(raw: unknown): { name: string; type: string; size: n
   return { name: raw.name, type: raw.type, size: raw.size, parts };
 }
 
+const createdAtOf = (row: unknown): unknown => {
+  const o = row as Record<string, unknown> | null;
+  return o && typeof o === "object" ? o.createdAt ?? o.created_at : undefined;
+};
+/** A record's recordings sent in parts, each its parts in order. Parts carry only their number (`segment_index`), so
+ *  in the order the hub lists them a part numbered no higher than the one before starts another recording. */
+export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number | null | undefined, createdOf: (row: T) => unknown = createdAtOf): T[][] {
+  const parts = rows.flatMap((row) => { const index = indexOf(row); return typeof index === "number" ? [{ row, index, at: createdOf(row) }] : []; });
+  // in the order they were sent, where the hub says when each came (a part goes up after the one before it)
+  if (parts.every((p) => typeof p.at === "string" && p.at)) parts.sort((a, b) => (a.at as string).localeCompare(b.at as string));
+  const runs: { row: T; index: number }[][] = [];
+  let run: { row: T; index: number }[] | null = null;
+  for (const { row, index } of parts) {
+    if (!run || index <= run[run.length - 1].index) runs.push((run = []));
+    run.push({ row, index });
+  }
+  return runs.map((r) => r.map((x) => x.row));
+}
+
 const finitePos = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
 
 /** Normalize raw hub attachment rows into the unified `Attachment[]` shape, collapsing legacy `.part` upload manifests

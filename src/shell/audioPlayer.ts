@@ -4,7 +4,7 @@
 // of multi-part `segment_index` recordings as a single logical track, and exposes reactive state for
 // both `<Player>` inside applets and the shell's persistent PlayingLine mini-bar.
 import { useSyncExternalStore } from "react";
-import { audioMagicType, listedPath } from "../applet/files";
+import { audioMagicType, listedPath, recordingRuns } from "../applet/files";
 import { bytesToDataUrl } from "./mediaViewerState";
 
 export interface AudioSegment {
@@ -76,33 +76,15 @@ export function segmentIndexOf(raw: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
 }
 
-/** Order multi-part `segment_index` audio attachments belonging to the same recording sequentially.
- *  If `wantPath` is not part of a segmented recording, returns `[wantPath]`. */
+/** The parts of the recording `wantPath` belongs to, in order (a record may hold more than one recording sent in
+ *  parts: files.ts recordingRuns). Not a part: `[wantPath]`. */
 export function audioSegmentPaths(wantPath: string, rawList: readonly unknown[]): string[] {
-  const target = rawList.find((a) => a && typeof a === "object" && (a as Record<string, unknown>).path === wantPath);
-  if (!target || segmentIndexOf(target) === null) return [wantPath];
-  const parts: { path: string; index: number }[] = [];
-  for (const row of rawList) {
-    if (!row || typeof row !== "object") continue;
-    const o = row as Record<string, unknown>;
-    const idx = segmentIndexOf(o);
-    if (idx === null || typeof o.path !== "string") continue;
-    const sp = listedPath(o.path);
-    if (!sp) continue;
-    parts.push({ path: sp, index: idx });
+  const rows = rawList.filter((a): a is Record<string, unknown> => !!a && typeof a === "object" && typeof (a as Record<string, unknown>).path === "string");
+  for (const run of recordingRuns(rows, segmentIndexOf)) {
+    const paths = run.map((r) => listedPath(r.path as string)).filter((p): p is string => !!p);
+    if (paths.includes(wantPath)) return [...new Set(paths)];
   }
-  if (!parts.length) return [wantPath];
-  parts.sort((a, b) => a.index - b.index);
-  // Deduplicate identical indices/paths while preserving order
-  const seen = new Set<string>();
-  const ordered: string[] = [];
-  for (const p of parts) {
-    if (!seen.has(p.path)) {
-      seen.add(p.path);
-      ordered.push(p.path);
-    }
-  }
-  return ordered.includes(wantPath) ? ordered : [wantPath];
+  return [wantPath];
 }
 
 const defaultAudioFactory: AudioElementFactory = () => {
@@ -395,7 +377,8 @@ export function createShellAudioController(createAudio: AudioElementFactory = de
       if (currentEl) {
         try { currentEl.currentTime = target; } catch { /* ignore */ }
       }
-      setActive({ ...state.active, currentTime: target });
+      // moved back from the end: paused there, so Play goes on from it (not from the start)
+      setActive({ ...state.active, currentTime: target, ...(state.active.status === "ended" && currentEl ? { status: "paused" as const } : {}) });
       return;
     }
     // Multi-segment seek: locate the segment whose cumulative span contains `target`

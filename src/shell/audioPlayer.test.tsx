@@ -89,12 +89,17 @@ describe("Shell audio player controller", () => {
     const made: FakeAudio[] = [];
     const ctrl = createShellAudioController(() => { const a = new FakeAudio(); a.duration = 5; made.push(a); return a; });
 
-    const segs = audioSegmentPaths("2026-12-11/part0.webm", [
-      { path: "2026-12-11/part2.webm", segment_index: 2, mimeType: "audio/webm" },
-      { path: "2026-12-11/part0.webm", segment_index: 0, mimeType: "audio/webm" },
-      { path: "2026-12-11/part1.webm", segment_index: 1, mimeType: "audio/webm" },
-    ]);
+    // listed out of order (the hub's created_at says the order), beside a second recording in two parts on the same record
+    const listed = [
+      { path: "2026-12-11/part2.webm", segment_index: 2, mimeType: "audio/webm", created_at: "2026-12-11T10:20:00Z" },
+      { path: "2026-12-11/other1.webm", segment_index: 1, mimeType: "audio/webm", created_at: "2026-12-11T11:10:00Z" },
+      { path: "2026-12-11/part0.webm", segment_index: 0, mimeType: "audio/webm", created_at: "2026-12-11T10:00:00Z" },
+      { path: "2026-12-11/other0.webm", segment_index: 0, mimeType: "audio/webm", created_at: "2026-12-11T11:00:00Z" },
+      { path: "2026-12-11/part1.webm", segment_index: 1, mimeType: "audio/webm", created_at: "2026-12-11T10:10:00Z" },
+    ];
+    const segs = audioSegmentPaths("2026-12-11/part0.webm", listed);
     expect(segs).toEqual(["2026-12-11/part0.webm", "2026-12-11/part1.webm", "2026-12-11/part2.webm"]);
+    expect(audioSegmentPaths("2026-12-11/other1.webm", listed)).toEqual(["2026-12-11/other0.webm", "2026-12-11/other1.webm"]);
 
     const fetched: string[] = [];
     await ctrl.play({
@@ -129,6 +134,21 @@ describe("Shell audio player controller", () => {
     expect(fetched).toEqual(segs);
     // every part on the one element a tap let play (a new one, started from an `ended`, may be refused on iOS)
     expect(made).toHaveLength(1);
+  });
+
+  it("a finished sound moved back along its bar plays on from there, not from the start", async () => {
+    const made: FakeAudio[] = [];
+    const ctrl = createShellAudioController(() => { const a = new FakeAudio(); made.push(a); return a; });
+    const fetches = vi.fn(async () => ({ type: "audio/webm", bytes: makeWebm() }));
+    await ctrl.play({ key: "k", vault: "v1", recordId: "r1", path: "2026-12-11/a.webm", name: "A", segments: [{ path: "2026-12-11/a.webm", fetchBytes: fetches }] });
+    made[0].emit("ended");
+    expect(ctrl.getSnapshot().active?.status).toBe("ended");
+    await ctrl.seek(4);
+    expect(ctrl.getSnapshot().active?.status).toBe("paused");
+    await ctrl.resume();
+    expect(ctrl.getSnapshot().active?.status).toBe("playing");
+    expect(made[0].currentTime).toBe(4);
+    expect(fetches).toHaveBeenCalledTimes(1);
   });
 
   it("audio module fetches >1 MiB audio via media cache (no 1 MiB cap) and enforces scope", async () => {
