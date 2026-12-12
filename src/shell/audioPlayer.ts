@@ -396,7 +396,7 @@ export function createShellAudioController(createAudio: AudioElementFactory = de
     }
     if (targetSeg === state.active.segmentIndex && currentEl) {
       try { currentEl.currentTime = Math.max(0, localTime); } catch { /* ignore */ }
-      setActive({ ...state.active, currentTime: target });
+      setActive({ ...state.active, currentTime: target, ...(state.active.status === "ended" ? { status: "paused" as const } : {}) });
     } else {
       const wasPlaying = state.active.status === "playing";
       const runId = ++seq;

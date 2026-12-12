@@ -770,20 +770,29 @@ describe("an AVIF under a general HEIF brand (review, T-684)", () => {
 });
 
 describe("vault.view & vaults.view scope, attachment membership & among verification (Phase 1 Slice 2)", () => {
-  it("vault.view opens a file past what the viewer holds, and says it is too large instead of fetching it", async () => {
+  it("vault.view: a sound past what the viewer holds says it is too large, unfetched; a large video is still saved whole", async () => {
     const opened: { items: readonly { fetchBytes: () => Promise<unknown> }[] }[] = [];
     const file = vi.fn(async () => new NodeBlob([new Uint8Array(8)], { type: "video/mp4" }) as unknown as Blob);
+    const big = 400 * 1024 * 1024;
     const deps: VaultDeps = {
       listPaths: async () => [],
       search: async () => [],
       getNote: async () => ({ id: "r1", path: "Journal/Trip", content: "", tags: [], metadata: {}, updatedAt: "1" }),
-      attachments: async () => [{ id: "a1", path: "2026-12-11/long.mp4", mimeType: "video/mp4", size: 400 * 1024 * 1024 }],
+      attachments: async () => [
+        { id: "a1", path: "2026-12-11/talk.m4a", mimeType: "audio/mp4", size: big },
+        { id: "a2", path: "2026-12-11/long.mp4", mimeType: "video/mp4", size: big },
+      ],
       file,
     };
     const router = createRouter([createVaultModule(deps, { vaultKey: "home", view: (s) => opened.push(s) })]);
-    await router.call("vault", "view", { id: "r1", path: "2026-12-11/long.mp4" }, { "vault.read": ["Journal/"] });
+    const grant = { "vault.read": ["Journal/"] };
+    await router.call("vault", "view", { id: "r1", path: "2026-12-11/talk.m4a" }, grant);
     await expect(opened[0].items[0].fetchBytes()).rejects.toThrow(/too large to open here/);
     expect(file).not.toHaveBeenCalled();
+    // a video isn't drawn here, only saved or shared: as it is, whatever its size
+    await router.call("vault", "view", { id: "r1", path: "2026-12-11/long.mp4" }, grant);
+    await expect(opened[1].items[0].fetchBytes()).resolves.toMatchObject({ type: "video/mp4" });
+    expect(file).toHaveBeenCalledTimes(1);
   });
 
   it("vault.view enforces read scope and attachment membership, filters out-of-scope among items, and opens viewer at target index", async () => {

@@ -5,15 +5,20 @@
 import { useEffect, useRef } from "react";
 import { inShell } from "../vault/oauth";
 
+/** Who holds Back now, newest last: one press closes only what is on top (the viewer over a sheet: the viewer). */
+const holders: object[] = [];
+
 /** Take Android's Back until the returned function is called. */
 export function holdNativeBack(onPress: () => void): () => void {
   if (!inShell()) return () => {};
+  const me = {};
+  holders.push(me);
   let done = false, off: (() => void) | null = null;
   void import("@tauri-apps/api/app")
-    .then(({ onBackButtonPress }) => onBackButtonPress(() => onPress()))
+    .then(({ onBackButtonPress }) => onBackButtonPress(() => { if (holders[holders.length - 1] === me) onPress(); }))
     .then((l) => { if (done) void l.unregister(); else off = () => void l.unregister(); })
     .catch(() => {});
-  return () => { done = true; off?.(); };
+  return () => { done = true; off?.(); const i = holders.indexOf(me); if (i >= 0) holders.splice(i, 1); };
 }
 
 /** While a sheet is up: Escape and the phone's Back close it (`onClose`), and nothing else. */

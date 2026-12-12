@@ -393,9 +393,11 @@ export const vault = {
     const makeItem = (recId: string, entry: { raw: unknown[]; atts: Attachment[] }, att: Attachment): MediaViewerItem => {
       const pull = (segPath: string) => async () => {
         const fetchRaw = async () => {
-          if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
+          // what the viewer draws is held whole: capped; another file is only saved or shared, as it is
+          const drawn = att.kind === "image" || att.kind === "text" || att.kind === "audio";
+          if (drawn && segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
           const blob = await c.fetchAttachmentBlob(`/api/storage/${segPath.split("/").map(encodeURIComponent).join("/")}`);
-          return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes: await cappedBytes(blob) };
+          return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes: drawn ? await cappedBytes(blob) : await blob.arrayBuffer() };
         };
         if (att.kind === "image" || att.kind === "text" || att.kind === "audio") {
           return webMediaCache.resolve(vk, segPath, { isImage: false, kind: `viewer:${att.kind}` }, fetchRaw);

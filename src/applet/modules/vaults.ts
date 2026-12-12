@@ -1029,10 +1029,13 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
 
           const makeItem = (recEntry: Entry, att: Attachment): MediaViewerItem => {
             const fetchRaw = (segPath: string) => async (): Promise<{ type: string; bytes: ArrayBuffer }> => {
+              // what the viewer draws (a picture, text, a sound) is held whole in memory: capped. Another file is only
+              // saved or shared, as it is
+              const drawn = att.kind === "image" || att.kind === "text" || att.kind === "audio";
               const pull = async () => {
-                if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
+                if (drawn && segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
                 const blob = await deps.file!(vault, segPath);
-                const bytes = await cappedBytes(blob);
+                const bytes = drawn ? await cappedBytes(blob) : await blob.arrayBuffer();
                 return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes };
               };
               if (deps.mediaCache && (att.kind === "image" || att.kind === "text" || att.kind === "audio")) {

@@ -388,16 +388,26 @@ function readUploadManifest(raw: unknown): { name: string; type: string; size: n
   return { name: raw.name, type: raw.type, size: raw.size, parts };
 }
 
+const pathOfRow = (row: unknown): unknown => (row && typeof row === "object" ? (row as Record<string, unknown>).path : row);
 const createdAtOf = (row: unknown): unknown => {
   const o = row as Record<string, unknown> | null;
   return o && typeof o === "object" ? o.createdAt ?? o.created_at : undefined;
 };
 /** A record's recordings sent in parts, each its parts in order. Parts carry only their number (`segment_index`), so
  *  in the order the hub lists them a part numbered no higher than the one before starts another recording. */
-export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number | null | undefined, createdOf: (row: T) => unknown = createdAtOf): T[][] {
-  const parts = rows.flatMap((row) => { const index = indexOf(row); return typeof index === "number" ? [{ row, index, at: createdOf(row) }] : []; });
-  // in the order they were sent, where the hub says when each came (a part goes up after the one before it)
-  if (parts.every((p) => typeof p.at === "string" && p.at)) parts.sort((a, b) => (a.at as string).localeCompare(b.at as string));
+export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number | null | undefined, createdOf: (row: T) => unknown = createdAtOf, pathOf: (row: T) => unknown = pathOfRow): T[][] {
+  // a part attached twice (an attach tried again after a lost answer) is one part
+  const seen = new Set<unknown>();
+  const parts = rows.flatMap((row) => {
+    const index = indexOf(row), path = pathOf(row);
+    if (typeof index !== "number" || seen.has(path)) return [];
+    seen.add(path);
+    return [{ row, index, at: createdOf(row) }];
+  });
+  // in the order they were sent, where the hub says when each came (a part goes up after the one before it; parts sent
+  // in the same second by their number). Where it doesn't, the record's parts are one recording, by their number.
+  if (parts.every((p) => typeof p.at === "string" && p.at)) parts.sort((a, b) => (a.at as string).localeCompare(b.at as string) || a.index - b.index);
+  else return parts.length ? [parts.sort((a, b) => a.index - b.index).map((p) => p.row)] : [];
   const runs: { row: T; index: number }[][] = [];
   let run: { row: T; index: number }[] | null = null;
   for (const { row, index } of parts) {

@@ -198,6 +198,10 @@ describe("the website's parachute", () => {
     await vault.view("n1", txt);
     await vi.waitFor(() => expect(document.querySelector("[role=dialog][aria-label^='Viewing']")).not.toBeNull(), { timeout: 5000 });
     await vi.waitFor(() => expect(document.querySelector(".mv-text")?.textContent).toBe("abcdefghij"));
+    // unlinked: what was read through that link leaves the page
+    linkClient(null);
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog][aria-label^='Viewing']")).toBeNull());
+    linkClient(vc, "home");
     closeMediaViewer();
 
     // vault.detach removes attachment

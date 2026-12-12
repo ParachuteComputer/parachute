@@ -100,6 +100,13 @@ describe("Shell audio player controller", () => {
     const segs = audioSegmentPaths("2026-12-11/part0.webm", listed);
     expect(segs).toEqual(["2026-12-11/part0.webm", "2026-12-11/part1.webm", "2026-12-11/part2.webm"]);
     expect(audioSegmentPaths("2026-12-11/other1.webm", listed)).toEqual(["2026-12-11/other0.webm", "2026-12-11/other1.webm"]);
+    // a part attached twice is one part; with no created_at the record's parts are one recording, by number
+    expect(audioSegmentPaths("2026-12-11/p0.webm", [
+      { path: "2026-12-11/p1.webm", segment_index: 1 },
+      { path: "2026-12-11/p0.webm", segment_index: 0 },
+      { path: "2026-12-11/p1.webm", segment_index: 1 },
+      { path: "2026-12-11/p2.webm", segment_index: 2 },
+    ])).toEqual(["2026-12-11/p0.webm", "2026-12-11/p1.webm", "2026-12-11/p2.webm"]);
 
     const fetched: string[] = [];
     await ctrl.play({
@@ -132,6 +139,12 @@ describe("Shell audio player controller", () => {
     expect(ctrl.getSnapshot().active?.status).toBe("ended");
     expect(ctrl.getSnapshot().active?.duration).toBe(15);
     expect(fetched).toEqual(segs);
+    // moved back within its last part after the end: paused there, so Play goes on from it
+    await ctrl.seek(12);
+    expect(ctrl.getSnapshot().active?.status).toBe("paused");
+    await ctrl.resume();
+    expect(ctrl.getSnapshot().active?.segmentIndex).toBe(2);
+    expect(made[0].currentTime).toBe(2);
     // every part on the one element a tap let play (a new one, started from an `ended`, may be refused on iOS)
     expect(made).toHaveLength(1);
   });
@@ -169,7 +182,7 @@ describe("Shell audio player controller", () => {
           ? { id: "r1", path: "Journal/Today" }
           : { id: "r2", path: "Private/Secret" },
         attachments: async (id) => id === "r1"
-          ? [{ id: "a1", path: "2026-12-11/long.webm", mimeType: "audio/webm", metadata: { name: "Long memo.webm" } }]
+          ? [{ id: "a1", path: "2026-12-11/long.webm", mimeType: "audio/webm", metadata: { name: "Long memo.webm" } }, { id: "a9", path: "2026-12-11/clip.webm", mimeType: "video/webm" }]
           : [{ id: "a2", path: "2026-12-11/secret.webm", mimeType: "audio/webm" }],
         file: fileSpy,
       },
@@ -191,11 +204,28 @@ describe("Shell audio player controller", () => {
     await vi.waitFor(() => expect(ctrl.getSnapshot().active?.status).toBe("playing"));
     expect(fileSpy).toHaveBeenCalledTimes(1);
 
+    // a .webm the hub lists as a video plays its sound (the Note draws it as a Player)
+    const asVideo = await router.call("audio", "play", { id: "r1", path: "2026-12-11/clip.webm" }, grant);
+    expect(asVideo.name).toBe("clip.webm");
+    await vi.waitFor(() => expect(ctrl.getSnapshot().active?.path).toBe("2026-12-11/clip.webm"));
+    await router.call("audio", "play", { id: "r1", path: "2026-12-11/long.webm" }, grant);
+
     // Replaying uses mediaCache instead of fetching again
     await router.call("audio", "play", { id: "r1", path: "2026-12-11/long.webm" }, grant);
     await vi.waitFor(() => expect(ctrl.getSnapshot().active?.status).toBe("playing"));
-    expect(fileSpy).toHaveBeenCalledTimes(1);
+    expect(fileSpy).toHaveBeenCalledTimes(2); // long.webm once (then from the cache), clip.webm once
     mod.stop();
+  });
+
+  it("an applet that can't see the sound playing is told so once, not on every tick", async () => {
+    const made: FakeAudio[] = [];
+    const ctrl = createShellAudioController(() => { const a = new FakeAudio(); made.push(a); return a; });
+    const told: unknown[] = [];
+    const other = createAudioModule({ vaultKey: "work", subject: "applet:other", player: ctrl, vaultDeps: { getNote: async () => null as never }, emit: (_e, d) => told.push(d) });
+    await ctrl.play({ key: "home\0r1\0a.webm", vault: "home", recordId: "r1", path: "2026-12-11/a.webm", name: "A", originSubject: "applet:journal", segments: [{ path: "2026-12-11/a.webm", fetchBytes: async () => ({ type: "audio/webm", bytes: makeWebm() }) }] });
+    for (let i = 0; i < 20; i++) { made[0].currentTime = i / 4; made[0].emit("timeupdate"); }
+    expect(told).toEqual([null]);
+    other.stop();
   });
 
   it("PlayingLine mini-bar renders track name, time, and Play/Pause/Stop controls", () => {

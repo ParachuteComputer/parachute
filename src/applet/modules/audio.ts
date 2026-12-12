@@ -117,6 +117,7 @@ export function createAudioModule(deps: AudioModuleDeps): UniModule & { stop(): 
       if (!deps.local) return null;
       const hit = await deps.local.file(recordId, segPath, granted);
       if (hit === "not_kept") return null;
+      if (hit.bytes.byteLength > SHELL_AUDIO_MAX) throw new ContractError(ERROR_CODES.tooLarge, "audio file is too large to play");
       const verified = playableAudioMagicType(hit.bytes);
       if (!verified) throw new ContractError(ERROR_CODES.outOfScope, "not a playable audio file");
       return { type: verified, bytes: hit.bytes };

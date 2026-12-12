@@ -1998,17 +1998,22 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               const tryLocal = async () => {
                 if (!opts.local) return null;
                 const hit = await opts.local.file(recEntry.note.id, segPath, granted);
-                return hit === "not_kept" ? null : hit;
+                if (hit === "not_kept") return null;
+                if (drawn && hit.bytes.byteLength > MEDIA_MAX) throw new Error(TOO_LARGE);
+                return hit;
               };
+              // what the viewer draws (a picture, text, a sound) is held whole in memory: capped. Another file is only
+              // saved or shared, as it is
+              const drawn = att.kind === "image" || att.kind === "text" || att.kind === "audio";
               if (opts.local?.isOffline?.()) {
                 const hit = await tryLocal();
                 if (hit) return hit;
               }
               if (!deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen reads no files");
               const pull = async () => {
-                if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
+                if (drawn && segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
                 const blob = await deps.file!(segPath);
-                const bytes = await cappedBytes(blob);
+                const bytes = drawn ? await cappedBytes(blob) : await blob.arrayBuffer();
                 return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes };
               };
               try {

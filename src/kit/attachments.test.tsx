@@ -146,6 +146,20 @@ describe("Attachment kit parts & useAttachments", () => {
     expect(screen.getByText(/20:00/)).toBeTruthy();
   });
 
+  it("<Attachments onRemove> offers Remove on pictures too, and reads the list again after", async () => {
+    let list = [photo1, doc];
+    const attachments = vi.fn(async () => list);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { attachments, file: vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" })), view: vi.fn(async () => null) },
+    };
+    const onRemove = vi.fn(async () => { list = [doc]; });
+    render(<Attachments record="r1" onRemove={onRemove} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove p1.png" }));
+    await waitFor(() => expect(onRemove).toHaveBeenCalledWith(photo1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "View p1.png" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Remove report.pdf" })).toBeTruthy();
+  });
+
   it("<Attachment> renders thumb/row/full using { width } thumbnails for images and opens viewer on tap", async () => {
     const fileMock = vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" }));
     const viewMock = vi.fn(async () => null);
