@@ -282,6 +282,14 @@ export const isOfflineFailure = (e: unknown): boolean => {
   if (o.status === 0 || o.status === 502 || o.status === 503 || o.status === 504) return true;
   return typeof o.message === "string" && /failed to fetch|load failed|networkerror|network error|unreachable|offline|internetdisconnected/i.test(o.message);
 };
+/** The hub answered, and the record isn't there (deleted, or never was): not the hub out of reach. */
+const goneOnline = (e: unknown): boolean => {
+  if (isOfflineFailure(e) || !e || typeof e !== "object") return false;
+  const o = e as { status?: unknown; name?: unknown; message?: unknown };
+  return o.status === 404 || o.name === "VaultNotFoundError" || (typeof o.message === "string" && /\bnot.?found\b|\b404\b/i.test(o.message));
+};
+/** A change to a record the hub says is gone, said as that rather than as being offline (T-700). */
+export const NOTE_DELETED = "This note was deleted";
 /** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
  *  wrote the applet learns the cause (11-29 walk: a type the card didn't name came back as "Vault rejected the token"). */
 const NOT_NAMED = "This applet's card doesn't let it give a record that type or tag: name it in fields.opens for this folder";
@@ -1335,7 +1343,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let note: VaultNote | null = ob.created(ref);
           if (!note) {
             const d: Reads = deps.kept ?? deps;
-            try { note = await getNote(ref, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = null; }
+            try { note = await getNote(ref, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; if (goneOnline(e)) throw new ContractError(ERROR_CODES.failed, NOTE_DELETED); note = null; }
           }
           if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
           const viaVaults = ob.createdViaVaults?.(ref) === true;

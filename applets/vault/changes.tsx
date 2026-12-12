@@ -80,7 +80,7 @@ export function ChangeView({ v, c, all, canWrite, done, sides, puts, put }: { v:
   const later = all.filter((x) => x.id === c.id && x.at > c.at && x.key !== c.key);
   const back = putBackOf(c, all, puts);
   const takes = c.op === "created" || !!c.recreated;
-  // a record made here isn't taken away here (the module refuses it): it is the person's own
+  // a record made here isn't taken away here (the module refuses it): it is the person's own (its Delete is on the note)
   const go = async () => {
     setBusy(true);
     try {

@@ -33,8 +33,9 @@
 //                                              tags?} or null (made by it; deleted by it)
 //     restore({vault, id, ix, if_updated_at?}) put a record back as version ix holds it (a deleted one comes back):
 //                                              a change of its own, kept in history; never rewrites it
-//     remove({vault, id, if_updated_at})       take away a record another app or AI made, or one a put back re-made
-//                                              (putting it back): a plain delete, its tombstone kept; nothing else
+//     remove({vault, id, if_updated_at, ask?}) take away a record another app or AI made, or one a put back re-made
+//                                              (putting it back); with `ask` (the person's own Delete) any, only after
+//                                              their yes on the app's own sheet. A plain delete, its tombstone kept; never the app's own
 //     update({vault, id, bytes})               a change, as JSON text in bytes (past the 8 KB a call carries):
 //                                              {if_updated_at, if_body_rev?, body?, fields?, types?: {add?, remove?}, tags?: {add?, remove?}}
 //     create({vault, bytes})                   a new record: {path, body, types?, fields?, tags?}
@@ -102,6 +103,7 @@ import type { Words } from "../../vault/words";
 import type { WorkingRuleItem } from "../../vault/manage";
 import { isAppOwn, titleOf } from "../../vault/notes";
 import { linksOf, type LinkGroup } from "../../vault/links";
+import { isOfflineFailure, NOTE_DELETED } from "./vault.ts";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
@@ -704,17 +706,24 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
 
   /** The vault's types and tags. `shows`: only to draw a record (which names are types), from the copy kept of the read
    *  where the shell keeps one; never for what a change is judged on (the types that publish). */
-  async function types(vault: string, shows = false, via?: (vault: string, path: string) => Promise<unknown>): Promise<TypeRow[]> {
+  async function types(vault: string, shows = false, via?: (vault: string, path: string) => Promise<unknown>, withTags = false): Promise<TypeRow[]> {
     const door = await deps.door(vault);
     const path = door === "records" ? "/types?include_schema=true" : "/tags?include_schema=true";
-    const raw = await (via ? via(vault, path) : shows && deps.read ? deps.read(vault, path) : deps.request(vault, "GET", path));
-    const rows = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.tags) ? raw.tags : [];
-    const out: TypeRow[] = rows.flatMap((r: unknown) => {
+    const get = (p: string) => (via ? via(vault, p) : shows && deps.read ? deps.read(vault, p) : deps.request(vault, "GET", p));
+    const rowsOf = (raw: unknown): unknown[] => (Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.tags) ? raw.tags : []);
+    const out: TypeRow[] = rowsOf(await get(path)).flatMap((r: unknown) => {
       if (!plain(r) || typeof r.name !== "string") return [];
       const fields = plain(r.fields) ? r.fields as TypeRow["fields"] : plain(r.schema) && plain((r.schema as Record<string, unknown>).fields) ? (r.schema as { fields: TypeRow["fields"] }).fields : {};
       const kind = r.kind === "type" || (r.kind === undefined && Object.keys(fields).length > 0) ? "type" : "tag";
       return [{ name: r.name, kind, count: typeof r.count === "number" ? r.count : 0, description: strOr(r.description), fields }];
     });
+    // on schema 34 the types door may list types alone: the vault's plain #tags are /tags' (T-700), each name there that
+    // isn't listed already. Asked for the list a person reads (`withTags`), not for the checks that read the names
+    if (withTags && door === "records" && (await deps.shape?.(vault).catch(() => null)) === "v34") {
+      const listed = new Set(out.map((t) => t.name));
+      const more = rowsOf(await get("/tags").catch(() => null));
+      for (const r of more) if (plain(r) && typeof r.name === "string" && !listed.has(r.name)) { listed.add(r.name); out.push({ name: r.name, kind: "tag", count: typeof r.count === "number" ? r.count : 0, description: strOr(r.description), fields: {} }); }
+    }
     // a plain `skill` type is the vault's working rules only below schema 34: on 34 it is a type the person made, and
     // an unknown shape says nothing (never relabelled on a guess)
     const skill = out.find((t) => t.name === "skill" && t.kind === "type");
@@ -860,7 +869,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         run: async (p) => { if (!deps.openOther) throw new ContractError(ERROR_CODES.notGranted); await deps.openOther(p.ref); return { ok: true }; } },
       types: {
         cap: null, validate: one(vaultOnly()),
-        run: async ({ vault }: { vault: string }, _s, ctx) => { held(vault); ctx.charge(1); return types(vault).catch((e) => { throw failed(e); }); },
+        run: async ({ vault }: { vault: string }, _s, ctx) => { held(vault); ctx.charge(1); return types(vault, false, undefined, true).catch((e) => { throw failed(e); }); },
       },
       // T-476: the folders that hold notes of no type, in one read of the vault (not paged out of its notes): [{ name, count }].
       // `under` a folder ("Notion/"): the folders in it, named in full ("Notion/Wren's notes"); a vault from before it
@@ -1230,24 +1239,30 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       },
       remove: {
         cap: null,
-        validate: one((p) => (vaultOnly(["id", "if_updated_at"])(p) && typeof p.id === "string" && ID.test(p.id) && str(p.if_updated_at, 64) ? p as { vault: string; id: string; if_updated_at: string } : null)),
-        async run({ vault, id, if_updated_at }: { vault: string; id: string; if_updated_at: string }, _s, ctx) {
+        validate: one((p) => (vaultOnly(["id", "if_updated_at", "ask"])(p) && typeof p.id === "string" && ID.test(p.id) && str(p.if_updated_at, 64) && (p.ask === undefined || p.ask === true) ? p as { vault: string; id: string; if_updated_at: string; ask?: true } : null)),
+        async run({ vault, id, if_updated_at, ask }: { vault: string; id: string; if_updated_at: string; ask?: true }, _s, ctx) {
           held(vault); ctx.charge(4);
           let now: Rec & { extension?: unknown };
           try { now = await getRec(vault, id, false); } catch (e) { throw failed(e); }
           if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: no applet changes it");
           if (if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           const door = await deps.door(vault);
-          // only what putting back takes away: a record another app or AI made (not this device's Parachute, not one with no
-          // maker recorded), or one a put back re-made from deletion (its newest version a restore right after a delete).
-          // A vault that answers no history at all (404) deletes nothing here. One with history turned off still answers (no
+          // what putting back takes away goes without asking: a record another app or AI made (not this device's Parachute,
+          // not one with no maker recorded), or one a put back re-made from deletion (its newest version a restore right
+          // after a delete). A vault that answers no history at all (404) deletes nothing here. One with history turned off still answers (no
           // versions), so there a delete is for good: docs/VAULT.md gap 12.
           let rows: Record<string, unknown>[];
           try { const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(now.id)}/versions?limit=2`); rows = (plain(raw) && Array.isArray(raw.versions) ? raw.versions : []).filter(plain); }
           catch { throw refuse("this vault keeps no history: a record deleted here couldn't be put back"); }
           const recreated = rows[0]?.op === "restore" && rows[1]?.op === "delete";
           const maker = now.createdVia ?? null;
-          if (!recreated && (!maker || isSelf(deps.self?.(vault) ?? null, maker))) throw refuse("only a record another app or AI made, or one a put back brought back, is taken away here");
+          // the person's own (or one with no maker recorded) is never taken away by putting back; any the person deletes
+          // (`ask`: a note's Delete) goes only after their yes on the app's own sheet, during a tap of theirs (T-700)
+          if (!ask && !recreated && (!maker || isSelf(deps.self?.(vault) ?? null, maker))) throw refuse("only a record another app or AI made, or one a put back brought back, is taken away here");
+          if (ask) {
+            const v = held(vault);
+            await askFirst(deps, { title: `Delete “${sheetText(now.path)}”?`, body: `It goes from ${sheetText(v.name)}. Changes can put it back.${isPublic(now) ? " Its link stops working." : ""}`, act: "Delete" });
+          }
           // a plain delete: the vault keeps its tombstone, so it can be put back in turn
           try { await deps.request(vault, "DELETE", `/${door}/${encodeURIComponent(now.id)}`); return { removed: true }; } catch (e) { throw failed(e); }
         },
@@ -1372,7 +1387,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const own = deps.outbox.ownCreate?.(vault, id) ?? null;
           let now: Rec | null = null;
           if (!own) {
-            try { now = await getRec(vault, id, false, true); } catch { now = null; }
+            // (the hub answered that it is gone: said as deleted, not as being offline)
+            try { now = await getRec(vault, id, false, true); } catch (e) { if (gone(e) && !isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, `not_found: ${NOTE_DELETED.toLowerCase()}`); now = null; }
             if (!now) throw refuse("it can be changed offline only once it has been read on this device");
             if (guarded(now) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
             if (isPublic(now)) throw refuse("published notes are saved while your vault can be reached");

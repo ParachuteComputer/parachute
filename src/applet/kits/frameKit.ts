@@ -847,7 +847,8 @@ export const FRAME_KIT = String.raw`(function () {
       changes: function (vault, since, offset) { return call("vaults", "changes", offset ? { vault: vault, since: since, offset: offset } : { vault: vault, since: since }); },
       compare: function (vault, id, before, after) { return call("vaults", "compare", { vault: vault, id: id, before: before === undefined ? null : before, after: after === undefined ? null : after }); },
       restore: function (vault, id, ix, ifUpdatedAt) { return call("vaults", "restore", ifUpdatedAt ? { vault: vault, id: id, ix: ix, if_updated_at: ifUpdatedAt } : { vault: vault, id: id, ix: ix }); },
-      remove: function (vault, id, ifUpdatedAt) { return call("vaults", "remove", { vault: vault, id: id, if_updated_at: ifUpdatedAt }); },
+      // (o.ask: the person's own Delete, which asks on the app's own sheet whoever made it)
+      remove: function (vault, id, ifUpdatedAt, o) { return call("vaults", "remove", o && o.ask ? { vault: vault, id: id, if_updated_at: ifUpdatedAt, ask: true } : { vault: vault, id: id, if_updated_at: ifUpdatedAt }); },
       update: function (vault, id, change) { return call("vaults", "update", { vault: vault, id: id, bytes: new TextEncoder().encode(JSON.stringify(change)).buffer }); },
       create: function (vault, rec) { return call("vaults", "create", { vault: vault, bytes: new TextEncoder().encode(JSON.stringify(rec)).buffer }); },
       queue: function (vault, r, o) {

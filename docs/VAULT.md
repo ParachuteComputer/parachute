@@ -140,7 +140,8 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   record comes back at its tombstone's place, or not at all when another record is there now ("another record is at its
   place now"). Taking away a record is a plain delete, and `vaults.remove` does only that: a record another app or AI made
   (its `createdVia` is a writer other than this device's Parachute), or one a put back re-made from deletion, in a vault
-  that keeps history; never the person's own records made here. Core's DELETE takes no `if_updated_at`, so a write in
+  that keeps history. The person's own records (made here, or with no maker recorded) go only after their yes on the
+  app's own sheet: a note's Delete in Vault (T-700), and Changes can put it back. Core's DELETE takes no `if_updated_at`, so a write in
   the moment between the check and the delete goes with it (its tombstone keeps it). Which change a later put back
   undid isn't kept by the vault, so a change shows "put back since" when the record's very next change undid it, or this
   device put it back.

@@ -393,7 +393,8 @@ declare module "parachute" {
     changes(vault: string, since: string, offset?: number): Promise<unknown>;
     compare(vault: string, id: string, before: number | null, after: number | null): Promise<unknown>;
     restore(vault: string, id: string, ix: number, ifUpdatedAt?: string): Promise<unknown>;
-    remove(vault: string, id: string, ifUpdatedAt: string): Promise<unknown>;
+    /** `ask`: the person's own Delete, which asks on the app's own sheet first (whoever made it) */
+    remove(vault: string, id: string, ifUpdatedAt: string, o?: { ask?: true }): Promise<unknown>;
     /** A write kept on this device until `vault` can be reached (as `vault.queue`, anywhere it may write there): judged
      *  as `create` / `update` are. Not on an app before 12-11. */
     queue?(vault: string, rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; path?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[]; madeAt?: string }): Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }>;
