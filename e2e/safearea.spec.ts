@@ -3,11 +3,13 @@
 // pinned to its foot (Rooms) sits right above the bar (T-683: Daylight showed ~100px blank at rest, more with the
 // keyboard up). Across a phone, the Daylight DC-1 both ways round, a tablet and a wide screen with the sidebar; with
 // and without safe-area insets (Android pads the WebView itself and reports none, MainActivity.kt; iOS and edge-to-edge
-// browsers report them); and as a WebView older than Chromium 108 reads the stylesheet (the Daylight DC-1): each dvh
-// declaration and each :has() rule dropped. Chromium here reports no insets, so the stylesheet is served with each
-// env(safe-area-inset-*) as a fixed length.
+// browsers report them); and as a WebView older than Chromium 108 reads the stylesheet (the Daylight DC-1): @supports
+// blocks for newer features dropped, :has() rules dropped, non-var() dvh declarations dropped, and unguarded var()+dvh
+// declarations replaced with `unset` (CSS Variables Level 1 §3 IACVT). Chromium here reports no insets, so the
+// stylesheet is served with each env(safe-area-inset-*) as a fixed length.
 import { expect, test } from "./test";
 import { VAULT } from "./hub";
+import { asOldWebView, hasNewerCss } from "./oldwebview";
 import type { Page } from "@playwright/test";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -15,9 +17,8 @@ test.use({ storageState: "e2e/.signed-in.json" });
 type Insets = { top: number; bottom: number; left: number; right: number };
 const NONE: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
 const EDGE: Insets = { top: 24, bottom: 34, left: 0, right: 0 };
-const withInsets = (css: string, insets: Insets) => css.replace(/env\(safe-area-inset-(top|bottom|left|right)\)/g, (_, side: keyof Insets) => `${insets[side]}px`);
-/** The stylesheet as a WebView older than Chromium 108 reads it: each dvh declaration gone, each rule with :has() too. */
-const asOldWebView = (css: string) => css.replace(/([{;]\s*)[\w-]+\s*:[^;{}()]*(?:\([^;{}]*\))?[^;{}]*\ddvh\b[^;{}]*;?/g, "$1").replace(/[^{};]*:has\([^{}]*\{[^{}]*\}/g, "");
+const withInsets = (css: string, insets: Insets) =>
+  css.replace(/env\(safe-area-inset-(top|bottom|left|right)(?:,\s*[^)]+)?\)/g, (_, side: keyof Insets) => `${insets[side]}px`);
 
 /** How far the page scrolls past the screen: 0 when it fits. */
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
@@ -65,8 +66,8 @@ for (const [where, width, height] of VIEWPORTS)
           const res = await route.fetch();
           const css = await res.text();
           let body = withInsets(css, insets);
-          if (old) { body = asOldWebView(body); expect(body, "an older WebView's stylesheet has no dvh, no :has()").not.toMatch(/\ddvh\b|:has\(/); }
-          served ||= body !== css;
+          served ||= body !== css || (old && hasNewerCss(css));
+          if (old) { body = asOldWebView(body); expect(body, "an older WebView's stylesheet has no dvh/svh/lvh, color-mix(), light-dark(), or :has()").not.toMatch(/\d[dsl]v(?:h|w|i|b|min|max)\b|color-mix\(|light-dark\(|:has\(/i); }
           await route.fulfill({ response: res, body });
         });
         await page.setViewportSize({ width, height });
