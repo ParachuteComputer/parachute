@@ -29,11 +29,14 @@
   --rn-ink: var(--text, #1d1a16); --rn-ink-2: var(--muted, #5e574d); --rn-ink-3: var(--muted, #6f675b);
   --rn-accent: var(--accent, #4f6b3a); --rn-paper: var(--surface, #fbf8f1); --rn-ground: var(--surface, #f2ede2);
   --rn-line: var(--line, rgba(29, 26, 22, .12)); --rn-line-strong: var(--line, rgba(29, 26, 22, .26));
-  --rn-sunk: color-mix(in srgb, var(--line, #d8d2c4) 45%, var(--surface, #fbf8f1));
+  --rn-sunk: var(--fill, #e9e3d5);
   --rn-serif: var(--serif, "Cormorant Garamond", Georgia, serif); --rn-display: var(--serif, "Cormorant Garamond", Georgia, serif);
   --rn-ui: var(--sans, Inter, system-ui, sans-serif); --rn-mono: var(--mono, ui-monospace, monospace);
   /* Parachute: the one focus ring, in the accent (black on a slow, e-ink screen, as the renderer's own) */
   --rn-focus: var(--accent, #4f6b3a);
+}
+@supports (color: color-mix(in srgb, black, white)) {
+  .rn-theme-uni .rn, .rn-theme-uni.rn { --rn-sunk: color-mix(in srgb, var(--line, #d8d2c4) 45%, var(--surface, #fbf8f1)); }
 }
 @media (update: slow) { .rn-theme-uni .rn, .rn-theme-uni.rn { --rn-focus: #000; } }
 .rn-ink .rn, .rn.rn-ink, [data-screen="ink"] .rn {
