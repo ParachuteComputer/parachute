@@ -181,7 +181,7 @@ test("journal: a voice entry, recorded on the shell's sheet, attached to its not
 
     // in the vault: the Uni app's voice entry, its recording attached and transcription asked of the hub
     const rows = await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&include_metadata=true&limit=50`) as { id: string; path: string; content?: string; metadata?: Record<string, unknown> }[];
-    const voiced = rows.filter((r) => r.metadata?.transcribe_stub === true);
+    const voiced = rows.filter((r) => r.metadata?.source === "voice" || r.metadata?.transcribe_stub === true);
     expect(voiced).toHaveLength(1);
     made.push(voiced[0].id);
     expect(voiced[0].path).toMatch(/^Journal\/\d{4}\/\d{2}-\d{2}\/\d{2}-\d{2}(-\d{2})?$/);
