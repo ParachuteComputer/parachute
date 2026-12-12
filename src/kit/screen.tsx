@@ -134,14 +134,16 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
   // what you write in (a Write with `dock`) is pinned at the page's foot: not in a frame drawn at its content's height,
   // which has no foot of its own (there it sits in place)
   const [dock, setDock] = useState<HTMLElement | null>(null);
+  const [docked, setDocked] = useState(false);
   const sized = sizedFrame();
-  // the page ends above the strip, by its height (it grows as a line grows)
+  // the page ends above the strip, by its height (it grows as a line grows). Something in the strip marks the page
+  // `pa-has-dock`: a class, not :has(), which a WebView older than Chromium 105 (the Daylight DC-1) doesn't read
   useLayoutEffect(() => {
     const main = dock?.parentElement;
     if (!dock || !main || typeof ResizeObserver !== "function") return;
-    const ro = new ResizeObserver(() => main.style.setProperty("--pa-dock-h", `${dock.offsetHeight}px`));
+    const ro = new ResizeObserver(() => { main.style.setProperty("--pa-dock-h", `${dock.offsetHeight}px`); setDocked(dock.firstChild !== null); });
     ro.observe(dock);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); setDocked(false); };
   }, [dock]);
   // shown again (the app keeps an applet running while the person is elsewhere): a place that opens somewhere opens
   // there, its top (a home) or its foot (a conversation's newest); the first time, too
@@ -161,7 +163,7 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
     return () => { if (typeof off === "function") off(); ro?.disconnect(); removeEventListener("scroll", scrolled); removeEventListener("resize", shrunk); };
   }, [start, sized]);
   return (
-    <main className={`pa-page${wide ? " pa-wide" : ""}${className ? ` ${className}` : ""}`} data-start={start}>
+    <main className={`pa-page${wide ? " pa-wide" : ""}${docked ? " pa-has-dock" : ""}${className ? ` ${className}` : ""}`} data-start={start}>
       {reach.offline && reach.at !== null && <p className="pa-stale" role="status">Offline · as of {readAt(reach.at)}</p>}
       {on && (pull > 0 || busy) && <div className="pa-pull" style={{ height: busy ? PULL * 0.6 : pull * 0.6 }} role="status">{busy ? "Reading again…" : pull >= PULL ? "Let go to read again" : "Pull to read again"}</div>}
       {(title || kicker || aside || back) && (

@@ -293,13 +293,13 @@ select.pa-finput { appearance: auto; }
 
 /* Docked Write & scrolling Pages */
 @layer parachute.parts {
-.pa-page:has(> .pa-dock:not(:empty)) { padding-bottom: calc(var(--pa-dock-h, 64px) + var(--pad)); }
+.pa-page.pa-has-dock { padding-bottom: calc(var(--pa-dock-h, 64px) + var(--pad)); }
 .pa-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; box-sizing: border-box; max-width: inherit; margin: 0 auto;
   padding: 8px var(--pad) calc(8px + env(safe-area-inset-bottom, 0px)); border-top: var(--divider-w) solid var(--line); background: var(--ground); }
 .pa-dock:empty { display: none; }
 .pa-wide > .pa-dock > .pa-write { max-width: var(--measure); margin-inline: auto; }
 :root[data-sized] .pa-dock { position: static; padding-inline: 0; border-top: 0; background: none; }
-:root[data-sized] .pa-page:has(> .pa-dock:not(:empty)) { padding-bottom: calc(var(--pad) * 4); }
+:root[data-sized] .pa-page.pa-has-dock { padding-bottom: calc(var(--pad) * 4); }
 .pa-dock > .pa-write { margin: 0; }
 .pa-pages { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
 @media print { .pa-dock { display: none; } .pa-pages { overflow: visible; } }
