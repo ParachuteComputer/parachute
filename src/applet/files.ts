@@ -1,6 +1,7 @@
 // What the shell's voice, file, link and storage calls accept (docs/design/KEYRING.md "Voice, files, links, storage").
 // Pure: the modules check every call with these, and so do the shell's own answers.
 import { ContractError, ERROR_CODES, hasHidden, plain, stripHidden } from "./contract.ts";
+import { parseTranscribeProgress, parseTranscribeStatus, type TranscribeProgress, type TranscribeStatus } from "../vault/transcription.ts";
 
 /** A file it saves, attaches or is given: 25 MB at most. */
 export const FILE_MAX = 25 * 1024 * 1024;
@@ -217,6 +218,8 @@ export interface Attachment {
   height?: number;
   seconds?: number;
   transcribe?: boolean;
+  transcribeStatus?: TranscribeStatus;
+  transcribeProgress?: TranscribeProgress;
   recordId?: string;
   parts?: number;
   /** A long recording sent part by part (`vault.attachRecording`): this part's number (`segment_index`), from 0. */
@@ -482,6 +485,8 @@ export function normalizeAttachments(
     const seconds = finitePos(item.seconds ?? item.duration ?? meta.seconds ?? meta.duration);
     const seg = item.segment_index ?? item.segmentIndex ?? meta.segment_index ?? meta.segmentIndex;
     const segment = typeof seg === "number" && Number.isInteger(seg) && seg >= 0 ? seg : undefined;
+    const transcribeStatus = parseTranscribeStatus(item.transcribeStatus ?? item.transcribe_status ?? meta.transcribe_status ?? meta.transcribeStatus) ?? undefined;
+    const transcribeProgress = parseTranscribeProgress(item.transcribeProgress ?? item.transcribe_progress ?? meta.transcribe_progress ?? meta.transcribeProgress) ?? undefined;
     out.push({
       id: typeof item.id === "string" ? item.id : null,
       path: sp,
@@ -496,6 +501,8 @@ export function normalizeAttachments(
       ...(seconds !== undefined ? { seconds } : {}),
       ...(note?.id ? { recordId: note.id } : {}),
       ...(segment !== undefined ? { segment } : {}),
+      ...(transcribeStatus !== undefined ? { transcribeStatus } : {}),
+      ...(transcribeProgress !== undefined ? { transcribeProgress } : {}),
     });
   }
   return out;

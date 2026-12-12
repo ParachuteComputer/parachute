@@ -69,7 +69,7 @@ test("a long entry: no ten-minute stop; its parts reach its note while it record
   };
   await expect.poll(atts, { timeout: 40_000 }).toEqual([0, 1]);
   await expect(timer).toContainText("Recording");
-  await expect(sheet).toContainText("Its words are going to Journal as you speak.");
+  await expect(sheet).toContainText(/(Its words are|It's) going to Journal as you speak\./);
   // nothing to take back once its words are on their way: Send finishes it
   await expect(sheet.getByRole("button", { name: "Cancel" })).toHaveCount(0);
   await expect(timer).toContainText(/0:(1[6-9]|2\d)/, { timeout: 20_000 });
@@ -118,7 +118,7 @@ test("a long entry whose send fails after Send comes back with Send again, which
   const rec = await journal(page);
   await rec.click();
   const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
-  await expect(sheet).toContainText("Its words are going to Journal as you speak.", { timeout: 40_000 });
+  await expect(sheet).toContainText(/(Its words are|It's) going to Journal as you speak\./, { timeout: 40_000 });
   await expect(sheet.getByRole("timer")).toContainText(/0:1[3-9]/, { timeout: 20_000 });
   // from now on the hub refuses what is uploaded
   await page.route("**/api/storage/upload", (r) => r.fulfill({ status: 403, body: JSON.stringify({ error: "refused" }) }));
@@ -147,7 +147,9 @@ test("a long entry whose page goes mid-recording comes back with Send again onto
   const rec = await journal(page);
   await rec.click();
   const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
-  await expect(sheet).toContainText("Its words are going to Journal as you speak.", { timeout: 40_000 });
+  await expect(sheet).toContainText(/(Its words are|It's) going to Journal as you speak\./, { timeout: 40_000 });
+  // (its note is made and its first part attached just after the sheet says so: waited for, not read once)
+  await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
   const [note] = await voiced();
   await page.reload();
   await journal(page);

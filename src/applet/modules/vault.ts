@@ -57,6 +57,7 @@ import { linksOf } from "../../vault/links";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
 import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
 import { audioSegmentPaths } from "../../shell/audioPlayer";
+import { parseTranscribeProgress, parseTranscribeStatus, type VaultTranscriptionInfo } from "../../vault/transcription";
 
 export type PathRow = { id: string; path: string | null; extension?: string | null; updatedAt?: string | null };
 /** One end of a link as the hub summarises it (`include_links`). */
@@ -126,6 +127,8 @@ export type VaultDeps = {
   /** The vault's live query for the notes under a folder, without their content: what is there on each (re)connect,
    *  then each change. Returns the function that stops it. Absent: watch is not_granted. */
   watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
+  /** The vault's normalized transcription readiness (cached per session from `GET /api/vault`). */
+  transcription?(): Promise<VaultTranscriptionInfo | null>;
 };
 /** One of the applet's own writes kept on this device until its vault can be reached (vault/outbox, `vault.queue`). */
 export type QueuedRow = { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: string; madeAt: string; last: string | null; recording?: string | null; copy?: { id: string; path: string; of: string } | null };
@@ -1786,8 +1789,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (kind === "audio") {
             const meta = plain(rawEntry.metadata) ? rawEntry.metadata : null;
             // the hub writes a sound's words into its record's own body (its transcription worker, at the
-            // "_Transcript pending_" place) and marks the attachment `transcribe_status`: done, pending or failed
-            const status = typeof meta?.transcribe_status === "string" ? meta.transcribe_status : null;
+            // "_Transcript pending_" place) and marks the attachment `transcribe_status`: done, pending, transcribing or failed
+            const status = parseTranscribeStatus(meta?.transcribe_status);
+            const progress = parseTranscribeProgress(meta?.transcribe_progress);
             // the words as they are now, not a body read before they landed (the note kept 10 s)
             if (status === "done") {
               if (offline) return sliceTextWindow(note.content ?? "", offset, length);
@@ -1797,7 +1801,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             }
             // a list kept on the device doesn't carry how its transcription went
             if (status === null && offline) throw new ContractError(ERROR_CODES.failed, "not on this device");
-            if (status === "pending") throw new ContractError(ERROR_CODES.failed, "its transcript isn't ready yet");
+            if (status === "pending" || status === "transcribing") {
+              throw new ContractError(
+                ERROR_CODES.failed,
+                progress ? `its transcript isn't ready yet (Transcribing ${progress.done} of ${progress.of}…)` : "its transcript isn't ready yet",
+              );
+            }
             if (status === "failed") throw new ContractError(ERROR_CODES.failed, "its transcription failed");
             throw new ContractError(ERROR_CODES.failed, "this sound has no transcript (attach it with transcribe: true)");
           }
@@ -2104,7 +2113,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               try { ref = decodeURIComponent(rest); } catch { return fail(400, "bad_request" as ErrorCode); }
               return await update(ref, req.body, scopes, ctx);
             }
-            if (pathname === "/api/vault") return only(VAULT_PARAMS) ? json(200, "OK", { name: opts.name ?? "vault", scope: granted }) : fail(400, "bad_params");
+            if (pathname === "/api/vault") {
+              if (!only(VAULT_PARAMS)) return fail(400, "bad_params");
+              const tx = deps.transcription ? await deps.transcription().catch(() => null) : null;
+              return json(200, "OK", { name: opts.name ?? "vault", scope: granted, ...(tx ? { transcription: tx } : {}) });
+            }
             // a frame that draws itself again when told (the kit's onFresh) may be answered from the kept copies
             const d: Reads = req.method === "GET" && req.headers?.["x-parachute-redraws"] === "1" && deps.kept ? deps.kept : deps;
             if (pathname === "/api/notes") return await notes(query, granted, ctx, d);

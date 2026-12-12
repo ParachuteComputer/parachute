@@ -374,6 +374,7 @@ select.pa-finput { appearance: auto; }
 .pa-player-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pa-player-time { flex: none; font: var(--fs-label)/1.25 var(--sans); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .pa-player-scrub { width: 100%; margin: 0; accent-color: var(--accent-solid); }
+.pa-player-status { font: var(--fs-label)/1.3 var(--sans); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .pa-player-err { margin: 0; font: var(--fs-label)/1.3 var(--sans); color: var(--danger); }
 .pa-player-tx { display: block; padding-top: 6px; border-top: var(--border-w) solid var(--line); font: var(--fs-small)/1.45 var(--serif, var(--sans)); color: var(--ink); }
 .pa-player-tx-body { display: block; white-space: pre-wrap; }

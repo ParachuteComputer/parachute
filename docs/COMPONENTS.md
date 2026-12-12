@@ -461,6 +461,7 @@ Not drawn in Parts: it opens the app's recorder (`reach: [voice]` on its card).
 | `kind?` | `"primary" \| "plain" \| "quiet"` |
 | `small?` | `boolean` |
 | `children?` | `ReactNode` |
+| `transcribe?` | `boolean` |
 
 ## Actions
 
@@ -992,7 +993,7 @@ A recording made a note: the record is created, the sound attached, your Parachu
 Not drawn in Parts: it writes a record and attaches the recording, so it needs a vault.
 
 ```ts
-voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>): Promise<R>
+voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean }): Promise<R>
 ```
 
 ### useTranscripts
