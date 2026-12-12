@@ -1107,7 +1107,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     let live = true;
     void listAtts(v.key, id).then((rows) => { if (live && Array.isArray(rows)) setAtts(rows); }, () => { if (live) setAtts([]); });
     return () => { live = false; };
-  }, [v.key, id, r?.updatedAt]);
+    // once per record opened, not after each edit: Vault adds no files, and every call counts against the frame's 60 per 10 s
+  }, [v.key, id]);
   const top = useRef<HTMLElement | null>(null);
   // a record opened from a long table comes into view
   // (beside the list its place doesn't move: nothing to bring into view, and the page's head stays)
