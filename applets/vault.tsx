@@ -1177,7 +1177,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const isOffline = (e: unknown) => {
     const err = e as { status?: unknown; code?: unknown; message?: unknown } | null;
     const m = said(e);
-    if (/conflict|not_confirmed|needs_tap|out_of_scope|not_granted|bad_params/.test(m)) return false;
+    // (by its words or its code: a refusal's message may be plain words now)
+    if (/conflict|not_confirmed|needs_tap|out_of_scope|not_granted|bad_params/.test(`${m} ${String(err?.code ?? "")}`)) return false;
     if (typeof err?.status === "number" && err.status >= 400 && err.status < 500) return false;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
     return (typeof err?.status === "number" && [0, 502, 503, 504].includes(err.status))

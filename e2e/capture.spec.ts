@@ -419,6 +419,7 @@ test("a voice note the vault refuses stays on the device (across a reload); Send
   expect(await toastLine.textContent()).not.toMatch(/POST|\/api\/|\{/);
   const kept = page.getByRole("dialog", { name: "Kept recording for Capture" });
   await expect(kept.getByRole("button", { name: "Send again" })).toBeVisible({ timeout: 30_000 });
+  await shot(page, "t700-01-refused-kept");
   const fresh = (await under("Inbox/")).filter((r) => !inboxBefore.has(r.id));
   expect(fresh).toHaveLength(1);
   const note = fresh[0];
@@ -434,6 +435,7 @@ test("a voice note the vault refuses stays on the device (across a reload); Send
   await kept.getByRole("button", { name: "Send again" }).click();
   await expect(kept).toBeHidden({ timeout: 30_000 });
   await expect(frame(page).getByText(/Saved \d+ s of voice to Meeting\./)).toBeVisible({ timeout: 30_000 });
+  await shot(page, "t700-02-sent-again-filed");
   // the speakers hint went with the sound, and the note is filed in Meetings/, not left in Inbox/
   expect(attachBodies.length).toBeGreaterThanOrEqual(1);
   expect(attachBodies[0]).toMatchObject({ transcription: { diarize: true } });
