@@ -202,6 +202,7 @@ export function asJson(x: unknown): unknown {
 // ── Consolidated attachment classification, normalization & verification (T-684 Phase 0.6 + Phase 1) ──
 
 export type AttachmentKind = "image" | "audio" | "video" | "pdf" | "text" | "file";
+export type PickedFile = { name: string; type: string; size: number; file: string };
 
 export interface Attachment {
   id: string | null;
@@ -218,6 +219,8 @@ export interface Attachment {
   transcribe?: boolean;
   recordId?: string;
   parts?: number;
+  /** A long recording sent part by part (`vault.attachRecording`): this part's number (`segment_index`), from 0. */
+  segment?: number;
 }
 
 /** A sound `vault.file` hands over, to play (PICTURES.md "Sounds"): 1 MB at most (a sentence, about a minute; a
@@ -453,6 +456,8 @@ export function normalizeAttachments(
     const width = finitePos(item.width ?? meta.width);
     const height = finitePos(item.height ?? meta.height);
     const seconds = finitePos(item.seconds ?? item.duration ?? meta.seconds ?? meta.duration);
+    const seg = item.segment_index ?? item.segmentIndex ?? meta.segment_index ?? meta.segmentIndex;
+    const segment = typeof seg === "number" && Number.isInteger(seg) && seg >= 0 ? seg : undefined;
     out.push({
       id: typeof item.id === "string" ? item.id : null,
       path: sp,
@@ -466,6 +471,7 @@ export function normalizeAttachments(
       ...(height !== undefined ? { height } : {}),
       ...(seconds !== undefined ? { seconds } : {}),
       ...(note?.id ? { recordId: note.id } : {}),
+      ...(segment !== undefined ? { segment } : {}),
     });
   }
   return out;

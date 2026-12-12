@@ -26,6 +26,8 @@ export const PART_LEVEL = {
   settings: 14, useSettings: 14,
   // offline applets (T-679 Phase 1, docs/design/OUTBOX.md): its writes kept on this device until its vault is reached
   useQueued: 18,
+  // attachments kit parts (T-684 Phase 1 Slice 2): ready-made attachment rendering, gallery, audio player, picker & hook
+  Attachments: 19, Attachment: 19, Gallery: 19, Player: 19, Attach: 19, useAttachments: 19,
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;

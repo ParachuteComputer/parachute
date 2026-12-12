@@ -8,9 +8,12 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUpdateChecks } from "./updates";
 import RecordingLine, { useRecordingWatch } from "./RecordingLine";
+import PlayingLine from "./PlayingLine";
+import { useAudioFront, useAudioPlayer } from "./audioPlayer";
 import { useLive, useSheetRecording } from "./recorder";
 import { plainSubject } from "../services/shellNative";
-import { OutboxLine } from "./Outbox";
+import { OutboxLine, useOutbox } from "./Outbox";
+import { going as outboxGoing, needsYou } from "../vault/outbox/types";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a newer
  *  build. */
@@ -23,9 +26,19 @@ export default function FootLine() {
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
   // an update said takes the line; else what waits to be sent (Outbox.tsx), when anything does
+  const audio = useAudioPlayer().active;
+  const front = useAudioFront();
+  const playing = audio && (audio.status === "loading" || audio.status === "playing" || audio.status === "paused")
+    && (!audio.originSubject || audio.originSubject !== front)
+    ? audio
+    : null;
   const u = useUpdate();
   const updating = u.kind === "offer" && laterAt() < u.offer.at;
-  return recording || (kept && !going) ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <><UpdateLine />{!updating && <OutboxLine />}</>;
+  const waiting = useOutbox().some((i) => outboxGoing(i) || needsYou(i));
+  if (recording || (kept && !going)) return <RecordingLine live={recording} onKept={() => setKept(true)} />;
+  // a sound playing takes the line; a paused one gives it back to an update or what waits to be sent
+  if (playing && (playing.status !== "paused" || (!updating && !waiting))) return <PlayingLine active={playing} />;
+  return <><UpdateLine />{!updating && <OutboxLine />}</>;
 }
 
 function UpdateLine() {

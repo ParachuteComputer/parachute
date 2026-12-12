@@ -61,7 +61,12 @@ import { askVault } from "../vault/signInFlow";
 import { screenOf } from "../applet/manifest";
 import { createRouter } from "../applet/router";
 import { createVaultModule } from "../applet/modules/vault";
+import { createAudioModule, SHELL_AUDIO_MAX } from "../applet/modules/audio";
 import { deviceMediaCache } from "../vault/mediaCache";
+import { openMediaViewer } from "../shell/mediaViewerState";
+import { audioSegmentPaths, playableAudioMagicType, shellAudio } from "../shell/audioPlayer";
+import { bareName, displayNameOfPath, fileKind, mediaType } from "../applet/files";
+import { canVaultsReadRecord } from "../applet/tiers";
 import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
@@ -858,6 +863,8 @@ export default function AppletScreen() {
   const sheets = useShellSheets(() => frameEl.current);
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
+  const shownRef = useRef(kept.shown);
+  shownRef.current = kept.shown;
   // the recorder and the file picker (docs/design/KEYRING.md "Voice, files, links, storage"): stable, as the router keeps them
   // a quick sheet's recording whose send failed, sent again onto its note as the applet's own call (its grant judges it)
   const resendRef = useRef<((note: string, id: string) => Promise<unknown>) | null>(null);
@@ -902,6 +909,7 @@ export default function AppletScreen() {
       // what it manages is its own, and a key's secret is shown on the shell's sheet (vault/manage.ts, ShellSheets.tsx)
       applet: subjectOf(rec.key, entry.noteId), appletName: entry.manifest.name, reveal: (k) => sheetsRef.current.reveal(k),
       go: (path: string) => navRef.current(path), tapped: () => tappingIn(() => frameEl.current),
+      view: (s) => { if (shownRef.current) openMediaViewer(s); },
       // only the vaults it was given (docs/ACCESS.md proposal 5), asked at each call; and the shell's sheet to change
       // that, during a tap in it (`vaults.ask`)
       given: pickNow.given,
@@ -941,8 +949,9 @@ export default function AppletScreen() {
   // (a read answered from a copy may change how old what the frame shows is: told, below)
   const keptRead = useRef<() => void>(() => {});
   const reader = useMemo(() => (rec ? keptReaderFor(rec, () => keptRead.current()) : null), [rec?.key, rec?.issuer]); // eslint-disable-line react-hooks/exhaustive-deps
-  // its folders' live watches (vault.watch) end with the router they were asked of, and with the frame that asked
+  // its folders' live watches (vault.watch) and audio state subscription end with the router
   const vaultModRef = useRef<ReturnType<typeof createVaultModule> | null>(null);
+  const audioModRef = useRef<ReturnType<typeof createAudioModule> | null>(null);
   const router = useMemo(() => (rec && entry && reader ? createRouter([
     // its `here`: this vault
     ((h) => (vaultModRef.current = createVaultModule(vaultDeps(clientFor(h), reader.client),
@@ -952,8 +961,57 @@ export default function AppletScreen() {
         // Tier-2 kept folders & local offline query/file reads strictly under this applet's read scope
         kept: appletKept(h, subjectOf(rec.key, entry.noteId)),
         local: localVaultReads(h),
+        view: (s) => { if (shownRef.current) openMediaViewer(s); },
         // its own long recordings (voice.recordings), for attachRecording
         ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
+    ((h) => (audioModRef.current = createAudioModule({
+      vaultKey: h.key,
+      subject: subjectOf(rec.key, entry.noteId),
+      player: shellAudio,
+      mediaCache: deviceMediaCache(),
+      vaultDeps: vaultDeps(clientFor(h), reader.client),
+      local: localVaultReads(h),
+      emit: (event, data) => sessionNow.current?.sendEvent(event, data),
+      ...(entry.app.includes("vaults") ? {
+        vaultsGiven: pickNow.given,
+        vaultsResolve: async (vaultKey: string, recordId: string, wantPath: string) => {
+          if (!pickNow.given(vaultKey)) throw new ContractError(ERROR_CODES.outOfScope, "not one of the vaults you gave it");
+          const targetVault = findVault(vaultKey);
+          if (!targetVault) throw new ContractError(ERROR_CODES.outOfScope, "vault not found");
+          const c = clientFor(targetVault);
+          const n = await c.getNote(recordId);
+          if (!n || !canVaultsReadRecord({ path: n.path, tags: n.tags })) throw new ContractError(ERROR_CODES.outOfScope, "not readable");
+          const raw = await c.listAttachments(n.id);
+          const list: unknown[] = Array.isArray(raw) ? raw : [];
+          const hit = list.find((a): a is Record<string, unknown> => !!a && typeof a === "object" && (a as Record<string, unknown>).path === wantPath);
+          if (!hit) throw new ContractError(ERROR_CODES.outOfScope, "not attached to this record");
+          const mime = mediaType(hit.mimeType ?? hit.mime_type) ?? "";
+          if (fileKind({ mimeType: mime, path: wantPath }) !== "audio") throw new ContractError(ERROR_CODES.outOfScope, "not an audio attachment");
+          const meta = hit.metadata && typeof hit.metadata === "object" ? hit.metadata as Record<string, unknown> : {};
+          const rawName = typeof hit.filename === "string" && hit.filename.trim() ? hit.filename : typeof meta.name === "string" && meta.name.trim() ? meta.name : null;
+          const name = rawName ? bareName(rawName) : displayNameOfPath(wantPath);
+          const durationHint = typeof hit.seconds === "number" ? hit.seconds : typeof meta.seconds === "number" ? meta.seconds : undefined;
+          const segs = audioSegmentPaths(wantPath, list);
+          const cache = deviceMediaCache();
+          return {
+            recordId: n.id,
+            name,
+            durationHint,
+            segments: segs.map((sp) => ({
+              path: sp,
+              fetchBytes: () => cache.resolve(vaultKey, sp, { isImage: false, kind: "audio-full" }, async () => {
+                const blob = await c.fetchAttachmentBlob(`/api/storage/${sp.split("/").map(encodeURIComponent).join("/")}`);
+                if (blob.size > SHELL_AUDIO_MAX) throw new ContractError(ERROR_CODES.tooLarge, "audio file is too large to play");
+                const bytes = await blob.arrayBuffer();
+                const verified = playableAudioMagicType(bytes);
+                if (!verified) throw new ContractError(ERROR_CODES.outOfScope, "not a playable audio file");
+                return { type: verified, bytes };
+              }),
+            })),
+          };
+        },
+      } : {}),
+    })))(rec),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
       { pick: (accept, multiple, camera) => device.pick(accept, multiple, undefined, undefined, camera), choose: async (accept, multiple, camera) => (await device.choose(accept, multiple, camera)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
@@ -1005,7 +1063,7 @@ export default function AppletScreen() {
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key]); // eslint-disable-line react-hooks/exhaustive-deps
   resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
-  useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
+  useEffect(() => { const m = vaultModRef.current, a = audioModRef.current; return () => { m?.stop(); a?.stop(); }; }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
   const voice = rec && entry?.manifest.reach?.includes("voice") ? longSubjectsOf(rec.key, entry.noteId) : null;
   const voiceKey = voice ? [voice.subject, ...voice.inherits].join("\n") : null;

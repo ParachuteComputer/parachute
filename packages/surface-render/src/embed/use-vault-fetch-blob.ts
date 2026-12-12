@@ -17,7 +17,7 @@ import { type BlobCapableClient, type FetchBlob, vaultClientFetchBlob } from "./
  * `fetchAttachmentBlob` subclass or a base `VaultClient` via
  * `storageUrl` + token) into a {@link FetchBlob} suitable for
  * `<MarkdownView fetchBlob={…}>`, `<NoteRenderer fetchBlob={…}>`,
- * `<VaultImage>`, and `<VaultAudio>`.
+ * and `<VaultImage>`.
  *
  * Memoized on `client` so the returned function is stable across renders
  * (important — `fetchBlob` is an effect dependency in `useBlobObjectUrl`, so

@@ -1,26 +1,27 @@
-# Attachments for applets, and pictures that say what's wrong (T-684 Phase 0.5–0.7 + Phase 1 slice 1)
+# A record's files on screen: one viewer, one player, ready-made parts (T-684 Phase 1 slice 2)
 
-**What is judged:** an applet can attach, list, shrink, read and detach a record's files through one API, against a
-real hub; and a note says plainly why a picture isn't showing. Look at the words under each picture and the answers
-in the probe applet.
+**What is judged:** two lines of applet code (`<Note>` and `<Attachments add />`) show a record's words, its other
+photos as a grid, and its sound as a player; a tap opens the app's own full-screen viewer, and a sound keeps playing
+when the applet is left. Look at: no photo drawn twice, the viewer's swipe, and the line above the bar.
 
 **Run it:** `PARACHUTE_CORE=<parachute-core 0.9.0> WALKTHROUGH_DIR=walkthrough/t684 npx playwright test
-e2e/starter.spec.ts e2e/attachments.spec.ts --project=phone`. It starts a throwaway hub (`e2e/hub.ts`). The
-screenshots below are from that run.
+e2e/attachments.spec.ts --project=phone`. It starts a throwaway hub (`e2e/hub.ts`) and opens the Photo Journal applet
+(`e2e/fixtures/photo-journal.tsx`). The screenshots are from that run. (The hub keeps no name given with a file, so
+files show under the hub's own stored names.)
 
-1. **A picture attached to its note** (`walkthrough/t684/01-attached.png`)
-   Say: "The starter applet draws the picture attached to its note, through `vault.file`, checked by its first bytes."
+1. **Two lines, the whole record** (`walkthrough/t684/06-player.png`)
+   Say: "The note draws its words and the photo written into it. Under it, Attachments shows the two other photos
+   and the voice memo. The photo the note already shows isn't drawn again."
 
-2. **A picture the note links but doesn't hold** (`walkthrough/t684/02-not-attached.png`)
-   Say: "This note links a picture attached to another note. It now says so: 'seedlings on the sill (not attached to
-   this record)'. Both renderers use the same words: not loaded, not attached, couldn't load, and Loading while it comes."
+2. **The app's viewer** (`walkthrough/t684/05-viewer.png`)
+   Say: "A tap on a photo opens the app's own viewer, outside the applet. One of two: swipe or the arrows for the
+   next, plus and minus to zoom, Save to keep a copy. Every applet gets this without writing it."
 
-3. **Attached there too** (`walkthrough/t684/03-attached-there-too.png`)
-   Say: "The applet attaches the same stored picture to this note, with no new bytes, and it draws."
+3. **One sound at a time** (`walkthrough/t684/06-player.png`)
+   Say: "Play goes to the app's one player: any length, fetched by the app, and starting another sound stops this one."
 
-4. **The attachments API in one tap** (`walkthrough/t684/04-attachments-api.png`)
-   Say: "A probe applet attaches a picture and a text file, lists them, asks for a 32-pixel-wide copy made on the
-   device, reads three characters of the text, and detaches the text file. The answer keeps the name it was given;
-   the hub lists the stored file under a name of its own, which is a core change still to come."
+4. **It plays on** (`walkthrough/t684/07-playing-line.png`)
+   Say: "Leave the applet and it keeps playing, with Pause and Stop above the bar."
 
-Not shown: the Save link on a stored file in the app's own note view (unit-tested in `src/frame/views/NoteView.test.tsx`).
+Not shown: text files read in the viewer and an SVG refused as a picture, offered as text or Save (unit-tested in
+`src/shell/mediaViewer.test.tsx`). A website applet draws the same viewer on its own page (`packages/applet-kit/src/web.test.ts`, in jsdom).

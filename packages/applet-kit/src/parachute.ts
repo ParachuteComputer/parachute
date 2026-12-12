@@ -9,6 +9,7 @@ export { settings, useSettings } from "../../../src/kit/settings.ts";
 export { useQueued } from "../../../src/kit/queued.ts";
 export { Fields, Table } from "../../../src/kit/parts-data.tsx";
 export { Note } from "../../../src/kit/parts-note.tsx";
+export { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../../../src/kit/attachments.tsx";
 export { useTheme } from "../../../src/kit/useTheme.ts";
 export { Drawer } from "../../../src/kit/drawer.tsx";
 export { Link, Linked, link } from "../../../src/kit/links.tsx";

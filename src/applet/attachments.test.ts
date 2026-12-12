@@ -768,3 +768,85 @@ describe("an AVIF under a general HEIF brand (review, T-684)", () => {
     expect(imageMagicType(ftyp("mif1", "mif1heicmiaf"))).toBe("image/heic");
   });
 });
+
+describe("vault.view & vaults.view scope, attachment membership & among verification (Phase 1 Slice 2)", () => {
+  it("vault.view enforces read scope and attachment membership, filters out-of-scope among items, and opens viewer at target index", async () => {
+    const opened: { vault: string; items: readonly { recordId: string; attachment: { path: string } }[]; index: number }[] = [];
+    const notes: Record<string, VaultNote> = {
+      r1: { id: "r1", path: "Journal/Trip", content: "", tags: [], metadata: {}, updatedAt: "1" },
+      r2: { id: "r2", path: "Private/Secret", content: "", tags: [], metadata: {}, updatedAt: "1" },
+    };
+    const atts: Record<string, unknown[]> = {
+      r1: [
+        { id: "a1", path: "2026-12-11/one.png", mimeType: "image/png" },
+        { id: "a2", path: "2026-12-11/two.png", mimeType: "image/png" },
+      ],
+      r2: [{ id: "a3", path: "2026-12-11/secret.png", mimeType: "image/png" }],
+    };
+    const deps: VaultDeps = {
+      listPaths: async () => [],
+      search: async () => [],
+      getNote: async (id) => { if (!notes[id]) throw new Error("404"); return notes[id]; },
+      attachments: async (id) => atts[id] ?? [],
+      file: async () => new NodeBlob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" }) as unknown as Blob,
+    };
+    const router = createRouter([createVaultModule(deps, { vaultKey: "home", view: (s) => opened.push(s) })]);
+    const grant = { "vault.read": ["Journal/"] };
+
+    // Out-of-scope record refused
+    await expect(router.call("vault", "view", { id: "r2", path: "2026-12-11/secret.png" }, grant)).rejects.toThrow();
+    // Unattached file refused
+    await expect(router.call("vault", "view", { id: "r1", path: "2026-12-11/missing.png" }, grant)).rejects.toThrow();
+
+    // Valid target with mixed among (includes an out-of-scope record entry which must be dropped)
+    await router.call("vault", "view", {
+      id: "r1",
+      path: "2026-12-11/two.png",
+      among: [
+        "2026-12-11/one.png",
+        { recordId: "r2", path: "2026-12-11/secret.png" },
+        "2026-12-11/two.png",
+      ],
+    }, grant);
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0].items.map((i) => i.attachment.path)).toEqual(["2026-12-11/one.png", "2026-12-11/two.png"]);
+    expect(opened[0].index).toBe(1);
+  });
+
+  it("vaults.view enforces held vault, tier policy, and attachment membership", async () => {
+    const opened: { vault: string; items: readonly { attachment: { path: string } }[]; index: number }[] = [];
+    const mod = createVaultsModule(["vaults"], {
+      list: () => [{ key: "home", name: "Home", host: "hub.test", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
+      door: async () => "records",
+      request: async (_v, _m, path) => {
+        if (path.includes("/attachments")) return [{ id: "a1", path: "2026-12-11/owl.png", mimeType: "image/png" }];
+        if (path.includes("r-secret")) return { id: "r-secret", path: ".parachute/keys", types: [], tags: [], fields: {}, updatedAt: "1" };
+        return { id: "r1", path: "Notes/Owl", types: [], tags: [], fields: {}, updatedAt: "1" };
+      },
+      file: async () => new NodeBlob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" }) as unknown as Blob,
+      view: (s) => opened.push(s),
+      watch: () => () => {},
+      access: async () => ({ level: "write", mine: true, home: true, hub: "hub.test", connector: "", applets: [] }),
+      applets: async () => [],
+      revoke: async () => {},
+      readOnly: async () => {},
+      confirm: async () => "yes",
+      emit: () => {},
+    });
+    const router = createRouter([mod]);
+
+    // Unheld vault refused
+    await expect(router.call("vaults", "view", { vault: "other", id: "r1", path: "2026-12-11/owl.png" }, {})).rejects.toThrow();
+    // Tier 0 private record refused
+    await expect(router.call("vaults", "view", { vault: "home", id: "r-secret", path: "2026-12-11/owl.png" }, {})).rejects.toThrow();
+    // Unattached file refused
+    await expect(router.call("vaults", "view", { vault: "home", id: "r1", path: "2026-12-11/other.png" }, {})).rejects.toThrow();
+
+    // Valid attachment opens viewer
+    await router.call("vaults", "view", { vault: "home", id: "r1", path: "2026-12-11/owl.png" }, {});
+    expect(opened).toHaveLength(1);
+    expect(opened[0].vault).toBe("home");
+    expect(opened[0].items.map((i) => i.attachment.path)).toEqual(["2026-12-11/owl.png"]);
+  });
+});

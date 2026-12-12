@@ -89,6 +89,9 @@ declare module "parachute" {
     /** A file carried in pieces (`vault.upload`): how many. Its `path` is the first piece's; it has no `embed`, and
      *  `vault.file` and `vault.text` don't read it (its `kind` says what the whole is). */
     parts?: number;
+    /** A long recording sent part by part (`vault.attachRecording`): this part's number, from 0. `<Attachments>` draws
+     *  only the first; its `<Player>` plays every part in order. */
+    segment?: number;
     transcribe?: boolean;
     done?: false;
     createdAt?: string | null;
@@ -249,6 +252,9 @@ declare module "parachute" {
     /** A picture, text file, or short sound (audio/mpeg, ogg, webm or mp4 by its first bytes, 1 MB at most) attached to
      *  a record in its folders. Pass `{ width }` for a cached on-device resized thumbnail. */
     file(id: string, file: Attachment | string, opts?: { width?: number }): Promise<Blob>;
+    /** Open the shared app-level full-screen Media Viewer for an attachment on this record. Pass `{ among }` for
+     *  prev/next swipe navigation across sibling attachments. */
+    view?(id: string, file: Attachment | string, opts?: { among?: readonly (Attachment | string)[] }): Promise<null>;
     /** Older form of `attach(noteId, attachment)`: a picture attached to record `fromId` (one it reads) attached to
      *  `noteId` (one it may change) too, with no new bytes. Already there: nothing more. Absent in an app before 11-23. */
     attachFrom?(noteId: string, fromId: string, path: string): Promise<Attachment>;
@@ -343,6 +349,8 @@ declare module "parachute" {
     attachments(vault: string, id: string): Promise<Attachment[]>;
     /** A picture or text file attached to that record (pass `{ width }` for a cached on-device resized thumbnail). */
     file(vault: string, id: string, file: Attachment | string, opts?: { width?: number }): Promise<Blob>;
+    /** Open the shared app-level full-screen Media Viewer for an attachment on that record. */
+    view?(vault: string, id: string, file: Attachment | string, opts?: { among?: readonly (Attachment | string)[] }): Promise<null>;
     history(vault: string, id: string): Promise<unknown[]>;
     version(vault: string, id: string, ix: number): Promise<unknown>;
     create(vault: string, rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }): Promise<VaultsRecord>;
@@ -562,8 +570,20 @@ declare module "parachute" {
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
-   *  of `id`'s (Vault's, for a record of any vault). */
-  export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob> }): ReactNode;
+   *  of `id`'s (Vault's, for a record of any vault). `onView`: open a stored file in the shared viewer. */
+  export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob>; onView?: (src: string, among?: readonly string[]) => unknown }): ReactNode;
+  /** Reactive hook reading the normalized attachments on a record (`vault.attachments`, level 19). */
+  export function useAttachments(recordId: string | null | undefined): [Attachment[], { ready: boolean; error: unknown; reload(): Promise<void> }];
+  /** Renders all attachments on a record, deduping any already drawn inline by a `<Note id={record} />` on the same screen (level 19). */
+  export function Attachments(props: { record: string; add?: boolean | { accept?: string; camera?: boolean; multiple?: boolean; label?: ReactNode }; onRemove?: (attachment: Attachment) => unknown }): ReactNode;
+  /** Draws one attachment for its `kind` (`"thumb" | "row" | "full"`); tapping opens the shared Media Viewer (level 19). */
+  export function Attachment(props: { of: Attachment; as?: "thumb" | "row" | "full"; record?: string; among?: readonly Attachment[]; onPress?: (attachment: Attachment) => void; onRemove?: (attachment: Attachment) => unknown }): ReactNode;
+  /** Lazy, aspect-sized photo grid; tapping any item opens the shared Media Viewer with `among` swipe navigation (level 19). */
+  export function Gallery(props: { of: readonly Attachment[]; record?: string; columns?: number; onPress?: (attachment: Attachment) => void }): ReactNode;
+  /** App-owned audio player control wired to the shell's single-sound audio service, with optional transcript (level 19). */
+  export function Player(props: { of: Attachment; transcript?: boolean | string; record?: string; vault?: string }): ReactNode;
+  /** File picker or camera trigger calling unified `vault.attach` with progress feedback (level 19). */
+  export function Attach(props: { to: string | ((files: (PickedFile | { name: string; type: string; bytes: ArrayBuffer })[]) => unknown); accept?: string; camera?: boolean; multiple?: boolean; onAttached?: (attached: Attachment[]) => void; kind?: "primary" | "plain" | "quiet"; small?: boolean; disabled?: boolean; children?: ReactNode }): ReactNode;
   export function Link(props: { to: string; from?: string; children?: ReactNode }): ReactNode;
   export function Linked(props: { text: string; web?: boolean }): ReactNode;
   export const link: {
