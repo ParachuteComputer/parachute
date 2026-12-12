@@ -73,8 +73,8 @@ test("one tap records with its time and shape, and the app says so on its own li
   expect(notes[0].tags).toContain("recording");
   expect(notes[0].content).toContain("# Bee course");
   // its words asked for only of a hub that can transcribe (T-701: one that says it can't is told so, not asked)
-  const info = await (await fetch(`${hubState().origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${hubState().token}` } })).json() as { transcription?: { enabled?: boolean } };
-  if (info.transcription?.enabled === false) expect(notes[0].content).not.toMatch(/_Transcript pending/);
+  const info = await (await fetch(`${hubState().origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${hubState().token}` } })).json() as { transcription?: { enabled?: boolean; available?: boolean } };
+  if (info.transcription?.enabled === false || info.transcription?.available === false) expect(notes[0].content).not.toMatch(/_Transcript pending/);
   else expect(notes[0].metadata).toMatchObject({ source: "voice", transcribe_stub: true });
   const atts = (await api(hubState(), "GET", `notes/${notes[0].id}/attachments`)) as { path: string; mimeType: string; metadata?: Record<string, unknown> }[];
   expect(atts).toHaveLength(1);

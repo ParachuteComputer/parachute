@@ -165,44 +165,33 @@ export function formatTranscribeStatus(status: unknown, progress: unknown): stri
   return null;
 }
 
-// ── What is known per vault: filled from the `GET /api/vault` shape.ts already makes (no extra calls), and kept on
-// the device so it is there at once after a reload; each applet open reads it again behind the answer (vaultDeps) ──
+// ── What this session knows per vault: filled from the `GET /api/vault` shape.ts already makes (no extra calls).
+// Not kept on the device: a hub fixed since must not be taken as off after a reload. Each applet open reads it again
+// behind the answer (vaultDeps). ──
 
-const KEY = "parachute.transcription.v1";
-let known: Map<string, TranscriptionReadiness> | null = null;
+const known = new Map<string, TranscriptionReadiness>();
 const listeners = new Set<() => void>();
 const notify = () => { for (const cb of listeners) { try { cb(); } catch { /* the listener's own trouble */ } } };
-const kept = (): Map<string, TranscriptionReadiness> => {
-  if (known) return known;
-  known = new Map();
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>;
-    for (const [api, r] of Object.entries(raw)) if (isPlain(r) && typeof r.state === "string") known.set(api, r as unknown as TranscriptionReadiness);
-  } catch { /* none kept */ }
-  return known;
-};
-const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept()))); } catch { /* this session only */ } };
 
 /** Keep what a `GET /api/vault` body says (`vaultApi`: the vault's `…/api`). */
 export function noteVaultTranscription(vaultApi: string, body: unknown): TranscriptionReadiness {
   const r = parseTranscriptionCapability(body);
-  const was = kept().get(vaultApi);
-  kept().set(vaultApi, r);
-  if (!was || JSON.stringify(was) !== JSON.stringify(r)) { keep(); notify(); }
+  const was = known.get(vaultApi);
+  known.set(vaultApi, r);
+  if (!was || JSON.stringify(was) !== JSON.stringify(r)) notify();
   return r;
 }
 
-/** What is known of a vault's transcription, without asking it. */
-export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | null => kept().get(vaultApi) ?? null;
+/** What this session knows of a vault's transcription, without asking it. */
+export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | null => known.get(vaultApi) ?? null;
 
 export function subscribeTranscription(cb: () => void): () => void {
   listeners.add(cb);
   return () => { listeners.delete(cb); };
 }
 
-/** Forget it all (tests, sign-out with shape.ts's own forgetting). */
+/** Forget it all (tests, and with shape.ts's own forgetting). */
 export function forgetTranscriptions(): void {
-  known = new Map();
-  try { localStorage.removeItem(KEY); } catch { /* none kept */ }
+  known.clear();
   notify();
 }

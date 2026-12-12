@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  noteVaultTranscription,
   forgetTranscriptions,
   formatTranscribeStatus,
   normalizeTranscriptionProvider,
@@ -101,14 +100,6 @@ describe("transcribe_progress", () => {
 });
 
 describe("kept from the GET /api/vault shape.ts already makes", () => {
-  it("is kept on the device: there at once after a reload", async () => {
-    const api = "https://hub.example/vault/pantry/api";
-    noteVaultTranscription(api, { transcription: { enabled: false } });
-    vi.resetModules();
-    const fresh = await import("./transcription");
-    expect(fresh.transcriptionKnown(api)).toMatchObject({ state: "off", askTranscribe: false });
-    fresh.forgetTranscriptions();
-  });
 
   it("no extra call: shape.ts's read fills it, and listeners hear it", async () => {
     const vaultApi = "https://hub.example/vault/kitchen/api";

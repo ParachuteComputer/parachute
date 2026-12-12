@@ -192,19 +192,22 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     // a long recording onto the note, a part at a time, each with its number (shell/recorder/send.ts): the hub's own
     // upload and attach routes, and a place in the note's words for each part's transcript
     sendRecording: (id, from, transcribe, progress, closed) => sendRecordingTo(c, id, from, transcribe, progress, closed),
-    // whether it can transcribe: what is known (shape.ts's read of GET /api/vault, kept on the device) at once, read
-    // again behind it once per applet open so a hub fixed since shows; read and waited for only when nothing is known.
+    // whether it can transcribe: what this session knows (shape.ts's read of GET /api/vault) at once, read again behind
+    // it once per applet open so a hub fixed since shows; read and waited for only when nothing is known yet.
     // A hub that doesn't say (core 0.8 without the flag, Cloud) gives none, not "off".
     transcription: () => {
       const hit = transcriptionKnown(vaultApi);
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      const read = () => (txRead ??= c.vaultInfo(false).then((info) => noteVaultTranscription(vaultApi, info), () => null).finally(() => { txRead = null; }));
+      // (a read that fails may be tried again on the next ask)
+      const read = () => (txRead ??= c.vaultInfo(false).then((info) => noteVaultTranscription(vaultApi, info), () => { txAgain = false; return null; }).finally(() => { txRead = null; }));
       const said = (r: TranscriptionReadiness | null) => (r && r.state !== "unknown" ? toVaultTranscriptionInfo(r) : null);
       if (hit) {
         if (!txAgain && !offline) { txAgain = true; void read(); }
         return Promise.resolve(said(hit));
       }
-      return offline ? Promise.resolve(null) : read().then(said);
+      if (offline) return Promise.resolve(null);
+      txAgain = true;
+      return read().then(said);
     },
   };
 }

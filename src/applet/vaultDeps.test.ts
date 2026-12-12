@@ -386,8 +386,7 @@ describe("whether it transcribes, for an applet's GET /api/vault (T-701 A1a)", (
       vaultBaseUrl: "https://hub.example/vault/kitchen",
       vaultInfo: async () => { reads++; return hub; },
     } as unknown as VaultClient;
-    const deps = vaultDeps(fakeClient);
-    const router = createRouter([createVaultModule(deps, { name: "kitchen" })]);
+    let router = createRouter([createVaultModule(vaultDeps(fakeClient), { name: "kitchen" })]);
     const ask = async () => {
       const res = await router.call("vault", "fetch", { method: "GET", path: "/api/vault", headers: {}, body: null },
         { "vault.read": ["Inbox/"] }, { charge() {}, closed: () => false }) as { status: number; body: string };
@@ -408,7 +407,12 @@ describe("whether it transcribes, for an applet's GET /api/vault (T-701 A1a)", (
       // a hub that doesn't say (core 0.8 without the flag): no transcription at all, not "off"
       forgetTranscriptions();
       hub = { name: "kitchen" };
+      router = createRouter([createVaultModule(vaultDeps(fakeClient), { name: "kitchen" })]); // the applet opened again
+      const before = reads;
       expect(await ask()).toBeUndefined();
+      // the read just made isn't made again at once by the next ask
+      await ask();
+      expect(reads).toBe(before + 1);
     } finally { forgetTranscriptions(); }
   });
 });

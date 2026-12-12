@@ -21,7 +21,7 @@ const vaultApiOf = (rec: VaultRecord | null | undefined): string | null => {
   }
 };
 
-/** Reactive transcription readiness for a vault (reads session cache from `GET /api/vault`, fetching once if unknown). */
+/** Whether a vault transcribes, as this session knows it (shape.ts's `GET /api/vault`), read once when not yet known. */
 export function useTranscriptionReadiness(rec: VaultRecord | null | undefined): TranscriptionReadiness {
   const vaultApi = vaultApiOf(rec);
   const readiness = useSyncExternalStore(
