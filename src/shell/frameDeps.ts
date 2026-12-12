@@ -343,13 +343,13 @@ export function shellDeps(go: (to: string, replace: boolean) => void, frame: () 
       if (!att) throw new Error("not attached to this record");
       const listedSize = typeof att.size === "number" ? att.size : typeof att.byteSize === "number" ? att.byteSize : null;
       if (listedSize !== null && listedSize > FILE_MAX) throw new Error("This file is over 25 MB.");
+      // under the stored file's own name (its extension the one it is served by), never one the frame picks
+      const fileName = bareName(typeof att.filename === "string" && att.filename ? att.filename : displayNameOfPath(want));
+      // a frame of the person's (from their vault) asks the person first, as a link out of it does, before anything is read
+      if (from === "vault" && !(await confirmWrite({ title: `Save ${fileName}?`, body: `Into your Downloads, from ${rec.vault}.`, act: "Save" }))) throw new Error("not_allowed");
       const blob = await clientFor(rec).fetchAttachmentBlob(`/api/storage/${want.split("/").map(encodeURIComponent).join("/")}`);
       if (blob.size > FILE_MAX) throw new Error("This file is over 25 MB.");
       const bytes = await blob.arrayBuffer();
-      // under the stored file's own name (its extension the one it is served by), never one the frame picks
-      const fileName = bareName(typeof att.filename === "string" && att.filename ? att.filename : displayNameOfPath(want));
-      // a frame of the person's (from their vault) asks the person first, as a link out of it does
-      if (from === "vault" && !(await confirmWrite({ title: `Save ${fileName}?`, body: `Into your Downloads, from ${rec.vault}.`, act: "Save" }))) throw new Error("not_allowed");
       const mime = mediaType(blob.type) ?? mediaType(att.mimeType ?? att.mime_type) ?? "application/octet-stream";
       return { saved: await saveFileOut(fileName, bytes, mime) };
     },

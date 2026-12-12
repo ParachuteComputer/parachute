@@ -1180,7 +1180,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         let attId: string | null = null;
         if (sentPath && withId) {
           // the recording is sent by now: a list that can't be read leaves its id unknown, never the send failed
-          const listed = await lists(note.id, () => ctx.charge(1), true).catch(() => [] as unknown[]);
+          // (its charge can refuse at once, before any promise: caught the same)
+          let listed: unknown[] = [];
+          try { listed = await lists(note.id, () => ctx.charge(1), true); } catch { /* id unknown */ }
           const hit = listed.find((a): a is Record<string, unknown> => plain(a) && a.path === sentPath);
           attId = hit && typeof hit.id === "string" ? hit.id : null;
         }
@@ -1699,7 +1701,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             if (deps.save) {
               try {
                 const now = await deps.getNote(note.id);
-                if (asManifest(now.metadata?.upload) && now.updatedAt) await deps.save(note.id, undefined, now.updatedAt, { metadata: { upload: null } });
+                // still one it may change (it may have moved meanwhile)
+                if (asManifest(now.metadata?.upload) && now.updatedAt && writable(scopes["vault.update"] ?? [], now.path) && !unwritable(now)) await deps.save(note.id, undefined, now.updatedAt, { metadata: { upload: null } });
               } catch (e) {
                 forget(id, note.id, note.path);
                 lists.forget(note.id);
@@ -1783,7 +1786,13 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             // the hub writes a sound's words into its record's own body (its transcription worker, at the
             // "_Transcript pending_" place) and marks the attachment `transcribe_status`: done, pending or failed
             const status = typeof meta?.transcribe_status === "string" ? meta.transcribe_status : null;
-            if (status === "done") return sliceTextWindow(note.content ?? "", offset, length);
+            // the words as they are now, not a body read before they landed (the note kept 10 s)
+            if (status === "done") {
+              if (offline) return sliceTextWindow(note.content ?? "", offset, length);
+              ctx.charge(1);
+              const now = await deps.getNote(note.id).catch(() => note!);
+              return sliceTextWindow((readable(granted, now) ? now : note).content ?? "", offset, length);
+            }
             // a list kept on the device doesn't carry how its transcription went
             if (status === null && offline) throw new ContractError(ERROR_CODES.failed, "not on this device");
             if (status === "pending") throw new ContractError(ERROR_CODES.failed, "its transcript isn't ready yet");

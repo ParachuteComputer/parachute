@@ -372,6 +372,14 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
     expect(savedMeta).toEqual([["r3", { metadata: { upload: null } }]]);
   });
 
+  it("answers a sent recording as sent when the read for its id is refused (review, T-684)", async () => {
+    const { router, grant } = setup();
+    let n = 0;
+    const tight = { charge() { if (++n > 1) throw Object.assign(new Error("rate_limited"), { code: "rate_limited" }); }, closed: () => false };
+    const got = await router.call("vault", "attach", { noteId: "r2", recording: "rrec12345", transcribe: true }, grant, tight) as { id: string | null; parts: number };
+    expect(got).toMatchObject({ id: null, parts: 1 });
+  });
+
   it("goes on with a detach that stopped part way: only the pieces still on the record (review, T-684)", async () => {
     const { router, grant, ctx, detached, savedMeta, attached } = setup();
     attached.r3 = attached.r3.filter((a) => a.id !== "dp1"); // the first piece came off before it stopped
