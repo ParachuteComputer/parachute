@@ -60,15 +60,17 @@ export function createSession(opts: SessionOptions) {
       const errorReply = (id: string, code: ErrorCode, words?: string) => post(isPfr || env.kind === "pfr"
         ? errorToFrameFetchReply({ id, channel: "vault" }, code)
         : { uni: 1, id, error: { code, message: words ?? code } });
+      if (limited) console.warn("T684LIMITED " + String(raw.ns) + "." + String(raw.method));
+      if (pending >= LIMITS.maxPending) console.warn("T684FULL " + String(raw.ns) + "." + String(raw.method));
       if (limited) { if (env.id) errorReply(env.id, ERROR_CODES.rateLimited); return; }
       if (env.kind === "bad") { if (env.id) errorReply(env.id, env.error); return; }
       if (pending >= LIMITS.maxPending) { errorReply(env.id, ERROR_CODES.tooManyPending); return; }
-      pending++;
+      pending++; const T684t = Date.now(); console.warn("T684+ " + String(env.id).slice(-6) + " " + String(raw.ns) + "." + String(raw.method) + " " + JSON.stringify((raw as { params?: unknown }).params ?? null).slice(0, 160));
       const call = env.kind === "pfr"
         ? opts.router.call("vault", "fetch", { method: env.method, path: env.path, headers: env.headers, body: env.body }, opts.grant, ctx)
           .then((r: FetchResult) => post(toFrameFetchReply(env, r)))
         : opts.router.call(env.ns, env.method, env.params, opts.grant, ctx).then((result) => post({ uni: 1, id: env.id, result: result ?? null }));
-      call.catch((e) => errorReply(env.id, codeOf(e), wordsOf(e))).finally(() => { pending--; });
+      call.catch((e) => errorReply(env.id, codeOf(e), wordsOf(e))).finally(() => { pending--; console.warn("T684- " + String(env.id).slice(-6) + " " + String(raw.ns) + "." + String(raw.method) + " " + (Date.now() - T684t) + "ms"); });
     },
   };
 }
