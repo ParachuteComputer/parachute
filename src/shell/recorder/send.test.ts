@@ -34,8 +34,8 @@ describe("a recording sent to a vault", () => {
     expect(h.attached.every((a) => a.transcribe)).toBe(true);
     expect(sent).toMatchObject({ vault: "v", note: "n1", done: true, parts: ["2026/Bee course 01.ogg", "2026/Bee course 02.ogg", "2026/Bee course 03.ogg"] });
     // noted as it goes, so a send cut off anywhere knows where it was: the record before anything is written to it,
-    // each part once it is stored (s) and again once it is on the record
-    expect(kept.map((s) => `${s.parts.length}${s.stored ? "s" : ""}${s.done ? "!" : ""}`)).toEqual(["0", "0s", "1", "1s", "2", "2s", "3", "3!"]);
+    // the places once written (m: never written again), each part once it is stored (s) and again once it is on the record
+    expect(kept.map((s) => `${s.parts.length}${s.marked ? "m" : ""}${s.stored ? "s" : ""}${s.done ? "!" : ""}`)).toEqual(["0", "0m", "0ms", "1m", "1ms", "2m", "2ms", "3m", "3m!"]);
     expect(kept[0]).toMatchObject({ vault: "v", note: "n1", parts: [] });
   });
 
@@ -214,5 +214,32 @@ describe("a recording sent to a vault", () => {
     h2.io.attach = async (path, _type, transcribe, index, diarize) => { calls.push({ path, transcribe, index, diarize }); };
     await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: false, diarize: true }, part, h2.io, async () => {}, { whole });
     expect(calls.map((c) => c.diarize)).toEqual([true, true, undefined]);
+  });
+  it("never puts back a part's place once it was written: words the hub wrote there, or the person's edit, stay (P1-5)", async () => {
+    // a first send wrote every part's place and attached part 1, then was cut off; the hub wrote part 1's words since,
+    // and the device's note of the send is from before part 1 was counted (a note that couldn't be kept, a restart)
+    const h = hub(`# Bee course\n\nSmoke first, then lift the lid. ${pendingMark(1)} ${pendingMark(2)}`);
+    const was: Sent = { vault: "v", note: "n1", parts: [], marked: 3, transcribe: true, done: false };
+    await sendRecording(rec(3, { sent: was }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {});
+    expect(h.content).not.toContain(pendingMark(0));
+    expect(h.content).toContain("Smoke first, then lift the lid.");
+  });
+
+  it("a part's place is written once: a later pass while it records adds only the new parts' places", async () => {
+    const h = hub();
+    let last: Sent | null = null;
+    await sendRecording(rec(3, { state: "recording" }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { last = s; }, { upTo: 1 });
+    expect(last!.marked).toBe(1);
+    // the hub filled part 1, then the person took out its words and the place both (an edit): not put back
+    h.content = "# Bee course"; h.version++;
+    await sendRecording(rec(3, { state: "recording", sent: last! }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { last = s; }, { upTo: 2 });
+    expect(h.content).toBe(`# Bee course ${pendingMark(1)}`);
+    expect(last!.marked).toBe(2);
+  });
+
+  it("asked for speakers, each part's place starts a paragraph of its own: one part's turns never run into the last sentence (P2-3)", async () => {
+    const h = hub();
+    await sendRecording(rec(3), { vault: "v", note: "n1", transcribe: true, diarize: "auto" }, part, h.io, async () => {});
+    expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)}\n\n${pendingMark(1)}\n\n${pendingMark(2)}`);
   });
 });

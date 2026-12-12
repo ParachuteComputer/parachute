@@ -2,7 +2,9 @@
 // is attached to the record with its number (`segment_index`), which is how the hub transcribes a long recording:
 // part by part, each filling its own place in the record's words ("_Transcript pending (part 3)._", core's
 // transcription-worker.ts; Cloud's is the same). The places sit in one paragraph, a space apart, so the words read as
-// one transcript; a part ends in a pause (types.ts QUIET_S), so no word is cut at an edge. A recording still going
+// one transcript; a part ends in a pause (types.ts QUIET_S), so no word is cut at an edge. Asked for speakers, each
+// place is a paragraph of its own: a part's speaker turns never run on from the last sentence. A place is written once
+// (`marked`): the hub's words in it, or the person's edit, are never undone by a later send. A recording still going
 // sends the parts that are whole (`upTo`), and the rest once it is stopped: its words come in while it records.
 // Once stopped, the whole recording goes up as one file (`whole`) and onto the record with no transcription asked: that
 // one file is what the vault keeps. The parts are taken off the record once their words are in (tidyRecording). So it resumes by nature: what landed is noted beside the recording
@@ -69,7 +71,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   const was = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
   const diarize = to.diarize !== undefined ? to.diarize : was?.diarize;
   const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, ...(diarize !== undefined ? { diarize } : {}), done: false,
-    ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}) };
+    ...(was?.marked ? { marked: was.marked } : {}), ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}) };
   // a part that was stored last time with no word of whether it reached the record (the app closed in between): on
   // the record already, it counts; else it is attached below without being sent again
   let stored = was?.stored && sent.parts.length < until ? was.stored : null;
@@ -78,20 +80,28 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   // this record, never a second one
   await keep({ ...sent, parts: [...sent.parts], ...(stored ? { stored } : {}) });
   progress(sent.parts.length, rec.parts);
-  if (to.transcribe && sent.parts.length < until) {
-    // a place for each part's transcript, in order, before any part goes up: parts are transcribed as they land, and
-    // a later one may finish first. Places already there (a send resumed) are left alone. The first part's place
-    // starts a paragraph of its own; each later one follows the one before it on the same line
+  // a place for each new part's transcript, in order, before any part goes up: parts are transcribed as they land, and
+  // a later one may finish first. Only parts with no place written before (`marked`) and none in the words read just
+  // now: a place written once may hold the hub's words by now, or the person's edit. Each written on the version read
+  // (a conflict reads again), so nothing the hub wrote meanwhile is lost. The first part's place starts a paragraph of
+  // its own; each later one follows the one before it on the same line, or (speakers asked) in a paragraph of its own
+  const from = Math.max(sent.parts.length, sent.marked ?? 0);
+  if (to.transcribe && from < until) {
+    const gap = diarize ? "\n\n" : " ";
     await step("writing the record", async () => {
       for (let k = 0; ; k++) {
         const now = await io.read();
-        const missing = Array.from({ length: until }, (_, n) => n).filter((n) => n >= sent.parts.length && !now.content.includes(pendingMark(n)));
+        const missing = Array.from({ length: until - from }, (_, i) => from + i).filter((n) => !now.content.includes(pendingMark(n)));
         if (!missing.length) return;
-        const marks = missing.map(pendingMark).join(" ");
+        const marks = missing.map(pendingMark).join(gap);
         const body = now.content.replace(/\s+$/, "");
-        try { await io.write(body.trim() ? `${body}${missing[0] > 0 ? " " : "\n\n"}${marks}` : marks, now.updatedAt); return; } catch (e) { if (!conflict(e) || k >= 3) throw e; }
+        try { await io.write(body.trim() ? `${body}${missing[0] > 0 ? gap : "\n\n"}${marks}` : marks, now.updatedAt); return; } catch (e) { if (!conflict(e) || k >= 3) throw e; }
       }
     });
+  }
+  if (to.transcribe && (sent.marked ?? 0) < until) {
+    sent.marked = until;
+    await keep({ ...sent, parts: [...sent.parts], ...(stored ? { stored } : {}) });
   }
   for (let n = sent.parts.length; n < until; n++) {
     const p = await part(n);
