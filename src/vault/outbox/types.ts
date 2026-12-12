@@ -1,6 +1,8 @@
 // What waits on this device to go to a vault (T-679 Phase 1, docs/design/OUTBOX.md). Pure: types and the small rules
 // every side reads the same way.
 
+import type { DiarizeOption } from "../transcription";
+
 /** Which vault an item goes to: the hub's origin, the vault's name there, and the sign-in on this device it was
  *  written under (`key`, the app's vault key) with the account that sign-in is (`account`, the token's subject when
  *  the hub says one; null when it doesn't). An item goes only to that vault, under that account. */
@@ -34,8 +36,8 @@ export type OutboxPayload = {
 
 /** A file an item stages: kept beside it on this device (`key`), or one of the device's long recordings (`recording`). */
 export type OutboxBlob =
-  | { key: string; type: string; size: number; transcribe?: boolean }
-  | { recording: string; subject?: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe?: boolean };
+  | { key: string; type: string; size: number; transcribe?: boolean; diarize?: DiarizeOption }
+  | { recording: string; subject?: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe?: boolean; diarize?: DiarizeOption };
 
 export type OutboxItem = {
   /** a ULID the device made: for a create, the record's own id */

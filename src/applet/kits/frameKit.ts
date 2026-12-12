@@ -663,7 +663,7 @@ export const FRAME_KIT = String.raw`(function () {
         if (!noteSend) return Promise.reject(new TypeError("a voice note needs the vault: this applet has none"));
         var vid = "v" + Math.random().toString(36).slice(2, 12);
         // (the note is made when a part of it is whole, or on Send: it is named for when the recording began)
-        var st = { make: o.note, at: new Date(), rec: null, note: null, transcribe: o.transcribe !== false, chain: Promise.resolve() };
+        var st = { make: o.note, at: new Date(), rec: null, note: null, transcribe: o.transcribe !== false, diarize: o.diarize, dz: undefined, chain: Promise.resolve() };
         voiceNotes[vid] = st;
         var p = { id: vid };
         if (o.max_s !== undefined) p.max_s = o.max_s;
@@ -999,12 +999,14 @@ export const FRAME_KIT = String.raw`(function () {
       if (!b) return Promise.reject(new TypeError("queueAttach takes bytes (an ArrayBuffer)"));
       var p = { noteId: noteId, bytes: b, type: type };
       if (o && o.transcribe !== undefined) p.transcribe = o.transcribe === true;
+      if (o && (typeof o.diarize === "boolean" || o.diarize === "auto")) p.diarize = o.diarize;
       if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
       return call("vault", "queueAttach", p);
     };
     vc.queueAttachRecording = function (noteId, recording, o) {
       var rid = recording && typeof recording === "object" ? recording.id : recording;
       var p = { noteId: noteId, recording: rid, transcribe: !!(o && o.transcribe) };
+      if (o && (typeof o.diarize === "boolean" || o.diarize === "auto")) p.diarize = o.diarize;
       if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
       return call("vault", "queueAttachRecording", p);
     };
@@ -1037,6 +1039,7 @@ export const FRAME_KIT = String.raw`(function () {
       if (rawBuf && typeof optsOrType === "string") {
         var lp = { noteId: noteId, bytes: rawBuf, type: optsOrType };
         if (legacyOpts && legacyOpts.transcribe !== undefined) lp.transcribe = legacyOpts.transcribe === true;
+        if (legacyOpts && (typeof legacyOpts.diarize === "boolean" || legacyOpts.diarize === "auto")) lp.diarize = legacyOpts.diarize;
         if (legacyOpts && typeof legacyOpts.name === "string" && legacyOpts.name) lp.name = legacyOpts.name;
         if (legacyOpts && typeof legacyOpts.seconds === "number") lp.seconds = legacyOpts.seconds;
         return call("vault", "attach", lp);
@@ -1050,6 +1053,7 @@ export const FRAME_KIT = String.raw`(function () {
           var nm = o.name || (typeof source.name === "string" && source.name ? source.name : "");
           if (nm) bp.name = nm;
           if (o.transcribe !== undefined) bp.transcribe = o.transcribe === true;
+          if (typeof o.diarize === "boolean" || o.diarize === "auto") bp.diarize = o.diarize;
           if (typeof o.seconds === "number") bp.seconds = o.seconds;
           return call("vault", "attach", bp);
         });
@@ -1069,6 +1073,7 @@ export const FRAME_KIT = String.raw`(function () {
           var onm = o.name || (typeof source.name === "string" && source.name ? source.name : "");
           if (onm) op.name = onm;
           if (o.transcribe !== undefined) op.transcribe = o.transcribe === true;
+          if (typeof o.diarize === "boolean" || o.diarize === "auto") op.diarize = o.diarize;
           if (typeof o.seconds === "number") op.seconds = o.seconds;
           return call("vault", "attach", op);
         }
@@ -1078,7 +1083,9 @@ export const FRAME_KIT = String.raw`(function () {
           var ruid = "r" + Math.random().toString(36).slice(2, 12);
           if (typeof o.onProgress === "function") recordingCbs[ruid] = o.onProgress;
           var doneRec = function () { delete recordingCbs[ruid]; };
-          return call("vault", "attach", { noteId: noteId, recording: rid, transcribe: !!o.transcribe, id: ruid }).then(function (r) { doneRec(); return r; }, function (e) { doneRec(); throw e; });
+          var rp = { noteId: noteId, recording: rid, transcribe: !!o.transcribe, id: ruid };
+          if (typeof o.diarize === "boolean" || o.diarize === "auto") rp.diarize = o.diarize;
+          return call("vault", "attach", rp).then(function (r) { doneRec(); return r; }, function (e) { doneRec(); throw e; });
         }
         // Existing Attachment ({ path, recordId } or { from, path })
         if (typeof source.path === "string") {
@@ -1138,7 +1145,9 @@ export const FRAME_KIT = String.raw`(function () {
       var uid = "r" + Math.random().toString(36).slice(2, 12);
       if (o && typeof o.onProgress === "function") recordingCbs[uid] = o.onProgress;
       var done = function () { delete recordingCbs[uid]; };
-      return call("vault", "attachRecording", { noteId: noteId, recording: rid, transcribe: !!(o && o.transcribe), id: uid }).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+      var p = { noteId: noteId, recording: rid, transcribe: !!(o && o.transcribe), id: uid };
+      if (o && (typeof o.diarize === "boolean" || o.diarize === "auto")) p.diarize = o.diarize;
+      return call("vault", "attachRecording", p).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
     };
     // cb({upsert: record} | {remove: id}): first the records under one of its read folders as they are, then each change
     // as it lands (the vault's live query); onError(e) if it can't be watched. Returns a function that stops it. Eight
@@ -1160,17 +1169,22 @@ export const FRAME_KIT = String.raw`(function () {
     noteSend = function (st, final) {
       var ask = st.transcribe !== false;
       st.chain = st.chain.catch(function () {}).then(function () {
+        // the speakers hint is read as the note is made, so it follows what the note is made for (Record passes a
+        // function: Capture's mode may change while it records)
+        if (!st.note) { var dz = typeof st.diarize === "function" ? st.diarize() : st.diarize; st.dz = typeof dz === "boolean" || dz === "auto" ? dz : undefined; }
+        var recOpts = { transcribe: ask };
+        if (st.dz !== undefined) recOpts.diarize = st.dz;
         if (!st.note) { st.note = Promise.resolve().then(function () { return st.make(ask ? "_Transcript pending (part 1)._" : "", st.at); }); st.note.catch(function () { st.note = null; }); }
         return st.note.then(function (rec) {
           if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
           if (rec.waiting) {
             if (!final) return rec;
             var after = rec.queuedId ? [rec.queuedId] : undefined;
-            return vc.queueAttachRecording(rec.id, st.rec, { transcribe: ask, after: after }).then(function () { return rec; });
+            return vc.queueAttachRecording(rec.id, st.rec, Object.assign({}, recOpts, after ? { after: after } : {})).then(function () { return rec; });
           }
-          return vc.attachRecording(rec.id, st.rec, { transcribe: ask }).then(function () { return rec; }, function (e) {
+          return vc.attachRecording(rec.id, st.rec, recOpts).then(function () { return rec; }, function (e) {
             if (final && typeof vc.queueAttachRecording === "function" && ((typeof navigator !== "undefined" && navigator.onLine === false) || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed|couldn't be read/i.test(String(e && e.message || e)))) {
-              return vc.queueAttachRecording(rec.id, st.rec, { transcribe: ask }).then(function () { return Object.assign({}, rec, { waiting: true }); });
+              return vc.queueAttachRecording(rec.id, st.rec, recOpts).then(function () { return Object.assign({}, rec, { waiting: true }); });
             }
             throw e;
           });

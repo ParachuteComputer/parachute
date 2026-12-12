@@ -9,6 +9,7 @@
 // after every part, and sending again goes on from there. A part that fails on the network is tried again, waiting
 // longer each time and for the device to be back online (applet/upload.ts `stepper`).
 import { conflict, stepper, type UploadIo } from "../../applet/upload";
+import { diarizeHint, type DiarizeOption } from "../../vault/transcription";
 import type { Rec, Sent } from "./types";
 
 export type SendIo = Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep"> & {
@@ -19,7 +20,7 @@ export type SendIo = Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep"
   /** One part into the vault's storage. */
   put(bytes: ArrayBuffer, name: string, type: string): Promise<{ path: string }>;
   /** A stored file onto the record: part `index` of the recording, or (null) the whole of it, with no words asked. */
-  attach(path: string, type: string, transcribe: boolean, index: number | null): Promise<void>;
+  attach(path: string, type: string, transcribe: boolean, index: number | null, diarize?: DiarizeOption): Promise<void>;
   /** Whether a stored file is on the record already (asked only when an attach is tried again). */
   attached(path: string): Promise<boolean>;
 };
@@ -43,12 +44,21 @@ export type SendOpts = {
   whole?: () => Promise<{ bytes: ArrayBuffer; type: string } | null>;
 };
 
+/** The attach body for part `index` of a recording, its words asked (with the speakers hint when one was given), or
+ *  (null) the whole of it with none asked: said, so no hub guesses and transcribes it again, its words came by the
+ *  parts. The hint goes even when no words are asked: a hub that can't transcribe keeps it wanted for an engine that
+ *  comes later (core C6). One body for every place that sends a recording (applet/vaultDeps.ts, vault/outbox/hub.ts). */
+export const partAttachment = (path: string, mimeType: string, transcribe: boolean, index: number | null, diarize?: DiarizeOption) =>
+  index === null ? { path, mimeType, transcribe: false } : { path, mimeType, ...(transcribe ? { transcribe: true } : {}), ...diarizeHint(diarize, mimeType), segment_index: index };
+
+export type SendTo = { vault: string; note: string; transcribe: boolean; diarize?: DiarizeOption };
+
 /**
  * Sends `rec`'s parts onto the record `io` writes to, then the whole of it as one file. `part(n)` gives a part's
  * bytes; `keep` notes what landed beside the recording. The answer says every part's stored path, in order, and the
  * one file's.
  */
-export async function sendRecording(rec: Rec, to: { vault: string; note: string; transcribe: boolean }, part: (n: number) => Promise<{ bytes: ArrayBuffer; type: string }>,
+export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => Promise<{ bytes: ArrayBuffer; type: string }>,
   io: SendIo, keep: (sent: Sent) => Promise<void>, { progress = () => {}, upTo, whole }: SendOpts = {}): Promise<Sent> {
   if (rec.state !== "done" && upTo === undefined) throw new Error("it is still recording");
   const base = (rec.name || "recording").replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "recording";
@@ -57,7 +67,8 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
   const step = stepper(io, () => io.read());
   // going on with what landed before, when it was sent to this same record
   const was = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
-  const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, done: false,
+  const diarize = to.diarize !== undefined ? to.diarize : was?.diarize;
+  const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, ...(diarize !== undefined ? { diarize } : {}), done: false,
     ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}) };
   // a part that was stored last time with no word of whether it reached the record (the app closed in between): on
   // the record already, it counts; else it is attached below without being sent again
@@ -100,7 +111,7 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
       // tried before: it may have landed with its answer lost
       if (tried && await io.attached(at)) return;
       tried = true;
-      await io.attach(at, p.type, to.transcribe, n);
+      await io.attach(at, p.type, to.transcribe, n, diarize);
     });
     sent.parts.push(at);
     await keep({ ...sent, parts: [...sent.parts] }).catch(() => {});

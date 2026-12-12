@@ -4,12 +4,15 @@
 import { useEffect, useState } from "react";
 import { Button, Drawer, Field, List, Page, toast, when } from "parachute";
 
+export type SpeakersMode = boolean | "auto";
+
 export type CaptureMode = {
   id: string;
   name: string;
   folder: string;
   type?: string;
   tags?: string[];
+  speakers?: SpeakersMode;
 };
 
 export type Choices = {
@@ -140,25 +143,41 @@ export function validateTagsInput(raw: string): string[] | null {
   return out;
 }
 
-/** Serializes a mode cleanly (omitting empty optional type/tags). */
+/** Parses an optional `speakers` setting (`true`, `false`, `"auto"`). */
+export function parseSpeakers(raw: unknown): SpeakersMode | undefined {
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw === "string") {
+    const v = raw.trim().toLowerCase();
+    if (v === "true" || v === "yes" || v === "on") return true;
+    if (v === "false" || v === "no" || v === "off") return false;
+    if (v === "auto") return "auto";
+  }
+  return undefined;
+}
+
+/** Serializes a mode cleanly (omitting empty optional type/tags/speakers). */
 export function serializeMode(m: CaptureMode): CaptureMode {
   const cleanName = m.name.replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, 48) || "Mode";
   const out: CaptureMode = { id: m.id, name: cleanName, folder: sanitizeFolderTemplate(m.folder) ?? INBOX };
   if (m.type && NAME.test(m.type)) out.type = m.type;
   const tags = parseTags(m.tags);
   if (tags.length) out.tags = tags;
+  const speakers = parseSpeakers(m.speakers);
+  if (speakers !== undefined) out.speakers = speakers;
   return out;
 }
 
 /** Encodes a mode as a single plain, human- and AI-legible string for Parachute/Settings/Capture's fields
  *  (the sealed vault module allows plain values and arrays of plain values in fields, never nested objects):
  *  e.g. "journal | Journal | Journal/{year}/{month}-{day}/ | #journal"
- *       "essays | Essays | Essays/ | type:essay | #essay #draft" */
+ *       "essays | Essays | Essays/ | type:essay | #essay #draft"
+ *       "meeting | Meeting | Meetings/ | #meeting | speakers:true" */
 export function encodeMode(m: CaptureMode): string {
   const clean = serializeMode(m);
   const parts = [clean.id, clean.name, clean.folder];
   if (clean.type) parts.push(`type:${clean.type}`);
   if (clean.tags?.length) parts.push(clean.tags.map((t) => `#${t}`).join(" "));
+  if (clean.speakers !== undefined) parts.push(`speakers:${clean.speakers}`);
   return parts.join(" | ");
 }
 
@@ -181,7 +200,7 @@ export function decodeMode(item: unknown): Record<string, unknown> | null {
   // is the one whose second part has it and whose third doesn't ("Work log | Work/ | work-log")
   let id = "", name = "", folder = INBOX, restIdx = 2;
   const short = parts[1].includes("/") && !(parts[2] ?? "").includes("/");
-  if (!short && parts.length >= 3 && !parts[2].startsWith("type:") && !parts[2].startsWith("#")) {
+  if (!short && parts.length >= 3 && !/^(?:type:|speakers:|#)/i.test(parts[2])) {
     id = parts[0];
     name = parts[1];
     folder = parts[2];
@@ -192,12 +211,16 @@ export function decodeMode(item: unknown): Record<string, unknown> | null {
     restIdx = 2;
   }
   let type = "";
+  let speakers: SpeakersMode | undefined;
   const tags: string[] = [];
   for (const seg of parts.slice(restIdx)) {
     if (/^type:/i.test(seg)) type = seg.slice(5).trim();
-    else tags.push(...parseTags(seg));
+    else if (/^speakers:/i.test(seg)) {
+      const parsed = parseSpeakers(seg.slice(9).trim());
+      if (parsed !== undefined) speakers = parsed;
+    } else tags.push(...parseTags(seg));
   }
-  return { id, name, folder, ...(type ? { type } : {}), ...(tags.length ? { tags } : {}) };
+  return { id, name, folder, ...(type ? { type } : {}), ...(tags.length ? { tags } : {}), ...(speakers !== undefined ? { speakers } : {}) };
 }
 
 /** Sanitizes a list of mode entries (from Parachute/Settings/Capture, which may be plain strings or AI-written objects). */
@@ -217,7 +240,8 @@ export function sanitizeModes(raw: unknown): CaptureMode[] {
     const type = typeof obj.type === "string" && NAME.test(obj.type.trim()) ? obj.type.trim() : "";
     const rawTags = Array.isArray(obj.tags) || typeof obj.tags === "string" ? obj.tags as string | unknown[] : typeof obj.tag === "string" ? [obj.tag] : [];
     const tags = parseTags(rawTags);
-    out.push(serializeMode({ id, name, folder, ...(type ? { type } : {}), ...(tags.length ? { tags } : {}) }));
+    const speakers = parseSpeakers(obj.speakers);
+    out.push(serializeMode({ id, name, folder, ...(type ? { type } : {}), ...(tags.length ? { tags } : {}), ...(speakers !== undefined ? { speakers } : {}) }));
   }
   return out;
 }
@@ -354,13 +378,17 @@ export function computeModeSwap(
   return { addTags, removeTags, addTypes, removeTypes };
 }
 
-/** Subtle one-line hint for a mode row: folder template + optional type + tags. */
+/** Subtle one-line hint for a mode row: folder template + optional type + tags + speakers. */
 export function modeHint(m: CaptureMode): string {
   const parts = [m.folder];
   if (m.type) parts.push(m.type);
   if (m.tags?.length) parts.push(m.tags.map((t) => `#${t}`).join(" "));
+  if (m.speakers === true) parts.push("speakers");
+  else if (m.speakers === "auto") parts.push("speakers: auto");
   return parts.join(" · ");
 }
+
+const speakersNote = (s: SpeakersMode | undefined) => (s === true ? " · ask for speakers" : s === "auto" ? " · speakers auto" : s === false ? " · speakers off" : "");
 
 /** Plain, AI-legible explanation written into Parachute/Settings/Capture's body. */
 export function explainChoices(c: Choices): string {
@@ -369,8 +397,9 @@ export function explainChoices(c: Choices): string {
   const lines = [
     `Captures land in ${def.folder}${def.type ? `, as ${aOr(def.type)} ${def.type}` : ""}${def.tags?.length ? `, tagged ${def.tags.join(", ")}` : ""} by default (${def.name}).`,
     "Capture follows modes and defaultMode; folder, type and tag repeat the default mode for older versions of Capture.",
+    "Optional speakers field on a mode (`speakers:true`, `speakers:false`, or `speakers:auto`) asks the vault to separate speakers on voice captures.",
     "Configured capture modes (each capture is one note):",
-    ...modes.map((m) => `- ${m.name} (${m.id}): ${m.folder}${m.type ? ` · type ${m.type}` : ""}${m.tags?.length ? ` · tags ${m.tags.join(", ")}` : ""}${m.id === def.id ? " · default" : ""}`),
+    ...modes.map((m) => `- ${m.name} (${m.id}): ${m.folder}${m.type ? ` · type ${m.type}` : ""}${m.tags?.length ? ` · tags ${m.tags.join(", ")}` : ""}${speakersNote(m.speakers)}${m.id === def.id ? " · default" : ""}`),
   ];
   return lines.join("\n");
 }
@@ -418,7 +447,9 @@ export function ModePicker({
   );
 }
 
-/** Sheet for adding a new mode or editing an existing one (name, folder template, tags, optional type). */
+export type ModeDraft = { name: string; folder: string; type: string; tags: string[]; speakers?: SpeakersMode };
+
+/** Sheet for adding a new mode or editing an existing one (name, folder template, tags, optional type, optional speakers). */
 export function ModeEditorDrawer({
   editing, isDefault, canRemove, canMoveUp, canMoveDown, types, onSave, onMakeDefault, onMove, onRemove, onClose,
 }: {
@@ -428,7 +459,7 @@ export function ModeEditorDrawer({
   canMoveUp: boolean;
   canMoveDown: boolean;
   types: readonly string[];
-  onSave: (draft: { name: string; folder: string; type: string; tags: string[] }) => Promise<void>;
+  onSave: (draft: ModeDraft) => Promise<void>;
   onMakeDefault?: () => Promise<void>;
   onMove?: (dir: -1 | 1) => Promise<void>;
   onRemove?: () => Promise<void>;
@@ -438,6 +469,7 @@ export function ModeEditorDrawer({
   const [folder, setFolder] = useState(editing?.folder ?? "");
   const [tagsText, setTagsText] = useState((editing?.tags ?? []).join(", "));
   const [type, setType] = useState(editing?.type ?? "");
+  const [speakers, setSpeakers] = useState<SpeakersMode | undefined>(editing?.speakers);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -445,6 +477,7 @@ export function ModeEditorDrawer({
     setFolder(editing?.folder ?? "");
     setTagsText((editing?.tags ?? []).join(", "));
     setType(editing?.type ?? "");
+    setSpeakers(editing?.speakers);
   }, [editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const offered = [...new Set([...types, ...(type ? [type] : [])])];
@@ -459,7 +492,7 @@ export function ModeEditorDrawer({
     if (!cleanTags) { toast("A tag is one word.", { error: true }); return; }
     setBusy(true);
     try {
-      await onSave({ name: cleanName, folder: cleanFolder, type, tags: cleanTags });
+      await onSave({ name: cleanName, folder: cleanFolder, type, tags: cleanTags, ...(speakers !== undefined ? { speakers } : {}) });
       onClose();
     } catch (e: any) {
       toast(`Not saved: ${e?.message ?? e}`, { error: true });
@@ -495,6 +528,19 @@ export function ModeEditorDrawer({
           </>
         )}
         <div className="pa-actions">
+          <Button
+            small
+            kind={speakers === true || speakers === "auto" ? "plain" : "quiet"}
+            aria-pressed={speakers === true || speakers === "auto"}
+            aria-label="Ask for speakers"
+            // on (`true`, or the settings' "auto", kept until tapped) or off (none)
+            onClick={() => setSpeakers(speakers === true || speakers === "auto" ? (editing?.speakers === false ? false : undefined) : true)}
+          >
+            {speakers === true || speakers === "auto" ? "✓ Ask for speakers" : "Ask for speakers"}
+          </Button>
+        </div>
+        {speakers === "auto" && <p className="cap-mode-hint">On as your settings say: speakers auto.</p>}
+        <div className="pa-actions">
           <Button kind="primary" busy={busy} onClick={() => void submit()}>{editing ? "Save mode" : "Add mode"}</Button>
           <Button kind="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
         </div>
@@ -524,9 +570,9 @@ export function ManageModesScreen({
   const editingIdx = editingId && editingId !== "new" ? modes.findIndex((m) => m.id === editingId) : -1;
   const editing = editingIdx >= 0 ? modes[editingIdx] : null;
 
-  const saveDraft = async (draft: { name: string; folder: string; type: string; tags: string[] }) => {
+  const saveDraft = async (draft: ModeDraft) => {
     if (editing) {
-      const next = modes.map((m) => (m.id === editing.id ? serializeMode({ ...m, ...draft }) : m));
+      const next = modes.map((m) => (m.id === editing.id ? serializeMode({ id: m.id, name: draft.name, folder: draft.folder, type: draft.type, tags: draft.tags, speakers: draft.speakers }) : m));
       await onSaveModes(next, defaultId);
       toast(`Saved ${draft.name}.`);
       return;

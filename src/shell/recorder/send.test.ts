@@ -190,4 +190,29 @@ describe("a recording sent to a vault", () => {
     await tidyRecording(io, { parts: ["p1"], whole: "whole", wholeOn: false });
     expect(gone).toEqual([]);
   });
+
+  it("carries diarize on every part and never on the archival whole (T-701 A2)", async () => {
+    const calls: { path: string; transcribe: boolean; index: number | null; diarize?: boolean | "auto" }[] = [];
+    const h = hub();
+    const baseAttach = h.io.attach;
+    h.io.attach = async (path, type, transcribe, index, diarize) => {
+      calls.push({ path, transcribe, index, diarize });
+      await baseAttach(path, type, transcribe, index, diarize);
+    };
+    const whole = async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" });
+    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true, diarize: "auto" }, part, h.io, async () => {}, { whole });
+    expect(sent.diarize).toBe("auto");
+    expect(calls).toEqual([
+      { path: "2026/Bee course 01.ogg", transcribe: true, index: 0, diarize: "auto" },
+      { path: "2026/Bee course 02.ogg", transcribe: true, index: 1, diarize: "auto" },
+      { path: "2026/Bee course.ogg", transcribe: false, index: null, diarize: undefined },
+    ]);
+
+    // no words asked (a hub that can't transcribe): the parts still carry the hint, the whole never does
+    calls.length = 0;
+    const h2 = hub();
+    h2.io.attach = async (path, _type, transcribe, index, diarize) => { calls.push({ path, transcribe, index, diarize }); };
+    await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: false, diarize: true }, part, h2.io, async () => {}, { whole });
+    expect(calls.map((c) => c.diarize)).toEqual([true, true, undefined]);
+  });
 });

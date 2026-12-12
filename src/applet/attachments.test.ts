@@ -355,6 +355,10 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
     // 4. Existing attachment via vault.attach + legacy vault.attachFrom
     const byFrom = await router.call("vault", "attach", { noteId: "r2", from: "r1", path: OWL }, grant, ctx) as Record<string, unknown>;
     expect(byFrom).toMatchObject({ path: OWL, type: "image/png", kind: "image", embed: `![owl.png](/api/storage/${OWL})` });
+
+    // 5. Invalid diarize values rejected on attach and attachRecording
+    await expect(router.call("vault", "attach", { noteId: "r2", bytes: PNG.buffer.slice(0), type: "audio/ogg", transcribe: true, diarize: "always" }, grant, ctx)).rejects.toThrow();
+    await expect(router.call("vault", "attachRecording", { noteId: "r2", recording: "rrec12345", transcribe: true, diarize: 1 }, grant, ctx)).rejects.toThrow();
   });
 
   it("detaches regular attachments and multi-part .part manifests, evicting media cache entries", async () => {
@@ -600,6 +604,9 @@ describe("frameKit unified vault.attach, attachments, detach, text, file, and va
         getRecord(id: string, o?: { includeAttachments?: boolean }): Promise<Record<string, unknown>>;
         attachments(id: string): Promise<unknown>;
         attach(id: string, src: unknown, opts?: unknown, legacy?: unknown): Promise<unknown>;
+        attachRecording(id: string, rec: unknown, opts?: unknown): Promise<unknown>;
+        queueAttach(id: string, bytes: unknown, type: string, opts?: unknown): Promise<unknown>;
+        queueAttachRecording(id: string, rec: unknown, opts?: unknown): Promise<unknown>;
         detach(id: string, file: unknown): Promise<unknown>;
         text(id: string, file: unknown, o?: { offset?: number; length?: number }): Promise<unknown>;
         file(id: string, file: unknown, o?: { width?: number }): Promise<Blob>;
@@ -642,6 +649,22 @@ describe("frameKit unified vault.attach, attachments, detach, text, file, and va
     // Unified attach: KeptRecording
     await kit.vault.attach("r1", { id: "rabc12345", name: "Memo", parts: 2 }, { transcribe: true });
     expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "attach", params: { noteId: "r1", recording: "rabc12345", transcribe: true } });
+
+    // diarize forwarded across attach (4-arg, Blob, bytes, recording), attachRecording, queueAttach, queueAttachRecording
+    await kit.vault.attach("r1", PNG, "audio/ogg", { transcribe: true, diarize: true });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "attach", params: { noteId: "r1", type: "audio/ogg", transcribe: true, diarize: true } });
+    await kit.vault.attach("r1", new NodeBlob([PNG]), "audio/webm", { transcribe: true, diarize: "auto" });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "attach", params: { noteId: "r1", type: "audio/webm", transcribe: true, diarize: "auto" } });
+    await kit.vault.attach("r1", { bytes: PNG, type: "audio/ogg" }, { transcribe: true, diarize: false });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "attach", params: { noteId: "r1", type: "audio/ogg", transcribe: true, diarize: false } });
+    await kit.vault.attach("r1", { id: "rabc12345", name: "Memo", parts: 2 }, { transcribe: true, diarize: true });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "attach", params: { noteId: "r1", recording: "rabc12345", transcribe: true, diarize: true } });
+    await kit.vault.attachRecording("r1", "rabc12345", { transcribe: true, diarize: "auto" });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "attachRecording", params: { noteId: "r1", recording: "rabc12345", transcribe: true, diarize: "auto" } });
+    await kit.vault.queueAttach("r1", PNG, "audio/ogg", { transcribe: true, diarize: true });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "queueAttach", params: { noteId: "r1", type: "audio/ogg", transcribe: true, diarize: true } });
+    await kit.vault.queueAttachRecording("r1", "rabc12345", { transcribe: true, diarize: "auto" });
+    expect(calls.at(-1)).toMatchObject({ ns: "vault", method: "queueAttachRecording", params: { noteId: "r1", recording: "rabc12345", transcribe: true, diarize: "auto" } });
 
     // Unified attach: existing Attachment
     await kit.vault.attach("r2", { path: "2026-12-11/x.png", recordId: "r1" });

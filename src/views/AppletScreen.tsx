@@ -25,7 +25,7 @@ import { subscribeNewVaults } from "../vault/newVaults";
 import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useTranscriptionReadiness, useVault } from "../vault/hooks";
-import { transcriptionNotice } from "../vault/transcription";
+import { transcriptionNotice, type DiarizeOption } from "../vault/transcription";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
 import { askAgain, keptAt, onFresh, onReach, unreachable } from "../vault/readCache";
 import { noteHref, titleOf } from "../vault/notes";
@@ -870,9 +870,9 @@ export default function AppletScreen() {
   // a quick sheet's recording whose send failed, sent again onto its note as the applet's own call (its grant judges it)
   // whether its vault transcribes, for an applet that records (the recorder says so before it starts)
   const txReadiness = useTranscriptionReadiness(entry?.manifest.reach?.includes("voice") ? rec : null);
-  const resendRef = useRef<((note: string, id: string) => Promise<unknown>) | null>(null);
+  const resendRef = useRef<((note: string, id: string, diarize?: DiarizeOption) => Promise<unknown>) | null>(null);
   const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
-    (note, id) => (resendRef.current ? resendRef.current(note, id) : Promise.reject(new Error("not open"))),
+    (note, id, diarize) => (resendRef.current ? resendRef.current(note, id, diarize) : Promise.reject(new Error("not open"))),
     transcriptionNotice(txReadiness));
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
@@ -1069,7 +1069,7 @@ export default function AppletScreen() {
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
+  resendRef.current = router ? (note, id, diarize) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true, ...(diarize !== undefined ? { diarize } : {}) }, grant) : null;
   useEffect(() => { const m = vaultModRef.current, a = audioModRef.current; return () => { m?.stop(); a?.stop(); }; }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
   const voice = rec && entry?.manifest.reach?.includes("voice") ? longSubjectsOf(rec.key, entry.noteId) : null;

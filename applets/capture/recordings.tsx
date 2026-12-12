@@ -29,7 +29,7 @@ const transcribing = (a: Attachment) => a.transcribeProgress && (!a.transcribeSt
   : a.transcribeStatus === "transcribing" ? "Transcribing…" : null;
 
 export type Kept = { id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string; state: "recording" | "paused" | "done";
-  stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true } };
+  stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean; diarize?: boolean | "auto"; elsewhere?: true } };
 type Live = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };
 type Sending = Record<string, { sent: number; parts: number }>;
 
@@ -91,7 +91,7 @@ export const RECORDING_CSS = `
 
 /** The long recorder: what this device keeps, the one going now, and what to do with each. `has` is false in an app
  *  older than the long recorder (before 12-01): Capture then has only its quick voice note. */
-export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInfo = DEFAULT_TX) {
+export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInfo = DEFAULT_TX, diarize?: boolean | "auto") {
   const has = typeof voice?.start === "function" && typeof vault.attachRecording === "function";
   const [recs, setRecs] = useState<Kept[] | null>(has ? null : []);
   const [failed, setFailed] = useState<unknown>(null);
@@ -116,9 +116,13 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
     if (l) setLevels((was) => [...was, ...l.levels].slice(-BARS)); else { setLevels([]); void load().catch(() => {}); }
   }) : undefined), [has]);
 
+  // the speakers hint of the mode a long recording was made in (this sitting; after a reload, the mode picked now)
+  const speakersOf = useRef(new Map<string, boolean | "auto" | undefined>());
+  const hintFor = (r: Kept) => (r.sent && !r.sent.elsewhere ? r.sent.diarize : speakersOf.current.has(r.id) ? speakersOf.current.get(r.id) : diarize);
   const record = async () => {
     setBusy(true);
-    try { const l = await voice.start!({}); setLive(l); setLevels([]); } catch (e: any) { toast(`Not recording: ${e?.message ?? e}`, { error: true }); }
+    const at = diarize;
+    try { const l = await voice.start!({}); if (l?.id) speakersOf.current.set(l.id, at); setLive(l); setLevels([]); } catch (e: any) { toast(`Not recording: ${e?.message ?? e}`, { error: true }); }
     setBusy(false);
   };
   const pause = async () => { try { setLive(await (live?.state === "paused" ? voice.resume!() : voice.pause!())); } catch (e: any) { toast(String(e?.message ?? e), { error: true }); } };
@@ -167,7 +171,8 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
       noteId = q.id;
       after = [q.queuedId ?? q.id];
     }
-    await vault.queueAttachRecording!(noteId, r.id, { transcribe: r.sent ? r.sent.transcribe : tx.ask, ...(after ? { after } : {}) });
+    const wantDiarize = hintFor(r);
+    await vault.queueAttachRecording!(noteId, r.id, { transcribe: r.sent ? r.sent.transcribe : tx.ask, ...(wantDiarize !== undefined ? { diarize: wantDiarize } : {}), ...(after ? { after } : {}) });
     toast("Kept on this device. It goes to your vault when it can be reached.");
   };
   const send = async (r: Kept, name: string) => {
@@ -182,7 +187,8 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
       } else {
         // a send that began goes on as it began: its parts' places in the note wait for words only if they were asked
         const ask = r.sent ? r.sent.transcribe : tx.ask;
-        const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: ask, onProgress: (p: { sent: number; parts: number }) => setSending((s) => ({ ...s, [r.id]: p })) });
+        const wantDiarize = hintFor(r);
+        const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: ask, ...(wantDiarize !== undefined ? { diarize: wantDiarize } : {}), onProgress: (p: { sent: number; parts: number }) => setSending((s) => ({ ...s, [r.id]: p })) });
         // a send that began goes on onto the same note (the vault out of reach queues automatically); a new
         // note only when that one isn't there any more
         if (!r.sent) {

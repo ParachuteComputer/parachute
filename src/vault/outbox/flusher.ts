@@ -20,6 +20,7 @@
 //   5xx      the item backs off; after 8 tries over a day while others to that vault land, parked.
 import { ulid } from "./ulid";
 import { inOrder, type OutboxStore } from "./store";
+import type { DiarizeOption } from "../transcription";
 import type { Names, OutboxBlob, OutboxItem } from "./types";
 
 /** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's Retry-After (s). */
@@ -38,7 +39,7 @@ export type OutboxHub = {
   /** Each of its kept versions: the sha-256 (hex) of its body and when it was replaced; null when the hub keeps none. */
   versions(id: string): Promise<{ hash: string; at: string }[] | null>;
   /** A file onto a record. */
-  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean): Promise<HubAnswer>;
+  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: DiarizeOption): Promise<HubAnswer>;
   /** A device recording onto a record, part by part (shell/recorder/send.ts). */
   attachRecording?(id: string, blob: Extract<OutboxBlob, { recording: string }>, item: OutboxItem): Promise<HubAnswer>;
   /** One refresh of the sign-in: whether a fresh token came. */
@@ -367,7 +368,7 @@ export function createFlusher(deps: FlusherDeps) {
       const bytes = await store.backend.blobGet(item.id, b.key).catch(() => null);
       if (!bytes) return park(item, "rejected", "The file it was to send isn't on this device any more.");
       await put({ ...item, state: "sending", sentOnce: true });
-      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type, b.transcribe === true), true);
+      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type, b.transcribe === true, b.diarize), true);
       if (a === true) return;
       if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
       if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);

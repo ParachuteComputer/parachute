@@ -63,4 +63,48 @@ describe("a voice note", () => {
     expect(body).toBe("");
     expect(calls).toEqual([{ transcribe: false }]);
   });
+
+  it("forwards diarize to vault.attach and vault.queueAttach when set and omits it when unset (T-701 A2)", async () => {
+    const attachCalls: Record<string, unknown>[] = [];
+    const queueCalls: Record<string, unknown>[] = [];
+    (globalThis as { parachute?: unknown }).parachute = {
+      vault: {
+        attach: async (_id: string, _bytes: ArrayBuffer, _t: string, o?: Record<string, unknown>) => { attachCalls.push(o ?? {}); },
+        queueAttach: async (_id: string, _bytes: ArrayBuffer, _t: string, o?: Record<string, unknown>) => { queueCalls.push(o ?? {}); },
+        updateRecord: async () => {},
+      },
+    };
+    const rec = { bytes: new ArrayBuffer(5), type: "audio/webm", duration: 12 };
+    await voiceNote(rec, async () => ({ id: "n1" }));
+    expect("diarize" in attachCalls[0]).toBe(false);
+    await voiceNote(rec, async () => ({ id: "n2" }), { transcribe: true, diarize: true } as never);
+    expect(attachCalls[1]).toEqual({ transcribe: true, diarize: true });
+    await voiceNote(rec, async () => ({ id: "n3", waiting: true, queuedId: "q1" } as never), { transcribe: true, diarize: "auto" } as never);
+    expect(queueCalls[0]).toEqual({ transcribe: true, diarize: "auto", after: ["q1"] });
+  });
+});
+
+describe("a Record's speakers hint (T-701 A2)", () => {
+  it("is read when the note is made, so a mode changed while it records is the one asked", async () => {
+    const { render, fireEvent } = await import("@testing-library/react");
+    const { createElement } = await import("react");
+    const { Record } = await import("./screen");
+    let finish: (r: unknown) => void = () => {};
+    let given: { diarize?: unknown } = {};
+    const attached: Record<string, unknown>[] = [];
+    (globalThis as { parachute?: unknown }).parachute = {
+      voice: { record: (o: { diarize?: unknown }) => { given = o; return new Promise((r) => { finish = r; }); } },
+      vault: { attach: async (_id: string, _b: ArrayBuffer, _t: string, o?: Record<string, unknown>) => { attached.push(o ?? {}); }, updateRecord: async () => {} },
+    };
+    const note = async () => ({ id: "n1" });
+    const view = render(createElement(Record, { note, onRecorded: () => {}, children: "Say it" }));
+    fireEvent.click(view.getByRole("button", { name: "Record" }));
+    // the person picks a mode that asks for speakers while it records
+    view.rerender(createElement(Record, { note, diarize: true, onRecorded: () => {}, children: "Say it" }));
+    // a long one: the app reads it as it makes the note
+    expect((given.diarize as () => unknown)()).toBe(true);
+    // a short one: attached here, with the hint as it is now
+    await act(async () => { finish({ bytes: new ArrayBuffer(4), type: "audio/webm", duration: 2 }); });
+    await waitFor(() => expect(attached).toEqual([{ transcribe: true, diarize: true }]));
+  });
 });

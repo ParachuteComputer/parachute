@@ -25,7 +25,7 @@ import {
   type Attachment,
   type PickedFile,
 } from "../../../src/applet/files.ts";
-import { parseTranscribeProgress, parseTranscriptionCapability, toVaultTranscriptionInfo } from "../../../src/vault/transcription.ts";
+import { diarizeHint, parseTranscribeProgress, parseTranscriptionCapability, toVaultTranscriptionInfo, type DiarizeOption } from "../../../src/vault/transcription.ts";
 import { createMediaCache, MAX_THUMB_WIDTH, MIN_THUMB_WIDTH } from "../../../src/vault/mediaCache.ts";
 import { cappedBytes, closeMediaViewer, MEDIA_MAX, openMediaViewer, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../../src/shell/mediaViewerState.ts";
 import { audioSegmentPaths, playableAudioMagicType, shellAudio, type AudioActiveState } from "../../../src/shell/audioPlayer.ts";
@@ -108,7 +108,7 @@ async function uploadAndAttachBytes(
   noteId: string,
   bytes: ArrayBuffer,
   mime: string,
-  opts: { name?: string; transcribe?: boolean; seconds?: number } = {},
+  opts: { name?: string; transcribe?: boolean; diarize?: DiarizeOption; seconds?: number } = {},
 ): Promise<Attachment & { transcribe: boolean }> {
   const base = mediaType(mime) ?? "application/octet-stream";
   const ext = EXTENSION[base] ?? extensionFor(base, opts.name) ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
@@ -125,6 +125,7 @@ async function uploadAndAttachBytes(
     path: up.path,
     mimeType: base,
     ...(opts.transcribe ? { transcribe: true } : {}),
+    ...diarizeHint(opts.diarize, base),
     ...(Object.keys(extraMeta).length ? { metadata: extraMeta } : {}),
   } as Parameters<VaultClient["addAttachment"]>[1]);
   const storedPath = a.path ?? up.path;
@@ -231,8 +232,8 @@ export const vault = {
   attach: async (
     noteId: string,
     source: unknown,
-    optsOrType?: string | { name?: string; type?: string; transcribe?: boolean; seconds?: number; from?: string; onProgress?(p: { sent: number; size?: number; parts?: number }): void },
-    legacyOpts?: { transcribe?: boolean; name?: string; seconds?: number },
+    optsOrType?: string | { name?: string; type?: string; transcribe?: boolean; diarize?: DiarizeOption; seconds?: number; from?: string; onProgress?(p: { sent: number; size?: number; parts?: number }): void },
+    legacyOpts?: { transcribe?: boolean; diarize?: DiarizeOption; name?: string; seconds?: number },
   ): Promise<Attachment> => {
     const c = need();
     // Legacy 4-arg: attach(noteId, bytes, type, opts?)
@@ -251,6 +252,7 @@ export const vault = {
       const res = await uploadAndAttachBytes(c, noteId, ab, o.type || b.type || "application/octet-stream", {
         name: o.name || (typeof b.name === "string" && b.name ? b.name : undefined),
         transcribe: o.transcribe,
+        diarize: o.diarize,
         seconds: o.seconds,
       });
       o.onProgress?.({ sent: ab.byteLength, size: ab.byteLength });
@@ -267,6 +269,7 @@ export const vault = {
         const res = await uploadAndAttachBytes(c, noteId, ab, o.type || picked.type || "application/octet-stream", {
           name: o.name || picked.name,
           transcribe: o.transcribe,
+          diarize: o.diarize,
           seconds: o.seconds,
         });
         o.onProgress?.({ sent: ab.byteLength, size: ab.byteLength });
@@ -278,6 +281,7 @@ export const vault = {
         const res = await uploadAndAttachBytes(c, noteId, objBuf, (typeof s.type === "string" && s.type) || o.type || "application/octet-stream", {
           name: o.name || (typeof s.name === "string" && s.name ? s.name : undefined),
           transcribe: o.transcribe,
+          diarize: o.diarize,
           seconds: o.seconds,
         });
         o.onProgress?.({ sent: objBuf.byteLength, size: objBuf.byteLength });

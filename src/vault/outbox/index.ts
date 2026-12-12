@@ -13,6 +13,7 @@ import { createFlusher, pathWith, type Flusher } from "./flusher";
 import { accountOf, hubFor } from "./hub";
 import { deviceOutbox, type OutboxStore } from "./store";
 import { ulid } from "./ulid";
+import type { DiarizeOption } from "../transcription";
 import { BLOB_MAX_NATIVE, BLOB_MAX_WEB, recordingIdsOf, unsent, type OutboxBlob, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
 
 export type { OutboxItem } from "./types";
@@ -89,7 +90,7 @@ export const outboxSender = (): Flusher => flusher ?? startOutbox();
 /** Tests. */
 export const stopOutbox = () => { flusher?.stop(); flusher = null; seenTokens.clear(); };
 
-export type StagedBlob = { key: string; bytes: ArrayBuffer; type: string; transcribe?: boolean };
+export type StagedBlob = { key: string; bytes: ArrayBuffer; type: string; transcribe?: boolean; diarize?: DiarizeOption };
 
 /** Queue a write: kept on disk before this answers. `after`: items it waits on (in the same vault). */
 export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { kind: "create" | "change" | "attach"; record?: string; madeAt?: string; payload: OutboxPayload; after?: string[]; blobs?: OutboxItem["blobs"]; staged?: StagedBlob[] }, store: OutboxStore = deviceOutbox()): Promise<OutboxItem> {
@@ -100,7 +101,7 @@ export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { 
   for (const s of w.staged ?? []) {
     if (s.bytes.byteLength > max) throw new Error(`A file kept for later is ${Math.round(max / (1024 * 1024))} MB at most.`);
     await store.backend.blobPut(id, s.key, s.bytes);
-    blobs.push({ key: s.key, type: s.type, size: s.bytes.byteLength, ...(s.transcribe ? { transcribe: true } : {}) });
+    blobs.push({ key: s.key, type: s.type, size: s.bytes.byteLength, ...(s.transcribe ? { transcribe: true } : {}), ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) });
   }
   const after = (w.after ?? []).filter((a) => store.get(a)?.vault.key === rec.key);
   const madeAt = w.madeAt && !Number.isNaN(Date.parse(w.madeAt)) ? new Date(w.madeAt).toISOString() : new Date().toISOString();

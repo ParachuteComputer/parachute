@@ -29,14 +29,15 @@ type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 /** Whether the shell can reach the applet's vaults now, and when the oldest copy it answered the applet's reads from
  *  was read (frameKit `reach`, T-679). */
 type Reach = { offline: boolean; at: number | null };
+type DiarizeOption = boolean | "auto";
 type Kit = {
   onFresh?(cb: (what: { vaults: boolean }) => void): () => void;
   reach?(): Reach;
   onReach?(cb: (r: Reach) => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
-  voice?: { record(o?: { max_s?: number; note?: MakeNote; transcribe?: boolean }): Promise<Recording | (Noted & { parts: number }) | null> };
+  voice?: { record(o?: { max_s?: number; note?: MakeNote; transcribe?: boolean; diarize?: DiarizeOption | (() => DiarizeOption | undefined) }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {
-    attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean }): Promise<unknown>;
+    attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; diarize?: DiarizeOption }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null; if_body_rev?: string | null }): Promise<unknown>;
   };
 };
@@ -395,14 +396,17 @@ export function Write({ label, labelled, value, onChange, placeholder, onSend, s
  *  words for now and `at` when the recording began, and the hub writes the words into it. A long one is sent while it records, so its words are mostly there
  *  by Send; `onRecorded` then gets `{ note, type, duration }`. */
 export function Record<R extends Rec = Rec>(props: {
-  note: MakeNote<R>; onRecorded?: (r: Noted<R>) => void | Promise<unknown>; transcribe?: boolean; children?: ReactNode; max_s?: number; disabled?: boolean;
+  note: MakeNote<R>; onRecorded?: (r: Noted<R>) => void | Promise<unknown>; transcribe?: boolean; diarize?: DiarizeOption; children?: ReactNode; max_s?: number; disabled?: boolean;
   kind?: ButtonProps["kind"]; small?: boolean; label?: string;
 } | {
-  note?: undefined; onRecorded: (r: Recording) => void | Promise<unknown>; transcribe?: undefined; children?: ReactNode; max_s?: number; disabled?: boolean;
+  note?: undefined; onRecorded: (r: Recording) => void | Promise<unknown>; transcribe?: undefined; diarize?: undefined; children?: ReactNode; max_s?: number; disabled?: boolean;
   kind?: ButtonProps["kind"]; small?: boolean; label?: string;
 }) {
   const { children, max_s, disabled, kind = "plain", small, label } = props;
   const transcribe = props.note ? props.transcribe !== false : true;
+  // read when the note is made, not when the recording began: what it is for (Capture's mode) may change meanwhile
+  const diarize = useRef<DiarizeOption | undefined>(undefined);
+  diarize.current = props.note ? props.diarize : undefined;
   const [busy, setBusy] = useState(false);
   const [on, setOn] = useState(false);
   const open = useRef(false);
@@ -414,14 +418,14 @@ export function Record<R extends Rec = Rec>(props: {
     const note = props.note;
     const began = new Date();
     open.current = true; setOn(true);
-    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note, ...(transcribe ? {} : { transcribe: false }) } : {}) }); } catch (e) { toast(`Not ${note ? "saved" : "recorded"}: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
+    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note, ...(transcribe ? {} : { transcribe: false }), diarize: () => diarize.current } : {}) }); } catch (e) { toast(`Not ${note ? "saved" : "recorded"}: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
     if (!r) return;
     setBusy(true);
     try {
       if (!note) await props.onRecorded(r as Recording);
       else {
         // one part: made a note here, as ever; longer: made and sent while it recorded
-        const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, (body) => note(body, began), { transcribe }), type: r.type, duration: r.duration };
+        const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, (body) => note(body, began), { transcribe, ...(diarize.current !== undefined ? { diarize: diarize.current } : {}) }), type: r.type, duration: r.duration };
         await props.onRecorded?.(made);
       }
     } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } finally { setBusy(false); }
@@ -438,26 +442,28 @@ const PENDING_ANY = /_Transcript pending(?: \(part \d+\))?\._/;
 /** A recording made a note: `create(body)` makes the record your way (its path is yours), then the recording is
  *  attached with transcription asked. If it can't be attached, the note says so rather than wait for words that won't
  *  come, and this throws. Resolves the record. */
-export async function voiceNote<R extends Rec>(recording: Recording, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean }): Promise<R> {
+export async function voiceNote<R extends Rec>(recording: Recording, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean; diarize?: DiarizeOption }): Promise<R> {
   const v = kit()?.vault;
   if (!v) throw new Error("no vault here");
   const askTranscribe = opts?.transcribe !== false;
+  const diarize = opts?.diarize;
+  const attachOpts = { transcribe: askTranscribe, ...(diarize !== undefined ? { diarize } : {}) };
   // one file, however long (`bytes`: a long one's parts are for a place that takes sound a part at a time). A long one
   // made a note is better given to Record's `note`, whose words come while it records
   const made = await create(askTranscribe ? PENDING : "");
   const queued = made as R & { waiting?: boolean; queuedId?: string };
-  const qa = (v as typeof v & { queueAttach?: (id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; after?: string[] }) => Promise<unknown> }).queueAttach;
+  const qa = (v as typeof v & { queueAttach?: (id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; diarize?: DiarizeOption; after?: string[] }) => Promise<unknown> }).queueAttach;
   if (queued.waiting) {
     if (typeof qa !== "function") throw new Error("this Parachute can't queue audio yet");
-    await qa(made.id, recording.bytes, recording.type, { transcribe: askTranscribe, ...(queued.queuedId ? { after: [queued.queuedId] } : {}) });
+    await qa(made.id, recording.bytes, recording.type, { ...attachOpts, ...(queued.queuedId ? { after: [queued.queuedId] } : {}) });
     return made;
   }
-  try { await v.attach(made.id, recording.bytes, recording.type, { transcribe: askTranscribe }); } catch (e) {
+  try { await v.attach(made.id, recording.bytes, recording.type, attachOpts); } catch (e) {
     const isOff = (typeof navigator !== "undefined" && navigator.onLine === false)
       || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(String((e as { message?: unknown })?.message ?? e));
     if (isOff && typeof qa === "function") {
       // (kept for later when it can be; when even that fails, the note says so, as before)
-      const kept = await qa(made.id, recording.bytes, recording.type, { transcribe: askTranscribe }).then(() => true, () => false);
+      const kept = await qa(made.id, recording.bytes, recording.type, attachOpts).then(() => true, () => false);
       if (kept) return Object.assign({}, made, { waiting: true }) as R;
     }
     await v.updateRecord(made.id, { body: "_The recording couldn't be attached._", if_updated_at: made.updatedAt ?? undefined, ...(made.body_rev ? { if_body_rev: made.body_rev } : {}) }).catch(() => {});

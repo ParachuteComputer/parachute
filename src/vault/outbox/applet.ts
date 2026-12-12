@@ -48,8 +48,8 @@ export function appletOutbox(rec: VaultRecord, subject: string, name: string, st
         const item = await queueWrite(rec, by, {
           kind: "attach", record: w.id, after, payload: path ? { path } : {},
           ...(w.kind === "attach"
-            ? { staged: [{ key: "file", bytes: w.bytes, type: w.type, transcribe: w.transcribe }] }
-            : { blobs: [{ recording: w.recording, subject: w.subject, ...(w.inherits?.length ? { inherits: w.inherits } : {}), ...(w.sheetFor ? { sheetFor: w.sheetFor } : {}), ...(w.type ? { type: w.type } : {}), transcribe: w.transcribe }] }),
+            ? { staged: [{ key: "file", bytes: w.bytes, type: w.type, transcribe: w.transcribe, ...(w.diarize !== undefined ? { diarize: w.diarize } : {}) }] }
+            : { blobs: [{ recording: w.recording, subject: w.subject, ...(w.inherits?.length ? { inherits: w.inherits } : {}), ...(w.sheetFor ? { sheetFor: w.sheetFor } : {}), ...(w.type ? { type: w.type } : {}), transcribe: w.transcribe, ...(w.diarize !== undefined ? { diarize: w.diarize } : {}) }] }),
         }, store);
         return rowOf(item);
       }

@@ -14,7 +14,7 @@ import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, on
 import { DEFAULT_TX, LiveRecording, OpenedRecording, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
-  ManageModesScreen, MODE_CSS, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
+  ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
   inModeFolder, resolveFolderTemplate, resolveModes, serializeMode, slugOf, Title,
 } from "./modes";
 
@@ -105,7 +105,7 @@ export default function Capture() {
   const [screen, setScreen] = useState<"capture" | "settings">("capture");
   const [tx, setTx] = useState<TranscriptionInfo>(DEFAULT_TX);
   // the long recorder, and a recording's note the app opened here (a tap on one in Vault, a link)
-  const rec = useRecorder(queued, tx);
+  const rec = useRecorder(queued, tx, activeMode.speakers);
   const [opened, setOpened] = useState<string | null>(null);
   // how many captures the list shows (More adds a page), and the one just saved (Open + Move to mode under the box)
   const [shownN, setShownN] = useState(PAGE);
@@ -410,7 +410,7 @@ export default function Capture() {
     await save(buildChoices(nextModes, nextDefaultId, chosen));
   };
 
-  const addQuickMode = async (draft: { name: string; folder: string; type: string; tags: string[] }) => {
+  const addQuickMode = async (draft: ModeDraft) => {
     const used = new Set(modes.map((m) => m.id));
     const added = serializeMode({ id: slugOf(draft.name, used), ...draft });
     await saveModesConfig([...modes, added], defaultModeId);
@@ -462,7 +462,7 @@ export default function Capture() {
       <style>{`${RECORDING_CSS}${MODE_CSS}`}</style>
       <LiveRecording r={rec} />
       <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
-        <Record note={voiced} transcribe={tx.ask} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
+        <Record note={voiced} transcribe={tx.ask} diarize={activeMode.speakers} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
         {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
         {here && (
           <Button

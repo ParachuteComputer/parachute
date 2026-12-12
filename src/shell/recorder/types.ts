@@ -4,6 +4,8 @@
 // file that plays alone, and both keep what was heard when a recording is cut off (the recorder killed, the page gone).
 // The parts are this device's own detail: nothing a person sees says how long one is.
 
+import { isDiarizeOption, type DiarizeOption } from "../../vault/transcription";
+
 /** At most ten minutes a part: what one transcription call takes (core's `segment_index`). */
 export const PART_S = 600;
 /** A part ends at the first quiet moment in its last half minute (else at PART_S): each part is transcribed by
@@ -21,7 +23,7 @@ export function partSeconds(): number {
 export const NAME_MAX = 100;
 
 /** Where a recording was sent: the record it is on, and which parts are there (their stored paths, in order). */
-export type Sent = { vault: string; note: string; parts: string[]; transcribe: boolean; done: boolean;
+export type Sent = { vault: string; note: string; parts: string[]; transcribe: boolean; diarize?: DiarizeOption; done: boolean;
   /** The next part's stored path, noted once it was uploaded and before it was attached to the record. */
   stored?: string;
   /** The whole recording as one file, once stored (its path), and whether it is on the record. The parts are only how
@@ -105,7 +107,7 @@ export function asRec(x: unknown): Rec | null {
     bytes: typeof r.bytes === "number" && r.bytes >= 0 ? r.bytes : 0,
     type: typeof r.type === "string" ? r.type : "audio/ogg", state,
     ...(typeof r.sealed === "number" && Number.isInteger(r.sealed) && r.sealed >= 0 ? { sealed: r.sealed } : {}),
-    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}),
+    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, ...(isDiarizeOption(r.sent.diarize) ? { diarize: r.sent.diarize } : {}), done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}),
       ...(typeof r.sent.whole === "string" ? { whole: r.sent.whole, wholeOn: r.sent.wholeOn === true } : {}) } } : {}),
   };
 }

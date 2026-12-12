@@ -1,23 +1,23 @@
-# Recording says up front whether the words will come (T-701 A1a)
+# A Capture mode can ask for speakers (T-701 A2)
 
-**What is judged:** before anyone records, Capture says when this Parachute can't transcribe, and that the recording
-is still saved; a long recording the hub transcribes in windows says how far it has got. Look at: the line under the
-Save / Say it row, and "Transcribing 4 of 9…" in the recording's drawer.
+**What is judged:** one optional switch on a Capture mode, "Ask for speakers". A voice note saved in that mode asks
+the vault to tell the speakers apart (`transcription: { diarize: true }` on the attach); a mode without it sends
+nothing new. There is no Meeting mode built in, no attendee picker and no speaker screen (D9). Look at: the switch at
+the foot of the Add mode sheet, and the note saved to Meeting.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core 0.8.0 or 0.9.1> WALKTHROUGH_DIR=walkthrough/t701 npx playwright test
-e2e/capture.spec.ts --project=phone -g "transcription:"`. It starts a throwaway hub with no transcription engine
-(`e2e/hub.ts`), so its `GET /api/vault` says `transcription: { enabled: false }`. The test hubs have no engine, so for
-step 2 the test gives that one note's attachment list the progress a hub with an engine writes (`transcribe_progress`).
+**Run it:** `PARACHUTE_CORE=<parachute-core 0.8.0 or later> WALKTHROUGH_DIR=walkthrough/t701a2 npx playwright test
+e2e/capture.spec.ts --project=phone -g "speakers hint"`. It starts a throwaway hub (`e2e/hub.ts`) and reads the
+attach requests the app sends.
 
-1. **Before recording** (`walkthrough/t701/01-notice.png`)
-   Say: "This Parachute has no transcription engine. Capture says so before you record: it can't transcribe right
-   now, and recordings are still saved. It doesn't ask for words it won't get. A hub that works shows nothing here."
+1. **Add a mode that asks for speakers** (`walkthrough/t701a2/t701a2-01-ask-for-speakers-phone.png`)
+   Say: "Make a mode called Meeting, and tap Ask for speakers. It's off unless you turn it on."
 
-2. **A long recording on its way** (`walkthrough/t701/02-progress.png`)
-   Say: "A long recording the hub transcribes in pieces says how far it has got: four of nine."
+2. **Say it in that mode** (`walkthrough/t701a2/t701a2-02-saved-to-meeting-phone.png`)
+   Say: "A voice note in Meeting asks your Parachute to tell the speakers apart. In Inbox it asks nothing new. A hub
+   that can't do it yet keeps the wish, so another engine can add the speakers later."
 
-Not shown, unit-tested: the same line on the app's recorder sheet for any applet that records (`src/views/DeviceSheets.test.tsx`);
-Settings → a vault's details reads "Transcription: Remote server", "Off" or "Not working"; engine names
-(`whisper-cpp`, `scribe-http`, `workers-ai`) never show (`src/vault/transcription.test.ts`). A hub that can't
-transcribe isn't asked to (`transcribe: false`, no "words follow"), and when it says why (the newer `reason` / `hint`
-fields) its own fix is shown (`src/applet/captureApplet.test.tsx`).
+Not shown, unit-tested: a mode an AI wrote with `speakers: auto` shows as on and keeps `auto` until tapped
+(`src/applet/captureModes.test.tsx`); changing mode while recording asks for the mode the note lands in
+(`src/kit/voiceNote.test.tsx`); a long recording carries the hint on every part and never on the one whole file
+(`src/shell/recorder/send.test.ts`, `src/applet/vaultDeps.test.ts`); notes kept for later carry it when they go
+(`src/vault/outbox/flusher.test.ts`).
