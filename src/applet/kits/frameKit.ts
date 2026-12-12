@@ -440,7 +440,7 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "voice.live") { liveCbs.slice().forEach(function (f) { try { f(m.data || null); } catch (e) {} }); return; }
     // a voice note's recording the person sent again from where the app kept it, now on its note: {note, recording, type, duration}
     // (none listening now, as when its Record isn't on screen: kept for the first that listens)
-    if (m.event === "voice.sent") { var vs = m.data || {}; if (typeof vs.note === "string") { if (sentCbs.length) sentCbs.slice().forEach(function (f) { try { f(vs); } catch (e) {} }); else sentLater.push(vs); } return; }
+    if (m.event === "voice.sent") { var vs = m.data || {}; if (typeof vs.note === "string") { if (sentCbs.length) sentCbs.slice().forEach(function (f) { try { f(vs); } catch (e) {} }); else if (sentLater.push(vs) > 20) sentLater.shift(); } return; }
     if (m.event === "audio.state") { audioNow = m.data || null; audioCbs.slice().forEach(function (f) { try { f(audioNow); } catch (e) {} }); return; }
     if (m.event === "vault.recording") {
       var rd = m.data || {}, rc = recordingCbs[rd.id];

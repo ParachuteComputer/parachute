@@ -1617,7 +1617,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
   // (working rules hidden: a `skill` note is a note of that type, as any other, SHOW_WORKING_RULES_UI)
   const workingRule = SHOW_WORKING_RULES_UI && isWorkingRule(r);
-  // the person deletes a note of theirs here: the app's own sheet asks first (vaults.remove); it says whether Changes can put it back
+  // the person deletes a note of theirs here: the app's own sheet asks first (vaults.remove)
   const canDelete = canEdit && !!r.id && !!r.updatedAt && !pendingChange && typeof (vaults as { remove?: unknown }).remove === "function";
   const remove = async () => {
     setBusy(true); removing.current = true;

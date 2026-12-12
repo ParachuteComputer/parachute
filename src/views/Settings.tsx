@@ -110,14 +110,14 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // write that no applet allowed here needs (the person's own, or held from before this app asked per vault): theirs to give back
   const needing = appletsNeedingWrite(v);
   const giveable = level === "write" && needing !== null && !needing.length && !home;
-  // its hub answered that it can't read it (vault/unreadable.ts): said in place of Open, which would only fail
+  // its hub answered that it can't read it (vault/unreadable.ts): said beside Try again in place of Open
   const unreadable = useSyncExternalStore(subscribeUnreadable, () => unreadableNow(v.key));
   return (
     <li className="vault-row">
       <details className="vault-more" ref={more}>
         <summary><strong className="vault-name">{v.vault}</strong><span className="vault-reach">{reachLine(facts)}</span></summary>
         <div className="vault-detail">
-          {unreadable && <p className="small">Its Parachute can't read {v.vault} right now, so it won't open here.</p>}
+          {unreadable && <p className="small">Its Parachute couldn't read {v.vault} when last asked. Try again opens it once it can.</p>}
           <p className="small">{why(facts).long}</p>
           {txLabel && <p className="small quiet">Transcription: {txLabel}{txReadiness?.hint ? `. ${txReadiness.hint}` : ""}</p>}
           <WhoseLine v={v} />
@@ -127,7 +127,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
             <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
             {/* last: its line goes under the buttons */}
             {/* (one never said whose, not a guest's share, may be the person's own too: offered, the export says if not) */}
-            {(whose === "mine" || (whoseSaid(v) === null && !sharesByEmail(v))) && <DownloadMine v={v} />}
+            {(whose === "mine" || (whoseSaid(v) === null && !sharesByEmail(v))) && <DownloadMine v={v} label={whose === "mine" ? "Download my vault" : "Download a copy"} />}
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
           {guard.sheet}
@@ -143,7 +143,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
 /** Download my vault: the vault's own export (`GET <vault>/api/export`, a tar of Markdown notes and their attachments),
  *  read with this device's sign-in and saved to Downloads, on Parachute Cloud or a Parachute of one's own. The installed
  *  app streams it to disk as it comes, with how far it is on the button (vault/sharing.ts downloadVault). */
-function DownloadMine({ v }: { v: VaultRecord }) {
+function DownloadMine({ v, label }: { v: VaultRecord; label: string }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
@@ -156,8 +156,8 @@ function DownloadMine({ v }: { v: VaultRecord }) {
       .finally(() => { setBusy(false); setProgress(null); });
   };
   return <>
-    <button type="button" className="quiet-button" aria-label={`Download my vault: ${v.vault}`} disabled={busy} onClick={download}>
-      {busy ? `Downloading…${progress?.written ? ` ${progressWords(progress)}` : ""}` : "Download my vault"}
+    <button type="button" className="quiet-button" aria-label={`${label}: ${v.vault}`} disabled={busy} onClick={download}>
+      {busy ? `Downloading…${progress?.written ? ` ${progressWords(progress)}` : ""}` : label}
     </button>
     {/* (kept on the page, so a screen reader says the line when it comes) */}
     <span className="vault-said small" role="status">{said?.ok ? said.line : ""}</span>

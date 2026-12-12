@@ -91,7 +91,7 @@ describe("Settings › Vaults: a vault its Parachute can't read (P2-10)", () => 
     // never a dead end: Try again opens it, which reads it
     expect(within(rowOf("kitchen")).getByRole("link", { name: "Try kitchen again" })).toBeTruthy();
     expect(within(rowOf("kitchen")).getByText("Can't be read")).toBeTruthy();
-    expect(rowOf("kitchen").textContent).toContain("Its Parachute can't read kitchen right now, so it won't open here.");
+    expect(rowOf("kitchen").textContent).toContain("Its Parachute couldn't read kitchen when last asked. Try again opens it once it can.");
 
     // once it reads again, Open is back
     answer = "ok";

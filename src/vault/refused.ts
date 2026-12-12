@@ -17,5 +17,6 @@ export function refusedWords(e: unknown, what = "it"): string {
   if (s === 408 || s === 429 || s >= 500) return `your vault couldn't take it just now (${s})`;
   const m = String((e as { message?: unknown } | null)?.message ?? e ?? "it failed");
   // (a request line and the answer after it go; the device's own words stay whole, brackets and all)
-  return m.replace(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\S+(?:\s+failed(?:\s*\(\d{3}\))?)?:?\s*(?:[{[].*)?$/s, "").replace(/\s{2,}/g, " ").replace(/[:\s]+$/, "").trim().slice(0, 200) || "it failed";
+  return m.replace(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+(?:https?:\/\/|\/)\S*/g, "").replace(/:\s*[{[].*$/s, "")
+    .replace(/\s{2,}/g, " ").replace(/[:\s]+$/, "").trim().slice(0, 200) || "it failed";
 }

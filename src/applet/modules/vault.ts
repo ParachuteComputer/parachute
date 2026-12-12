@@ -1348,6 +1348,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               note = null;
               // "gone" from the device's copies may be an old answer: said deleted only when the hub says so now
               if (goneOnline(e)) {
+                ctx.charge(1);
                 const live = await deps.getNote(ref).then((n) => n, (x: unknown) => (goneOnline(x) ? "gone" as const : null));
                 if (live === "gone") throw new ContractError(ERROR_CODES.failed, NOTE_DELETED);
                 note = live;

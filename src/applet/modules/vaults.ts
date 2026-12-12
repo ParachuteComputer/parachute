@@ -1261,12 +1261,12 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (!ask && !recreated && (!maker || isSelf(deps.self?.(vault) ?? null, maker))) throw refuse("only a record another app or AI made, or one a put back brought back, is taken away here");
           if (ask) {
             const v = held(vault);
-            // (no versions: history turned off, or none kept of this note yet; which, the hub doesn't say. Nothing is
-            // promised then, docs/VAULT.md gap 12)
-            const back = rows.length ? " Changes can put it back." : "";
-            await askFirst(deps, { title: `Delete “${sheetText(now.path)}”?`, body: `It goes from ${sheetText(v.name)}.${back}${isPublic(now) ? " Its link stops working." : ""}`, act: "Delete" });
+            // (no promise that Changes can put it back: whether the vault keeps history now, the hub doesn't say,
+            // docs/VAULT.md gap 12)
+            await askFirst(deps, { title: `Delete “${sheetText(now.path)}”?`, body: `It goes from ${sheetText(v.name)}.${isPublic(now) ? " Its link stops working." : ""}`, act: "Delete" });
             // changed while the sheet was open (an AI wrote into it): not deleted unseen
             let then: Rec;
+            ctx.charge(1);
             try { then = await getRec(vault, id, false); } catch (e) { throw failed(e); }
             if (then.updatedAt !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           }
@@ -1399,6 +1399,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             try { now = await getRec(vault, id, false, true); } catch (e) {
               now = null;
               if (gone(e) && !isOfflineFailure(e)) {
+                ctx.charge(1);
                 const live = await getRec(vault, id, false).catch((x: unknown) => (gone(x) && !isOfflineFailure(x) ? "gone" as const : null));
                 if (live === "gone") throw new ContractError(ERROR_CODES.failed, `not_found: ${NOTE_DELETED.toLowerCase()}`);
                 now = live;

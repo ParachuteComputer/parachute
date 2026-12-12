@@ -352,8 +352,9 @@ export default function Capture() {
     if (!r.again) voiceCreated.current = null;
     ctx.setVoiceModes((was) => { if (!(r.note.id in was)) return was; const { [r.note.id]: _gone, ...rest } = was; return rest; });
     const at = created?.at ?? new Date();
-    // (sent again with no mode kept for it: it stays where it is, in Inbox/)
-    const targetMode = r.again ? created?.mode ?? ctx.modes.find((m) => m.id === "inbox") ?? ctx.activeMode : ctx.activeMode;
+    // (sent again with no mode kept for it, its kept word gone: the mode whose names it was made with, else Inbox)
+    const byNames = () => ctx.modes.find((m) => m.id !== "inbox" && ((!!m.type && !!r.note.types?.includes(m.type)) || (!!m.tags?.length && m.tags.every((t) => r.note.tags?.includes(t)))));
+    const targetMode = r.again ? created?.mode ?? byNames() ?? ctx.modes.find((m) => m.id === "inbox") ?? ctx.activeMode : ctx.activeMode;
     const createdMode = created?.mode ?? (r.again ? targetMode : ctx.activeMode);
     const targetFolder = resolveFolderTemplate(targetMode.folder, at);
 

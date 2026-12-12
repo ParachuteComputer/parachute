@@ -22,7 +22,9 @@ describe("a refused send, in plain words", () => {
   it("the device's own failure says itself, and a network failure keeps its words", () => {
     expect(refusedWords(new Error("the recording is empty"))).toBe("the recording is empty");
     expect(refusedWords(new TypeError("Failed to fetch"))).toBe("Failed to fetch");
-    expect(refusedWords(new Error("reading: GET /api/x failed: {\"a\":1}"))).toBe("reading");
+    expect(refusedWords(new Error("reading: GET /api/x failed: {\"a\":1}"))).toBe("reading: failed");
+    expect(refusedWords(new Error("POST /api/notes/x/attachments timed out"))).toBe("timed out");
+    expect(refusedWords(new Error("upload failed: {\"error\":\"x\"}"))).toBe("upload failed");
     expect(refusedWords(new Error("this record holds another file's unfinished upload (Big [2].mov)"))).toBe("this record holds another file's unfinished upload (Big [2].mov)");
   });
 });
