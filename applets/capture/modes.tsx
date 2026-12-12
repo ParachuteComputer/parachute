@@ -534,7 +534,7 @@ export function ModeEditorDrawer({
             aria-pressed={speakers === true || speakers === "auto"}
             aria-label="Ask for speakers"
             // on (`true`, or the settings' "auto", kept until tapped) or off (none)
-            onClick={() => setSpeakers(speakers === true || speakers === "auto" ? undefined : true)}
+            onClick={() => setSpeakers(speakers === true || speakers === "auto" ? (editing?.speakers === false ? false : undefined) : true)}
           >
             {speakers === true || speakers === "auto" ? "✓ Ask for speakers" : "Ask for speakers"}
           </Button>
