@@ -39,6 +39,7 @@ test.describe("Deleting a note in Vault", () => {
     await note.getByRole("button", { name: "Delete", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: /^Delete “Notes\// });
     await expect(sheet).toContainText("It goes from");
+    if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/03-delete-asks.png` });
     await sheet.getByRole("button", { name: "Cancel" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(note).toBeVisible();
@@ -99,6 +100,7 @@ test.describe("Deleting a note in Vault", () => {
     // said plainly, the words kept on screen, and no box to write in
     await expect(note.getByText("This note was deleted elsewhere.")).toBeVisible({ timeout: 15_000 });
     await expect(note.getByLabel("Your words, not kept yet")).toHaveText("Packing\n\nTent. Stove.");
+    if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/05-deleted-elsewhere.png` });
     await expect(box).toHaveCount(0);
     await expect(note.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
     await expect(note.getByText(/changed offline only once/)).toHaveCount(0);

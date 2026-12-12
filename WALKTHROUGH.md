@@ -1,23 +1,26 @@
-# A Capture mode can ask for speakers (T-701 A2)
+# Pre-beta fixes R1: a refused voice note is never lost, and five other real-use fixes (T-700)
 
-**What is judged:** one optional switch on a Capture mode, "Ask for speakers". A voice note saved in that mode asks
-the vault to tell the speakers apart (`transcription: { diarize: true }` on the attach); a mode without it sends
-nothing new. There is no Meeting mode built in, no attendee picker and no speaker screen (D9). Look at: the switch at
-the foot of the Add mode sheet, and the note saved to Meeting.
+**What is judged:** that nothing a person makes is lost or stuck. Look at: the kept recording with Send again after
+the vault refuses a voice note; the note landing in its mode's folder after Send again; Delete on an open note in
+Vault; Download my vault in Settings › Vaults on a self-hosted hub; the notice when a note is deleted elsewhere.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core 0.8.0 or later> WALKTHROUGH_DIR=walkthrough/t701a2 npx playwright test
-e2e/capture.spec.ts --project=phone -g "speakers hint"`. It starts a throwaway hub (`e2e/hub.ts`) and reads the
-attach requests the app sends.
+**Run it:** `PARACHUTE_CORE=<parachute-core 0.9> WALKTHROUGH_DIR=walkthrough/t700 npx playwright test
+e2e/capture.spec.ts e2e/vaultdelete.spec.ts e2e/download.spec.ts --project=phone`. It starts a throwaway hub and
+the web build, with a fake microphone; the hub's refusal (413) is stood in by the test.
 
-1. **Add a mode that asks for speakers** (`walkthrough/t701a2/t701a2-01-ask-for-speakers-phone.png`)
-   Say: "Make a mode called Meeting, and tap Ask for speakers. It's off unless you turn it on."
+1. **A refused voice note is kept** (`walkthrough/t700/01-refused-kept.png`). Show: the red toast and the kept
+   recording at the foot of Capture.
+   Say: "The vault refused this voice note as too big. Before, the sound was gone. Now it stays on the phone, the
+   toast says why in plain words, and Send again is right there, even after a reload."
+2. **Send again lands it in its mode** (`walkthrough/t700/02-sent-again-filed.png`). Show: "Saved … to Meeting."
+   Say: "Once the vault takes it, the note goes to Meetings, with the speakers hint it was recorded with."
+3. **Delete a note of your own** (`walkthrough/t700/03-delete-asks.png`). Show: the Delete sheet.
+   Say: "An open note in Vault has a quiet Delete. It asks first, so a stray tap loses nothing."
+4. **Download my vault, self-hosted** (`walkthrough/t700/04-download-my-vault.png`). Show: the vault row's button
+   and the saving line.
+   Say: "Download my vault is on your own vault's row in Settings, on Cloud or your own hub. It saves a tar."
+5. **Deleted elsewhere** (`walkthrough/t700/05-deleted-elsewhere.png`). Show: the notice with Save as a new note.
+   Say: "If a note goes while you are writing in it, Vault says so, stops editing, and keeps your words."
 
-2. **Say it in that mode** (`walkthrough/t701a2/t701a2-02-saved-to-meeting-phone.png`)
-   Say: "A voice note in Meeting asks your Parachute to tell the speakers apart. In Inbox it asks nothing new. A hub
-   that can't do it yet keeps the wish, so another engine can add the speakers later."
-
-Not shown, unit-tested: a mode an AI wrote with `speakers: auto` shows as on and keeps `auto` until tapped
-(`src/applet/captureModes.test.tsx`); changing mode while recording asks for the mode the note lands in
-(`src/kit/voiceNote.test.tsx`); a long recording carries the hint on every part and never on the one whole file
-(`src/shell/recorder/send.test.ts`, `src/applet/vaultDeps.test.ts`); notes kept for later carry it when they go
-(`src/vault/outbox/flusher.test.ts`).
+Not shown on screen (covered by tests): five files attached at once, the dock above chat in an older WebView,
+long voice notes that never put back a filled transcript place, plain tags on schema 34, a 44 px Close.

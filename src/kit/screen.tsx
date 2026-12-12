@@ -456,7 +456,7 @@ export function Record<R extends Rec = Rec>(props: {
 /** What a recording that didn't reach the applet's note says: a voice note the vault refused is kept on the device (the
  *  frame kit marks it `kept`), at the foot of the screen with Send again, so it says so rather than "Not saved". */
 const notSent = (e: unknown, note: boolean) => ((e as { kept?: unknown } | null)?.kept
-  ? `Not sent: ${said(e).replace(/\.$/, "")}. The recording is kept on this device: ${(e as { sendAgain?: unknown }).sendAgain ? "send it again" : "save a copy"} below.`
+  ? `Not sent: ${said(e).replace(/\.$/, "")}. It is kept on this device: ${(e as { sendAgain?: unknown }).sendAgain ? "send it again" : "save a copy"} below.`
   : `Not ${note ? "saved" : "recorded"}: ${said(e)}`);
 
 // ── voice notes ──
