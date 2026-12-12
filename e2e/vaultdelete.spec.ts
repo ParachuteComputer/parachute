@@ -38,7 +38,7 @@ test.describe("Deleting a note in Vault", () => {
     // the first tap only asks; Cancel leaves the note where it is
     await note.getByRole("button", { name: "Delete", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: /^Delete “Notes\// });
-    await expect(sheet).toContainText("Changes can put it back.");
+    await expect(sheet).toContainText("It goes from");
     await sheet.getByRole("button", { name: "Cancel" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(note).toBeVisible();

@@ -1261,8 +1261,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (!ask && !recreated && (!maker || isSelf(deps.self?.(vault) ?? null, maker))) throw refuse("only a record another app or AI made, or one a put back brought back, is taken away here");
           if (ask) {
             const v = held(vault);
-            // (a vault with history turned off answers no versions: there a delete is for good, and the sheet says so)
-            const back = rows.length ? " Changes can put it back." : " It can't be put back.";
+            // (no versions: history turned off, or none kept of this note yet; which, the hub doesn't say. Nothing is
+            // promised then, docs/VAULT.md gap 12)
+            const back = rows.length ? " Changes can put it back." : "";
             await askFirst(deps, { title: `Delete “${sheetText(now.path)}”?`, body: `It goes from ${sheetText(v.name)}.${back}${isPublic(now) ? " Its link stops working." : ""}`, act: "Delete" });
             // changed while the sheet was open (an AI wrote into it): not deleted unseen
             let then: Rec;
