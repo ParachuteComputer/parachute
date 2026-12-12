@@ -605,9 +605,11 @@ declare module "parachute" {
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; action?: ReactNode; children?: ReactNode }): ReactNode;
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long
-   *  one is sent while it records. Without, `onRecorded` gets the sound as one file (a long one also `parts`, its pieces). */
+   *  one is sent while it records. A note whose sound the vault refused is kept on the device with Send again: once
+   *  that lands, `onRecorded` is called again for it with `again: true`. Without `note`, `onRecorded` gets the sound as
+   *  one file (a long one also `parts`, its pieces). */
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
-  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; transcribe?: boolean; diarize?: boolean | "auto"; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number; again?: true }) => unknown; transcribe?: boolean; diarize?: boolean | "auto"; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). `onView`: open a stored file in the shared viewer. */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob>; onView?: (src: string, among?: readonly string[]) => unknown }): ReactNode;

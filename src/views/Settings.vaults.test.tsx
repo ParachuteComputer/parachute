@@ -88,6 +88,8 @@ describe("Settings › Vaults: a vault its Parachute can't read (P2-10)", () => 
     answer = "unreadable";
     await hubFetchFor(mine)(`${ISSUER}/vault/kitchen/api/notes?limit=1`);
     await waitFor(() => expect(within(rowOf("kitchen")).queryByRole("link", { name: "Open kitchen" })).toBeNull());
+    // never a dead end: Try again opens it, which reads it
+    expect(within(rowOf("kitchen")).getByRole("link", { name: "Try kitchen again" })).toBeTruthy();
     expect(within(rowOf("kitchen")).getByText("Can't be read")).toBeTruthy();
     expect(rowOf("kitchen").textContent).toContain("Its Parachute can't read kitchen right now, so it won't open here.");
 

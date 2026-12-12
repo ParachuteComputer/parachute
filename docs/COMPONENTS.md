@@ -454,7 +454,7 @@ Not drawn in Parts: it opens the app's recorder (`reach: [voice]` on its card).
 | Prop | Type |
 |---|---|
 | `note?` | `(body: string, at: Date) => Promise<R>` |
-| `onRecorded?` | `((r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown) \| ((r: { note: R; type: string; duration: number }) => unknown)` |
+| `onRecorded?` | `((r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown) \| ((r: { note: R; type: string; duration: number; again?: true }) => unknown)` |
 | `label?` | `string` |
 | `max_s?` | `number` |
 | `disabled?` | `boolean` |

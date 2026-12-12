@@ -1343,7 +1343,16 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let note: VaultNote | null = ob.created(ref);
           if (!note) {
             const d: Reads = deps.kept ?? deps;
-            try { note = await getNote(ref, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; if (goneOnline(e)) throw new ContractError(ERROR_CODES.failed, NOTE_DELETED); note = null; }
+            try { note = await getNote(ref, ctx, d); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              note = null;
+              // "gone" from the device's copies may be an old answer: said deleted only when the hub says so now
+              if (goneOnline(e)) {
+                const live = await deps.getNote(ref).then((n) => n, (x: unknown) => (goneOnline(x) ? "gone" as const : null));
+                if (live === "gone") throw new ContractError(ERROR_CODES.failed, NOTE_DELETED);
+                note = live;
+              }
+            }
           }
           if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
           const viaVaults = ob.createdViaVaults?.(ref) === true;

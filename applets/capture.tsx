@@ -339,20 +339,22 @@ export default function Capture() {
     }
   };
 
-  const recorded = async (r: { note: Rec; duration: number }) => {
+  const recorded = async (r: { note: Rec; duration: number; again?: true }) => {
     words.again();
     const ctx = liveCtx.current;
-    // (null: not just recorded here, but sent again once the vault took it: filed in the mode it was made for)
-    const created = voiceCreated.current ?? (() => {
+    // sent again (the app's Send again) once the vault took it: filed in the mode it was made for, as kept on this
+    // device; never with what a recording made since has set (voiceCreated is that one's)
+    const created = r.again ? (() => {
       const kept = ctx.voiceModes[r.note.id];
       const mode = kept && ctx.modes.find((m) => m.id === kept.mode);
       return mode ? { mode, at: new Date(kept.at), asked: ctx.tx.ask, again: true } : null;
-    })();
-    voiceCreated.current = null;
-    if (ctx.voiceModes[r.note.id]) ctx.setVoiceModes((was) => { const { [r.note.id]: _gone, ...rest } = was; return rest; });
+    })() : voiceCreated.current;
+    if (!r.again) voiceCreated.current = null;
+    ctx.setVoiceModes((was) => { if (!(r.note.id in was)) return was; const { [r.note.id]: _gone, ...rest } = was; return rest; });
     const at = created?.at ?? new Date();
-    const createdMode = created?.mode ?? ctx.activeMode;
-    const targetMode = created && "again" in created ? created.mode : ctx.activeMode;
+    // (sent again with no mode kept for it: it stays where it is, in Inbox/)
+    const targetMode = r.again ? created?.mode ?? ctx.modes.find((m) => m.id === "inbox") ?? ctx.activeMode : ctx.activeMode;
+    const createdMode = created?.mode ?? (r.again ? targetMode : ctx.activeMode);
     const targetFolder = resolveFolderTemplate(targetMode.folder, at);
 
     // made offline (its create waits in the outbox, in its mode's folder already): nothing to move yet. A note the vault

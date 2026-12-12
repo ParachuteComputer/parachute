@@ -11,10 +11,11 @@ export function refusedWords(e: unknown, what = "it"): string {
   if (s === 413) return `${what} is too big for your vault to take`;
   if (s === 409) return "your vault refused it: the note changed at the same moment";
   if (s === 401 || s === 403) return "your vault didn't allow it";
-  if (s === 404 || s === 410) return "its note isn't there any more";
+  if (s === 404 || s === 410) return "your vault couldn't find where it was going";
   if (s === 415) return "your vault doesn't take this kind of file";
   if (s >= 400 && s < 500 && s !== 408 && s !== 429) return "your vault refused it";
   if (s === 408 || s === 429 || s >= 500) return `your vault couldn't take it just now (${s})`;
   const m = String((e as { message?: unknown } | null)?.message ?? e ?? "it failed");
-  return m.replace(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\S+/g, "").replace(/\s*[{[].*$/s, "").replace(/\s{2,}/g, " ").trim().slice(0, 200) || "it failed";
+  // (a request line and the answer after it go; the device's own words stay whole, brackets and all)
+  return m.replace(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\S+(?:\s+failed(?:\s*\(\d{3}\))?)?:?\s*(?:[{[].*)?$/s, "").replace(/\s{2,}/g, " ").replace(/[:\s]+$/, "").trim().slice(0, 200) || "it failed";
 }

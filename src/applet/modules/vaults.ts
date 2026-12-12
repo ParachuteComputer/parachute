@@ -1261,7 +1261,13 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (!ask && !recreated && (!maker || isSelf(deps.self?.(vault) ?? null, maker))) throw refuse("only a record another app or AI made, or one a put back brought back, is taken away here");
           if (ask) {
             const v = held(vault);
-            await askFirst(deps, { title: `Delete “${sheetText(now.path)}”?`, body: `It goes from ${sheetText(v.name)}. Changes can put it back.${isPublic(now) ? " Its link stops working." : ""}`, act: "Delete" });
+            // (a vault with history turned off answers no versions: there a delete is for good, and the sheet says so)
+            const back = rows.length ? " Changes can put it back." : " It can't be put back.";
+            await askFirst(deps, { title: `Delete “${sheetText(now.path)}”?`, body: `It goes from ${sheetText(v.name)}.${back}${isPublic(now) ? " Its link stops working." : ""}`, act: "Delete" });
+            // changed while the sheet was open (an AI wrote into it): not deleted unseen
+            let then: Rec;
+            try { then = await getRec(vault, id, false); } catch (e) { throw failed(e); }
+            if (then.updatedAt !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           }
           // a plain delete: the vault keeps its tombstone, so it can be put back in turn
           try { await deps.request(vault, "DELETE", `/${door}/${encodeURIComponent(now.id)}`); return { removed: true }; } catch (e) { throw failed(e); }
@@ -1388,7 +1394,15 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           let now: Rec | null = null;
           if (!own) {
             // (the hub answered that it is gone: said as deleted, not as being offline)
-            try { now = await getRec(vault, id, false, true); } catch (e) { if (gone(e) && !isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, `not_found: ${NOTE_DELETED.toLowerCase()}`); now = null; }
+            // ("gone" from what this device was shown may be an old answer: said deleted only when the hub says so now)
+            try { now = await getRec(vault, id, false, true); } catch (e) {
+              now = null;
+              if (gone(e) && !isOfflineFailure(e)) {
+                const live = await getRec(vault, id, false).catch((x: unknown) => (gone(x) && !isOfflineFailure(x) ? "gone" as const : null));
+                if (live === "gone") throw new ContractError(ERROR_CODES.failed, `not_found: ${NOTE_DELETED.toLowerCase()}`);
+                now = live;
+              }
+            }
             if (!now) throw refuse("it can be changed offline only once it has been read on this device");
             if (guarded(now) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
             if (isPublic(now)) throw refuse("published notes are saved while your vault can be reached");

@@ -51,7 +51,7 @@ import { useKey } from "../key/key";
 import { nativeNow } from "../services/native";
 import { DEFAULTS } from "../shell/levelRules";
 import { onLevels } from "../shell/levels";
-import { useWhose } from "../vault/whose";
+import { useWhose, whoseSaid } from "../vault/whose";
 import { useSeveral } from "../vault/several";
 import { ownFrame, settingsShown, usesCards, usesJoin } from "./settingsShown";
 import { goTo } from "../vault/hubPage";
@@ -126,13 +126,15 @@ function VaultRow({ v }: { v: VaultRecord }) {
             <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
             <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
             {/* last: its line goes under the buttons */}
-            {whose === "mine" && <DownloadMine v={v} />}
+            {/* (one never said whose, not a guest's share, may be the person's own too: offered, the export says if not) */}
+            {(whose === "mine" || (whoseSaid(v) === null && !sharesByEmail(v))) && <DownloadMine v={v} />}
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
           {guard.sheet}
         </div>
       </details>
-      {unreadable ? <span className="vault-state small">Can't be read</span>
+      {/* unreadable: said so, and Try again (opening it reads it, and a read that answers clears the word) */}
+      {unreadable ? <span className="vault-state small">Can't be read <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Try ${v.vault} again`}>Try again</Link></span>
         : <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>}
     </li>
   );

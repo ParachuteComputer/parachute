@@ -9,7 +9,7 @@ describe("a refused send, in plain words", () => {
     expect(refusedWords(hubSaid(413), "the recording")).toBe("the recording is too big for your vault to take");
     expect(refusedWords(hubSaid(409))).toBe("your vault refused it: the note changed at the same moment");
     expect(refusedWords(hubSaid(403))).toBe("your vault didn't allow it");
-    expect(refusedWords(hubSaid(404))).toBe("its note isn't there any more");
+    expect(refusedWords(hubSaid(404))).toBe("your vault couldn't find where it was going");
     expect(refusedWords(hubSaid(422))).toBe("your vault refused it");
     for (const s of [409, 413, 422]) expect(refusedWords(hubSaid(s))).not.toMatch(/POST|\/api\/|\{/);
   });
@@ -22,6 +22,7 @@ describe("a refused send, in plain words", () => {
   it("the device's own failure says itself, and a network failure keeps its words", () => {
     expect(refusedWords(new Error("the recording is empty"))).toBe("the recording is empty");
     expect(refusedWords(new TypeError("Failed to fetch"))).toBe("Failed to fetch");
-    expect(refusedWords(new Error("reading GET /api/x {\"a\":1}"))).toBe("reading");
+    expect(refusedWords(new Error("reading: GET /api/x failed: {\"a\":1}"))).toBe("reading");
+    expect(refusedWords(new Error("this record holds another file's unfinished upload (Big [2].mov)"))).toBe("this record holds another file's unfinished upload (Big [2].mov)");
   });
 });

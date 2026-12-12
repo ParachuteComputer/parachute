@@ -89,7 +89,7 @@
 
 export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
-  var uploadCbs = {}, recordingCbs = {}, liveCbs = [], sentCbs = [], voiceNotes = {}, noteSend = null;
+  var uploadCbs = {}, recordingCbs = {}, liveCbs = [], sentCbs = [], sentLater = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
   var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [], vaultsQueuedCbs = [], audioNow = null, audioCbs = [];
   function applyReach(r) {
@@ -439,7 +439,8 @@ export const FRAME_KIT = String.raw`(function () {
     }
     if (m.event === "voice.live") { liveCbs.slice().forEach(function (f) { try { f(m.data || null); } catch (e) {} }); return; }
     // a voice note's recording the person sent again from where the app kept it, now on its note: {note, recording, type, duration}
-    if (m.event === "voice.sent") { var vs = m.data || {}; if (typeof vs.note === "string") sentCbs.slice().forEach(function (f) { try { f(vs); } catch (e) {} }); return; }
+    // (none listening now, as when its Record isn't on screen: kept for the first that listens)
+    if (m.event === "voice.sent") { var vs = m.data || {}; if (typeof vs.note === "string") { if (sentCbs.length) sentCbs.slice().forEach(function (f) { try { f(vs); } catch (e) {} }); else sentLater.push(vs); } return; }
     if (m.event === "audio.state") { audioNow = m.data || null; audioCbs.slice().forEach(function (f) { try { f(audioNow); } catch (e) {} }); return; }
     if (m.event === "vault.recording") {
       var rd = m.data || {}, rc = recordingCbs[rd.id];
@@ -683,7 +684,7 @@ export const FRAME_KIT = String.raw`(function () {
           }, function (e) {
             // not sent: the app keeps it for this screen again (Send again, or save a copy); said so (kept)
             done(); call("voice", "unsent", { id: r.recording }).catch(function () {});
-            if (e && typeof e === "object") { try { e.kept = true; } catch (err) {} }
+            if (e && typeof e === "object") { try { e.kept = true; e.sendAgain = !!st.note; } catch (err) {} }
             throw e;
           });
         }, function (e) { done(); throw e; });
@@ -704,6 +705,7 @@ export const FRAME_KIT = String.raw`(function () {
       onSent: function (cb) {
         if (typeof cb !== "function") throw new TypeError("onSent needs a function");
         sentCbs.push(cb);
+        sentLater.splice(0).forEach(function (vs) { try { cb(vs); } catch (e) {} });
         return function () { var i = sentCbs.indexOf(cb); if (i >= 0) sentCbs.splice(i, 1); };
       },
       // cb(going | null) as its own recording goes on (about four times a second) and once when it ends; returns a

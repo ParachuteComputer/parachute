@@ -22,8 +22,9 @@ import { when } from "./when";
 
 type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] };
 type Rec = { id: string; updatedAt?: string | null; body_rev?: string | null };
-/** What Record hands `onRecorded` when it was given `note`: the note made of it, and how long it was. */
-type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number };
+/** What Record hands `onRecorded` when it was given `note`: the note made of it, and how long it was. `again`: its
+ *  sound was refused at first and has landed now, from the app's Send again (not a recording just made here). */
+type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number; again?: true };
 /** Makes a voice note's record: `body` its words for now, `at` when the recording began. */
 type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 /** Whether the shell can reach the applet's vaults now, and when the oldest copy it answered the applet's reads from
@@ -445,7 +446,7 @@ export function Record<R extends Rec = Rec>(props: {
     return v.voice.onSent((s) => {
       void (async () => {
         const rec = await kit()?.vault?.getRecord?.(s.note).catch(() => null);
-        if (rec) await (recordedRef.current as ((r: Noted) => unknown) | undefined)?.({ note: rec, type: s.type, duration: s.duration });
+        if (rec) await (recordedRef.current as ((r: Noted) => unknown) | undefined)?.({ note: rec, type: s.type, duration: s.duration, again: true });
       })().catch((e) => toast(`Not filed: ${said(e)}`, { error: true }));
     });
   }, [forNote]);
@@ -455,7 +456,7 @@ export function Record<R extends Rec = Rec>(props: {
 /** What a recording that didn't reach the applet's note says: a voice note the vault refused is kept on the device (the
  *  frame kit marks it `kept`), at the foot of the screen with Send again, so it says so rather than "Not saved". */
 const notSent = (e: unknown, note: boolean) => ((e as { kept?: unknown } | null)?.kept
-  ? `Not sent: ${said(e).replace(/\.$/, "")}. The recording is kept on this device: send it again below.`
+  ? `Not sent: ${said(e).replace(/\.$/, "")}. The recording is kept on this device: ${(e as { sendAgain?: unknown }).sendAgain ? "send it again" : "save a copy"} below.`
   : `Not ${note ? "saved" : "recorded"}: ${said(e)}`);
 
 // ── voice notes ──
