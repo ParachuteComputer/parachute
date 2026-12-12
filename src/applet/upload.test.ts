@@ -165,10 +165,36 @@ describe("uploadInParts", () => {
     expect(looks).toBe(120);
   });
 
-  it("refuses a record that holds another file's upload", async () => {
+  it("sends a second file onto a record whose first upload finished, and the first stays attached", async () => {
     const h = hub();
-    await uploadInParts(blob(bytes(10)), "One.epub", "application/epub+zip", h.io);
-    await expect(uploadInParts(blob(bytes(11)), "Two.epub", "application/epub+zip", h.io)).rejects.toThrow(/another file's upload \(One\.epub\)/);
+    const one = await uploadInParts(blob(bytes(10)), "One.epub", "application/epub+zip", h.io);
+    const b = bytes(11, 2);
+    const two = await uploadInParts(blob(b), "Two.epub", "application/epub+zip", h.io);
+    expect(two.parts).toHaveLength(1);
+    expect(h.attached).toEqual([one.parts[0].path, two.parts[0].path]);
+    expect(asManifest(h.upload)).toEqual(two);
+    expect(await same(h.joined(two), b)).toBe(true);
+  });
+
+  it("five files one after another onto one record, then a ~26 MB one that stops and resumes, all land", async () => {
+    const h = hub();
+    for (let i = 0; i < 5; i++) await uploadInParts(blob(bytes(100 + i, i + 1)), `f${i}.txt`, "text/plain", h.io);
+    expect(h.attached).toHaveLength(5);
+    const big = bytes(26 * 1000 * 1000, 9);
+    h.fail("put", 5 + 3, Object.assign(new Error("bad request"), { status: 400 }));
+    await expect(uploadInParts(blob(big), "Big.mov", "video/quicktime", h.io)).rejects.toThrow(UploadError);
+    expect(asManifest(h.upload)!.parts).toHaveLength(2);
+    // another file meanwhile is refused: the unfinished one keeps the field, to be picked again
+    await expect(uploadInParts(blob(bytes(12)), "Other.txt", "text/plain", h.io)).rejects.toThrow(/another file's unfinished upload \(Big\.mov\)/);
+    const puts = h.calls.put;
+    const m = await uploadInParts(blob(big), "Big.mov", "video/quicktime", h.io);
+    expect(h.calls.put - puts).toBe(2);
+    expect(m.parts).toHaveLength(4);
+    expect(await same(h.joined(m), big)).toBe(true);
+    expect(h.attached).toHaveLength(5 + 4);
+    // and a file after it lands too
+    await uploadInParts(blob(bytes(13)), "After.txt", "text/plain", h.io);
+    expect(h.attached).toHaveLength(10);
   });
 
   it("tries a piece again after the network drops, and waits for the device to be online", async () => {

@@ -787,7 +787,7 @@ Level 19.
 
 A button that picks a file or takes a photo and attaches it.
 
-**When.** Adding photos, sounds or documents to a record; `to` a function to have the picked files yourself.
+**When.** Adding photos, sounds or documents to a record; `to` a function to have the picked files yourself. The applet's card asks for `app: ["attach"]`, or the pick is refused.
 
 ```tsx
 <Attach to={rec.id} accept="image/*" camera>Add photo</Attach>

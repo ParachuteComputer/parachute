@@ -552,6 +552,7 @@ export function Attach({
     }
     setBusy(true);
     setProgressText(null);
+    const attached: Attachment[] = [];
     try {
       const picked = await pick({
         ...(accept ? { accept } : {}),
@@ -569,7 +570,6 @@ export function Attach({
         toast("Attaching files isn't available here.", { error: true });
         return;
       }
-      const attached: Attachment[] = [];
       for (let i = 0; i < picked.length; i++) {
         const item = picked[i];
         const prefix = picked.length > 1 ? `Attaching ${i + 1} of ${picked.length}…` : "Attaching…";
@@ -589,6 +589,11 @@ export function Attach({
       notifyAttachmentsChanged(to);
       onAttached?.(attached);
     } catch (e) {
+      // the files that landed before one failed are on the record: the lists show them
+      if (attached.length && typeof to === "string") {
+        notifyAttachmentsChanged(to);
+        onAttached?.(attached);
+      }
       toast(e instanceof Error ? e.message : "Couldn't attach file", { error: true });
     } finally {
       setBusy(false);

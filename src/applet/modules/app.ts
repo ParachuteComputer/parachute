@@ -121,7 +121,8 @@ export const launchHref = (href: string, launch: Launch) =>
   `${href}?${new URLSearchParams(LAUNCH_SLOTS.filter((s) => launch[s] !== undefined).map((s) => [s, launch[s]!])).toString()}`;
 
 export function createAppModule(allowed: readonly AppWord[], deps: AppDeps, now: () => number = Date.now): UniModule {
-  const need = (w: AppWord) => { if (!allowed.includes(w)) throw new ContractError(ERROR_CODES.notGranted); };
+  // refused, it says which word the applet's card is missing
+  const need = (w: AppWord) => { if (!allowed.includes(w)) throw new ContractError(ERROR_CODES.notGranted, `this applet's card doesn't ask for it: it needs app: ["${w}"]`); };
   let lastLink = -Infinity, lastSave = -Infinity;
   const pictured: number[] = [];
   let picturing = 0;

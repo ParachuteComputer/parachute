@@ -292,6 +292,48 @@ describe("Attachment kit parts & useAttachments", () => {
     await screen.findByRole("button", { name: "View p1.png" });
   });
 
+  it("<Attach multiple>: a later file failing still shows the ones that landed before it", async () => {
+    let currentList: AttType[] = [];
+    const pickMock = vi.fn(async () => [
+      { name: "p1.png", type: "image/png", size: 2048, file: "f1" },
+      { name: "p2.png", type: "image/png", size: 4096, file: "f2" },
+      { name: "bad.png", type: "image/png", size: 10, file: "f3" },
+    ]);
+    const attachMock = vi.fn(async (_id: string, src: { file: string }) => {
+      if (src.file === "f3") throw new Error("the vault didn't take it");
+      const att = src.file === "f1" ? photo1 : photo2;
+      currentList = [...currentList, att];
+      return att;
+    });
+    const onAttached = vi.fn();
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      app: { pick: pickMock },
+      vault: {
+        attachments: vi.fn(async () => currentList),
+        attach: attachMock,
+        file: vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" })),
+      },
+    };
+
+    render(
+      <div>
+        <Attach to="r1" multiple onAttached={onAttached}>Add photos</Attach>
+        <Attachments record="r1" />
+      </div>,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add photos" }));
+    });
+    expect(attachMock).toHaveBeenCalledTimes(3);
+    expect(onAttached).toHaveBeenCalledWith([photo1, photo2]);
+    await screen.findByRole("button", { name: "View p1.png" });
+    await screen.findByRole("button", { name: "View p2.png" });
+    // the failure is still said
+    await waitFor(() => expect(document.querySelector(".pa-toasts")?.textContent).toContain("the vault didn't take it"));
+    document.querySelector(".pa-toasts")?.remove();
+  });
+
   it("<Note> draws inline audio embeds via <Player> and opens stored file links & images in viewer", async () => {
     const viewMock = vi.fn(async () => null);
     (globalThis as unknown as { parachute: unknown }).parachute = {

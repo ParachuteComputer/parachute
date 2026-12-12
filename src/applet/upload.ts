@@ -106,6 +106,9 @@ export function stepper(io: Pick<UploadIo, "closed" | "online" | "whenOnline" | 
 /** How many pieces a file of `size` goes up in. */
 export const pieces = (size: number) => (size <= PART ? 1 : Math.ceil(size / PART));
 
+/** Every piece of the file is there: its pieces add up to its size. */
+const finished = (m: Manifest) => m.parts.length === pieces(m.size) && m.parts.reduce((s, p) => s + p.size, 0) === m.size;
+
 /** Send `file` (named `name`, of `type`) onto the record `io` writes to; the manifest when every piece is there. */
 export async function uploadInParts(file: Blob, name: string, type: string, io: UploadIo, progress: (p: Progress) => void = () => {}): Promise<Manifest> {
   const size = file.size;
@@ -116,10 +119,13 @@ export async function uploadInParts(file: Blob, name: string, type: string, io: 
   const step = stepper(io, () => io.read());
 
   // what landed before: kept only while it is this file's, piece by piece (same size, same hash)
-  const was = asManifest((await step("reading the record", () => io.read())).upload);
-  // the same file is its name and size (the pieces' hashes check the rest); its type as the record has it, as a
-  // picker on another device may name it otherwise
-  if (was && was.parts.length && (was.name !== name || was.size !== size)) throw new UploadError(`this record holds another file's upload (${was.name.slice(0, 100)})`);
+  const read = asManifest((await step("reading the record", () => io.read())).upload);
+  // the same file is its name and size (the pieces' hashes check the rest)
+  const other = !!read && (read.name !== name || read.size !== size);
+  // another file's upload that finished is done with: this one takes the field. One still going stays, so it can
+  // resume (picked again), and this file is refused.
+  if (other && read.parts.length && !finished(read)) throw new UploadError(`this record holds another file's unfinished upload (${read.name.slice(0, 100)})`);
+  const was = other ? null : read;
   const m: Manifest = { name, type, size, parts: [] };
   for (const p of was?.parts.slice(0, n) ?? []) {
     const b = piece(m.parts.length);
