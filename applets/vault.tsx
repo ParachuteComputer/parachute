@@ -1100,15 +1100,6 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     return undefined;
   }, [v.key, id]);
   const onView = typeof (vaults as { view?: unknown }).view === "function" ? viewFile : undefined;
-  const [atts, setAtts] = useState<{ path: string; name: string; kind: string; size: number | null; parts?: number }[]>([]);
-  useEffect(() => {
-    const listAtts = (vaults as { attachments?: (vault: string, recId: string) => Promise<{ path: string; name: string; kind: string; size: number | null; parts?: number }[]> }).attachments;
-    if (!id || typeof listAtts !== "function") { setAtts([]); return; }
-    let live = true;
-    void listAtts(v.key, id).then((rows) => { if (live && Array.isArray(rows)) setAtts(rows); }, () => { if (live) setAtts([]); });
-    return () => { live = false; };
-    // once per record opened, not after each edit: Vault adds no files, and every call counts against the frame's 60 per 10 s
-  }, [v.key, id]);
   const top = useRef<HTMLElement | null>(null);
   // a record opened from a long table comes into view
   // (beside the list its place doesn't move: nothing to bring into view, and the page's head stays)
@@ -1626,23 +1617,6 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
                   toast(`No note named “${target}” yet.`);
                 }} /> : canEdit ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
-            {atts.length > 0 && onView && (() => {
-              const bodyText = pendingChange?.body ?? r.body ?? "";
-              const extra = atts.filter((a) => !bodyText.includes(a.path) && !bodyText.includes(encodeURIComponent(a.path).replace(/%2F/gi, "/")));
-              if (!extra.length) return null;
-              const paths = extra.map((a) => a.path);
-              return (
-                <List
-                  label="Attachments"
-                  rows={extra.map((a) => ({
-                    key: a.path,
-                    title: a.name,
-                    meta: [a.kind, a.size != null ? (a.size < 1024 ? `${a.size} B` : a.size < 1048576 ? `${Math.round(a.size / 1024)} KB` : `${(a.size / 1048576).toFixed(1)} MB`) : "", a.parts && a.parts > 1 ? `${a.parts} parts` : ""].filter(Boolean).join(" · "),
-                    onPress: () => { void onView(a.path, paths); },
-                  }))}
-                />
-              );
-            })()}
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
             {promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />
