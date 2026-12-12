@@ -1,0 +1,317 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "./attachments";
+import { Note } from "./parts-note";
+import type { Attachment as AttType } from "../applet/files";
+
+const photo1: AttType = {
+  id: "a1",
+  path: "2026-12-11/p1.png",
+  name: "p1.png",
+  type: "image/png",
+  kind: "image",
+  size: 2048,
+  embed: "![p1.png](/api/storage/2026-12-11/p1.png)",
+  recordId: "r1",
+  width: 800,
+  height: 600,
+};
+const photo2: AttType = {
+  id: "a2",
+  path: "2026-12-11/p2.png",
+  name: "p2.png",
+  type: "image/png",
+  kind: "image",
+  size: 4096,
+  embed: "![p2.png](/api/storage/2026-12-11/p2.png)",
+  recordId: "r1",
+  width: 640,
+  height: 480,
+};
+const memo: AttType = {
+  id: "a3",
+  path: "2026-12-11/memo.webm",
+  name: "memo.webm",
+  type: "audio/webm",
+  kind: "audio",
+  size: 12000,
+  embed: "![memo.webm](/api/storage/2026-12-11/memo.webm)",
+  recordId: "r1",
+  seconds: 42,
+};
+const doc: AttType = {
+  id: "a4",
+  path: "2026-12-11/report.pdf",
+  name: "report.pdf",
+  type: "application/pdf",
+  kind: "pdf",
+  size: 150000,
+  embed: "![report.pdf](/api/storage/2026-12-11/report.pdf)",
+  recordId: "r1",
+};
+
+const origCreateUrl = URL.createObjectURL;
+const origRevokeUrl = URL.revokeObjectURL;
+
+beforeEach(() => {
+  URL.createObjectURL = vi.fn(() => "blob:thumb");
+  URL.revokeObjectURL = vi.fn();
+});
+
+afterEach(() => {
+  cleanup();
+  delete (globalThis as unknown as { parachute?: unknown }).parachute;
+  URL.createObjectURL = origCreateUrl;
+  URL.revokeObjectURL = origRevokeUrl;
+  vi.clearAllMocks();
+});
+
+describe("Attachment kit parts & useAttachments", () => {
+  it("useAttachments loads record attachments and supports reload", async () => {
+    let list = [photo1];
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { attachments: vi.fn(async () => list) },
+    };
+
+    function Probe() {
+      const [files, { ready, reload }] = useAttachments("r1");
+      return (
+        <div>
+          <span data-testid="state">{ready ? `ready:${files.length}` : "loading"}</span>
+          <button type="button" onClick={() => void reload()}>Reload</button>
+        </div>
+      );
+    }
+
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("ready:1"));
+    list = [photo1, photo2];
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("ready:2"));
+  });
+
+  it("<Attachments> deduplicates any attachment already drawn inline by <Note id={id} /> on the same screen", async () => {
+    const fileMock = vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" }));
+    const viewMock = vi.fn(async () => null);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: {
+        attachments: vi.fn(async () => [photo1, photo2, doc]),
+        file: fileMock,
+        view: viewMock,
+      },
+      audio: { now: () => null, onState: () => () => {}, state: async () => null },
+    };
+
+    render(
+      <div>
+        <Note id="r1" body={"Field notes.\n\n![p1](/api/storage/2026-12-11/p1.png)"} path="Journal/Trip" />
+        <Attachments record="r1" />
+      </div>,
+    );
+
+    // p2 and report.pdf appear inside Attachments; p1 is already drawn inline by Note so Attachments skips it
+    await screen.findByRole("button", { name: "View p2.png" });
+    await screen.findByRole("button", { name: "View report.pdf" });
+    expect(screen.queryByRole("button", { name: "View p1.png" })).toBeNull();
+  });
+
+  it("<Attachments> leaves in a sound that a rich <Note> (a task list) draws without a player", async () => {
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { attachments: vi.fn(async () => [memo]), file: vi.fn(async () => new Blob([])), view: vi.fn(async () => null) },
+      audio: { play: vi.fn(), now: () => null, onState: () => () => {}, state: async () => null },
+    };
+    render(
+      <div>
+        <Note id="r1" body={"- [ ] call back\n\n![memo](/api/storage/2026-12-11/memo.webm)"} path="Journal/Calls" />
+        <Attachments record="r1" />
+      </div>,
+    );
+    // the rich view draws the embed as a (failing) picture: the sound is playable only in Attachments
+    await screen.findByRole("button", { name: "Play memo.webm" });
+  });
+
+  it("<Attachments> shows each recording sent in parts as one Player, its seconds added up", async () => {
+    const part = (i: number, rec = "rec", min = i): AttType => ({ ...memo, id: `${rec}${i}`, path: `2026-12-11/${rec}-${i}.webm`, name: `${rec}-${i}.webm`, seconds: 600, segment: i, createdAt: `2026-12-11T10:${String(min).padStart(2, "0")}:00Z` });
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      // listed out of order, and a second recording (two parts) sent after the first on the same record
+      vault: { attachments: vi.fn(async () => [part(1), part(1, "late", 11), part(0), part(0, "late", 10), part(2)]) },
+      audio: { play: vi.fn(), now: () => null, onState: () => () => {}, state: async () => null },
+    };
+    render(<Attachments record="r1" />);
+    await screen.findByRole("button", { name: "Play rec-0.webm" });
+    await screen.findByRole("button", { name: "Play late-0.webm" });
+    expect(screen.getAllByRole("button", { name: /^Play / })).toHaveLength(2);
+    expect(screen.getByText(/30:00/)).toBeTruthy();
+    expect(screen.getByText(/20:00/)).toBeTruthy();
+  });
+
+  it("<Attachments onRemove> offers Remove on pictures too, and reads the list again after", async () => {
+    let list = [photo1, doc];
+    const attachments = vi.fn(async () => list);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { attachments, file: vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" })), view: vi.fn(async () => null) },
+    };
+    const onRemove = vi.fn(async () => { list = [doc]; });
+    render(<Attachments record="r1" onRemove={onRemove} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove p1.png" }));
+    await waitFor(() => expect(onRemove).toHaveBeenCalledWith(photo1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "View p1.png" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Remove report.pdf" })).toBeTruthy();
+  });
+
+  it("<Attachment> renders thumb/row/full using { width } thumbnails for images and opens viewer on tap", async () => {
+    const fileMock = vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" }));
+    const viewMock = vi.fn(async () => null);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { file: fileMock, view: viewMock },
+    };
+
+    const { rerender } = render(<Attachment of={photo1} as="thumb" />);
+    await screen.findByRole("img", { name: "p1.png" });
+    expect(fileMock).toHaveBeenCalledWith("r1", photo1, expect.objectContaining({ width: expect.any(Number) }));
+
+    fireEvent.click(screen.getByRole("button", { name: "View p1.png" }));
+    expect(viewMock).toHaveBeenCalledWith("r1", photo1, undefined);
+
+    rerender(<Attachment of={doc} as="row" />);
+    const rowBtn = screen.getByRole("button", { name: "View report.pdf" });
+    expect(rowBtn.textContent).toContain("PDF");
+    fireEvent.click(rowBtn);
+    expect(viewMock).toHaveBeenCalledWith("r1", doc, undefined);
+  });
+
+  it("<Gallery> opens shared Media Viewer with `among={attachments}` for swipe navigation", async () => {
+    const fileMock = vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" }));
+    const viewMock = vi.fn(async () => null);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { file: fileMock, view: viewMock },
+    };
+
+    const list = [photo1, photo2];
+    render(<Gallery of={list} />);
+    await screen.findByRole("img", { name: "p2.png" });
+    fireEvent.click(screen.getByRole("button", { name: "View p2.png" }));
+    expect(viewMock).toHaveBeenCalledWith("r1", photo2, { among: list });
+  });
+
+  it("<Player> drives shell audio play/pause and loads transcript via vault.text", async () => {
+    let listener: ((s: unknown) => void) | null = null;
+    const playMock = vi.fn(async () => {
+      const s = { recordId: "r1", path: memo.path, name: memo.name, status: "playing", currentTime: 4, duration: 42, segmentIndex: 0, segmentCount: 1 };
+      listener?.(s);
+      return s;
+    });
+    const pauseMock = vi.fn(async () => {
+      const s = { recordId: "r1", path: memo.path, name: memo.name, status: "paused", currentTime: 4, duration: 42, segmentIndex: 0, segmentCount: 1 };
+      listener?.(s);
+      return s;
+    });
+    const textMock = vi.fn(async () => ({ text: "Spoken words from the memo.", total: 27, next: null }));
+
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { text: textMock },
+      audio: {
+        play: playMock,
+        pause: pauseMock,
+        resume: vi.fn(async () => null),
+        seek: vi.fn(async () => null),
+        stop: vi.fn(async () => null),
+        state: vi.fn(async () => null),
+        now: () => null,
+        onState: (cb: (s: unknown) => void) => { listener = cb; return () => { listener = null; }; },
+      },
+    };
+
+    render(<Player of={memo} transcript />);
+    fireEvent.click(screen.getByRole("button", { name: "Play memo.webm" }));
+    await waitFor(() => expect(playMock).toHaveBeenCalledWith("r1", memo, undefined));
+    await screen.findByRole("button", { name: "Pause memo.webm" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Pause memo.webm" }));
+    expect(pauseMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    await screen.findByText("Spoken words from the memo.");
+    expect(textMock).toHaveBeenCalledWith("r1", memo);
+  });
+
+  it("<Attach> picks files, calls unified vault.attach with progress, and refreshes <Attachments>", async () => {
+    let currentList: AttType[] = [];
+    const pickMock = vi.fn(async () => [{ name: "p1.png", type: "image/png", size: 2048, file: "f1" }]);
+    const attachMock = vi.fn(async (_id: string, _src: unknown, opts?: { onProgress?: (p: { sent: number; size: number }) => void }) => {
+      opts?.onProgress?.({ sent: 1024, size: 2048 });
+      currentList = [photo1];
+      return photo1;
+    });
+    const onAttached = vi.fn();
+
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      app: { pick: pickMock },
+      vault: {
+        attachments: vi.fn(async () => currentList),
+        attach: attachMock,
+        file: vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" })),
+      },
+    };
+
+    render(
+      <div>
+        <Attach to="r1" accept="image/*" camera onAttached={onAttached}>Add photo</Attach>
+        <Attachments record="r1" />
+      </div>,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add photo" }));
+    });
+    expect(pickMock).toHaveBeenCalledWith({ accept: "image/*", camera: true, bytes: false });
+    expect(attachMock).toHaveBeenCalledTimes(1);
+    expect(onAttached).toHaveBeenCalledWith([photo1]);
+    await screen.findByRole("button", { name: "View p1.png" });
+  });
+
+  it("<Note> draws inline audio embeds via <Player> and opens stored file links & images in viewer", async () => {
+    const viewMock = vi.fn(async () => null);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: {
+        file: vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" })),
+        view: viewMock,
+      },
+      audio: {
+        play: vi.fn(async () => null),
+        pause: vi.fn(async () => null),
+        resume: vi.fn(async () => null),
+        seek: vi.fn(async () => null),
+        stop: vi.fn(async () => null),
+        state: vi.fn(async () => null),
+        now: () => null,
+        onState: () => () => {},
+      },
+    };
+
+    render(
+      <Note
+        id="r1"
+        path="Journal/Today"
+        body={[
+          "![owl](/api/storage/2026-12-11/p1.png)",
+          "![voice](/api/storage/2026-12-11/memo.webm)",
+          "[report.pdf](/api/storage/2026-12-11/report.pdf)",
+        ].join("\n\n")}
+      />,
+    );
+
+    // Inline audio embed renders <Player>
+    expect(screen.getByRole("button", { name: "Play voice" })).toBeTruthy();
+
+    // Tapping inline image opens shared viewer
+    const img = await screen.findByRole("img", { name: "owl" });
+    fireEvent.click(img);
+    expect(viewMock).toHaveBeenCalledWith("r1", "/api/storage/2026-12-11/p1.png", undefined);
+
+    // Tapping stored file link opens shared viewer
+    fireEvent.click(screen.getByText("report.pdf"));
+    expect(viewMock).toHaveBeenCalledWith("r1", "/api/storage/2026-12-11/report.pdf", undefined);
+  });
+});

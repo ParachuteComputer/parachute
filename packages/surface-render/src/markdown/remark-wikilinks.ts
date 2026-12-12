@@ -216,7 +216,7 @@ function transformChildren(node: ParentWithChildren, resolve: WikilinkResolver):
  * Embeds (`![[…]]`) are intentionally NOT handled here — see the package
  * README and the embed primitives. The canonical embed path is
  * `![](/api/storage/…)` standard-markdown images (what the Obsidian import
- * rewrites embeds to), rendered by `<VaultImage>` / `<VaultAudio>`.
+ * rewrites embeds to), rendered by `<VaultImage>`.
  */
 export const remarkWikilinks: Plugin<[{ resolve: WikilinkResolver }], Root> = ({ resolve }) => {
   return (tree) => {

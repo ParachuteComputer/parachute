@@ -10,51 +10,19 @@ phone and a computer, with no CSS of its own.
 - **How an applet is made** (the record, the manifest, the calls `vault`, `app`, `ready`), and each part's finer
   points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). This page stays short enough for an AI to read in one go.
 - **The look and its tokens:** [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).
+- **Level N** under a part: not in older apps; fall back, or set `"needs": N` ([Older apps](WRITE-AN-APPLET.md)).
 
 ## Find a part
 
-| To | Use |
-|---|---|
-| The applet's screen: its title, one width and margin, a way back, pull to read again | [`Page`](#page) |
-| Places to switch between in one screen. The one shown is marked | [`Tabs`](#tabs) |
-| A panel that rises from the foot of the screen over the page | [`Drawer`](#drawer) |
-| A part of a screen that scrolls on its own: a talk between a head and the line you write in | [`Pages`](#pages) |
-| Things of a kind, as rows under a label | [`List`](#list) |
-| A block that stands apart from the rows around it, with a title | [`Card`](#card) |
-| Records as rows and columns. The first column stays in view; a header can sort | [`Table`](#table) |
-| A record's fields, name and value, each changed where it stands | [`Fields`](#fields) |
-| What happened, a day at a time: a strip of marks, weeks set apart, today marked | [`Days`](#days) |
-| A figure that matters, with its name: a count, a total | [`Figure`](#figure) |
-| A status as a word in a quiet box | [`Tag`](#tag) |
-| How far along, as a bar | [`Meter`](#meter) |
-| Things on one line, apart, wrapping when there is no room | [`Row`](#row) |
-| One line to write on, with its one action | [`Field`](#field) |
-| A box to write in, and its action | [`Write`](#write) |
-| A search box. Enter searches; emptying it searches for nothing | [`Search`](#search) |
-| The microphone button: the app's own recorder | [`Record`](#record) |
-| A button in the app's look | [`Button`](#button) |
-| A short word after an action, rising at the foot of the screen and gone by itself | [`toast`](#toast) |
-| One of two to four, side by side, with a line under it saying what the chosen one does | [`Choice`](#choice) |
-| The one line that says what a tap just did, under the thing tapped | [`Said`](#said) |
-| What shows when there is nothing yet: a sprig and a line | [`Empty`](#empty) |
-| The quiet line while something is read | [`Loading`](#loading) |
-| What went wrong, said once, with Try again | [`Problem`](#problem) |
-| A record's `body` as the app's note view draws it: markdown, typed notes as their type. Not a caption (that is a `<p>`) | [`Note`](#note) |
-| One link to a note or a web address | [`Link`](#link) |
-| Plain text with the links in it drawn as `Link`s | [`Linked`](#linked) |
-| The links as calls: open a note, follow a link, find the links in text | [`link`](#link-1) |
-| Dates and times, said one way in every applet, in the person's language | [`when`](#when) |
-| `useState` that the app keeps on this device | [`useSaved`](#usesaved) |
-| An applet's settings as state: its choices, kept in a record of their own, `Parachute/Settings/<Name>` | [`useSettings`](#usesettings) |
-| Its writes kept on this device until its vault is reached (`vault.queue`) | [`useQueued`](#usequeued) |
-| An applet's settings record, `Parachute/Settings/<Name>`, outside React: read it, save it | [`settings`](#settings) |
-| The person's look as values: its colours, `scheme`, `density`, `motion` | [`useTheme`](#usetheme) |
-| Whether nothing should move now: reduced motion, an e-paper screen, a still theme | [`still`](#still) |
-| A recording made a note: the record is created, the sound attached, your Parachute asked for its words | [`voiceNote`](#voicenote) |
-| While a voice note waits for its words: reads again a few times, and says the line to show meanwhile | [`useTranscripts`](#usetranscripts) |
-| Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's | [`pa-actions`](#pa-actions) |
-| Lists or cards side by side where there is room (about 280 px each), stacked on a phone. With `Page wide` for a board | [`pa-grid`](#pa-grid) |
-| For buttons your own CSS stacks with no gap (a picker's choices): on a phone each tap stays in its own button. It lays nothing out | [`pa-tight`](#pa-tight) |
+- **The screen:** [`Page`](#page), [`Tabs`](#tabs), [`Drawer`](#drawer), [`Pages`](#pages)
+- **Showing things:** [`List`](#list), [`Card`](#card), [`Table`](#table), [`Fields`](#fields), [`Days`](#days), [`Figure`](#figure), [`Tag`](#tag), [`Meter`](#meter), [`Row`](#row)
+- **Taking words:** [`Field`](#field), [`Write`](#write), [`Search`](#search), [`Record`](#record)
+- **Actions:** [`Button`](#button), [`toast`](#toast), [`Choice`](#choice), [`Said`](#said)
+- **States:** [`Empty`](#empty), [`Loading`](#loading), [`Problem`](#problem)
+- **Notes and links:** [`Note`](#note), [`Link`](#link), [`Linked`](#linked), [`link`](#link-1)
+- **Files and media:** [`Attachments`](#attachments), [`Attachment`](#attachment), [`Gallery`](#gallery), [`Player`](#player), [`Attach`](#attach), [`useAttachments`](#useattachments)
+- **Time and state:** [`when`](#when), [`useSaved`](#usesaved), [`useSettings`](#usesettings), [`useQueued`](#usequeued), [`settings`](#settings), [`useTheme`](#usetheme), [`still`](#still), [`voiceNote`](#voicenote), [`useTranscripts`](#usetranscripts)
+- **Layout:** [`pa-actions`](#pa-actions), [`pa-grid`](#pa-grid), [`pa-tight`](#pa-tight)
 
 ## The screen
 
@@ -138,7 +106,7 @@ const [open, setOpen] = useState(false);
 | `label?` | `string` |
 | `children?` | `ReactNode` |
 
-Level 4: not in older apps; fall back, or set `"needs": 4` ([Older apps](WRITE-AN-APPLET.md)).
+Level 4.
 
 ### Pages
 
@@ -162,7 +130,7 @@ Not drawn in Parts: it fills the room its box gives it, so it needs a screen of 
 | `className?` | `string` |
 | `children?` | `ReactNode` |
 
-Level 7: not in older apps; fall back, or set `"needs": 7` ([Older apps](WRITE-AN-APPLET.md)).
+Level 7.
 
 ## Showing things
 
@@ -250,7 +218,7 @@ Records as rows and columns. The first column stays in view; a header can sort.
 | `onSort?` | `(key: string) => void` |
 | `more?` | `{ label: string; onPress: () => void; busy?: boolean }` |
 
-Level 3: not in older apps; fall back, or set `"needs": 3` ([Older apps](WRITE-AN-APPLET.md)).
+Level 3.
 
 ### Fields
 
@@ -274,7 +242,7 @@ A record's fields, name and value, each changed where it stands.
 | `fields` | `readonly { name: string; label?: ReactNode; kind?: "text" \| "number" \| "yesno" \| "choice" \| "date" \| "list" \| "long"; choices?: readonly string[]; value: unknown; readOnly?: boolean }[]` |
 | `onSave?` | `(name: string, value: unknown) => Promise<unknown> \| void` |
 
-Level 3: not in older apps; fall back, or set `"needs": 3` ([Older apps](WRITE-AN-APPLET.md)).
+Level 3.
 
 ### Days
 
@@ -318,7 +286,7 @@ A figure that matters, with its name: a count, a total.
 | `value` | `ReactNode` |
 | `note?` | `ReactNode` |
 
-Level 12: not in older apps; fall back, or set `"needs": 12` ([Older apps](WRITE-AN-APPLET.md)).
+Level 12.
 
 ### Tag
 
@@ -341,7 +309,7 @@ A status as a word in a quiet box.
 | `wants?` | `boolean` |
 | `children?` | `ReactNode` |
 
-Level 12: not in older apps; fall back, or set `"needs": 12` ([Older apps](WRITE-AN-APPLET.md)).
+Level 12.
 
 ### Meter
 
@@ -364,7 +332,7 @@ How far along, as a bar.
 | `of` | `number` |
 | `label` | `string` |
 
-Level 12: not in older apps; fall back, or set `"needs": 12` ([Older apps](WRITE-AN-APPLET.md)).
+Level 12.
 
 ### Row
 
@@ -384,7 +352,7 @@ Things on one line, apart, wrapping when there is no room.
 | `quiet?` | `boolean` |
 | `children?` | `ReactNode` |
 
-Level 12: not in older apps; fall back, or set `"needs": 12` ([Older apps](WRITE-AN-APPLET.md)).
+Level 12.
 
 ## Taking words
 
@@ -565,7 +533,7 @@ const [motion, setMotion] = useState<"flowing" | "still">("flowing");
 | `onChange` | `(value: T) => void` |
 | `disabled?` | `boolean` |
 
-Level 10: not in older apps; fall back, or set `"needs": 10` ([Older apps](WRITE-AN-APPLET.md)).
+Level 10.
 
 ### Said
 
@@ -589,7 +557,7 @@ const [said, setSaid] = useState("");
 | `children?` | `ReactNode` |
 | `then?` | `ReactNode` |
 
-Level 10: not in older apps; fall back, or set `"needs": 10` ([Older apps](WRITE-AN-APPLET.md)).
+Level 10.
 
 ## States
 
@@ -666,6 +634,7 @@ A record's `body` as the app's note view draws it: markdown, typed notes as thei
 | `onLink?` | `(target: string) => void` |
 | `linkExists?` | `(target: string) => boolean` |
 | `fetchBlob?` | `(src: string) => Promise<Blob>` |
+| `onView?` | `(src: string, among?: readonly string[]) => unknown` |
 
 ### Link
 
@@ -723,6 +692,140 @@ Not drawn in Parts: it opens notes in the app (`open` on its card).
 | `open` | `(record: string \| { id: string }) => Promise<boolean>` |
 | `parse` | `(text: string) => unknown` |
 | `find` | `(text: string) => unknown[]` |
+
+## Files and media
+
+### Attachments
+
+Every file on a record that a `Note` above it doesn't already show.
+
+**When.** Under `<Note id={rec.id} />`; `add` puts an Add file button under it.
+
+```tsx
+<Attachments record={rec.id} add />
+```
+
+Not drawn in Parts: it reads a vault.
+
+| Prop | Type |
+|---|---|
+| `record` | `string` |
+| `add?` | `boolean \| { accept?: string; camera?: boolean; multiple?: boolean; label?: ReactNode }` |
+| `onRemove?` | `(attachment: Attachment) => unknown` |
+
+Level 19.
+
+### Attachment
+
+One file, drawn for its kind: `thumb`, `row` or `full`.
+
+**When.** A file from `useAttachments` on a screen of your own. A tap opens it in the app's viewer.
+
+```tsx
+<Attachment of={file} as="row" />
+```
+
+Not drawn in Parts: it reads a vault.
+
+| Prop | Type |
+|---|---|
+| `of` | `Attachment` |
+| `as?` | `"thumb" \| "row" \| "full"` |
+| `record?` | `string` |
+| `among?` | `readonly Attachment[]` |
+| `onPress?` | `(attachment: Attachment) => void` |
+| `onRemove?` | `(attachment: Attachment) => unknown` |
+
+Level 19.
+
+### Gallery
+
+Pictures in a grid; a tap opens them full screen, to swipe through.
+
+**When.** A record's photos, or photos from many records.
+
+```tsx
+<Gallery of={photos} />
+```
+
+Not drawn in Parts: it reads a vault.
+
+| Prop | Type |
+|---|---|
+| `of` | `readonly Attachment[]` |
+| `record?` | `string` |
+| `columns?` | `number` |
+| `onPress?` | `(attachment: Attachment) => void` |
+| `onRemove?` | `(attachment: Attachment) => unknown` |
+
+Level 19.
+
+### Player
+
+A sound to play, on the app's one player.
+
+**When.** Any sound attached to a record; `transcript` shows its words.
+
+```tsx
+<Player of={clip} transcript />
+```
+
+Not drawn in Parts: it plays from a vault.
+
+| Prop | Type |
+|---|---|
+| `of` | `Attachment` |
+| `transcript?` | `boolean \| string` |
+| `record?` | `string` |
+| `vault?` | `string` |
+
+Level 19.
+
+### Attach
+
+A button that picks a file or takes a photo and attaches it.
+
+**When.** Adding photos, sounds or documents to a record; `to` a function to have the picked files yourself.
+
+```tsx
+<Attach to={rec.id} accept="image/*" camera>Add photo</Attach>
+```
+
+Not drawn in Parts: it opens the picker and writes to a vault.
+
+| Prop | Type |
+|---|---|
+| `to` | `string \| ((files: (PickedFile \| { name: string; type: string; bytes: ArrayBuffer })[]) => unknown)` |
+| `accept?` | `string` |
+| `camera?` | `boolean` |
+| `multiple?` | `boolean` |
+| `onAttached?` | `(attached: Attachment[]) => void` |
+| `kind?` | `"primary" \| "plain" \| "quiet"` |
+| `small?` | `boolean` |
+| `disabled?` | `boolean` |
+| `children?` | `ReactNode` |
+
+Level 19.
+
+### useAttachments
+
+A record's files, read again when one is added: `[files, { ready, error, reload }]`.
+
+**When.** Files on a screen of your own: pick by `kind`, then `Gallery`, `Attachment`, `Player`.
+
+```tsx
+const [files, { ready }] = useAttachments(rec.id);
+
+<span>{ready ? files.length : "…"} files</span>
+```
+
+Not drawn in Parts: it reads a vault.
+
+```ts
+useAttachments(recordId: string | null | undefined): [Attachment[], { ready: boolean; error: unknown; reload(): Promise<void> }]
+```
+
+Level 19.
 
 ## Time and state
 
@@ -800,7 +903,7 @@ Not drawn in Parts: it reads and keeps the applet's settings record, so it needs
 useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }]
 ```
 
-Level 14: not in older apps; fall back, or set `"needs": 14` ([Older apps](WRITE-AN-APPLET.md)).
+Level 14.
 
 ### useQueued
 
@@ -822,7 +925,7 @@ Not drawn in Parts: it needs a vault.
 useQueued(): Queued[]
 ```
 
-Level 18: not in older apps; fall back, or set `"needs": 18` ([Older apps](WRITE-AN-APPLET.md)).
+Level 18.
 
 ### settings
 
@@ -842,7 +945,7 @@ Not drawn in Parts: it reads and keeps the applet's settings record, so it needs
 |---|---|
 | `vaults` | `(key: string) => SettingsStore` |
 
-Level 14: not in older apps; fall back, or set `"needs": 14` ([Older apps](WRITE-AN-APPLET.md)).
+Level 14.
 
 ### useTheme
 
@@ -874,7 +977,7 @@ Whether nothing should move now: reduced motion, an e-paper screen, a still them
 still(): boolean
 ```
 
-Level 7: not in older apps; fall back, or set `"needs": 7` ([Older apps](WRITE-AN-APPLET.md)).
+Level 7.
 
 ### voiceNote
 

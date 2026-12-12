@@ -12,9 +12,10 @@ import { Link, Linked, link } from "../../kit/links";
 import { Figure, Meter, Row, Tag } from "../../kit/parts-figures";
 import { settings, useSettings } from "../../kit/settings";
 import { useQueued } from "../../kit/queued";
+import { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../../kit/attachments";
 import { setModules } from "./modules";
 
 function Note() {
   throw new Error("Note isn't loaded here: import it by name (import { Note } from \"parachute\")");
 }
-setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued });
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });

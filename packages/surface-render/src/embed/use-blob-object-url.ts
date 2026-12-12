@@ -18,8 +18,7 @@ export interface BlobObjectUrlState {
 }
 
 /**
- * Shared logic for the auth'd-media primitives ({@link VaultImage},
- * {@link VaultAudio}). For a vault storage `src`, fetches the blob via
+ * Shared logic for auth'd-media primitives ({@link VaultImage}). For a vault storage `src`, fetches the blob via
  * `fetchBlob`, turns it into an object URL, and revokes it on unmount / src
  * change. An inline `blob:`/`data:` src is used as is. Anything else (a
  * remote http(s) URL, another scheme, a non-storage path) is **never

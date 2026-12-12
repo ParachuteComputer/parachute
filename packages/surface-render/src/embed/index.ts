@@ -1,5 +1,4 @@
 export { VaultImage, type VaultImageProps } from "./VaultImage.js";
-export { VaultAudio, type VaultAudioProps } from "./VaultAudio.js";
 export {
   type FetchBlob,
   type BlobCapableClient,

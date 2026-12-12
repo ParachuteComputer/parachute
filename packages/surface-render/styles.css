@@ -64,7 +64,7 @@ span.wikilink-unresolved {
   border: 1px solid var(--sr-warning-border, #fcd34d);
 }
 
-/* ── Auth'd media (VaultImage / VaultAudio) states ─────────────────────────
+/* ── Auth'd media (VaultImage) states ──────────────────────────────────────
  * `.vault-media-loading` shows while an auth'd blob fetch is in flight;
  * `.vault-media-error` shows the failure inline (it renders the message text).
  */
@@ -95,20 +95,6 @@ span.wikilink-unresolved {
  * (`.vault-media-remote`) or, for any other src, as words (`.vault-media-blocked`). */
 .vault-media-remote,
 .vault-media-blocked {
-  font-size: 0.875em;
-  color: var(--sr-muted-fg, #6b7280);
-}
-
-/* ── Audio embeds ──────────────────────────────────────────────────────────
- * `.vault-audio` wraps the control (+ optional `.vault-audio-label`).
- */
-.vault-audio {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  vertical-align: middle;
-}
-.vault-audio-label {
   font-size: 0.875em;
   color: var(--sr-muted-fg, #6b7280);
 }

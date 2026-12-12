@@ -55,6 +55,8 @@ import { asManifest, type Manifest, type Progress } from "../upload.ts";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
 import { linksOf } from "../../vault/links";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
+import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
+import { audioSegmentPaths } from "../../shell/audioPlayer";
 
 export type PathRow = { id: string; path: string | null; extension?: string | null; updatedAt?: string | null };
 /** One end of a link as the hub summarises it (`include_links`). */
@@ -383,7 +385,7 @@ const sharedFetchFailed = (e: unknown) => e instanceof ContractError && e.code =
 
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress); `recordings`: this applet's long recordings by id (voice.recordings), for attachRecording. */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads } = {}): UniModule & { stop(): void } {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads; view?: (session: MediaViewerSession) => void } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
   const vaultKey = opts.vaultKey ?? opts.name ?? "vault";
@@ -1910,6 +1912,168 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             if (e instanceof ContractError) throw e;
             throw new ContractError(ERROR_CODES.failed);
           }
+        },
+      },
+      view: {
+        cap: "vault.read",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["id", "path", "among"]) || typeof p.id !== "string" || !safeRef(p.id) || typeof p.path !== "string") return { ok: false };
+          let among: { recordId?: string; path: string }[] | undefined;
+          if (p.among !== undefined) {
+            if (!Array.isArray(p.among) || p.among.length > 100) return { ok: false };
+            among = [];
+            for (const entry of p.among) {
+              if (typeof entry === "string") {
+                if (!entry || entry.length > 500) return { ok: false };
+                among.push({ path: entry });
+              } else if (plain(entry) && hasOnly(entry, ["recordId", "path"]) && typeof entry.path === "string" && entry.path.length > 0 && entry.path.length <= 500
+                && (entry.recordId === undefined || (typeof entry.recordId === "string" && safeRef(entry.recordId)))) {
+                among.push({ ...(entry.recordId ? { recordId: entry.recordId } : {}), path: entry.path });
+              } else {
+                return { ok: false };
+              }
+            }
+          }
+          return { ok: true, value: { id: p.id, path: p.path, among } };
+        },
+        async run({ id, path, among }: { id: string; path: string; among?: { recordId?: string; path: string }[] }, scopes, ctx) {
+          ctx.charge(1);
+          if (!opts.view) throw new ContractError(ERROR_CODES.notGranted, "this screen has no media viewer");
+          const want = storagePath(path);
+          if (!want) throw notAttached();
+          const granted = scopes["vault.read"] ?? [];
+
+          type RecordEntry = { note: VaultNote; raw: unknown[]; atts: Attachment[] };
+          const loaded = new Map<string, RecordEntry | null>();
+          const loadRecord = async (recRef: string): Promise<RecordEntry | null> => {
+            if (loaded.has(recRef)) return loaded.get(recRef) ?? null;
+            if (loaded.size >= 20) return null;
+            let note: VaultNote | null = null;
+            let raw: unknown[] | null = null;
+            if (opts.local?.isOffline?.()) {
+              note = await opts.local.getNote(recRef, granted);
+              if (note && readable(granted, note)) {
+                const loc = opts.local.attachments ? await opts.local.attachments(note.id, granted) : (Array.isArray(note.attachments) ? note.attachments : "not_kept");
+                if (loc !== "not_kept") raw = loc;
+              }
+            }
+            if (!note || !raw) {
+              if (!deps.attachments) { loaded.set(recRef, null); return null; }
+              try { note = await getNote(recRef, ctx); } catch (e) {
+                if (e instanceof ContractError) throw e;
+                if (opts.local && isOfflineFailure(e)) {
+                  const localNote = await opts.local.getNote(recRef, granted);
+                  if (localNote && readable(granted, localNote)) {
+                    const loc = opts.local.attachments ? await opts.local.attachments(localNote.id, granted) : (Array.isArray(localNote.attachments) ? localNote.attachments : "not_kept");
+                    if (loc !== "not_kept") { note = localNote; raw = loc; }
+                  }
+                }
+              }
+              if (!note || !readable(granted, note)) { loaded.set(recRef, null); return null; }
+              if (!raw) {
+                try { raw = await lists(note.id, () => ctx.charge(1)); } catch (e) {
+                  if (e instanceof ContractError) throw e;
+                  if (opts.local?.attachments && isOfflineFailure(e)) {
+                    const loc = await opts.local.attachments(note.id, granted);
+                    if (loc !== "not_kept") raw = loc;
+                  }
+                }
+              }
+            }
+            if (!note || !raw) { loaded.set(recRef, null); return null; }
+            const atts = normalizeAttachments(raw, { id: note.id, metadata: note.metadata });
+            const entry = { note, raw, atts };
+            loaded.set(recRef, entry);
+            loaded.set(note.id, entry);
+            return entry;
+          };
+
+          const primary = await loadRecord(id);
+          if (!primary) throw notAttached();
+          const targetAtt = primary.atts.find((a) => a.path === want);
+          if (!targetAtt) throw notAttached();
+
+          const makeViewerItem = (recEntry: RecordEntry, att: Attachment): MediaViewerItem => {
+            const fetchRaw = (segPath: string) => async (): Promise<{ type: string; bytes: ArrayBuffer }> => {
+              const tryLocal = async () => {
+                if (!opts.local) return null;
+                const hit = await opts.local.file(recEntry.note.id, segPath, granted);
+                if (hit === "not_kept") return null;
+                if (hit.bytes.byteLength > MEDIA_MAX) throw new Error(TOO_LARGE);
+                return hit;
+              };
+              // held whole in memory to draw, save or share it: MEDIA_MAX at most (a phone's webview runs out well before a large video)
+              if (opts.local?.isOffline?.()) {
+                const hit = await tryLocal();
+                if (hit) return hit;
+              }
+              if (!deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen reads no files");
+              const pull = async () => {
+                if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
+                const blob = await deps.file!(segPath);
+                const bytes = await cappedBytes(blob);
+                return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes };
+              };
+              try {
+                if (opts.mediaCache && (att.kind === "image" || att.kind === "text" || att.kind === "audio")) {
+                  return await opts.mediaCache.resolve(vaultKey, segPath, { isImage: false, kind: `viewer:${att.kind}` }, pull);
+                }
+                return await pull();
+              } catch (e) {
+                if (opts.local && isOfflineFailure(e)) {
+                  const hit = await tryLocal();
+                  if (hit) return hit;
+                }
+                throw e;
+              }
+            };
+            const fetchBytes = fetchRaw(att.path);
+            const segPaths = att.kind === "audio" ? audioSegmentPaths(att.path, recEntry.raw) : [];
+            return {
+              vault: vaultKey,
+              recordId: recEntry.note.id,
+              attachment: att,
+              fetchBytes,
+              ...(att.kind === "text" ? {
+                fetchText: async (offset = 0, length = DEFAULT_TEXT_WINDOW) => {
+                  const { bytes } = await fetchBytes();
+                  if (!isSafeTextBytes(bytes)) throw new ContractError(ERROR_CODES.outOfScope, "not a safe text file");
+                  return sliceTextWindow(new TextDecoder("utf-8", { fatal: false }).decode(bytes), offset, length);
+                },
+              } : {}),
+              ...(segPaths.length ? { audioSegments: segPaths.map((sp) => ({ path: sp, fetchBytes: fetchRaw(sp) })) } : {}),
+            };
+          };
+
+          const items: MediaViewerItem[] = [];
+          const seen = new Set<string>();
+          const pushItem = (recEntry: RecordEntry, att: Attachment) => {
+            const key = `${recEntry.note.id}\u0000${att.path}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            items.push(makeViewerItem(recEntry, att));
+          };
+
+          if (among && among.length) {
+            for (const entry of among) {
+              const sp = storagePath(entry.path);
+              if (!sp) continue;
+              const recEntry = !entry.recordId || entry.recordId === id || entry.recordId === primary.note.id
+                ? primary
+                : await loadRecord(entry.recordId).catch(() => null);
+              if (!recEntry) continue;
+              const hit = recEntry.atts.find((a) => a.path === sp);
+              if (hit) pushItem(recEntry, hit);
+            }
+          }
+          const targetKey = `${primary.note.id}\u0000${targetAtt.path}`;
+          if (!seen.has(targetKey)) {
+            items.unshift(makeViewerItem(primary, targetAtt));
+          }
+          const index = Math.max(0, items.findIndex((it) => it.recordId === primary.note.id && it.attachment.path === targetAtt.path));
+          if (ctx.closed()) return null;
+          opts.view({ vault: vaultKey, items, index });
+          return null;
         },
       },
       fetch: {

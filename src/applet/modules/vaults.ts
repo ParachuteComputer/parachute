@@ -87,9 +87,11 @@
 import { CODE_PATH, isCodeExtension } from "../code.ts";
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
 import { canVaultsRead, canVaultsReadRecord, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type RecordRef, type SafeCreateExtension } from "../tiers.ts";
-import { attachedVaultsMedia, attachmentLists, checkListedAttachment, normalizeAttachments, storagePath } from "../files.ts";
+import { attachedVaultsMedia, attachmentLists, checkListedAttachment, DEFAULT_TEXT_WINDOW, isSafeTextBytes, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment } from "../files.ts";
 export { storagePath };
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
+import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
+import { audioSegmentPaths } from "../../shell/audioPlayer";
 import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
 import { packMethods } from "./packs.ts";
@@ -257,6 +259,8 @@ export type VaultsDeps = {
   file?(vault: string, path: string): Promise<Blob>;
   /** Optional bounded on-device media/rendition cache shared across screens for `vaults.file`. */
   mediaCache?: MediaCache;
+  /** Open the shared shell-owned full-screen Media Viewer for verified attachments. */
+  view?(session: MediaViewerSession): void;
   /** The shell's own file picker over the applet, during a tap of the person's (Import from Notion); absent: none. */
   pick?(accept: string[], multiple: boolean): Promise<{ name: string; type: string; bytes: ArrayBuffer }[]>;
   /** The vault's record door: `records` (core 0.9) or `notes` (0.8). */
@@ -970,6 +974,120 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           }
           const res = await fetchVerified();
           return width && rule.kind === "image" ? resizeImage(res.bytes, res.type, width) : res;
+        },
+      },
+      view: {
+        cap: null,
+        validate: one((p) => {
+          if (!vaultOnly(["id", "path", "among"])(p) || typeof p.id !== "string" || !ID.test(p.id) || typeof p.path !== "string") return null;
+          let among: { recordId?: string; path: string }[] | undefined;
+          if (p.among !== undefined) {
+            if (!Array.isArray(p.among) || p.among.length > 100) return null;
+            among = [];
+            for (const entry of p.among) {
+              if (typeof entry === "string") {
+                if (!entry || entry.length > 500) return null;
+                among.push({ path: entry });
+              } else if (plain(entry) && hasOnly(entry, ["recordId", "path"]) && typeof entry.path === "string" && entry.path.length > 0 && entry.path.length <= 500
+                && (entry.recordId === undefined || (typeof entry.recordId === "string" && ID.test(entry.recordId)))) {
+                among.push({ ...(entry.recordId ? { recordId: entry.recordId } : {}), path: entry.path });
+              } else {
+                return null;
+              }
+            }
+          }
+          return { vault: p.vault as string, id: p.id, path: p.path, among };
+        }),
+        async run({ vault, id, path, among }: { vault: string; id: string; path: string; among?: { recordId?: string; path: string }[] }, _s, ctx) {
+          held(vault); ctx.charge(1);
+          if (!deps.view) throw new ContractError(ERROR_CODES.notGranted, "this screen has no media viewer");
+          if (!deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen hands over no files");
+          const want = storagePath(path);
+          if (!want) throw refuse("not attached to this record");
+
+          type Entry = { rec: Rec; raw: unknown[]; atts: Attachment[] };
+          const loaded = new Map<string, Entry | null>();
+          const loadRec = async (recId: string): Promise<Entry | null> => {
+            if (loaded.has(recId)) return loaded.get(recId) ?? null;
+            if (loaded.size >= 20) return null;
+            let rec: Rec;
+            try { rec = await getRec(vault, recId, false, true); } catch { loaded.set(recId, null); return null; }
+            if (!canVaultsReadRecord(rec)) { loaded.set(recId, null); return null; }
+            let raw: unknown[];
+            try { raw = await attachmentsOf(vault, rec.id, ctx); } catch { loaded.set(recId, null); return null; }
+            const atts = normalizeAttachments(raw, { id: rec.id, fields: rec.fields });
+            const entry = { rec, raw, atts };
+            loaded.set(recId, entry);
+            loaded.set(rec.id, entry);
+            return entry;
+          };
+
+          const primary = await loadRec(id);
+          if (!primary) throw refuse("not attached to this record");
+          const targetAtt = primary.atts.find((a) => a.path === want);
+          if (!targetAtt) throw refuse("not attached to this record");
+
+          const makeItem = (recEntry: Entry, att: Attachment): MediaViewerItem => {
+            const fetchRaw = (segPath: string) => async (): Promise<{ type: string; bytes: ArrayBuffer }> => {
+              // held whole in memory to draw, save or share it: MEDIA_MAX at most (a phone's webview runs out well before a large video)
+              const pull = async () => {
+                if (segPath === att.path && typeof att.size === "number" && att.size > MEDIA_MAX) throw new Error(TOO_LARGE);
+                const blob = await deps.file!(vault, segPath);
+                const bytes = await cappedBytes(blob);
+                return { type: mediaType(blob.type) ?? att.type ?? "application/octet-stream", bytes };
+              };
+              if (deps.mediaCache && (att.kind === "image" || att.kind === "text" || att.kind === "audio")) {
+                return deps.mediaCache.resolve(vault, segPath, { isImage: false, kind: `viewer:${att.kind}` }, pull);
+              }
+              return pull();
+            };
+            const fetchBytes = fetchRaw(att.path);
+            const segPaths = att.kind === "audio" ? audioSegmentPaths(att.path, recEntry.raw) : [];
+            return {
+              vault,
+              recordId: recEntry.rec.id,
+              attachment: att,
+              fetchBytes,
+              ...(att.kind === "text" ? {
+                fetchText: async (offset = 0, length = DEFAULT_TEXT_WINDOW) => {
+                  const { bytes } = await fetchBytes();
+                  if (!isSafeTextBytes(bytes)) throw refuse("not a safe text file");
+                  return sliceTextWindow(new TextDecoder("utf-8", { fatal: false }).decode(bytes), offset, length);
+                },
+              } : {}),
+              ...(segPaths.length ? { audioSegments: segPaths.map((sp) => ({ path: sp, fetchBytes: fetchRaw(sp) })) } : {}),
+            };
+          };
+
+          const items: MediaViewerItem[] = [];
+          const seen = new Set<string>();
+          const pushItem = (recEntry: Entry, att: Attachment) => {
+            const key = `${recEntry.rec.id}\u0000${att.path}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            items.push(makeItem(recEntry, att));
+          };
+
+          if (among && among.length) {
+            for (const entry of among) {
+              const sp = storagePath(entry.path);
+              if (!sp) continue;
+              const recEntry = !entry.recordId || entry.recordId === id || entry.recordId === primary.rec.id
+                ? primary
+                : await loadRec(entry.recordId).catch(() => null);
+              if (!recEntry) continue;
+              const hit = recEntry.atts.find((a) => a.path === sp);
+              if (hit) pushItem(recEntry, hit);
+            }
+          }
+          const targetKey = `${primary.rec.id}\u0000${targetAtt.path}`;
+          if (!seen.has(targetKey)) {
+            items.unshift(makeItem(primary, targetAtt));
+          }
+          const index = Math.max(0, items.findIndex((it) => it.recordId === primary.rec.id && it.attachment.path === targetAtt.path));
+          if (ctx.closed()) return null;
+          deps.view({ vault, items, index });
+          return null;
         },
       },
       history: {

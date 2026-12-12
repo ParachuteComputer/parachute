@@ -48,6 +48,10 @@ import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
+import MediaViewer from "./MediaViewer";
+import { closeMediaViewer } from "./mediaViewerState";
+import { setAudioFront } from "./audioPlayer";
+import { subjectOf } from "../applet/grants";
 
 // what "/" is called, for a ‹ that goes there (ui/Bar.tsx): the list, or the starting layout's home (Vault)
 setHomeNamer(() => { const b = openBundleNow(); return b.look !== "notes" ? "Applets" : homeFaceOf(b).name; });
@@ -81,6 +85,8 @@ function Taps() {
   useEffect(() => { arrived(location.pathname); lookAtTheHour(); if (first.current) first.current = false; else arrivePlace(how); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // which entry of the tab's history is where, so a ‹ can name the screen behind it (ui/history.ts)
   useEffect(() => { noteEntry(location.key, location.pathname); }, [location.key, location.pathname]);
+  // the full-screen viewer is the screen it was opened on: going anywhere else closes it
+  useEffect(() => { closeMediaViewer(); }, [location.key, location.pathname]);
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
   useEffect(() => { void import("../applet/parachuteSource").then((s) => s.syncParachuteSource()); }, []);
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it
@@ -92,7 +98,10 @@ function Taps() {
   const decoded = (x: string) => { try { return decodeURIComponent(x); } catch { return null; } };
   const at = inApplet ? [decoded(inApplet[1]), decoded(inApplet[2])] as const : null;
   const appletAt = at && at[0] !== null && at[1] !== null ? at : null;
-  useEffect(() => { void import("../services/signals").then((s) => s.setFront(appletAt?.[0] ?? null, appletAt?.[1] ?? null)); }, [appletAt?.[0], appletAt?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setAudioFront(appletAt?.[0] && appletAt?.[1] ? subjectOf(appletAt[0], appletAt[1]) : null);
+    void import("../services/signals").then((s) => s.setFront(appletAt?.[0] ?? null, appletAt?.[1] ?? null));
+  }, [appletAt?.[0], appletAt?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   // a vault made on a Parachute since this device signed in: asked when the app opens and each time the list or
   // Settings shows, at most once a minute per hub (vault/newVaults.ts)
   const opened = useRef(false);
@@ -350,6 +359,7 @@ export function AppRoutes() {
       <LinksIn />
       <HostedLinks />
       <ShellRoutes />
+      <MediaViewer />
       <WriteAsk />
       <Security />
     </>

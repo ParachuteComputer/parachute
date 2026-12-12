@@ -267,13 +267,13 @@ export function buildDocs(shapes = kitShapes()): string {
     "- **How an applet is made** (the record, the manifest, the calls `vault`, `app`, `ready`), and each part's finer",
     "  points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). This page stays short enough for an AI to read in one go.",
     "- **The look and its tokens:** [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
+    "- **Level N** under a part: not in older apps; fall back, or set `\"needs\": N` ([Older apps](WRITE-AN-APPLET.md)).",
     "",
     "## Find a part",
     "",
-    "| To | Use |",
-    "|---|---|",
-    ...CATALOGUE.map((e) => `| ${mdCell(e.what.replace(/\.$/, ""))} | [\`${e.name}\`](#${at[e.name]}) |`),
-    ...LAYOUT.map((l) => `| ${mdCell(l.what.replace(/\.$/, ""))} | [\`${l.name}\`](#${l.name}) |`),
+    // by group, by name: what each is says under its heading (the page has to fit the docs site's one result)
+    ...GROUPS.map((g) => `- **${g}:** ${CATALOGUE.filter((e) => e.group === g).map((e) => `[\`${e.name}\`](#${at[e.name]})`).join(", ")}`),
+    `- **Layout:** ${LAYOUT.map((l) => `[\`${l.name}\`](#${l.name})`).join(", ")}`,
     "",
   ];
   for (const g of GROUPS) {
@@ -291,7 +291,7 @@ export function buildDocs(shapes = kitShapes()): string {
         if (s.more) out.push(/ButtonHTMLAttributes/.test(s.more) ? "It also takes a button's own attributes (`onClick`, `disabled`, `aria-label`…)." : `It also takes \`${s.more}\`.`, "");
       }
       const level = PART_LEVEL[e.name];
-      if (level > 1) out.push(`Level ${level}: not in older apps; fall back, or set \`"needs": ${level}\` ([Older apps](WRITE-AN-APPLET.md)).`, "");
+      if (level > 1) out.push(`Level ${level}.`, "");
     }
   }
   out.push("## Layout", "", "Class names that lay parts out, with no CSS of yours.", "");

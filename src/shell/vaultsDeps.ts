@@ -37,6 +37,7 @@ import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "../vault/outbox/t
 import { downloadVault, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
 import { deviceMediaCache } from "../vault/mediaCache";
+import { openMediaViewer, type MediaViewerSession } from "./mediaViewerState";
 import { refKey } from "../applet/vaultPick";
 import { hiddenNow, readHidden, setHidden, hiddenSettled, shownHidden } from "../applet/vaultHidden";
 import { notTapped } from "../applet/modules/app";
@@ -143,7 +144,9 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   everyHub?: boolean;
   /** The vault the applet runs in (its record's): `list` marks it `here`, so an applet held to one vault of several
    *  knows which it works in (T-568). */
-  here?: string }): VaultsDeps {
+  here?: string;
+  /** Open the shared shell-owned full-screen Media Viewer for verified attachments. */
+  view?: (session: MediaViewerSession) => void }): VaultsDeps {
   // a vault it wasn't given is refused as one this device doesn't hold: here too, under the module's own check
   const rec = (key: string): VaultRecord => {
     if (!opts.given(key)) throw new Error(NOT_GIVEN);
@@ -220,6 +223,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     },
     // a file attached to a record (vaults.ts `file` checks it is one), with this device's sign-in
     file: (key, path) => clientFor(rec(key)).fetchAttachmentBlob(`/api/storage/${path.split("/").map(encodeURIComponent).join("/")}`).catch(noReach(key)),
+    view: opts.view ?? openMediaViewer,
     // what a screen shows: from the copy kept of the read at once, the hub asked behind it (vault/readCache.ts)
     // a record for what shows, from the copy kept of it (vault/readCache.ts): only for an applet that redraws when told
     ...(opts.read ? { read: (key: string, path: string) => {

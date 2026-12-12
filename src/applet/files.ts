@@ -202,6 +202,7 @@ export function asJson(x: unknown): unknown {
 // ── Consolidated attachment classification, normalization & verification (T-684 Phase 0.6 + Phase 1) ──
 
 export type AttachmentKind = "image" | "audio" | "video" | "pdf" | "text" | "file";
+export type PickedFile = { name: string; type: string; size: number; file: string };
 
 export interface Attachment {
   id: string | null;
@@ -218,6 +219,8 @@ export interface Attachment {
   transcribe?: boolean;
   recordId?: string;
   parts?: number;
+  /** A long recording sent part by part (`vault.attachRecording`): this part's number (`segment_index`), from 0. */
+  segment?: number;
 }
 
 /** A sound `vault.file` hands over, to play (PICTURES.md "Sounds"): 1 MB at most (a sentence, about a minute; a
@@ -385,6 +388,30 @@ function readUploadManifest(raw: unknown): { name: string; type: string; size: n
   return { name: raw.name, type: raw.type, size: raw.size, parts };
 }
 
+const pathOfRow = (row: unknown): unknown => (row && typeof row === "object" ? (row as Record<string, unknown>).path : row);
+const createdAtOf = (row: unknown): unknown => {
+  const o = row as Record<string, unknown> | null;
+  return o && typeof o === "object" ? o.createdAt ?? o.created_at : undefined;
+};
+/** A record's recordings sent in parts, each its parts in order. Parts carry only their number (`segment_index`), so
+ *  in the order they were sent a part numbered no higher than the one before starts another recording. */
+export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number | null | undefined, createdOf: (row: T) => unknown = createdAtOf, pathOf: (row: T) => unknown = pathOfRow): T[][] {
+  const all = rows.flatMap((row) => { const index = indexOf(row); return typeof index === "number" ? [{ row, index, at: createdOf(row), path: pathOf(row) }] : []; });
+  // in the order they were sent: the hub lists a record's files by when each came (core: ORDER BY created_at); sorted
+  // again where every row says so, as a list handed on may not keep that order
+  if (all.every((p) => typeof p.at === "string" && p.at)) all.sort((a, b) => (a.at as string).localeCompare(b.at as string));
+  // a part attached twice (an attach tried again after a lost answer) is one part, the first
+  const seen = new Set<unknown>();
+  const parts = all.filter((p) => !seen.has(p.path) && (seen.add(p.path), true));
+  const runs: { row: T; index: number }[][] = [];
+  let run: { row: T; index: number }[] | null = null;
+  for (const { row, index } of parts) {
+    if (!run || index <= run[run.length - 1].index) runs.push((run = []));
+    run.push({ row, index });
+  }
+  return runs.map((r) => r.map((x) => x.row));
+}
+
 const finitePos = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
 
 /** Normalize raw hub attachment rows into the unified `Attachment[]` shape, collapsing legacy `.part` upload manifests
@@ -453,6 +480,8 @@ export function normalizeAttachments(
     const width = finitePos(item.width ?? meta.width);
     const height = finitePos(item.height ?? meta.height);
     const seconds = finitePos(item.seconds ?? item.duration ?? meta.seconds ?? meta.duration);
+    const seg = item.segment_index ?? item.segmentIndex ?? meta.segment_index ?? meta.segmentIndex;
+    const segment = typeof seg === "number" && Number.isInteger(seg) && seg >= 0 ? seg : undefined;
     out.push({
       id: typeof item.id === "string" ? item.id : null,
       path: sp,
@@ -466,6 +495,7 @@ export function normalizeAttachments(
       ...(height !== undefined ? { height } : {}),
       ...(seconds !== undefined ? { seconds } : {}),
       ...(note?.id ? { recordId: note.id } : {}),
+      ...(segment !== undefined ? { segment } : {}),
     });
   }
   return out;

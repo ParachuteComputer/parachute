@@ -8,7 +8,7 @@
 // To add a part to the kit: docs/COMPONENTS.md, "Adding a part".
 import type { PartName } from "../applet/kits/modules.ts";
 
-export const GROUPS = ["The screen", "Showing things", "Taking words", "Actions", "States", "Notes and links", "Time and state"] as const;
+export const GROUPS = ["The screen", "Showing things", "Taking words", "Actions", "States", "Notes and links", "Files and media", "Time and state"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export type Entry = {
@@ -275,6 +275,39 @@ export const CATALOGUE: readonly Entry[] = [
     use: "`link.open(record)` in a row's `onPress` opens that note in the app. `link.follow(target, { from })` follows a link as written.",
     detail: "The links as calls: `await link.to(record)` is the address to write for a note of the applet's vault; `link.follow(target, { from })` opens one on a tap; `link.open(record)` opens a note of its own vault on a tap (a row's `onPress`); `link.parse(text)` says what a link names (or null); `link.find(text)` gives the links in plain text.",
     code: `<List label="Books" rows={books.map((b) => ({ key: b.id, title: b.path.replace("Books/", ""), onPress: () => link.open(b) }))} />` },
+
+  // ── files and media ──
+  { name: "Attachments", group: "Files and media", live: false, given: `const rec = { id: "r1" };`, why: "it reads a vault",
+    what: "Every file on a record that a `Note` above it doesn't already show.",
+    use: "Under `<Note id={rec.id} />`; `add` puts an Add file button under it.",
+    detail: "Every file attached to `record`: pictures as a `Gallery`, sounds as a `Player`, other files as rows that open the app's viewer. A file the `<Note id={record} />` on the same screen draws is left out. `add` shows an `Attach` (`add={{ accept, camera, multiple, label }}` to set it). A recording sent in parts shows once. Level 19.",
+    code: `<Attachments record={rec.id} add />` },
+  { name: "Attachment", group: "Files and media", live: false, given: `const file = { id: "a1", path: "2026-12-11/photo.png", name: "photo.png", type: "image/png", kind: "image" as const, size: 1200, embed: "", recordId: "r1" };`, why: "it reads a vault",
+    what: "One file, drawn for its kind: `thumb`, `row` or `full`.",
+    use: "A file from `useAttachments` on a screen of your own. A tap opens it in the app's viewer.",
+    detail: "One `Attachment`, drawn for its `kind`: a picture as a thumbnail made on the device (`vault.file` with `{ width }`), a sound as a `Player`, a PDF, video or other file as a row with its name and size. A tap opens the app's full-screen viewer (`vault.view`), with `among` to swipe to the others. Level 19.",
+    code: `<Attachment of={file} as="row" />` },
+  { name: "Gallery", group: "Files and media", live: false, given: `const photos = [{ id: "a1", path: "2026-12-11/a.png", name: "a.png", type: "image/png", kind: "image" as const, size: 1200, embed: "", recordId: "r1" }];`, why: "it reads a vault",
+    what: "Pictures in a grid; a tap opens them full screen, to swipe through.",
+    use: "A record's photos, or photos from many records.",
+    detail: "A grid of thumbnails, loaded as they scroll into view, each its picture's shape. A tap opens the app's viewer on that picture, with the rest of `of` to swipe through. Level 19.",
+    code: `<Gallery of={photos} />` },
+  { name: "Player", group: "Files and media", live: false, given: `const clip = { id: "a2", path: "2026-12-11/memo.webm", name: "memo.webm", type: "audio/webm", kind: "audio" as const, size: 8000, embed: "", recordId: "r1" };`, why: "it plays from a vault",
+    what: "A sound to play, on the app's one player.",
+    use: "Any sound attached to a record; `transcript` shows its words.",
+    detail: "Plays on the app's own player: one sound at a time in the whole app, of any length (not `vault.file`'s 1 MB), a recording sent in parts as one. Leave the applet and it plays on, with Pause and Stop above the bar. `transcript` (`true` reads it with `vault.text`, or give the words) shows what was said. Level 19.",
+    code: `<Player of={clip} transcript />` },
+  { name: "Attach", group: "Files and media", live: false, given: `const rec = { id: "r1" };`, why: "it opens the picker and writes to a vault",
+    what: "A button that picks a file or takes a photo and attaches it.",
+    use: "Adding photos, sounds or documents to a record; `to` a function to have the picked files yourself.",
+    detail: "Opens the picker (`camera` for the camera) and attaches each file with `vault.attach`, saying how far along it is; `useAttachments(to)` on the screen reads again when it lands. Give `to` a function to have the picked files instead. Level 19.",
+    code: `<Attach to={rec.id} accept="image/*" camera>Add photo</Attach>` },
+  { name: "useAttachments", group: "Files and media", live: false, given: `const rec = { id: "r1" };`, why: "it reads a vault",
+    what: "A record's files, read again when one is added: `[files, { ready, error, reload }]`.",
+    use: "Files on a screen of your own: pick by `kind`, then `Gallery`, `Attachment`, `Player`.",
+    setup: `const [files, { ready }] = useAttachments(rec.id);`,
+    detail: "`vault.attachments(recordId)` as state: `[files, { ready, error, reload }]`, read again when an `<Attach to={recordId} />` on the screen adds one. Level 19.",
+    code: `<span>{ready ? files.length : "…"} files</span>` },
 
   // ── time and state ──
   { name: "when", group: "Time and state",

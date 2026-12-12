@@ -1,14 +1,15 @@
 // The website kit against what the frame gives an applet: every part, the calls a folder applet makes, the vault in
 // record words both ways (a real VaultClient; only the network is faked), and the hub asked for the named vault only.
-import { Blob as NodeBlob } from "node:buffer";
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { VaultClient } from "@openparachute/surface-client";
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PART_NAMES } from "../../../src/applet/kits/modules";
 import { hubOf, surfaceOptions } from "./LinkParachute";
 import * as parachute from "./parachute";
-import { linkClient, theme, vault } from "./web";
+import { linkClient, setWebViewer, theme, vault, vaults } from "./web";
+import { closeMediaViewer } from "../../../src/shell/mediaViewerState";
 
 type Seen = { url: URL; method: string; body: unknown };
 function hub(answer: (s: Seen) => unknown) {
@@ -80,8 +81,10 @@ describe("the website's parachute", () => {
     const asked: string[] = [];
     // jsdom's Blob has no arrayBuffer(); a browser's does
     const JsdomBlob = globalThis.Blob;
+    const JsdomFile = globalThis.File;
     globalThis.Blob = NodeBlob as unknown as typeof Blob;
-    onTestFinished(() => { globalThis.Blob = JsdomBlob; });
+    globalThis.File = NodeFile as unknown as typeof File;
+    onTestFinished(() => { globalThis.Blob = JsdomBlob; globalThis.File = JsdomFile; });
     linkClient(new VaultClient({ vaultUrl: "https://hub.test/vault/home", accessToken: "t", fetchImpl: (async (url: string) => {
       const u = new URL(url);
       asked.push(u.pathname);
@@ -98,5 +101,111 @@ describe("the website's parachute", () => {
 
   it("says plainly when no Parachute is linked", async () => {
     await expect(vault.queryRecords({})).rejects.toThrow(/No Parachute is linked/);
+  });
+
+  it("supports attachments, unified attach, detach, text, file({ width }), and view; `vaults` stays undefined so an applet falls back", async () => {
+    const JsdomBlob = globalThis.Blob;
+    const JsdomFile = globalThis.File;
+    globalThis.Blob = NodeBlob as unknown as typeof Blob;
+    globalThis.File = NodeFile as unknown as typeof File;
+    onTestFinished(() => { globalThis.Blob = JsdomBlob; globalThis.File = JsdomFile; });
+
+    const PNG = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x10,
+    ]);
+    const TXT = new TextEncoder().encode("abcdefghij");
+    const stored = new Map<string, { bytes: Uint8Array; type: string }>();
+    let attSeq = 0;
+    const byNote = new Map<string, { id: string; path: string; mimeType: string; size: number; metadata?: Record<string, unknown> }[]>();
+    byNote.set("n1", []);
+
+    const vc = new VaultClient({
+      vaultUrl: "https://hub.test/vault/home",
+      accessToken: "t",
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        const u = new URL(url);
+        const m = init?.method ?? "GET";
+        const attMatch = /^\/vault\/home\/api\/notes\/([^/]+)\/attachments(?:\/([^/]+))?$/.exec(u.pathname);
+        if (attMatch) {
+          const noteId = attMatch[1];
+          const attId = attMatch[2];
+          const list = byNote.get(noteId) ?? [];
+          if (m === "GET") return new Response(JSON.stringify(list), { status: 200, headers: { "content-type": "application/json" } });
+          if (m === "POST") {
+            const body = JSON.parse(String(init?.body)) as { path: string; mimeType: string; metadata?: Record<string, unknown> };
+            const row = { id: `att-${++attSeq}`, path: body.path, mimeType: body.mimeType, size: stored.get(body.path)?.bytes.byteLength ?? 0, metadata: body.metadata };
+            list.push(row);
+            byNote.set(noteId, list);
+            return new Response(JSON.stringify(row), { status: 200, headers: { "content-type": "application/json" } });
+          }
+          if (m === "DELETE" && attId) {
+            byNote.set(noteId, list.filter((x) => x.id !== attId));
+            return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+          }
+        }
+        if (u.pathname.startsWith("/vault/home/api/storage/")) {
+          const p = decodeURIComponent(u.pathname.slice("/vault/home/api/storage/".length));
+          const hit = stored.get(p);
+          if (!hit) return new Response("not found", { status: 404 });
+          return new Response(hit.bytes, { status: 200, headers: { "content-type": hit.type } });
+        }
+        if (u.pathname === "/vault/home/api/notes/n1" && m === "GET") {
+          return new Response(JSON.stringify({ id: "n1", path: "Notes/Trip", content: "Transcript body", metadata: {} }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+    // surface-client uses XMLHttpRequest for uploadStorageFile in browser/jsdom; stub it in-memory
+    vc.uploadStorageFile = async (f: File) => {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      const p = `2026-12-11/${++attSeq}-${f.name || "file.bin"}`;
+      stored.set(p, { bytes: buf, type: f.type || "application/octet-stream" });
+      return { path: p, mimeType: f.type || "application/octet-stream", size: buf.byteLength };
+    };
+    linkClient(vc, "home");
+
+    // Unified attach (bytes object & legacy 4-arg)
+    const img = await vault.attach("n1", { bytes: PNG, type: "image/png", name: "Owl sketch" });
+    expect(img).toMatchObject({ name: "Owl sketch", kind: "image", width: 32, height: 16 });
+    const txt = await vault.attach("n1", TXT, "text/plain", { name: "notes.txt" });
+    expect(txt).toMatchObject({ name: "notes.txt", kind: "text" });
+
+    // vault.attachments & vaults.attachments
+    const listed = await vault.attachments("n1");
+    expect(listed.map((a) => a.kind).sort()).toEqual(["image", "text"]);
+    // a website links one vault: no `vaults`, so Capture's `vaults?.list` falls back to `vault`
+    expect(vaults).toBeUndefined();
+
+    // vault.text character window
+    const win = await vault.text("n1", txt, { offset: 2, length: 4 });
+    expect(win).toEqual({ text: "cdef", total: 10, next: 6 });
+
+    // vault.file({ width })
+    const thumb = await vault.file("n1", img, { width: 16 });
+    expect(thumb.type).toBe("image/png");
+
+    // vault.view
+    const opened: { vault: string; count: number; index: number }[] = [];
+    setWebViewer((s) => opened.push({ vault: s.vault, count: s.items.length, index: s.index }));
+    await vault.view("n1", img, { among: [txt, img] });
+    await vault.view("n1", txt);
+    expect(opened).toEqual([{ vault: "home", count: 2, index: 1 }, { vault: "home", count: 1, index: 0 }]);
+
+    // by default the app's own viewer is drawn on the website's page (a website has no shell to draw it)
+    setWebViewer(null);
+    await vault.view("n1", txt);
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog][aria-label^='Viewing']")).not.toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(document.querySelector(".mv-text")?.textContent).toBe("abcdefghij"));
+    // unlinked: what was read through that link leaves the page
+    linkClient(null);
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog][aria-label^='Viewing']")).toBeNull());
+    linkClient(vc, "home");
+    closeMediaViewer();
+
+    // vault.detach removes attachment
+    await vault.detach("n1", txt);
+    expect((await vault.attachments("n1")).map((a) => a.kind)).toEqual(["image"]);
   });
 });

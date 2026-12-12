@@ -13,13 +13,18 @@
 // from its bytes (docs/design/PICTURES.md). Give the record's `id` and the Note asks `vault.file(id, src)` by itself (the
 // applet's own vault); or give `fetchBlob` (Vault gives `vaults.file` for a record of any vault). Without either, or in
 // an app older than `vault.file`, the note shows the picture's name in its place. A web picture is never loaded.
-import { memo, useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { NoteRenderer } from "@openparachute/surface-render/note";
+import { VaultImage, isVaultStorageUrl } from "@openparachute/surface-render/embed";
+import { needsRich, parseRichNote } from "@openparachute/surface-render/rich";
 import type { WikilinkResolver } from "@openparachute/surface-render/markdown";
 import "@openparachute/surface-render/styles.css";
 import "@openparachute/surface-render/rich-notes-kit.css";
 import "./parts.css";
 import { findNoteRefs } from "../links/note";
+import { displayNameOfPath, fileKind, storagePath, type Attachment } from "../applet/files";
+import { extractInlineEmbedPaths, registerInlinePaths, unregisterInlinePaths } from "./inlineMedia";
+import { Player } from "./attachments";
 import { link, useAnswers } from "./links";
 
 const WIKI = "#parachute-wikilink:";
@@ -51,9 +56,15 @@ function eachProse(body: string, f: (text: string) => string): string {
   }).join("\n");
 }
 
-type Files = { file?(id: string, path: string): Promise<Blob> };
+type Files = {
+  file?(id: string, path: string): Promise<Blob>;
+  view?(id: string, file: string, opts?: { among?: readonly string[] }): Promise<null>;
+};
 /** The applet's own vault's `file`, where the app has one (an app before 11-23 has none). */
-const ownVault = () => { const v = (globalThis as unknown as { parachute?: { vault?: Files } }).parachute?.vault; return v && typeof v.file === "function" ? v as Required<Files> : null; };
+const ownVault = () => { const v = (globalThis as unknown as { parachute?: { vault?: Files } }).parachute?.vault; return v && typeof v.file === "function" ? v : null; };
+/** An embedded sound (a voice memo's `.webm` too): drawn as a <Player> where the note is drawn as plain markdown. */
+const isInlineAudio = (sp: string) => fileKind({ path: sp }) === "audio" || /\.webm$/i.test(sp);
+const hasAudioBridge = () => typeof (globalThis as unknown as { parachute?: { audio?: { play?: unknown } } }).parachute?.audio?.play === "function";
 
 /** The plain text of what was written between a part's tags: strings and numbers, nested arrays of them. Elements
  *  (`<b>x</b>`) are dropped: a quiet safety net, not a way to write a note. */
@@ -63,7 +74,7 @@ const textOf = (n: ReactNode): string =>
 /** `tags` and `fields` (the record's) let it draw a typed note richly: a note tagged `recipe` as a recipe. Drawn again
  *  only when what it is given changes: a page that draws many notes (a journal) and re-renders on every key typed
  *  above them doesn't parse each note again (T-476: typing showed late in a long journal). */
-export const Note = memo(function Note({ id, body: given, children, path, tags, fields, onLink, linkExists, fetchBlob }: {
+export const Note = memo(function Note({ id, body: given, children, path, tags, fields, onLink, linkExists, fetchBlob, onView }: {
   /** The record's id in the applet's own vault: its attached pictures are drawn (vault.file). */
   id?: string; body?: string;
   /** Text written between the tags (`<Note>To add one, tell your AI.</Note>`): drawn as the body when there is none,
@@ -74,10 +85,27 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
   linkExists?: (target: string) => boolean;
   /** The bytes of a file the note links in the vault's storage, in place of `id`'s; keep it the same function between
    *  draws (useCallback). */
-  fetchBlob?: (src: string) => Promise<Blob> }) {
+  fetchBlob?: (src: string) => Promise<Blob>;
+  /** Open a stored attachment from the note in the shared viewer (defaults to `vault.view` when `id` is set). */
+  onView?: (src: string, among?: readonly string[]) => unknown }) {
   const body = typeof given === "string" ? given : textOf(children);
-  const own = useCallback((src: string) => ownVault()!.file(id!, src), [id]);
+  const instanceToken = useRef(Symbol("Note"));
+  const inlinePaths = useMemo(() => extractInlineEmbedPaths(body), [body]);
+  const inlineImages = useMemo(
+    () => inlinePaths.filter((p) => fileKind({ path: p }) === "image"),
+    [inlinePaths],
+  );
+  const own = useCallback((src: string) => ownVault()!.file!(id!, src), [id]);
   const pictures = fetchBlob ?? (id && ownVault() ? own : undefined);
+  const canView = Boolean(onView || (id && typeof ownVault()?.view === "function"));
+  const openViewer = useCallback((src: string, among?: readonly string[]) => {
+    if (onView) { void onView(src, among); return; }
+    const v = ownVault();
+    if (id && typeof v?.view === "function") {
+      void v.view(id, src, among?.length ? { among } : undefined).catch(() => {});
+    }
+  }, [id, onView]);
+
   const found = useMemo(() => linksIn(body), [body]);
   // what the shell says each leads to: a wikilink is drawn missing when it leads nowhere, a short form only when it leads
   const wikis = useAnswers(onLink ? [] : found.wikis.map((t) => `[[${t}]]`), path);
@@ -103,6 +131,10 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
     return { href: WIKI + encodeURIComponent(t), exists: onLink ? (linkExists ? linkExists(t) : true) : wikis.get(`[[${t}]]`) !== null };
   };
   const tap = (href: string) => {
+    if (isVaultStorageUrl(href) && canView) {
+      openViewer(href);
+      return;
+    }
     if (href.startsWith(WIKI)) {
       const t = decodeURIComponent(href.slice(WIKI.length));
       if (onLink) onLink(t); else void link.follow(`[[${t}]]`, { from: path });
@@ -113,13 +145,67 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
     else void link.follow(href, { from: path });
   };
   const hold = (href: string) => {
-    if (onLink) return;
+    if (onLink || isVaultStorageUrl(href)) return;
     if (href.startsWith(WIKI)) void link.follow(`[[${decodeURIComponent(href.slice(WIKI.length))}]]`, { from: path, choose: true });
     else if (href.startsWith(SHORT)) void link.follow(decodeURIComponent(href.slice(SHORT.length)), { choose: true });
     else if (link.parse(href)) void link.follow(href, { choose: true });
   };
+  // Custom markdown img/link components: audio embeds render <Player>, images tap-to-view, stored file links open viewer
+  const markdownComponents = useMemo(() => ({
+    img({ src, alt, className: imgClass }: { src?: string; alt?: string; className?: string }) {
+      if (typeof src !== "string" || !src) return null;
+      if (isVaultStorageUrl(src)) {
+        const sp = storagePath(src);
+        if (sp && isInlineAudio(sp) && id && hasAudioBridge()) {
+          const att: Attachment = {
+            id: null,
+            path: sp,
+            name: (alt && alt.trim()) || displayNameOfPath(sp),
+            type: /\.webm$/i.test(sp) ? "audio/webm" : "audio/mpeg",
+            kind: "audio",
+            size: null,
+            embed: `![${alt ?? ""}](${src})`,
+            recordId: id,
+          };
+          return <Player of={att} record={id} />;
+        }
+        const imgEl = <VaultImage src={src} alt={alt ?? ""} className={imgClass} fetchBlob={pictures} />;
+        if (canView) {
+          return (
+            <span
+              className="pa-note-img"
+              role="button"
+              tabIndex={0}
+              aria-label={`View ${alt || displayNameOfPath(sp ?? src)}`}
+              onClick={(e) => { e.stopPropagation(); openViewer(src, inlineImages.length > 1 ? inlineImages : undefined); }}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openViewer(src, inlineImages.length > 1 ? inlineImages : undefined); } }}
+            >
+              {imgEl}
+            </span>
+          );
+        }
+        return imgEl;
+      }
+      return <VaultImage src={src} alt={alt ?? ""} className={imgClass} fetchBlob={pictures} />;
+    },
+  }), [id, pictures, canView, openViewer, inlineImages]);
+
   // the note, made once per change of what it is: a new object each render would redraw a rich note (and end cook mode)
   const note = useMemo(() => ({ path: path ?? "note.md", content, tags: tags ? [...tags] : undefined, metadata: fields }), [content, path, tags, fields]);
+  // what the note draws itself, so a sibling `<Attachments record={id} />` leaves it out: its pictures (drawn either
+  // way), and its sounds only where it plays them (as plain markdown, with the app's player). A rich note (tasks, a
+  // log) draws neither a Player nor a file's link, so those stay in <Attachments>.
+  const drawnRich = useMemo(() => needsRich(parseRichNote({ ...note, content: note.content ?? "" })), [note]);
+  const drawnInline = useMemo(
+    () => inlinePaths.filter((p) => fileKind({ path: p }) === "image" || (!drawnRich && Boolean(id) && hasAudioBridge() && isInlineAudio(p))),
+    [inlinePaths, drawnRich, id],
+  );
+  useEffect(() => {
+    if (!id || !drawnInline.length) return;
+    const tok = instanceToken.current;
+    registerInlinePaths(id, tok, drawnInline);
+    return () => unregisterInlinePaths(id, tok);
+  }, [id, drawnInline]);
   const hrefAt = (e: MouseEvent) => (e.target as Element | null)?.closest?.("a[href]")?.getAttribute("href") ?? null;
   const onClickCapture = (e: MouseEvent) => {
     const href = hrefAt(e);
@@ -128,8 +214,8 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
     e.stopPropagation();
     // a link within the note (a footnote) scrolls in place, here, not by moving the frame
     if (href.startsWith("#") && !href.startsWith(WIKI) && !href.startsWith(SHORT)) {
-      let id = href.slice(1); try { id = decodeURIComponent(id); } catch { /* as written */ }
-      document.getElementById(id)?.scrollIntoView();
+      let anchorId = href.slice(1); try { anchorId = decodeURIComponent(anchorId); } catch { /* as written */ }
+      document.getElementById(anchorId)?.scrollIntoView();
       return;
     }
     tap(href);
@@ -140,7 +226,7 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
       onAuxClickCapture={(e) => { if (hrefAt(e) !== null) e.preventDefault(); }}>
       {/* markdown whatever the path says (a dot in a title is not an extension); a note with no path is new with each body;
           drawn again once the wikilinks' answers are in (a missing one drawn as missing) */}
-      <NoteRenderer key={`${path ?? body}\n${wikis.size}\n${known}`} note={note} format="markdown" rich calm resolve={resolve} onNavigate={tap} openLink={tap} fetchBlob={pictures} />
+      <NoteRenderer key={`${path ?? body}\n${wikis.size}\n${known}`} note={note} format="markdown" rich calm resolve={resolve} onNavigate={tap} openLink={tap} fetchBlob={pictures} components={markdownComponents} />
     </div>
   );
 });

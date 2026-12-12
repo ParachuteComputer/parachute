@@ -89,7 +89,7 @@ export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
   var uploadCbs = {}, recordingCbs = {}, liveCbs = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
-  var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [], vaultsQueuedCbs = [];
+  var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [], vaultsQueuedCbs = [], audioNow = null, audioCbs = [];
   function applyReach(r) {
     var next = { offline: !!(r && r.offline), at: r && typeof r.at === "number" && isFinite(r.at) ? r.at : null };
     if (next.offline === reachNow.offline && next.at === reachNow.at) return;
@@ -127,7 +127,17 @@ export const FRAME_KIT = String.raw`(function () {
     if (!file || typeof file !== "object") return file;
     return typeof file.path === "string" ? file.path.split("/").map(encodeURIComponent).join("/") : file.path;
   }
-  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vault.attachments": 30000, "vault.detach": 30000, "vault.text": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vaults.attachments": 30000, "vault.file": 120000, "vault.attachFrom": 120000,
+  function amongRefs(list) {
+    if (!Array.isArray(list)) return undefined;
+    return list.slice(0, 100).map(function (item) {
+      if (typeof item === "string") return item;
+      if (!item || typeof item !== "object") return null;
+      var path = fileRef(item);
+      if (typeof path !== "string") return null;
+      return typeof item.recordId === "string" && item.recordId ? { recordId: item.recordId, path: path } : path;
+    }).filter(function (x) { return x !== null; });
+  }
+  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vault.attachments": 30000, "vault.detach": 30000, "vault.text": 120000, "vault.view": 60000, "vaults.view": 60000, "audio.play": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vaults.attachments": 30000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
     "vault.upload": 8 * 3600000,
     // a long recording sent part by part (hours of sound over a slow line); the microphone's first ask, a part read
@@ -146,7 +156,7 @@ export const FRAME_KIT = String.raw`(function () {
   // what the person is waiting on goes ahead of the line: a tap's call (it needs the tap still fresh: a link, a file,
   // an answer to Uni's card, trusting its key, a secret), a post, the frame's height. One of the 8 places is kept for
   // these, so a tap is sent at once however many pictures and card checks are out.
-  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "app.signInAgain": 1, "voice.record": 1, "voice.start": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1,
+  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "app.signInAgain": 1, "voice.record": 1, "voice.start": 1, "vault.view": 1, "vaults.view": 1, "audio.play": 1, "audio.pause": 1, "audio.resume": 1, "audio.seek": 1, "audio.stop": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1,
     "services.answer": 1, "services.trust": 1, "services.secret": 1, "services.forgetSecret": 1, "back.hold": 1 };
   // what must land in the order it was asked goes one at a time, each kind in a lane of its own: what the applet keeps
   // on the device (one store: a read is in the lane too, so it sees the writes asked before it), the frame's height
@@ -426,6 +436,7 @@ export const FRAME_KIT = String.raw`(function () {
       return;
     }
     if (m.event === "voice.live") { liveCbs.slice().forEach(function (f) { try { f(m.data || null); } catch (e) {} }); return; }
+    if (m.event === "audio.state") { audioNow = m.data || null; audioCbs.slice().forEach(function (f) { try { f(audioNow); } catch (e) {} }); return; }
     if (m.event === "vault.recording") {
       var rd = m.data || {}, rc = recordingCbs[rd.id];
       if (rc) { try { rc({ sent: rd.sent, parts: rd.parts }); } catch (e) {} }
@@ -860,6 +871,14 @@ export const FRAME_KIT = String.raw`(function () {
         if (o && o.width !== undefined) p.width = o.width;
         return call("vaults", "file", p).then(function (r) { return new Blob([r.bytes], { type: r.type }); });
       },
+      // open the shared app-level full-screen Media Viewer for an attachment on this record
+      view: function (vault, id, file, o) {
+        var path = fileRef(file);
+        var p = { vault: vault, id: id, path: path };
+        var among = o && o.among ? amongRefs(o.among) : undefined;
+        if (among && among.length) p.among = among;
+        return call("vaults", "view", p);
+      },
       applets: function (vault) { return call("vaults", "applets", { vault: vault }); },
       packs: function (vault) { return call("vaults", "packs", { vault: vault }); },
       addPack: function (vault, id) { return call("vaults", "addPack", { vault: vault, id: id }); },
@@ -890,7 +909,27 @@ export const FRAME_KIT = String.raw`(function () {
       get: function () { return call("theme", "get", {}); },
       now: function () { return theme; },
       on: function (cb) { themeCbs.push(cb); if (theme) cb(theme); return function () { var i = themeCbs.indexOf(cb); if (i >= 0) themeCbs.splice(i, 1); }; }
-    }
+    },
+    // app-owned shell audio player (used by the kit's <Player> part)
+    audio: Object.freeze({
+      play: function (id, file, o) {
+        var path = fileRef(file);
+        var p = { id: id, path: path };
+        if (o && typeof o.vault === "string" && o.vault) p.vault = o.vault;
+        return call("audio", "play", p).then(function (s) { audioNow = s || null; return audioNow; });
+      },
+      pause: function () { return call("audio", "pause", {}).then(function (s) { audioNow = s || null; return audioNow; }); },
+      resume: function () { return call("audio", "resume", {}).then(function (s) { audioNow = s || null; return audioNow; }); },
+      seek: function (seconds) { return call("audio", "seek", { seconds: seconds }).then(function (s) { audioNow = s || null; return audioNow; }); },
+      stop: function () { return call("audio", "stop", {}).then(function () { audioNow = null; return null; }); },
+      state: function () { return call("audio", "state", {}).then(function (s) { audioNow = s || null; return audioNow; }); },
+      now: function () { return audioNow; },
+      onState: function (cb) {
+        if (typeof cb !== "function") throw new TypeError("onState needs a function");
+        audioCbs.push(cb);
+        return function () { var i = audioCbs.indexOf(cb); if (i >= 0) audioCbs.splice(i, 1); };
+      }
+    })
   };
   var VC = window.__UniVC && window.__UniVC.VaultClient;
   if (VC) {
@@ -1070,6 +1109,14 @@ export const FRAME_KIT = String.raw`(function () {
       var p = { id: id, path: path };
       if (o && o.width !== undefined) p.width = o.width;
       return call("vault", "file", p).then(function (r) { return new Blob([r.bytes], { type: r.type }); });
+    };
+    // Open the shared app-level full-screen Media Viewer for an attachment on this record
+    vc.view = function (id, file, o) {
+      var path = fileRef(file);
+      var p = { id: id, path: path };
+      var among = o && o.among ? amongRefs(o.among) : undefined;
+      if (among && among.length) p.among = among;
+      return call("vault", "view", p);
     };
     // a picture shown on another record attached to this one too (no new bytes): Attachment
     vc.attachFrom = function (noteId, fromId, path) { return call("vault", "attachFrom", { noteId: noteId, from: fromId, path: path }); };

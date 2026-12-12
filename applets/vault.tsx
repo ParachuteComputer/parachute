@@ -1094,6 +1094,12 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   // its pictures, from the files attached to it (a Parachute before 11-22 has no vaults.file: their names show in their place)
   const fetchBlob = useCallback((src: string): Promise<Blob> => vaults.file(v.key, id!, src), [v.key, id]);
   const pictures = typeof (vaults as { file?: unknown }).file === "function" ? fetchBlob : undefined;
+  const viewFile = useCallback((src: string, among?: readonly string[]) => {
+    const viewFn = (vaults as { view?: (vault: string, recId: string, file: string, o?: { among?: readonly string[] }) => Promise<null> }).view;
+    if (typeof viewFn === "function" && id) return viewFn(v.key, id, src, among?.length ? { among } : undefined);
+    return undefined;
+  }, [v.key, id]);
+  const onView = typeof (vaults as { view?: unknown }).view === "function" ? viewFile : undefined;
   const top = useRef<HTMLElement | null>(null);
   // a record opened from a long table comes into view
   // (beside the list its place doesn't move: nothing to bring into view, and the page's head stays)
@@ -1600,7 +1606,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
             <div className={`words${!fmt && saysItsName(r) && opensWithItsName(pendingChange?.body ?? r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
               {fmt
                 ? <StructuredView format={fmt} body={pendingChange?.body ?? r.body ?? ""} canWrite={canEdit} onStartWriting={write} />
-                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
+                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onView={onView} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
                   const hit = linkTo(target);
                   // (followed: Back comes back here, where it was read)
                   if (hit) { if (follow && hit.id !== r.id) follow(hit.id, { id: r.id, title: r.title, scroll: top.current ? scrollerOf(top.current).scrollTop : 0 }); else open(hit.id); return; }

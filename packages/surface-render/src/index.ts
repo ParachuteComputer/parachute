@@ -18,7 +18,7 @@
  *
  * Subpath exports for tree-shaking:
  *   - `./markdown` — <MarkdownView>, remarkWikilinks, the resolver/link hooks
- *   - `./embed`    — <VaultImage>, <VaultAudio>, the fetchBlob hook + adapter
+ *   - `./embed`    — <VaultImage>, the fetchBlob hook + adapter
  *   - `./formats`  — <Csv/Json/Yaml/Code/Plain Renderer> + the highlight hook
  *   - `./note`     — <NoteRenderer> dispatcher + formatForPath
  *   - `./mdx`      — <MdxView> (markdown-by-default; opt-in component allowlist)
@@ -47,8 +47,6 @@ export {
 export {
   VaultImage,
   type VaultImageProps,
-  VaultAudio,
-  type VaultAudioProps,
   type FetchBlob,
   type BlobCapableClient,
   vaultClientFetchBlob,
