@@ -418,15 +418,18 @@ export function recordingRuns<T>(rows: readonly T[], indexOf: (row: T) => number
 const finitePos = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
 
 /** Normalize raw hub attachment rows into the unified `Attachment[]` shape, collapsing legacy `.part` upload manifests
- *  (stored in `note.fields.upload` / `note.metadata.upload`) into a single logical `Attachment` entry. */
+ *  (stored in `note.fields.upload` / `note.metadata.upload`, and earlier files' finished ones in `uploaded`) into a
+ *  single logical `Attachment` entry each. */
 export function normalizeAttachments(
   rawList: readonly unknown[],
   note?: { id?: string; metadata?: Record<string, unknown> | null; fields?: Record<string, unknown> | null },
 ): Attachment[] {
   const uploadRaw = note?.fields?.upload ?? note?.metadata?.upload;
-  const manifest = readUploadManifest(uploadRaw);
-  const manifestPaths = manifest ? new Set(manifest.parts.map((p) => p.path)) : null;
-  let collapsed = false;
+  const uploadedRaw = note?.fields?.uploaded ?? note?.metadata?.uploaded;
+  const manifests = [uploadRaw, ...(Array.isArray(uploadedRaw) ? uploadedRaw : [])].map(readUploadManifest).filter((m): m is NonNullable<typeof m> => !!m);
+  // each piece's file (its manifest), and the files already listed
+  const byPiece = new Map(manifests.flatMap((m) => m.parts.map((p) => [p.path, m] as const)));
+  const collapsedSet = new Set<object>();
   const out: Attachment[] = [];
 
   for (const item of rawList) {
@@ -434,9 +437,10 @@ export function normalizeAttachments(
     // the hub's own path, as it is (not decoded: a stored name may hold a % or a #), its shape checked
     const sp = listedPath(item.path);
     if (!sp) continue;
-    if (manifest && manifestPaths?.has(sp)) {
-      if (collapsed) continue;
-      collapsed = true;
+    const manifest = byPiece.get(sp);
+    if (manifest) {
+      if (collapsedSet.has(manifest)) continue;
+      collapsedSet.add(manifest);
       const firstPath = listedPath(manifest.parts[0].path) ?? sp;
       const name = bareName(manifest.name);
       const type = mediaType(manifest.type) ?? EXT_TO_MIME[extOf(name)] ?? "application/octet-stream";

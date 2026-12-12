@@ -160,7 +160,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     // `upload` field (fields merge on the hub: nothing else of the note changes)
     upload: (id, chosen, progress, closed) => {
       const io: UploadIo = {
-        read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { upload: (n.metadata as Record<string, unknown> | undefined)?.upload ?? null, updatedAt: n.updatedAt ?? null }; },
+        read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); const md = n.metadata as Record<string, unknown> | undefined; return { upload: md?.upload ?? null, uploaded: md?.uploaded ?? null, updatedAt: n.updatedAt ?? null }; },
         // a piece that stops moving for a minute (a phone between networks) is cut off and tried again
         put: (piece, name, type, onSent) => new Promise((resolve, reject) => {
           const stop = new AbortController();
@@ -176,7 +176,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
         }),
         attach: async (path, mimeType) => { const a = await c.addAttachment(id, { path, mimeType }); return { id: a.id ?? null }; },
         attached: async (path) => { const l = await c.listAttachments(id) as unknown; return Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path); },
-        write: async (upload, at) => { await c.updateNote(id, { metadata: { upload }, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
+        write: async (upload, at, uploaded) => { await c.updateNote(id, { metadata: { upload, ...(uploaded ? { uploaded } : {}) }, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
         hash: sha256Hex,
         online: () => typeof navigator === "undefined" || navigator.onLine !== false,
         // back online, or a few seconds gone (the screen may have closed meanwhile: the upload looks again)

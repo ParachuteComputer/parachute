@@ -24,8 +24,9 @@ export type Progress = { sent: number; size: number };
 
 /** What it needs of the hub and the device (vaultDeps.ts gives the real ones). */
 export type UploadIo = {
-  /** The record's `upload` field as the hub has it now, and the version it read. */
-  read(): Promise<{ upload: unknown; updatedAt: string | null }>;
+  /** The record's `upload` field as the hub has it now (and `uploaded`, earlier files' finished manifests), and the
+   *  version it read. */
+  read(): Promise<{ upload: unknown; uploaded?: unknown; updatedAt: string | null }>;
   /** One piece into the vault's storage; `onSent(loaded)` as its bytes go. */
   put(piece: Blob, name: string, type: string, onSent: (loaded: number) => void): Promise<{ path: string }>;
   /** A stored piece onto the record. */
@@ -33,8 +34,9 @@ export type UploadIo = {
   /** Whether a stored file is attached to the record already (asked only when an attach is tried again: its first
    *  answer may have been lost after it landed). */
   attached(path: string): Promise<boolean>;
-  /** The record's `upload` field set (the hub merges fields: nothing else changes), on version `updatedAt`. */
-  write(upload: Manifest, updatedAt: string | null): Promise<void>;
+  /** The record's `upload` field set (the hub merges fields: nothing else changes), on version `updatedAt`; and
+   *  `uploaded` with it when given. */
+  write(upload: Manifest, updatedAt: string | null, uploaded?: Manifest[]): Promise<void>;
   hash(bytes: ArrayBuffer): Promise<string>;
   online(): boolean;
   /** Resolves when the device says it is online again, or after a few seconds (to look whether the screen closed). */
@@ -106,6 +108,9 @@ export function stepper(io: Pick<UploadIo, "closed" | "online" | "whenOnline" | 
 /** How many pieces a file of `size` goes up in. */
 export const pieces = (size: number) => (size <= PART ? 1 : Math.ceil(size / PART));
 
+/** The finished manifests of earlier files in pieces on a record (its `uploaded` field): each is listed as one file. */
+export const asManifests = (raw: unknown): Manifest[] => (Array.isArray(raw) ? raw.map(asManifest).filter((m): m is Manifest => !!m) : []);
+
 /** Every piece of the file is there: its pieces add up to its size. */
 const finished = (m: Manifest) => m.parts.length === pieces(m.size) && m.parts.reduce((s, p) => s + p.size, 0) === m.size;
 
@@ -125,6 +130,9 @@ export async function uploadInParts(file: Blob, name: string, type: string, io: 
   // another file's upload that finished is done with: this one takes the field. One still going stays, so it can
   // resume (picked again), and this file is refused.
   if (other && read.parts.length && !finished(read)) throw new UploadError(`this record holds another file's unfinished upload (${read.name.slice(0, 100)})`);
+  // a finished one in several pieces moves to `uploaded` as this one takes the field: still listed (and detached) as
+  // one file. (One in a single piece is a plain attachment: nothing to keep.)
+  let retired = other && read.parts.length > 1 ? read : null;
   const was = other ? null : read;
   const m: Manifest = { name, type, size, parts: [] };
   for (const p of was?.parts.slice(0, n) ?? []) {
@@ -163,7 +171,9 @@ export async function uploadInParts(file: Blob, name: string, type: string, io: 
         const there = asManifest(now.upload);
         if (there && there.name === name && there.size === size && there.parts.length > m.parts.length
           && m.parts.every((p, k) => there.parts[k].sha256 === p.sha256)) return;
-        try { await io.write({ ...m, parts: [...m.parts] }, now.updatedAt); return; } catch (e) { if (!conflict(e) || k >= 3) throw e; }
+        const same = (x: Manifest) => !!retired && x.name === retired.name && x.size === retired.size && x.parts[0]?.path === retired.parts[0]?.path;
+        const uploaded = retired ? [...asManifests(now.uploaded).filter((x) => !same(x)), retired] : undefined;
+        try { await io.write({ ...m, parts: [...m.parts] }, now.updatedAt, uploaded); retired = null; return; } catch (e) { if (!conflict(e) || k >= 3) throw e; }
       }
     });
     say(done, true);

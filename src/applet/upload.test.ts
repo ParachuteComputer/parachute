@@ -2,7 +2,8 @@
 // The upload's own logic (upload.ts): pieces, what a second try keeps, retries and what stops it. The hub here is a
 // small stand-in with the real hub's merge-on-a-version rule; the end-to-end run is e2e/uploads.spec.ts.
 import { describe, expect, it } from "vitest";
-import { asManifest, chosenFiles, PART, sha256Hex, uploadInParts, UploadError, type Manifest, type UploadIo } from "./upload";
+import { normalizeAttachments } from "./files";
+import { asManifest, asManifests, chosenFiles, PART, sha256Hex, uploadInParts, UploadError, type Manifest, type UploadIo } from "./upload";
 
 function bytes(n: number, seed = 1): Uint8Array {
   const b = new Uint8Array(n);
@@ -16,14 +17,14 @@ function bytes(n: number, seed = 1): Uint8Array {
 function hub() {
   const stored = new Map<string, Uint8Array>();
   const attached: string[] = [];
-  let upload: unknown = null, version = 0, online = true;
+  let upload: unknown = null, uploaded: unknown = null, version = 0, online = true;
   const fails: { step: string; at: number; err: unknown }[] = [];
   const calls: Record<string, number> = { put: 0, attach: 0, write: 0, read: 0 };
   const maybe = (step: string) => { calls[step]++; const f = fails.find((x) => x.step === step && x.at === calls[step]); if (f) throw f.err; };
   const slept: number[] = [];
   let closed = false;
   const io: UploadIo = {
-    read: async () => { maybe("read"); return { upload, updatedAt: String(version) }; },
+    read: async () => { maybe("read"); return { upload, uploaded, updatedAt: String(version) }; },
     put: async (piece, name, _type, onSent) => {
       maybe("put");
       const b = new Uint8Array(await piece.arrayBuffer());
@@ -34,7 +35,7 @@ function hub() {
     },
     attach: async (path) => { maybe("attach"); attached.push(path); return { id: `a${attached.length}` }; },
     attached: async (path) => attached.includes(path),
-    write: async (m, at) => { maybe("write"); if (at !== String(version)) throw Object.assign(new Error("conflict"), { status: 409 }); upload = JSON.parse(JSON.stringify(m)); version++; },
+    write: async (m, at, done) => { maybe("write"); if (at !== String(version)) throw Object.assign(new Error("conflict"), { status: 409 }); upload = JSON.parse(JSON.stringify(m)); if (done) uploaded = JSON.parse(JSON.stringify(done)); version++; },
     hash: sha256Hex,
     online: () => online,
     whenOnline: async () => { online = true; },
@@ -44,6 +45,7 @@ function hub() {
   return {
     io, stored, attached, calls, slept,
     get upload() { return upload; },
+    get uploaded() { return uploaded; },
     fail: (step: string, at: number, err: unknown) => fails.push({ step, at, err }),
     offline: () => { online = false; },
     close: () => { closed = true; },
@@ -195,6 +197,12 @@ describe("uploadInParts", () => {
     // and a file after it lands too
     await uploadInParts(blob(bytes(13)), "After.txt", "text/plain", h.io);
     expect(h.attached).toHaveLength(10);
+    // the big one is still one file in the record's list (its finished manifest kept in `uploaded`), not four pieces
+    expect(asManifests(h.uploaded)).toEqual([m]);
+    const rows = h.attached.map((path, i) => ({ id: `a${i + 1}`, path, mimeType: "application/octet-stream" }));
+    const listed = normalizeAttachments(rows, { id: "n1", metadata: { upload: h.upload as Record<string, unknown>, uploaded: h.uploaded } });
+    expect(listed).toHaveLength(7);
+    expect(listed.filter((a) => a.name === "Big.mov")).toEqual([expect.objectContaining({ parts: 4, size: big.length })]);
   });
 
   it("tries a piece again after the network drops, and waits for the device to be online", async () => {

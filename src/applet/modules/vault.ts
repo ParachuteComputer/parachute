@@ -51,7 +51,7 @@ import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
 import type { FetchResult } from "./frameFetch.ts";
 import type { ChosenFile } from "./app.ts";
-import { asManifest, type Manifest, type Progress } from "../upload.ts";
+import { asManifest, asManifests, type Manifest, type Progress } from "../upload.ts";
 import { refusedWords } from "../../vault/refused";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
 import { linksOf } from "../../vault/links";
@@ -1687,8 +1687,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may detach files only from notes it may change");
           let raw: unknown[];
           try { raw = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
-          const manifest = asManifest(note.metadata?.upload);
-          if (manifest && manifest.parts.some((p) => p.path === want)) {
+          // the file in pieces it is: the upload now on the record, or an earlier file's finished one (`uploaded`)
+          const current = asManifest(note.metadata?.upload);
+          const manifest = [current, ...asManifests(note.metadata?.uploaded)].find((m) => m && m.parts.some((p) => p.path === want)) ?? null;
+          if (manifest) {
             if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
             const partIds: string[] = [];
             // only the pieces still on the record: a detach that stopped part way goes on from there
@@ -1715,7 +1717,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               try {
                 const now = await deps.getNote(note.id);
                 // still one it may change (it may have moved meanwhile)
-                if (asManifest(now.metadata?.upload) && now.updatedAt && writable(scopes["vault.update"] ?? [], now.path) && !unwritable(now)) await deps.save(note.id, undefined, now.updatedAt, { metadata: { upload: null } });
+                const ours = (m: Manifest | null) => !!m && m.name === manifest.name && m.size === manifest.size && m.parts[0]?.path === manifest.parts[0]?.path;
+                const left = asManifests(now.metadata?.uploaded).filter((m) => !ours(m));
+                const meta = ours(asManifest(now.metadata?.upload)) ? { upload: null } : left.length < asManifests(now.metadata?.uploaded).length ? { uploaded: left.length ? left : null } : null;
+                if (meta && now.updatedAt && writable(scopes["vault.update"] ?? [], now.path) && !unwritable(now)) await deps.save(note.id, undefined, now.updatedAt, { metadata: meta });
               } catch (e) {
                 forget(id, note.id, note.path);
                 lists.forget(note.id);
