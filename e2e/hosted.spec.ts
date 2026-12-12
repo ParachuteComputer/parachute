@@ -142,9 +142,10 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   await expect(page.locator("nav[aria-label=Bar]")).toBeVisible();
 });
 
-test("on Parachute Cloud, Settings › Your account downloads a vault in the app, and says which links open the account page; Sharing sends there instead of asking the hub", async ({ page }) => {
+test("on Parachute Cloud, Settings › Your account says where a vault downloads in the app, and which links open the account page; Sharing sends there instead of asking the hub", async ({ page }) => {
   // (FINDINGS 2 and 7, T-476 sims: export, connected AIs and delete were only on that page, which nothing in the app led to.
-  // Aaron 12-01: "if I click to download my data it brings me to a cloud console that is disconnected in style and flow")
+  // Aaron 12-01: "if I click to download my data it brings me to a cloud console that is disconnected in style and flow".
+  // T-700 P1-6: the download is on the vault's line in Settings › Vaults, on Cloud as on a Parachute of one's own)
   test.setTimeout(120_000);
   const hub = hubState();
   await page.goto(`${origin}/`);
@@ -157,9 +158,14 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
   // (SHOTS: a folder for the walkthrough's pictures)
   if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-01-settings-your-account.png` }); }
 
-  // Download is done here: no link out, a button that saves the vault's own export (a tar of Markdown files)
+  // Download is done in the app, in one place: no link out and no second button here, a line that leads to Vaults
   await expect(account.getByRole("link", { name: "Download everything" })).toHaveCount(0);
-  const button = account.getByRole("button", { name: new RegExp(`^Download (${VAULT}|my vault)$`) });
+  await expect(account.getByRole("button", { name: /Download/ })).toHaveCount(0);
+  await account.getByRole("link", { name: "Vaults", exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/settings/vaults`);
+  const row = page.locator("li.vault-row").filter({ has: page.locator(".vault-name", { hasText: new RegExp(`^${VAULT}$`) }) });
+  await row.locator("summary").click();
+  const button = row.getByRole("button", { name: `Download my vault: ${VAULT}` });
   await expect(button).toBeVisible();
   // (a hub before 0.9 has no export to give: there the app says so in a line, and still opens no other page)
   const has = (await fetch(`${hub.origin}/vault/${VAULT}/api/export`, { headers: { authorization: `Bearer ${hub.token}` } })).status !== 404;
@@ -171,23 +177,25 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
     // a tar (its magic at 257), holding the vault's notes as Markdown files
     expect(bytes.subarray(257, 262).toString("latin1")).toBe("ustar");
     expect(bytes.includes(Buffer.from("Welcome.md"))).toBe(true);
-    await expect(account.getByRole("status")).toHaveText(new RegExp(`^Your browser is saving ${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar\\.$`));
+    await expect(row.getByRole("status")).toHaveText(new RegExp(`^Your browser is saving ${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar\\.$`));
   } else {
     // E2E_CORE_NEXT=1: this hub is a core that has the route (CI's 0.9 leg), so the download must run there: never this branch
     expect(process.env.E2E_CORE_NEXT, "this hub must have the export route").not.toBe("1");
     test.info().annotations.push({ type: "not exercised", description: "this hub has no export route (before 0.9): the download itself did not run" });
     await button.click();
-    await expect(account.getByRole("alert")).toContainText("couldn't be made");
+    await expect(row.getByRole("alert")).toContainText("couldn't be made");
   }
   expect(page.context().pages().length, "no other page opened").toBe(pages);
-  expect(page.url()).toBe(`${origin}/settings/account`);
-  if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-02-downloaded.png` }); }
+  expect(page.url()).toBe(`${origin}/settings/vaults`);
+  if (process.env.SHOTS) { await row.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-02-downloaded.png` }); }
+  await page.goto(`${origin}/settings/account`);
+  await expect(account).toBeVisible();
 
   // what only Cloud's page does is under a heading that says where the tap goes and how to come back
   // (the page that serves the app serves the account page too, my.parachute.computer/console: links out, in a new tab)
   const out = account.getByRole("group", { name: "On your Parachute Cloud account page" });
   await expect(out).toContainText("These open that page in a new tab. It is Parachute Cloud's own page, for your account. Come back here when you're done.");
-  await expect(account.getByRole("link")).toHaveCount(3);
+  await expect(out.getByRole("link")).toHaveCount(3);
   for (const [name, href] of [["Connected AIs", `${origin}/console#connected`], ["Delete my account", `${origin}/console#delete`], ["A vault that isn't on this device", `${origin}/console#download`]]) {
     const link = out.getByRole("link", { name });
     await expect(link).toHaveAttribute("href", href);

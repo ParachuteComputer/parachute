@@ -2,7 +2,7 @@ import { useOutbox, useSignOutGuard } from "../shell/Outbox";
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
-import { openLinkOut } from "../shell/device";
+import { openLinkOut, progressWords, type Progress } from "../shell/device";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
@@ -37,7 +37,8 @@ import { outboxSender } from "../vault/outbox";
 import { unsent as isUnsent } from "../vault/outbox/types";
 import { signOutVault } from "../vault/signOut";
 import { draftsFor, leaveRefusal } from "../vault/drafts";
-import { downloadVault, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
+import { downloadVault, exportName, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
+import { subscribeUnreadable, unreadableNow } from "../vault/unreadable";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
 import AccountSettings from "./AccountSettings";
@@ -60,7 +61,8 @@ const PRIVACY = "https://parachute.computer/privacy/";
 
 
 /** One vault this device holds, in one line: its name, and what Parachute holds of it and what for (reachWords.ts). A tap
- *  on it shows why in a sentence, whose it is, and Read only, Sign in again and Sign out; Open stays beside it. */
+ *  on it shows why in a sentence, whose it is, and Read only, Download (a vault of the person's own), Sign in again and
+ *  Sign out; Open stays beside it, or a word that its Parachute can't read it. */
 
 function VaultRow({ v }: { v: VaultRecord }) {
   const whose = useWhose()(v);
@@ -108,11 +110,14 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // write that no applet allowed here needs (the person's own, or held from before this app asked per vault): theirs to give back
   const needing = appletsNeedingWrite(v);
   const giveable = level === "write" && needing !== null && !needing.length && !home;
+  // its hub answered that it can't read it (vault/unreadable.ts): said in place of Open, which would only fail
+  const unreadable = useSyncExternalStore(subscribeUnreadable, () => unreadableNow(v.key));
   return (
     <li className="vault-row">
       <details className="vault-more" ref={more}>
         <summary><strong className="vault-name">{v.vault}</strong><span className="vault-reach">{reachLine(facts)}</span></summary>
         <div className="vault-detail">
+          {unreadable && <p className="small">Its Parachute can't read {v.vault} right now, so it won't open here.</p>}
           <p className="small">{why(facts).long}</p>
           {txLabel && <p className="small quiet">Transcription: {txLabel}{txReadiness?.hint ? `. ${txReadiness.hint}` : ""}</p>}
           <WhoseLine v={v} />
@@ -120,14 +125,42 @@ function VaultRow({ v }: { v: VaultRecord }) {
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
             <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
             <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
+            {/* last: its line goes under the buttons */}
+            {whose === "mine" && <DownloadMine v={v} />}
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
           {guard.sheet}
         </div>
       </details>
-      <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>
+      {unreadable ? <span className="vault-state small">Can't be read</span>
+        : <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>}
     </li>
   );
+}
+
+/** Download my vault: the vault's own export (`GET <vault>/api/export`, a tar of Markdown notes and their attachments),
+ *  read with this device's sign-in and saved to Downloads, on Parachute Cloud or a Parachute of one's own. The installed
+ *  app streams it to disk as it comes, with how far it is on the button (vault/sharing.ts downloadVault). */
+function DownloadMine({ v }: { v: VaultRecord }) {
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
+  const download = () => {
+    setBusy(true); setSaid(null); setProgress(null);
+    downloadVault(v, "download", exportName(v.vault), setProgress)
+      // (a browser saves it itself, after this; the installed app has saved it by now)
+      .then((name) => setSaid({ ok: true, line: inShell() ? `Saved as ${name}.` : `Your browser is saving ${name}.` }))
+      .catch((e: unknown) => setSaid({ ok: false, line: e instanceof Error ? e.message : "The download couldn't be made." }))
+      .finally(() => { setBusy(false); setProgress(null); });
+  };
+  return <>
+    <button type="button" className="quiet-button" aria-label={`Download my vault: ${v.vault}`} disabled={busy} onClick={download}>
+      {busy ? `Downloading…${progress?.written ? ` ${progressWords(progress)}` : ""}` : "Download my vault"}
+    </button>
+    {/* (kept on the page, so a screen reader says the line when it comes) */}
+    <span className="vault-said small" role="status">{said?.ok ? said.line : ""}</span>
+    {said && !said.ok && <span className="vault-said error small" role="alert">{said.line}</span>}
+  </>;
 }
 
 /** A vault someone shared with you on Parachute Cloud (T-476): take a copy of it, and leave it. Here because Settings is

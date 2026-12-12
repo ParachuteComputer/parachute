@@ -382,6 +382,11 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .vault-detail > p { margin: 0; }
 .vault-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .vault-acts .quiet-button, .vault-row > .quiet-button { white-space: nowrap; }
+/* a download's line, under the buttons (an empty one takes no room: its row gap is taken back) */
+.vault-acts > .vault-said { flex-basis: 100%; }
+.vault-acts > .vault-said:empty { margin-top: -6px; }
+/* in place of Open: a vault its Parachute can't read */
+.vault-row > .vault-state { color: var(--ink-muted); white-space: nowrap; padding-top: 2px; }
 .parachute-more > summary { padding: 8px 0 2px; cursor: pointer; color: var(--ink-muted); font-size: var(--fs-small); }
 .parachute-more > p { margin: 4px 0 0; }
 .account-rows { margin: 4px 0 2px; }

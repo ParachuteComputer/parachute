@@ -8,6 +8,9 @@
 .mv-btn { appearance: none; border: 1px solid rgba(255, 255, 255, 0.24); background: rgba(255, 255, 255, 0.1); color: #fff; border-radius: var(--radius-input); padding: 5px 10px; font: 500 var(--fs-small)/1.2 var(--sans); cursor: pointer; }
 .mv-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.2); }
 .mv-btn:disabled { opacity: 0.45; cursor: default; }
+/* the bar's buttons are a finger's size on a phone: 44 px tall, Close at least as wide */
+.mv-actions .mv-btn { min-height: 44px; }
+.mv-actions .mv-close { min-width: 44px; }
 .mv-btn.mv-primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
 .mv-status { padding: 6px 14px; font: var(--fs-small)/1.3 var(--sans); background: rgba(0, 0, 0, 0.55); color: rgba(255, 255, 255, 0.88); text-align: center; flex: none; }
 .mv-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; }

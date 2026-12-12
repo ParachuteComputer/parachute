@@ -221,7 +221,12 @@ test("photo-journal 2-line screen renders deduped Gallery thumbnails, opens shar
     await page.mouse.move(box.x + 10, box.y + box.height - 10, { steps: 6 });
     await page.mouse.up();
     await expect(viewer).toBeVisible();
-    await viewer.getByRole("button", { name: "Close viewer" }).click();
+    // Close is a finger's size on this phone (T-700 P2-8: 44 px each way at least)
+    const close = viewer.getByRole("button", { name: "Close viewer" });
+    const closeBox = (await close.boundingBox())!;
+    expect(closeBox.width, "Close is 44 px wide at least").toBeGreaterThanOrEqual(44);
+    expect(closeBox.height, "Close is 44 px tall at least").toBeGreaterThanOrEqual(44);
+    await close.click();
     await expect(viewer).toBeHidden();
 
     // Play audio attachment via <Player> (drives shell audio player with real WAV bytes)

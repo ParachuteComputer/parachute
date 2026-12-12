@@ -238,7 +238,7 @@ export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: 
  *  (the browser's fetch, or the installed app's own download). A sign-in past its time is renewed once and the export
  *  asked again, as Sharing's calls are (cloudCall): Settings left open half an hour answered 401 at every tap (the
  *  renewal has CLOUD_MS; the export as long as it takes). Any other refusal is said in the words of what was asked: a
- *  copy (a person leaving a vault shared with them) or a download (Settings › Your account › Download). */
+ *  copy (a person leaving a vault shared with them) or a download (Settings › Vaults, on a vault of their own). */
 async function exported<T extends { status: number }>(rec: VaultRecord, what: "copy" | "download", ask: (token: string) => Promise<T>, letGo: (answer: T) => void = () => {}): Promise<T> {
   const late = () => new Error(`Parachute's sign-in to ${rec.vault} wasn't renewed in time. Try again.`);
   let got = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
@@ -268,6 +268,9 @@ export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy
   const res = await exported(rec, what, ask, (r) => { void r.body?.cancel().catch(() => {}); });
   return res.blob();
 }
+
+/** The file a vault's download is saved as: its name and the day, as Cloud's own page names it. */
+export const exportName = (vault: string, now = new Date()) => `${vault}-export-${now.toISOString().slice(0, 10)}.tar`;
 
 /** A vault's export saved into the person's Downloads as `name`, of any size: the name it was saved as. In the installed
  *  app its own side fetches it and streams it to disk as it comes (shell/device.ts `downloadOut`), telling `onProgress`
