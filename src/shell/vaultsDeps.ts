@@ -13,8 +13,8 @@ import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
 import { connectorAddress, findVault, hostOf, listVaults, originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
-import { saveBlobOut, SAVE_MOST } from "./device";
 import { signOutVault } from "../vault/signOut";
+import { draftsFor, leaveRefusal } from "../vault/drafts";
 import { isMine } from "../vault/whose";
 import { heldLevel, giveBack, appletLevel } from "../vault/reach";
 import { forgetOwnWrite } from "../vault/writeAsk";
@@ -34,7 +34,7 @@ import { officialCopyOf } from "../applet/parachuteSource";
 import { changeQueuedCreate, queueWrite, unsentFor } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
 import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "../vault/outbox/types";
-import { copyOf, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
+import { downloadVault, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
 import { refKey } from "../applet/vaultPick";
 import { hiddenNow, readHidden, setHidden, hiddenSettled, shownHidden } from "../applet/vaultHidden";
@@ -353,12 +353,15 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       await deviceOutbox().ready();
       const waiting = unsentFor(v.key).length;
       if (waiting) throw new Error(`${waiting === 1 ? "One thing you wrote hasn't" : `${waiting} things you wrote haven't`} reached ${v.vault} yet. Send or discard ${waiting === 1 ? "it" : "them"} under Waiting to send, then leave.`);
+      // and a note begun for it and not saved (vault/drafts.ts): leaving would remove it from this device unasked
+      const ds = await draftsFor(v.key, { known: true }).catch(() => { throw new Error("Parachute couldn't check this device for notes not saved yet. Try again."); });
+      if (ds.length) throw new Error(leaveRefusal(v.vault, ds));
       const left = await leaveVault(v);
       // the vault's sign-in ended at Cloud with the membership: it is off this device too, with all it left here
       if (left) signOutVault(v);
       return left;
     },
-    copy: async (key) => { const v = rec(key); await saveBlobOut(`${v.vault}.tar`, await copyOf(v, "copy", SAVE_MOST)); },
+    copy: async (key) => { const v = rec(key); await downloadVault(v, "copy", `${v.vault}.tar`); },
     takeBack: (key, id) => takeBackInvite(rec(key), id),
     end: (key, pubkey) => endAccess(rec(key), pubkey),
     outbox: (() => {

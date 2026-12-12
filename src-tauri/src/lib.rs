@@ -232,6 +232,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         files::open_link,
         pictures::web_picture,
         files::save_file,
+        files::download_export,
         recorder::rec_available,
         recorder::rec_start,
         recorder::rec_status,

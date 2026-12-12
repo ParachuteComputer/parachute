@@ -8,7 +8,7 @@
 // What the app can do, it does here (T-476, Aaron 12-01: "if I click to download my data it brings me to a cloud
 // console that is disconnected in style and flow from the rest of the app"): **Download** is each vault's own export
 // (`GET <vault>/api/export`, the same file Cloud's page gives), read with this device's sign-in and saved to Downloads.
-// (The installed app saves a file up to 25 MB; a larger vault is sent to Cloud's page, in words, before it is read.)
+// (The installed app streams it to disk as it comes, any size, with how far it is on the button: src-tauri/src/files.rs.)
 // What only Cloud's account page does (the AIs and apps connected, deleting the account) is under its own heading,
 // which says where the tap goes and how to come back.
 //
@@ -17,8 +17,8 @@
 // origin when that Parachute serves this page (vault/hosted.ts), else from where the hub's descriptor puts its account
 // (`account_mcp_endpoint`'s origin), else the issuer, whose /console sends on to the front door.
 import { useEffect, useState } from "react";
-import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
-import { accountName, copyOf, nameProblem, saveAccountName } from "../vault/sharing";
+import { openLinkOut, progressWords, type Progress } from "../shell/device";
+import { accountName, downloadVault, nameProblem, saveAccountName } from "../vault/sharing";
 import { useLocation } from "react-router";
 import { homeVault } from "../shell/frameSource";
 import { useVaults } from "../vault/hooks";
@@ -48,19 +48,18 @@ function useAccountPage(home: VaultRecord | null): string | null {
 /** The file a vault's download is saved as: its name and the day, as Cloud's own page names it. */
 export const exportName = (vault: string, now = new Date()) => `${vault}-export-${now.toISOString().slice(0, 10)}.tar`;
 
-/** Download: one button for each vault on this account that this device reads. `page`: Cloud's account page, where a
- *  vault too large for the installed app to save is downloaded instead. */
-function Downloads({ vaults, page }: { vaults: VaultRecord[]; page: string }) {
+/** Download: one button for each vault on this account that this device reads, with how far it is while it comes. */
+function Downloads({ vaults }: { vaults: VaultRecord[] }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [said, setSaid] = useState<{ ok: boolean; line: string; big?: boolean } | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
   const download = (v: VaultRecord) => {
-    setBusy(v.key); setSaid(null);
-    copyOf(v, "download", SAVE_MOST)
-      .then((b) => saveBlobOut(exportName(v.vault), b))
+    setBusy(v.key); setSaid(null); setProgress(null);
+    downloadVault(v, "download", exportName(v.vault), setProgress)
       // (a browser saves it itself, after this; the installed app has saved it by now)
       .then((name) => setSaid({ ok: true, line: inShell() ? `Saved as ${name}.` : `Your browser is saving ${name}.` }))
-      .catch((e: unknown) => setSaid({ ok: false, line: e instanceof Error ? e.message : "The download couldn't be made.", big: (e as { code?: string })?.code === "too_big" }))
-      .finally(() => setBusy(null));
+      .catch((e: unknown) => setSaid({ ok: false, line: e instanceof Error ? e.message : "The download couldn't be made." }))
+      .finally(() => { setBusy(null); setProgress(null); });
   };
   return (
     <div className="account-download">
@@ -69,13 +68,13 @@ function Downloads({ vaults, page }: { vaults: VaultRecord[]; page: string }) {
       <p className="vault-acts">
         {vaults.map((v) => (
           <button key={v.key} type="button" className="quiet-button" disabled={busy !== null} onClick={() => download(v)}>
-            {busy === v.key ? "Downloading…" : vaults.length > 1 ? `Download ${v.vault}` : "Download my vault"}
+            {busy === v.key ? `Downloading…${progress?.written ? ` ${progressWords(progress)}` : ""}` : vaults.length > 1 ? `Download ${v.vault}` : "Download my vault"}
           </button>
         ))}
       </p>
       {/* (kept on the page, so a screen reader says the line when it comes) */}
       <p className="small" role="status">{said?.ok ? said.line : ""}</p>
-      {said && !said.ok && <p className="error small" role="alert">{said.line}{said.big && <> <a href={`${page}#download`} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); void openLinkOut(`${page}#download`).catch(() => undefined); }}>Download it from your account page</a></>}</p>}
+      {said && !said.ok && <p className="error small" role="alert">{said.line}</p>}
     </div>
   );
 }
@@ -138,7 +137,7 @@ export default function AccountSettings() {
     <section className="card" aria-labelledby="s-account">
       <h3 id="s-account" className="sr-only">Your account on Parachute Cloud</h3>
       <YourName home={home} />
-      {here.length > 0 && <Downloads vaults={here} page={page} />}
+      {here.length > 0 && <Downloads vaults={here} />}
       {/* what only Cloud's page does: said before the tap, with the way back. Each row lands on its own part of the page
           (Cloud's console anchors: #connected, and #delete, which opens the folded delete section on arrival; #download
           for a vault this device doesn't read) */}

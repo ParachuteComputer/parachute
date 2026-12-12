@@ -15,3 +15,12 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   Object.defineProperty(globalThis, name, { value: new MemoryStorage(), configurable: true, writable: true });
 }
 if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+
+// A browser has one Blob. Under jsdom on Node 22, fetch's Response answers `blob()` with Node's own Blob, which jsdom's
+// Blob doesn't take as one: `new Blob([it])` holds the 13 characters "[object Blob]", not its bytes (a vault's export
+// saved as `[object Blob]`). Tests get the page's Blob back, as a browser gives, on every Node version.
+const blobOf = Response.prototype.blob;
+Response.prototype.blob = async function (this: Response) {
+  const b: Pick<Blob, "arrayBuffer" | "type"> = await blobOf.call(this);
+  return b instanceof Blob ? b : new Blob([await b.arrayBuffer()], { type: b.type });
+};

@@ -77,19 +77,30 @@ function browserSave(name: string, bytes: BlobPart): string {
   return name;
 }
 
-/** The most the installed app saves as one file: its own side takes a file as text (base64) and refuses a larger one
- *  (src-tauri/src/files.rs FILE_MAX, the same number). A browser saves a file of any size itself. */
-export const SAVE_MOST = inShell() ? 25 * 1024 * 1024 : Infinity;
+/** A file the app was handed whole (a vault's export, in a browser) into the person's Downloads: the browser saves the
+ *  Blob itself, with no second copy made here. (The installed app never holds an export whole: `downloadOut`.) */
+export const saveBlobOut = (name: string, blob: Blob): string => browserSave(name, blob);
 
-/** A file the app was handed whole (a vault's export) into the person's Downloads. In a browser the browser saves the
- *  Blob itself, with no second copy made here; in the installed app, as `saveFileOut` (up to SAVE_MOST: the caller
- *  asks for no more). What the app's own side refuses is said in its words. */
-export async function saveBlobOut(name: string, blob: Blob): Promise<string> {
-  if (inShell()) {
-    try { return await saveFileOut(name, await blob.arrayBuffer(), "application/x-tar"); }
-    catch (e) { throw e instanceof Error ? e : new Error(typeof e === "string" && e ? e : `${name} couldn't be saved.`); }
-  }
-  return browserSave(name, blob);
+/** How far a download is: bytes on disk, of how many when the vault said. */
+export type Progress = { written: number; total: number | null };
+
+/** The installed app only: a vault's export (`url`, its `…/api/export`) fetched by the app's own side with the sign-in
+ *  `token` and streamed straight to the person's Downloads as `name`, a chunk at a time, never whole in memory
+ *  (src-tauri/src/files.rs `download_export`, which checks the address again). `{ saved }`: the name it was saved as;
+ *  `{ status }`: the vault answered with no file (401, 403, 500…), nothing written. */
+export async function downloadOut(url: string, token: string, name: string, onProgress?: (p: Progress) => void): Promise<{ saved: string } | { status: number }> {
+  const { Channel, invoke } = await import("@tauri-apps/api/core");
+  const progress = new Channel<Progress>();
+  if (onProgress) progress.onmessage = onProgress;
+  const got = await invoke<{ kind: "saved"; name: string } | { kind: "answered"; status: number }>("download_export", { url, token, name, onProgress: progress });
+  return got.kind === "saved" ? { saved: got.name } : { status: got.status };
+}
+
+/** A download's progress in a few words: "12 MB of 40 MB", "12 MB". */
+export function progressWords(p: Progress | null): string {
+  if (!p) return "";
+  const mb = (n: number) => `${Math.floor(n / (1024 * 1024))} MB`;
+  return p.total ? `${mb(p.written)} of ${mb(p.total)}` : mb(p.written);
 }
 
 /** Where an applet's storage is kept: the saved store (shell/saved.ts), one per applet (its grant's subject). */

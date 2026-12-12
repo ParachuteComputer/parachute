@@ -1,9 +1,10 @@
 // An invite link, as the hub makes it (core share-invites.ts): `<hub>/invite#<code>`. The app takes the hub and the code
 // from it and nothing else; anything else isn't an invite.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accountName, copyOf, endAccess, inviteTo, leaveVault, nameProblem, parseInviteLink, saveAccountName, signInHubFor, takeBackInvite, vaultPeople } from "./sharing";
+import { accountName, copyOf, downloadVault, endAccess, inviteTo, leaveVault, nameProblem, parseInviteLink, saveAccountName, signInHubFor, takeBackInvite, vaultPeople } from "./sharing";
 import { setWhose } from "./whose";
 import { findVault, saveVault } from "./store";
+import { progressWords } from "../shell/device";
 
 const code = "A".repeat(43);
 describe("an invite link", () => {
@@ -75,20 +76,70 @@ describe("an invite by email, as Cloud answers it", () => {
     cloud({ refuses: true });
     await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute's sign-in to shared has ended.");
   });
-  it("an export larger than the caller can save is refused before it is read; a renewal that couldn't be asked for is \"try again\", not an ended sign-in; a fetch that throws is said plainly", async () => {
-    // (its body is let go, not read to the end)
-    let letGo = false;
-    const big = new Response(new ReadableStream({ cancel() { letGo = true; } }), { headers: { "content-length": String(30 * 1024 * 1024) } });
-    cloud({ invites: () => big });
-    await expect(copyOf(findVault("shared")!, "download", 25 * 1024 * 1024)).rejects.toMatchObject({ code: "too_big", message: "shared is 30 MB, more than the app can save in one file yet (25 MB)." });
-    await Promise.resolve();
-    expect(letGo).toBe(true);
+  it("a renewal that couldn't be asked for is \"try again\", not an ended sign-in; a fetch that throws is said plainly", async () => {
     // the token endpoint is down (not a no): nothing has ended
     setWhose(rec, "mine");
     vi.stubGlobal("fetch", (async (u: unknown) => (String(u).endsWith("/oauth/token") ? new Response(null, { status: 503 }) : new Response(null, { status: 401 }))) as typeof fetch);
     await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute couldn't renew its sign-in to shared just now. Try again.");
     vi.stubGlobal("fetch", (async () => { throw new TypeError("Failed to fetch"); }) as typeof fetch);
     await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Couldn't reach shared. Check your connection and try again.");
+  });
+  // T-700 PR 1E: Download of any size. A browser reads the export and saves the Blob itself; the installed app never
+  // holds it: its own side (src-tauri/src/files.rs download_export, faked here as the bridge answers) streams it to disk
+  it("in a browser: the export read and handed to the browser's own download, under the name given", async () => {
+    cloud({ invites: (auth) => (auth === "Bearer old" ? new Response("tar bytes") : new Response(null, { status: 401 })) });
+    const made: Blob[] = [];
+    const was = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    Object.assign(URL, { createObjectURL: (b: Blob) => { made.push(b); return "blob:x"; }, revokeObjectURL: () => {} });
+    try { await expect(downloadVault(findVault("shared")!, "download", "shared-export.tar")).resolves.toBe("shared-export.tar"); }
+    finally { Object.assign(URL, { createObjectURL: was.create, revokeObjectURL: was.revoke }); }
+    expect(made.map((b) => b.size)).toEqual(["tar bytes".length]);
+  });
+  describe("in the installed app", () => {
+    const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+    let answer: (args: Record<string, unknown>, channel: { onmessage?: (p: unknown) => void }) => unknown = () => ({ kind: "saved", name: "x" });
+    beforeEach(() => {
+      calls.length = 0;
+      (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+      vi.doMock("@tauri-apps/api/core", () => ({
+        Channel: class { onmessage?: (p: unknown) => void; },
+        invoke: async (cmd: string, args: Record<string, unknown>) => {
+          calls.push({ cmd, args });
+          return answer(args, args.onProgress as { onmessage?: (p: unknown) => void });
+        },
+      }));
+      // the page itself never reads the export
+      vi.stubGlobal("fetch", (async (u: unknown) => {
+        if (String(u).endsWith("/oauth/token")) return new Response(JSON.stringify({ access_token: "new", refresh_token: "r2", expires_in: 3600 }));
+        throw new Error(`the page fetched ${String(u)}`);
+      }) as typeof fetch);
+    });
+    afterEach(() => { delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; vi.doUnmock("@tauri-apps/api/core"); });
+
+    it("a 40 MB vault: the app's own side streams it, with how far it is, and says the name it was saved as", async () => {
+      answer = (_args, channel) => {
+        for (const written of [0, 10, 20, 40]) channel.onmessage?.({ written: written * 1024 * 1024, total: 40 * 1024 * 1024 });
+        return { kind: "saved", name: "shared-export (2).tar" };
+      };
+      const seen: string[] = [];
+      const name = await downloadVault(findVault("shared")!, "download", "shared-export.tar", (p) => seen.push(progressWords(p)));
+      expect(name).toBe("shared-export (2).tar");
+      expect(calls.map((c) => [c.cmd, c.args.url, c.args.token, c.args.name])).toEqual([["download_export", "https://cloud.example/vault/shared/api/export", "old", "shared-export.tar"]]);
+      expect(seen).toEqual(["0 MB of 40 MB", "10 MB of 40 MB", "20 MB of 40 MB", "40 MB of 40 MB"]);
+    });
+    it("a sign-in past its time: renewed once and the download asked again with the new one; a refusal said in words", async () => {
+      answer = (args) => (args.token === "new" ? { kind: "saved", name: "shared.tar" } : { kind: "answered", status: 401 });
+      await expect(downloadVault(findVault("shared")!, "copy", "shared.tar")).resolves.toBe("shared.tar");
+      expect(calls.map((c) => c.args.token)).toEqual(["old", "new"]);
+      answer = () => ({ kind: "answered", status: 403 });
+      await expect(downloadVault(findVault("shared")!, "copy", "shared.tar")).rejects.toThrow("This vault doesn't let you take a copy.");
+      answer = () => ({ kind: "answered", status: 500 });
+      await expect(downloadVault(findVault("shared")!, "download", "shared.tar")).rejects.toThrow("The download couldn't be made (500).");
+    });
+    it("what the app's own side refuses (a full disk, a broken connection) is said in its words", async () => {
+      answer = () => { throw "The download broke off. Try again."; };
+      await expect(downloadVault(findVault("shared")!, "download", "shared.tar")).rejects.toThrow("The download broke off. Try again.");
+    });
   });
   it("a sign-in Cloud won't renew says so in plain words, not a bare 401", async () => {
     setWhose(rec, "mine");
