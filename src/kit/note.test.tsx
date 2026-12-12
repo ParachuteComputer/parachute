@@ -44,9 +44,43 @@ describe("Note draws the pictures attached to its record (docs/design/PICTURES.m
     const { container } = render(<Note body={body} path="Notes/Owl" />);
     await new Promise((r) => setTimeout(r, 20));
     expect(container.querySelector("img")).toBeNull();
-    expect(container.textContent).toContain("owl sketch");
+    expect(container.textContent).toContain("owl sketch (not loaded)");
     expect(asked).toEqual([]);
   }));
+  for (const tags of [undefined, ["recipe"]]) {
+    it(`accepts bare storage paths (<date>/<file>) alongside /api/storage/<path> (${tags ? "rich note" : "plain words"})`, () => withFile(async (asked) => {
+      const bareBody = "Before.\n\n![bare owl](2026-11-23/1763-owl.png)\n\nAfter.";
+      const { findByRole } = render(<Note id="r1" body={bareBody} path="Notes/Owl" tags={tags} />);
+      expect((await findByRole("img", { name: "bare owl" })).getAttribute("src")).toBe("blob:owl");
+      expect(asked).toEqual([["r1", "2026-11-23/1763-owl.png"]]);
+    }));
+  }
+  it("uses unified loading and error words across both plain markdown and rich note renderers", async () => {
+    const g = globalThis as unknown as { parachute?: unknown };
+    g.parachute = { vault: { file: async () => { throw new Error("network down"); } } };
+    try {
+      const plain = render(<Note id="r1" body="![owl sketch](/api/storage/2026-11-23/1763-owl.png)" path="Notes/Owl" />);
+      const rich = render(<Note id="r1" body="![owl sketch](/api/storage/2026-11-23/1763-owl.png)" path="Notes/Owl" tags={["recipe"]} />);
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(plain.container.textContent).toContain("owl sketch (couldn't load)");
+      expect(rich.container.textContent).toContain("owl sketch (couldn't load)");
+    } finally {
+      delete g.parachute;
+    }
+  });
+  it("says a picture its words link but the record doesn't hold isn't attached, in both renderers", async () => {
+    const g = globalThis as unknown as { parachute?: unknown };
+    g.parachute = { vault: { file: async () => { throw new Error("not attached to this record"); } } };
+    try {
+      const plain = render(<Note id="r1" body="![owl sketch](/api/storage/2026-11-23/1763-owl.png)" path="Notes/Owl" />);
+      const rich = render(<Note id="r1" body="![owl sketch](/api/storage/2026-11-23/1763-owl.png)" path="Notes/Owl" tags={["recipe"]} />);
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(plain.container.textContent).toContain("owl sketch (not attached to this record)");
+      expect(rich.container.textContent).toContain("owl sketch (not attached to this record)");
+    } finally {
+      delete g.parachute;
+    }
+  });
 });
 
 describe("Note and the links Uni writes", () => {

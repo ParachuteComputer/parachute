@@ -34,9 +34,9 @@ import { deviceOutbox } from "../vault/outbox/store";
 type Tell = (sealed: number, recording: string) => void;
 type Asking =
   | { kind: "record"; id: number; max: number | null; tell?: Tell; done: (r: Recording | RecordingKept | null) => void }
-  | { kind: "pick"; id: number; accept: string[]; multiple: boolean; max: number; note?: string; done: (files: PickedFile[]) => void }
+  | { kind: "pick"; id: number; accept: string[]; multiple: boolean; max: number; note?: string; camera?: boolean; done: (files: PickedFile[]) => void }
   // a pick the app carries (`app.pick({bytes: false})`, then `vault.upload`): the files themselves, never read here
-  | { kind: "choose"; id: number; accept: string[]; multiple: boolean; done: (files: ChosenFile[]) => void };
+  | { kind: "choose"; id: number; accept: string[]; multiple: boolean; camera?: boolean; done: (files: ChosenFile[]) => void };
 let asks = 0;
 
 export { levelOf, recorderMime } from "../shell/recorder/sound";
@@ -338,11 +338,12 @@ function HeldSheet({ name, held: h, more, resend, onGone }: { name: string; held
 
 /** `done` with the bytes read (`app.pick`), or with `chosen` the files as they are, unread (`app.pick({bytes: false})`:
  *  the app uploads them itself, in pieces, so they may be as large as UPLOAD_MAX). */
-function PickSheet({ name, accept, multiple, max, note, done, chosen: keep }: { name: string; accept: string[]; multiple: boolean; max: number; note?: string; done: (files: PickedFile[]) => void; chosen?: (files: ChosenFile[]) => void }) {
+function PickSheet({ name, accept, multiple, max, note, camera, done, chosen: keep }: { name: string; accept: string[]; multiple: boolean; max: number; note?: string; camera?: boolean; done: (files: PickedFile[]) => void; chosen?: (files: ChosenFile[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
-  const what = multiple ? "files" : "a file";
+  const what = camera ? (multiple ? "photos" : "a photo") : (multiple ? "files" : "a file");
+  const effectiveAccept = accept.join(",") || (camera ? "image/*" : undefined);
   const chosen = async (list: FileList | null) => {
     const files = Array.from(list ?? []);
     if (!files.length) return;
@@ -363,11 +364,11 @@ function PickSheet({ name, accept, multiple, max, note, done, chosen: keep }: { 
         <h2>{name} asks for {what}</h2>
         <p className="quiet">{note ? `${note} At most ${size(max)}.` : keep ? `Parachute puts what you choose here into your vault, at most ${size(max)}${multiple ? ` a file, up to ${PICK_MAX} files` : ""}. ${name} gets its name and where it went, not the file itself.` : `It gets only what you choose here${multiple ? `, up to ${PICK_MAX} files` : ""}, each at most ${size(max)}.`}</p>
         {why && <p role="alert">{why}</p>}
-        <input ref={input} type="file" hidden data-shell-pick="" aria-label={`Choose ${what} for ${name}`} accept={accept.join(",") || undefined} multiple={multiple}
+        <input ref={input} type="file" hidden data-shell-pick="" aria-label={`Choose ${what} for ${name}`} accept={effectiveAccept} capture={camera ? "environment" : undefined} multiple={multiple}
           onChange={(e) => { void chosen(e.target.files); e.target.value = ""; }} />
         <div className="grant-actions">
           <button type="button" className="quiet-button" onClick={() => done([])}>Cancel</button>
-          <button type="button" className="primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Reading…" : multiple ? "Choose files" : "Choose a file"}</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Reading…" : camera ? (multiple ? "Take photos" : "Take a photo") : multiple ? "Choose files" : "Choose a file"}</button>
         </div>
       </section>
     </div>
@@ -404,7 +405,7 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     }, () => {});
     return () => { on = false; };
   }, [key, again]);
-  const api = useRef<{ record(max: number | null, tell?: Tell): Promise<Recording | RecordingKept | null>; pick(accept: string[], multiple: boolean, max?: number, note?: string): Promise<PickedFile[]>; choose(accept: string[], multiple: boolean): Promise<ChosenFile[]>; cancel(): void; leave(): void } | null>(null);
+  const api = useRef<{ record(max: number | null, tell?: Tell): Promise<Recording | RecordingKept | null>; pick(accept: string[], multiple: boolean, max?: number, note?: string, camera?: boolean): Promise<PickedFile[]>; choose(accept: string[], multiple: boolean, camera?: boolean): Promise<ChosenFile[]>; cancel(): void; leave(): void } | null>(null);
   if (!api.current) {
     // one sheet at a time. A tap on another mic or attach control while one is open changes nothing: it answers "none"
     // (no recording, no files) and the open one stays as it is
@@ -416,8 +417,8 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     });
     api.current = {
       record: (max, tell) => ask<Recording | RecordingKept | null>(null, (done) => ({ kind: "record", id: ++asks, max, ...(tell ? { tell } : {}), done })),
-      pick: (accept, multiple, max = FILE_MAX, note?: string) => ask<PickedFile[]>([], (done) => ({ kind: "pick", id: ++asks, accept, multiple, max, ...(note ? { note } : {}), done })),
-      choose: (accept, multiple) => ask<ChosenFile[]>([], (done) => ({ kind: "choose", id: ++asks, accept, multiple, done })),
+      pick: (accept, multiple, max = FILE_MAX, note?: string, camera?: boolean) => ask<PickedFile[]>([], (done) => ({ kind: "pick", id: ++asks, accept, multiple, max, ...(note ? { note } : {}), ...(camera ? { camera: true } : {}), done })),
+      choose: (accept, multiple, camera?: boolean) => ask<ChosenFile[]>([], (done) => ({ kind: "choose", id: ++asks, accept, multiple, ...(camera ? { camera: true } : {}), done })),
       cancel: () => { const a = open.current; if (a?.kind === "record") a.done(null); else if (a?.kind === "pick" || a?.kind === "choose") a.done([]); },
       // its screen is out of sight but kept: an open picker closes (nothing chosen); a recorder stops and waits, for Send
       leave: () => { if (open.current?.kind === "pick" || open.current?.kind === "choose") api.current?.cancel(); },
@@ -425,8 +426,8 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
   }
   const keep = (h: Held) => hold(key, h);
   const ui = asking?.kind === "record" ? <RecorderSheet key={asking.id} name={name} subject={sheetOf(key)} max={asking.max} tell={asking.tell} away={!shown} keep={keep} done={asking.done} />
-    : asking?.kind === "pick" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={asking.max} note={asking.note} done={asking.done} />
-    : asking?.kind === "choose" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={UPLOAD_MAX} done={() => asking.done([])} chosen={asking.done} />
+    : asking?.kind === "pick" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={asking.max} note={asking.note} camera={asking.camera} done={asking.done} />
+    : asking?.kind === "choose" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={UPLOAD_MAX} camera={asking.camera} done={() => asking.done([])} chosen={asking.done} />
     : keptHere.length ? <HeldSheet key={`${keptHere[0].id}|${keptHere.length}`} name={name} held={keptHere[0]} more={keptHere.length - 1} resend={resend} onGone={() => release1(key)} /> : null;
   return { record: api.current.record, pick: api.current.pick, choose: api.current.choose, cancel: api.current.cancel, leave: api.current.leave, ui };
 }

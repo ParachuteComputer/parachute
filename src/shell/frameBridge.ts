@@ -51,6 +51,10 @@ export type HostDeps = {
   level?(r: VaultRecord): "read" | "write" | null;
   may?(r: VaultRecord): "read" | "write" | null;
   cloud?(r: VaultRecord): boolean;
+  /** A picture attached to a note in `rec`, verified by first bytes (never SVG). */
+  file?(rec: VaultRecord, id: string, path: string): Promise<{ type: string; bytes: ArrayBuffer }>;
+  /** Save a stored file attached to a note in `rec` into Downloads (only called during a tap). */
+  saveFile?(rec: VaultRecord, id: string, path: string): Promise<{ saved: string }>;
   /** For errors from the vault: a message for the person (`vault`: the vault the call named, by this device's key). */
   message(e: unknown, vault?: string): string;
   now?: () => number;
@@ -87,7 +91,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
   };
   // hidden behind a shell screen (an applet, Settings, a sign-in), the frame may still read, but it moves nothing: no
   // address, no Back, no decision for an entry, nothing a tap would do
-  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow"];
+  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow"];
   const run = async (method: Method, p: Record<string, unknown>): Promise<unknown> => {
     if (!deps.shown() && MOVES.includes(method)) {
       if (method === "clipboard.write" || method === "link.out") return false;
@@ -99,6 +103,16 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
       case "vault.note": {
         const rec = vault(p.vault as string);
         try { return await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string); } catch (e) { if ((e as { status?: number } | null)?.status === 404) return null; throw e; }
+      }
+      case "vault.file": {
+        const rec = vault(p.vault as string);
+        if (!deps.file) throw new Error("not_allowed");
+        return deps.file(rec, p.id as string, p.path as string);
+      }
+      case "vault.saveFile": {
+        const rec = vault(p.vault as string);
+        if (!deps.tapNow() || !deps.saveFile) throw new Error("not_allowed");
+        return deps.saveFile(rec, p.id as string, p.path as string);
       }
       case "vault.roles": return deps.roles(vault(p.vault as string)).catch(() => null);
       case "applets.list": return deps.applets(vault(p.vault as string), p.fresh as boolean);

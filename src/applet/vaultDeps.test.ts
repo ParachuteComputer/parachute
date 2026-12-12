@@ -28,6 +28,14 @@ describe("attach", () => {
     await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, type, false);
     expect(names).toEqual([name]);
   });
+  // a name the applet gives keeps its words but ends as its type is served (T-684)
+  it.each([["image/png", "Owl sketch", "Owl sketch.png"], ["audio/mp4", "memo.mp4", "memo.m4a"], ["text/plain", "notes.txt", "notes.txt"], ["image/jpeg", "beach.jpg", "beach.jpg"]])("stores a %s named %s as %s", async (type, given, stored) => {
+    const names: string[] = [];
+    const c = { uploadStorageFile: async (f: File) => { names.push(f.name); return { path: `2026-11-23/1-${f.name}` }; },
+      addAttachment: async (_id: string, a: { path: string; mimeType: string }) => ({ id: "a1", ...a }) } as unknown as VaultClient;
+    await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, type, false, { name: given });
+    expect(names).toEqual([stored]);
+  });
 });
 
 describe("a vault keeps every byte (T-476)", () => {

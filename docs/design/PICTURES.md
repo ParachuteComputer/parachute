@@ -144,3 +144,15 @@ sentence (512 KB before 11-29; `attachedMedia`, src/applet/files.ts; tested in s
 
 - Vault attaching a pasted picture link on save (above).
 - Vault's Changes view draws a created or deleted record's words without pictures, because the record may be gone.
+
+## What changed with the attachments API (T-684)
+
+- A picture's place says one of three things, in both renderers: `owl sketch (not loaded)`, `owl sketch (not attached
+  to this record)` or `owl sketch (couldn't load)`; while it loads, `Loading owl sketch…`.
+- A bare `<date>/<file>.<ext>` link (as an AI may write it) is read as `/api/storage/<date>/<file>.<ext>`; no other
+  relative link is.
+- `vault.file` checks the record, then the listed size, before any download; a picture's first bytes must be a raster
+  image's (an SVG, or XML of any kind, is never handed over, as picture or text). `{ width }` gives a copy made smaller
+  on the device, kept in a bounded cache (`src/vault/mediaCache.ts`) that signing out of the vault empties.
+- The shell's own note view draws a record's pictures, and a link to a stored file in it offers Save (a frame from the
+  vault asks the person first). The API itself: [WRITE-AN-APPLET.md](../WRITE-AN-APPLET.md).

@@ -2,7 +2,7 @@
 // `types` is not in surface-client's payload types (0.3.7); the hub takes it on 0.9 (the record door).
 import { VaultConflictError, type CreateNotePayload, type UpdateNotePayload, type VaultClient } from "@openparachute/surface-client";
 import type { RecordingSource, VaultDeps, VaultNote } from "./modules/vault";
-import { mediaType } from "./files";
+import { bareName, extensionFor, mediaType } from "./files";
 import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
 import { sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../shell/recorder/tidy";
@@ -24,7 +24,14 @@ const row = (n: { id: string; path?: string | null; extension?: string | null; u
 /** The reads, on a client. */
 const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query"> => ({
   listPaths: async (prefix, limit = 500) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), orderBy: "updated_at", sort: "desc", limit })).map((n) => row(n as never)),
-  getNote: async (ref, o) => { const n = await c.getNote(ref, o?.links ? { includeLinks: true } : {}); if (!n) throw new Error("not found"); return n as VaultNote; },
+  getNote: async (ref, o) => {
+    const opts: Record<string, unknown> = {};
+    if (o?.links) opts.includeLinks = true;
+    if (o?.attachments) opts.includeAttachments = true;
+    const n = await c.getNote(ref, opts);
+    if (!n) throw new Error("not found");
+    return n as VaultNote;
+  },
   search: async (query, limit, pathPrefix) => (await c.queryNotes({ search: query, limit: String(limit), ...(pathPrefix ? { path_prefix: pathPrefix } : {}) }))
     .map((n) => { const own = parachuteNames(n as RecordRef); return { id: n.id, path: n.path ?? null, snippet: "", ...(own.length ? { types: own } : {}) }; }),
   // surface-client's typed words (pathPrefix, not path_prefix: a mix of the two drops the folder)
@@ -40,6 +47,7 @@ const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "searc
     if (q.search) p.set("search", q.search);
     if (q.content) p.set("include_content", "true");
     if (q.links) p.set("include_links", "true");
+    if (q.attachments) p.set("include_attachments", "true");
     if (q.orderBy) p.set("order_by", q.orderBy);
     if (q.sort) p.set("sort", q.sort);
     for (const [k, v] of q.meta) p.append(k, v);
@@ -49,7 +57,7 @@ const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "searc
       throw e;
     }
   },
-  list: async (prefix, o) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), ...(o.tag ? { tag: o.tag } : {}), includeMetadata: true, ...(o.content ? { includeContent: true } : {}), orderBy: "updated_at", sort: "desc", limit: o.limit })).map((n) => n as VaultNote),
+  list: async (prefix, o) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), ...(o.tag ? { tag: o.tag } : {}), includeMetadata: true, ...(o.content ? { includeContent: true } : {}), ...(o.attachments ? { includeAttachments: true } : {}), orderBy: "updated_at", sort: "desc", limit: o.limit })).map((n) => n as VaultNote),
 });
 
 /** `kept`: the same vault's client that answers a read from the copy kept of it (vault/client.ts keptClientFor), for a
@@ -102,15 +110,35 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     save: saveOne,
     // the hub's own two steps: the file into the vault's storage (multipart), then onto the note; `transcribe` asks the
     // hub to transcribe audio (core 0.8 and 0.9 alike; on 0.9 the attach goes to the record door, vault/records.ts)
-    attach: async (id, bytes, type, transcribe) => {
+    attach: async (id, bytes, type, transcribe, meta) => {
       // the hub types a stored file by its name: audio/mp4 named .mp4 would be served as a video, audio/mpeg as .mpeg
       // as nothing at all, so a sound recorded on a Mac or iPhone (audio/mp4) wouldn't play back (vault.file)
       const base = mediaType(type) ?? "";
-      const ext = EXTENSION[base] ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
-      const up = await c.uploadStorageFile(new File([bytes], `${type.startsWith("audio/") ? "voice" : "file"}.${ext}`, { type }));
-      const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}) });
+      const ext = EXTENSION[base] ?? extensionFor(base, meta?.name) ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
+      // the file goes up under the name the applet gave, ending in the extension its type calls for: the hub stores it
+      // under a name of its own, keeping only that extension, and serves it by it ("Owl sketch" as image/png goes up as
+      // Owl sketch.png and is served as a PNG; memo.mp4 as audio/mp4 as memo.m4a, a sound). Core 0.9 keeps no name
+      // given on this route; the name is sent in the attachment's metadata too, for a hub that keeps it
+      const stem = meta?.name ? bareName(meta.name).replace(/\.[A-Za-z0-9]{1,8}$/, "").slice(0, 120) : "";
+      const filename = `${stem || (type.startsWith("audio/") ? "voice" : "file")}.${ext}`;
+      const up = await c.uploadStorageFile(new File([bytes], filename, { type }));
+      const extraMeta = meta && (meta.width !== undefined || meta.height !== undefined || meta.seconds !== undefined || meta.name !== undefined)
+        ? {
+            ...(meta.name !== undefined ? { name: bareName(meta.name) } : {}),
+            ...(meta.width !== undefined ? { width: meta.width } : {}),
+            ...(meta.height !== undefined ? { height: meta.height } : {}),
+            ...(meta.seconds !== undefined ? { seconds: meta.seconds } : {}),
+          }
+        : undefined;
+      const a = await c.addAttachment(id, {
+        path: up.path,
+        mimeType: type,
+        ...(transcribe ? { transcribe: true } : {}),
+        ...(extraMeta ? { metadata: extraMeta } : {}),
+      } as Parameters<VaultClient["addAttachment"]>[1]);
       return { id: a.id, path: a.path ?? up.path, mimeType: a.mimeType ?? type };
     },
+    detach: (id, attachmentId) => c.deleteAttachment(id, attachmentId),
     // a note's pictures (vault.ts `file` asks only for one the note's list names), with this device's sign-in
     attachments: (id) => c.listAttachments(id),
     file: (path) => c.fetchAttachmentBlob(`/api/storage/${path.split("/").map(encodeURIComponent).join("/")}`),

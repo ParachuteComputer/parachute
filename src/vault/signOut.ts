@@ -18,6 +18,7 @@ import { OFFICIAL_NAMES, RETIRED } from "../applet/parachuteSource";
 import { appletsNow } from "../applet/useApplets";
 import { discardVault } from "./outbox";
 import { wipeVaultKept } from "./kept/lifecycle";
+import { forgetVaultMedia } from "./mediaCache";
 
 /** Signing out of a vault ends what its applets were allowed on this device too, and the embeds on its pages or from it;
  *  what those applets saved here (drafts) goes with them. */
@@ -38,7 +39,7 @@ function forgetOwnSaved(key: string) {
 /** What a vault leaves on this device, gone with it: its client, its applets' grants and the embeds from it, what its
  *  applets and Parachute's own saved for it (its drafts, wherever kept), its "Always" choices, its frame, its home
  *  applet, its settings and theme. */
-export const forgetVault = (key: string) => { void wipeVaultKept(key).catch(() => {}); forgetOwnSaved(key); dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
+export const forgetVault = (key: string) => { forgetVaultMedia(key); void wipeVaultKept(key).catch(() => {}); forgetOwnSaved(key); dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
 
 /** Sign out of one vault: off this device, and its sign-in ended at the hub. What waited on this device to go there goes
  *  too (vault/outbox), and its unsaved drafts (vault/drafts.ts): the person was asked first when any of either was there

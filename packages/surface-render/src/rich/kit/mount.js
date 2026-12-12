@@ -65,9 +65,12 @@ export function mount(target, input, host) {
       else if (t.type === 'code_inline') top().appendChild(el('code', null, t.content));
       else if (t.nesting === 1 && INLINE[t.tag]) { const n = el(t.tag); top().appendChild(n); stack.push(n); }
       else if (t.type === 'link_open') {
-        const href = safeHref(t.attrGet('href'));
+        const rawHref = String(t.attrGet('href') || '');
+        const href = safeHref(rawHref);
+        const attHref = !href && host.openLink && host.isAttachment && (() => { try { return host.isAttachment(rawHref) === true; } catch (e) { return false; } })() ? rawHref : null;
         let a;
-        if (href && sealed && !host.openLink) { a = el('span', 'rn-link-off'); a.title = href; }
+        if (attHref) { a = el('a', 'rn-link rn-file-link'); a.setAttribute('href', attHref); }
+        else if (href && sealed && !host.openLink) { a = el('span', 'rn-link-off'); a.title = href; }
         else if (href) { a = el('a', 'rn-link'); a.setAttribute('href', href); a.setAttribute('rel', 'noopener noreferrer nofollow'); a.setAttribute('referrerpolicy', 'no-referrer'); if (!sealed && !host.openLink && /^https:/i.test(href)) a.setAttribute('target', '_blank'); }
         else a = el('span', 'rn-link-off');
         top().appendChild(a); stack.push(a);
@@ -125,17 +128,28 @@ export function mount(target, input, host) {
     }
     if (attachment && host.image) {
       const img = el('img', 'rn-img'); img.alt = alt;
-      const holder = el('span', 'rn-img-wait', 'Image: ' + (alt || 'attachment'));
+      const loadingText = alt ? 'Loading ' + alt + '…' : 'Loading image…';
+      const holder = el('span', 'rn-img-wait', loadingText);
+      holder.setAttribute('aria-busy', 'true');
+      holder.setAttribute('aria-label', loadingText);
       if (!images.has(src)) { const p = Promise.resolve().then(() => host.image(src)).catch((e) => { if (images.get(src) === p) images.delete(src); throw e; }); images.set(src, p); } // a failure (or an unsafe answer) is asked again next time
-      // refused by the host, or handed back as anything but a blob:/data:image URL → the "(not loaded)" label
-      const refused = () => { holder.className = 'rn-img-off'; holder.textContent = 'Image: ' + (alt || 'untitled') + ' (not loaded)'; };
+      // refused by the host, or handed back as anything but a blob:/data:image URL → unified missing/error words
+      const refused = (err) => {
+        const msg = err && err.message ? String(err.message) : '';
+        const missing = !msg || /not attached|not found|404|no authenticated fetcher|not a vault attachment/i.test(msg);
+        holder.removeAttribute('aria-busy');
+        holder.className = 'rn-img-off';
+        const label = /not attached/i.test(msg) ? (alt || 'Image') + ' (not attached to this record)' : missing ? (alt ? alt + ' (not loaded)' : 'Image (not loaded)') : (alt ? alt + " (couldn't load)" : "Image (couldn't load)");
+        holder.setAttribute('aria-label', label);
+        holder.textContent = label;
+      };
       const p = images.get(src);
       p.then((u) => { const ok = safeImageUrl(u); if (!ok) { if (images.get(src) === p) images.delete(src); refused(); } else if (holder.isConnected) { img.src = ok; holder.replaceWith(img); } }, refused).catch(() => { try { refused(); } catch (e) { /* the view is going */ } }); // an odd DOM mid-destroy: no unhandled rejection
       return holder;
     }
     // PATTERNS privacy rule 2: a remote image tells its server the note was opened, so it is never loaded
     const href = sealed && !host.openLink ? null : safeHref(raw);
-    const a = el(href ? 'a' : 'span', 'rn-img-off', 'Image: ' + (alt || 'untitled') + ' (not loaded)');
+    const a = el(href ? 'a' : 'span', 'rn-img-off', alt ? alt + ' (not loaded)' : (href || 'Image (not loaded)'));
     if (href) { a.classList.add('rn-link'); a.setAttribute('href', href); a.setAttribute('rel', 'noopener noreferrer nofollow'); a.setAttribute('referrerpolicy', 'no-referrer'); if (!sealed && !host.openLink) a.setAttribute('target', '_blank'); }
     return a;
   }

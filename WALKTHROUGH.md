@@ -1,27 +1,26 @@
-# Sign-out names unsaved drafts; Download of any size in the installed app (T-700 PR 0D, PR 1E)
+# Attachments for applets, and pictures that say what's wrong (T-684 Phase 0.5–0.7 + Phase 1 slice 1)
 
-**What is judged:** the ask before signing out when a draft isn't saved (its words, Cancel and Sign out anyway), and
-that nothing of the draft is left on the device after. For Download: a vault over 25 MB now saves in the installed app.
+**What is judged:** an applet can attach, list, shrink, read and detach a record's files through one API, against a
+real hub; and a note says plainly why a picture isn't showing. Look at the words under each picture and the answers
+in the probe applet.
 
-## Run it
+**Run it:** `PARACHUTE_CORE=<parachute-core 0.9.0> WALKTHROUGH_DIR=walkthrough/t684 npx playwright test
+e2e/starter.spec.ts e2e/attachments.spec.ts --project=phone`. It starts a throwaway hub (`e2e/hub.ts`). The
+screenshots below are from that run.
 
-- Web build against a throwaway hub: `PARACHUTE_CORE=<parachute-core 0.9.0> npx playwright test e2e/signoutdrafts.spec.ts --project=signs-in --no-deps`
-  (with `WALKTHROUGH_DIR=walkthrough` it saves `walkthrough/t700-signout-ask.png`).
-- The streamed download against a real hub: start `parachute-core serve` with a vault holding a 35 MB attachment, then
-  `PARACHUTE_EXPORT_URL=http://127.0.0.1:<port>/vault/<v>/api/export PARACHUTE_EXPORT_TOKEN=… PARACHUTE_EXPORT_DIR=… cargo test --manifest-path src-tauri/Cargo.toml --lib live_hub_export -- --ignored --nocapture`.
+1. **A picture attached to its note** (`walkthrough/t684/01-attached.png`)
+   Say: "The starter applet draws the picture attached to its note, through `vault.file`, checked by its first bytes."
 
-## Steps
+2. **A picture the note links but doesn't hold** (`walkthrough/t684/02-not-attached.png`)
+   Say: "This note links a picture attached to another note. It now says so: 'seedlings on the sill (not attached to
+   this record)'. Both renderers use the same words: not loaded, not attached, couldn't load, and Loading while it comes."
 
-1. **Begin a note, don't save it.** Open a vault, tap New, type a line, leave.
-   *"I start a note and walk away without saving."*
-2. **Sign out.** Settings → Vaults → the vault → Sign out. ![the ask](walkthrough/t700-signout-ask.png)
-   *"Parachute stops and names it: a new note, its first words, not saved. Cancel, or sign out anyway."*
-3. **Cancel.** The vault and the draft are still there.
-   *"Cancel changes nothing."*
-4. **Sign out anyway.** The vault goes, and the draft's words are nowhere on the device, including drafts of it the
-   Vault applet kept while running in another vault.
-   *"Nothing private is left for the next person on this phone."*
-5. **Download a large vault (installed app).** Settings → Your account → Download my vault. The button counts up
-   ("Downloading… 12 MB of 40 MB") and the file lands in Downloads, no 25 MB limit.
-   *"A vault of any size downloads, straight to disk."* (No screenshot: this needs the installed app on a Cloud
-   account; the stream itself was run against a real hub, above.)
+3. **Attached there too** (`walkthrough/t684/03-attached-there-too.png`)
+   Say: "The applet attaches the same stored picture to this note, with no new bytes, and it draws."
+
+4. **The attachments API in one tap** (`walkthrough/t684/04-attachments-api.png`)
+   Say: "A probe applet attaches a picture and a text file, lists them, asks for a 32-pixel-wide copy made on the
+   device, reads three characters of the text, and detaches the text file. The answer keeps the name it was given;
+   the hub lists the stored file under a name of its own, which is a core change still to come."
+
+Not shown: the Save link on a stored file in the app's own note view (unit-tested in `src/frame/views/NoteView.test.tsx`).

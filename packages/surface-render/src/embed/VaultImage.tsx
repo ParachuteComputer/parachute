@@ -1,4 +1,12 @@
-import type { FetchBlob } from "./fetch-blob.js";
+import {
+  type FetchBlob,
+  isMissingMediaError,
+  isNotAttachedError,
+  pictureErrorText,
+  pictureNotAttachedText,
+  pictureLoadingText,
+  pictureMissingText,
+} from "./fetch-blob.js";
 import { useBlobObjectUrl } from "./use-blob-object-url.js";
 
 export interface VaultImageProps {
@@ -41,9 +49,9 @@ export function VaultImage({ src, alt, className, fetchBlob, vaultUrl }: VaultIm
         className={`vault-media-remote ${className ?? ""}`.trim()}
         target="_blank"
         rel="noopener noreferrer"
-        title="Remote image, not loaded"
+        title="Image not loaded"
       >
-        {alt || src}
+        {alt ? pictureMissingText(alt) : src}
       </a>
     );
   }
@@ -51,26 +59,35 @@ export function VaultImage({ src, alt, className, fetchBlob, vaultUrl }: VaultIm
   if (kind === "blocked") {
     return (
       <span className="vault-media-blocked" title="Image not loaded">
-        [{alt || "image"}]
+        {pictureMissingText(alt)}
       </span>
     );
   }
 
   if (error) {
+    const missing = isMissingMediaError(error);
+    const label = isNotAttachedError(error) ? pictureNotAttachedText(alt) : missing ? pictureMissingText(alt) : pictureErrorText(alt);
     return (
-      <span className="vault-media-error" role="img" aria-label={alt ?? "image failed to load"}>
-        [{alt || "image"}: {error}]
+      <span
+        className={missing ? "vault-media-blocked" : "vault-media-error"}
+        role="img"
+        aria-label={label}
+      >
+        {label}
       </span>
     );
   }
 
   if (needsAuth && (loading || !url)) {
+    const label = pictureLoadingText(alt);
     return (
       <span
         className={`vault-media-loading ${className ?? ""}`.trim()}
         aria-busy="true"
-        aria-label={alt ?? "loading image"}
-      />
+        aria-label={label}
+      >
+        {label}
+      </span>
     );
   }
 

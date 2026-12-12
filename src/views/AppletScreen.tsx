@@ -61,6 +61,7 @@ import { askVault } from "../vault/signInFlow";
 import { screenOf } from "../applet/manifest";
 import { createRouter } from "../applet/router";
 import { createVaultModule } from "../applet/modules/vault";
+import { deviceMediaCache } from "../vault/mediaCache";
 import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
@@ -945,7 +946,7 @@ export default function AppletScreen() {
   const router = useMemo(() => (rec && entry && reader ? createRouter([
     // its `here`: this vault
     ((h) => (vaultModRef.current = createVaultModule(vaultDeps(clientFor(h), reader.client),
-      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
+      { opens: entry.opens, name: h.vault, vaultKey: h.key, mediaCache: deviceMediaCache(), files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
         // what it writes while the vault can't be reached, kept on this device under its own subject (vault/outbox)
         outbox: appletOutbox(h, subjectOf(rec.key, entry.noteId), entry.manifest.name),
         // Tier-2 kept folders & local offline query/file reads strictly under this applet's read scope
@@ -955,7 +956,7 @@ export default function AppletScreen() {
         ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
-      { pick: device.pick, choose: async (accept, multiple) => (await device.choose(accept, multiple)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
+      { pick: (accept, multiple, camera) => device.pick(accept, multiple, undefined, undefined, camera), choose: async (accept, multiple, camera) => (await device.choose(accept, multiple, camera)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
     createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)

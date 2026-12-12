@@ -36,6 +36,7 @@ import { deviceOutbox } from "../vault/outbox/store";
 import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "../vault/outbox/types";
 import { downloadVault, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
+import { deviceMediaCache } from "../vault/mediaCache";
 import { refKey } from "../applet/vaultPick";
 import { hiddenNow, readHidden, setHidden, hiddenSettled, shownHidden } from "../applet/vaultHidden";
 import { notTapped } from "../applet/modules/app";
@@ -450,5 +451,6 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     } : {}),
     confirm: opts.confirm,
     emit: opts.emit,
+    mediaCache: deviceMediaCache(),
   };
 }

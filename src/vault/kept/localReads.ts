@@ -72,6 +72,22 @@ export function localVaultReads(
       return evaluateLocalTags(records, folders, outboxItems, granted);
     },
 
+    async attachments(id, granted) {
+      const { folders, records, outboxItems } = await loadContext(byId(id));
+      const hit = lookupLocalRecord(records, folders, outboxItems, granted, id);
+      if (!hit || !hit.keptRecord) return "not_kept";
+      if (!isAppletReadable(granted, hit.keptRecord)) return "not_kept";
+      // its list is kept only where its folder keeps files: elsewhere none kept is not "none attached"
+      const path = hit.keptRecord.path ?? "";
+      if (!folders.some((f) => f.filesMode === "all" && path.startsWith(f.pathPrefix))) return "not_kept";
+      return hit.keptRecord.attachments.map((a) => ({
+        id: a.id ?? undefined,
+        path: a.path,
+        mimeType: a.mimeType ?? undefined,
+        size: a.size,
+      }));
+    },
+
     async file(id, wantPath, granted) {
       const { folders, records, outboxItems } = await loadContext(byId(id));
       const hit = lookupLocalRecord(records, folders, outboxItems, granted, id);
