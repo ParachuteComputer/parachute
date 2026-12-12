@@ -413,6 +413,14 @@ describe("whether it transcribes, for an applet's GET /api/vault (T-701 A1a)", (
       // the read just made isn't made again at once by the next ask
       await ask();
       expect(reads).toBe(before + 1);
+      // a re-read that fails (the hub out of reach) isn't tried again on every ask: the known answer stands
+      noteVaultTranscription("https://hub.example/vault/kitchen/api", { name: "kitchen", transcription: { enabled: false } });
+      router = createRouter([createVaultModule(vaultDeps({ ...fakeClient, vaultInfo: async () => { reads++; throw new Error("unreachable"); } } as unknown as VaultClient), { name: "kitchen" })]);
+      const atFail = reads;
+      expect(await ask()).toMatchObject({ state: "off" });
+      await vi.waitFor(() => expect(reads).toBe(atFail + 1));
+      expect(await ask()).toMatchObject({ state: "off" });
+      expect(reads).toBe(atFail + 1);
     } finally { forgetTranscriptions(); }
   });
 });

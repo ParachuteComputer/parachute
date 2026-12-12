@@ -109,7 +109,6 @@ describe("kept from the GET /api/vault shape.ts already makes", () => {
     expect(fresh.transcriptionKnown(api)).toBeNull();
   });
 
-
   it("no extra call: shape.ts's read fills it, and listeners hear it", async () => {
     const vaultApi = "https://hub.example/vault/kitchen/api";
     const f = vi.fn(async () => Response.json({ name: "kitchen", schema_version: 34, transcription: { enabled: false } })) as unknown as typeof fetch;
