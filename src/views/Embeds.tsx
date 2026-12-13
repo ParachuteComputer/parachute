@@ -323,7 +323,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
 
 function EmbedIframe({ html, name, router, grant, ready, height, props, onPageStopped }: { html: string; name: string; router: ReturnType<typeof createRouter>; grant: ReturnType<typeof resolvedOf>; ready: unknown; height: number; props: Record<string, unknown>; onPageStopped: () => void }) {
   const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent);
-  const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
+  const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false, fonts: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
   const { frame, stopped, onLoad, srcDoc: live } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, tokens, onSession: (s) => { session.current = s; } });
   const session = useRef<{ sendEvent(e: string, d: unknown): void } | null>(null);
   const first = useRef(true);
