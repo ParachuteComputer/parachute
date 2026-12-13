@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Glyph } from "../../ui/Glyph";
 import { Loading } from "../../kit/screen";
 import { siteOfHost } from "../../vault/site";
@@ -235,7 +235,11 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
   const home = useHome();
   const pointers = usePointers();
   // newest first (when the hub says when each was made); the rest after, as listed
-  const shown = applets?.ok ? applets.entries.filter((a) => !skip.has(a.noteId)).sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+  const all = applets?.ok ? applets.entries.filter((a) => !skip.has(a.noteId)).sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+  // a sub-applet (docs/SUB-APPLETS.md) is listed under its parent, not on its own; one whose parent isn't listed here
+  // (the bundle doesn't offer it) is left out with it
+  const shown = all.filter((a) => !a.parent);
+  const subsOf = (noteId: string, depth = 0): { a: FrameApplet; depth: number }[] => all.filter((x) => x.parent?.noteId === noteId).flatMap((a) => [{ a, depth: depth + 1 }, ...(depth < 4 ? subsOf(a.noteId, depth + 1) : [])]);
   const unreadable = applets?.ok ? (applets.unreadable ?? []) : [];
   const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
   useEffect(() => { if (applets) onCount(v.key, shown.length + unreadable.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, unreadable.length, brought.length, v.key, onCount]);
@@ -244,7 +248,10 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
     {shown.map((a) => {
       const isHome = home.start?.vault === v.key && home.start.noteId === a.noteId;
       const pinned = home.bar.some((p) => p.vault === v.key && p.noteId === a.noteId);
-      return <Entry key={a.noteId} v={v} a={a} where={where} home={isHome} pinned={pinned} busy={busy} onPin={onPin && ((on) => onPin(a, on))} onHold={() => onHold(a)} />;
+      return <Fragment key={a.noteId}>
+        <Entry v={v} a={a} where={where} home={isHome} pinned={pinned} busy={busy} onPin={onPin && ((on) => onPin(a, on))} onHold={() => onHold(a)} />
+        {subsOf(a.noteId).map(({ a: s, depth }) => <Entry key={s.noteId} v={v} a={s} where={`part of ${s.parent?.name ?? a.manifest.name}`} home={false} pinned={false} busy={busy} onPin={null} onHold={() => onHold(s)} depth={depth} />)}
+      </Fragment>;
     })}
     {unreadable.map((u) => (
       <li key={u.noteId} className="entry-row entry-unreadable">
@@ -326,7 +333,8 @@ function NewEntry({ v, noteId, busy, onPin, onNotNow, onHold }: { v: FrameVault;
     after={<button type="button" className="quiet-button" disabled={busy} aria-label={`Not now: ${a.manifest.name}`} onClick={onNotNow}>Not now</button>} />;
 }
 
-function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after }: { v: FrameVault; a: FrameApplet; where: string; home: boolean; pinned: boolean; busy: boolean; onPin: ((on: boolean) => void) | null; onHold: () => void; after?: React.ReactNode }) {
+function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after, depth = 0 }: { v: FrameVault; a: FrameApplet; where: string; home: boolean; pinned: boolean; busy: boolean; onPin: ((on: boolean) => void) | null; onHold: () => void; after?: React.ReactNode;
+  /** a sub-applet's row, this many under its top applet: set in by the glyph's column, as its line under it is */ depth?: number }) {
   const hold = useHold(onHold);
   const o = a.opens[0];
   const load = useVaultQuery<Note[]>(o ? v : null, (r) => r.queryNotes({ tag: o!.type, pathPrefix: o!.path, orderBy: "updated_at", sort: "desc", limit: 30 }), [o?.type, o?.path]);
@@ -336,7 +344,7 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after }: { v: F
     life = newest ? `${titleOf(newest)}, ${inLine(when.day(updated(newest)))}` : "nothing in it yet";
   }
   return (
-    <li className="entry-row">
+    <li className={depth ? "entry-row entry-sub" : "entry-row"} style={depth ? { paddingInlineStart: 54 * depth } : undefined}>
       <Link className="entry" to={appletPath(v.key, a.noteId)} {...hold}>
         <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
         <span className="entry-name">{a.manifest.name}{home && <span className="entry-home">Home</span>}</span>

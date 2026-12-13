@@ -74,6 +74,11 @@ export type AppletEntry = {
   /** Made by Make it mine from one of Parachute's own (mine.ts): which, and the version copied. Only in a vault of the
    *  person's own; it says where the copy came from, and allows nothing. */
   copiedFrom?: CopiedFrom;
+  /** A sub-applet (docs/SUB-APPLETS.md): its record sits in another applet's folder (`…/Applets/Reading/Stats` under
+   *  `…/Applets/Reading`), so it is part of that one, by its path alone (no key in its manifest: an older app lists it
+   *  as any other). Never on the bar or under New, listed under its parent; it opens (app.open, a link) in its own
+   *  sealed frame with its own grant, as any applet. */
+  parent?: { noteId: string; id: string; name: string };
 };
 /** An applet record left out of the list, said in it instead of dropped: its manifest can't be read (`reason` says
  *  why), or (`duplicate`) another record already uses its id, so it isn't shown. Never runnable. */
@@ -170,7 +175,41 @@ export function discoverApplets(rows: readonly Row[], vault: string, theirs = fa
     ids.add(a.entry.manifest.id);
     entries.push(a.entry);
   }
-  return { entries, skipped, unreadable };
+  return { entries: withParents(entries), skipped, unreadable };
+}
+
+/** The folders an applet's sub-applets sit in: its own (`…/Applets/Reading/` for `…/Applets/Reading`), and, when it is
+ *  a folder's main record (`…/Applets/Reading/Reading` or `…/Applets/Reading/index`), that folder. Only an applet in an
+ *  `Applets/` folder has any: a record elsewhere (`Notes`, at the vault's top) never takes in others. Lowercase, as the
+ *  hub matches folders whatever their case. */
+export function subFolders(path: string): string[] {
+  const parts = stripExt(path).split("/");
+  const at = parts.map((x) => x.toLowerCase()).lastIndexOf("applets");
+  if (at < 0 || at === parts.length - 1) return [];
+  const out = [`${parts.join("/")}/`];
+  const last = parts[parts.length - 1].toLowerCase();
+  if (parts.length - 1 === at + 2 && (last === "index" || last === parts[at + 1].toLowerCase())) out.push(`${parts.slice(0, at + 2).join("/")}/`);
+  return out.map((f) => f.toLowerCase());
+}
+
+/** Each applet whose record sits in another's folder (subFolders), marked with that one: the nearest, when folders nest. */
+export function withParents<E extends Pick<AppletEntry, "noteId" | "path" | "manifest" | "parent">>(entries: E[]): E[] {
+  const folders = entries.flatMap((e) => subFolders(e.path).map((f) => ({ f, e })));
+  const parentOf = new Map<string, E>();
+  for (const e of entries) {
+    const p = stripExt(e.path).toLowerCase();
+    const best = folders.filter((x) => x.e.noteId !== e.noteId && p.startsWith(x.f)).sort((a, b) => b.f.length - a.f.length)[0];
+    if (best) parentOf.set(e.noteId, best.e);
+  }
+  // two main records of one folder (`Reading/Reading` and `Reading/index`) would each be the other's: the first by path
+  // stays at the top
+  for (const e of entries) {
+    const seen = [e];
+    for (let up = parentOf.get(e.noteId); up && !seen.includes(up); up = parentOf.get(up.noteId)) seen.push(up);
+    const up = parentOf.get(seen[seen.length - 1].noteId);
+    if (up && seen.includes(up)) parentOf.delete(seen.slice(seen.indexOf(up)).sort((a, b) => a.path.localeCompare(b.path))[0].noteId);
+  }
+  return entries.map((e) => { const p = parentOf.get(e.noteId); return p ? { ...e, parent: { noteId: p.noteId, id: p.manifest.id, name: p.manifest.name } } : e; });
 }
 
 const VERB_CAP = { read: "vault.read", create: "vault.create", update: "vault.update" } as const;

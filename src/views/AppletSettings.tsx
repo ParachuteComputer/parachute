@@ -144,14 +144,19 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
     grants.revoke(subject); techne.forget(subject); forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); if (a) setDevicePick(dOf(approvalSubject(rec, id, a.manifest.id)), null); setSaid(told); onChange(); void giveBack(rec.key, "/settings/applets");
   })();
   // from the grants themselves, so a grant whose applet is gone from the vault can still be revoked
-  const subjects = grants.subjects().filter((s) => s.startsWith(subjectOf(rec.key, "")));
+  const entryOf = (subject: string) => applets.state === "ok" ? applets.found.entries.find((e) => e.noteId === subject.slice(subjectOf(rec.key, "").length)) : undefined;
+  // a sub-applet's (docs/SUB-APPLETS.md) right under its parent's, when its parent is allowed here too
+  const granted = grants.subjects().filter((s) => s.startsWith(subjectOf(rec.key, "")));
+  const parentHere = (s: string) => { const p = entryOf(s)?.parent; return p && granted.includes(subjectOf(rec.key, p.noteId)) ? p.noteId : null; };
+  const withSubs = (s: string): string[] => [s, ...granted.filter((x) => parentHere(x) === s.slice(subjectOf(rec.key, "").length)).flatMap(withSubs)];
+  const subjects = granted.filter((s) => !parentHere(s)).flatMap(withSubs);
   return <>{said && <li className="line"><p className="error" role="alert">{said}</p></li>}{subjects.map((subject) => {
     const id = subject.slice(subjectOf(rec.key, "").length);
-    const a = applets.state === "ok" ? applets.found.entries.find((e) => e.noteId === id) : undefined;
+    const a = entryOf(subject);
     const r = grants.record(subject);
     return (
       <li key={subject} className="line">
-        <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
+        <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">{a?.parent ? `part of ${a.parent.name}, ` : ""}in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
         <button type="button" className="quiet-button" onClick={() => revoke(subject, id, a)}>Revoke</button>
         {a && (a.services.length > 0 || a.servicesError) && <AppletServices subject={subject} entry={a} />}
         {a && <AppletKeptFolders rec={rec} subject={subject} entry={a} />}

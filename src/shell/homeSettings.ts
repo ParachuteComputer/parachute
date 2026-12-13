@@ -63,7 +63,8 @@ export type BundleChoice = string;
 export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null; notNew?: Place[]; hiddenVaults?: VaultRef[] };
 export const applets = (bar: readonly BarEntry[]): Place[] => bar.filter((e): e is Place => !isAppPlace(e));
 /** A place this device can open: its vault (this device's key) and the applet's note. */
-export type Found = { vault: string; noteId: string; name: string; glyph: string; href: string };
+/** `sub`: a sub-applet (applet/discovery.ts `parent`), part of another: never a place on the bar of its own. */
+export type Found = { vault: string; noteId: string; name: string; glyph: string; href: string; sub?: true };
 
 const EMPTY: Settings = { bar: [], start: null, hubs: [], services: [], bundle: null, notNew: [] };
 /** The most answered applets the note keeps (the oldest go first past it). */
@@ -130,7 +131,7 @@ function findLive(p: Place): Found | null {
   const a = appletsNow(rec.key);
   if (a?.state !== "ok") return null;
   const e = a.found.entries.find((x) => x.noteId === p.applet) ?? a.found.entries.find((x) => stripExt(x.path) === stripExt(p.applet));
-  return e ? { vault: rec.key, noteId: e.noteId, name: e.manifest.name, glyph: e.manifest.glyph, href: `/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(e.noteId)}` } : null;
+  return e ? { vault: rec.key, noteId: e.noteId, name: e.manifest.name, glyph: e.manifest.glyph, href: `/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(e.noteId)}`, ...(e.parent ? { sub: true as const } : {}) } : null;
 }
 /** Read the applets of every vault the choices name (once each), so `find` can answer. */
 export async function readPlaces(s: Settings): Promise<void> {
@@ -381,6 +382,7 @@ async function appletPlace(vault: string, noteId: string): Promise<Place> {
   const a = appletsNow(vault);
   const e = a?.state === "ok" ? a.found.entries.find((x) => x.noteId === noteId) : undefined;
   if (!rec || !e) throw new Error("That isn't an applet this vault has.");
+  if (e.parent) throw new Error(`${e.manifest.name} is part of ${e.parent.name}, and opens from it.`);
   return placeFor(rec, stripExt(e.path));
 }
 /** Pin one of this device's applets (after the other pins), or unpin it however the note names it. One a key wrote (an
@@ -444,6 +446,8 @@ export function barNow(s: Settings = effective(settingsNow(), bundlesNow())): { 
     if (pins.length === MAX_PLACES) continue;
     const f = find(p);
     if (f && officialNowOf(p.applet) && own.has(f.noteId)) continue;
+    // a sub-applet pinned by hand, or one that moved into another's folder since: it opens from its parent
+    if (f?.sub) continue;
     if (f && !pins.some((x) => x.vault === f.vault && x.noteId === f.noteId)) { pins.push({ ...f, place: p }); entries.push(pins[pins.length - 1]); }
   }
   return { start: start && s.start ? { ...start, place: s.start } : null, pins, entries };

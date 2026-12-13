@@ -145,7 +145,7 @@ async function applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets> 
     ok: true, skipped: e.found.skipped,
     ...(unreadable.length ? { unreadable } : {}),
     entries: e.found.entries.filter(inApp).map((a) => { const copy = copies.get(a.noteId); return { noteId: a.noteId, path: a.path, vault: a.vault, opens: a.opens, status: status(a),
-      ...(a.made?.at ? { made: a.made.at } : {}), ...(copy ? { copy: { of: copy.of, at: copy.at, newer: copy.newer } } : {}),
+      ...(a.made?.at ? { made: a.made.at } : {}), ...(copy ? { copy: { of: copy.of, at: copy.at, newer: copy.newer } } : {}), ...(a.parent ? { parent: { noteId: a.parent.noteId, name: a.parent.name } } : {}),
       manifest: { id: a.manifest.id, name: a.manifest.name, glyph: a.manifest.glyph, ...(copy?.same ? { note: `yours, copied from Parachute's${copy.at ? ` ${copiedDay(copy.at)}` : ""}` } : copyNote(rec, a.manifest.id) ?? (a.manifest.note ? { note: a.manifest.note } : {})), screens: a.manifest.screens } }; }),
   };
 }

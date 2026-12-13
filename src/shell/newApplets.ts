@@ -87,7 +87,8 @@ export function newPlaces(list: readonly VaultRecord[] = listVaults()): NewPlace
     const read = appletsNow(rec.key);
     if (read?.state !== "ok") continue;
     const self = rec.clientId ?? null, account = userOf(rec.accessToken);
-    const candidates = read.found.entries.filter((e) => !officialCopyOf(e.manifest.id) && !appsOwn(e.path) && maybeOwnAi(e.made, self, account)
+    // (a sub-applet is part of its parent, never new on its own: docs/SUB-APPLETS.md)
+    const candidates = read.found.entries.filter((e) => !e.parent && !officialCopyOf(e.manifest.id) && !appsOwn(e.path) && maybeOwnAi(e.made, self, account)
       && !pinned.some((p) => p.vault === rec.key && p.noteId === e.noteId)
       // an answer names the vault as the device that gave it did: the same vault here, however many of that name
       && !answered.some((a) => a.applet === e.noteId && vaultFor(a, list)?.key === rec.key));
