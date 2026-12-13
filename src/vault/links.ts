@@ -97,7 +97,8 @@ const unresolvedAdd = (l: Links, u: Unresolved) => { if (!l.unresolved.some((x) 
 
 /** Schema 35 (D11): `{out, in}`, each up to 12 groups `{relationship, via, label?, count, more?, items[≤5]}`, then
  *  `also: {relationships: n}`; an item is the far end in brief (`id`, `path` or §4.1's `to`/`from`, `types`, `title`,
- *  `written`, `state`, `metadata?`). An item without `types` or a path can't be judged (A5) and is left out by readers.
+ *  `written`, `state`, `metadata?`). The engine leaves `types` off an item whose record carries none (a plain note, most
+ *  notes): read as `types: []`. An item without a path can't be judged (A5) and is left out by readers.
  *  An item with no record behind it (no `id`), and the §4.1 `unresolved` list, are links by their words alone. */
 function grouped(links: Record<string, unknown>, self: string | null): Links {
   const out: Links = { rows: [], unresolved: [], groups: [], also: { out: 0, in: 0 } };
@@ -123,8 +124,9 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
         out.rows.push({ dir, id: it.id, path, relationship,
           ...(strOf(it.title) ? { title: it.title as string } : {}), ...(via ? { via } : {}), ...(written ? { written } : {}),
           ...(plain(it.metadata) && Object.keys(it.metadata).length ? { metadata: it.metadata } : {}),
-          // described only with its types said (a trust type can sit at any path) and its path: else left out (A5)
-          types: strs(it.types), tags: strs(it.tags), described: Array.isArray(it.types) && path !== null });
+          // described with its path (A5: else left out); no `types` is a record with none (the engine sends only a
+          // non-empty list, in the reader's view), so a plain note's link is kept and judged on its path
+          types: strs(it.types), tags: strs(it.tags), described: path !== null });
       }
     }
     // `also` per direction, or once for both (§4.1 wrote it once)
