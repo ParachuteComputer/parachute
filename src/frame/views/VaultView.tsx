@@ -15,7 +15,29 @@ import { appletPath, viewerHref } from "../../open/paths";
 import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 import { canWriteVault, isSharedVault, sharedLine } from "../vaultAccess";
 
-const LIMIT = 60;
+const LIMIT = 60, MAX_PAGES = 5;
+
+/** Up to LIMIT of the person's notes (or search hits), paging past Parachute's own housekeeping records (approvals,
+ *  device reports, settings) so a busy vault's plain view isn't crowded out by them. When every page read held only
+ *  housekeeping records, returns a full-page housekeeping slice so VaultView doesn't mistake it for an empty vault. */
+export async function loadVaultNotes(
+  c: { queryNotes(q: { search?: string; orderBy?: "updated_at" | "created_at"; sort?: "asc" | "desc"; limit?: number; offset?: number }): Promise<Note[]> },
+  term: string,
+): Promise<Note[]> {
+  if (term) return c.queryNotes({ search: term, limit: LIMIT });
+  const mine: Note[] = [];
+  let firstBatch: Note[] = [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const batch = await c.queryNotes({ orderBy: "updated_at", sort: "desc", limit: LIMIT, ...(page ? { offset: page * LIMIT } : {}) });
+    if (page === 0) firstBatch = batch;
+    for (const n of batch) {
+      if (!isHousekeeping(n)) mine.push(n);
+      if (mine.length >= LIMIT) return mine;
+    }
+    if (batch.length < LIMIT) break;
+  }
+  return mine.length ? mine : firstBatch;
+}
 
 /** A vault: in Vault when it is there and allowed (applet/parachuteSource.ts, docs/VAULT.md); else the plain view, the newest
  *  notes or what a search finds, under a line that leads to Vault. Every row is a link to the note's own address. */
@@ -41,9 +63,7 @@ function VaultVisit() {
   const toViewer = firstRead.current === true && !!rec && viewer?.status === "ok" && !stay && !plain;
   useEffect(() => { if (toViewer && viewer && rec) carryOn(location.pathname, viewerHref(viewer, rec.key)).catch(() => setStay(true)); }, [toViewer]); // eslint-disable-line react-hooks/exhaustive-deps
   const [term, setTerm] = useState("");
-  const load = useVaultQuery<Note[]>(rec, (c) => (term
-    ? c.queryNotes({ search: term, limit: LIMIT })
-    : c.queryNotes({ orderBy: "updated_at", sort: "desc", limit: LIMIT })), [term]);
+  const load = useVaultQuery<Note[]>(rec, (c) => loadVaultNotes(c, term), [term]);
   const applets = useApplets(rec?.key);
   // the person's notes and applets: the records the app keeps for itself (its settings, approvals, saved views) stay in
   // Vault's "Parachute's own"
