@@ -1317,6 +1317,31 @@ export const FRAME_KIT = String.raw`(function () {
     notice.appendChild(x);
     if (!notice.parentNode) document.body.appendChild(notice);
   });
+  // ── what happened when it ran, for the shell's report on this device (src/applet/report.ts, T-721) ──
+  // It stopped (compile: its module didn't load; render: a throw while it drew; runtime: an uncaught error; call: a call
+  // refused that it didn't catch), or it drew and a moment later nothing had gone wrong. Only the error's first line,
+  // a short stack and the frame's size: nothing it read. A few at most per run; the shell checks and throttles them.
+  var reports = 0, stopped = false, okTimer = null;
+  function firstLine(e) { var m = String(e && e.message ? e.message : e == null ? "" : e).replace(/^\s+/, "").split("\n")[0]; return m.length > 300 ? m.slice(0, 299) + "…" : m; }
+  function reportNow(status, phase, e) {
+    if (reports >= 5 || (status === "ok" && stopped)) return;
+    if (status === "error") { stopped = true; if (okTimer) { clearTimeout(okTimer); okTimer = null; } }
+    reports++;
+    var stack = e && typeof e.stack === "string" ? e.stack.slice(0, 1024) : "";
+    try { post({ uni: 1, type: "applet-report", report: { status: status, phase: phase || null, message: status === "error" ? firstLine(e) : null, stack: status === "error" ? stack : null, viewport: { w: innerWidth || 0, h: innerHeight || 0 } } }); } catch (x) { /* nothing to say it with */ }
+  }
+  function drewOk() { if (!okTimer && !stopped) okTimer = setTimeout(function () { okTimer = null; reportNow("ok"); }, 1500); }
+  Object.defineProperty(window, "__parachuteReport", { value: function (phase, e) { reportNow("error", phase, e); } });
+  Object.defineProperty(window, "__parachuteMounted", { value: drewOk });
+  addEventListener("error", function (ev) {
+    // a module page that drew nothing yet: its loader's line reports it (code.ts, "compile")
+    var root = document.getElementById("root");
+    if (window.__parachuteModule && root && !root.firstChild) return;
+    reportNow("error", "runtime", ev.error || ev.message);
+  });
+  addEventListener("unhandledrejection", function (ev) { var e = ev.reason; reportNow("error", statusOf(e) >= 400 || isGrantRefusal(e) ? "call" : "runtime", e); });
+  // plain HTML: drawn once it has loaded. A module page says so itself once React has it (code.ts)
+  addEventListener("load", function () { if (!window.__parachuteModule) drewOk(); });
   Object.freeze(uni.theme);
   var kit = Object.freeze(uni);
   Object.defineProperty(window, "uni", { value: kit, writable: false, configurable: false });

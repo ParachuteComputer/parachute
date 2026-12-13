@@ -294,13 +294,19 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .conflict-legend { display: flex; gap: 14px; margin: 0 0 8px; }
 .conflict-legend .legend-del { text-decoration: line-through; }
 .conflict-legend .legend-ins { color: var(--accent); }
-.conflict-diff .ldiff { margin: 0 0 16px; font: var(--fs-small)/1.55 var(--serif, Georgia, serif); border: var(--divider-w) solid var(--line); border-radius: var(--radius-input); padding: 8px 4px; background: var(--surface, transparent); }
-.conflict-diff .ldiff p { margin: 0; padding: 1px 8px; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid transparent; }
-.conflict-diff .ldiff .del { color: var(--muted); text-decoration: line-through; border-left-color: var(--line-strong, var(--line)); }
-.conflict-diff .ldiff .ins { border-left-color: var(--accent); }
-.conflict-diff .ldiff .same { color: var(--muted); }
-.conflict-diff .ldiff .gap { color: var(--muted); font: 400 var(--fs-label, 12px) var(--sans); padding-block: 4px; }
-.conflict-diff .ldiff .sign { display: inline-block; width: 1.3em; font-family: var(--mono, monospace); }
+.ldiff { margin: 0 0 16px; font: var(--fs-small)/1.55 var(--serif, Georgia, serif); border: var(--divider-w) solid var(--line); border-radius: var(--radius-input); padding: 8px 4px; background: var(--surface, transparent); }
+.ldiff p { margin: 0; padding: 1px 8px; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid transparent; }
+.ldiff .del { color: var(--muted); text-decoration: line-through; border-left-color: var(--line-strong, var(--line)); }
+.ldiff .ins { border-left-color: var(--accent); }
+.ldiff .same { color: var(--muted); }
+.ldiff .gap { color: var(--muted); font: 400 var(--fs-label, 12px) var(--sans); padding-block: 4px; }
+.ldiff .sign { display: inline-block; width: 1.3em; font-family: var(--mono, monospace); }
+/* the review card's code diff (GrantCard ChangeReview): the same lines, in code's face, held to a scrolling box */
+.grant-review { margin: 0 0 8px; }
+.grant-change-note { margin: 0 0 6px; font-size: var(--fs-body); overflow-wrap: anywhere; }
+.grant-diff-line { display: flex; align-items: center; gap: 10px; margin: 0; }
+.grant-diff-line .grant-more { margin-right: 0; }
+.ldiff.grant-diff { margin: 4px 0 8px; max-height: 45vh; overflow: auto; font: var(--fs-label)/1.5 var(--mono, ui-monospace, monospace); }
 .conflict-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 0 0 16px; }
 .conflict-pane { border: var(--divider-w) solid var(--line); border-radius: var(--radius-input); padding: 10px 12px; background: var(--surface, transparent); }
 .conflict-pane h3 { margin: 0 0 8px; font: 600 var(--fs-small)/1.3 var(--sans); color: var(--muted); }

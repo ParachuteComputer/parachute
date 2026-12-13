@@ -1,0 +1,120 @@
+// Device reports (T-721): what an applet did when it last ran on a device, kept as one record per applet in its own
+// vault, `Parachute/Reports/<applet id>`, so the AI that wrote it can read whether it worked on a real screen. The
+// frame says it (kits/frameKit.ts `applet-report`): it stopped (`phase`: compile, render, runtime, call), or it drew a
+// moment after it started with nothing wrong. The shell checks every part of it (the frame is the applet's own code,
+// so the message is untrusted), adds the code hash it loaded, and writes it, best effort:
+//   - only in a vault of the person's own that this device may change and no one else shares (neither shared with them
+//     nor by them, as its door says): never someone else's,
+//     never one this device only reads, never for Parachute's own applets (they have no record to report beside);
+//   - never while offline or while the vault can't be reached, and never through the outbox: a report that doesn't
+//     land is dropped, with no line, no toast and no retry;
+//   - at most one write per applet per REPORT_EVERY_MS for the same code, and never the same report twice in a session
+//     (a render loop can't fill the vault). New code always reports: that is the AI's fix, which it is waiting to see.
+// Nothing of the person's notes goes in it: the applet's own first error line and stack (cut short), the frame's size,
+// its code hash, the time and the device's kind.
+import { clientFor } from "../vault/client";
+import { covers, levelIn } from "../vault/parachute";
+import { isMine } from "../vault/whose";
+import { sharedOn } from "../vault/newVaults";
+import { unreachable } from "../vault/readCache";
+import { readWords } from "../vault/words";
+import { stripExt } from "./contract";
+import type { VaultRecord } from "../vault/store";
+import { deviceName } from "./approvalStore";
+
+export const REPORTS_FOLDER = "Parachute/Reports/";
+export const REPORT_TAG = "parachute-report";
+/** The message the frame posts (beside the contract's calls, which carry an id). */
+export const REPORT_MESSAGE = "applet-report";
+/** One write per applet at most this often for the same code. */
+export const REPORT_EVERY_MS = 30_000;
+export const MESSAGE_MAX = 300;
+export const STACK_MAX = 1024;
+export const PHASES = ["compile", "render", "runtime", "call"] as const;
+export type Phase = (typeof PHASES)[number];
+export type FrameReport = { status: "ok" | "error"; phase: Phase | null; message: string | null; stack: string | null; viewport: { w: number; h: number } };
+export type ReportTarget = { rec: VaultRecord; slug: string; codeHash: string };
+
+export const reportPath = (slug: string) => `${REPORTS_FOLDER}${slug}`;
+
+const cut = (x: unknown, max: number): string | null => {
+  if (typeof x !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const s = x.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
+  if (!s) return null;
+  const c = [...s];
+  return c.length > max ? `${c.slice(0, max - 1).join("")}…` : s;
+};
+const size = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.min(100_000, Math.round(x))) : 0);
+
+/** What the frame posted, read as untrusted: a report, or null. Every string cut to its size; nothing else kept. */
+export function parseFrameReport(data: unknown): FrameReport | null {
+  if (!data || typeof data !== "object") return null;
+  const d = data as { uni?: unknown; type?: unknown; report?: unknown };
+  if (d.uni !== 1 || d.type !== REPORT_MESSAGE || !d.report || typeof d.report !== "object") return null;
+  const r = d.report as { status?: unknown; phase?: unknown; message?: unknown; stack?: unknown; viewport?: { w?: unknown; h?: unknown } };
+  if (r.status !== "ok" && r.status !== "error") return null;
+  const v = r.viewport && typeof r.viewport === "object" ? r.viewport : {};
+  if (r.status === "ok") return { status: "ok", phase: null, message: null, stack: null, viewport: { w: size(v.w), h: size(v.h) } };
+  const phase = (PHASES as readonly unknown[]).includes(r.phase) ? r.phase as Phase : "runtime";
+  return { status: "error", phase, message: cut(r.message, MESSAGE_MAX) ?? "It stopped without saying why.", stack: cut(r.stack, STACK_MAX), viewport: { w: size(v.w), h: size(v.h) } };
+}
+
+/** Whether this device writes reports into this vault: the person's own, one it may change, not shared, and reachable. */
+export function reportsInto(rec: VaultRecord, online: boolean = typeof navigator === "undefined" || navigator.onLine !== false): boolean {
+  return online && isMine(rec) && covers(levelIn(rec.scope, rec.vault), "write") && !sharedOn(rec.issuer).some((s) => s.name === rec.vault) && !unreachable(rec.key);
+}
+
+/** The fields and body a report is written with. */
+export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash">, r: FrameReport, at: Date, device: string): { fields: Record<string, unknown>; body: string } {
+  const fields = { applet: t.slug, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, reported_at: at.toISOString(), device };
+  const head = r.status === "ok" ? `It ran on ${device}: it drew, and nothing went wrong.` : `It stopped on ${device} (${r.phase}): ${r.message}`;
+  const body = [`# ${t.slug}`, "", head, "", `- Code: \`${t.codeHash}\``, `- Screen: ${r.viewport.w}×${r.viewport.h}`, `- At: ${fields.reported_at}`,
+    ...(r.stack ? ["", "```", r.stack.replace(/```/g, "'''"), "```"] : []),
+    "", "Written by Parachute after the applet ran. Write the fix to the applet; the next run on a device updates this note."].join("\n");
+  return { fields, body };
+}
+
+type Row = { id: string; path?: string; updatedAt?: string; metadata?: Record<string, unknown> };
+/** Does the record already say this (the same code, the same outcome, the same words)? Then it isn't written again: an
+ *  applet opened every day that keeps working writes nothing after its first run. */
+export const saysAlready = (had: Record<string, unknown> | undefined, now: Record<string, unknown>) =>
+  !!had && (["applet", "status", "phase", "message", "code_hash"] as const).every((k) => (had[k] ?? null) === (now[k] ?? null));
+/** Write the report: the one record at its path, changed in place, or made. Straight to the hub, never the outbox.
+ *  Resolves to whether it wrote. */
+export async function writeReport(rec: VaultRecord, slug: string, rr: { fields: Record<string, unknown>; body: string }): Promise<boolean> {
+  // a vault of theirs they share with others: its door says so (vault/words.ts); asked only when there is something to write
+  if ((await readWords(rec))?.shared) return false;
+  const c = clientFor(rec);
+  const path = reportPath(slug);
+  const rows = await c.queryNotes({ pathPrefix: path, includeMetadata: true, limit: 5 }) as Row[];
+  const was = rows.find((r) => stripExt(r.path ?? "") === path);
+  if (was && saysAlready(was.metadata, rr.fields)) return false;
+  if (was) await c.updateNote(was.id, { content: rr.body, metadata: rr.fields, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
+  else await c.createNote({ path, content: rr.body, tags: [REPORT_TAG], metadata: rr.fields } as Parameters<typeof c.createNote>[0]);
+  return true;
+}
+
+/** The guard in front of the writer: which reports are written, and how often. `write` is never awaited by the caller,
+ *  and its failure is swallowed here. */
+export function createReporter(o: { write: (t: ReportTarget, r: FrameReport, at: Date) => Promise<unknown>; may: (rec: VaultRecord) => boolean; now?: () => number }) {
+  const now = o.now ?? Date.now;
+  const last = new Map<string, { sig: string; code: string; at: number }>();
+  return {
+    /** "written" once the write was started; else why not. */
+    report(t: ReportTarget, r: FrameReport): "written" | "not-here" | "same" | "too-soon" {
+      if (!t.slug || !o.may(t.rec)) return "not-here";
+      const key = `${t.rec.key}\u0000${t.slug}`;
+      const sig = [t.codeHash, r.status, r.phase ?? "", r.message ?? ""].join("\u0000");
+      const was = last.get(key), at = now();
+      if (was?.sig === sig) return "same";
+      if (was && was.code === t.codeHash && at - was.at < REPORT_EVERY_MS) return "too-soon";
+      last.set(key, { sig, code: t.codeHash, at });
+      void o.write(t, r, new Date(at)).catch(() => { /* best effort: dropped */ });
+      return "written";
+    },
+  };
+}
+
+/** This device's reporter: the applet screen hands it what each frame said. */
+export const deviceReporter = createReporter({ may: (rec) => reportsInto(rec), write: (t, r, at) => writeReport(t.rec, t.slug, reportRecord(t, r, at, deviceName())) });
