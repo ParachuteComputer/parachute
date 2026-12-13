@@ -240,7 +240,7 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
   // (under New, or not offered by the bundle) is listed on its own, saying whose part it is
   const here = new Set(all.filter((a) => !skip.has(a.noteId)).map((a) => a.noteId));
   const shown = all.filter((a) => !skip.has(a.noteId) && (!a.parent || !here.has(a.parent.noteId)));
-  const subsOf = (noteId: string, depth = 0): { a: FrameApplet; depth: number }[] => all.filter((x) => x.parent?.noteId === noteId).flatMap((a) => [{ a, depth: depth + 1 }, ...(depth < 4 ? subsOf(a.noteId, depth + 1) : [])]);
+  const subsOf = (noteId: string, depth = 0): { a: FrameApplet; depth: number }[] => all.filter((x) => x.parent?.noteId === noteId && !skip.has(x.noteId)).flatMap((a) => [{ a, depth: depth + 1 }, ...(depth < 4 ? subsOf(a.noteId, depth + 1) : [])]);
   const unreadable = applets?.ok ? (applets.unreadable ?? []) : [];
   const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
   useEffect(() => { if (applets) onCount(v.key, shown.length + unreadable.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, unreadable.length, brought.length, v.key, onCount]);
@@ -429,7 +429,7 @@ function AppletSheet({ v, a, onClose }: { v: FrameVault; a: FrameApplet; onClose
         <h2><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> {a.manifest.name} <span className="quiet">in {v.vault}</span></h2>
         <ul className="plain sheet-list">
           {/* (a sub-applet opens from its parent: never on start, docs/SUB-APPLETS.md) */}
-          {!theirs && (!a.parent || isHome) && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
+          {!theirs && !a.parent && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
           {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => bringIn(v.key, a.noteId))}>Bring into my Parachute</button></li>}
           {theirs && isBrought && <li className="quiet sheet-note">Brought into your Parachute.</li>}
         </ul>

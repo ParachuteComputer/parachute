@@ -11,6 +11,7 @@ import { appletNote, componentNote, fakeHub, type FakeHub, type FakeNote } from 
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { embedKey, embedSubject } from "../applet/embeds";
 import { codeHash } from "../applet/code";
+import { compositeHash } from "../applet/imports";
 import { dropAllKept } from "../vault/readCache";
 import { listVaults, originOf, type VaultRecord } from "../vault/store";
 import { forgetComponents } from "../applet/useComponents";
@@ -156,5 +157,19 @@ describe("an applet in a page's embed", { timeout: 20_000 }, () => {
     const k = Object.keys(review).find((x) => x.startsWith("__reactProps$"))!;
     await act(async () => { (review as unknown as Record<string, { onClick: (e: unknown) => void }>)[k].onClick({ isTrusted: true }); });
     expect(await screen.findByText(/Includes «Badge», a component from this vault/, undefined, WAIT)).toBeTruthy();
+  });
+
+  it("an applet's pointer pins its code with what it imports, as its own screen does: no change since it was brought in", async () => {
+    const shelf = `import Badge from "component:badge";\nexport default function Shelf() { return <Badge />; }`;
+    const badge = "export default function Badge() { return null; }";
+    hub.vaults.home.push(
+      appletNote("shelf", "Parachute/Applets/Shelf", shelf),
+      componentNote("badge", badge),
+      { id: "P-shelf", path: "Parachute/From/hub.example/home/applet-shelf", content: "Shelf", tags: ["parachute-pointer"],
+        metadata: { pointer: { hub: originOf(home.issuer), vault: home.vault, record: "A-shelf", kind: "applet", id: "shelf", name: "Shelf",
+          code: await compositeHash("tsx", shelf, [{ id: "badge", hash: await codeHash("tsx", badge) }]) } } },
+    );
+    page("P-shelf", "shelf");
+    expect(await screen.findByText("«Shelf» asks to run here.", undefined, WAIT)).toBeTruthy();
   });
 });

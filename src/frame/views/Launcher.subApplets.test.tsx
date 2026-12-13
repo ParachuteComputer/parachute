@@ -55,4 +55,11 @@ describe("Launcher sub-applets", () => {
     expect(within(rows[0]).getByText(/part of Reading/)).toBeTruthy();
     expect(within(rows[0]).queryByRole("button", { name: /Pin/ })).toBeNull();
   });
+
+  it("a sub-applet under New is listed there only, not again under its parent", async () => {
+    shared.newApplets = [{ vault: "home", noteId: "s1" }];
+    render(<MemoryRouter><Launcher /></MemoryRouter>);
+    const list = await screen.findByRole("list", { name: "Applets" });
+    expect(within(list).getAllByRole("listitem").map((r) => r.querySelector(".entry-name")?.textContent)).toEqual(["Recipes", "Reading"]);
+  });
 });

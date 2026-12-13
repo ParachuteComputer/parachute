@@ -15,7 +15,7 @@ import { buildKitSource } from "../applet/kits";
 import vaultClientSource from "virtual:vault-client-kit";
 import { codeHash, type CodeKind } from "../applet/code";
 import { buildPage } from "../applet/page";
-import { compositeHash, filesOf, importsOf } from "../applet/imports";
+import { compositeHash, filesFolder, filesOf, importsOf } from "../applet/imports";
 import { readImports, type Imported } from "../applet/resolveImports";
 import { readApplet } from "../applet/discovery";
 import { hubCheck } from "../services/hubs";
@@ -176,7 +176,7 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const mode = useGate();
   const selfTest = useSelfTestRun();
   const [place, setPlace] = useState<Place>({ state: "reading" });
-  /** `hash`: what its grant is keyed by (with what it imports); `pin`: its record's own code, as a pointer pins it */
+  /** `hash`: what its grant is keyed by (with what it imports); `pin`: its code as a pointer to it pins it */
   const [keys, setKeys] = useState<{ scope: string; hash: string; pin: string; props: Record<string, unknown> } | null>(null);
   const [asking, setAsking] = useState(false);
   const [broke, setBroke] = useState<"refused" | "offline" | null>(null);
@@ -188,13 +188,17 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const again = useRef(false);
   // (and what it imports: a change to a component it imports, in the vault that holds it, asks again too)
   const readBy = place.state === "found" ? { vault: place.found.rec.key, ref: place.found.readAs,
-    from: listVaults().filter((v) => place.found.imports.some((i) => i.vault === v.vault && i.host === hostOf(v.issuer))).map((v) => v.key) } : null;
+    // the vaults its components come from (their lists), the records read by id (a pointer's), and its own files' folder
+    from: listVaults().filter((v) => place.found.imports.some((i) => !i.id.startsWith("./") && i.vault === v.vault && i.host === hostOf(v.issuer))).map((v) => v.key),
+    records: place.found.imports.flatMap((i) => (i.record ? [i.record] : [])),
+    files: place.found.imports.some((i) => i.id.startsWith("./")) ? filesFolder(place.found.path).toLowerCase() : null } : null;
   useEffect(() => readBy ? onFresh((vault, read) => {
     const q = new URLSearchParams(read.slice(read.indexOf("?") + 1));
     const own = vault === readBy.vault && q.get("id") === readBy.ref;
-    const imported = readBy.from.includes(vault) && (q.get("tag") === "component" || q.has("id"));
-    if (own || imported) { again.current = true; setFresh((n) => n + 1); }
-  }) : undefined, [readBy?.vault, readBy?.ref, readBy?.from.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+    const imported = readBy.from.includes(vault) && (q.get("tag") === "component" || readBy.records.includes(q.get("id") ?? ""));
+    const file = vault === readBy.vault && !!readBy.files && q.get("path_prefix")?.toLowerCase() === readBy.files;
+    if (own || imported || file) { again.current = true; setFresh((n) => n + 1); }
+  }) : undefined, [readBy?.vault, readBy?.ref, readBy?.from.join(), readBy?.records.join(), readBy?.files]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let on = true;
     // found again (fresh): what is on the page stays until what was found replaces it
@@ -209,7 +213,10 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
       }
       if (p.state === "found") {
         const f = p.found, props = propsFor(f, embed.props);
-        const [scope, hash, pin] = await Promise.all([embedKey({ hub: originOf(f.rec.issuer), vault: f.rec.vault, record: f.noteId, allow: f.allow, props, app: f.app, applet: f.what === "applet" }), hashOf(f), codeHash(f.kind, f.source)]);
+        const [scope, hash, plainHash] = await Promise.all([embedKey({ hub: originOf(f.rec.issuer), vault: f.rec.vault, record: f.noteId, allow: f.allow, props, app: f.app, applet: f.what === "applet" }), hashOf(f), codeHash(f.kind, f.source)]);
+        // as each is brought in: an applet's pointer pins its code with what it imports (its screen's hash), a
+        // component's its record's own code (frameDeps.ts bringIn, addToHome.ts)
+        const pin = f.what === "applet" ? hash : plainHash;
         if (on) setKeys({ scope, hash, pin, props });
       }
       if (on) setPlace(p);
@@ -220,7 +227,7 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const found = place.state === "found" ? place.found : null;
   const status = found && keys ? grants.status(subject, keys.scope, keys.hash) : "none";
   const decision = found && keys ? runDecision(mode, status, grants.grantedUnder(subject)) : "ask";
-  // a pointer pins its record's own code (pointers.ts), never what it imports: that is in the grant's hash
+  // a pointer pins its code as it was brought in (an applet's with what it imports, a component's alone)
   const pinMoved = !!found?.pointer && !!keys && found.pointer.pointer.code !== keys.pin;
   const pageId = `${host.key}|${hostNote}`;
   // the page was stopped and no one frame could be named: what comes from someone else's vaults waits at Review

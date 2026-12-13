@@ -15,6 +15,8 @@ import { whoseOf } from "../vault/whose";
 import { marked } from "../vault/builtins";
 
 export type Imported = { id: string; name: string; vault: string; host: string; own: boolean; whose: "mine" | "theirs" | "trusted"; kind: "tsx" | "jsx"; source: string; hash: string;
+  /** a component's record, as it was read (its id): what tells an embed it changed (views/Embeds.tsx) */
+  record?: string;
   /** a file of its own (`./shelf`): when it was last written, to say which changed on the card */
   changedAt?: string | null };
 /** `newer`: what it imports was made for a newer app (level.ts): the applet says "Update Parachute to open …". */
@@ -119,7 +121,7 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   if (listed && !here) return { ok: false, error: `«${id}» couldn't be read` };
   if (here) {
     if (here.newer) return { ok: false, error: `«${here.component.name}», which it imports, was made for a newer Parachute: ${here.newer}`, newer: true };
-    return { ok: true, rec, imported: { id, name: here.component.name, vault: rec.vault, host: hostOf(rec.issuer), own: rec.key === host.key, whose: whoseOf(rec), kind: here.kind, source: here.source, hash: here.hash } };
+    return { ok: true, rec, imported: { id, name: here.component.name, vault: rec.vault, host: hostOf(rec.issuer), own: rec.key === host.key, whose: whoseOf(rec), kind: here.kind, source: here.source, hash: here.hash, record: here.noteId } };
   }
   pointerList.list ??= await readPointers().catch(() => []);
   const named = pointerList.list.filter((p) => p.pointer.kind === "component" && p.pointer.id === id);
@@ -141,7 +143,7 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   if (later) return { ok: false, error: `«${id}», which it imports, was made for a newer Parachute: ${later}`, newer: true };
   const c = parseComponent(((n.metadata ?? {}) as Record<string, unknown>).component);
   if (!c.ok) return { ok: false, error: `«${id}»'s fields are invalid: ${c.error}` };
-  return { ok: true, rec: from, imported: { id, name: c.component.name, vault: from.vault, host: hostOf(from.issuer), own: false, whose, kind: ext, source: body, hash: await codeHash(ext, body) } };
+  return { ok: true, rec: from, imported: { id, name: c.component.name, vault: from.vault, host: hostOf(from.issuer), own: false, whose, kind: ext, source: body, hash: await codeHash(ext, body), record: p.record } };
 }
 
 /** The card's lines for what an applet imports: each one, and stressed when it comes from another vault. */
