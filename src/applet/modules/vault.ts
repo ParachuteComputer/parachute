@@ -295,6 +295,8 @@ export const NOTE_DELETED = "This note was deleted";
 /** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
  *  wrote the applet learns the cause (11-29 walk: a type the card didn't name came back as "Vault rejected the token"). */
 const NOT_NAMED = "This applet's card doesn't let it give a record that type or tag: name it in fields.opens for this folder";
+const NOT_READABLE = "That folder is not one this applet may read: its card's access gives it read on its folders";
+const CANT_READ = "This applet's card doesn't let it read records: give it read on a folder in its access";
 const CANT_ADD = "This applet's card doesn't let it add records: give it create on a folder in its access";
 const NOT_ADDABLE = "That path is not in a folder this applet may add to: its card's access gives it create on its folders";
 const CANT_CHANGE = "This applet's card doesn't let it change records: give it update on a folder in its access";
@@ -725,7 +727,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const asked = q.get("path_prefix");
     if (asked) {
       const sp = safePrefix(asked);
-      if (!sp || !folderWithin(granted, sp) || !canSealedAppletRead(sp)) return fail(403, "out_of_scope");
+      if (!sp || !folderWithin(granted, sp) || !canSealedAppletRead(sp)) return fail(403, "out_of_scope", NOT_READABLE);
       prefixes = [sp];
     }
     const content = q.get("include_content") === "true";
@@ -2137,7 +2139,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         async run(req: FetchParams, scopes, ctx) {
           const granted = scopes["vault.read"] ?? [];
           if (req.method !== "GET" && req.method !== "POST" && req.method !== "PATCH") return fail(405, "method_not_allowed");
-          if (req.method === "GET" && !granted.length) return fail(403, "not_granted");
+          if (req.method === "GET" && !granted.length) return fail(403, "not_granted", CANT_READ);
           if (!req.path.startsWith("/") || req.path.startsWith("//") || /[\\\u0000-\u001f]/.test(req.path)) return fail(400, "bad_request" as ErrorCode);
           const cut = req.path.indexOf("?");
           const pathname = cut < 0 ? req.path : req.path.slice(0, cut);
