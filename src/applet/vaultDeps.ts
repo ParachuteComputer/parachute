@@ -142,7 +142,8 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
           }
         : undefined;
       // the name it came with, for the attachment to show (core and cloud keep it as `original_name`, T-700 R2)
-      const shownName = meta?.name !== undefined ? originalName(up).original_name ?? bareName(meta.name) : undefined;
+      // (the name the applet gave, as the answer carries it; the hub's clean copy when that comes out empty)
+      const shownName = meta?.name !== undefined ? bareName(meta.name) || originalName(up).original_name : undefined;
       const a = await c.addAttachment(id, {
         path: up.path,
         mimeType: type,

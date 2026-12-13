@@ -57,14 +57,15 @@ export function OutboxLine() {
  *  what a vault refused (a sign-in that reads only, or was refused: 401/403) goes only once the person signs in again
  *  with write, and what it refused for good, or that changed meanwhile, only once they say what to do. */
 export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly OutboxItem[]): string {
-  const signIn = needs.some((i) => i.state === "needs-sign-in");
+  const signIn = needs.some((i) => i.state === "needs-sign-in"), choose = needs.some((i) => i.state !== "needs-sign-in");
   if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
-  if (!waiting.length) return signIn && needs.every((i) => i.state === "needs-sign-in")
-    ? "Kept on this device. It goes once you sign in again with write access."
-    : "Kept on this device. What needs you goes only once you choose what to do with it.";
-  return signIn
-    ? "Kept on this device. What waits goes when your vault can be reached; what needs a sign-in, once you sign in again with write access."
-    : "Kept on this device. What waits goes when your vault can be reached; what needs you, once you choose what to do with it.";
+  const parts = [
+    ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
+    ...(signIn ? [`${waiting.length || choose ? "what needs a sign-in goes" : "it goes"} once you sign in again with write access`] : []),
+    ...(choose ? ["what needs you goes only once you choose what to do with it"] : []),
+  ];
+  const said = parts.join("; ");
+  return `Kept on this device. ${said[0]!.toUpperCase()}${said.slice(1)}.`;
 }
 
 /** Waiting to send: what waits, what needs the person, what went this week. */

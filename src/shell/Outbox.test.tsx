@@ -55,7 +55,10 @@ describe("the sheet's first line (T-700 R2)", () => {
     expect(line).not.toContain("when it can be reached");
   });
   it("both: each said as it is", async () => {
-    expect(await open("waiting", "needs-sign-in")).toBe("Kept on this device. What waits goes when your vault can be reached; what needs a sign-in, once you sign in again with write access.");
+    expect(await open("waiting", "needs-sign-in")).toBe("Kept on this device. What waits goes when your vault can be reached; what needs a sign-in goes once you sign in again with write access.");
+  });
+  it("all three: none left unsaid", async () => {
+    expect(await open("waiting", "needs-sign-in", "conflict")).toBe("Kept on this device. What waits goes when your vault can be reached; what needs a sign-in goes once you sign in again with write access; what needs you goes only once you choose what to do with it.");
   });
   it("refused: it waits on the person's choice", async () => {
     expect(await open("rejected")).toBe("Kept on this device. What needs you goes only once you choose what to do with it.");

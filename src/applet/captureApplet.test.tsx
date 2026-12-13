@@ -340,6 +340,13 @@ describe("The list of captures", () => {
     await waitFor(() => expect(list.textContent).toContain("Speaker 1: we ship on Friday"));
     expect(list.textContent).not.toMatch(/\*\*|`/);
   });
+  it("a name with marks in it (snake_case) is taken off the second line whole", async () => {
+    make({ path: "Inbox/snake_case", body: "snake_case details here" });
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(list.textContent).toContain("details here"));
+    expect(list.textContent).not.toContain("case details");
+  });
 });
 
 describe("A voice note whose words don't come", () => {

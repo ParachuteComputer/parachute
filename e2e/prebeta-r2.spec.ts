@@ -4,7 +4,7 @@
 //   3. an applet's Attach offline says it can't attach while offline (never the card's out_of_scope), and its read of a
 //      folder outside its card says out_of_scope in words (not "Vault rejected the token")
 //   4. Capture's list: a row's second line reads without its markdown (**Speaker 1:** reads Speaker 1:)
-//   5. a vault whose transcription is turned off says Off in Settings
+//   5. a vault whose transcription is turned off says so in Capture, and Off in Settings
 import { expect, test, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 
@@ -140,14 +140,30 @@ test("Capture's list: a row's second line has no markdown marks (a Meeting's **S
   await shot(page, "04-capture-second-line");
 });
 
-test("a vault whose transcription is turned off (state: off) says Off in Settings", async ({ page }) => {
+test("a vault whose transcription is turned off (state: off) says so in Capture, and Off in Settings", async ({ page }) => {
   test.setTimeout(60_000);
+  const h = hubState();
+  const info = await fetch(`${h.origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${h.token}` } });
+  test.skip(!info.ok, "a hub before GET /api/vault (core 0.8) says nothing of transcription");
   // these hubs have no engine (state: unavailable); the answer says off, as a hub with TRANSCRIPTION_ENGINE=off does
   await page.route(new RegExp(`/vault/${VAULT}/api/vault(\\?|$)`), async (route) => {
     const res = await route.fetch();
     const body = await res.json() as Record<string, unknown>;
     await route.fulfill({ response: res, json: { ...body, transcription: { enabled: false, state: "off" } } });
   });
+  // Capture, before recording: off said as off
+  await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
+  await expect(ui(page).getByText("Transcription is off on this Parachute. Recordings are still saved.")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "05-capture-transcription-off");
+  // and in Settings, on the vault's row: read where the app reads the vault's shape at start (a hub that says its
+  // schema_version; on core 0.8 Settings shows only what this visit has read, and a fresh page has read nothing)
+  if (typeof (await info.json() as { schema_version?: unknown }).schema_version !== "number") {
+    test.info().annotations.push({ type: "skipped", description: "Settings half: a hub with no schema_version (core 0.8) is read only when a screen asks" });
+    return;
+  }
   await page.goto("/settings/vaults");
-  await expect(page.getByText("Transcription: Off").first()).toBeAttached({ timeout: 30_000 });
+  const row = page.locator("li.vault-row", { hasText: VAULT }).first();
+  await row.locator("summary").click();
+  await expect(row.getByText("Transcription: Off")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "06-settings-transcription-off");
 });

@@ -67,7 +67,8 @@ const metaOf = (r: Rec, text: string) => {
   const name = nameOf(r);
   const all = flat(lines.join(" ")), said = flat(name);
   if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) return (lines[0] ?? "").slice(0, 140);
-  let left = name.split(/\s+/).filter(Boolean).length;
+  // (counted as the lines' words are: their marks gone, so a name like snake_case is two)
+  let left = said.split(" ").filter(Boolean).length;
   for (const [i, line] of lines.entries()) {
     const words = line.split(/\s+/).filter(Boolean);
     let k = 0;
