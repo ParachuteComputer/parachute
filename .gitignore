@@ -25,3 +25,6 @@ dist-web/
 scripts/ios-drive/ParachuteDrive.xcodeproj
 ios-drive/
 __pycache__/
+dist-bench/
+test-results-bench/
+playwright-report-bench/

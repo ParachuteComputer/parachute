@@ -1,0 +1,109 @@
+// @vitest-environment node
+// The guards have teeth (T-721 audit §4.4 #4): each check that holds an applet's seal or its fit on an older WebView is
+// first shown to pass on what ships, then given one concrete break (a mutation) and shown to fail on it. A guard that
+// stayed green on its mutation would be theatre. Ten mutations, each against the real validator:
+//   the frame's content policy (seal.testlib.ts frameCspFindings, over srcdoc.ts FRAME_CSP)      1–3
+//   the frame's sandbox, devices and referrer (frameTagFindings / noDevicesFindings, over every <iframe> in src and NO_DEVICES)  4–6
+//   what an applet's record may ask for and import (check.ts checkAppletRecord, tiers.ts manifestRuleError)  7–8
+//   the CSS inside a frame on the Daylight DC-1 (kit/oldWebviewCss.testlib.ts unguardedModernCss)  9–10
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { FRAME_CSP, NO_DEVICES } from "./srcdoc";
+import { frameCspFindings, frameTagFindings, noDevicesFindings } from "./seal.testlib";
+import { checkAppletRecord, type AppletRecordInput } from "./check";
+import { manifestRuleError } from "./tiers";
+import { unguardedModernCss } from "../kit/oldWebviewCss.testlib";
+
+const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? sources(p) : /\.tsx$/.test(f) && !/\.test\.tsx$/.test(f) ? [p] : []; });
+}
+/** Every <iframe …> the app draws, as written. */
+const FRAMES = sources("src").flatMap((p) => [...readFileSync(p, "utf8").matchAll(/<iframe\b[^>]*>/g)].map((m) => ({ p, tag: m[0] })));
+const APPLET_FRAME = FRAMES.find((f) => f.p.endsWith("src/applet/frame.tsx"))!.tag;
+
+/** Starter as it ships (applets/starter.json, applets/starter.tsx): a clean record to break. */
+function starter(): AppletRecordInput {
+  const meta = JSON.parse(read("applets/starter.json")) as Omit<AppletRecordInput, "body">;
+  return { path: meta.path, extension: meta.extension, types: meta.types, fields: meta.fields, body: read("applets/starter.tsx") };
+}
+const withAccess = (r: AppletRecordInput, path: string): AppletRecordInput => ({ ...r, fields: { ...r.fields, access: [{ vault: "here", allow: [{ path, verbs: ["read", "update"] }] }] } });
+
+/** A rule of the kind the kit ships (parts.css), with its vh fallback, and the same without it. */
+const DVH_OK = ".pa-drawer { max-height: 86vh; max-height: 86dvh; }";
+const DVH_NO_FALLBACK = ".pa-drawer { max-height: 86dvh; }";
+
+describe("the seal's guards pass on what ships", () => {
+  it("the frame's content policy", () => { expect(frameCspFindings(FRAME_CSP)).toEqual([]); });
+  it("the devices it is refused", () => { expect(noDevicesFindings(NO_DEVICES)).toEqual([]); });
+  it("every <iframe> the app draws", () => {
+    expect(FRAMES.length).toBeGreaterThanOrEqual(3);
+    expect(FRAMES.flatMap((f) => frameTagFindings(f.tag).map((w) => `${f.p}: ${w}`))).toEqual([]);
+  });
+  it("Starter's record and code", async () => { expect((await checkAppletRecord(starter())).errors).toEqual([]); });
+  it("a dvh with its vh fallback", () => { expect(unguardedModernCss(DVH_OK)).toEqual([]); });
+});
+
+describe("each guard goes red on its mutation", () => {
+  it("1. the frame's policy without connect-src 'none' (the frame could reach the network)", () => {
+    expect(frameCspFindings(FRAME_CSP.replace("connect-src 'none'; ", ""))).toContain("connect-src is missing");
+    expect(frameCspFindings(FRAME_CSP.replace("connect-src 'none'", "connect-src https:"))).toContain("connect-src allows https:");
+  });
+
+  it("2. the frame's policy without default-src 'none' (every directive not named would load from anywhere)", () => {
+    expect(frameCspFindings(FRAME_CSP.replace("default-src 'none'; ", ""))).toContain("default-src is missing");
+    expect(frameCspFindings(`${FRAME_CSP}; worker-src https:`)).toContain("worker-src https: widens default-src 'none'");
+  });
+
+  it("3. the frame's policy allowing eval (a hostile applet could build code from strings)", () => {
+    expect(frameCspFindings(FRAME_CSP.replace("script-src 'unsafe-inline'", "script-src 'unsafe-inline' 'unsafe-eval'"))).toContain("script-src allows 'unsafe-eval'");
+  });
+
+  it("4. an applet frame given allow-same-origin (it would share the page's origin: its storage, its keys)", () => {
+    const mutated = APPLET_FRAME.replace('sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin"');
+    expect(mutated).not.toBe(APPLET_FRAME);
+    expect(frameTagFindings(mutated)).toContain('sandbox is "allow-scripts allow-same-origin", not "allow-scripts"');
+  });
+
+  it("5. an applet frame without referrerPolicy=\"no-referrer\" (its requests would name the page)", () => {
+    const mutated = APPLET_FRAME.replace(' referrerPolicy="no-referrer"', "");
+    expect(mutated).not.toBe(APPLET_FRAME);
+    expect(frameTagFindings(mutated)).toContain('no referrerPolicy="no-referrer"');
+  });
+
+  it("6. the devices policy without microphone 'none' (a frame could take the microphone itself)", () => {
+    expect(noDevicesFindings(NO_DEVICES.replace("microphone 'none'; ", ""))).toEqual(["microphone isn't refused"]);
+    expect(frameTagFindings(APPLET_FRAME.replace(" allow={NO_DEVICES}", ""))).toContain("its devices aren't refused (allow={NO_DEVICES})");
+  });
+
+  it("7. a record widened to Parachute/Approvals/ (the trust records)", async () => {
+    expect(manifestRuleError("Parachute/Approvals/")).toMatch(/trust records/);
+    const r = await checkAppletRecord(withAccess(starter(), "Parachute/Approvals/"));
+    expect(r.ok).toBe(false);
+    expect(r.errors.join("\n")).toMatch(/trust records/);
+  });
+
+  it("8. code that imports a package the frame doesn't give (an npm import)", async () => {
+    const s = starter();
+    const r = await checkAppletRecord({ ...s, body: `import chunk from "lodash/chunk";\n${s.body}\nexport const rows = chunk([1, 2, 3], 2);\n` });
+    expect(r.ok).toBe(false);
+    expect(r.errors.join("\n")).toMatch(/unsupported import "lodash\/chunk"/);
+  });
+
+  it("9. a dvh with its vh fallback dropped (the Daylight blank band: the old WebView keeps no height at all)", () => {
+    expect(unguardedModernCss(DVH_NO_FALLBACK).map((f) => f.what)).toEqual(["viewport-unit"]);
+    // and with var() beside it, where even a fallback is clobbered (IACVT) unless @supports guards it
+    expect(unguardedModernCss(".a { min-height: calc(100vh - var(--bar)); min-height: calc(100dvh - var(--bar)); }").map((f) => f.what)).toEqual(["viewport-unit"]);
+  });
+
+  it("10. an unguarded :has() rule, or a color-mix() custom property, slipped into the kit's CSS", () => {
+    const parts = read("src/kit/parts.css");
+    const known = new Set(unguardedModernCss(parts).filter((f) => f.what === "has").map((f) => f.where));
+    expect(unguardedModernCss(parts, known)).toEqual([]);
+    const slipped = `${parts}\n.pa-card:has(img) { padding: 0; }\n.pa-card { --pa-tint: color-mix(in srgb, var(--accent) 20%, transparent); }`;
+    expect(unguardedModernCss(slipped, known).map((f) => `${f.what}: ${f.where}`)).toEqual(["has: .pa-card:has(img)", "custom-property: .pa-card"]);
+    // guarded, both are fine
+    expect(unguardedModernCss("@supports selector(:has(a)) { .pa-card:has(img) { padding: 0; } } @supports (color: color-mix(in srgb, red, red)) { .pa-card { --pa-tint: color-mix(in srgb, var(--accent) 20%, transparent); } }")).toEqual([]);
+  });
+});
