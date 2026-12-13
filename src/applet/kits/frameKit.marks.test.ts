@@ -48,4 +48,15 @@ describe("the frame marks what :has() would read", () => {
     expect(rows[1].classList.contains("pa-has-mark")).toBe(false);
     expect(doc.querySelector(".pa-list")!.classList.contains("pa-has-marks")).toBe(false);
   });
+
+  it("leaves a class the applet set itself, and settles on a row that is its own mark", async () => {
+    const doc = frame(`<div class="pa-list pa-has-marks"><div class="pa-row pa-row-mark">✓</div></div>`);
+    await settle();
+    const row = doc.querySelector(".pa-row")!;
+    expect(row.classList.contains("pa-has-mark")).toBe(true);
+    row.remove();
+    await settle();
+    // the list's class was the applet's: it stays, marks or no marks
+    expect(doc.querySelector(".pa-list")!.classList.contains("pa-has-marks")).toBe(true);
+  });
 });

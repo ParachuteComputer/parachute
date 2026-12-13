@@ -1325,17 +1325,24 @@ export const FRAME_KIT = String.raw`(function () {
       var root = document.documentElement;
       if (!root || !root.classList || typeof document.getElementsByClassName !== "function" || typeof MutationObserver !== "function") return;
       var pages = document.getElementsByClassName("pa-page"), marks = document.getElementsByClassName("pa-row-mark");
-      var marked = document.getElementsByClassName("pa-has-mark"), listed = document.getElementsByClassName("pa-has-marks");
       var noHas = !(window.CSS && CSS.supports && CSS.supports("selector(:has(a))"));
-      // a class is set or taken off only when it changes, so the observer's own change ends there
-      var mark = function (el, cls, on) { if (el && el.classList.contains(cls) !== on) el.classList.toggle(cls, on); };
-      var sync = function () {
-        mark(root, "pa-has-page", pages.length > 0);
-        if (!noHas) return;
-        var k;
-        for (k = marked.length - 1; k >= 0; k--) if (!marked[k].getElementsByClassName("pa-row-mark").length) mark(marked[k], "pa-has-mark", false);
-        for (k = listed.length - 1; k >= 0; k--) if (!listed[k].getElementsByClassName("pa-row-mark").length) mark(listed[k], "pa-has-marks", false);
-        for (k = 0; k < marks.length; k++) { mark(marks[k].closest(".pa-row"), "pa-has-mark", true); mark(marks[k].closest(".pa-list"), "pa-has-marks", true); }
+      // the rows and lists this frame marked itself: only these are ever let go (a class the applet set stays its own)
+      var mine = { "pa-has-mark": new Set(), "pa-has-marks": new Set() };
+      var holds = function (el, cls) { return el && el.classList.contains(cls); };
+      var near = function (rec) { var t = rec.target; return rec.type !== "attributes" || holds(t, "pa-row") || holds(t, "pa-list") || holds(t, "pa-row-mark"); };
+      var sync = function (records) {
+        if (holds(root, "pa-has-page") !== pages.length > 0) root.classList.toggle("pa-has-page", pages.length > 0);
+        if (!noHas || (records && !records.some(near))) return;
+        var want = { "pa-has-mark": new Set(), "pa-has-marks": new Set() };
+        for (var k = 0; k < marks.length; k++) {
+          var row = marks[k].closest(".pa-row"), list = marks[k].closest(".pa-list");
+          if (row) want["pa-has-mark"].add(row);
+          if (list) want["pa-has-marks"].add(list);
+        }
+        Object.keys(want).forEach(function (cls) {
+          mine[cls].forEach(function (el) { if (!want[cls].has(el)) { mine[cls].delete(el); if (holds(el, cls)) el.classList.remove(cls); } });
+          want[cls].forEach(function (el) { if (!holds(el, cls)) { el.classList.add(cls); mine[cls].add(el); } });
+        });
       };
       sync();
       // on the DC-1 a class an applet's own render rewrites (React setting className) is put back too
