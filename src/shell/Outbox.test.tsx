@@ -38,6 +38,33 @@ describe("the foot line", () => {
   });
 });
 
+describe("the sheet's first line (T-700 R2)", () => {
+  const open = async (...states: OutboxItem["state"][]) => {
+    await store.put(item(states[0]!));
+    for (const st of states.slice(1)) await store.put(item(st));
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /waiting to send|need/ }));
+    return screen.getByRole("dialog", { name: "Waiting to send" }).querySelector("p.quiet")!.textContent;
+  };
+  it("only waiting: it goes when the vault can be reached", async () => {
+    expect(await open("waiting")).toBe("Kept on this device. It goes to your vault when it can be reached.");
+  });
+  it("held for a sign-in with write (a 401 or 403): no promise it goes by itself", async () => {
+    const line = await open("needs-sign-in");
+    expect(line).toBe("Kept on this device. It goes once you sign in again with write access.");
+    expect(line).not.toContain("when it can be reached");
+  });
+  it("both: each said as it is", async () => {
+    expect(await open("waiting", "needs-sign-in")).toBe("Kept on this device. What waits goes when your vault can be reached; what needs a sign-in goes once you sign in again with write access.");
+  });
+  it("all three: none left unsaid", async () => {
+    expect(await open("waiting", "needs-sign-in", "conflict")).toBe("Kept on this device. What waits goes when your vault can be reached; what needs a sign-in goes once you sign in again with write access; what needs you goes only once you choose what to do with it.");
+  });
+  it("refused: it waits on the person's choice", async () => {
+    expect(await open("rejected")).toBe("Kept on this device. What needs you goes only once you choose what to do with it.");
+  });
+});
+
 function Guarded({ v, out }: { v: VaultRecord; out: (v: VaultRecord) => void }) {
   const g = useSignOutGuard(out);
   return <>{g.sheet}<button type="button" onClick={() => g.ask(v)}>Sign out</button></>;

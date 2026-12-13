@@ -288,11 +288,15 @@ const goneOnline = (e: unknown): boolean => {
   const o = e as { status?: unknown; name?: unknown; message?: unknown };
   return o.status === 404 || o.name === "VaultNotFoundError" || (typeof o.message === "string" && /\bnot.?found\b|\b404\b/i.test(o.message));
 };
+/** An attach while the vault is out of reach (T-700 R2). */
+export const ATTACH_OFFLINE = "Can't attach while offline. Try again once you're back online.";
 /** A change to a record the hub says is gone, said as that rather than as being offline (T-700). */
 export const NOTE_DELETED = "This note was deleted";
 /** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
  *  wrote the applet learns the cause (11-29 walk: a type the card didn't name came back as "Vault rejected the token"). */
 const NOT_NAMED = "This applet's card doesn't let it give a record that type or tag: name it in fields.opens for this folder";
+const NOT_READABLE = "That folder is not one this applet may read: its card's access gives it read on its folders";
+const CANT_READ = "This applet's card doesn't let it read records: give it read on a folder in its access";
 const CANT_ADD = "This applet's card doesn't let it add records: give it create on a folder in its access";
 const NOT_ADDABLE = "That path is not in a folder this applet may add to: its card's access gives it create on its folders";
 const CANT_CHANGE = "This applet's card doesn't let it change records: give it update on a folder in its access";
@@ -723,7 +727,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const asked = q.get("path_prefix");
     if (asked) {
       const sp = safePrefix(asked);
-      if (!sp || !folderWithin(granted, sp) || !canSealedAppletRead(sp)) return fail(403, "out_of_scope");
+      if (!sp || !folderWithin(granted, sp) || !canSealedAppletRead(sp)) return fail(403, "out_of_scope", NOT_READABLE);
       prefixes = [sp];
     }
     const content = q.get("include_content") === "true";
@@ -1078,13 +1082,20 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     }
   }
 
+  /** The note to attach to couldn't be read: out of reach is said as that (a file is never kept for later here: it is
+   *  judged on the note as the hub has it now, and half an upload kept offline is worse than none), never as the card's
+   *  refusal (T-700 R2: offline, Attach said "only to notes it may change"). */
+  const attachUnread = (e: unknown) => e instanceof ContractError ? e
+    : isOfflineFailure(e) ? new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE)
+    : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+
   /** Single shared implementation behind `vault.attach` (bytes), keeping real file names and image dimensions. */
   async function attachBytesImpl(v: AttachBytesParams, scopes: Resolved, ctx: CallCtx): Promise<Attachment & { transcribe: boolean }> {
     if (!deps.attach) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
     const folders = scopes["vault.update"] ?? [];
     ctx.charge(1);
     let note: VaultNote;
-    try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+    try { note = await deps.getNote(v.noteId); } catch (e) { throw attachUnread(e); }
     // judged as a PATCH is: on the note as read now, never a code note or one the app guards
     if (!writable(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
@@ -1098,7 +1109,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
         }
       : undefined;
-    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, refusedWords(e)); });
+    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, isOfflineFailure(e) ? ATTACH_OFFLINE : refusedWords(e)); });
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const path = a.path;
@@ -1126,7 +1137,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (!chosen) throw new ContractError(ERROR_CODES.outOfScope, "only a file picked on this screen");
     ctx.charge(1);
     let note: VaultNote;
-    try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+    try { note = await deps.getNote(v.noteId); } catch (e) { throw attachUnread(e); }
     if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
     const dims = fileKind({ mimeType: chosen.type, name: chosen.name }) === "image" && chosen.file && typeof chosen.file.slice === "function"
@@ -1236,7 +1247,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     // the file: one attached to a record it reads, as the hub lists it now
     ctx.charge(1);
     let from: VaultNote;
-    try { from = await deps.getNote(v.from); } catch (e) { if (e instanceof ContractError) throw e; throw notAttached(); }
+    try { from = await deps.getNote(v.from); } catch (e) { if (e instanceof ContractError) throw e; throw isOfflineFailure(e) ? attachUnread(e) : notAttached(); }
     if (!readable(scopes["vault.read"] ?? [], from)) throw notAttached();
     let had: unknown[];
     try { had = await lists(from.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
@@ -1249,7 +1260,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     // the record it goes onto: judged as attach is, on the note as read now
     ctx.charge(1);
     let note: VaultNote;
-    try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+    try { note = await deps.getNote(v.noteId); } catch (e) { throw attachUnread(e); }
     if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     // there already: nothing to do (a save that attaches each time it is made stays one attachment)
     let has: unknown[];
@@ -2128,7 +2139,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         async run(req: FetchParams, scopes, ctx) {
           const granted = scopes["vault.read"] ?? [];
           if (req.method !== "GET" && req.method !== "POST" && req.method !== "PATCH") return fail(405, "method_not_allowed");
-          if (req.method === "GET" && !granted.length) return fail(403, "not_granted");
+          if (req.method === "GET" && !granted.length) return fail(403, "not_granted", CANT_READ);
           if (!req.path.startsWith("/") || req.path.startsWith("//") || /[\\\u0000-\u001f]/.test(req.path)) return fail(400, "bad_request" as ErrorCode);
           const cut = req.path.indexOf("?");
           const pathname = cut < 0 ? req.path : req.path.slice(0, cut);

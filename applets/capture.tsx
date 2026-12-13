@@ -60,12 +60,15 @@ const nameOf = (r: Rec) => {
   if (n && !ULID.test(n)) return n;
   return firstOf(r) || "Note";
 };
+/** A line as read, its markdown marks gone as firstOf takes them (a Meeting's `**Speaker 1:**` reads Speaker 1:). */
+const unmarked = (l: string) => l.replace(/[#*_`>]/g, " ").replace(/\s+/g, " ").trim();
 const metaOf = (r: Rec, text: string) => {
-  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = text.split("\n").map(unmarked).filter(Boolean);
   const name = nameOf(r);
   const all = flat(lines.join(" ")), said = flat(name);
   if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) return (lines[0] ?? "").slice(0, 140);
-  let left = name.split(/\s+/).filter(Boolean).length;
+  // (counted as the lines' words are: their marks gone, so a name like snake_case is two)
+  let left = said.split(" ").filter(Boolean).length;
   for (const [i, line] of lines.entries()) {
     const words = line.split(/\s+/).filter(Boolean);
     let k = 0;

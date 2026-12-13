@@ -1040,6 +1040,32 @@ describe("vaults.queue: a write kept for later is judged as vaults.create / upda
     await m.call({ id: "01KQOWNCREATE0000000000000", body: "more words", if_updated_at: "2026-12-10T00:00:00.000Z" });
     expect(m.queued).toEqual([expect.objectContaining({ kind: "change", id: "01KQOWNCREATE0000000000000", path: "Notes/mine", base: null })]);
   });
+  it("offline, a note opened online (its read kept with its words) takes a change into the outbox (T-700 R2)", async () => {
+    const id = "01KQ0000000000000000000005";
+    const note = { id, path: "Notes/Soup", body: "Leeks.", body_rev: "r1", types: [], tags: [], fields: {}, createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" };
+    const asked: string[] = [];
+    const deps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "c", view: null, reach: "anyone" }],
+      door: async () => "records",
+      async request() { throw Object.assign(new Error("Failed to fetch"), { status: 0 }); },
+      // the read cache, offline: only the read the Vault made when it opened the note (with its words) is kept
+      async read(_v: string, path: string) {
+        if (path.startsWith("/types")) return [];
+        asked.push(path);
+        if (path === `/records/${id}?include_links=true`) return note;
+        throw Object.assign(new Error("Failed to fetch"), { status: 0 });
+      },
+      outbox: { async queue(_v: string, w: Record<string, unknown>) { queued.push(w); return { id: "01KQQ000000000000000000000", vault: "home", record: id, kind: "change", path: "Notes/Soup", state: "waiting", madeAt: "2026-12-10T00:00:00.000Z", last: null }; },
+        list: () => [], ownCreate: () => null, subscribe() { return () => {}; } },
+      emit() {},
+    } as unknown as VaultsDeps;
+    const queued: Record<string, unknown>[] = [];
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    const r = await router.call("vaults", "queue", { vault: "home", bytes: enc({ record: { id, body: "Leeks and thyme." } }) }, {}, { charge() {}, closed: () => false });
+    expect(r).toMatchObject({ id, waiting: true });
+    expect(queued).toEqual([expect.objectContaining({ kind: "change", id, path: "Notes/Soup", body: "Leeks and thyme.", base: { updatedAt: "2026-12-10T00:00:00.000Z", bodyRev: "r1" } })]);
+    expect(asked).toEqual([`/records/${id}?include_links=true&include_body=false`, `/records/${id}?include_links=true`]);
+  });
   it("a change to a record the hub answers is gone (online) is said as deleted, not as offline (T-700)", async () => {
     const m = make();
     await expect(m.call({ id: "01KQ0000000000000000000009", body: "new words" })).rejects.toThrow(/^not_found: this note was deleted$/);

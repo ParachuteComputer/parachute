@@ -78,7 +78,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
       const groups = [...by.values()].sort((a, b) => b.length - a.length).map((ls) => ({
         relationship: ls[0].relationship, via: ls[0].via, count: Math.min(ls.length, 100), ...(ls.length > 5 ? { more: true } : {}),
         items: ls.slice(0, 5).map((l) => { const far = records.get((dir === "out" ? l.to : l.from) ?? ""); return far
-          ? { id: far.id, path: far.path, ...(titled(far) ? { title: titled(far) } : {}), types: far.types, written: l.written, state: "bound", ...(l.metadata ? { metadata: l.metadata } : {}) }
+          ? { id: far.id, path: far.path, ...(titled(far) ? { title: titled(far) } : {}), ...(far.types.length ? { types: far.types } : {}), written: l.written, state: "bound", ...(l.metadata ? { metadata: l.metadata } : {}) }
           : { id: null, written: l.written, state: "missing" }; }),
       }));
       return { groups: groups.slice(0, 12), also: Math.max(0, groups.length - 12) };

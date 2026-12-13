@@ -22,6 +22,12 @@ const row = (n: { id: string; path?: string | null; extension?: string | null; u
   return { id: n.id, path: n.path ?? null, extension: n.extension ?? null, updatedAt: n.updatedAt ?? null, ...(own.length ? { types: own } : {}) };
 };
 
+/** The cleaned name a hub's upload answer gives back (core and cloud since T-700: `original_name`), when it gives one. */
+const originalName = (r: unknown): { original_name?: string } => {
+  const n = r && typeof r === "object" ? (r as { original_name?: unknown }).original_name : undefined;
+  return typeof n === "string" && n.trim() ? { original_name: n.trim() } : {};
+};
+
 /** The reads, on a client. */
 const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query"> => ({
   listPaths: async (prefix, limit = 500) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), orderBy: "updated_at", sort: "desc", limit })).map((n) => row(n as never)),
@@ -135,9 +141,13 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
             ...(meta.seconds !== undefined ? { seconds: meta.seconds } : {}),
           }
         : undefined;
+      // the name it came with, for the attachment to show (core and cloud keep it as `original_name`, T-700 R2)
+      // (the hub's clean copy of the name it went up under, with the extension its type is served by; else that name)
+      const shownName = meta?.name !== undefined ? originalName(up).original_name ?? filename : undefined;
       const a = await c.addAttachment(id, {
         path: up.path,
         mimeType: type,
+        ...(shownName ? { original_name: shownName } : {}),
         ...(transcribe ? { transcribe: true } : {}),
         ...diarizeHint(meta?.diarize, type),
         ...(extraMeta ? { metadata: extraMeta } : {}),
@@ -171,10 +181,10 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
             if (loaded >= total) { clearTimeout(still); still = setTimeout(() => stop.abort(), 5 * STALL_MS); } else moved();
             onSent(loaded);
           } })
-            .then((r) => resolve({ path: r.path }), (e: unknown) => reject(stop.signal.aborted ? Object.assign(new Error("the connection stalled"), { status: 0 }) : e))
+            .then((r) => resolve({ path: r.path, ...originalName(r) }), (e: unknown) => reject(stop.signal.aborted ? Object.assign(new Error("the connection stalled"), { status: 0 }) : e))
             .finally(() => clearTimeout(still));
         }),
-        attach: async (path, mimeType) => { const a = await c.addAttachment(id, { path, mimeType }); return { id: a.id ?? null }; },
+        attach: async (path, mimeType, name) => { const a = await c.addAttachment(id, { path, mimeType, ...(name ? { original_name: bareName(name) } : {}) } as Parameters<VaultClient["addAttachment"]>[1]); return { id: a.id ?? null }; },
         attached: async (path) => { const l = await c.listAttachments(id) as unknown; return Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path); },
         write: async (upload, at, uploaded) => { await c.updateNote(id, { metadata: { upload, ...(uploaded ? { uploaded } : {}) }, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
         hash: sha256Hex,

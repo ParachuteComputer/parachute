@@ -63,6 +63,20 @@ describe("readiness from GET /api/vault", () => {
     expect(transcriptionStatusLabel(r)).toBe("Not available");
   });
 
+  it("core's and cloud's one word for why (T-700 R2): `state: off` is Off, `state: unavailable` can't right now", () => {
+    const off = parseTranscriptionCapability({ transcription: { enabled: false, state: "off" } });
+    expect(off).toMatchObject({ state: "off", askTranscribe: false });
+    expect(transcriptionStatusLabel(off)).toBe("Off");
+    expect(transcriptionNotice(off)).toBe("Transcription is off on this Parachute. Recordings are still saved.");
+    const unavailable = parseTranscriptionCapability({ transcription: { enabled: false, state: "unavailable" } });
+    expect(unavailable).toMatchObject({ state: "off", askTranscribe: false });
+    expect(transcriptionStatusLabel(unavailable)).toBe("Not available");
+    expect(transcriptionNotice(unavailable)).toBe("This Parachute can't transcribe right now. Recordings are still saved.");
+    // `unavailable` beside an `enabled: true` (a policy toggle on, no engine) is still no transcription
+    expect(parseTranscriptionCapability({ transcription: { enabled: true, state: "unavailable" } }).state).toBe("off");
+    expect(transcriptionStatusLabel(parseTranscriptionCapability({ transcription: { enabled: true, state: "ready", provider: "local" } }))).toBe("On this device");
+  });
+
   it("a hub that says it is off or broken, with its fix: the notice says which, and it doesn't ask", () => {
     const off = parseTranscriptionCapability({ transcription: { available: false, reason: "missing_provider", hint: "parachute config set transcription.engine local" } });
     expect(off).toMatchObject({ state: "off", askTranscribe: false });

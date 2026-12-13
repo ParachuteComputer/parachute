@@ -692,11 +692,13 @@ describe("the hub's query words, kept to the folders", () => {
     expect(one.status).toBe(200);
     expect(one.body.links).toEqual([
       { sourceId: "r1", targetId: "a2", relationship: "wikilink", metadata: {}, createdAt: null, sourceNote: expect.objectContaining({ id: "r1", path: "Recipes/Toast" }), targetNote: expect.objectContaining({ id: "a2", path: "Recipes/Tagged" }) },
+      // a plain note (the engine leaves `types` off when it has none: T-700 R2), judged on its path as any other
+      { sourceId: "r1", targetId: "u1", relationship: "wikilink", metadata: {}, createdAt: null, sourceNote: expect.objectContaining({ id: "r1" }), targetNote: expect.objectContaining({ id: "u1", path: "Recipes/Untyped" }) },
       { sourceId: "a3", targetId: "r1", relationship: "ingredient", metadata: {}, createdAt: null, sourceNote: expect.objectContaining({ id: "a3", path: "Recipes/Page.html" }), targetNote: expect.objectContaining({ id: "r1" }) },
     ]);
     expect(one.body.links[0].sourceNote.tags).toEqual(["recipe"]);
     expect(one.body.links[0].targetNote.tags).toEqual(["applet"]);
-    expect(JSON.stringify(one.body)).not.toMatch(/Secret|Jam|Untyped|links_shape/);
+    expect(JSON.stringify(one.body)).not.toMatch(/Secret|Jam|links_shape/);
   });
 
   it("names only the tags on its folders' notes, each with its count there", async () => {
