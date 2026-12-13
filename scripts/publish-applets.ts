@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
+import { unshape } from "../src/vault/builtins.ts";
 
 const NAMES = ["vault", "capture"];
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -25,7 +26,7 @@ const dir = join(import.meta.dirname, "..", "applets");
 mkdirSync(out, { recursive: true });
 const applets: Record<string, unknown> = {};
 for (const name of NAMES) {
-  const rec = JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) as { version?: number; path: string; extension: string; tags: string[]; fields: { needs?: unknown } };
+  const rec = JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) as { version?: number; path: string; extension: string; types?: string[]; tags?: string[]; fields: { needs?: unknown } };
   const body = readFileSync(join(dir, `${name}.${rec.extension}`), "utf8");
   const sha256 = createHash("sha256").update(body).digest("hex");
   writeFileSync(join(out, `${sha256}.${rec.extension}`), body);
@@ -41,7 +42,11 @@ for (const name of NAMES) {
   // an applet with files of its own needs the level that reads them (src/applet/level.ts FILES_LEVEL): an older app
   // would take it without them
   if (files.length && !(Number(rec.fields.needs) >= 13)) { console.error(`applets/${name}.json: it has files of its own, so it needs 13 or more`); process.exit(2); }
-  applets[name] = { version: rec.version ?? 1, ...(rec.fields.needs !== undefined ? { needs: rec.fields.needs } : {}), sha256, record: { path: rec.path, extension: rec.extension, tags: rec.tags, fields: rec.fields }, ...(files.length ? { files } : {}) };
+  // on the wire in the shape before schema 34 (tags ["applet"], the manifest under fields.applet): every app reads
+  // that, while one from before 12-09 (T-643) drops a flat `types` record and would never take the update
+  const legacy = unshape({ types: rec.types ?? [], tags: rec.tags ?? [], fields: rec.fields });
+  const wire = { tags: legacy.tags.filter((t) => !t.startsWith("parachute/")), fields: legacy.fields };
+  applets[name] = { version: rec.version ?? 1, ...(rec.fields.needs !== undefined ? { needs: rec.fields.needs } : {}), sha256, record: { path: rec.path, extension: rec.extension, ...wire }, ...(files.length ? { files } : {}) };
 }
 const ev = finalizeEvent({ kind: 30481, created_at: Math.floor(Date.now() / 1000), tags: [["d", "parachute-applets"]], content: JSON.stringify({ v: 1, n, applets }) }, sk);
 writeFileSync(join(out, "index.json"), JSON.stringify(ev));

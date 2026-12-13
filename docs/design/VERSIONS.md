@@ -39,12 +39,17 @@ whether I install the apk/dmg before or after you do the home thing".
      and the list says **Update Parachute to open Uni.**
    - A `needs` that isn't a whole number is treated as a newer way of writing it, so it counts as more than any build
      knows.
-3. **A part that came later says so when it is missed.** Each kit part has the level it came in
-   (`PART_LEVEL` in `src/applet/kits/modules.ts`). When an applet that touched a part this app doesn't have then stops,
-   the frame doesn't say "This applet stopped: …". It says **Update Parachute to open Rooms.**, with "It uses Timeline,
-   which this Parachute doesn't have." in a quieter line under it. The error itself goes to the console, not the
-   screen: a React error or a stack means nothing to the person. The applet may have fallen back for the part and
-   stopped for another reason; on an updated Parachute nothing is missing, so that reason then shows.
+3. **A missing part says what is true.** Each kit part has the level it came in (`PART_LEVEL` in
+   `src/applet/kits/partLevel.ts`), and a build has every part up to its own level, so a build can't tell a misspelled or
+   invented part (`Modal`) from a newer one it has never heard of. When an applet that touched a part's name (a
+   capitalised one, or a hook: `useX`) this build doesn't have then stops, the frame says **This applet stopped**, "This
+   Parachute has no part called Modal.", and in a quieter line to tell the AI that made it, and that updating opens a
+   part from a newer Parachute: true either way (an applet that says `needs` never runs on an older build, point 2).
+   The applet's own error shows under it, unless it is React's for drawing the part that isn't there: it may have
+   looked for the part, fallen back, and stopped for another reason. Any other name it missed (a call of a newer kit,
+   such as `reach`) says **Update Parachute to open Rooms.**, with "It uses reach, which this Parachute doesn't have."
+   in a quieter line under it (and under the part's line, when it missed both). There the error itself goes to the
+   console, not the screen; on an updated Parachute nothing is missing, so any other reason then shows.
 4. **One wording, one look.** Every screen says it with `updateLine` (`src/applet/level.ts`): the applet's screen, its
    frame, an embed and the list. On the applet's screen, in its frame and in an embed the line is a little heavier,
    with the reason quieter under it, as the shell's card draws it (`.card`, `.quiet`); the frame draws its line on

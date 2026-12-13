@@ -3,7 +3,7 @@
 // oldest level it works on (`needs`, beside `applet` in an applet's fields, or in a bundle record). A build that is too
 // old for a record says "Update Parachute to open …" and runs nothing of it, instead of breaking. Pure.
 
-/** This build's level. Raise it by one when the kit gains a part (kits/modules.ts PART_LEVEL), a provided import
+/** This build's level. Raise it by one when the kit gains a part (kits/partLevel.ts PART_LEVEL), a provided import
  *  (code.ts PROVIDED_IMPORTS: YAML_LEVEL), or a record gains a field older builds can't do without, and give that
  *  part or field this number. */
 export const APP_LEVEL = 19;

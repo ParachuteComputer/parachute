@@ -2,7 +2,7 @@
 // for this session. Read again when a screen asks (`refresh`), so a newly published applet shows up.
 import { failureNow, type Failure } from "../vault/failure";
 import { sameFiles, shippedWith, type CopyNote } from "./mine";
-import { BUNDLED, officialNow } from "./parachuteSource";
+import { BUNDLED, inParachuteSpace, officialNow } from "./parachuteSource";
 import { hubCheck } from "../services/hubs";
 import { useEffect, useSyncExternalStore } from "react";
 import type { Note, VaultClient } from "@openparachute/surface-client";
@@ -11,9 +11,12 @@ import { whoseOf } from "../vault/whose";
 import { embedsFrom, readPointers } from "./pointers";
 import { compositeHash, filesOf, importsOf } from "./imports";
 import { readImports } from "./resolveImports";
-import { discoverApplets, type AppletEntry, type Discovery } from "./discovery";
+import { discoverApplets, type AppletEntry, type Discovery, type SkippedApplet } from "./discovery";
+import { plain, stripExt } from "./contract";
+import { shownName } from "./manifest";
 import { grantKey, grantOf } from "./grant";
-import { codeHash, codeKindOf } from "./code";
+import { codeHash, codeKindOf, extensionOf } from "./code";
+import { fromV34, marked } from "../vault/builtins";
 import { withoutRoles } from "./opens";
 import { readRoleTags } from "../open/roles";
 import { clientFor, keptClientFor } from "../vault/client";
@@ -37,7 +40,7 @@ export type Made = { by: string | null; via: string | null; at: string | null };
 /** `shipped`: a copy Make it mine made that is still, byte for byte, Parachute's own (applet/mine.ts shippedCopy). */
 /** `files`: the names of its own files (imports.ts), when it is a folder of records. */
 export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made; shipped?: true; files?: string[] };
-export type Read = { entries: Keyed[]; skipped: number };
+export type Read = { entries: Keyed[]; skipped: number; unreadable: SkippedApplet[] };
 
 /** The rows of a vault's applets, with their code. From someone else's vault (`notMine`), listed without their code and
  *  then read one at a time, so no one reply is big (vault/limited.ts), and any whose code is over the limit left out. */
@@ -74,7 +77,16 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
     const files = imp?.ok ? imp.imports.filter((i) => i.id.startsWith("./")).map((i) => i.id.slice(2)) : [];
     return { ...e, ...shipped, ...(files.length ? { files } : {}), made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne, e.offline ?? []), embedsFrom: from }, e.path), html: code } };
   }));
-  return { entries, skipped: rows.length - found.entries.length };
+  const nonCode: SkippedApplet[] = rows
+    .filter((r): r is typeof r & { id: string } => typeof r.id === "string" && !!r.id && codeKindOf(r as { extension?: string }) === null && !inParachuteSpace(r.id) && marked(r, "applet") && (fromV34(r) || (plain(r.metadata) && plain(r.metadata.applet))))
+    .map((r) => {
+      const meta = plain(r.metadata) ? r.metadata : {};
+      const path = typeof r.path === "string" ? r.path : "";
+      const name = shownName(meta.applet) ?? (stripExt(path).split("/").pop() || path || "this applet");
+      return { noteId: r.id, path, name, reason: `its extension is ${extensionOf(r as { extension?: string })}, not tsx, jsx or html` };
+    });
+  const unreadable = [...found.unreadable, ...nonCode].sort((a, b) => a.path.localeCompare(b.path));
+  return { entries, skipped: rows.length - found.entries.length, unreadable };
 }
 
 /** Read a vault's applets again. Resolves to whether this read succeeded (a failure keeps the last list for the strip).

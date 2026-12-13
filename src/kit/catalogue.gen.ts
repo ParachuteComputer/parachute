@@ -1,16 +1,16 @@
 // What is made from the catalogue (catalogue.ts): the Parts applet (applets/parts.tsx) and the reference page
-// (docs/COMPONENTS.md). Node only (it reads the kit's types with TypeScript): scripts/catalogue.ts writes the files,
+// (docs/PARTS.md). Node only (it reads the kit's types with TypeScript): scripts/catalogue.ts writes the files,
 // catalogue.test.tsx holds them to what this gives. Nothing here is written by hand twice: a part's props are read from
 // applets/parachute.d.ts, its level from PART_LEVEL, its words and example from the catalogue.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { PART_LEVEL } from "../applet/kits/modules.ts";
+import { PART_LEVEL } from "../applet/kits/partLevel.ts";
 import { CATALOGUE, GROUPS, LAYOUT, type Entry } from "./catalogue.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 export const APPLET_PATH = "applets/parts.tsx";
-export const DOCS_PATH = "docs/COMPONENTS.md";
+export const DOCS_PATH = "docs/PARTS.md";
 export const GUIDE_PATH = "docs/WRITE-AN-APPLET.md";
 /** The marks the guide's parts table sits between: everything between them is made from the catalogue. */
 export const GUIDE_START = "<!-- parts table: made from src/kit/catalogue.ts by `npm run catalogue`; don't edit between the marks -->";
@@ -230,7 +230,7 @@ export function buildGuideTable(shapes = kitShapes()): string {
   const cell = (t: string) => t.replace(/\|/g, "\\|").replace(/\n/g, " ");
   const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
   return ["| Part | What it draws |", "|---|---|",
-    ...CATALOGUE.map((e) => `| \`${signatureOf(e.name, shapes[e.name])}\` | ${cell(e.detail ?? e.what)} ([example](COMPONENTS.md#${at[e.name]})) |`),
+    ...CATALOGUE.map((e) => `| \`${signatureOf(e.name, shapes[e.name])}\` | ${cell(e.detail ?? e.what)} ([example](PARTS.md#${at[e.name]})) |`),
     `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout with no CSS of yours: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. |`,
   ].join("\n");
 }
@@ -250,7 +250,7 @@ function anchors(names: readonly string[]): Record<string, string> {
   return out;
 }
 
-/** docs/COMPONENTS.md: the same catalogue as one page of markdown, for a person, the docs site and an AI. */
+/** docs/PARTS.md: the same catalogue as one page of markdown, for a person, the docs site and an AI. */
 export function buildDocs(shapes = kitShapes()): string {
   // in the order the headings come: by group
   const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
@@ -314,7 +314,7 @@ export function buildDocs(shapes = kitShapes()): string {
     "2. **Wait for the second use**: another applet needs it, or an AI keeps redrawing it ([INVENTORY.md](INVENTORY.md)).",
     "3. **Move it into the kit** in one change; the type check or a test fails if any of these is left out:",
     "   - the component in `src/kit/`, on the tokens only, its `pa-` rules in `src/kit/parts.css`;",
-    "   - its name and the next level in `PART_LEVEL` (`src/applet/kits/modules.ts`), with `APP_LEVEL`",
+    "   - its name and the next level in `PART_LEVEL` (`src/applet/kits/partLevel.ts`), with `APP_LEVEL`",
     "     (`src/applet/level.ts`) raised to it;",
     "   - `src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts` and `src/frame/lib.ts`, which hand it out;",
     "   - its type in `applets/parachute.d.ts` (the props here come from there);",

@@ -657,6 +657,8 @@ export const onShown = (_cb: (on: boolean) => void) => () => {};
 export const onFresh = (_cb: () => void) => () => {};
 // a website keeps no writes for later: it writes to the linked vault at once (vault.createRecord), so nothing is queued
 export const onQueued = (_cb: (items: unknown[]) => void) => () => {};
+export const reach = () => ({ offline: false, at: null as number | null });
+export const onReach = (_cb: (s: { offline: boolean; at: number | null }) => void) => () => {};
 export const onOpen = (_cb: (o: { note: { id: string; path: string }; screen: string }) => void) => () => {};
 export const onLaunch = (_cb: (l: unknown) => void) => () => {};
 export const launch = () => null;

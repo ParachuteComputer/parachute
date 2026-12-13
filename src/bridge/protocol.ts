@@ -43,8 +43,10 @@ export type FrameApplet = {
    *  was copied, and whether Parachute's is newer now */
   copy?: { of: string; at: string | null; newer: boolean };
 };
+/** An applet record whose manifest couldn't be read ("Can't be read: …"), or whose id another already uses ("Not shown: …"); never runnable. */
+export type FrameSkippedApplet = { noteId: string; path: string; name: string; reason: string; duplicate?: true };
 /** `why` when it failed: its Parachute wasn't reached, or refused this device's sign-in (vault/failure.ts). */
-export type FrameApplets = { ok: true; entries: FrameApplet[]; skipped: number } | { ok: false; error: string; why?: "offline" | "refused" };
+export type FrameApplets = { ok: true; entries: FrameApplet[]; skipped: number; unreadable?: FrameSkippedApplet[] } | { ok: false; error: string; why?: "offline" | "refused" };
 /** An applet as the bar names it: its vault (this device's key) and its note. */
 export type FramePlace = { vault: string; noteId: string };
 /** The bar and the home (docs/NAVIGATION.md): what this device can find of the person's settings note. */

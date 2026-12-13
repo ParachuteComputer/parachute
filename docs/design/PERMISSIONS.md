@@ -1,8 +1,7 @@
 # How an applet asks
 
 One card per applet, on the screen where it would run. Nothing runs until Allow, and only a real tap counts. (On
-Parachute Cloud an Allow carries to the person's other devices, and a change by their own AI that asks for nothing new
-runs with a quiet line: "Fewer Allows on Cloud" below.) The card
+Parachute Cloud an Allow carries to the person's other devices: "Fewer Allows on Cloud" below.) The card
 has a short face and, under **Show details**, every exact line.
 
 ## How it looks (11-19, after Techne's consent page)

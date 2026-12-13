@@ -140,8 +140,10 @@ async function applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets> 
     const cf = a.copiedFrom!, now = await officialNowOf(cf.applet);
     return [a.noteId, { of: officialFace(cf.applet).name, at: cf.at, newer: newerThanCopy(cf, now), same: !!a.shipped }] as const;
   })));
+  const unreadable = e.found.unreadable.filter(inApp);
   return {
     ok: true, skipped: e.found.skipped,
+    ...(unreadable.length ? { unreadable } : {}),
     entries: e.found.entries.filter(inApp).map((a) => { const copy = copies.get(a.noteId); return { noteId: a.noteId, path: a.path, vault: a.vault, opens: a.opens, status: status(a),
       ...(a.made?.at ? { made: a.made.at } : {}), ...(copy ? { copy: { of: copy.of, at: copy.at, newer: copy.newer } } : {}),
       manifest: { id: a.manifest.id, name: a.manifest.name, glyph: a.manifest.glyph, ...(copy?.same ? { note: `yours, copied from Parachute's${copy.at ? ` ${copiedDay(copy.at)}` : ""}` } : copyNote(rec, a.manifest.id) ?? (a.manifest.note ? { note: a.manifest.note } : {})), screens: a.manifest.screens } }; }),

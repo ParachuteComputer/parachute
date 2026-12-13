@@ -7,14 +7,16 @@ import { expect, test, type Page } from "./test";
 import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
 import { createHash } from "node:crypto";
 import { api, hubState, VAULT } from "./hub";
+import { appletRecord } from "../applets/record";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 const hub = () => hubState();
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const captureAt = `/v/${VAULT}/a/${encodeURIComponent("parachute:capture")}`;
 const root = join(import.meta.dirname, "..");
-const record = JSON.parse(readFileSync(join(root, "applets/capture.json"), "utf8")) as { path: string; extension: string; tags: string[]; fields: Record<string, unknown>; version?: number };
-const body = readFileSync(join(root, "applets/capture.tsx"), "utf8");
+const record = JSON.parse(readFileSync(join(root, "applets/capture.json"), "utf8")) as { path: string; extension: string; types?: string[]; tags?: string[]; fields: Record<string, unknown>; version?: number };
+const cap = appletRecord("capture");
+const body = cap.body;
 /** The tests' release key: the web build made for the tests lists it (src/applet/parachuteSource.ts), no other build does. */
 const releaseKey = Uint8Array.from(Buffer.from(readFileSync(join(import.meta.dirname, "fixtures/release-test.key"), "utf8").trim(), "hex"));
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -53,7 +55,7 @@ test("a vault's note that copies Capture exactly (path, manifest, name, code) is
     const file = await api(hub(), "POST", "notes", { path: `${record.path}/${name}`, content: readFileSync(join(root, `applets/capture/${name}.tsx`), "utf8"), tags: [], extension: "tsx" });
     copies.push(file.id);
   }
-  const copy = await api(hub(), "POST", "notes", { path: record.path, content: body, tags: record.tags, metadata: record.fields, extension: record.extension });
+  const copy = await api(hub(), "POST", "notes", { path: cap.path, content: body, tags: cap.tags, metadata: cap.fields, extension: cap.extension });
   copies.push(copy.id);
   await page.goto(`/v/${VAULT}/a/${copy.id}`);
   const card = page.getByRole("region", { name: /asking for access/ });
@@ -103,7 +105,7 @@ test("an update of Parachute's own that imports from a vault is left: the app's 
 });
 
 test("a hub that answers a note's read with another id (one of Parachute's own) runs nothing", async ({ page }) => {
-  const copy = await api(hub(), "POST", "notes", { path: "Applets/Not capture", content: body, tags: record.tags, metadata: { ...record.fields, applet: { ...(record.fields.applet as object), id: "not-capture" } }, extension: record.extension });
+  const copy = await api(hub(), "POST", "notes", { path: "Applets/Not capture", content: body, tags: cap.tags, metadata: { ...cap.fields, applet: { ...(cap.fields.applet as object), id: "not-capture" } }, extension: cap.extension });
   copies.push(copy.id);
   // the hub (or something between) says the note asked for is parachute:capture
   await page.route((u) => u.href.startsWith(hub().origin) && u.href.includes(copy.id), async (r) => {

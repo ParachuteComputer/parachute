@@ -13,4 +13,4 @@ export { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from
 export { useTheme } from "../../../src/kit/useTheme.ts";
 export { Drawer } from "../../../src/kit/drawer.tsx";
 export { Link, Linked, link } from "../../../src/kit/links.tsx";
-export { app, jobs, launch, onBack, onFresh, onLaunch, onQueued, onOpen, onProps, onShown, props, ready, saved, services, shown, signal, storage, techne, theme, vault, vaults, voice } from "./web.ts";
+export { app, jobs, launch, onBack, onFresh, onLaunch, onQueued, onOpen, onProps, onReach, onShown, props, reach, ready, saved, services, shown, signal, storage, techne, theme, vault, vaults, voice } from "./web.ts";

@@ -1276,14 +1276,17 @@ export const FRAME_KIT = String.raw`(function () {
     var m = /\bfailed \((\d{3})\)/.exec(String(e && e.message));
     return m ? Number(m[1]) : null;
   };
+  var isGrantRefusal = function (e) {
+    return !!(e && (e.code === "not_granted" || e.code === "out_of_scope"));
+  };
   // why(e): what went wrong in plain words, and the error's own first line (never a stack) for the AI that wrote it
   var why = function (e) {
     var status = statusOf(e);
     var raw = String(e && e.message ? e.message : e).replace(/^\s+/, "").split("\n")[0];
     if (raw.length > 300) raw = raw.slice(0, 299).replace(/[\uD800-\uDBFF]$/, "") + "…";
-    // a refusal the app words itself (a card that doesn't name a type) is already plain: kept as it is
+    // a refusal the app words itself (a card that doesn't name a type, or app.* naming the missing grant) is already plain: kept as it is
     var plain = status === 400 ? "Parachute didn't take how it asked your vault for something."
-      : status === 403 && /^Vault rejected/.test(raw) ? "It asked for something its card doesn't allow."
+      : (status === 403 && /^Vault rejected/.test(raw)) || (isGrantRefusal(e) && raw === e.code) ? "It asked for something its card doesn't allow."
       : status === 404 ? "Something it asked your vault for isn't there."
       : status === 0 ? "It couldn't reach your vault." : raw;
     return { plain: plain, raw: plain === raw ? "" : raw };
@@ -1291,13 +1294,13 @@ export const FRAME_KIT = String.raw`(function () {
   var para = function (box, text, quiet) { var p = document.createElement("p"); p.textContent = text; p.style.margin = "0 0 4px"; if (quiet) p.style.color = "var(--muted)"; box.appendChild(p); return p; };
   var HINT = "Tell the AI that made it what this says, so it can fix it.";
   Object.defineProperty(window, "__parachuteWhy", { value: function (box, e) { var w = why(e); para(box, w.plain); if (w.raw) para(box, w.raw, true); para(box, HINT, true); } });
-  // a call the app or the hub refused, that the applet didn't catch: at the foot of the frame, over whatever it drew (or
-  // nothing, while it draws nothing), until closed. Not a dropped network, nor any other rejection: the applet says those
-  // itself, and a throw while it draws stops it (code.ts)
+  // a call the app or the hub refused (HTTP >= 400, or a missing grant / out-of-scope refusal), that the applet didn't
+  // catch: at the foot of the frame, over whatever it drew (or nothing, while it draws nothing), until closed. Not a
+  // dropped network, nor any other rejection: the applet says those itself, and a throw while it draws stops it (code.ts)
   var notice = null;
   addEventListener("unhandledrejection", function (ev) {
     var e = ev.reason;
-    if (!(statusOf(e) >= 400) || !document.body) return;
+    if (!(statusOf(e) >= 400 || isGrantRefusal(e)) || !document.body) return;
     if (!notice) {
       notice = document.createElement("div");
       notice.setAttribute("role", "alert");

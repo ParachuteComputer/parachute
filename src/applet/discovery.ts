@@ -75,7 +75,16 @@ export type AppletEntry = {
    *  person's own; it says where the copy came from, and allows nothing. */
   copiedFrom?: CopiedFrom;
 };
-export type Discovery = { entries: AppletEntry[]; skipped: number };
+/** An applet record left out of the list, said in it instead of dropped: its manifest can't be read (`reason` says
+ *  why), or (`duplicate`) another record already uses its id, so it isn't shown. Never runnable. */
+export type SkippedApplet = {
+  noteId: string;
+  path: string;
+  name: string;
+  reason: string;
+  duplicate?: true;
+};
+export type Discovery = { entries: AppletEntry[]; skipped: number; unreadable: SkippedApplet[] };
 type Row = { id?: unknown; path?: unknown; tags?: unknown; metadata?: unknown };
 
 /** `theirs`: the vault isn't the person's own (vault/whose.ts): its applets ask nothing of the app, whatever `app` says,
@@ -136,6 +145,7 @@ export function readApplet(r: Row, vault: string, theirs = false, isHub: (origin
 
 export function discoverApplets(rows: readonly Row[], vault: string, theirs = false, isHub: (origin: string) => boolean = () => false, level = APP_LEVEL): Discovery {
   const entries: AppletEntry[] = [];
+  const unreadable: SkippedApplet[] = [];
   const ids = new Set<string>();
   let skipped = 0;
   const sorted = [...rows].sort((a, b) => String(a.path ?? "").localeCompare(String(b.path ?? "")));
@@ -143,11 +153,24 @@ export function discoverApplets(rows: readonly Row[], vault: string, theirs = fa
     // an id in Parachute's own space is never a vault's (a hub's ids are ULIDs): those load from the Parachute source
     if (inParachuteSpace(typeof r.id === "string" ? r.id : null)) { skipped++; continue; }
     const a = readApplet(r, vault, theirs, isHub, level);
-    if (!a.ok || ids.has(a.entry.manifest.id)) { skipped++; continue; }
+    if (!a.ok) {
+      skipped++;
+      if (typeof r.id === "string" && r.id && typeof r.path === "string" && r.path && marked(r, "applet")) {
+        const meta = plain(r.metadata) ? r.metadata : {};
+        const name = shownName(meta.applet) ?? stripExt(r.path).split("/").pop() ?? r.path;
+        unreadable.push({ noteId: r.id, path: r.path, name, reason: a.error });
+      }
+      continue;
+    }
+    if (ids.has(a.entry.manifest.id)) {
+      skipped++;
+      unreadable.push({ noteId: a.entry.noteId, path: a.entry.path, name: a.entry.manifest.name, reason: `another applet already uses the id ${a.entry.manifest.id}`, duplicate: true });
+      continue;
+    }
     ids.add(a.entry.manifest.id);
     entries.push(a.entry);
   }
-  return { entries, skipped };
+  return { entries, skipped, unreadable };
 }
 
 const VERB_CAP = { read: "vault.read", create: "vault.create", update: "vault.update" } as const;

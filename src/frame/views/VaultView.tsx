@@ -62,6 +62,13 @@ function VaultVisit() {
           ))}
         </ul>
       )}
+      {applets?.ok && (applets.unreadable?.length ?? 0) > 0 && (
+        <ul className="plain" aria-label="Applets that can't be read">
+          {applets.unreadable!.map((u) => (
+            <li key={u.noteId} className="quiet small">{u.name} {u.duplicate ? "isn't shown" : "can't be read"}: {u.reason}</li>
+          ))}
+        </ul>
+      )}
       {canWriteVault(rec) && <p className="row-buttons"><Link className="secondary" to={`/v/${encodeURIComponent(rec.key)}/new`}>New note</Link></p>}
       <Search label="Search this vault" onSearch={setTerm} live={250} />
       {load.state === "loading" && <Loading />}
