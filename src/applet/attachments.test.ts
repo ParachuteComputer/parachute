@@ -177,7 +177,7 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
   const PART1 = "2026-12-11/1766-big.zip.part1.part";
   const PART2 = "2026-12-11/1767-big.zip.part2.part";
 
-  function setup() {
+  function setup(o: { offline?: boolean } = {}) {
     const notes: Record<string, VaultNote> = {
       r1: { id: "r1", path: "Recipes/Toast", content: "toast", tags: ["recipe"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
       r2: { id: "r2", path: "Recipes/Soup", content: "soup", tags: ["recipe"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
@@ -246,6 +246,8 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
       listPaths: async () => [],
       search: async () => [],
       getNote: async (ref) => {
+        // the hub out of reach: the browser's own words for it
+        if (o.offline) throw Object.assign(new TypeError("Failed to fetch"), { status: 0 });
         const hit = Object.values(notes).find((n) => n.id === ref || n.path === ref);
         if (!hit) throw new Error("not found");
         return hit;
@@ -359,6 +361,22 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
     // 5. Invalid diarize values rejected on attach and attachRecording
     await expect(router.call("vault", "attach", { noteId: "r2", bytes: PNG.buffer.slice(0), type: "audio/ogg", transcribe: true, diarize: "always" }, grant, ctx)).rejects.toThrow();
     await expect(router.call("vault", "attachRecording", { noteId: "r2", recording: "rrec12345", transcribe: true, diarize: 1 }, grant, ctx)).rejects.toThrow();
+  });
+
+  it("offline, every way to attach says so: never the card's out_of_scope refusal (T-700 R2)", async () => {
+    const { router, grant, ctx, attachedCalls } = setup({ offline: true });
+    for (const params of [
+      { noteId: "r2", bytes: PNG.buffer.slice(0), type: "image/png", name: "cover.png" },
+      { noteId: "r2", file: "f1", id: "u1" },
+      { noteId: "r2", from: "r1", path: OWL },
+    ]) {
+      const e = await router.call("vault", "attach", params, grant, ctx).then(() => null, (x: unknown) => x as { code?: string; message?: string });
+      expect(e).toMatchObject({ code: "failed", message: "Can't attach while offline. Try again once you're back online." });
+    }
+    expect(attachedCalls).toEqual([]);
+    // online, a note outside its folders is still the card's refusal
+    const online = setup();
+    await expect(online.router.call("vault", "attach", { noteId: "r2", bytes: PNG.buffer.slice(0), type: "image/png" }, { "vault.read": ["Recipes/"], "vault.update": ["Journal/"] }, online.ctx)).rejects.toMatchObject({ code: "out_of_scope" });
   });
 
   it("detaches regular attachments and multi-part .part manifests, evicting media cache entries", async () => {
