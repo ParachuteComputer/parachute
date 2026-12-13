@@ -153,7 +153,7 @@ test("a vault whose transcription is turned off (state: off) says so in Capture,
   });
   // Capture, before recording: off said as off
   await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
-  await expect(ui(page).getByText("Transcription is off on this Parachute. Recordings are still saved.")).toBeVisible({ timeout: 30_000 });
+  await expect(ui(page).getByText("Transcription is off on this Parachute. Recordings are still saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
   await shot(page, "05-capture-transcription-off");
   // and in Settings, on the vault's row: read where the app reads the vault's shape at start (a hub that says its
   // schema_version; on core 0.8 Settings shows only what this visit has read, and a fresh page has read nothing)
@@ -163,7 +163,7 @@ test("a vault whose transcription is turned off (state: off) says so in Capture,
   }
   await page.goto("/settings/vaults");
   const row = page.locator("li.vault-row", { hasText: VAULT }).first();
-  await row.locator("summary").click();
+  if (!(await row.locator("details").evaluate((d) => (d as HTMLDetailsElement).open))) await row.locator("summary").click();
   await expect(row.getByText("Transcription: Off")).toBeVisible({ timeout: 30_000 });
   await shot(page, "06-settings-transcription-off");
 });

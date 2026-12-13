@@ -56,12 +56,12 @@ describe("a file keeps the name it came with (T-700 R2: original_name)", () => {
       expect(attached).toEqual([{ path: "2026-12-12/1-5f3c0a9e.bin", mimeType: "application/octet-stream", original_name: expected }]);
     }
   });
-  it("bytes an applet attaches with a name go with original_name: the name it gave, as the answer says it", async () => {
+  it("bytes an applet attaches with a name go with original_name: that name, ending as its type is served", async () => {
     const attached: Record<string, unknown>[] = [];
     const c = { uploadStorageFile: async (f: File) => ({ path: "2026-12-12/1-ab12.png", original_name: f.name }),
       addAttachment: async (_id: string, a: Record<string, unknown>) => { attached.push(a); return { id: "a1", ...a }; } } as unknown as VaultClient;
     await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, "image/png", false, { name: "Owl sketch" });
-    expect(attached[0]).toMatchObject({ original_name: "Owl sketch", metadata: { name: "Owl sketch" } });
+    expect(attached[0]).toMatchObject({ original_name: "Owl sketch.png", metadata: { name: "Owl sketch" } });
     // no name given: none sent (a voice note is named by its note)
     await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, "audio/webm", false);
     expect(attached[1]).not.toHaveProperty("original_name");

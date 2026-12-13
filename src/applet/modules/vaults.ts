@@ -761,7 +761,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     try { raw = await (fresh ? (v: string, p: string) => deps.request(v, "GET", p) : shown)(vault, at(body)); } catch (e) {
       // out of reach, and this device never kept the read without its words: the read with them, kept when the note
       // was opened, holds the same record (T-700 R2: an offline edit to a note read online was refused, not queued)
-      // (never right after a conflict: that read had to be the hub's, and the kept one is from before)
+      // (never right after a conflict: that read has to be the hub's, and the kept one is from before; the mark stays
+      // until the hub answers)
+      if (shows && fresh && isOfflineFailure(e)) changedMeanwhile.add(`${vault} ${id}`);
       if (body || fresh || !isOfflineFailure(e)) throw e;
       raw = await shown(vault, at(true)).catch(() => { throw e; });
       widened = true;
