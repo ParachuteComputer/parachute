@@ -85,6 +85,12 @@ describe("linksOf: include_links in each shape", () => {
     expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 2, more: false, shown: 2 }]);
     expect(l.unresolved).toEqual([{ relationship: "wikilink", via: "body", written: "Nowhere" }]);
   });
+  it("a plain note (the engine leaves `types` off when it has none) is a described link, judged on its path", () => {
+    const l = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 2, items: [{ id: "b", path: "Plain note", title: "Plain note", written: "Plain note", state: "bound" }, { id: "c", written: "No path" }] }], in: [] } }, "v35")!;
+    expect(l.rows.map((r) => [r.id, r.path, r.types, r.described])).toEqual([["b", "Plain note", [], true], ["c", null, [], false]]);
+    expect(recOf({ id: "a", path: "A", links_shape: "v35", links: { out: [{ relationship: "wikilink", via: "body", count: 1, items: [{ id: "b", path: "Plain note", title: "Plain note", written: "Plain note" }] }], in: [] } })!.links)
+      .toEqual([{ dir: "out", id: "b", path: "Plain note", relationship: "wikilink", title: "Plain note", via: "body", written: "Plain note" }]);
+  });
   it("§4.1's to / from name the far end's path as well as path does", () => {
     const l = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 1, items: [{ id: "b", to: "Projects/X", types: ["project"] }] }],
       in: [{ relationship: "author", via: "field", count: 1, items: [{ id: "c", from: "Books/Y", types: ["book"] }] }] } }, "v35")!;

@@ -14,6 +14,7 @@ import { resolvedOf } from "../discovery";
 import { RECIPES } from "../fixtures";
 
 type Vc = {
+  queryRecords(o: unknown): Promise<unknown[]>;
   createRecord(o: unknown): Promise<{ id: string; path: string }>;
   createRecords(list: unknown[]): Promise<{ id: string; path: string; fields?: Record<string, unknown> }[]>;
   updateRecord(id: string, o: unknown): Promise<unknown>;
@@ -64,6 +65,13 @@ describe("a refused write says why, in the guide's words", () => {
     const e = await vc.createRecord({ path: "Journal/Today", body: "x" }).then(() => null, (x: unknown) => x as { message: string; status: number; code: string });
     expect(e).toMatchObject({ status: 403, code: "out_of_scope" });
     expect(e?.message).toMatch(/^That path is not in a folder this applet may add to/);
+  });
+  it("a read of a folder outside its card: out_of_scope in words, not a token (T-700 R2)", async () => {
+    const { vc } = frame();
+    const e = await vc.queryRecords({ pathPrefix: "Private/" }).then(() => null, (x: unknown) => x as { message: string; status: number; code: string });
+    expect(e).toMatchObject({ status: 403, code: "out_of_scope" });
+    expect(e?.message).toBe("That folder is not one this applet may read: its card's access gives it read on its folders");
+    expect(await vc.queryRecords({ pathPrefix: "Recipes/" })).toEqual([expect.objectContaining({ path: "Recipes/Toast" })]);
   });
   it("what the card allows still lands, its type the folder's", async () => {
     const { vc, created } = frame();

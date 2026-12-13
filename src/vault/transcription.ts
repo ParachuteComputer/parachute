@@ -96,12 +96,15 @@ export function parseTranscriptionCapability(body: unknown): TranscriptionReadin
   const t = isPlain(body) ? body.transcription : null;
   if (!isPlain(t)) return UNKNOWN_READINESS;
   const provider = normalizeTranscriptionProvider(t.provider) ?? (typeof t.minutes_remaining === "number" ? "cloud" : null);
-  const reason = typeof t.reason === "string" && t.reason.trim() ? t.reason.trim().toLowerCase() : null;
+  // core and cloud say why in one word (`state`: ready, off, unavailable): `off` is the owner's choice, said as "Off"
+  // (T-700 R2), not as "can't transcribe right now"; `unavailable`, an engine meant to run that isn't. (The shell's own
+  // answer to an applet says `state: off` for both, with its `reason`: that reason is the word.)
+  const reason = typeof t.reason === "string" && t.reason.trim() ? t.reason.trim().toLowerCase() : t.state === "off" && !("reason" in t) ? "off" : null;
 
   let state: TranscriptionState;
   if (t.state === "broken" || (reason && BROKEN.has(reason))) state = "broken";
   else if (t.available === true || t.state === "ready") state = "ready";
-  else if (t.available === false || t.state === "off" || t.enabled === false || provider === "off" || reason) state = "off";
+  else if (t.available === false || t.state === "off" || t.state === "unavailable" || t.enabled === false || provider === "off" || reason) state = "off";
   else if (t.enabled === true || provider) state = "ready";
   else return UNKNOWN_READINESS;
 

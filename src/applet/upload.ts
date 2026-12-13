@@ -28,9 +28,9 @@ export type UploadIo = {
    *  version it read. */
   read(): Promise<{ upload: unknown; uploaded?: unknown; updatedAt: string | null }>;
   /** One piece into the vault's storage; `onSent(loaded)` as its bytes go. */
-  put(piece: Blob, name: string, type: string, onSent: (loaded: number) => void): Promise<{ path: string }>;
-  /** A stored piece onto the record. */
-  attach(path: string, type: string): Promise<{ id: string | null }>;
+  put(piece: Blob, name: string, type: string, onSent: (loaded: number) => void): Promise<{ path: string; original_name?: string }>;
+  /** A stored piece onto the record; `name`, the name a file in one piece came with (the stored path keeps none of it). */
+  attach(path: string, type: string, name?: string): Promise<{ id: string | null }>;
   /** Whether a stored file is attached to the record already (asked only when an attach is tried again: its first
    *  answer may have been lost after it landed). */
   attached(path: string): Promise<boolean>;
@@ -159,7 +159,9 @@ export async function uploadInParts(file: Blob, name: string, type: string, io: 
       // tried before: it may have landed with its answer lost
       if (tried && await io.attached(stored.path)) return { id: null };
       tried = true;
-      return io.attach(stored.path, one ? m.type : "application/octet-stream");
+      // a file in one piece shows by its own name (the hub's clean copy of it, else the picked file's: T-700 R2);
+      // one in several is named by its upload manifest
+      return one ? io.attach(stored.path, m.type, stored.original_name || name) : io.attach(stored.path, "application/octet-stream");
     });
     m.parts.push({ path: stored.path, size: b.size, sha256: sha, id: att.id });
     done += b.size;
