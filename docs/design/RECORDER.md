@@ -150,7 +150,9 @@ await vault.attachRecording(note.id, rec, { transcribe: true, onProgress: ({ sen
 - `vault.attachRecording` is judged as `vault.attach` is (a note it may change). The shell writes a place for each
   part's transcript into the note (`_Transcript pending (part N)._`, core's own marker), then uploads each part and
   attaches it with `segment_index`, core's and Cloud's existing contract; then the whole as one file, and the parts
-  come off once their words are in ("One file" above). No hub change.
+  come off once their words are in ("One file" above). No hub change. A recording that stopped at one part is
+  one file already: it goes with its words asked as any file's, no `segment_index`, in the hub's plain place
+  (`_Transcript pending._`), so a short voice note reads as it always did (T-700).
 - `live.background` says whether this device keeps recording with the screen off, so an applet can say so honestly.
 - An applet that needs these says `needs: 11` (the app's level rose to 11 with them).
 

@@ -1,13 +1,13 @@
 // A recording sent to a vault (send.ts): the hub is stood in for (it is the network's side); the order of what is
 // asked of it, what is tried again, and what a second send skips are the real thing.
 import { describe, expect, it } from "vitest";
-import { pendingMark, sendRecording, tidyRecording, unavailableMark, type SendIo } from "./send";
+import { partAttachment, pendingMark, sendRecording, tidyRecording, unavailableMark, type SendIo } from "./send";
 import type { Rec, Sent } from "./types";
 
 const rec = (parts: number, more: Partial<Rec> = {}): Rec => ({ id: "r1abcdefg", name: "Bee course", started: 1, seconds: parts * 600, parts, bytes: parts * 10, type: "audio/ogg", state: "done", ...more });
 function hub(start = "# Bee course") {
   const h = {
-    content: start, version: 1, puts: [] as string[], attached: [] as { path: string; index: number; transcribe: boolean }[], log: [] as string[], failPut: 0, failAttachAfter: false,
+    content: start, version: 1, puts: [] as string[], attached: [] as { path: string; index: number | "one"; transcribe: boolean }[], log: [] as string[], failPut: 0, failAttachAfter: false,
     io: null as unknown as SendIo,
   };
   h.io = {
@@ -146,7 +146,30 @@ describe("a recording sent to a vault", () => {
     // one part is the whole of it: nothing more goes up
     const h1 = hub();
     await sendRecording(rec(1), { vault: "v", note: "n1", transcribe: true }, part, h1.io, async () => {}, { whole });
-    expect(h1.log).toEqual(["write", "put Bee course 01.ogg", "attach 0"]);
+    expect(h1.log).toEqual(["write", "put Bee course 01.ogg", "attach one"]);
+  });
+
+  it("a recording of one part goes as one file with the hub's plain place, no part number; a note made with the part's place gets the plain one (CI #396)", async () => {
+    const h = hub();
+    await sendRecording(rec(1), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {});
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(partAttachment("p", "audio/webm", true, "one")).toEqual({ path: "p", mimeType: "audio/webm", transcribe: true });
+    // no words asked: said, so no hub guesses
+    expect(partAttachment("p", "audio/webm", false, "one")).toEqual({ path: "p", mimeType: "audio/webm", transcribe: false });
+    // another voice note's plain place still waiting on the record: this one gets its own beside it
+    const h3 = hub("_Transcript pending._");
+    await sendRecording(rec(1), { vault: "v", note: "n1", transcribe: true }, part, h3.io, async () => {});
+    expect(h3.content).toBe("_Transcript pending._\n\n_Transcript pending._");
+    const h2 = hub(pendingMark(0));
+    let last: Sent | null = null;
+    await sendRecording(rec(1), { vault: "v", note: "n1", transcribe: true }, part, h2.io, async (s) => { last = s; });
+    expect(h2.content).toBe("_Transcript pending._");
+    expect(last!.single).toBe(true);
+    // sent again (its answer lost): still one file, no place written twice
+    h2.log.length = 0;
+    await sendRecording(rec(1, { sent: { ...last!, parts: [], done: false } }), { vault: "v", note: "n1", transcribe: true }, part, h2.io, async () => {});
+    expect(h2.content).toBe("_Transcript pending._");
+    expect(h2.log.filter((l) => l.startsWith("attach"))).toEqual(["attach one"]);
   });
 
   it("no whole file kept: the parts are the recording; one that can't be read just now fails the send, to be tried again", async () => {
@@ -192,7 +215,7 @@ describe("a recording sent to a vault", () => {
   });
 
   it("carries diarize on every part and never on the archival whole (T-701 A2)", async () => {
-    const calls: { path: string; transcribe: boolean; index: number | null; diarize?: boolean | "auto" }[] = [];
+    const calls: { path: string; transcribe: boolean; index: number | "one" | null; diarize?: boolean | "auto" }[] = [];
     const h = hub();
     const baseAttach = h.io.attach;
     h.io.attach = async (path, type, transcribe, index, diarize) => {

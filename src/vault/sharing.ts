@@ -254,6 +254,8 @@ async function exported<T extends { status: number }>(rec: VaultRecord, what: "c
   letGo(got);
   if (got.status === 401) throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
   if (got.status === 403) throw new Error(what === "copy" ? "This vault doesn't let you take a copy." : `This sign-in isn't allowed to download ${rec.vault}.`);
+  // a Parachute of one's own from before the export (core 0.8 has no /api/export): said so, never a bare number
+  if (what === "download" && !sharesByEmail(rec) && (got.status === 404 || got.status === 405 || got.status === 501)) throw new Error(`This Parachute doesn't offer a download of ${rec.vault}. Parachute 0.9 or later does: update it, then try again.`);
   throw new Error(`The ${what} couldn't be made (${got.status}).`);
 }
 

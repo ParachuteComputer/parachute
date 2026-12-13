@@ -31,7 +31,19 @@ test("a self-hosted owner downloads their vault from Settings › Vaults", async
   // one place: Settings has no Your account page on a Parachute of one's own, so no second button
   await expect(page.getByRole("button", { name: /^Download my vault/ })).toHaveCount(1);
 
-  const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
+  // a hub from before the export (core 0.8 has none): the tap says so plainly, with what to do, and nothing hangs.
+  // Whichever comes, a download or that line, is what this hub does
+  const downloading = page.waitForEvent("download", { timeout: 60_000 }).catch(() => null);
+  await button.click();
+  const old = row.getByRole("alert").filter({ hasText: "doesn't offer a download" });
+  const first = await Promise.race([downloading.then((d) => (d ? { d } : null)), old.waitFor({ timeout: 60_000 }).then(() => "old" as const)]);
+  if (first === "old") {
+    await expect(row.getByRole("alert")).toHaveText(`This Parachute doesn't offer a download of ${VAULT}. Parachute 0.9 or later does: update it, then try again.`);
+    await expect(button).toBeEnabled();
+    return;
+  }
+  expect(first, "a download, or the plain line").not.toBeNull();
+  const file = first!.d;
   expect(file.suggestedFilename()).toMatch(new RegExp(`^${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar$`));
   await expect(row.getByRole("status")).toHaveText(new RegExp(`^Your browser is saving ${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar\\.$`));
   await row.screenshot({ path: test.info().outputPath("downloaded.png") });
