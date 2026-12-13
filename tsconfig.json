@@ -42,8 +42,12 @@
     "e2e",
     "applets/record.ts",
     "vite.config.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "bench",
+    "vite.bench.config.ts",
+    "playwright.bench.config.ts",
+    "scripts/applet-bench.ts"
   ],
   // records' code (components, applets) the tests write into a vault: the app runs it, not this build
-  "exclude": ["e2e/fixtures"]
+  "exclude": ["e2e/fixtures", "bench/fixtures"]
 }

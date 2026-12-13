@@ -98,6 +98,8 @@ npm run dev          # the web build at http://localhost:1420 (the frame's bundl
 npm run typecheck
 npm test             # unit tests (vitest)
 npm run e2e          # Playwright on the web build, against a real hub (see below)
+npx playwright test -c playwright.bench.config.ts   # the applet bench: every shipped applet × 3 looks × 3 screens × 3 vaults, no hub
+npm run bench -- path/to/applet.tsx [--json]        # one applet file through the same matrix (docs/BENCH.md)
 ```
 
 `npm run e2e` starts a throwaway Parachute hub (`parachute-core` from `@openparachute/core`, which runs on Bun 1.4+) in

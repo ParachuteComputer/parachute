@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
-import { CSP_META } from "../srcdoc";
+import { CSP_META, NO_DEVICES } from "../srcdoc";
 import type { Router } from "../router";
 
 /** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only). */
@@ -42,5 +42,5 @@ export default function ProbeFrame({ html, router, nav, onDone }: { html: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav]);
 
-  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
+  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
 }

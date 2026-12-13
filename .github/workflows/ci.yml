@@ -149,6 +149,40 @@ jobs:
           name: applet-host-shots
           path: ${{ runner.temp }}/shots
 
+  applet-bench:
+    # The applet bench (docs/BENCH.md, T-721 Phase 2): every shipped applet in the app's sealed frame on a vault in
+    # memory, across 3 looks × 3 screens × 3 vaults (Daylight's screen read as its older WebView reads CSS), and the
+    # fixtures that must fail (a compile error, a throw, an escape, sideways overflow, a bar short of the foot). No hub.
+    # Then the agent CLI on a clean applet (exit 0) and a broken one (exit 1).
+    name: applet bench (3×3×3 matrix and CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: The matrix
+        run: npx playwright test -c playwright.bench.config.ts
+      - name: The CLI passes a clean applet
+        run: npm run --silent bench -- applets/starter.tsx --json --no-build > "$RUNNER_TEMP/starter.json"
+      - name: The CLI fails a broken one
+        run: |
+          set +e
+          npm run --silent bench -- bench/fixtures/throws-on-render.tsx --json --no-build --themes light --viewports phone --states sample > "$RUNNER_TEMP/throws.json"
+          code=$?
+          set -e
+          test "$code" = 1 && grep -q '"ok": false' "$RUNNER_TEMP/throws.json"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: applet-bench-report
+          path: test-results-bench
+
   shell:
     # the released hub people run (0.8), and the web job's 0.9 leg, where sharing must run (E2E_CORE_NEXT), not skip
     strategy:
