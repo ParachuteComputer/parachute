@@ -181,7 +181,7 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
   const PART1 = "2026-12-11/1766-big.zip.part1.part";
   const PART2 = "2026-12-11/1767-big.zip.part2.part";
 
-  function setup(o: { offline?: boolean } = {}) {
+  function setup(o: { offline?: boolean; sendOffline?: boolean } = {}) {
     const notes: Record<string, VaultNote> = {
       r1: { id: "r1", path: "Recipes/Toast", content: "toast", tags: ["recipe"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
       r2: { id: "r2", path: "Recipes/Soup", content: "soup", tags: ["recipe"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
@@ -264,6 +264,7 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
         throw new Error("not found");
       },
       attach: async (id, bytes, type, _transcribe, meta) => {
+        if (o.sendOffline) throw Object.assign(new TypeError("Failed to fetch"), { status: 0 });
         attachedCalls.push({ id, type, meta });
         const name = meta?.name ?? "file.bin";
         const path = `2026-12-11/999-${name}`;
@@ -378,6 +379,9 @@ describe("unified vault.attach (all sources + legacy aliases), vault.detach, and
       expect(e).toMatchObject({ code: "failed", message: "Can't attach while offline. Try again once you're back online." });
     }
     expect(attachedCalls).toEqual([]);
+    // the note read from what the device kept, its bytes then going nowhere: said the same
+    const kept = setup({ sendOffline: true });
+    await expect(kept.router.call("vault", "attach", { noteId: "r2", bytes: PNG.buffer.slice(0), type: "image/png" }, kept.grant, kept.ctx)).rejects.toMatchObject({ code: "failed", message: "Can't attach while offline. Try again once you're back online." });
     // online, a note outside its folders is still the card's refusal
     const online = setup();
     await expect(online.router.call("vault", "attach", { noteId: "r2", bytes: PNG.buffer.slice(0), type: "image/png" }, { "vault.read": ["Recipes/"], "vault.update": ["Journal/"] }, online.ctx)).rejects.toMatchObject({ code: "out_of_scope" });

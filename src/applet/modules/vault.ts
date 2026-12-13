@@ -1109,7 +1109,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
         }
       : undefined;
-    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, refusedWords(e)); });
+    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, isOfflineFailure(e) ? ATTACH_OFFLINE : refusedWords(e)); });
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const path = a.path;
