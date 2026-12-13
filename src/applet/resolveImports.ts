@@ -15,7 +15,8 @@ import { whoseOf } from "../vault/whose";
 import { marked } from "../vault/builtins";
 
 export type Imported = { id: string; name: string; vault: string; host: string; own: boolean; whose: "mine" | "theirs" | "trusted"; kind: "tsx" | "jsx"; source: string; hash: string;
-  /** a component's record, as it was read (its id): what tells an embed it changed (views/Embeds.tsx) */
+  /** a component's record (its id): a kept read of it coming back changed tells an embed to look again
+   *  (views/Embeds.tsx); a component of someone else's vault read in full isn't kept, so its listing tells instead */
   record?: string;
   /** a file of its own (`./shelf`): when it was last written, to say which changed on the card */
   changedAt?: string | null };

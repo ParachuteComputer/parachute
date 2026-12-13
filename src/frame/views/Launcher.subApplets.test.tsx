@@ -61,5 +61,6 @@ describe("Launcher sub-applets", () => {
     render(<MemoryRouter><Launcher /></MemoryRouter>);
     const list = await screen.findByRole("list", { name: "Applets" });
     expect(within(list).getAllByRole("listitem").map((r) => r.querySelector(".entry-name")?.textContent)).toEqual(["Recipes", "Reading"]);
+    expect(await within(screen.getByRole("list", { name: "New" })).findByText("Stats")).toBeTruthy();
   });
 });
