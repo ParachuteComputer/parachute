@@ -8,7 +8,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 
 | Address | What it is |
 |---|---|
-| `/applets` | **Applets**: every applet, one plain list (not by vault): **New** first, then your own (each listed once), newest first, then **From Parachute**. Always there: the bar's **Applets** opens it. In a bundle whose home is the list, `/` is the same screen. |
+| `/applets` | **Applets**: every applet, one plain list (not by vault): **New** first, then your own (each listed once), newest first, a sub-applet right under its parent ([SUB-APPLETS.md](SUB-APPLETS.md)), then **From Parachute**. Always there: the bar's **Applets** opens it. In a bundle whose home is the list, `/` is the same screen. |
 | `/v/<vault>` | A vault: in Vault ([VAULT.md](VAULT.md)) when it is there and allowed; else its newest notes, and search. |
 | `/v/<vault>/n/<note>` | A note. It opens in the applet that opens its kind (open-with), else in Vault, else as plain text. |
 | `/v/<vault>/a/<applet>` | An applet. |

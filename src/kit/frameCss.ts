@@ -3,7 +3,7 @@
 // applet's frame gets them, HTML or TSX, and so does an embed; the React kits carry no second copy (vite.config.ts).
 import BASE_CSS from "./base.css?inline";
 import PARTS_CSS from "./parts.css?inline";
-import { FONTS_CSS } from "../theme/fonts";
+import { fontsFor } from "../theme/fonts";
 
 /** The order of the layers: the base, the parts (the note renderer's sheet first in it), the app's own screens. An
  *  applet's CSS is in none. */
@@ -27,6 +27,8 @@ export const KIT_CSS = `${LAYERS}${BASE_CSS}${PARTS_CSS}`;
 
 /** What goes in a frame's head after the kits' scripts: the layers' order first, the faces, the look's tokens as they
  *  are now (`tokensCss`, theme.ts cssOf: its values are held to the theme's grammar; a `<` is dropped all the same),
- *  then the kit's sheets. */
-export const frameHead = (tokensCss: string, { page = true }: { page?: boolean } = {}) =>
-  `<style>${LAYERS}${FONTS_CSS}${tokensCss.replace(/</g, "")}</style><style>${KIT_CSS}${page ? FRAME_PAGE : EMBED_PAGE}</style>`;
+ *  then the kit's sheets. The faces are only those the tokens name (a look in system fonts carries none), and `fonts:
+ *  false` leaves out their files (an embed's frame: it draws in the sized local fonts, so a page of embeds doesn't carry
+ *  310 KB of faces in each). */
+export const frameHead = (tokensCss: string, { page = true, fonts = true }: { page?: boolean; fonts?: boolean } = {}) =>
+  `<style>${LAYERS}${fontsFor(tokensCss, { files: fonts })}${tokensCss.replace(/</g, "")}</style><style>${KIT_CSS}${page ? FRAME_PAGE : EMBED_PAGE}</style>`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { embedKey, embedSubject, embedSubjectParts, embedTokens, grantInVault, isEmbedSubject, parseEmbeds } from "./embeds";
+import { COMPONENT_APP, embedAppOf, embedKey, embedSubject, embedSubjectParts, embedTokens, grantInVault, isEmbedSubject, parseEmbeds } from "./embeds";
 import { subjectOf } from "./grants";
 import { grantKey, type Grant } from "./grant";
 import { grow } from "../views/AppletScreen";
@@ -31,6 +31,18 @@ describe("a page's embeds", () => {
     expect(await embedKey({ ...base })).toBe(k);
     for (const changed of [{ record: "01B" }, { hub: "https://u.example" }, { allow: [{ path: "Events/", verbs: ["read" as const, "update" as const] }] }, { props: { days: 8 } }])
       expect(await embedKey({ ...base, ...changed }), JSON.stringify(changed)).not.toBe(k);
+  });
+  it("an applet's key is not a component's, and what it may ask of the app is in it", async () => {
+    const base = { hub: "https://t.example", vault: "techne", record: "01A", allow: [{ path: "Events/", verbs: ["read" as const] }], props: {} };
+    const component = await embedKey({ ...base, app: COMPONENT_APP });
+    expect(await embedKey({ ...base, app: COMPONENT_APP, applet: true })).not.toBe(component);
+    expect(await embedKey({ ...base, app: ["open", "links"] })).not.toBe(component);
+    expect(await embedKey({ ...base, app: ["links", "open"] })).toBe(await embedKey({ ...base, app: ["open", "links"] }));
+  });
+  it("an embed may ask the app only to open a note or an applet, and for a web link", () => {
+    expect(embedAppOf(["recent", "open", "vaults", "links", "storage", "attach"])).toEqual(["open", "links"]);
+    expect(embedAppOf([])).toEqual([]);
+    expect(COMPONENT_APP).toEqual(["open"]);
   });
   it("an embed gets the colours as #rrggbb, the density's values and the app's own fonts: no free text crosses", () => {
     const base = tokensOf(DEFAULT_THEME, false);

@@ -120,6 +120,10 @@ async function openAndAllow(page: Page, homeId: string, embeds: string[]) {
     await page.waitForTimeout(800);
     await sheet.getByRole("button", { name: /^Allow/ }).click();
     await expect(sheet).toHaveCount(0);
+    // its frame grows to its content: the next Review moves down meanwhile, so it is tapped once this one has its height
+    const frame = page.locator(`.embed-place[data-embed="${name}"] iframe.embed-frame`);
+    let was = -1;
+    await expect.poll(async () => { const h = await frame.evaluate((f) => Math.round(f.getBoundingClientRect().height)).catch(() => -1); const still = h === was && h > 0; was = h; return still; }, { intervals: [250] }).toBe(true);
   }
 }
 
@@ -205,11 +209,13 @@ test("revoking stops the embed's data with a plain message: the person's Revoke,
     await page.waitForTimeout(800);
     await page.getByRole("dialog", { name: /is asking for access/ }).getByRole("button", { name: "Allow" }).click();
     await expect(embed(page, "Events").getByText("Seed swap")).toBeVisible();
-    // Techne's hub out of reach (the network to it cut): the place says so; the host runs on
+    // Techne's hub out of reach (the network to it cut): the place says so, and the embed still runs, from the copy of
+    // its record this device kept, reading what was kept as an applet does (T-721 Phase 3); the host runs on
     const cut = (u: URL) => u.origin === techneState().origin;
     await page.route(cut, (r) => r.abort());
     await reopen(page);
-    await expect(place).toContainText("techne can't be reached right now.");
+    await expect(place).toContainText("techne can't be reached right now: «Events» shows what this device kept.");
+    await expect(page.locator('iframe.embed-frame[title="Events"]')).toHaveCount(1);
     await expect(host(page).getByRole("heading", { name: "Home" })).toBeVisible();
     await page.unroute(cut);
     await reopen(page);

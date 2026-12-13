@@ -163,7 +163,8 @@ data the page hands the component, which Aaron (or his agent) adds to the record
 ```
 
 `name` is a word for it on this page. `record` is the pointer (or, for a component in the home applet's own vault,
-the component itself), by path or id. `props` is written in the record, never by the page's running code, and shown on
+the component itself), by path or id. An embed may hold an applet the same way: its record, or a pointer to one
+(`kind: "applet"`); it runs in its own frame with its own card, as a component does. `props` is written in the record, never by the page's running code, and shown on
 its card; changing it asks again.
 
 **By an agent** it is the same two writes (with `props` if it hands any). Create the pointer with `create-record` in the home vault, with `code` set to
@@ -233,8 +234,9 @@ would write yourself. An import is a module: its named exports come with it (`im
 as an embed ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)). The
 applet's card lists each import (*Includes «Events» from techne (trusted): its code runs inside this applet and sees
 what it sees*), and the applet's code hash covers them: when an import changes, the applet asks again. An applet that
-imports from another Parachute can't open while that Parachute can't be reached. One level only: a component that
-imports components can't be imported.
+imports from another Parachute can't open while that Parachute can't be reached. Two levels at most: a component you
+import may import components itself, which may not; a cycle (Card imports Badge imports Card) is refused, and says so.
+Everything imported, at either level, is on the card and in the applet's code hash.
 
 From someone else's vault that you haven't trusted, the applet is refused with the way out: *it imports «events» from
 techne, which this device doesn't trust. Embed it instead, or trust techne in Settings.* Trusting is in Settings,
