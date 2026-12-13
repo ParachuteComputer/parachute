@@ -1325,17 +1325,21 @@ export const FRAME_KIT = String.raw`(function () {
       var root = document.documentElement;
       if (!root || !root.classList || typeof document.getElementsByClassName !== "function" || typeof MutationObserver !== "function") return;
       var pages = document.getElementsByClassName("pa-page"), marks = document.getElementsByClassName("pa-row-mark");
+      var marked = document.getElementsByClassName("pa-has-mark"), listed = document.getElementsByClassName("pa-has-marks");
       var noHas = !(window.CSS && CSS.supports && CSS.supports("selector(:has(a))"));
+      // a class is set or taken off only when it changes, so the observer's own change ends there
+      var mark = function (el, cls, on) { if (el && el.classList.contains(cls) !== on) el.classList.toggle(cls, on); };
       var sync = function () {
-        root.classList.toggle("pa-has-page", pages.length > 0);
-        if (noHas) for (var k = 0; k < marks.length; k++) {
-          var row = marks[k].closest(".pa-row"), list = marks[k].closest(".pa-list");
-          if (row && !row.classList.contains("pa-has-mark")) row.classList.add("pa-has-mark");
-          if (list && !list.classList.contains("pa-has-marks")) list.classList.add("pa-has-marks");
-        }
+        mark(root, "pa-has-page", pages.length > 0);
+        if (!noHas) return;
+        var k;
+        for (k = marked.length - 1; k >= 0; k--) if (!marked[k].getElementsByClassName("pa-row-mark").length) mark(marked[k], "pa-has-mark", false);
+        for (k = listed.length - 1; k >= 0; k--) if (!listed[k].getElementsByClassName("pa-row-mark").length) mark(listed[k], "pa-has-marks", false);
+        for (k = 0; k < marks.length; k++) { mark(marks[k].closest(".pa-row"), "pa-has-mark", true); mark(marks[k].closest(".pa-list"), "pa-has-marks", true); }
       };
       sync();
-      new MutationObserver(sync).observe(root, { childList: true, subtree: true });
+      // on the DC-1 a class an applet's own render rewrites (React setting className) is put back too
+      new MutationObserver(sync).observe(root, noHas ? { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] } : { childList: true, subtree: true });
     } catch (e) {}
   })();
   Object.freeze(uni.theme);

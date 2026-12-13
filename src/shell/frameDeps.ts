@@ -12,7 +12,7 @@ import { candidates, resolve } from "../open/resolve";
 import { viewerHref } from "../open/paths";
 import { carryMark, clearMark, markTap } from "../open/mark";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
-import { messageOf } from "../vault/hooks";
+import { messageOf, reachedNoOne } from "../vault/hooks";
 import { inShell } from "../vault/oauth";
 import { confirmLinkOut, confirmWrite, homeVault, type WriteAsk } from "./frameSource";
 import { fullComponent, refreshComponents } from "../applet/useComponents";
@@ -207,7 +207,7 @@ export async function bringThingIn(vault: string, noteId: string): Promise<void>
     return;
   }
   // a component reads itself in full, whether or not the vault's applets could be listed
-  const c = await fullComponent(rec, noteId).catch((err: unknown) => { throw !fresh && err instanceof TypeError ? unreachable() : err; });
+  const c = await fullComponent(rec, noteId).catch((err: unknown) => { throw !fresh && reachedNoOne(err) ? unreachable() : err; });
   await bringIn(rec, noteId, { kind: "component", id: c.component.id, name: c.component.name, code: c.hash });
 }
 

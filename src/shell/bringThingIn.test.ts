@@ -168,4 +168,10 @@ describe("bringThingIn for external-vault applets", () => {
     offline = true;
     await expect(bringThingIn(recs.friends.key, "A-plain")).rejects.toThrow(/friends can't be reached right now/i);
   });
+
+  it("says the vault can't be reached, in plain words, for a component brought in while it's offline", async () => {
+    const { recs, created } = setupVaults({ friends: [] }, { offline: () => true });
+    await expect(bringThingIn(recs.friends.key, "C-card")).rejects.toThrow(/^friends can't be reached right now, so this can't be brought in\.$/);
+    expect(created).toHaveLength(0);
+  });
 });

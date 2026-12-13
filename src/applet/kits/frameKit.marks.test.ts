@@ -38,5 +38,14 @@ describe("the frame marks what :has() would read", () => {
     expect(rows[0].classList.contains("pa-has-mark")).toBe(false);
     expect(rows[1].classList.contains("pa-has-mark")).toBe(true);
     expect(doc.querySelector(".pa-list")!.classList.contains("pa-has-marks")).toBe(true);
+    // an applet's render that rewrites the row's class gets it back
+    rows[1].className = "pa-row pa-strong";
+    await settle();
+    expect(rows[1].classList.contains("pa-has-mark")).toBe(true);
+    // the mark gone, its row and its list let go, as :has() would
+    rows[1].querySelector(".pa-row-mark")!.remove();
+    await settle();
+    expect(rows[1].classList.contains("pa-has-mark")).toBe(false);
+    expect(doc.querySelector(".pa-list")!.classList.contains("pa-has-marks")).toBe(false);
   });
 });
