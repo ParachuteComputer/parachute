@@ -33,9 +33,10 @@ bench/?applet=<starter|capture|vault|parts|fixture:<name>|custom>&theme=<light|d
 A probe goes into the frame first. Once the frame has been still for a moment after it drew, the page's
 `window.__BENCH__` holds the verdict: `ready`, `mounted`, `errors` (compile errors, uncaught errors, rejected promises,
 the kit's "This applet stopped", leaving the frame), `cspViolations` (the frame's policy and the page's),
-`horizontalOverflow`, `bodyHeight`, `viewportHeight`, `frameGap` and `pinnedGap` (a blank band under the frame, or under
-a bar pinned to the foot), `hasVisibleContent`. It also lists `consoleErrors` and `misses` (calls the vault in memory
-had no route for), which it reports but doesn't judge.
+`horizontalOverflow`, `bodyHeight`, `viewportHeight`, `pinnedGap` (a blank band under a bar pinned to the frame's foot),
+`hasVisibleContent`. It also lists `consoleErrors`, `misses` (calls the vault in memory
+had no route for) and `frameGap`, which it reports but doesn't judge (the bench's page always fills the screen; the
+app's own screen is `e2e/safearea.spec.ts`'s).
 
 A cell passes when it mounted, shows something, and has no errors, no policy violations, no sideways scroll and no
 blank band at the foot (2px at most).
@@ -86,7 +87,7 @@ this for how it draws, and read `problems` for each failing cell.
   renderer's sheet, the failure line), as the app's build inlines it, and holds each `:has()`, `color-mix()`,
   `light-dark()` and `dvh`/`svh`/`lvh` in it to a guard an older WebView respects. The kit's `:has()` rules that ship
   unguarded today are listed there with what the DC-1 draws instead; a new one fails.
-- `src/applet/sealMutations.test.ts` shows each guard of the seal and of the old WebView's CSS passing on what ships,
+- `src/applet/sealMutations.test.ts` shows each guard (including the frames made by hand: the MCP view's and the bench's) of the seal and of the old WebView's CSS passing on what ships,
   then failing on one concrete break: the frame's policy without `connect-src 'none'` or `default-src 'none'`, or
   allowing eval; a frame with `allow-same-origin`, without `no-referrer`, or with the microphone not refused; a record
   that reaches `Parachute/Approvals/`; code importing an npm package; a `dvh` without its `vh` fallback; an unguarded
@@ -100,5 +101,7 @@ this for how it draws, and read `problems` for each failing cell.
 - No hub: what a real hub does differently from the fake (permissions per key, the live query, transcription) is the
   e2e's (`npm run e2e`).
 - Chromium only. WebKit (the Mac app, iOS) is `e2e/webkit.spec.ts`'s.
-- `webview=old` rewrites the kit's sheets, not an applet's own CSS (a folder applet's `styles.css` is added at run time).
+- `webview=old` rewrites the kit's sheets and an applet's own CSS files, not the note renderer's sheet (its kit adds it
+  at run time; `src/kit/oldWebviewCss.test.ts` guards it) or styles an applet writes inline.
+- CSS nesting (`.a { &:has(x) {} }`) isn't walked by the CSS guard: the kit doesn't nest.
 - Services, Techne, other vaults beyond the one it runs in, files and the microphone answer as refused.

@@ -3,14 +3,15 @@
 // first shown to pass on what ships, then given one concrete break (a mutation) and shown to fail on it. A guard that
 // stayed green on its mutation would be theatre. Ten mutations, each against the real validator:
 //   the frame's content policy (seal.testlib.ts frameCspFindings, over srcdoc.ts FRAME_CSP)      1–3
-//   the frame's sandbox, devices and referrer (frameTagFindings / noDevicesFindings, over every <iframe> in src and NO_DEVICES)  4–6
+//   the frame's sandbox, devices and referrer (frameTagFindings, handFrameFindings, noDevicesFindings: every <iframe> in
+//   src, the frames made by hand in the MCP view and the bench, NO_DEVICES)  4–6
 //   what an applet's record may ask for and import (check.ts checkAppletRecord, tiers.ts manifestRuleError)  7–8
 //   the CSS inside a frame on the Daylight DC-1 (kit/oldWebviewCss.testlib.ts unguardedModernCss)  9–10
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FRAME_CSP, NO_DEVICES } from "./srcdoc";
-import { frameCspFindings, frameTagFindings, noDevicesFindings } from "./seal.testlib";
+import { frameCspFindings, frameTagFindings, handFrameFindings, noDevicesFindings } from "./seal.testlib";
 import { checkAppletRecord, type AppletRecordInput } from "./check";
 import { manifestRuleError } from "./tiers";
 import { unguardedModernCss } from "../kit/oldWebviewCss.testlib";
@@ -19,8 +20,10 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? sources(p) : /\.tsx$/.test(f) && !/\.test\.tsx$/.test(f) ? [p] : []; });
 }
-/** Every <iframe …> the app draws, as written. */
-const FRAMES = sources("src").flatMap((p) => [...readFileSync(p, "utf8").matchAll(/<iframe\b[^>]*>/g)].map((m) => ({ p, tag: m[0] })));
+/** Every <iframe …/> the app draws, as written (to its self-closing end: an attribute may hold `=>`). */
+const FRAMES = sources("src").flatMap((p) => [...readFileSync(p, "utf8").matchAll(/<iframe\b[\s\S]*?\/>/g)].map((m) => ({ p, tag: m[0] })));
+/** The frames made by hand: the MCP view's (packages/applet-host) and the bench's. */
+const HAND_FRAMES = ["packages/applet-host/src/main.ts", "bench/main.ts"];
 const APPLET_FRAME = FRAMES.find((f) => f.p.endsWith("src/applet/frame.tsx"))!.tag;
 
 /** Starter as it ships (applets/starter.json, applets/starter.tsx): a clean record to break. */
@@ -41,6 +44,9 @@ describe("the seal's guards pass on what ships", () => {
     expect(FRAMES.length).toBeGreaterThanOrEqual(3);
     expect(FRAMES.flatMap((f) => frameTagFindings(f.tag).map((w) => `${f.p}: ${w}`))).toEqual([]);
   });
+  it("every frame made by hand (the MCP view, the bench)", () => {
+    expect(HAND_FRAMES.flatMap((p) => handFrameFindings(read(p)).map((w) => `${p}: ${w}`))).toEqual([]);
+  });
   it("Starter's record and code", async () => { expect((await checkAppletRecord(starter())).errors).toEqual([]); });
   it("a dvh with its vh fallback", () => { expect(unguardedModernCss(DVH_OK)).toEqual([]); });
 });
@@ -54,6 +60,8 @@ describe("each guard goes red on its mutation", () => {
   it("2. the frame's policy without default-src 'none' (every directive not named would load from anywhere)", () => {
     expect(frameCspFindings(FRAME_CSP.replace("default-src 'none'; ", ""))).toContain("default-src is missing");
     expect(frameCspFindings(`${FRAME_CSP}; worker-src https:`)).toContain("worker-src https: widens default-src 'none'");
+    // said twice, the first counts: a loose one ahead of the strict one is the loose one
+    expect(frameCspFindings(`connect-src *; ${FRAME_CSP}`)).toEqual(expect.arrayContaining(["connect-src is said twice (the first counts)", "connect-src allows *"]));
   });
 
   it("3. the frame's policy allowing eval (a hostile applet could build code from strings)", () => {
@@ -64,6 +72,9 @@ describe("each guard goes red on its mutation", () => {
     const mutated = APPLET_FRAME.replace('sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin"');
     expect(mutated).not.toBe(APPLET_FRAME);
     expect(frameTagFindings(mutated)).toContain('sandbox is "allow-scripts allow-same-origin", not "allow-scripts"');
+    // and the MCP view's frame, made by hand
+    const host = read("packages/applet-host/src/main.ts");
+    expect(handFrameFindings(host.replace('setAttribute("sandbox", "allow-scripts")', 'setAttribute("sandbox", "allow-scripts allow-same-origin")')).length).toBeGreaterThan(0);
   });
 
   it("5. an applet frame without referrerPolicy=\"no-referrer\" (its requests would name the page)", () => {
@@ -75,6 +86,7 @@ describe("each guard goes red on its mutation", () => {
   it("6. the devices policy without microphone 'none' (a frame could take the microphone itself)", () => {
     expect(noDevicesFindings(NO_DEVICES.replace("microphone 'none'; ", ""))).toEqual(["microphone isn't refused"]);
     expect(frameTagFindings(APPLET_FRAME.replace(" allow={NO_DEVICES}", ""))).toContain("its devices aren't refused (allow={NO_DEVICES})");
+    expect(handFrameFindings(read("packages/applet-host/src/main.ts").replace('frame.setAttribute("allow", NO_DEVICES);', ""))).toContain("its devices aren't refused (allow, NO_DEVICES)");
   });
 
   it("7. a record widened to Parachute/Approvals/ (the trust records)", async () => {

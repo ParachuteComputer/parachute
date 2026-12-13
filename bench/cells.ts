@@ -42,7 +42,6 @@ export function problemsOf(s: BenchStatus): string[] {
   if (!s.mounted) out.push("nothing mounted");
   else if (!s.hasVisibleContent) out.push("nothing visible");
   if (s.horizontalOverflow) out.push(`scrolls sideways (${s.scrollWidth}px in ${s.clientWidth}px)`);
-  if (s.frameGap > GAP_TOLERANCE) out.push(`blank band of ${s.frameGap}px under the frame`);
   if (s.pinnedGap > GAP_TOLERANCE) out.push(`a part pinned to the foot stops ${s.pinnedGap}px above it`);
   return out;
 }

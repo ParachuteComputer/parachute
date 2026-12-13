@@ -59,7 +59,8 @@ export type BenchStatus = {
   misses: string[];
   horizontalOverflow: boolean; scrollWidth: number; clientWidth: number;
   bodyHeight: number; viewportHeight: number;
-  /** Blank band under the frame in the page (px), and under the lowest part pinned to the frame's own foot. */
+  /** Blank band under the frame in the bench's page (px; reported, not judged: the bench's page always fills the
+   *  screen, the app's own screen is safearea.spec.ts's), and under the lowest bar pinned to the frame's own foot. */
   frameGap: number; pinnedGap: number;
   hasVisibleContent: boolean;
 };
@@ -110,7 +111,9 @@ const head = (): string => {
 /** The page that runs in the frame: its module with React and the kit, and each of its own files compiled on its own
  *  (a CSS file as a module that adds its sheet), as the app's applet screen builds it. */
 async function pageOf(a: BenchApplet, name: string): Promise<{ ok: true; html: string } | { ok: false; why: string }> {
-  const files = (a.files ?? []).map((f) => ({ id: f.extension === "css" ? `./${f.name}.css` : `./${f.name}`, kind: f.extension === "jsx" ? "jsx" as const : "tsx" as const, source: fileModule(f.extension === "css", f.body) }));
+  // its own CSS too, as the old WebView reads it with webview=old
+  const files = (a.files ?? []).map((f) => ({ id: f.extension === "css" ? `./${f.name}.css` : `./${f.name}`, kind: f.extension === "jsx" ? "jsx" as const : "tsx" as const,
+    source: fileModule(f.extension === "css", f.extension === "css" && old ? asOldWebView(f.body) : f.body) }));
   const [out, ...parts] = await Promise.all([transpile(a.body, a.extension), ...files.map((f) => transpile(f.source, f.kind))]);
   if (!out.ok) return { ok: false, why: `${name} couldn't be read: ${out.error}` };
   const bad = parts.findIndex((c) => !c.ok);

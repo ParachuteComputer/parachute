@@ -75,7 +75,7 @@ export function rulesOf(css: string): CssRule[] {
 }
 
 /** Whether these @supports conditions guarantee `feature` (a positive test naming it). */
-const guards = (supports: string[], feature: RegExp) => supports.some((s) => !/\b(?:not|or)\b/i.test(s) && feature.test(s));
+const guards = (supports: string[], feature: RegExp) => supports.some((s) => !/(?<![:\w-])(?:not|or)\b/i.test(s) && feature.test(s));
 
 /** Each use in `css` an older WebView can't read and nothing guards. `knownHas`: selectors with :has() known and
  *  accepted (what the old WebView shows instead is said where the list is kept). */

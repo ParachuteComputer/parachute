@@ -53,11 +53,21 @@ function readApplet(file: string): BenchApplet {
   const ext = extname(path).slice(1);
   if (ext !== "tsx" && ext !== "jsx") die(`${path}: the bench runs TSX or JSX applets (an HTML applet runs as written: open it in the app)`);
   const stem = path.slice(0, -ext.length - 1);
-  const metaPath = manifestPath ? resolve(manifestPath) : existsSync(`${stem}.json`) ? `${stem}.json` : null;
-  let meta: { path?: unknown; types?: unknown; tags?: unknown; fields?: unknown } = defaultManifest(basename(stem));
-  if (metaPath) {
-    try { meta = JSON.parse(readFileSync(metaPath, "utf8")); } catch (e) { die(`${metaPath} isn't JSON: ${e instanceof Error ? e.message : e}`); }
-    if (!meta || typeof meta !== "object" || typeof meta.path !== "string" || !meta.fields || typeof meta.fields !== "object") die(`${metaPath} isn't an applet record: it needs path, types (or tags) and fields, as applets/starter.json has`);
+  type Meta = { path?: unknown; types?: unknown; tags?: unknown; fields?: unknown };
+  const isRecord = (m: Meta | null): boolean => !!m && typeof m === "object" && typeof m.path === "string" && !!m.fields && typeof m.fields === "object" && (Array.isArray(m.types) || Array.isArray(m.tags));
+  let meta: Meta = defaultManifest(basename(stem));
+  if (manifestPath) {
+    const p = resolve(manifestPath);
+    let m: Meta | null = null;
+    try { m = JSON.parse(readFileSync(p, "utf8")); } catch (e) { die(`${p} isn't JSON: ${e instanceof Error ? e.message : e}`); }
+    if (!isRecord(m)) die(`${p} isn't an applet record: it needs path, types (or tags) and fields, as applets/starter.json has`);
+    meta = m!;
+  } else if (existsSync(`${stem}.json`)) {
+    // a .json beside it is its record only when it reads as one (it may be data the applet uses)
+    let m: Meta | null = null;
+    try { m = JSON.parse(readFileSync(`${stem}.json`, "utf8")); } catch { /* not JSON: not its record */ }
+    if (isRecord(m)) meta = m!;
+    else if (!asJson) console.error(`${stem}.json isn't an applet record (path, types or tags, fields): using a plain one`);
   }
   const files = existsSync(stem) && statSync(stem).isDirectory() ? readdirSync(stem).flatMap((f) => {
     const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f);
@@ -83,7 +93,9 @@ const freePort = () => new Promise<number>((ok, no) => { const s = createServer(
 async function main() {
   const applet = readApplet(argv[0]);
   const built = existsSync(join(OUT, "index.html")) ? statSync(join(OUT, "index.html")).mtimeMs : 0;
-  const sources = Math.max(...["bench", "src", "applets", "packages/surface-render/src"].map((d) => newest(join(ROOT, d))), statSync(CONFIG).mtimeMs, statSync(join(ROOT, "vite.config.ts")).mtimeMs);
+  // everything the page is built from: its code, the app's, the old WebView's model, the page's policy and the build's config
+  const sources = Math.max(...["bench", "src", "applets", "packages/surface-render/src"].map((d) => newest(join(ROOT, d))),
+    ...[CONFIG, "vite.config.ts", "e2e/oldwebview.ts", "src-tauri/tauri.conf.json", "package.json", "package-lock.json"].map((f) => statSync(resolve(ROOT, f)).mtimeMs));
   if (!built || (!noBuild && built < sources)) {
     if (!asJson) console.error("Building the bench page…");
     // in its own process, as the matrix builds it: this one runs under vite-node, whose NODE_ENV would build React's dev kit
