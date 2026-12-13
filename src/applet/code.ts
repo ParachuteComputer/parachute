@@ -8,6 +8,7 @@
 
 import { sha256Hex } from "./needs.ts";
 import { updateLine } from "./level.ts";
+import { PART_LEVEL } from "./kits/partLevel.ts";
 import { inlineScript } from "./srcdoc.ts";
 
 export const CODE_KINDS = ["html", "tsx", "jsx"] as const;
@@ -118,8 +119,12 @@ export async function prepare(source: string, kind: CodeKind, cache: CompileCach
  * export rendered into #root.
  */
 const FAILURE = String.raw`(function () {
-  // what it asked of the kit that this app doesn't have (the loader notes it): a failure then says to update the app
+  // what it asked of the kit that this app doesn't have (the loader notes it). A part's name (capitalised, or a hook: useX; not in this
+  // build's PART_LEVEL) says this Parachute has no such part: true of a misspelled or invented one (Modal), and of a
+  // newer part an applet used without saying needs, which only the AI that wrote it can tell apart and fix. Any other
+  // name (a call of a newer kit, or a PART_LEVEL part a test's kit lacks) says to update, as before
   var missing = window.__parachuteMissing = [];
+  var unknown = window.__parachuteUnknown = [];
   window.__parachuteFail = function (e) {
     var root = document.getElementById("root"); if (!root) return; root.textContent = "";
     // the line sits at the frame's edge, like the shell card's text (a style on the element, which the CSP allows; it
@@ -129,7 +134,18 @@ const FAILURE = String.raw`(function () {
     try { console.warn("This applet stopped:", e); } catch (x) { /* no console */ }
     var box = document.createElement("div"), p = document.createElement("p");
     box.appendChild(p);
-    if (missing.length) {
+    if (unknown.length) {
+      var u = document.createElement("strong"), m = document.createElement("p"), h = document.createElement("p");
+      box.className = "parachute-error"; box.setAttribute("role", "alert"); u.textContent = "This applet stopped"; p.appendChild(u);
+      m.textContent = (unknown.length === 1 ? "This Parachute has no part called " : "This Parachute has no parts called ") + unknown.join(", ") + "."; box.appendChild(m);
+      // it may have looked for the part, fallen back, and stopped for another reason: that reason shows too, unless it is
+      // React's own for drawing the part that isn't there (element type invalid, #130 in a production build)
+      var said = String(e && e.message ? e.message : e).replace(/^\s+/, "").split("\n")[0];
+      if (said && !/Element type is invalid|React error #130\b/.test(said)) { var w = document.createElement("p"); w.className = "quiet"; w.textContent = said.length > 300 ? said.slice(0, 299) + "…" : said; box.appendChild(w); }
+      h.className = "quiet"; h.textContent = "Tell the AI that made it what this says, so it can fix it. If the part is from a newer Parachute, updating opens it."; box.appendChild(h);
+      // and a call of a newer kit it also missed: that one only an update brings
+      if (missing.length) { var n = document.createElement("p"); n.className = "quiet"; n.textContent = window.__parachuteUpdate + " It uses " + missing.join(", ") + ", which this Parachute doesn't have."; box.appendChild(n); }
+    } else if (missing.length) {
       // one short line, what is missing in a quieter line under it, and none of the error. It may have fallen back for
       // the part and stopped for another reason: on an updated Parachute nothing is missing, and that reason shows.
       var b = document.createElement("strong"), q = document.createElement("p");
@@ -149,14 +165,16 @@ const FAILURE = String.raw`(function () {
 /** The failure line's look: the text of the shell's card for the same thing (styles.css `.card`, `.quiet`, `.error`;
  *  the frame itself is the card around it), on the theme's tokens, which the frame has (frame.tsx frameSrcDoc, Embeds). */
 const FAILURE_STYLE = "<style>.parachute-update,.parachute-error{padding:12px var(--pad);font:var(--size)/var(--leading) var(--sans);color:var(--text);overflow-wrap:anywhere}"
-  + ".parachute-update p,.parachute-error p{margin:0 0 6px}.parachute-update .quiet{color:var(--muted)}.parachute-error strong{color:var(--danger)}</style>";
+  + ".parachute-update p,.parachute-error p{margin:0 0 6px}.parachute-update .quiet,.parachute-error .quiet{color:var(--muted)}.parachute-error strong{color:var(--danger)}</style>";
 const LOADER_HEAD = String.raw`(function () {
   var root = document.getElementById("root"), fail = window.__parachuteFail;
   var M = window.__ParachuteModules || {};
   var kit = M.parts ? Object.freeze(Object.assign({}, window.parachute, M.parts)) : window.parachute;
-  // a part or call of the kit this app doesn't have reads as undefined, as always (an applet may fall back for it); the
-  // name is noted, so that if the applet then stops, it says to update Parachute (docs/design/VERSIONS.md)
+  // a part or call of the kit this app doesn't have reads as undefined, as always (an applet may fall back for it); a
+  // capitalised name or a hook (useX) that isn't in PART_LEVEL is noted in unknown (no such part), any other in missing (update Parachute)
   var missing = window.__parachuteMissing || [];
+  var unknown = window.__parachuteUnknown || [];
+  var parts = window.__parachuteParts || {};
   var asked = kit && typeof Proxy === "function" ? new Proxy(kit, { get: function (t, k, self) {
     // read as a module, so a namespace import (import * as P) and a default import keep this proxy: the transpiler
     // copies a plain object into a new one, which would no longer note what is missing
@@ -164,7 +182,10 @@ const LOADER_HEAD = String.raw`(function () {
     if (k === "default" && !("default" in t)) return self;
     var v = t[k];
     // only a name a part could have: not a probe that looks for something on any object ($$typeof, @@iterator, toJSON)
-    if (v === undefined && typeof k === "string" && /^[A-Za-z][\w$]*$/.test(k) && k !== "then" && k !== "toJSON" && !(k in t) && missing.indexOf(k) < 0) missing.push(k);
+    if (v === undefined && typeof k === "string" && /^[A-Za-z][\w$]*$/.test(k) && k !== "then" && k !== "toJSON" && !(k in t)) {
+      var list = /^(?:[A-Z]|use[A-Z])/.test(k) && !Object.prototype.hasOwnProperty.call(parts, k) ? unknown : missing;
+      if (list.indexOf(k) < 0) list.push(k);
+    }
     return v;
   } }) : kit;
   var mods = { react: M.react, "react-dom": M["react-dom"], "react-dom/client": M["react-dom/client"], "react/jsx-runtime": M["react/jsx-runtime"], parachute: asked, yaml: window.__ParachuteYaml };
@@ -227,6 +248,6 @@ export const usesYaml = (code: string) => /(?:\bfrom|\bimport)\s*(?:\(\s*)?["']y
 export function modulePage(js: string, reactSource: string, imports: readonly { id: string; js: string }[] = [], name?: string): string {
   // each import in its own script, so a mistake in one fails that one, by name
   const table = imports.map((i) => inlineScript(`(window.__ParachuteImports = window.__ParachuteImports || {})[${JSON.stringify(i.id.startsWith("./") ? i.id : `component:${i.id}`)}] = function (require, module, exports) {\n${i.js}\n};`)).join("");
-  const update = `window.__parachuteUpdate = ${JSON.stringify(updateLine(name || "this applet"))};\n`;
+  const update = `window.__parachuteUpdate = ${JSON.stringify(updateLine(name || "this applet"))};\nwindow.__parachuteParts = ${JSON.stringify(PART_LEVEL)};\n`;
   return `${FAILURE_STYLE}<div id="root"></div>${inlineScript(update + FAILURE)}${inlineScript(reactSource)}${table}${inlineScript(`${LOADER_HEAD}${js}${LOADER_TAIL}`)}`;
 }

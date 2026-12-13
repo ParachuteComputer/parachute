@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error jsdom ships no types; vitest's own environment uses it the same way
+import { JSDOM } from "jsdom";
+import React from "react";
+import * as ReactDOM from "react-dom";
+import * as ReactDOMClient from "react-dom/client";
+import * as JSXRuntime from "react/jsx-runtime";
 import { codeHash, codeKindOf, COMPILED_KEY, createCompileCache, isCodeExtension, modulePage, prepare, transpile, TRANSPILER } from "./code";
 import { inlineScript } from "./srcdoc";
 import { sha256Hex } from "./needs";
@@ -189,5 +195,99 @@ describe("what an applet imports", () => {
     expect(imports[0]).toContain('"component:good"');
     expect(imports[1]).toContain('"component:bad"');
     expect(page).toContain("which it imports, couldn't load: its code has an error");
+  });
+});
+
+describe("unknown vs. newer part names in the frame", () => {
+  async function runModule(tsx: string, parts: Record<string, unknown>, name = "Recipes") {
+    const compiled = await transpile(tsx, "tsx");
+    if (!compiled.ok) throw new Error(compiled.error);
+    const page = modulePage(compiled.js, "/* react injected on window */", [], name);
+    const dom = new JSDOM(`<!doctype html><body>${page}</body>`, { runScripts: "outside-only" });
+    const w = dom.window as unknown as Window & typeof globalThis & {
+      eval(s: string): unknown;
+      __ParachuteModules: unknown;
+      parachute: Record<string, unknown>;
+    };
+    w.parachute = { ready: () => Promise.resolve({}), props: () => ({}), onProps: () => () => {} };
+    w.__ParachuteModules = {
+      react: React,
+      "react-dom": ReactDOM,
+      "react-dom/client": ReactDOMClient,
+      "react/jsx-runtime": JSXRuntime,
+      parts,
+    };
+    for (const s of [...dom.window.document.querySelectorAll("script")]) {
+      w.eval(s.textContent ?? "");
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    return dom.window.document;
+  }
+
+  it("says there is no such part for an invented or misspelled part name instead of telling the person to update", async () => {
+    const doc = await runModule(
+      `import { Page, Modal } from "parachute";\nexport default function App() { return <Page><Modal /></Page>; }\n`,
+      { Page: ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children) },
+    );
+    const alert = doc.querySelector('[role="alert"]');
+    expect(alert, doc.body.innerHTML).not.toBeNull();
+    expect(alert!.textContent).toContain("This applet stopped");
+    expect(alert!.textContent).toContain("This Parachute has no part called Modal.");
+    expect(doc.getElementById("root")!.textContent).not.toContain("Update Parachute");
+  });
+
+  it("says there is no such part through a namespace import too, and names multiple unknown parts", async () => {
+    const doc = await runModule(
+      `import * as P from "parachute";\nexport default function App() { return <P.Page><P.Modal /><P.Tooltip /></P.Page>; }\n`,
+      { Page: ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children) },
+    );
+    const alert = doc.querySelector('[role="alert"]');
+    expect(alert, doc.body.innerHTML).not.toBeNull();
+    expect(alert!.textContent).toContain("This Parachute has no parts called Modal, Tooltip.");
+    expect(doc.getElementById("root")!.textContent).not.toContain("Update Parachute");
+  });
+
+  it("keeps the applet's own error in view when it looked for a part, fell back, and stopped for another reason", async () => {
+    const doc = await runModule(
+      `import * as P from "parachute";\nconst Tip = (P as any).Tooltip ?? P.Page;\nexport default function App() { const x: any = null; return <Tip>{x.map(String)}</Tip>; }\n`,
+      { Page: ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children) },
+    );
+    const alert = doc.querySelector('[role="alert"]');
+    expect(alert, doc.body.innerHTML).not.toBeNull();
+    expect(alert!.textContent).toContain("This Parachute has no part called Tooltip.");
+    expect(alert!.textContent).toContain("Cannot read properties of null");
+  });
+
+  it("takes an invented hook (useX) as a part's name, and still says to update for a newer call it also missed", async () => {
+    const doc = await runModule(
+      `import * as P from "parachute";\nexport default function App() { (P as any).reachLater?.(); const m = (P as any).useModal; (P as any).laterCall(); return <P.Page>{String(m)}</P.Page>; }\n`,
+      { Page: ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children) },
+    );
+    const alert = doc.querySelector('[role="alert"]');
+    expect(alert, doc.body.innerHTML).not.toBeNull();
+    expect(alert!.textContent).toContain("This Parachute has no part called useModal.");
+    expect(alert!.textContent).toContain("Update Parachute to open Recipes. It uses reachLater, laterCall, which this Parachute doesn't have.");
+  });
+
+  it("says to update for a call a newer kit has (a lowercase name), not that there is no such part", async () => {
+    const doc = await runModule(
+      `import { Page, reachLater } from "parachute";\nexport default function App() { reachLater(); return <Page />; }\n`,
+      { Page: ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children) },
+    );
+    const status = doc.querySelector('[role="status"]');
+    expect(status, doc.body.innerHTML).not.toBeNull();
+    expect(status!.textContent).toContain("Update Parachute to open Recipes.");
+    expect(status!.textContent).toContain("It uses reachLater, which this Parachute doesn't have.");
+  });
+
+  it("keeps the Update Parachute message when a real part from PART_LEVEL is missing on an older kit", async () => {
+    const doc = await runModule(
+      `import { Page, Attachments } from "parachute";\nexport default function App() { return <Page><Attachments record="1" /></Page>; }\n`,
+      { Page: ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children) },
+    );
+    const status = doc.querySelector('[role="status"]');
+    expect(status, doc.body.innerHTML).not.toBeNull();
+    expect(status!.textContent).toContain("Update Parachute to open Recipes.");
+    expect(status!.textContent).toContain("It uses Attachments, which this Parachute doesn't have.");
   });
 });

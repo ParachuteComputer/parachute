@@ -4,7 +4,7 @@ Chosen 11-22 from round 3's two finalists ("Pages and motion feels nice to me"):
 craft of Sheets brought to it. Daylight keeps Pages' stillness. On 11-23 the page
 turning went (Aaron: "things feel confusing and not intuitive now"): you move through the app as on any phone, and the
 look stays. How each part is built:
-[THEME.md](THEME.md) (the tokens), [COMPONENTS.md](COMPONENTS.md) (the parts), [DESIGN-RULES.md](DESIGN-RULES.md)
+[THEME.md](THEME.md) (the tokens), [PARTS.md](PARTS.md) (the parts), [DESIGN-RULES.md](DESIGN-RULES.md)
 (the rules a part or an applet keeps), [NAVIGATION.md](NAVIGATION.md) (where things are).
 
 **Where it stands (T-476, T-589):** there are two looks, Paper (warm, the default) and Ink (cool stone), from one OKLCH

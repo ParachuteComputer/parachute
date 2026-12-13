@@ -28,10 +28,14 @@ describe("checkAppletRecord", () => {
     expect(res.errors).toEqual([]);
     expect(res.conformance).toEqual([]);
 
+    for (const name of ["starter", "capture", "vault", "parts"]) {
+      const meta = JSON.parse(readFileSync(join(process.cwd(), "applets", `${name}.json`), "utf8")) as Omit<AppletRecordInput, "body">;
+      expect(meta.types, name).toEqual(["parachute/applet"]);
+      expect(typeof meta.fields.slug, name).toBe("string");
+      expect(meta.fields, name).not.toHaveProperty("applet");
+      expect(meta.tags, name).toBeUndefined();
+    }
     const starterMeta = JSON.parse(readFileSync(join(process.cwd(), "applets", "starter.json"), "utf8")) as Omit<AppletRecordInput, "body">;
-    expect(starterMeta.types).toEqual(["parachute/applet"]);
-    expect(starterMeta.fields.slug).toBe("starter");
-    expect(starterMeta.fields).not.toHaveProperty("applet");
     const starter: AppletRecordInput = { ...starterMeta, body: readFileSync(join(process.cwd(), "applets", "starter.tsx"), "utf8") };
     const starterRes = await checkAppletRecord(starter);
     expect(starterRes.ok).toBe(true);

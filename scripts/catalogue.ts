@@ -1,5 +1,5 @@
 // Makes what lists the kit's parts from the catalogue (src/kit/catalogue.ts): the Parts applet and the reference page.
-//   npm run catalogue          writes applets/parts.tsx, docs/COMPONENTS.md and the parts table in docs/WRITE-AN-APPLET.md
+//   npm run catalogue          writes applets/parts.tsx, docs/PARTS.md and the parts table in docs/WRITE-AN-APPLET.md
 //   npm run catalogue -- --check   exits 1 when either is stale (the test does the same)
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

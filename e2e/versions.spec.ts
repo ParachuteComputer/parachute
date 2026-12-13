@@ -11,13 +11,15 @@ const openChip = async (page: Page, name: RegExp) => {
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name }).click();
 };
+// WALKTHROUGH_DIR: screenshots of the T-721 steps, for the walkthrough (WALKTHROUGH.md)
+const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
 const card = (page: Page) => page.getByRole("region", { name: /asking for access/ });
-/** The frame of an applet that used a part this app doesn't have: one short line in the app's look, what is missing in a
- *  quieter line under it, and none of the error (React's own, minified, with a link) that stopped it. */
+/** The frame of an applet that used a call of a newer kit: one short line in the app's look, what is missing in a
+ *  quieter line under it, and none of the error that stopped it. */
 const expectUpdateLine = async (page: Page, name: string) => {
   const box = frame(page).getByRole("status");
   await expect(box.locator("strong")).toHaveText(`Update Parachute to open ${name}.`);
-  await expect(box.locator(".quiet")).toHaveText("It uses Timeline, which this Parachute doesn't have.");
+  await expect(box.locator(".quiet")).toHaveText("It uses reachLater, which this Parachute doesn't have.");
   await expect(frame(page).locator("#root")).not.toContainText(/stopped|React|error|https?:/i);
   // styled on the theme's tokens: the app's sans and its muted colour, not the browser's default serif in black
   const look = await box.evaluate((el) => {
@@ -28,6 +30,15 @@ const expectUpdateLine = async (page: Page, name: string) => {
   });
   expect(look.font.replace(/\s/g, "")).toBe(look.sans.replace(/\s/g, ""));
   expect(look.quiet).toBe(look.muted);
+};
+/** The frame of an applet that drew a part this app has no such name for (misspelled, invented, or newer): it says so
+ *  and to tell the AI, and none of React's own error for drawing it. */
+const expectNoPartLine = async (page: Page, part: string) => {
+  const box = frame(page).getByRole("alert");
+  await expect(box.locator("strong")).toHaveText("This applet stopped");
+  await expect(box).toContainText(`This Parachute has no part called ${part}.`);
+  await expect(box.locator(".quiet")).toHaveText("Tell the AI that made it what this says, so it can fix it. If the part is from a newer Parachute, updating opens it.");
+  await expect(frame(page).locator("#root")).not.toContainText(/Update Parachute to open|React|https?:/i);
 };
 
 test("a record that needs a newer app is listed, and says to update instead of asking or running", async ({ page }) => {
@@ -52,21 +63,41 @@ test("a manifest with a key this app doesn't know is listed and says to update, 
   } finally { await later.remove(); }
 });
 
-test("code that uses a part of the kit this app doesn't have says to update in one short line, not that it broke", async ({ page }) => {
-  const body = `import { Page, Timeline } from "parachute";\nexport default function App() {\n  return <Page title="Later page"><Timeline /></Page>;\n}\n`;
+test("code that uses an unknown part name says there is no such part, not to update Parachute", async ({ page }) => {
+  const body = `import { Page, Modal } from "parachute";\nexport default function App() {\n  return <Page title="Later page"><Modal /></Page>;\n}\n`;
   const note = await record(hubState(), "create", { path: "Applets/Later page", extension: "tsx", tags: ["applet"], body, fields: { applet: { contract: 2, id: "later-page", name: "Later page" } } });
   try {
     await openChip(page, /Later page/);
     await page.getByRole("button", { name: "Allow" }).click();
-    await expectUpdateLine(page, "Later page");
+    await expectNoPartLine(page, "Modal");
+    await shot(page, "02-no-such-part");
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
   // the same through a namespace import, which the transpiler reads differently
-  const ns = `import * as P from "parachute";\nexport default function App() {\n  return <P.Page title="Later too"><P.Timeline /></P.Page>;\n}\n`;
+  const ns = `import * as P from "parachute";\nexport default function App() {\n  return <P.Page title="Later too"><P.Modal /></P.Page>;\n}\n`;
   const two = await record(hubState(), "create", { path: "Applets/Later too", extension: "tsx", tags: ["applet"], body: ns, fields: { applet: { contract: 2, id: "later-too", name: "Later too" } } });
   try {
     await openChip(page, /Later too/);
     await page.getByRole("button", { name: "Allow" }).click();
-    await expectUpdateLine(page, "Later too");
+    await expectNoPartLine(page, "Modal");
+  } finally { await api(hubState(), "DELETE", `notes/${two.id}`); }
+});
+
+test("code that uses a call of a newer kit says to update in one short line, not that it broke", async ({ page }) => {
+  const body = `import { Page, reachLater } from "parachute";\nexport default function App() {\n  reachLater();\n  return <Page title="Later call" />;\n}\n`;
+  const note = await record(hubState(), "create", { path: "Applets/Later call", extension: "tsx", tags: ["applet"], body, fields: { applet: { contract: 2, id: "later-call", name: "Later call" } } });
+  try {
+    await openChip(page, /Later call/);
+    await page.getByRole("button", { name: "Allow" }).click();
+    await expectUpdateLine(page, "Later call");
+    await shot(page, "03-newer-call-update");
+  } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
+  // the same through a namespace import, which the transpiler reads differently
+  const ns = `import * as P from "parachute";\nexport default function App() {\n  P.reachLater();\n  return <P.Page title="Later call too" />;\n}\n`;
+  const two = await record(hubState(), "create", { path: "Applets/Later call too", extension: "tsx", tags: ["applet"], body: ns, fields: { applet: { contract: 2, id: "later-call-too", name: "Later call too" } } });
+  try {
+    await openChip(page, /Later call too/);
+    await page.getByRole("button", { name: "Allow" }).click();
+    await expectUpdateLine(page, "Later call too");
   } finally { await api(hubState(), "DELETE", `notes/${two.id}`); }
 });
 

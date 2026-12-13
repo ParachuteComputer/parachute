@@ -97,3 +97,43 @@ export default function App() {
     await shot(page, "04-by-type.png");
   } finally { await gone(a.id, ...made.map((m) => m.id)); }
 });
+
+test("an ungranted app.* call left unhandled surfaces a clear notice instead of failing silently", async ({ page }) => {
+  const body = `import { useEffect, useState } from "react";
+import { app } from "parachute";
+export default function App() {
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => { app.recent().then((r) => setN(r.length)); }, []);
+  return <p>{n === null ? "Waiting…" : n + " recent"}</p>;
+}
+`;
+  const a = await applet("asks-recent", "Asks recent", body);
+  try {
+    await openChip(page, /Asks recent/);
+    await page.getByRole("button", { name: "Allow" }).click();
+    const said = frame(page).getByRole("alert");
+    await expect(said).toContainText("This applet couldn't do something.");
+    await expect(said).toContainText('app: ["recent"]');
+    await expect(said).toContainText(HINT);
+    await shot(page, "04-ungranted-call.png");
+  } finally { await gone(a.id); }
+});
+
+test("an applet with an unreadable manifest appears in Applets with why instead of vanishing silently", async ({ page }) => {
+  const bad = await record(hubState(), "create", {
+    path: "Parachute/Applets/Broken card",
+    extension: "tsx",
+    tags: ["applet"],
+    body: `export default function App() { return <p>hi</p>; }\n`,
+    fields: { applet: { contract: 2, id: "NOT KEBAB", name: "Broken card" } },
+  }) as { id: string };
+  try {
+    await page.goto("/applets");
+    const list = ui(page).getByRole("list", { name: "Applets" });
+    await expect(list).toContainText("Broken card");
+    await expect(list).toContainText("Can't be read:");
+    await expect(list).toContainText("kebab-case");
+    await expect(list.getByRole("link", { name: /Broken card/ })).toHaveCount(0);
+    await shot(page, "01-cant-be-read.png");
+  } finally { await gone(bad.id); }
+});

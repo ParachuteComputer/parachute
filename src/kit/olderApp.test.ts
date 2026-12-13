@@ -1,5 +1,5 @@
 // An applet lives in the vault and the app on each device updates later, so a shipped applet meets older apps
-// (docs/design/VERSIONS.md). Each kit part has the level of the app it came in (kits/modules.ts PART_LEVEL); a record
+// (docs/design/VERSIONS.md). Each kit part has the level of the app it came in (kits/partLevel.ts PART_LEVEL); a record
 // says the oldest level it runs on (`needs`, the floor when it says none). A part above that is undefined on an older
 // app, so the applet falls back for it (`const Part = KitPart ?? …`), or it raises its `needs` and an older app says
 // "Update Parachute to open …" instead of running it. Found 11-18: Rooms' room view stopped on build 2934228 ("Cannot

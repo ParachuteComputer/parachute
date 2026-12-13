@@ -6,7 +6,7 @@ import capture from "../../applets/capture.json";
 
 describe("Glyph", () => {
   it("draws each of Simplified's own places, by the character its record names, and Settings", () => {
-    for (const g of [vault.fields.applet.glyph, capture.fields.applet.glyph, "⌁", "⛭", "⁂"]) {
+    for (const g of [vault.fields.glyph, capture.fields.glyph, "⌁", "⛭", "⁂"]) {
       const { container } = render(<Glyph g={g} />);
       expect(container.querySelector("svg[aria-hidden='true']"), g).not.toBeNull();
       expect(container.textContent, g).toBe("");

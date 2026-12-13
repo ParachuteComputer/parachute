@@ -1,5 +1,5 @@
 // Ambient types for Parachute TSX/JSX applets (`import { ... } from "parachute"`).
-// Kept in sync with src/applet/kits/modules.ts (PART_NAMES) and src/applet/kits/frameKit.ts: src/applet/check.test.ts
+// Kept in sync with src/applet/kits/partLevel.ts (PART_NAMES) and src/applet/kits/frameKit.ts: src/applet/check.test.ts
 // holds every part name to it and type-checks applets/starter.tsx against it.
 declare module "parachute" {
   import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode, Ref } from "react";
@@ -34,6 +34,10 @@ declare module "parachute" {
   export interface Queued { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null; recording?: string | null; copy?: { id: string; path: string; of: string } | null }
   /** `cb(items)` as its kept writes change. Not on an app before 12-11. */
   export function onQueued(cb: (items: Queued[]) => void): () => void;
+  /** Whether the app can reach the applet's vaults now, and when the oldest cached copy it answered from was read (ms, or null). */
+  export function reach(): { offline: boolean; at: number | null };
+  /** `cb` when reachability changes. */
+  export function onReach(cb: (state: { offline: boolean; at: number | null }) => void): () => void;
   /** Its kept writes as state, `[]` at first (and in an app before 12-11): useQueued(). */
   export function useQueued(): Queued[];
   /** While held, the app's Back (its bar's ‹, the browser's, the phone's) calls `cb` instead of leaving: close a screen
@@ -552,7 +556,7 @@ declare module "parachute" {
     on(cb: (t: Record<string, string>) => void): () => void;
   };
 
-  // ── Kit UI parts & helpers (matches PART_NAMES in src/applet/kits/modules.ts) ──
+  // ── Kit UI parts & helpers (matches PART_NAMES in src/applet/kits/partLevel.ts) ──
   /** A List's row (the `rows` of `List`). Not the `Row` part, which lays things on one line: one import gives both. */
   export interface Row {
     key?: string;

@@ -2,15 +2,13 @@
   "version": 6,
   "path": "Applets/Vault",
   "extension": "tsx",
-  "tags": ["applet"],
+  "types": ["parachute/applet"],
   "fields": {
-    "applet": {
-      "contract": 2,
-      "id": "vault-view",
-      "name": "Vault",
-      "glyph": "▦",
-      "note": "your notes, and the types, tables and history behind them"
-    },
+    "contract": 2,
+    "slug": "vault-view",
+    "name": "Vault",
+    "glyph": "▦",
+    "note": "your notes, and the types, tables and history behind them",
     "needs": 16,
     "app": ["vaults", "sharing", "copy", "open", "links"]
   }

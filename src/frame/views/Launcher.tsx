@@ -236,8 +236,9 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
   const pointers = usePointers();
   // newest first (when the hub says when each was made); the rest after, as listed
   const shown = applets?.ok ? applets.entries.filter((a) => !skip.has(a.noteId)).sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+  const unreadable = applets?.ok ? (applets.unreadable ?? []) : [];
   const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
-  useEffect(() => { if (applets) onCount(v.key, shown.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, brought.length, v.key, onCount]);
+  useEffect(() => { if (applets) onCount(v.key, shown.length + unreadable.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, unreadable.length, brought.length, v.key, onCount]);
   const where = many || (v.whose && v.whose !== "mine") ? [v.vault, whoseLine(v, false)].filter(Boolean).join(" · ") : "";
   return <>
     {shown.map((a) => {
@@ -245,6 +246,15 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
       const pinned = home.bar.some((p) => p.vault === v.key && p.noteId === a.noteId);
       return <Entry key={a.noteId} v={v} a={a} where={where} home={isHome} pinned={pinned} busy={busy} onPin={onPin && ((on) => onPin(a, on))} onHold={() => onHold(a)} />;
     })}
+    {unreadable.map((u) => (
+      <li key={u.noteId} className="entry-row entry-unreadable">
+        <div className="entry">
+          <span className="entry-glyph" aria-hidden="true"><Glyph g="!" /></span>
+          <span className="entry-name">{u.name}</span>
+          <span className="entry-life">{where && <span className="entry-where">{where} · </span>}{u.duplicate ? "Not shown" : "Can't be read"}: {u.reason}</span>
+        </div>
+      </li>
+    ))}
     {brought.map((p) => <Brought key={p.noteId} p={p} />)}
     {/* plain words for what is wrong (vault/failure.ts): a Parachute that isn't reached is a line, not an error */}
     {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings/vaults">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)

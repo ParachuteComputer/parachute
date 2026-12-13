@@ -5,7 +5,7 @@
 import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.ts";
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, stringsAfter } from "./imports.ts";
-import { PART_LEVEL, PART_NAMES } from "./kits/modules.ts";
+import { PART_LEVEL, PART_NAMES } from "./kits/partLevel.ts";
 import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
 import { typedOf, unshape } from "../vault/builtins.ts";

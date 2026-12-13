@@ -113,11 +113,11 @@ describe("its props are the kit's own types", () => {
 
 describe("what is made from it is fresh", () => {
   it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
-  it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
+  it("docs/PARTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
   // the site and core hand this page to an AI as one tool result (the site's docs-sync refuses one over 39,000
   // characters, after adding a header of about 900): a part's finer points go in its `detail`, which the guide's table
   // carries, not here (36,500 until T-679's useQueued: 37,000 still leaves 1,100 under the site's 38,100)
-  it("docs/COMPONENTS.md stays short enough to read in one tool result on the docs site", () => expect(Buffer.byteLength(buildDocs())).toBeLessThanOrEqual(37_000));
+  it("docs/PARTS.md stays short enough to read in one tool result on the docs site", () => expect(Buffer.byteLength(buildDocs())).toBeLessThanOrEqual(37_000));
   it("the applet guide's parts table is what the catalogue makes (npm run catalogue)", () => expect(read(GUIDE_PATH)).toBe(withGuideTable(read(GUIDE_PATH))));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);
@@ -130,7 +130,7 @@ describe("the examples follow the kit's own rules", () => {
     expect(check(shownCode(e)).map((f) => `${f.what}: ${f.text}`)).toEqual([]);
   });
   it("the Parts applet is an applet the app runs, on the kit, at a level this app has", async () => {
-    const meta = JSON.parse(read("applets/parts.json")) as { path: string; extension: string; tags: string[]; fields: Record<string, unknown> };
+    const meta = JSON.parse(read("applets/parts.json")) as { path: string; extension: string; types?: string[]; tags?: string[]; fields: Record<string, unknown> };
     const res = await checkAppletRecord({ ...meta, body: read(APPLET_PATH) });
     expect(res.errors).toEqual([]);
     expect(res.warnings).toEqual([]);

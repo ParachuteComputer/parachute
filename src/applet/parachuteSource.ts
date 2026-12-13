@@ -80,11 +80,14 @@ export function officialOf(noteId: string | null | undefined): OfficialName | nu
 /** Any id in Parachute's own space, known to this build or not: never a vault's to claim. */
 export const inParachuteSpace = (noteId: string | null | undefined) => !!noteId && noteId.startsWith(PREFIX);
 
-type Shipped = { version?: number; path: string; extension: string; tags: string[]; fields: unknown };
-const own = (name: OfficialName, r: Shipped, body: string): Official => ({
-  name, version: typeof r.version === "number" ? r.version : 1, body, files: OFFICIAL_FILES[name] ?? [], from: "app",
-  record: { path: r.path, extension: r.extension as OfficialRecord["extension"], tags: r.tags, fields: r.fields as Record<string, unknown> },
-});
+type Shipped = { version?: number; path: string; extension: string; types?: string[]; tags?: string[]; fields: Record<string, unknown> };
+const own = (name: OfficialName, r: Shipped, body: string): Official => {
+  const shaped = Array.isArray(r.types) ? pickShaped(unshape(r)) : { tags: r.tags ?? [], fields: r.fields };
+  return {
+    name, version: typeof r.version === "number" ? r.version : 1, body, files: OFFICIAL_FILES[name] ?? [], from: "app",
+    record: { path: r.path, extension: r.extension as OfficialRecord["extension"], tags: shaped.tags, fields: shaped.fields },
+  };
+};
 /** The copies built into this app: the floor, offline and on a first run. */
 export const BUNDLED: Record<OfficialName, Official> = {
   capture: own("capture", captureRecord as Shipped, captureBody),
