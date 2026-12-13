@@ -105,7 +105,7 @@ function collectFiles(target: string, out: string[] = []): string[] {
   for (const entry of readdirSync(abs, { withFileTypes: true })) {
     const child = join(abs, entry.name);
     if (entry.isDirectory()) collectFiles(relative(ROOT, child), out);
-    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.|\.d\.ts$/.test(entry.name) && !(relative(ROOT, child).replace(/\\/g, "/") in SKIP_FILES)) out.push(child);
+    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.|\.testlib\.ts$|\.d\.ts$/.test(entry.name) && !(relative(ROOT, child).replace(/\\/g, "/") in SKIP_FILES)) out.push(child);
   }
   return out;
 }

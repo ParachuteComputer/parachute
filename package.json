@@ -13,6 +13,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "catalogue": "vite-node scripts/catalogue.ts",
+    "bench": "vite-node scripts/applet-bench.ts --",
     "tauri": "tauri"
   },
   "dependencies": {
