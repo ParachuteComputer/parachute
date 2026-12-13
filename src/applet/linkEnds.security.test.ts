@@ -30,14 +30,17 @@ describe("recOf drops a link whose far end the caller may not read (A5)", () => 
         { id: "b", path: "People/Ada", title: "Ada Lovelace", types: ["person"] },
         { id: "appr", path: "Parachute/Approvals/abc", title: "Approval of Reading", types: [] },
         { id: "keys", path: "Somewhere/Keys", types: ["parachute/keys"] },
-        // its types not said (a trust type can sit at any path), or no path: not judged, so left out
-        { id: "untyped", path: "Recipes/a", title: "Untyped Secret" },
+        // no types said: the engine sends `types` only when the far end has some in the reader's view (T-700 R2), so it
+        // is a plain note, judged on its path: kept in an ordinary folder, left out in Parachute's own
+        { id: "plain", path: "Recipes/a", title: "Plain note" },
+        { id: "plainappr", path: "Parachute/Approvals/def", title: "Untyped Approval" },
+        // no path: not judged, so left out
         { id: "pathless", types: [], title: "Pathless Secret" },
       ] }],
       in: [],
     } })!;
-    expect(r.links!.map((l) => l.id)).toEqual(["b"]);
-    expect(JSON.stringify(r)).not.toMatch(/Approval|Keys|Secret|untyped|pathless/);
-    expect(r.linkGroups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 1, more: false, shown: 1 }]);
+    expect(r.links!.map((l) => l.id)).toEqual(["b", "plain"]);
+    expect(JSON.stringify(r)).not.toMatch(/Approval|Keys|Secret|plainappr|pathless/);
+    expect(r.linkGroups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 2, more: false, shown: 2 }]);
   });
 });
