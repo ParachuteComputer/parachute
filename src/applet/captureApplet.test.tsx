@@ -333,6 +333,13 @@ describe("The list of captures", () => {
     // (as written: its capitals and marks kept)
     expect(list.textContent).toContain("today. Ask Bob: \"Is it OK?\"");
   });
+  it("a row's second line reads as words, its markdown gone, as its name's are (T-700 R2: a Meeting's **Speaker 1:**)", async () => {
+    make({ path: "Inbox/Standup", body: "Standup\n**Speaker 1:** we _ship_ on `Friday`" });
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(list.textContent).toContain("Speaker 1: we ship on Friday"));
+    expect(list.textContent).not.toMatch(/\*\*|`/);
+  });
 });
 
 describe("A voice note whose words don't come", () => {
