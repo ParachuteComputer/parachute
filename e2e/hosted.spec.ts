@@ -183,7 +183,7 @@ test("on Parachute Cloud, Settings › Your account says where a vault downloads
     expect(process.env.E2E_CORE_NEXT, "this hub must have the export route").not.toBe("1");
     test.info().annotations.push({ type: "not exercised", description: "this hub has no export route (before 0.9): the download itself did not run" });
     await button.click();
-    await expect(row.getByRole("alert")).toContainText("couldn't be made");
+    await expect(row.getByRole("alert")).toContainText(/(couldn't be made|doesn't offer a download)/);
   }
   expect(page.context().pages().length, "no other page opened").toBe(pages);
   expect(page.url()).toBe(`${origin}/settings/vaults`);

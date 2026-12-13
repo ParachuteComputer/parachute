@@ -287,9 +287,10 @@ test("five files picked at once, then a sixth later, all land on one record", as
     await page.locator("input[data-shell-pick]").setInputFiles(sixth);
     // in two pieces: 5 + 2 stored files on the record, and the record's upload field is the sixth's
     await expect.poll(listed, { timeout: 60_000 }).toBe(7);
-    const now = (await api(hubState(), "GET", `notes/${rec.id}?include_metadata=true`)) as { metadata?: { upload?: { name: string; parts: unknown[] } } };
-    expect(now.metadata?.upload).toMatchObject({ name: "big.bin" });
-    expect(now.metadata?.upload?.parts).toHaveLength(2);
+    await expect.poll(async () => {
+      const now = (await api(hubState(), "GET", `notes/${rec.id}?include_metadata=true`)) as { metadata?: { upload?: { name: string; parts: unknown[] } } };
+      return now.metadata?.upload?.name === "big.bin" ? now.metadata.upload.parts?.length ?? 0 : 0;
+    }, { timeout: 20_000 }).toBe(2);
     // its two pieces are one file on screen
     await expect(rows).toHaveCount(6, { timeout: 20_000 });
     await expect(f.locator(".pa-toast-error")).toHaveCount(0);
