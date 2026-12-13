@@ -24,7 +24,7 @@ import type { VaultRecord } from "../vault/store";
 import { deviceName } from "./approvalStore";
 
 export const REPORTS_FOLDER = "Parachute/Reports/";
-export const REPORT_TAG = "parachute-report";
+export const REPORT_TAG = "applet-report";
 /** The message the frame posts (beside the contract's calls, which carry an id). */
 export const REPORT_MESSAGE = "applet-report";
 /** One write per applet at most this often for the same code. */

@@ -1119,7 +1119,7 @@ new one with each change: a note the approved version already carried is about t
 Keep it short: the card cuts it at 400 characters.
 
 Then read whether it worked. Each time the applet runs on one of the person's devices, Parachute keeps what happened in
-one note in the applet's own vault, `Parachute/Reports/<applet id>` (tagged `parachute-report`), with these fields:
+one note in the applet's own vault, `Parachute/Reports/<applet id>` (tagged `applet-report`), with these fields:
 
 | Field | What it holds |
 | --- | --- |
