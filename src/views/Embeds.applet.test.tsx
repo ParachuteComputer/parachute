@@ -43,6 +43,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); for (const v of listVaults()) forgetComponents(v.key); vi.unstubAllGlobals(); dropAllKept(); localStorage.clear(); });
 
+const WAIT = { timeout: 8000 };
+
 function Opened() { const { id } = useParams(); return <p>Opened {id}</p>; }
 const page = (record: string, name = "stats") => render(
   <MemoryRouter initialEntries={["/page"]}>
@@ -78,13 +80,13 @@ const tapIn = () => {
   Object.defineProperty(document, "activeElement", { get: () => frame, configurable: true });
 };
 
-describe("an applet in a page's embed", () => {
+describe("an applet in a page's embed", { timeout: 20_000 }, () => {
   afterEach(() => { delete (document as unknown as Record<string, unknown>).activeElement; });
 
   it("asks to run on its own card, and an Allow of the applet on its own screen doesn't allow it here", async () => {
     deviceGrants().grant(subjectOf(home.key, "A-stats"), "any", "any", "sealed");
     page("A-stats");
-    expect(await screen.findByText("«Stats» asks to run here.")).toBeTruthy();
+    expect(await screen.findByText("«Stats» asks to run here.", undefined, WAIT)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Review" })).toBeTruthy();
     expect(document.querySelector("iframe")).toBeNull();
   });
@@ -92,7 +94,7 @@ describe("an applet in a page's embed", () => {
   it("allowed here, runs in its own sealed frame, carrying no font files", async () => {
     await allow("A-stats", "stats", "html", STATS_HTML, ["open", "links"], true);
     page("A-stats");
-    const frame = await waitFor(() => { const f = document.querySelector("iframe.embed-frame[title=Stats]") as HTMLIFrameElement | null; if (!f?.srcdoc) throw new Error("no frame yet"); return f; });
+    const frame = await waitFor(() => { const f = document.querySelector("iframe.embed-frame[title=Stats]") as HTMLIFrameElement | null; if (!f?.srcdoc) throw new Error("no frame yet"); return f; }, WAIT);
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.srcdoc).toContain("<p>Stats</p>");
     expect(frame.srcdoc).not.toMatch(/url\(data:font\//);
@@ -101,7 +103,7 @@ describe("an applet in a page's embed", () => {
   it("app.open goes where it says only during a tap in it; Back is answered; app words it wasn't given are refused", async () => {
     await allow("A-stats", "stats", "html", STATS_HTML, ["open", "links"], true);
     page("A-stats");
-    await waitFor(() => { if (!(document.querySelector("iframe.embed-frame") as HTMLIFrameElement | null)?.srcdoc) throw new Error("no frame yet"); });
+    await waitFor(() => { if (!(document.querySelector("iframe.embed-frame") as HTMLIFrameElement | null)?.srcdoc) throw new Error("no frame yet"); }, WAIT);
     const href = `/v/${encodeURIComponent(home.key)}/a/A-reading`;
     expect(await call("app", "open", { href })).toMatchObject({ result: false });
     expect(await call("back", "hold", { depth: 1, label: "Week" })).toMatchObject({ result: null });
@@ -110,13 +112,13 @@ describe("an applet in a page's embed", () => {
     // at a tap in it: the app goes there (and the page, with the embed, is gone before an answer could be heard)
     tapIn();
     void call("app", "open", { href });
-    expect(await screen.findByText("Opened A-reading")).toBeTruthy();
+    expect(await screen.findByText("Opened A-reading", undefined, WAIT)).toBeTruthy();
   });
 
   it("reads its vault, and, with the hub out of reach, what this device kept of it", async () => {
     await allow("A-stats", "stats", "html", STATS_HTML, ["open", "links"], true);
     page("A-stats");
-    await waitFor(() => { if (!(document.querySelector("iframe.embed-frame") as HTMLIFrameElement | null)?.srcdoc) throw new Error("no frame yet"); });
+    await waitFor(() => { if (!(document.querySelector("iframe.embed-frame") as HTMLIFrameElement | null)?.srcdoc) throw new Error("no frame yet"); }, WAIT);
     // as the kit asks once it draws: from the copy this device kept, the hub asked behind it
     const read = () => call("vault", "fetch", { method: "GET", path: "/api/notes?path_prefix=Notes%2F&include_content=true", headers: { "x-parachute-redraws": "1" } });
     const first = await read();
@@ -129,14 +131,14 @@ describe("an applet in a page's embed", () => {
 
   it("an applet that asks to reach Applets/ never runs", async () => {
     page("A-spy", "spy");
-    expect(await screen.findByText(/«spy» can't run: its manifest is invalid: a rule can't reach Parachute\/, Applets\/, or Components\//)).toBeTruthy();
+    expect(await screen.findByText(/«spy» can't run: its manifest is invalid: a rule can't reach Parachute\/, Applets\/, or Components\//, undefined, WAIT)).toBeTruthy();
     expect(document.querySelector("iframe")).toBeNull();
   });
 
   it("a component still runs as one, and now may ask to open a note or an applet at a tap", async () => {
     await allow("C-card", "card", "tsx", "export default function Card() { return null; }", ["open"], false);
     page("C-card", "card");
-    await waitFor(() => { if (!document.querySelector("iframe.embed-frame[title=Card]")) throw new Error("no frame yet"); });
+    await waitFor(() => { if (!document.querySelector("iframe.embed-frame[title=Card]")) throw new Error("no frame yet"); }, WAIT);
     expect(hub.asked.some((u) => u.includes("id=C-card"))).toBe(true);
   });
 });

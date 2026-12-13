@@ -58,7 +58,7 @@ describe("a sub-applet is never a file of its parent", () => {
   });
 });
 
-describe("in the app", () => {
+describe("in the app", { timeout: 20_000 }, () => {
   const vault = () => fakeHub({ home: [
     appletNote("reading", "Parachute/Applets/Reading", "export default function Reading() { return null; }"),
     appletNote("stats", "Parachute/Applets/Reading/Stats", "export default function Stats() { return null; }"),

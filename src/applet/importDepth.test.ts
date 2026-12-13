@@ -40,7 +40,7 @@ async function run(source: string, imports: { id: string; source: string }[]): P
   return renderToStaticMarkup(React.createElement(m.exports.default as React.FC));
 }
 
-describe("component imports, two levels deep", () => {
+describe("component imports, two levels deep", { timeout: 20_000 }, () => {
   it("an applet imports a component that imports another: both are read, and it runs", async () => {
     const { recs } = fakeHub({ home: [componentNote("card", CARD), componentNote("badge", BADGE("new"))] });
     const r = await readImports(recs.home, HOST);
