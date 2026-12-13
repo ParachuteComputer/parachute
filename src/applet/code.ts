@@ -208,7 +208,7 @@ const LOADER_HEAD = String.raw`(function () {
   }
   var module = { exports: {} }, begun = false;
   // a module still waiting at its top after this long, with nothing drawn, stops: a blank frame says nothing
-  setTimeout(function () { if (!begun && !root.firstChild) fail(new Error("It was still starting after 20 seconds, and drew nothing.")); }, 20000);
+  setTimeout(function () { if (!begun && !root.firstChild) fail(new Error("It was still starting after 20 seconds, and drew nothing."), "compile"); }, 20000);
   (async function (require, module, exports) {
 `;
 const LOADER_TAIL = String.raw`

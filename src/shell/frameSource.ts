@@ -136,14 +136,22 @@ export async function frameCode(c: Choice): Promise<{ js: string; hash: string; 
   return { js: p.compiled.js, hash: p.hash, from: "built-in" };
 }
 
-/** Allow the record's code as it is now (the card's Use it). Keeps the transpiled copy, and its code, for offline. */
-export async function allowFrame(vault: string, noteId: string, hash: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  const r = state.read?.state === "found" && state.read.vault === vault && state.read.noteId === noteId && state.read.hash === hash ? state.read : null;
+/** Allow the record's code as it is now (the card's Use it). Keeps the transpiled copy, and its code, for offline.
+ *  `confirm`: what must happen once it is known to be runnable and before it is kept (the signed approval, FrameCard.tsx);
+ *  its throw is the caller's. The record and the gate are checked again after it (an unlock takes its time). */
+export async function allowFrame(vault: string, noteId: string, hash: string, confirm?: (g: Mode) => Promise<void>): Promise<{ ok: true } | { ok: false; error: string }> {
+  const readNow = () => (state.read?.state === "found" && state.read.vault === vault && state.read.noteId === noteId && state.read.hash === hash ? state.read : null);
+  const r = readNow();
   if (!r) return { ok: false, error: "the frame changed again: look at it once more" };
   const g = gate();
   if (g === "closed") return { ok: false, error: "frames from a vault run only once the self-test has passed here" };
   const p = await prepare(r.source, r.kind);
   if (!p.compiled?.ok) return { ok: false, error: `its code doesn't compile: ${p.compiled && !p.compiled.ok ? p.compiled.error : "?"}` };
+  if (confirm) {
+    await confirm(g);
+    if (!readNow()) return { ok: false, error: "the frame changed again: look at it once more" };
+    if (gate() !== g) return { ok: false, error: "how frames run here changed meanwhile: look at it once more" };
+  }
   const approved: Approved = { vault, noteId, hash, js: p.compiled.js, t: TRANSPILER, source: r.source, kind: r.kind, mode: g };
   keep({ ...kept(), approved, declined: undefined, failed: undefined, starting: undefined, suspect: undefined });
   failedNow = null;

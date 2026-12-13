@@ -24,19 +24,16 @@ export const frameSubject = (home: { issuer: string; vault: string }, noteId: st
 /** Its asks, which every frame has alike (FRAME_LINES): named, so a later frame that asks for more hashes otherwise. */
 export const FRAME_SCOPE = "parachute-frame:reads-every-vault:v1";
 
-/** Use it: on a device that holds the person's key, sign the approval of this exact code first (throws with why it
- *  wasn't signed: the unlock cancelled, a passcode wrong); then allow it here. */
-export async function approveFrame(o: { vault: string; noteId: string; hash: string; mode: Mode | "closed"; passcode: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (await signsHere()) {
-    const home = homeVault();
-    if (!home || home.key !== o.vault) return { ok: false, error: "your main vault changed: look at it once more" };
-    try {
-      await signApproval({ subject: frameSubject(home, o.noteId), name: "Your frame", approved: true, code: o.hash, scope: FRAME_SCOPE, face: [READS_ALL_LINE, ...FRAME_LINES], passcode: o.passcode, runs: o.mode === "approved-code" ? "approved-code" : "sealed" });
-    } catch (e) {
-      return { ok: false, error: `Not approved: ${(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "it couldn't be signed").replace(/\.$/, "")}.` };
-    }
-  }
-  return allowFrame(o.vault, o.noteId, o.hash);
+/** Use it: on a device that holds the person's key, once the frame is known to run here (this record, this code, the
+ *  gate open, its code compiles), sign the approval of this exact code; then allow it here. Nothing is allowed when it
+ *  can't be signed (the unlock cancelled, a passcode wrong). */
+export async function approveFrame(o: { vault: string; noteId: string; hash: string; passcode: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!(await signsHere())) return allowFrame(o.vault, o.noteId, o.hash);
+  const home = homeVault();
+  if (!home || home.key !== o.vault) return { ok: false, error: "your main vault changed: look at it once more" };
+  return allowFrame(o.vault, o.noteId, o.hash, async (mode: Mode) => {
+    await signApproval({ subject: frameSubject(home, o.noteId), name: "Your frame", approved: true, code: o.hash, scope: FRAME_SCOPE, face: [READS_ALL_LINE, ...FRAME_LINES], passcode: o.passcode, runs: mode });
+  }).catch((e: unknown) => ({ ok: false as const, error: `Not approved: ${(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "it couldn't be signed").replace(/\.$/, "")}.` }));
 }
 
 export const FRAME_LINES = [
@@ -56,11 +53,11 @@ export default function FrameCard({ vault, noteId, path, hash, changed }: { vaul
   const tap = (f: () => void) => (e: MouseEvent) => { if (e.isTrusted) f(); };
   // Use it reads every vault on the device: as the applet card's Allow (GrantCard), it counts only once the card has
   // settled, again after anything that changes what it says (another record or version, another reason, another mode)
-  const press = useSettledPress(LINK_OUT_HOLD_MS, `${vault}|${noteId}|${hash}|${changed}|${mode}`);
+  const press = useSettledPress(LINK_OUT_HOLD_MS, `${vault}|${noteId}|${hash}|${changed}|${mode}|${needsPasscode}`);
   const use = (e: MouseEvent) => {
     if (busy || !press.counts(e)) return;
     setBusy(true); setError(null);
-    void approveFrame({ vault, noteId, hash, mode, passcode: needsPasscode && passcode ? passcode : null }).then((r) => { setBusy(false); if (!r.ok) setError(r.error); else setPasscode(""); });
+    void approveFrame({ vault, noteId, hash, passcode: needsPasscode && passcode ? passcode : null }).then((r) => { setBusy(false); if (!r.ok) setError(r.error); else setPasscode(""); });
   };
   const short = hash.replace(/^[a-z]+:/, "");
   return (

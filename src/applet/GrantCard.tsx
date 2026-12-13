@@ -65,6 +65,8 @@ export const handedLine = (props: Record<string, unknown>) => `Your page hands i
 /** The review of a change (T-721): the AI's note, and the code's diff against the version this device approved. */
 export const NO_EARLIER_COPY = "No earlier copy on this device to compare.";
 export const TOO_BIG_TO_COMPARE = "Too big a change to compare here.";
+/** Its own code is as it was: what changed is a component it imports. */
+export const SAME_OWN_CODE = "Its own code is the same: what changed is in what it imports.";
 /** At most this many lines of the diff are drawn; the count says the rest. */
 export const DIFF_LINES_SHOWN = 400;
 export type Review = { note: string | null; before: string | null; after: string };
@@ -77,6 +79,7 @@ function ChangeReview({ review, codeMoved, open, onToggle }: { review: Review; c
     <div className="grant-review">
       {review.note && <p className="grant-change-note"><strong>What changed:</strong> <span data-untrusted="true">{review.note}</span> <span className="quiet">(its maker's words, not checked)</span></p>}
       {codeMoved && (review.before === null ? <p className="grant-sub quiet">{NO_EARLIER_COPY}</p>
+        : d && !d.added && !d.removed ? <p className="grant-sub quiet">{SAME_OWN_CODE}</p>
         : !d ? <p className="grant-sub quiet">{TOO_BIG_TO_COMPARE}</p>
         : <>
           <p className="grant-diff-line"><button type="button" className="grant-more" aria-expanded={open} aria-controls={id} onClick={onToggle}>{open ? "Hide code diff" : "See code diff"}</button> <span className="quiet">{diffSummary(d)}</span></p>

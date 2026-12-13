@@ -83,6 +83,13 @@ test("a crashing applet writes Parachute/Reports/<id>; its fix, reviewed with a 
     expect(ok.metadata.code_hash).not.toBe(crashed.metadata.code_hash);
     expect(ok.metadata.phase ?? null).toBeNull();
     expect(ok.content).toContain("nothing went wrong");
+
+    // changed again with the note left as it was: that note is about the last change, so the card doesn't show it
+    const now = await api(hub, "GET", `notes?id=${id}`) as { updatedAt: string };
+    await record(hub, "update", { id, if_updated_at: now.updatedAt, body: fixed.replace("items</p>", "things</p>"), fields: { ...manifest(name, slug), change_note: "Counts an empty list instead of reading one that isn't there." } });
+    await ready(page, name).getByRole("button", { name: "Review" }).click({ timeout: 20_000 });
+    await expect(card(page).locator(".grant-diff-line")).toContainText("+1 / -1 line");
+    await expect(card(page).locator(".grant-change-note")).toHaveCount(0);
   } finally {
     for (const id of made.reverse()) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
   }

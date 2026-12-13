@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import GrantCard, { approvedCodeShort, codeChangedLine, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, NO_EARLIER_COPY, NOTHING_NEW } from "./GrantCard";
+import GrantCard, { approvedCodeShort, codeChangedLine, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, NO_EARLIER_COPY, NOTHING_NEW, SAME_OWN_CODE } from "./GrantCard";
 import { askedOf } from "./face";
 import type { Grant } from "./grant";
 
@@ -184,6 +184,11 @@ describe("the review of a change", () => {
     const c = review({ note: null, before: null, after: AFTER });
     expect(c.textContent).toContain(NO_EARLIER_COPY);
     expect(c.querySelector(".grant-change-note")).toBeNull();
+    expect([...c.querySelectorAll("button")].some((b) => b.textContent === "See code diff")).toBe(false);
+  });
+  it("only what it imports changed: says its own code is the same, with no empty diff", () => {
+    const c = review({ note: null, before: AFTER, after: AFTER });
+    expect(c.textContent).toContain(SAME_OWN_CODE);
     expect([...c.querySelectorAll("button")].some((b) => b.textContent === "See code diff")).toBe(false);
   });
   it("a first card shows no review, whatever the record says", () => {

@@ -71,6 +71,14 @@ describe("the frame's report", () => {
     expect(g.reports.map((r) => `${r.status}:${r.phase}`)).toEqual(["error:compile"]);
   });
 
+  it("the browser's ResizeObserver loop note is no stop: the ok still comes", () => {
+    const f = frame();
+    f.w.dispatchEvent(new f.w.Event("load"));
+    f.w.dispatchEvent(new f.w.ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+    vi.advanceTimersByTime(1600);
+    expect(f.reports.map((r) => r.status)).toEqual(["ok"]);
+  });
+
   it("a loop of errors posts five at most", () => {
     const f = frame();
     for (let i = 0; i < 50; i++) f.thrown(new Error(`boom ${i}`));

@@ -226,9 +226,7 @@ const madeDone = new Set<string>();
 const idOf = (read: string) => { try { return new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id"); } catch { return null; } };
 
 /** `page` is null for code from someone else's vault until it is allowed: it is transpiled only then (`source` waits). */
-type Loaded = { state: "loading" } | { state: "error"; error: string; failure: Failure }
-  /** `report`: its code doesn't compile, said in the applet's report on this device (applet/report.ts) */
-  | { state: "refused"; error: string; report?: { slug: string; code: string } } | { state: "newer"; entry: AppletEntry }
+type Loaded = { state: "loading" } | { state: "error"; error: string; failure: Failure } | { state: "refused"; error: string } | { state: "newer"; entry: AppletEntry }
   /** one of Parachute's own, asked for in a vault other than the home: it runs in the home (parachuteSource.ts) */
   | { state: "home"; to: string }
   /** Journal or Capture, whose notes are kept in a vault this device doesn't hold (docs/ACCESS.md proposal 5) */
@@ -459,13 +457,17 @@ export default function AppletScreen() {
         // what it is now read with the hub in reach: an offline line from before goes (what runs is settled below)
         if (!unreachable(rec.key)) setOfflineSince(null);
         if (unchanged()) return;
-        // (said in its report too, for the AI that wrote it: Parachute's own never get one)
-        const compileReport = o || asShipped ? undefined : { slug: a.entry.manifest.id, code: hash };
-        if (code.compiled && !code.compiled.ok) { refuse({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}`, report: compileReport }); return; }
+        // code that doesn't compile is said in its report on this device too (applet/report.ts), for the AI that wrote it,
+        // also while the version allowed keeps running over it; Parachute's own never get one
+        const compileFailed = (error: string) => {
+          if (!o && !asShipped) deviceReporter.report({ rec, slug: a.entry.manifest.id, codeHash: hash, record: n.id }, { status: "error", phase: "compile", message: error.slice(0, MESSAGE_MAX), stack: null, viewport: { w: window.innerWidth, h: window.innerHeight } });
+          refuse({ state: "refused", error });
+        };
+        if (code.compiled && !code.compiled.ok) { compileFailed(`its code doesn't compile: ${code.compiled.error}`); return; }
         let page: string | null = null;
         if (kind === "html") page = source;
         else if (!late && !imports.length) page = appletPage(kind, source, code.compiled?.js ?? null, a.entry.manifest.name);
-        else if (!late) { const built = await buildPage(kind, source, imports, a.entry.manifest.name); if (!on) return; if (!built.ok) { refuse({ state: "refused", error: `its code doesn't compile: ${built.error}`, report: compileReport }); return; } page = built.page; }
+        else if (!late) { const built = await buildPage(kind, source, imports, a.entry.manifest.name); if (!on) return; if (!built.ok) { compileFailed(`its code doesn't compile: ${built.error}`); return; } page = built.page; }
         const targets = await embedTargets(a.entry.embeds).catch(() => ["unread"]);
         const asksFor = asksForOf(rec, n.id, a.entry, (n.metadata ?? {}) as Record<string, unknown>, targets);
         const asks = await asksFor(null);
@@ -622,11 +624,6 @@ export default function AppletScreen() {
   }, [rec?.key, filesWatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const entry = loaded.state === "ok" ? loaded.entry : null;
-  // its code doesn't compile: said in its report on this device too (applet/report.ts), best effort
-  useEffect(() => {
-    if (loaded.state !== "refused" || !loaded.report || !rec) return;
-    deviceReporter.report({ rec, slug: loaded.report.slug, codeHash: loaded.report.code }, { status: "error", phase: "compile", message: loaded.error.slice(0, MESSAGE_MAX), stack: null, viewport: { w: window.innerWidth, h: window.innerHeight } });
-  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // Parachute's own: no card, no approval to read, no tap to wait for (docs/design/PARACHUTE-SOURCE.md)
   const official = loaded.state === "ok" && loaded.official;
   // (a copy that stops being Parachute's code, changed while it ran, waits for a tap again like any applet)
@@ -817,17 +814,18 @@ export default function AppletScreen() {
   const otherApproved = keys && signedNow && !signedNow.run && signedNow.why === "other" ? approvedOtherLine(signedNow.newest, keys.html, Date.now()) : null;
   const saysChange = !granted && (status !== "none" || pinMoved || !!otherApproved);
   // the review of a change (T-721): the code this device approved last (its release, applet/approvedStore.ts), for the
-  // card's diff, read once per code shown; null when this device kept none
+  // card's diff, read once per code shown; null when this device kept none. Its change note too: a note the approved
+  // version already carried is about an older change, and isn't shown for this one
   const reviewFor = !granted && (status !== "none" || pinMoved) && rec && entry && keys && loaded.state === "ok" && !loaded.official ? `${rec.key}|${entry.noteId}|${keys.html}` : null;
-  const [earlier, setEarlier] = useState<{ for: string; code: string | null } | null>(null);
+  const [earlier, setEarlier] = useState<{ for: string; code: string | null; note: string | null } | null>(null);
   useEffect(() => {
     if (!reviewFor || !rec || !entry || !keys) return;
     let on = true;
     const now = keys.html;
-    void approvedReleases().get(rec, entry.noteId).then((r) => { if (on) setEarlier({ for: reviewFor, code: r && r.code !== now ? r.rec.content : null }); }, () => { if (on) setEarlier({ for: reviewFor, code: null }); });
+    void approvedReleases().get(rec, entry.noteId).then((r) => { if (on) setEarlier({ for: reviewFor, code: r && r.code !== now ? r.rec.content : null, note: r ? changeNoteOf(r.rec.metadata) : null }); }, () => { if (on) setEarlier({ for: reviewFor, code: null, note: null }); });
     return () => { on = false; };
   }, [reviewFor]); // eslint-disable-line react-hooks/exhaustive-deps
-  const changeReview = reviewFor && earlier?.for === reviewFor && loaded.state === "ok" ? { note: changeNoteOf(loaded.raw.metadata), before: earlier.code, after: loaded.source.text } : null;
+  const changeReview = reviewFor && earlier?.for === reviewFor && loaded.state === "ok" ? ((note) => ({ note: note !== null && note !== earlier.note ? note : null, before: earlier.code, after: loaded.source.text }))(changeNoteOf(loaded.raw.metadata)) : null;
   const [kept_, setKept] = useState<{ for: string; versions: Version[] | null; key: string | null } | null>(null);
   useEffect(() => {
     if (!saysChange || !rec || !keys || loaded.state !== "ok" || kept_?.for === keys.html) return;
@@ -912,7 +910,7 @@ export default function AppletScreen() {
   const [heldLabel, setHeldLabel] = useState<string | null>(null);
   // what the frame said of its run (applet/report.ts): kept in the applet's own vault on this device, best effort, never
   // for Parachute's own (no record of theirs to report beside)
-  const onReport = (r: FrameReport) => { if (rec && entry && keys && !official) deviceReporter.report({ rec, slug: entry.manifest.id, codeHash: keys.html }, r); };
+  const onReport = (r: FrameReport) => { if (rec && entry && keys && !official) deviceReporter.report({ rec, slug: entry.manifest.id, codeHash: keys.html, record: entry.noteId }, r); };
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
     if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); editing.current = false; }

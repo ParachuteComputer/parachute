@@ -1334,6 +1334,8 @@ export const FRAME_KIT = String.raw`(function () {
   Object.defineProperty(window, "__parachuteReport", { value: function (phase, e) { reportNow("error", phase, e); } });
   Object.defineProperty(window, "__parachuteMounted", { value: drewOk });
   addEventListener("error", function (ev) {
+    // the browser's note that a size watcher (the kit's own, for the frame's height) took two passes: nothing stopped
+    if (!ev.error && /ResizeObserver loop/.test(String(ev.message))) return;
     // a module page that drew nothing yet: its loader's line reports it (code.ts, "compile")
     var root = document.getElementById("root");
     if (window.__parachuteModule && root && !root.firstChild) return;

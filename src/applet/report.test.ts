@@ -66,7 +66,7 @@ describe("createReporter", () => {
   let fail = false;
   const rec = { key: "k", vault: "kitchen" } as VaultRecord;
   const reporter = (may = true) => createReporter({ now: () => now, may: () => may, write: async (t, r) => { wrote.push({ slug: t.slug, status: r.status, message: r.message, code: t.codeHash }); if (fail) throw new Error("offline"); } });
-  const at = (code: string, slug = "notes"): ReportTarget => ({ rec, slug, codeHash: code });
+  const at = (code: string, slug = "notes"): ReportTarget => ({ rec, slug, codeHash: code, record: "r1" });
   beforeEach(() => { now = 1_000_000; wrote = []; fail = false; });
 
   it("writes a report, and never the same one twice", () => {
@@ -91,6 +91,13 @@ describe("createReporter", () => {
     expect(r.report(at("fixed"), OK)).toBe("written");
     expect(wrote.map((w) => `${w.code}:${w.status}`)).toEqual(["broken:error", "fixed:ok"]);
   });
+  it("another outcome for the same code reports at once: it drew, then a tap made it stop", () => {
+    const r = reporter();
+    r.report(at("c1"), OK);
+    now += 6500;
+    expect(r.report(at("c1"), err("thrown on tap", "runtime"))).toBe("written");
+    expect(wrote.map((w) => w.status)).toEqual(["ok", "error"]);
+  });
   it("each applet is throttled on its own", () => {
     const r = reporter();
     r.report(at("c1", "a"), err("x"));
@@ -113,8 +120,8 @@ describe("createReporter", () => {
 
 describe("the record", () => {
   it("holds the report's fields and a short body, and says nothing twice", () => {
-    const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc" }, { ...err("x is not defined", "runtime"), stack: "at A ```x```" }, new Date("2026-12-13T10:00:00Z"), "Android");
-    expect(fields).toEqual({ applet: "notes", status: "error", phase: "runtime", message: "x is not defined", stack: "at A ```x```", code_hash: "tsx:abc", viewport: { w: 400, h: 800 }, reported_at: "2026-12-13T10:00:00.000Z", device: "Android" });
+    const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc", record: "r1" }, { ...err("x is not defined", "runtime"), stack: "at A ```x```" }, new Date("2026-12-13T10:00:00Z"), "Android");
+    expect(fields).toEqual({ applet: "notes", record: "r1", status: "error", phase: "runtime", message: "x is not defined", stack: "at A ```x```", code_hash: "tsx:abc", viewport: { w: 400, h: 800 }, reported_at: "2026-12-13T10:00:00.000Z", device: "Android" });
     expect(body).toContain("It stopped on Android (runtime): x is not defined");
     // a stack can't close the body's code block
     expect(body.match(/```/g)).toHaveLength(2);
