@@ -176,7 +176,8 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const mode = useGate();
   const selfTest = useSelfTestRun();
   const [place, setPlace] = useState<Place>({ state: "reading" });
-  const [keys, setKeys] = useState<{ scope: string; hash: string; props: Record<string, unknown> } | null>(null);
+  /** `hash`: what its grant is keyed by (with what it imports); `pin`: its record's own code, as a pointer pins it */
+  const [keys, setKeys] = useState<{ scope: string; hash: string; pin: string; props: Record<string, unknown> } | null>(null);
   const [asking, setAsking] = useState(false);
   const [broke, setBroke] = useState<"refused" | "offline" | null>(null);
   const [, bump] = useState(0);
@@ -185,10 +186,15 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   // the hub's answer to the read of its record differs from the copy it was found by: found again, in place
   const [fresh, setFresh] = useState(0);
   const again = useRef(false);
-  const readBy = place.state === "found" ? { vault: place.found.rec.key, ref: place.found.readAs } : null;
+  // (and what it imports: a change to a component it imports, in the vault that holds it, asks again too)
+  const readBy = place.state === "found" ? { vault: place.found.rec.key, ref: place.found.readAs,
+    from: listVaults().filter((v) => place.found.imports.some((i) => i.vault === v.vault && i.host === hostOf(v.issuer))).map((v) => v.key) } : null;
   useEffect(() => readBy ? onFresh((vault, read) => {
-    if (vault === readBy.vault && new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id") === readBy.ref) { again.current = true; setFresh((n) => n + 1); }
-  }) : undefined, [readBy?.vault, readBy?.ref]); // eslint-disable-line react-hooks/exhaustive-deps
+    const q = new URLSearchParams(read.slice(read.indexOf("?") + 1));
+    const own = vault === readBy.vault && q.get("id") === readBy.ref;
+    const imported = readBy.from.includes(vault) && (q.get("tag") === "component" || q.has("id"));
+    if (own || imported) { again.current = true; setFresh((n) => n + 1); }
+  }) : undefined, [readBy?.vault, readBy?.ref, readBy?.from.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let on = true;
     // found again (fresh): what is on the page stays until what was found replaces it
@@ -203,8 +209,8 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
       }
       if (p.state === "found") {
         const f = p.found, props = propsFor(f, embed.props);
-        const [scope, hash] = await Promise.all([embedKey({ hub: originOf(f.rec.issuer), vault: f.rec.vault, record: f.noteId, allow: f.allow, props, app: f.app, applet: f.what === "applet" }), hashOf(f)]);
-        if (on) setKeys({ scope, hash, props });
+        const [scope, hash, pin] = await Promise.all([embedKey({ hub: originOf(f.rec.issuer), vault: f.rec.vault, record: f.noteId, allow: f.allow, props, app: f.app, applet: f.what === "applet" }), hashOf(f), codeHash(f.kind, f.source)]);
+        if (on) setKeys({ scope, hash, pin, props });
       }
       if (on) setPlace(p);
     });
@@ -214,7 +220,8 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const found = place.state === "found" ? place.found : null;
   const status = found && keys ? grants.status(subject, keys.scope, keys.hash) : "none";
   const decision = found && keys ? runDecision(mode, status, grants.grantedUnder(subject)) : "ask";
-  const pinMoved = !!found?.pointer && !!keys && found.pointer.pointer.code !== keys.hash;
+  // a pointer pins its record's own code (pointers.ts), never what it imports: that is in the grant's hash
+  const pinMoved = !!found?.pointer && !!keys && found.pointer.pointer.code !== keys.pin;
   const pageId = `${host.key}|${hostNote}`;
   // the page was stopped and no one frame could be named: what comes from someone else's vaults waits at Review
   const held = theirsOf(place) && pageHeld(pageId, embed.name);
@@ -256,15 +263,15 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
         </div>}
       {asking && <Sheet label={`${name} is asking for access`} onClose={() => setAsking(false)} back={placeEl}>
         <GrantCard what={found.what} name={name} glyph={glyph} vault={found.rec.vault} whose={found.whose} host={hostOf(found.rec.issuer)} runs={mode === "approved-code" ? "approved-code" : "sealed"}
-          grant={grant} ownFolder={ownFolder(found.path)} scope={keys.scope} code={keys.hash} status={status} was={grants.record(subject)}
+          grant={grant} ownFolder={ownFolder(found.path)} scope={keys.scope} code={keys.hash} status={status} was={grants.record(subject)} imports={found.imports}
           broughtChanged={pinMoved} handed={keys.props} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())} settle={LINK_OUT_HOLD_MS}
           onAllow={(asked) => {
             grants.grant(subject, keys.scope, keys.hash, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
             releaseFromPage(pageId, embed.name);
             // the pointer now pins this code: so does what this place remembers of it (a later Revoke asks plainly again)
             const was = found.pointer;
-            if (was && pinMoved) void repin(was, keys.hash).then((pinned) => { if (pinned) setPlace((p) => (p.state === "found" && p.found.pointer?.noteId === was.noteId && p.found.pointer.pointer.code === was.pointer.code
-              ? { ...p, found: { ...p.found, pointer: { ...p.found.pointer, pointer: { ...p.found.pointer.pointer, code: keys.hash } } } } : p)); }, () => {});
+            if (was && pinMoved) void repin(was, keys.pin).then((pinned) => { if (pinned) setPlace((p) => (p.state === "found" && p.found.pointer?.noteId === was.noteId && p.found.pointer.pointer.code === was.pointer.code
+              ? { ...p, found: { ...p.found, pointer: { ...p.found.pointer, pointer: { ...p.found.pointer.pointer, code: keys.pin } } } } : p)); }, () => {});
             setAsking(false); bump((n) => n + 1);
           }}
           onNotNow={() => setAsking(false)} />
@@ -356,15 +363,19 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
   const router = useMemo(() => {
     const deps = vaultDeps(clientFor(found.rec), keptClientFor(found.rec));
     // the shell watches its own calls to that vault: a refusal of this device, or a hub that can't be reached
+    // which call last reached the hub: a slow judgement of an earlier failure doesn't say "can't be reached" after it
+    let calls = 0, reached = 0;
     const watch = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+      const n = ++calls;
       let r: R;
       try { r = await f(...a); } catch (e) {
         const w = failureOf(e);
         if (w === "refused") brokeRef.current(w);
-        else if (w === "offline") void settled(found.rec, w).then((x) => { if (x === "refused" || x === "offline") brokeRef.current(x); });
+        else if (w === "offline") void settled(found.rec, w).then((x) => { if (x === "refused" || (x === "offline" && reached < n)) brokeRef.current(x); });
         throw e;
       }
       // reached again: the line about what was kept goes
+      reached = Math.max(reached, n);
       brokeRef.current(null);
       return r;
     };

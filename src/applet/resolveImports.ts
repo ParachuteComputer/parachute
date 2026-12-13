@@ -92,7 +92,7 @@ async function readComponentImports(rec: VaultRecord, source: string): Promise<I
     for (const id of ids) {
       if (chain.includes(id)) return { ok: false, error: `${[...chain, id].map((x) => `«${x}»`).join(" imports ")}: an import can't come back round` };
       if (chain.length >= IMPORT_DEPTH) return { ok: false, error: `«${chain[chain.length - 1]}» imports components itself, and imports go ${IMPORT_DEPTH} levels deep at most (${[...chain, id].join(" › ")})` };
-      const got = await readOne(rec, from, id, pointerList);
+      const got = await readOne(rec, from, id, pointerList, who);
       if (!got.ok) return got;
       const had = out.find((i) => i.id === id);
       if (had && had.hash !== got.imported.hash) return { ok: false, error: `two different components are imported as «${id}» (from ${had.vault} and ${got.imported.vault}); keep one` };
@@ -108,8 +108,9 @@ async function readComponentImports(rec: VaultRecord, source: string): Promise<I
 }
 
 /** One component by its id, as `rec` (the vault of what imports it) finds it: its own, else a pointer in the home vault.
- *  `own`: it is in the applet's vault (`host`). */
-async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null }): Promise<{ ok: true; imported: Imported; rec: VaultRecord } | { ok: false; error: string; newer?: true }> {
+ *  `own`: it is in the applet's vault (`host`). `who`: what imports it, as its refusal names it ("it", the applet; or
+ *  «card», a component it imports). */
+async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null }, who = "it"): Promise<{ ok: true; imported: Imported; rec: VaultRecord } | { ok: false; error: string; newer?: true }> {
   const read = await refreshComponents(rec).catch(() => null);
   const own = read?.state === "ok" ? read : null;
   const listed = own?.entries.find((c) => c.component.id === id);
@@ -122,13 +123,13 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   }
   pointerList.list ??= await readPointers().catch(() => []);
   const named = pointerList.list.filter((p) => p.pointer.kind === "component" && p.pointer.id === id);
-  if (!named.length) return { ok: false, error: `it imports «${id}», and there is no component by that id here or brought in` };
+  if (!named.length) return { ok: false, error: `${who} imports «${id}», and there is no component by that id here or brought in` };
   if (named.length > 1) return { ok: false, error: `two pointers name «${id}»; keep one` };
   const p = named[0].pointer;
   const from = listVaults().find((v) => originOf(v.issuer) === p.hub && v.vault === p.vault);
-  if (!from) return { ok: false, error: `it imports «${id}» from ${p.vault}, and this device doesn't read that vault yet (open it in Settings)` };
+  if (!from) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, and this device doesn't read that vault yet (open it in Settings)` };
   const whose = whoseOf(from);
-  if (whose === "theirs" && from.key !== rec.key) return { ok: false, error: `it imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings` };
+  if (whose === "theirs" && from.key !== rec.key) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings` };
   let n: Note | null;
   try { n = await keptClientFor(from).getNote(p.record); } catch { return { ok: false, error: `${p.vault} can't be reached right now, so «${id}» can't be checked` }; }
   if (!n) return { ok: false, error: `«${id}» is gone from ${p.vault}` };

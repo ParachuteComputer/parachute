@@ -41,11 +41,11 @@ export const FONTS_CSS = NOTICE + FAMILIES.map((f) => f.files).join("") + FAMILI
 export const namesFamily = (css: string, family: string) =>
   new RegExp(String.raw`(?:^|[\s,:])(["']?)${family.replace(/ /g, String.raw`\s+`)}\1\s*(?=[,;}!]|$)`, "i").test(css);
 
-/** The faces a frame carries: of each family the look's tokens name, the sized local font, and its files only with
- *  `files` (an embed draws in the sized local fonts: each frame on a page would carry its own 310 KB otherwise). A look
- *  that names none of them (system fonts) carries none of their weight. */
+/** The faces a frame carries: the files of each family the look's tokens name, only with `files` (an embed draws in the
+ *  sized local fonts: each frame on a page would carry its own 310 KB otherwise), and every sized local font (a few
+ *  hundred bytes, no files: a look changed to the app's faces while the frame runs draws in them until it opens again).
+ *  A look that names none of the families (system fonts) carries none of their weight. */
 export function fontsFor(tokensCss: string, { files = true }: { files?: boolean } = {}): string {
-  const named = FAMILIES.filter((f) => namesFamily(tokensCss, f.family));
-  if (!named.length) return "";
-  return (files ? NOTICE + named.map((f) => f.files).join("") : "") + named.map((f) => f.fallback).join("");
+  const named = files ? FAMILIES.filter((f) => namesFamily(tokensCss, f.family)) : [];
+  return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + FAMILIES.map((f) => f.fallback).join("");
 }

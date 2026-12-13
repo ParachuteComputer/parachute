@@ -436,7 +436,9 @@ export function barOwnIds(entries: readonly (Pin | AppPlace)[], bundle: Pick<Bun
  *  each once; and the home applet, which is on the bar only when it is pinned (the bundle's bar is the bar). `pins`: the
  *  applets alone. */
 export function barNow(s: Settings = effective(settingsNow(), bundlesNow())): { start: Pin | null; pins: Pin[]; entries: (Pin | AppPlace)[] } {
-  const start = s.start ? find(s.start) : null;
+  // a sub-applet is never the home (docs/SUB-APPLETS.md): one named before it moved into another's folder opens nothing
+  const found = s.start ? find(s.start) : null;
+  const start = found?.sub ? null : found;
   // a pin of one retired since (T-582) that stands for a place the bar has already (Recorder's beside Capture's, Notes'
   // beside Vault as the home) is that place: shown once, and not counted as a pin
   const own = new Set(barOwnIds(s.bar.filter(isAppPlace), openBundleNow()));

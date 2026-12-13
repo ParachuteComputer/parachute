@@ -9,10 +9,12 @@ import Launcher from "./Launcher";
 const applet = (noteId: string, id: string, name: string, path: string, made: string, parent?: { noteId: string; name: string }) =>
   ({ noteId, path, vault: "home", opens: [], status: "ok", made, manifest: { id, name, glyph: "◇", screens: [{ id: "home", name }] }, ...(parent ? { parent } : {}) });
 
+const shared = vi.hoisted(() => ({ newApplets: [] as { vault: string; noteId: string }[] }));
+
 vi.mock("../data", () => ({
   useVaults: () => [{ key: "home", vault: "Home", host: "hub.example", issuer: "https://hub.example", home: true, whose: "mine" }],
   useVaultsLoaded: () => true,
-  useHome: () => ({ start: null, bar: [], parachutes: [], official: [] }),
+  useHome: () => ({ start: null, bar: [], parachutes: [], official: [], newApplets: shared.newApplets }),
   useHomeLoaded: () => true,
   useShownAgain: () => 0,
   usePointers: () => [],
@@ -28,7 +30,7 @@ vi.mock("../data", () => ({
   addEmbed: vi.fn(), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); shared.newApplets = []; });
 
 describe("Launcher sub-applets", () => {
   it("lists a sub-applet right under its parent, with no Pin of its own", async () => {
@@ -42,5 +44,15 @@ describe("Launcher sub-applets", () => {
     expect(within(stats).getByRole("link").getAttribute("href")).toBe("/v/home/a/s1");
     expect(within(stats).queryByRole("button", { name: /Pin/ })).toBeNull();
     expect(within(rows[1]).getByRole("button", { name: /Pin Reading/ })).toBeTruthy();
+  });
+
+  it("with its parent under New, it is listed on its own, saying whose part it is, still with no Pin", async () => {
+    shared.newApplets = [{ vault: "home", noteId: "r1" }];
+    render(<MemoryRouter><Launcher /></MemoryRouter>);
+    const list = await screen.findByRole("list", { name: "Applets" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((r) => r.querySelector(".entry-name")?.textContent)).toEqual(["Stats", "Recipes"]);
+    expect(within(rows[0]).getByText(/part of Reading/)).toBeTruthy();
+    expect(within(rows[0]).queryByRole("button", { name: /Pin/ })).toBeNull();
   });
 });

@@ -31,7 +31,8 @@ describe("a frame's faces", () => {
     expect(full - embed.length).toBeGreaterThan(300_000);
     // an embed still sizes its local fonts to the faces, so its lines sit as the page's do
     expect(embed).toContain('font-family:"Literata fallback"');
-    expect(sys).not.toContain("Literata fallback");
+    // and so does a system-font look, in case the look changes while it runs: they are local fonts, no files
+    expect(sys).toContain('font-family:"Literata fallback"');
   });
 
   it("a look that keeps one of the app's faces carries that one only", () => {

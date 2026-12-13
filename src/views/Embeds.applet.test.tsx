@@ -141,4 +141,20 @@ describe("an applet in a page's embed", { timeout: 20_000 }, () => {
     await waitFor(() => { if (!document.querySelector("iframe.embed-frame[title=Card]")) throw new Error("no frame yet"); }, WAIT);
     expect(hub.asked.some((u) => u.includes("id=C-card"))).toBe(true);
   });
+
+  it("a pointer pins its record's own code: what it imports is on its card, never a change since it was brought in", async () => {
+    const card = `import Badge from "component:badge";\nexport default function Card() { return <Badge />; }`;
+    hub.vaults.home.push(
+      componentNote("card2", card, { id: "C-card2", metadata: { component: { contract: 1, id: "card2", name: "Card", access: [{ vault: "here", allow: [{ path: "Notes/", verbs: ["read"] }] }] } } }),
+      componentNote("badge", "export default function Badge() { return null; }"),
+      { id: "P-card2", path: "Parachute/From/hub.example/home/component-card2", content: "Card", tags: ["parachute-pointer"],
+        metadata: { pointer: { hub: originOf(home.issuer), vault: home.vault, record: "C-card2", kind: "component", id: "card2", name: "Card", code: await codeHash("tsx", card) } } },
+    );
+    page("P-card2", "card");
+    expect(await screen.findByText("«Card» asks to run here.", undefined, WAIT)).toBeTruthy();
+    const review = screen.getByRole("button", { name: "Review" });
+    const k = Object.keys(review).find((x) => x.startsWith("__reactProps$"))!;
+    await act(async () => { (review as unknown as Record<string, { onClick: (e: unknown) => void }>)[k].onClick({ isTrusted: true }); });
+    expect(await screen.findByText(/Includes «Badge», a component from this vault/, undefined, WAIT)).toBeTruthy();
+  });
 });

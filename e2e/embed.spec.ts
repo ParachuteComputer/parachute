@@ -120,6 +120,10 @@ async function openAndAllow(page: Page, homeId: string, embeds: string[]) {
     await page.waitForTimeout(800);
     await sheet.getByRole("button", { name: /^Allow/ }).click();
     await expect(sheet).toHaveCount(0);
+    // its frame grows to its content: the next Review moves down meanwhile, so it is tapped once this one has its height
+    const frame = page.locator(`.embed-place[data-embed="${name}"] iframe.embed-frame`);
+    let was = -1;
+    await expect.poll(async () => { const h = await frame.evaluate((f) => Math.round(f.getBoundingClientRect().height)).catch(() => -1); const still = h === was && h > 0; was = h; return still; }, { intervals: [250] }).toBe(true);
   }
 }
 

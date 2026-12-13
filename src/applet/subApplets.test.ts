@@ -12,6 +12,9 @@ import { barNow, pinApplet, type Settings } from "../shell/homeSettings";
 import { dropAllKept } from "../vault/readCache";
 import { listVaults } from "../vault/store";
 import { RECIPES } from "./fixtures";
+import { embedsFrom } from "./pointers";
+import { saveVault } from "../vault/store";
+import { setWhose } from "../vault/whose";
 
 afterEach(() => { for (const v of listVaults()) forgetApplets(v.key); vi.unstubAllGlobals(); dropAllKept(); localStorage.clear(); });
 
@@ -87,5 +90,24 @@ describe("in the app", { timeout: 20_000 }, () => {
     const read = appletsNow(recs.home.key);
     const stats = read?.state === "ok" ? read.found.entries.find((e) => e.manifest.id === "stats")! : null;
     await expect(pinApplet(recs.home.key, stats!.noteId, true)).rejects.toThrow("Stats is part of Reading, and opens from it.");
+  });
+
+  it("is never the home, even when the settings name it", async () => {
+    const { recs } = vault();
+    await refreshApplets(recs.home, true);
+    expect(barNow({ ...settings([]), start: { vault: "home", applet: "Parachute/Applets/Reading/Stats" } }).start).toBeNull();
+    expect(barNow({ ...settings([]), start: { vault: "home", applet: "Parachute/Applets/Reading" } }).start?.name).toBe("Reading");
+  });
+});
+
+describe("a page's card names where an embedded applet comes from", () => {
+  it("a pointer to someone else's applet counts, as a component's does", async () => {
+    const rec = saveVault({ issuer: "https://techne.example", vault: "techne", tokenEndpoint: "https://techne.example/oauth/token", clientId: "c", accessToken: "t", refreshToken: "r", scope: "", addedAt: "" });
+    setWhose(rec, "theirs");
+    const pointer = (kind: "applet" | "component", id: string) => ({ noteId: `P-${id}`, path: `Parachute/From/techne.example/techne/${kind}-${id}`,
+      pointer: { hub: "https://techne.example", vault: "techne", record: `R-${id}`, kind, id, name: id, code: "tsx:0" } }) as never;
+    const host = { issuer: "https://hub.example", vault: "home" };
+    expect(await embedsFrom(host, [{ record: "P-stats" }], [pointer("applet", "stats")])).toEqual(["techne at techne.example"]);
+    expect(await embedsFrom(host, [{ record: "P-events" }], [pointer("component", "events")])).toEqual(["techne at techne.example"]);
   });
 });

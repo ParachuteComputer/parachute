@@ -89,6 +89,6 @@ describe("component imports, two levels deep", { timeout: 20_000 }, () => {
   it("a second-level import that isn't there says so", async () => {
     const { recs } = fakeHub({ home: [componentNote("card", CARD)] });
     const r = await readImports(recs.home, HOST);
-    expect(r.ok ? "ran" : r.error).toBe("it imports «badge», and there is no component by that id here or brought in");
+    expect(r.ok ? "ran" : r.error).toBe("«card» imports «badge», and there is no component by that id here or brought in");
   });
 });
