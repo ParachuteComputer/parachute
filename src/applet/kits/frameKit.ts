@@ -1326,10 +1326,13 @@ export const FRAME_KIT = String.raw`(function () {
       if (!root || !root.classList || typeof document.getElementsByClassName !== "function" || typeof MutationObserver !== "function") return;
       var pages = document.getElementsByClassName("pa-page"), marks = document.getElementsByClassName("pa-row-mark");
       var noHas = !(window.CSS && CSS.supports && CSS.supports("selector(:has(a))"));
-      // the rows and lists this frame marked itself: only these are ever let go (a class the applet set stays its own)
+      // the rows and lists this frame marked itself: only these are ever let go (a class the applet set at the start stays
+      // its own; one it sets again later on a row the frame marked is taken as the frame's)
       var mine = { "pa-has-mark": new Set(), "pa-has-marks": new Set() };
       var holds = function (el, cls) { return el && el.classList.contains(cls); };
-      var near = function (rec) { var t = rec.target; return rec.type !== "attributes" || holds(t, "pa-row") || holds(t, "pa-list") || holds(t, "pa-row-mark"); };
+      // a class change matters when the element is, or was, a row, a list or a mark
+      var KIN = /(^|\s)pa-(row|list|row-mark)(\s|$)/;
+      var near = function (rec) { return rec.type !== "attributes" || KIN.test(rec.oldValue || "") || KIN.test(rec.target.getAttribute("class") || ""); };
       var sync = function (records) {
         if (holds(root, "pa-has-page") !== pages.length > 0) root.classList.toggle("pa-has-page", pages.length > 0);
         if (!noHas || (records && !records.some(near))) return;
@@ -1346,7 +1349,7 @@ export const FRAME_KIT = String.raw`(function () {
       };
       sync();
       // on the DC-1 a class an applet's own render rewrites (React setting className) is put back too
-      new MutationObserver(sync).observe(root, noHas ? { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] } : { childList: true, subtree: true });
+      new MutationObserver(sync).observe(root, noHas ? { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["class"] } : { childList: true, subtree: true });
     } catch (e) {}
   })();
   Object.freeze(uni.theme);

@@ -42,6 +42,14 @@ describe("the frame marks what :has() would read", () => {
     rows[1].className = "pa-row pa-strong";
     await settle();
     expect(rows[1].classList.contains("pa-has-mark")).toBe(true);
+    // a mark that stops being one (its class rewritten, no node removed) lets go too
+    const m = rows[1].querySelector(".pa-row-mark")!;
+    m.className = "pa-row-done";
+    await settle();
+    expect(rows[1].classList.contains("pa-has-mark")).toBe(false);
+    m.className = "pa-row-mark";
+    await settle();
+    expect(rows[1].classList.contains("pa-has-mark")).toBe(true);
     // the mark gone, its row and its list let go, as :has() would
     rows[1].querySelector(".pa-row-mark")!.remove();
     await settle();

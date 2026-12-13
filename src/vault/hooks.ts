@@ -60,7 +60,7 @@ export function useVaultQuery<T>(rec: VaultRecord | null, fn: (c: ReturnType<typ
 const REFUSED = SIGN_IN_ENDED_ANY;
 /** The vault client's "reached no hub", or a fetch's own words for it in each engine; not a bug's TypeError. */
 export const reachedNoOne = (e: unknown) => (e instanceof VaultUnreachableError && !(e instanceof VaultServerError))
-  || (e instanceof TypeError && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Network request failed)$/.test(e.message));
+  || (e instanceof TypeError && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Network request failed|The Internet connection appears to be offline\.?|The network connection was lost\.?|Could not connect to the server\.?)$/.test(e.message));
 /** An error from the vault, in the person's words. `vault`: the vault it came from (this device's key), when known. */
 export function messageOf(e: unknown, vault?: string): string {
   const status = (e as { status?: number } | null)?.status;
