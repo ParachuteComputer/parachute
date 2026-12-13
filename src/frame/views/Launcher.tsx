@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Glyph } from "../../ui/Glyph";
 import { Loading } from "../../kit/screen";
 import { siteOfHost } from "../../vault/site";
@@ -235,7 +235,12 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
   const home = useHome();
   const pointers = usePointers();
   // newest first (when the hub says when each was made); the rest after, as listed
-  const shown = applets?.ok ? applets.entries.filter((a) => !skip.has(a.noteId)).sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+  const all = applets?.ok ? [...applets.entries].sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+  // a sub-applet (docs/SUB-APPLETS.md) is listed under its parent, not on its own; one whose parent isn't in this list
+  // (under New, or not offered by the bundle) is listed on its own, saying whose part it is
+  const here = new Set(all.filter((a) => !skip.has(a.noteId)).map((a) => a.noteId));
+  const shown = all.filter((a) => !skip.has(a.noteId) && (!a.parent || !here.has(a.parent.noteId)));
+  const subsOf = (noteId: string, depth = 0): { a: FrameApplet; depth: number }[] => all.filter((x) => x.parent?.noteId === noteId && !skip.has(x.noteId)).flatMap((a) => [{ a, depth: depth + 1 }, ...(depth < 4 ? subsOf(a.noteId, depth + 1) : [])]);
   const unreadable = applets?.ok ? (applets.unreadable ?? []) : [];
   const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
   useEffect(() => { if (applets) onCount(v.key, shown.length + unreadable.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, unreadable.length, brought.length, v.key, onCount]);
@@ -244,7 +249,10 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
     {shown.map((a) => {
       const isHome = home.start?.vault === v.key && home.start.noteId === a.noteId;
       const pinned = home.bar.some((p) => p.vault === v.key && p.noteId === a.noteId);
-      return <Entry key={a.noteId} v={v} a={a} where={where} home={isHome} pinned={pinned} busy={busy} onPin={onPin && ((on) => onPin(a, on))} onHold={() => onHold(a)} />;
+      return <Fragment key={a.noteId}>
+        <Entry v={v} a={a} where={a.parent ? [where, `part of ${a.parent.name}`].filter(Boolean).join(" · ") : where} home={isHome} pinned={pinned} busy={busy} onPin={a.parent ? null : onPin && ((on) => onPin(a, on))} onHold={() => onHold(a)} />
+        {subsOf(a.noteId).map(({ a: s, depth }) => <Entry key={s.noteId} v={v} a={s} where={`part of ${s.parent?.name ?? a.manifest.name}`} home={false} pinned={false} busy={busy} onPin={null} onHold={() => onHold(s)} depth={depth} />)}
+      </Fragment>;
     })}
     {unreadable.map((u) => (
       <li key={u.noteId} className="entry-row entry-unreadable">
@@ -326,7 +334,8 @@ function NewEntry({ v, noteId, busy, onPin, onNotNow, onHold }: { v: FrameVault;
     after={<button type="button" className="quiet-button" disabled={busy} aria-label={`Not now: ${a.manifest.name}`} onClick={onNotNow}>Not now</button>} />;
 }
 
-function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after }: { v: FrameVault; a: FrameApplet; where: string; home: boolean; pinned: boolean; busy: boolean; onPin: ((on: boolean) => void) | null; onHold: () => void; after?: React.ReactNode }) {
+function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after, depth = 0 }: { v: FrameVault; a: FrameApplet; where: string; home: boolean; pinned: boolean; busy: boolean; onPin: ((on: boolean) => void) | null; onHold: () => void; after?: React.ReactNode;
+  /** a sub-applet's row, this many under its top applet: set in by the glyph's column, as its line under it is */ depth?: number }) {
   const hold = useHold(onHold);
   const o = a.opens[0];
   const load = useVaultQuery<Note[]>(o ? v : null, (r) => r.queryNotes({ tag: o!.type, pathPrefix: o!.path, orderBy: "updated_at", sort: "desc", limit: 30 }), [o?.type, o?.path]);
@@ -336,7 +345,7 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after }: { v: F
     life = newest ? `${titleOf(newest)}, ${inLine(when.day(updated(newest)))}` : "nothing in it yet";
   }
   return (
-    <li className="entry-row">
+    <li className={depth ? "entry-row entry-sub" : "entry-row"} style={depth ? { paddingInlineStart: 54 * depth } : undefined}>
       <Link className="entry" to={appletPath(v.key, a.noteId)} {...hold}>
         <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
         <span className="entry-name">{a.manifest.name}{home && <span className="entry-home">Home</span>}</span>
@@ -419,7 +428,8 @@ function AppletSheet({ v, a, onClose }: { v: FrameVault; a: FrameApplet; onClose
       <section className="sheet" role="dialog" aria-modal="true" aria-label={a.manifest.name}>
         <h2><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> {a.manifest.name} <span className="quiet">in {v.vault}</span></h2>
         <ul className="plain sheet-list">
-          {!theirs && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
+          {/* (a sub-applet opens from its parent: never on start, docs/SUB-APPLETS.md) */}
+          {!theirs && !a.parent && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
           {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => bringIn(v.key, a.noteId))}>Bring into my Parachute</button></li>}
           {theirs && isBrought && <li className="quiet sheet-note">Brought into your Parachute.</li>}
         </ul>

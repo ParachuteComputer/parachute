@@ -1,5 +1,5 @@
 // A page's embeds (docs/design/EMBED.md): `fields.embeds` on an applet in a vault of the person's own. Each names a
-// component (in the host's vault) or a pointer to one (in the home vault), and the props the page hands it. Each runs in
+// component or an applet (in the host's vault) or a pointer to one (in the home vault), and the props the page hands it. Each runs in
 // its own sealed frame, made and spoken to only by the shell, under the page's own content; each has its own grant,
 // per place. Pure.
 //
@@ -12,6 +12,7 @@ import { hasHidden, hasOnly, plain } from "./contract.ts";
 import { canonical as canonicalJson } from "./grant.ts";
 import { sha256Hex } from "./needs.ts";
 import type { Rule } from "./manifest.ts";
+import type { AppWord } from "./app.ts";
 import { ACCENT_PRESET_KEYS, COLOR_KEYS, CORNERS, DEFAULT_ACCENT, DEFAULT_LOOK, DEFAULT_THEME, DENSITIES, FONT_KEYS, HOURS, LOOK_NAMES, tokensOf, type Corners, type Density, type Hour, type LookName, type Palette } from "../theme/theme.ts";
 
 export type Embed = { name: string; record: string; props: Record<string, unknown> };
@@ -50,10 +51,18 @@ export const grantInVault = (subject: string, vaultSubjectPrefix: string, key: s
   return e ? e.hostVault === key || e.from === key : subject.startsWith(vaultSubjectPrefix);
 };
 
-/** The grant's key for an embed: what the component is (hub, vault, record), its rules, and the props the page hands
- *  it. A change to any asks again. */
-export const embedKey = (what: { hub: string; vault: string; record: string; allow: Rule[]; props: Record<string, unknown> }) =>
-  sha256Hex(canonicalJson({ v: 1, kind: "embed", hub: what.hub, vault: what.vault, record: what.record, allow: what.allow.map((r) => ({ path: r.path, verbs: [...r.verbs].sort() })), props: what.props }));
+/** What an embed's frame may ask of the app (app.ts, modules/app.ts): to go to a note or an applet at a tap (`open`), and
+ *  for an applet that asks for it, a web link (`links`). A component asks for `open` by being embedded; an applet only
+ *  for what its record asks. Nothing more crosses into a page's embed. */
+export const EMBED_APP_WORDS = ["open", "links"] as const satisfies readonly AppWord[];
+export const COMPONENT_APP: AppWord[] = ["open"];
+export const embedAppOf = (asked: readonly AppWord[]): AppWord[] => EMBED_APP_WORDS.filter((w) => asked.includes(w));
+
+/** The grant's key for an embed: what it is (hub, vault, record; an applet says so), its rules, what it may ask of the
+ *  app, and the props the page hands it. A change to any asks again. */
+export const embedKey = (what: { hub: string; vault: string; record: string; allow: Rule[]; props: Record<string, unknown>; app?: readonly AppWord[]; applet?: boolean }) =>
+  sha256Hex(canonicalJson({ v: 1, kind: "embed", hub: what.hub, vault: what.vault, record: what.record, allow: what.allow.map((r) => ({ path: r.path, verbs: [...r.verbs].sort() })), props: what.props,
+    ...(what.app?.length ? { app: [...what.app].sort() } : {}), ...(what.applet ? { what: "applet" } : {}) }));
 
 /** The look an embed gets: derived from the host's look/scheme/accent/corners/density/daylight with colours sanitized to
  *  #rrggbb and always the app's own fonts. The theme record is free text an agent can write, so only safe derived values

@@ -42,6 +42,8 @@ export type FrameApplet = {
   /** a copy of one of Parachute's own made by Make it mine (applet/mine.ts): whose it was (`of`, its name), the day it
    *  was copied, and whether Parachute's is newer now */
   copy?: { of: string; at: string | null; newer: boolean };
+  /** a sub-applet (applet/discovery.ts `parent`): the applet whose folder it sits in. Listed under that one, never on its own */
+  parent?: { noteId: string; name: string };
 };
 /** An applet record whose manifest couldn't be read ("Can't be read: …"), or whose id another already uses ("Not shown: …"); never runnable. */
 export type FrameSkippedApplet = { noteId: string; path: string; name: string; reason: string; duplicate?: true };

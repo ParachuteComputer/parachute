@@ -126,7 +126,7 @@ an agent rewrote to a new hash changes nothing until a tap on a device allows th
 fields:
   embeds:
     - name: events                                     # a word for it on this page
-      record: Parachute/From/techne.example/techne/component-events   # a component in the host's vault, or a pointer in the home vault
+      record: Parachute/From/techne.example/techne/component-events   # a component or an applet in the host's vault, or a pointer in the home vault
       props: { days: 7 }                               # plain data
 ```
 
@@ -163,16 +163,24 @@ The host is an applet in a vault that is mine (usually the home applet), in its 
 - **Size follows content.** The component's kit reports its content height; the shell clamps it (40 px to 2 000 px),
   takes at most 8 reports a second, and sets the frame. Neither the host nor the embed learns the other's height.
 - **Its own session.** Each embed frame gets its own session and router: a vault module bound to the component's own
-  vault (for Techne's Events, techne, through the person's own sign-in there), the theme module, the page module (its
-  height), nothing else. No `app` module: it can't read recent titles or the bar, or move the person.
+  vault (for Techne's Events, techne, through the person's own sign-in there), with what this device kept of it beside
+  it (below); the theme module; the page module (its height); the `app` module with `open` only (an applet: `open` and
+  `links`, when its record asks for them), so a tap in it can go to a note or an applet, and its note links work; and
+  the `back` module, so its own screens go back inside it (it holds none of the app's Back). Nothing else: it can't
+  read recent titles or the bar, and moves the person only at a tap in its own frame.
+- **Offline.** Its record is read as the list of applets reads its own: the copy this device kept, the hub asked behind
+  it, and found again in place when the hub's answer differs (so a change upstream asks again). With the hub out of
+  reach it still runs, if its code is what its grant allowed, reading what was kept as an applet does; the place says
+  *"techne can't be reached right now: «Events» shows what this device kept."*
 - **The look.** The component gets the host's colours (each rewritten by the shell as `#rrggbb`), density and scheme,
   and the style tokens of the host's built-in look, by its name (never the theme note's own token values), and follows
-  changes; its fonts are the app's built-in stacks. The theme record is free text an agent can write and
+  changes; its fonts are the app's built-in stacks, drawn in the local fonts sized to them: an embed's frame carries
+  none of the font files (about 310 KB a frame otherwise; src/kit/frameCss.ts). The theme record is free text an agent can write and
   nothing on a card shows it, so only these few values cross; the bits left in fourteen colours are named and
   accepted.
 - **Its grant, per place.** The grant's subject is the place on the page: the host's vault and note and the embed's
-  name, in a form no applet's subject can take (`subjectOf` with a separator a note id can't hold). Its key covers what the component is (its hub, vault and record), its rules, and its props, so a change to any
-  asks again.
+  name, in a form no applet's subject can take (`subjectOf` with a separator a note id can't hold). Its key covers what the component is (its hub, vault and record; an applet says so), its rules, what it may ask of the app, and its props, so a change to any
+  asks again. (Adding `open` for components in T-721 Phase 3 asked each component allowed before once more.)
 - **Every decision is on a sheet above the page, never in it.** Where an embed would run but needs a yes, its place
   shows the shell's sentence and **Review** ("«Events», from techne, asks to read its events. Review"). Review opens
   the card on a sheet the shell draws over the whole screen, above every frame, and holds the page still while it is
@@ -191,6 +199,16 @@ The host is an applet in a vault that is mine (usually the home applet), in its 
   Settings → Applets lists embeds' grants too, with Revoke.
 - **One frame per embed, at most 8 per page,** each with the applet limits (requests and reads per ten seconds).
 - **Revoke** forgets the Allow, so the place shows Review again, as for something never allowed.
+
+### An applet in a page
+
+An embed may hold an applet instead of a component (T-721 Phase 3): its record (`.tsx`, `.jsx` or `.html`), or a
+pointer to one (`kind: "applet"`). It runs as a component does: a frame the shell makes, its own card on a sheet, its
+own grant per place (its Allow on its own screen doesn't allow it on a page, nor the other way). It is read as the list
+of applets reads it (discovery.ts `readApplet`): someone else's asks nothing of the app. What it gets is an embed's,
+not an applet screen's: its vault rules; `app` words `open` and `links` only, when its record asks for them; no
+services, Techne, voice, storage, signals, settings, kept folders of its own or embeds of its own. It takes no props.
+What it imports (components, two levels; its own files) is read and in its hash, as on its own screen.
 
 ### A frame that tries to leave
 
@@ -270,8 +288,12 @@ import Events from "component:events";
   this device. Otherwise the applet is refused before its card, with the reason and the way out: "it imports «events»
   from techne, which this device doesn't trust. Embed it instead, or trust techne in Settings."
 - The imported code runs inside the applet: it gets the applet's kit and reaches what the applet reaches. Its own
-  `access` is not used. One level only: a component that itself imports is refused.
-- **The applet's code hash covers what it imports.** With imports, the hash is `tsx:` + SHA-256 of the source and the
+  `access` is not used. **Two levels at most** (resolveImports.ts `IMPORT_DEPTH`): a component the applet imports may
+  import components itself, found where it lives (its vault's components, else a pointer in the home vault), and those
+  may not; a cycle is refused by name ("«card» imports «badge» imports «card»: an import can't come back round"), as
+  are two different components under one id. All of them, at either level, are one list: the frame's import table,
+  the card's lines and the hash.
+- **The applet's code hash covers what it imports**, at both levels. With imports, the hash is `tsx:` + SHA-256 of the source and the
   sorted `id=hash` of each import; without, it is what it is today (no grant made before changes). A change upstream
   changes the applet's hash, so its card comes back ("its code, or what it imports, changed since you allowed it").
 - The applet's card lists each import: "Includes «Events» from techne (trusted): its code runs inside this applet and
@@ -369,6 +391,10 @@ A custom frame that ignores them keeps working.
   link-out question's timing rule, not a new one.
 - Adds *whose* beside the vault list: one value per vault, which also holds trust (no separate trust store).
 - No old mechanism is retired by this step.
+- T-721 Phase 3: an embed holds a component or an applet through the one path (no second embed kind); its page is
+  built by `applet/page.ts` `buildPage`, which the applet screen's own copy (views/AppletScreen.tsx) moves to once that
+  file is free to change. A frame's faces are only those its look names, and an embed's carry no files: the always-all
+  `FONTS_CSS` in every frame is gone.
 
 ## Core proposals (for Uni; not built here)
 
@@ -386,5 +412,5 @@ A custom frame that ignores them keeps working.
 ## Not in this step
 
 Code in someone else's vault reaching the person's vaults (a stressed card line); a host placing an embed inside its
-own layout, talking with it, or handing it props from its running code; a component's own screens; an offline copy
-of someone else's code; components in HTML.
+own layout, talking with it, or handing it props from its running code; components in HTML. (An embed's own screens,
+with Back inside it, and the kept copy of what it was allowed to run, offline, came with T-721 Phase 3.)

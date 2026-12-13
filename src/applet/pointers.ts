@@ -95,7 +95,8 @@ export async function embedsFrom(host: Pick<VaultRecord, "issuer" | "vault">, em
   const from = new Set<string>();
   for (const e of embeds) {
     const p = pointers.find((x) => x.noteId === e.record || stripExt(x.path) === stripExt(e.record));
-    if (!p || p.pointer.kind !== "component") continue;
+    // a component's or an applet's (an embed holds either): both run on the page
+    if (!p) continue;
     if (p.pointer.hub === originOf(host.issuer) && p.pointer.vault === host.vault) continue;
     const held = listVaults().find((v) => originOf(v.issuer) === p.pointer.hub && v.vault === p.pointer.vault);
     if (held && isMine(held)) continue;
