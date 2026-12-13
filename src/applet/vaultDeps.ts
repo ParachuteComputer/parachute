@@ -160,7 +160,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     // `upload` field (fields merge on the hub: nothing else of the note changes)
     upload: (id, chosen, progress, closed) => {
       const io: UploadIo = {
-        read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { upload: (n.metadata as Record<string, unknown> | undefined)?.upload ?? null, updatedAt: n.updatedAt ?? null }; },
+        read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); const md = n.metadata as Record<string, unknown> | undefined; return { upload: md?.upload ?? null, uploaded: md?.uploaded ?? null, updatedAt: n.updatedAt ?? null }; },
         // a piece that stops moving for a minute (a phone between networks) is cut off and tried again
         put: (piece, name, type, onSent) => new Promise((resolve, reject) => {
           const stop = new AbortController();
@@ -176,7 +176,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
         }),
         attach: async (path, mimeType) => { const a = await c.addAttachment(id, { path, mimeType }); return { id: a.id ?? null }; },
         attached: async (path) => { const l = await c.listAttachments(id) as unknown; return Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path); },
-        write: async (upload, at) => { await c.updateNote(id, { metadata: { upload }, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
+        write: async (upload, at, uploaded) => { await c.updateNote(id, { metadata: { upload, ...(uploaded ? { uploaded } : {}) }, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
         hash: sha256Hex,
         online: () => typeof navigator === "undefined" || navigator.onLine !== false,
         // back online, or a few seconds gone (the screen may have closed meanwhile: the upload looks again)
@@ -241,8 +241,12 @@ async function sendOnce(c: VaultClient, id: string, from: RecordingSource, trans
   };
   // (one still going: the parts that are whole; the rest when it is sent again after it stops)
   const going = from.rec.state !== "done";
+  // a short voice note from the recorder sheet (one part, stopped): as when its bytes went up in one, a hub out of reach
+  // isn't waited on for minutes. It fails soon, and the applet keeps it for later (the outbox), or its screen keeps it
+  // with Send again; the sound stays on the device meanwhile (T-700 P0-1)
+  const quick = !going && from.rec.parts === 1 && !!from.failed;
   const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe, ...(diarize !== undefined ? { diarize } : {}) }, from.part, io, from.keep,
-    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole });
+    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole, patient: !quick });
   // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
   if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
   return { parts: sent.parts.length, ...(going ? { done: false } : {}) };

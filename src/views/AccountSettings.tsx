@@ -5,21 +5,20 @@
 // **Your name** (T-641): the account's display name, as the people you share with see it, where Cloud keeps one
 // (`GET /account/summary`, `PUT /account/display-name`); hidden on a Cloud that doesn't yet (Sharing's invite asks for it then, and the device keeps it).
 //
-// What the app can do, it does here (T-476, Aaron 12-01: "if I click to download my data it brings me to a cloud
-// console that is disconnected in style and flow from the rest of the app"): **Download** is each vault's own export
-// (`GET <vault>/api/export`, the same file Cloud's page gives), read with this device's sign-in and saved to Downloads.
-// (The installed app streams it to disk as it comes, any size, with how far it is on the button: src-tauri/src/files.rs.)
-// What only Cloud's account page does (the AIs and apps connected, deleting the account) is under its own heading,
-// which says where the tap goes and how to come back.
+// What the app can do, it does in the app (T-476, Aaron 12-01: "if I click to download my data it brings me to a cloud
+// console that is disconnected in style and flow from the rest of the app"): **Download my vault** is on each of the
+// person's vaults in Settings › Vaults, on Cloud or a Parachute of their own (T-700 P1-6: one place, one way); this page
+// says where. What only Cloud's account page does (the AIs and apps connected, deleting the account) is under its own
+// heading, which says where the tap goes and how to come back.
 //
 // Where the page is: `<front door>/console`, the origin that serves the person's account (cloud/workers/identity:
 // my.parachute.computer on production, the staging door's own origin on staging). Taken, in order, from the page's own
 // origin when that Parachute serves this page (vault/hosted.ts), else from where the hub's descriptor puts its account
 // (`account_mcp_endpoint`'s origin), else the issuer, whose /console sends on to the front door.
 import { useEffect, useState } from "react";
-import { openLinkOut, progressWords, type Progress } from "../shell/device";
-import { accountName, downloadVault, nameProblem, saveAccountName } from "../vault/sharing";
-import { useLocation } from "react-router";
+import { openLinkOut } from "../shell/device";
+import { accountName, nameProblem, saveAccountName } from "../vault/sharing";
+import { Link, useLocation } from "react-router";
 import { homeVault } from "../shell/frameSource";
 import { useVaults } from "../vault/hooks";
 import { servedBy } from "../vault/hosted";
@@ -43,40 +42,6 @@ function useAccountPage(home: VaultRecord | null): string | null {
   }, [cloud, issuer, own]);
   if (!cloud) return null;
   return `${own ?? door ?? issuer}/console`;
-}
-
-/** The file a vault's download is saved as: its name and the day, as Cloud's own page names it. */
-export const exportName = (vault: string, now = new Date()) => `${vault}-export-${now.toISOString().slice(0, 10)}.tar`;
-
-/** Download: one button for each vault on this account that this device reads, with how far it is while it comes. */
-function Downloads({ vaults }: { vaults: VaultRecord[] }) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
-  const download = (v: VaultRecord) => {
-    setBusy(v.key); setSaid(null); setProgress(null);
-    downloadVault(v, "download", exportName(v.vault), setProgress)
-      // (a browser saves it itself, after this; the installed app has saved it by now)
-      .then((name) => setSaid({ ok: true, line: inShell() ? `Saved as ${name}.` : `Your browser is saving ${name}.` }))
-      .catch((e: unknown) => setSaid({ ok: false, line: e instanceof Error ? e.message : "The download couldn't be made." }))
-      .finally(() => { setBusy(null); setProgress(null); });
-  };
-  return (
-    <div className="account-download">
-      <h4 className="settings-sub">Download everything</h4>
-      <p className="small quiet">{vaults.length > 1 ? "Each vault this device reads here, yours or shared with you," : "Your vault"} downloads as one file of Markdown notes and their attachments (.tar), to keep or take elsewhere.</p>
-      <p className="vault-acts">
-        {vaults.map((v) => (
-          <button key={v.key} type="button" className="quiet-button" disabled={busy !== null} onClick={() => download(v)}>
-            {busy === v.key ? `Downloading…${progress?.written ? ` ${progressWords(progress)}` : ""}` : vaults.length > 1 ? `Download ${v.vault}` : "Download my vault"}
-          </button>
-        ))}
-      </p>
-      {/* (kept on the page, so a screen reader says the line when it comes) */}
-      <p className="small" role="status">{said?.ok ? said.line : ""}</p>
-      {said && !said.ok && <p className="error small" role="alert">{said.line}</p>}
-    </div>
-  );
 }
 
 /** Your name, as the people you share with see it (T-641): the account's display name on Parachute Cloud, which an
@@ -126,9 +91,6 @@ export default function AccountSettings() {
   const at = useLocation();
   useEffect(() => { if (page && at.hash === "#account") document.getElementById("g-account")?.scrollIntoView({ block: "start" }); }, [at.key, at.hash, page]);
   if (!page || !home) return null;
-  // every vault on this account's Parachute that this device reads, theirs or shared with them: the export is whatever
-  // the sign-in may read, and whose a vault is is Cloud's to say, not this device's (whose.ts is only what the person said)
-  const here = vaults.filter((v) => originOf(v.issuer) === originOf(home.issuer));
   const out = (href: string) => (e: React.MouseEvent) => { e.preventDefault(); void openLinkOut(href).catch(() => undefined); };
   const row = (href: string, name: string, line: string) => (
     <li><a href={href} target="_blank" rel="noopener noreferrer" onClick={out(href)}>{name}</a><span className="small quiet"> {line}</span></li>
@@ -137,7 +99,10 @@ export default function AccountSettings() {
     <section className="card" aria-labelledby="s-account">
       <h3 id="s-account" className="sr-only">Your account on Parachute Cloud</h3>
       <YourName home={home} />
-      {here.length > 0 && <Downloads vaults={here} />}
+      <div className="account-download">
+        <h4 className="settings-sub">Download everything</h4>
+        <p className="small quiet">Each of your vaults downloads as one file of Markdown notes and their attachments (.tar): tap it in <Link to="/settings/vaults">Vaults</Link>, then Download my vault.</p>
+      </div>
       {/* what only Cloud's page does: said before the tap, with the way back. Each row lands on its own part of the page
           (Cloud's console anchors: #connected, and #delete, which opens the folded delete section on arrival; #download
           for a vault this device doesn't read) */}

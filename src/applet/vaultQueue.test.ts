@@ -74,9 +74,28 @@ describe("vault.queue", () => {
     expect(item).toMatchObject({ kind: "change", record: "r1", payload: { body: "Leeks and thyme.", path: "Recipes/Soup", base: { updatedAt: AT, bodyRev: "abcd" } } });
     // the app's own record, a record it hasn't read, and a change with no grant to change
     await expect(s.queue({ id: "own", fields: { a: 1 } }, { ...GRANT, "vault.read": ["Recipes/", "Parachute/"], "vault.update": ["Recipes/", "Parachute/"] })).rejects.toMatchObject({ code: "out_of_scope" });
-    await expect(s.queue({ id: "nowhere", body: "x" })).rejects.toThrow(/read on this device/);
+    await expect(s.queue({ id: "nowhere", body: "x" })).rejects.toThrow("This note was deleted");
     await expect(s.queue({ id: "r1", body: "x" }, { "vault.read": ["Recipes/"], "vault.create": ["Recipes/"] })).rejects.toMatchObject({ code: "not_granted" });
     expect(s.backend.items.size).toBe(1);
+  });
+
+  it("a change to a record the hub says isn't there is said as deleted; one it can't reach, as not read on this device (T-700)", async () => {
+    const reach = (fail: Error) => {
+      const router = createRouter([createVaultModule({ ...deps, getNote: async () => { throw fail; } }, { outbox: appletOutbox(REC, SUBJECT, "Soup", createOutboxStore(memoryBackend())) })]);
+      return router.call("vault", "queue", { bytes: bytes({ record: { id: "r1", body: "x" } }) }, GRANT, ctx);
+    };
+    // online: the hub answered 404 (the note was deleted elsewhere), never "offline"
+    await expect(reach(Object.assign(new Error("Vault not found"), { name: "VaultNotFoundError", status: 404 }))).rejects.toMatchObject({ code: "failed", message: "This note was deleted" });
+    // the hub out of reach, and never read here: the offline words
+    await expect(reach(Object.assign(new TypeError("Failed to fetch"), { status: 0 }))).rejects.toThrow(/can be changed offline only once it has been read on this device/);
+  });
+
+  it("a 404 the device kept from before isn't taken for deleted: the hub is asked now, and the change is queued (T-700)", async () => {
+    const real = deps.getNote;
+    const old404 = async () => { throw Object.assign(new Error("Vault not found"), { name: "VaultNotFoundError", status: 404 }); };
+    const store = createOutboxStore(memoryBackend());
+    const router = createRouter([createVaultModule({ ...deps, getNote: real, kept: { ...deps, getNote: old404 } }, { outbox: appletOutbox(REC, SUBJECT, "Soup", store) })]);
+    await expect(router.call("vault", "queue", { bytes: bytes({ record: { id: "r1", body: "x" } }) }, GRANT, ctx)).resolves.toMatchObject({ waiting: true });
   });
 
   it("a change to its own new record not sent yet is laid on that record: it goes once, whole", async () => {

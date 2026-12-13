@@ -79,7 +79,9 @@ test("one tap records with its time and shape, and the app says so on its own li
   const atts = (await api(hubState(), "GET", `notes/${notes[0].id}/attachments`)) as { path: string; mimeType: string; metadata?: Record<string, unknown> }[];
   expect(atts).toHaveLength(1);
   expect(atts[0].mimeType).toBe("audio/webm");
-  expect(atts[0].metadata).toMatchObject({ segment_index: 0 });
+  // one part: one file, with no part number (its words in the hub's plain place, not "(part 1)")
+  expect(atts[0].metadata?.segment_index).toBeUndefined();
+  expect(notes[0].content).not.toMatch(/\(part 1\)/);
   // (a hub may transcribe a sound it wasn't asked about: core 0.8 does, and with no engine marks it failed)
   expect(["pending", "failed", "done", undefined]).toContain(atts[0].metadata?.transcribe_status);
   // the bytes in the vault are the sound that was recorded: a WebM file

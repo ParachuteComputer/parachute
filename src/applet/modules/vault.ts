@@ -51,7 +51,8 @@ import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
 import type { FetchResult } from "./frameFetch.ts";
 import type { ChosenFile } from "./app.ts";
-import { asManifest, type Manifest, type Progress } from "../upload.ts";
+import { asManifest, asManifests, type Manifest, type Progress } from "../upload.ts";
+import { refusedWords } from "../../vault/refused";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
 import { linksOf } from "../../vault/links";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
@@ -281,6 +282,14 @@ export const isOfflineFailure = (e: unknown): boolean => {
   if (o.status === 0 || o.status === 502 || o.status === 503 || o.status === 504) return true;
   return typeof o.message === "string" && /failed to fetch|load failed|networkerror|network error|unreachable|offline|internetdisconnected/i.test(o.message);
 };
+/** The hub answered, and the record isn't there (deleted, or never was): not the hub out of reach. */
+const goneOnline = (e: unknown): boolean => {
+  if (isOfflineFailure(e) || !e || typeof e !== "object") return false;
+  const o = e as { status?: unknown; name?: unknown; message?: unknown };
+  return o.status === 404 || o.name === "VaultNotFoundError" || (typeof o.message === "string" && /\bnot.?found\b|\b404\b/i.test(o.message));
+};
+/** A change to a record the hub says is gone, said as that rather than as being offline (T-700). */
+export const NOTE_DELETED = "This note was deleted";
 /** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
  *  wrote the applet learns the cause (11-29 walk: a type the card didn't name came back as "Vault rejected the token"). */
 const NOT_NAMED = "This applet's card doesn't let it give a record that type or tag: name it in fields.opens for this folder";
@@ -1089,7 +1098,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
         }
       : undefined;
-    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, refusedWords(e)); });
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const path = a.path;
@@ -1145,7 +1154,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       };
       return { manifest, attachment };
     } catch (e) {
-      throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+      throw new ContractError(ERROR_CODES.failed, refusedWords(e));
     } finally {
       forget(v.noteId, note.id, note.path);
       lists.forget(note.id);
@@ -1210,7 +1219,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         };
         return { result, attachment };
       } catch (e) {
-        throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+        // (in plain words: a refusal by what it means, never the request line or the hub's answer, T-700 P0-1)
+        throw new ContractError(ERROR_CODES.failed, refusedWords(e, "the recording"));
       } finally {
         forget(v.noteId, note.id, note.path);
         lists.forget(note.id);
@@ -1258,7 +1268,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       };
     }
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-    const a = await deps.attachPath(note.id, want, type).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+    const a = await deps.attachPath(note.id, want, type).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, refusedWords(e)); });
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const finalPath = a.path ?? want;
@@ -1333,7 +1343,17 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let note: VaultNote | null = ob.created(ref);
           if (!note) {
             const d: Reads = deps.kept ?? deps;
-            try { note = await getNote(ref, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = null; }
+            try { note = await getNote(ref, ctx, d); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              note = null;
+              // "gone" from the device's copies may be an old answer: said deleted only when the hub says so now
+              if (goneOnline(e)) {
+                ctx.charge(1);
+                const live = await deps.getNote(ref).then((n) => n, (x: unknown) => (goneOnline(x) ? "gone" as const : null));
+                if (live === "gone") throw new ContractError(ERROR_CODES.failed, NOTE_DELETED);
+                note = live;
+              }
+            }
           }
           if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
           const viaVaults = ob.createdViaVaults?.(ref) === true;
@@ -1685,8 +1705,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may detach files only from notes it may change");
           let raw: unknown[];
           try { raw = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
-          const manifest = asManifest(note.metadata?.upload);
-          if (manifest && manifest.parts.some((p) => p.path === want)) {
+          // the file in pieces it is: the upload now on the record, or an earlier file's finished one (`uploaded`)
+          const current = asManifest(note.metadata?.upload);
+          const manifest = [current, ...asManifests(note.metadata?.uploaded)].find((m) => m && m.parts.some((p) => p.path === want)) ?? null;
+          if (manifest) {
             if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
             const partIds: string[] = [];
             // only the pieces still on the record: a detach that stopped part way goes on from there
@@ -1713,7 +1735,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               try {
                 const now = await deps.getNote(note.id);
                 // still one it may change (it may have moved meanwhile)
-                if (asManifest(now.metadata?.upload) && now.updatedAt && writable(scopes["vault.update"] ?? [], now.path) && !unwritable(now)) await deps.save(note.id, undefined, now.updatedAt, { metadata: { upload: null } });
+                const ours = (m: Manifest | null) => !!m && m.name === manifest.name && m.size === manifest.size && m.parts[0]?.path === manifest.parts[0]?.path;
+                const left = asManifests(now.metadata?.uploaded).filter((m) => !ours(m));
+                const meta = ours(asManifest(now.metadata?.upload)) ? { upload: null } : left.length < asManifests(now.metadata?.uploaded).length ? { uploaded: left.length ? left : null } : null;
+                if (meta && now.updatedAt && writable(scopes["vault.update"] ?? [], now.path) && !unwritable(now)) await deps.save(note.id, undefined, now.updatedAt, { metadata: meta });
               } catch (e) {
                 forget(id, note.id, note.path);
                 lists.forget(note.id);

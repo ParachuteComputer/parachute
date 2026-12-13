@@ -698,7 +698,7 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
 /** Move a note (T-476): to another folder of its vault (the same note, a new path), or to another vault the person may
  *  change (a copy there, then this one deleted: its links from here stop working, its history stays here). And a new
  *  name, where it has one of its own (a note named by its first words, its path an id, keeps being named by them). */
-function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: string; name: string; id: string; path: string }) => void }) {
+function MoveNote({ v, r, moved, leaving }: { v: Held; r: Rec; moved: (to: { vault: string; name: string; id: string; path: string }) => void; /** a move to another vault under way (its deletion here is this one's) */ leaving?: (on: boolean) => void }) {
   const [on, setOn] = useState(false);
   const [list, setList] = useState<Held[] | null>(null);
   const [to, setTo] = useState(v.key);
@@ -719,8 +719,9 @@ function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: strin
     if (edited && !n) { toast("A note needs a name.", { error: true }); return; }
     if (edited && /[/\\]/.test(name)) { toast("A name has no slash in it.", { error: true }); return; }
     setBusy(true);
+    if (to !== v.key) leaving?.(true);
     (vaults as any).move(v.key, r.id, r.updatedAt, to, folder.trim(), ...(edited ? [n] : [])).then((x: { id: string; vault: string; path: string }) => { setOn(false); moved({ ...x, name: there.name }); },
-      (e: unknown) => quiet(e, "Not moved")).finally(() => setBusy(false));
+      (e: unknown) => { leaving?.(false); quiet(e, "Not moved"); }).finally(() => setBusy(false));
   };
   return (
     <section className="move" aria-label="Move this note">
@@ -1074,6 +1075,21 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     return () => { live = false; off?.(); };
   }, [v.key]);
   const kept = useRef<string | null>(null), stuck = useRef(false), gone = useRef(false), queuedRef = useRef(false);
+  // deleted elsewhere while open (T-700): said, never written in again. Words written here that the vault doesn't have
+  // stay on screen, to keep as a new note or copy; left with neither, they are kept as a new note (never lost unasked)
+  const [deleted, setDeleted] = useState(false);
+  const [orphan, setOrphan] = useState<string | null>(null);
+  const deletedRef = useRef(false), orphanRef = useRef<string | null>(null);
+  // (deleted here, or moved to another vault: not "elsewhere")
+  const removing = useRef(false);
+  const goneNow = () => {
+    if (deletedRef.current) return;
+    deletedRef.current = true;
+    const text = editingRef.current;
+    const left = text !== null && text.trim() && text !== kept.current ? text : null;
+    orphanRef.current = left; setOrphan(left);
+    letBack(); setAsking(false); setState(""); setEditing(null); setDeleted(true);
+  };
   const chain = useRef<Promise<boolean>>(Promise.resolve(true));
   const idRef = useRef(id);
   idRef.current = id;
@@ -1122,7 +1138,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
     const x = had ? { ...y, body: had.body, body_rev: had.body_rev } : y;
     shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
-    (e: unknown) => { if (n !== seq.current) return; if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
+    (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
   const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).length > 0)));
@@ -1146,8 +1162,13 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   // shown from what was read before, at once: read again when the vault's answer differs (and not while it is written in)
   // (a Parachute from before 11-21 has no onFresh, and reads the vault each time)
   useEffect(() => (typeof onFresh === "function" ? onFresh(() => { if (editingRef.current === null) void load(); }) : undefined), [v.key, id]);
-  // changed elsewhere (an AI, another device) while open: read again, unless the person is writing in it
-  useEffect(() => vaults.watch(v.key, null, (e: { upsert?: Rec }) => { if (idRef.current && e.upsert?.id === idRef.current && editingRef.current === null) void load(); }), [v.key]);
+  // changed elsewhere (an AI, another device) while open: read again, unless the person is writing in it. Deleted
+  // elsewhere: said, and never written in again (T-700)
+  useEffect(() => vaults.watch(v.key, null, (e: { upsert?: Rec; remove?: string }) => {
+    if (!idRef.current || deletedRef.current) return;
+    if (e.remove === idRef.current) { if (!removing.current) goneNow(); return; }
+    if (e.upsert?.id === idRef.current && editingRef.current === null) void load();
+  }), [v.key]);
   const fmt = r ? structuredFormatOf(r) : null;
   const isProtected = !!r && (!!r.own || isCodeRec(r));
   const canWrite = mayChange(v);
@@ -1156,7 +1177,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const isOffline = (e: unknown) => {
     const err = e as { status?: unknown; code?: unknown; message?: unknown } | null;
     const m = said(e);
-    if (/conflict|not_confirmed|needs_tap|out_of_scope|not_granted|bad_params/.test(m)) return false;
+    // (by its words or its code: a refusal's message may be plain words now)
+    if (/conflict|not_confirmed|needs_tap|out_of_scope|not_granted|bad_params/.test(`${m} ${String(err?.code ?? "")}`)) return false;
     if (typeof err?.status === "number" && err.status >= 400 && err.status < 500) return false;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
     return (typeof err?.status === "number" && [0, 502, 503, 504].includes(err.status))
@@ -1214,6 +1236,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     catch (e: any) {
       if (canQ && isOffline(e)) { try { return await queueIt(); } catch { /* fall through */ } }
       if (/not_confirmed|needs_tap/.test(said(e))) { quiet(e, "Not saved"); throw e; }
+      if (/not_found/.test(said(e))) { toast("Not saved.", { error: true }); void load(); throw e; }
       toast(/conflict/.test(said(e)) ? "It changed meanwhile. It's read again: try once more." : `Not saved: ${said(e)}`, { error: true });
       if (/conflict/.test(said(e))) void load(c.body === undefined && editingRef.current !== null);
       throw e;
@@ -1226,12 +1249,15 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     void vaults.create(v.key, { path: `Notes/${hexId()}`, body: text }).then(() => toast("It had changed somewhere else, so your words were kept as a new note."),
       (e: unknown) => toast(`Your words weren't kept: ${said(e)}`, { error: true }));
   };
+  /** Words written in a note deleted elsewhere, as a note of their own. */
+  const keepAsNew = (text: string): Promise<Rec> => vaults.create(v.key, { path: `Notes/${hexId()}`, body: text }).then((x: Rec) => { orphanRef.current = null; setDraft(null); return x; });
   /** One save of the words as they are now. A new note is made with its first words (named by them: its path ends in
    *  an id); after that each save names the version it changes, so words changed elsewhere meanwhile are never written
    *  over unasked. true: the vault has them (or there was nothing to keep). */
   const saveOnce = async (): Promise<boolean> => {
     const text = editingRef.current;
     if (text === null) return true;
+    if (deletedRef.current) return false;
     // (a record this box never began writing in is never written to: `kept` is what the vault had when writing began)
     if (idRef.current ? kept.current === null || text === kept.current : !text.trim()) return true;
     if (stuck.current) return false;
@@ -1303,6 +1329,14 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         try { return await queueSave(); } catch { /* fall through to error handling */ }
       }
       const m = said(e);
+      // (deleted elsewhere: said, the words kept here; left meanwhile, kept as a new note)
+      // (said only once a read finds it gone: a not_found may be of something else the save read)
+      if (/not_found/.test(m) && idRef.current) {
+        if (deletedRef.current) return false;
+        if (!gone.current) { setWhy("it couldn't be read"); setState("failed"); void load(); }
+        else if ((editingRef.current ?? text).trim()) void keepAsNew(editingRef.current ?? text).then(() => toast("It was deleted elsewhere, so your words were kept as a new note."), (x: unknown) => toast(`Your words weren't kept: ${said(x)}`, { error: true }));
+        return false;
+      }
       // (left meanwhile: the words as they were when the person left, not as this save began with them)
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
       else if (gone.current) { if (!/not_confirmed/.test(m)) toast(`Your last words weren't kept: ${m}`, { error: true }); }
@@ -1416,6 +1450,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     const off = typeof onShown === "function" ? onShown((on: boolean) => { if (!on && autoRef.current && !stuck.current) void saveWords(); }) : undefined;
     return () => {
       off?.(); gone.current = true;
+      if (deletedRef.current) { const text = orphanRef.current; if (text) void keepAsNew(text).then(() => toast("Your words were kept as a new note."), (e: unknown) => toast(`Your words weren't kept: ${said(e)}`, { error: true })); return; }
       if (!autoRef.current) return;
       const text = editingRef.current;
       if (stuck.current) { if (text !== null && text.trim() && text !== kept.current) keepAside(text); return; }
@@ -1493,7 +1528,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const discard = () => { setParseIssue(""); setDraft(null); toReading(); };
   // E reads to writing where the person is reading (a computer's keyboard; not while typing elsewhere)
   useEffect(() => {
-    if (editing !== null || !canEdit || !r) return;
+    if (editing !== null || !canEdit || !r || deleted) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "e" || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
       const t = (e.target as HTMLElement | null) ?? null;
@@ -1502,7 +1537,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [editing === null, canEdit, !!r]);
+  }, [editing === null, canEdit, !!r, deleted]);
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
@@ -1548,7 +1583,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     setEditing(res.formatted);
   };
   // the line at the note's head: what it is while it is read; while it is written, where the words are
-  const say = editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? "Waiting to send" : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
+  const say = deleted ? "This note was deleted elsewhere."
+    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? "Waiting to send" : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
@@ -1558,7 +1594,22 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     : publishedNow ? (dirty ? "Published · Save to update" : "Published")
     : fmt ? (dirty ? `${structuredBadge(fmt)} · Save to update` : `Editing ${structuredBadge(fmt)}`)
     : dirty ? "Unsaved…" : state === "saved" ? "Saved" : "Editing";
-  const acts = !canEdit ? null
+  const keepOrphan = async () => {
+    const text = orphanRef.current;
+    if (!text) return;
+    // (taken now: leaving while it is made doesn't make it twice; put back if it fails, so leaving still keeps it)
+    orphanRef.current = null;
+    setBusy(true);
+    try { const x = await keepAsNew(text); toast("Saved as a new note."); open(x.id); } catch (e) { orphanRef.current = text; toast(`Not saved: ${said(e)}`, { error: true }); }
+    setBusy(false);
+  };
+  const acts = deleted
+    ? (orphan !== null
+        ? <><Button small kind="primary" busy={busy} disabled={busy} onClick={() => void keepOrphan()}>Save as a new note</Button>
+            {canCopy && <Button small kind="quiet" disabled={busy} onClick={() => void (app as { copy(t: string): Promise<boolean> }).copy(orphan).then((ok) => toast(ok ? "Copied." : "Couldn't copy it."), () => toast("Couldn't copy it."))}>Copy</Button>}
+            <Button small kind="quiet" disabled={busy} onClick={() => { orphanRef.current = null; setDraft(null); open(null); }}>Discard</Button></>
+        : <Button small onClick={() => open(null)}>Close</Button>)
+    : !canEdit ? null
     : editing === null ? <Button small onClick={write}>Edit</Button>
     : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
@@ -1566,13 +1617,26 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
   // (working rules hidden: a `skill` note is a note of that type, as any other, SHOW_WORKING_RULES_UI)
   const workingRule = SHOW_WORKING_RULES_UI && isWorkingRule(r);
+  // the person deletes a note of theirs here: the app's own sheet asks first (vaults.remove)
+  const canDelete = canEdit && !!r.id && !!r.updatedAt && !pendingChange && typeof (vaults as { remove?: unknown }).remove === "function";
+  const remove = async () => {
+    setBusy(true); removing.current = true;
+    try { await vaults.remove(v.key, r.id, r.updatedAt, { ask: true }); setDraft(null); toast("Deleted."); open(null); }
+    catch (e) {
+      if (/not_found/.test(said(e))) { toast("It was deleted already."); open(null); return; }
+      removing.current = false;
+      if (/conflict/.test(said(e))) { toast("It changed meanwhile. It's read again: look, then delete it.", { error: true }); void load(); }
+      else quiet(e, "Not deleted");
+    }
+    setBusy(false);
+  };
   const canPromoteRules = SHOW_WORKING_RULES_UI && v.mine && canEdit && !workingRule && !!r.id && typeof (vaults as any).workingRules === "function" && typeof (vaults as any).useAsWorkingRules === "function";
   return (
     <article aria-label={r.title} ref={top}>
       {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
       <div className={`rbar${editing !== null ? " writing" : ""}`} ref={bar}>
         {fmt && editing === null && <span className="fmt-badge">{structuredBadge(fmt)}</span>}
-        <p className={`rbar-say${state === "failed" || state === "changed" || asking ? " heed" : ""}`} role={editing !== null ? "status" : undefined}>{say}</p>
+        <p className={`rbar-say${state === "failed" || state === "changed" || asking || deleted ? " heed" : ""}`} role={editing !== null || deleted ? "status" : undefined}>{say}</p>
         {acts && <div className="rbar-acts">{acts}</div>}
       </div>
       {conflictItem && conflictItem.copy && (
@@ -1588,8 +1652,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
       {/* (a type or tag is taken off while writing, never by a stray tap while reading) */}
       <div className="chips">
         {workingRule && <span className="chip type">Working rules</span>}
-        {r.types.filter((t) => !workingRule || t !== rulesTypeOf(r)).map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
-        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && editing !== null && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" aria-label={`Take off #${t}`} onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.types.filter((t) => !workingRule || t !== rulesTypeOf(r)).map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && !deleted && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && editing !== null && !deleted && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" aria-label={`Take off #${t}`} onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null
         // no button under the words: Done (or Save) is at the head. Escape leaves, Ctrl or ⌘ Enter too
@@ -1604,8 +1668,10 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         : <>
             {/* reading is reading: a tap in the words selects, follows a link, opens a picture; Edit (or E) writes */}
             <div className={`words${!fmt && saysItsName(r) && opensWithItsName(pendingChange?.body ?? r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
-              {fmt
-                ? <StructuredView format={fmt} body={pendingChange?.body ?? r.body ?? ""} canWrite={canEdit} onStartWriting={write} />
+              {deleted && orphan !== null
+                ? <pre className="gone-words" aria-label="Your words, not kept yet">{orphan}</pre>
+                : fmt
+                ? <StructuredView format={fmt} body={pendingChange?.body ?? r.body ?? ""} canWrite={canEdit && !deleted} onStartWriting={write} />
                 : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onView={onView} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
                   const hit = linkTo(target);
                   // (followed: Back comes back here, where it was read)
@@ -1615,19 +1681,20 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
                   if (links_.parse(target) || /^(https?:|mailto:)/i.test(target)) { void links_.follow(target); return; }
                   // a [[name]] of no note here yet: said, not a tap that does nothing
                   toast(`No note named “${target}” yet.`);
-                }} /> : canEdit ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
+                }} /> : canEdit && !deleted ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
-            {promoting && canPromoteRules
+            {deleted ? null : promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />
               : (canWrite && r.id) || canPromoteRules
                 ? <div className="acts">
-                    {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
+                    {canWrite && r.id && <MoveNote v={v} r={r} leaving={(on) => { removing.current = on; }} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
                     {canPromoteRules && <Button small kind="quiet" onClick={() => setPromoting(true)}>Use as working rules</Button>}
+                    {canDelete && <Button small kind="quiet" busy={busy} disabled={busy} onClick={() => void remove()}>Delete</Button>}
                   </div>
                 : null}
           </>}
-      <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
+      {!deleted && <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary onClick={() => setPeeked(true)}>Fields, links, history, sharing</summary>
       <p className="sect">Fields</p>
       {/* a reference is edited by its paths here (the table shows names): a reference to many as a list of them, an
@@ -1693,7 +1760,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
           <Button small onClick={() => vaults.publish(v.key, r.id, !published).then((x: { published: boolean; changed: boolean }) => { toast(x.changed ? (x.published ? "Published." : "No longer published.") : x.published ? "It was published already." : "It wasn't published."); return load(); }, (e: unknown) => quiet(e, "Not changed"))}>{published ? "Unpublish" : "Publish"}</Button>
         </div>}
       </>}
-      </details>
+      </details>}
     </article>
   );
 }

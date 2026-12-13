@@ -454,7 +454,7 @@ Not drawn in Parts: it opens the app's recorder (`reach: [voice]` on its card).
 | Prop | Type |
 |---|---|
 | `note?` | `(body: string, at: Date) => Promise<R>` |
-| `onRecorded?` | `((r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown) \| ((r: { note: R; type: string; duration: number }) => unknown)` |
+| `onRecorded?` | `((r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown) \| ((r: { note: R; type: string; duration: number; again?: true }) => unknown)` |
 | `label?` | `string` |
 | `max_s?` | `number` |
 | `disabled?` | `boolean` |
@@ -787,7 +787,7 @@ Level 19.
 
 A button that picks a file or takes a photo and attaches it.
 
-**When.** Adding photos, sounds or documents to a record; `to` a function to have the picked files yourself.
+**When.** Adding photos, sounds or documents to a record; `to` a function to have the picked files yourself. The applet's card asks for `app: ["attach"]`, or the pick is refused.
 
 ```tsx
 <Attach to={rec.id} accept="image/*" camera>Add photo</Attach>

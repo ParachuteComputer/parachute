@@ -22,8 +22,9 @@ import { when } from "./when";
 
 type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] };
 type Rec = { id: string; updatedAt?: string | null; body_rev?: string | null };
-/** What Record hands `onRecorded` when it was given `note`: the note made of it, and how long it was. */
-type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number };
+/** What Record hands `onRecorded` when it was given `note`: the note made of it, and how long it was. `again`: its
+ *  sound was refused at first and has landed now, from the app's Send again (not a recording just made here). */
+type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number; again?: true };
 /** Makes a voice note's record: `body` its words for now, `at` when the recording began. */
 type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 /** Whether the shell can reach the applet's vaults now, and when the oldest copy it answered the applet's reads from
@@ -35,8 +36,10 @@ type Kit = {
   reach?(): Reach;
   onReach?(cb: (r: Reach) => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
-  voice?: { record(o?: { max_s?: number; note?: MakeNote; transcribe?: boolean; diarize?: DiarizeOption | (() => DiarizeOption | undefined) }): Promise<Recording | (Noted & { parts: number }) | null> };
+  voice?: { record(o?: { max_s?: number; note?: MakeNote; transcribe?: boolean; diarize?: DiarizeOption | (() => DiarizeOption | undefined) }): Promise<Recording | (Noted & { parts: number }) | null>;
+    onSent?(cb: (s: { note: string; type: string; duration: number }) => void): () => void };
   vault?: {
+    getRecord?(ref: string): Promise<Rec | null>;
     attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; diarize?: DiarizeOption }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null; if_body_rev?: string | null }): Promise<unknown>;
   };
@@ -132,14 +135,16 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
   // what you write in (a Write with `dock`) is pinned at the page's foot: not in a frame drawn at its content's height,
   // which has no foot of its own (there it sits in place)
   const [dock, setDock] = useState<HTMLElement | null>(null);
+  const [docked, setDocked] = useState(false);
   const sized = sizedFrame();
-  // the page ends above the strip, by its height (it grows as a line grows)
+  // the page ends above the strip, by its height (it grows as a line grows). Something in the strip marks the page
+  // `pa-has-dock`: a class, not :has(), which a WebView older than Chromium 105 (the Daylight DC-1) doesn't read
   useLayoutEffect(() => {
     const main = dock?.parentElement;
     if (!dock || !main || typeof ResizeObserver !== "function") return;
-    const ro = new ResizeObserver(() => main.style.setProperty("--pa-dock-h", `${dock.offsetHeight}px`));
+    const ro = new ResizeObserver(() => { main.style.setProperty("--pa-dock-h", `${dock.offsetHeight}px`); setDocked(dock.firstChild !== null); });
     ro.observe(dock);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); setDocked(false); };
   }, [dock]);
   // shown again (the app keeps an applet running while the person is elsewhere): a place that opens somewhere opens
   // there, its top (a home) or its foot (a conversation's newest); the first time, too
@@ -159,7 +164,7 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
     return () => { if (typeof off === "function") off(); ro?.disconnect(); removeEventListener("scroll", scrolled); removeEventListener("resize", shrunk); };
   }, [start, sized]);
   return (
-    <main className={`pa-page${wide ? " pa-wide" : ""}${className ? ` ${className}` : ""}`} data-start={start}>
+    <main className={`pa-page${wide ? " pa-wide" : ""}${docked ? " pa-has-dock" : ""}${className ? ` ${className}` : ""}`} data-start={start}>
       {reach.offline && reach.at !== null && <p className="pa-stale" role="status">Offline · as of {readAt(reach.at)}</p>}
       {on && (pull > 0 || busy) && <div className="pa-pull" style={{ height: busy ? PULL * 0.6 : pull * 0.6 }} role="status">{busy ? "Reading again…" : pull >= PULL ? "Let go to read again" : "Pull to read again"}</div>}
       {(title || kicker || aside || back) && (
@@ -418,7 +423,7 @@ export function Record<R extends Rec = Rec>(props: {
     const note = props.note;
     const began = new Date();
     open.current = true; setOn(true);
-    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note, ...(transcribe ? {} : { transcribe: false }), diarize: () => diarize.current } : {}) }); } catch (e) { toast(`Not ${note ? "saved" : "recorded"}: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
+    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note, ...(transcribe ? {} : { transcribe: false }), diarize: () => diarize.current } : {}) }); } catch (e) { toast(notSent(e, !!note), { error: true }); return; } finally { open.current = false; setOn(false); }
     if (!r) return;
     setBusy(true);
     try {
@@ -428,10 +433,31 @@ export function Record<R extends Rec = Rec>(props: {
         const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, (body) => note(body, began), { transcribe, ...(diarize.current !== undefined ? { diarize: diarize.current } : {}) }), type: r.type, duration: r.duration };
         await props.onRecorded?.(made);
       }
-    } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } finally { setBusy(false); }
+    } catch (e) { toast(notSent(e, true), { error: true }); } finally { setBusy(false); }
   };
+  // a recording kept after its send was refused, sent again (the app's Send again) and on its note now: finished as on
+  // Send, so the applet files it its way (Capture: into its mode's folder)
+  const recordedRef = useRef(props.onRecorded);
+  recordedRef.current = props.onRecorded;
+  const forNote = !!props.note;
+  useEffect(() => {
+    const v = kit();
+    if (!forNote || !v?.voice?.onSent) return;
+    return v.voice.onSent((s) => {
+      void (async () => {
+        const rec = await kit()?.vault?.getRecord?.(s.note).catch(() => null);
+        if (rec) await (recordedRef.current as ((r: Noted) => unknown) | undefined)?.({ note: rec, type: s.type, duration: s.duration, again: true });
+      })().catch((e) => toast(`Not filed: ${said(e)}`, { error: true }));
+    });
+  }, [forNote]);
   return <Button kind={kind} small={small} className="pa-record" busy={busy} disabled={disabled} aria-pressed={on || undefined} aria-label={label ?? "Record"} onClick={() => void tap()}>{children ?? "Record"}</Button>;
 }
+
+/** What a recording that didn't reach the applet's note says: a voice note the vault refused is kept on the device (the
+ *  frame kit marks it `kept`), at the foot of the screen with Send again, so it says so rather than "Not saved". */
+const notSent = (e: unknown, note: boolean) => ((e as { kept?: unknown } | null)?.kept
+  ? `Not sent: ${said(e).replace(/\.$/, "")}. It is kept on this device: ${(e as { sendAgain?: unknown }).sendAgain ? "send it again" : "save a copy"} below.`
+  : `Not ${note ? "saved" : "recorded"}: ${said(e)}`);
 
 // ── voice notes ──
 

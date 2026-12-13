@@ -1040,6 +1040,11 @@ describe("vaults.queue: a write kept for later is judged as vaults.create / upda
     await m.call({ id: "01KQOWNCREATE0000000000000", body: "more words", if_updated_at: "2026-12-10T00:00:00.000Z" });
     expect(m.queued).toEqual([expect.objectContaining({ kind: "change", id: "01KQOWNCREATE0000000000000", path: "Notes/mine", base: null })]);
   });
+  it("a change to a record the hub answers is gone (online) is said as deleted, not as offline (T-700)", async () => {
+    const m = make();
+    await expect(m.call({ id: "01KQ0000000000000000000009", body: "new words" })).rejects.toThrow(/^not_found: this note was deleted$/);
+    expect(m.queued).toHaveLength(0);
+  });
   it("a file of its own kind (an extension) isn't kept for later: it would land as a note", async () => {
     const m = make();
     await expect(m.call({ path: "Data/list", body: "a,b", extension: "csv" })).rejects.toThrow(/saved while your vault can be reached/);

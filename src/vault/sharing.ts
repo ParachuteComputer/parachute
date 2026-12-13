@@ -238,7 +238,7 @@ export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: 
  *  (the browser's fetch, or the installed app's own download). A sign-in past its time is renewed once and the export
  *  asked again, as Sharing's calls are (cloudCall): Settings left open half an hour answered 401 at every tap (the
  *  renewal has CLOUD_MS; the export as long as it takes). Any other refusal is said in the words of what was asked: a
- *  copy (a person leaving a vault shared with them) or a download (Settings › Your account › Download). */
+ *  copy (a person leaving a vault shared with them) or a download (Settings › Vaults, on a vault of their own). */
 async function exported<T extends { status: number }>(rec: VaultRecord, what: "copy" | "download", ask: (token: string) => Promise<T>, letGo: (answer: T) => void = () => {}): Promise<T> {
   const late = () => new Error(`Parachute's sign-in to ${rec.vault} wasn't renewed in time. Try again.`);
   let got = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
@@ -254,6 +254,8 @@ async function exported<T extends { status: number }>(rec: VaultRecord, what: "c
   letGo(got);
   if (got.status === 401) throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
   if (got.status === 403) throw new Error(what === "copy" ? "This vault doesn't let you take a copy." : `This sign-in isn't allowed to download ${rec.vault}.`);
+  // a Parachute of one's own from before the export (core 0.8 has no /api/export): said so, never a bare number
+  if (what === "download" && !sharesByEmail(rec) && (got.status === 404 || got.status === 405 || got.status === 501)) throw new Error(`This Parachute doesn't offer a download of ${rec.vault}. Parachute 0.9 or later does: update it, then try again.`);
   throw new Error(`The ${what} couldn't be made (${got.status}).`);
 }
 
@@ -268,6 +270,9 @@ export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy
   const res = await exported(rec, what, ask, (r) => { void r.body?.cancel().catch(() => {}); });
   return res.blob();
 }
+
+/** The file a vault's download is saved as: its name and the day, as Cloud's own page names it. */
+export const exportName = (vault: string, now = new Date()) => `${vault}-export-${now.toISOString().slice(0, 10)}.tar`;
 
 /** A vault's export saved into the person's Downloads as `name`, of any size: the name it was saved as. In the installed
  *  app its own side fetches it and streams it to disk as it comes (shell/device.ts `downloadOut`), telling `onProgress`

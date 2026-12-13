@@ -27,6 +27,7 @@ import { clock } from "../shell/RecordingLine";
 import { answerWithin, askedAgain, deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
 import { unsentForRecording } from "../vault/outbox";
+import { refusedWords } from "../vault/refused";
 import { deviceOutbox } from "../vault/outbox/store";
 import type { DiarizeOption } from "../vault/transcription";
 
@@ -59,14 +60,14 @@ const STOPPED: Record<Stopped, string> = {
 /** A recording whose screen went before it was sent, with no frame left to send it to: kept on this device by the
  *  device's recorder (shell/recorder) and listed here per applet's screen until it is saved or let go. */
 type Held = { subject: string; id: string; seconds: number; type: string; parts: number; /** Why it wasn't sent, when not because its screen went. */ why?: string;
-  /** The note part of it reached (a note's recording whose send after Send failed): Send again goes on there. */ to?: { vault: string; note: string; diarize?: DiarizeOption } };
+  /** The note part of it reached (a note's recording whose send after Send failed): Send again goes on there. */ to?: { vault: string; note: string; transcribe?: boolean; diarize?: DiarizeOption } };
 const held = new Map<string, Held[]>();
 const NONE: Held[] = [];
 const heldWatchers = new Set<() => void>();
 /** Hold one for a screen, after any already held there (a second one never replaces the first). */
 /** A held recording's note, and what it says of it, from what was sent of it. */
-const sentTo = (s: { vault: string; note: string; parts: unknown[] | number; diarize?: DiarizeOption }): Pick<Held, "to" | "why"> =>
-  ({ to: { vault: s.vault, note: s.note, ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) }, why: (typeof s.parts === "number" ? s.parts : s.parts.length) ? "Part of it is on its note; the rest is kept here." : "It isn't on its note yet." });
+const sentTo = (s: { vault: string; note: string; parts: unknown[] | number; transcribe?: boolean; diarize?: DiarizeOption }): Pick<Held, "to" | "why"> =>
+  ({ to: { vault: s.vault, note: s.note, ...(s.transcribe !== undefined ? { transcribe: s.transcribe } : {}), ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) }, why: (typeof s.parts === "number" ? s.parts : s.parts.length) ? "Part of it is on its note; the rest is kept here." : "It isn't on its note yet." });
 const hold = (key: string, h: Held) => {
   const was = (held.get(key) ?? []).find((x) => x.id === h.id);
   // held already: only its note, once known, is added
@@ -225,8 +226,10 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     const heldNow = () => { if (r && gone.current) { void keepHeld(r); return true; } return false; };
     if (!r) { done(null); return; }
     if (heldNow()) return;
-    // made for a note and longer than a part (or a part of it went already): the applet sends the rest from the device
-    if (tellRef.current && (r.parts > 1 || toldRef.current > 0)) { handed.add(r.id); done({ recording: r.id, type: r.type, duration: Math.round(r.seconds * 10) / 10, parts: r.parts }); return; }
+    // made for a note, however short: the applet sends it from the device, and it stays here until its vault has it
+    // (or the outbox keeps it for later). A send the vault refuses brings it back to this screen, with Send again: the
+    // sound is never only in memory (T-700 P0-1)
+    if (tellRef.current) { handed.add(r.id); done({ recording: r.id, type: r.type, duration: Math.round(r.seconds * 10) / 10, parts: r.parts }); return; }
     try {
       const dev = await deviceRecorder();
       // the one file; and for a longer one its parts too, for a place that takes sound a part at a time (Buzz)
@@ -285,8 +288,10 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
 
 /** A recording whose screen went before it was sent: the applet that asked for it isn't waiting any more, so it can be
  *  kept as a file or let go, not sent. At the foot of the applet's screen, as the recorder is. */
-/** `resend(note, id)`: the recording sent again onto its note, as its applet would (its grant judges it), or none. */
-type Resend = (note: string, id: string, diarize?: DiarizeOption) => Promise<unknown>;
+/** `resend(note, id, o)`: the recording sent again onto its note, as its applet would (its grant judges it), or none.
+ *  `o`: what it was sent with (its words asked, the speakers hint) and what it is (its type, how long), for the applet
+ *  to be told it landed. */
+export type Resend = (note: string, id: string, o: { transcribe?: boolean; diarize?: DiarizeOption; type: string; seconds: number }) => Promise<unknown>;
 function HeldSheet({ name, held: h, more, resend, onGone }: { name: string; held: Held; more: number; resend?: Resend; onGone: () => void }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [why, setWhy] = useState("");
@@ -314,7 +319,8 @@ function HeldSheet({ name, held: h, more, resend, onGone }: { name: string; held
     const to = h.to;
     if (!to || !resend) return;
     setBusy(true); setWhy("");
-    void resend(to.note, h.id, to.diarize).then(() => { handed.add(h.id); onGone(); }, () => setWhy("It couldn't be sent just now. It is still kept here.")).finally(() => setBusy(false));
+    void resend(to.note, h.id, { ...(to.transcribe !== undefined ? { transcribe: to.transcribe } : {}), ...(to.diarize !== undefined ? { diarize: to.diarize } : {}), type: h.type, seconds: h.seconds })
+      .then(() => { handed.add(h.id); onGone(); }, (e: unknown) => setWhy(`It couldn't be sent: ${refusedWords(e)}. It is still kept here.`)).finally(() => setBusy(false));
   };
   return (
     <div className="recorder-dock">
@@ -407,6 +413,18 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     }, () => {});
     return () => { on = false; };
   }, [key, again]);
+  // one the outbox takes after its send failed (a short voice note whose vault was out of reach: the applet keeps it for
+  // later) is the outbox's to send now, not this screen's to hold
+  useEffect(() => {
+    const outbox = deviceOutbox();
+    return outbox.subscribe(() => {
+      const now = held.get(key) ?? [];
+      const left = now.filter((h) => !unsentForRecording(h.id, outbox).length);
+      if (left.length === now.length) return;
+      if (left.length) held.set(key, left); else held.delete(key);
+      heldWatchers.forEach((f) => f());
+    });
+  }, [key]);
   const api = useRef<{ record(max: number | null, tell?: Tell): Promise<Recording | RecordingKept | null>; pick(accept: string[], multiple: boolean, max?: number, note?: string, camera?: boolean): Promise<PickedFile[]>; choose(accept: string[], multiple: boolean, camera?: boolean): Promise<ChosenFile[]>; cancel(): void; leave(): void } | null>(null);
   if (!api.current) {
     // one sheet at a time. A tap on another mic or attach control while one is open changes nothing: it answers "none"

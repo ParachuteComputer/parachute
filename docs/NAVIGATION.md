@@ -83,9 +83,9 @@ Three layers, from what no record can touch to what is most yours.
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
    and in a Vault applet when the bundle lists one. Nor is Connect an AI on the bar: it is a setting (Settings → **Your AI**), a first
    step in Start here on a new vault, and a row in an empty Vault. On Parachute Cloud, what the account
-   holds is in Settings → **Your account** (T-476 sims). **Download everything** is done there, in the app: one button
-   for each vault this device reads on that Parachute, which saves that vault's own export (`<vault>-export-<date>.tar`,
-   Markdown files and attachments). The installed app saves a file up to 25 MB; a larger vault says so and offers
+   holds is in Settings → **Your account** (T-476 sims). **Download my vault** is done in the app, in one place: on each
+   of the person's own vaults in Settings → **Vaults**, on Cloud or a hub of their own (T-700); Your account says where.
+   It saves that vault's own export (`<vault>-export-<date>.tar`, Markdown files and attachments). The installed app saves a file up to 25 MB; a larger vault says so and offers
    Cloud's page. What only Cloud's account page does sits under **On your Parachute Cloud account page**, which says
    before the tap that it opens that page (a new tab; the system browser in the app): **Connected AIs** (`#connected`),
    **Delete my account** (`#delete`) and the download of **a vault that isn't on this device** (`#download`). Those,
@@ -125,11 +125,11 @@ A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen
 |---|---|---|
 | You | `/settings/you` | Your key, approvals, the keyring, Your bar (Opens on, On the bar), your frame |
 | Look | `/settings/look` | The look, with its preview |
-| Vaults | `/settings/vaults` | Your Parachutes and their vaults; **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
+| Vaults | `/settings/vaults` | Your Parachutes and their vaults (on your own, **Download my vault**; one its hub can't read says so in place of **Open**); **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
 | Your AI | `/settings/ai` | **Connect an AI** (Parts for building applets is on Applets) |
 | Applets | `/settings/applets` | What each applet reaches, Revoke, services, the folders it keeps offline (a toggle each), the sections your applets draw |
 | Storage | `/settings/storage` | Folders kept offline on this device, per vault: size, items, when synced, files skipped, the vault's limit, **Remove from this device** |
-| Your account | `/settings/account` | On Parachute Cloud only: Download, and what opens Cloud's own page |
+| Your account | `/settings/account` | On Parachute Cloud only: your name, where Download is, and what opens Cloud's own page |
 | This device | `/settings/device` | Unlock and notifications, where the device has them |
 | About and updates | `/settings/about` | Updates, the build, Privacy |
 

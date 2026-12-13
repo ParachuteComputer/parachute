@@ -1,7 +1,10 @@
 // The attachments API an applet has (T-684 Phase 1 slice 1), against the real hub of e2e/hub.ts, with a small applet
 // (e2e/fixtures/attachments-probe.tsx): files attached by their names and served as their types, listed, a picture
 // made smaller on the device, a text file read by characters, a record with its attachments, and a detach.
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { expect, test, type Page } from "./test";
 import { api, hubState, VAULT } from "./hub";
@@ -9,6 +12,7 @@ import { api, hubState, VAULT } from "./hub";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const PROBE = readFileSync(new URL("./fixtures/attachments-probe.tsx", import.meta.url), "utf8");
+const ATTACH_MANY = readFileSync(new URL("./fixtures/attach-many.tsx", import.meta.url), "utf8");
 const PHOTO_JOURNAL = readFileSync(new URL("./fixtures/photo-journal.tsx", import.meta.url), "utf8");
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
@@ -217,7 +221,12 @@ test("photo-journal 2-line screen renders deduped Gallery thumbnails, opens shar
     await page.mouse.move(box.x + 10, box.y + box.height - 10, { steps: 6 });
     await page.mouse.up();
     await expect(viewer).toBeVisible();
-    await viewer.getByRole("button", { name: "Close viewer" }).click();
+    // Close is a finger's size on this phone (T-700 P2-8: 44 px each way at least)
+    const close = viewer.getByRole("button", { name: "Close viewer" });
+    const closeBox = (await close.boundingBox())!;
+    expect(closeBox.width, "Close is 44 px wide at least").toBeGreaterThanOrEqual(44);
+    expect(closeBox.height, "Close is 44 px tall at least").toBeGreaterThanOrEqual(44);
+    await close.click();
     await expect(viewer).toBeHidden();
 
     // Play audio attachment via <Player> (drives shell audio player with real WAV bytes)
@@ -237,6 +246,57 @@ test("photo-journal 2-line screen renders deduped Gallery thumbnails, opens shar
     await line.getByRole("button", { name: "Stop" }).click();
     await expect(line).toBeHidden();
   } finally {
+    for (const id of made.reverse()) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {});
+  }
+});
+
+// T-700: a record took one file, then refused the next ("holds another file's upload"). Five picked at once, then a
+// sixth later (over 8 MiB, so it goes in pieces), all land on the one record.
+test("five files picked at once, then a sixth later, all land on one record", async ({ page }) => {
+  test.setTimeout(180_000);
+  const made: string[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "attach-many-"));
+  try {
+    const rec = await api(hubState(), "POST", "notes", { path: "Attached/Many", content: "Many files." });
+    made.push(rec.id);
+    const applet = await api(hubState(), "POST", "notes", { path: "Applets/AttachMany", content: ATTACH_MANY, extension: "tsx", tags: ["applet"],
+      metadata: { applet: { contract: 2, id: "attach-many", name: "Attach many", glyph: "📎", access: [{ vault: "here", allow: [{ path: "Attached/", verbs: ["read", "update"] }] }] },
+        needs: 19, app: ["attach"] } });
+    made.push(applet.id);
+    const five = [1, 2, 3, 4, 5].map((i) => { const f = join(dir, `note-${i}.txt`); writeFileSync(f, `note ${i}\n`.repeat(i * 10)); return f; });
+    const sixth = join(dir, "big.bin");
+    writeFileSync(sixth, randomBytes(9 * 1024 * 1024));
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/v/${VAULT}/a/${applet.id}`);
+    await page.getByRole("button", { name: "Allow" }).click();
+    const f = frame(page);
+    await expect(f.getByRole("heading", { name: "Attach many" })).toBeVisible({ timeout: 30_000 });
+    const listed = async () => ((await api(hubState(), "GET", `notes/${rec.id}/attachments`)) as { path: string }[]).length;
+
+    await f.getByRole("button", { name: "Add file" }).click();
+    await expect(page.getByRole("dialog", { name: /Attach many asks for/ })).toBeVisible();
+    await page.locator("input[data-shell-pick]").setInputFiles(five);
+    await expect.poll(listed, { timeout: 60_000 }).toBe(5);
+    // the hub keeps no name given with a file: the screen shows five rows
+    const rows = f.locator(".pa-att-list .pa-att-row");
+    await expect(rows).toHaveCount(5, { timeout: 20_000 });
+
+    await f.getByRole("button", { name: "Add file" }).click();
+    await expect(page.getByRole("dialog", { name: /Attach many asks for/ })).toBeVisible();
+    await page.locator("input[data-shell-pick]").setInputFiles(sixth);
+    // in two pieces: 5 + 2 stored files on the record, and the record's upload field is the sixth's
+    await expect.poll(listed, { timeout: 60_000 }).toBe(7);
+    await expect.poll(async () => {
+      const now = (await api(hubState(), "GET", `notes/${rec.id}?include_metadata=true`)) as { metadata?: { upload?: { name: string; parts: unknown[] } } };
+      return now.metadata?.upload?.name === "big.bin" ? now.metadata.upload.parts?.length ?? 0 : 0;
+    }, { timeout: 20_000 }).toBe(2);
+    // its two pieces are one file on screen
+    await expect(rows).toHaveCount(6, { timeout: 20_000 });
+    await expect(f.locator(".pa-toast-error")).toHaveCount(0);
+    await expect(page.locator(".pa-toast-error")).toHaveCount(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
     for (const id of made.reverse()) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {});
   }
 });

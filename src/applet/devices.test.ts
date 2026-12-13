@@ -120,6 +120,8 @@ describe("the calls, refused without their word", () => {
     expect(await code(r.call("app", "openLink", { url: "https://example.org" }, {}))).toBe("not_granted");
     expect(await code(r.call("app", "save", { name: "a", bytes: new ArrayBuffer(1), type: "text/plain" }, {}))).toBe("not_granted");
     expect(await code(r.call("app", "pick", {}, {}))).toBe("not_granted");
+    // the refusal names the word the card is missing, not only its code
+    await expect(r.call("app", "pick", {}, {})).rejects.toThrow(`needs app: ["attach"]`);
   });
   it("app: copy is not_granted unless asked for (Connect's word); with it, only text, and the shell decides on the tap", async () => {
     expect(await code(createRouter([createAppModule(["open"], appDeps())]).call("app", "copy", { text: "x" }, {}))).toBe("not_granted");

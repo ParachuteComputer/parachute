@@ -37,6 +37,10 @@ const up = await vault.upload(job.id, f.file, { onProgress: ({ sent, size }) => 
   - The record is the manifest, so the state survives a crash, a closed app or a dead phone.
   - To go on, pick the same file again and upload it onto the same record. A part already there, with the same
     size and SHA-256, is skipped. Library offers this as **Pick it again** on an unfinished job.
+  - The field holds one file's upload. Once it is finished, the next file sent onto the record takes the field, so
+    a record can carry many files. While another file's upload is unfinished, a new one onto that record is refused.
+    A finished file in several parts moves to the record's `uploaded` field (a list of finished uploads) as the next
+    one takes `upload`: it is still listed, and detached, as one file.
 - **A flaky network.** Each part is tried again with a growing wait, up to two minutes. If the browser says it is
   offline, the shell waits for it to come back. A part that fails for good stops the upload with an error. The parts
   already sent stay, ready for a resume.

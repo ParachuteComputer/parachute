@@ -393,7 +393,8 @@ declare module "parachute" {
     changes(vault: string, since: string, offset?: number): Promise<unknown>;
     compare(vault: string, id: string, before: number | null, after: number | null): Promise<unknown>;
     restore(vault: string, id: string, ix: number, ifUpdatedAt?: string): Promise<unknown>;
-    remove(vault: string, id: string, ifUpdatedAt: string): Promise<unknown>;
+    /** `ask`: the person's own Delete, which asks on the app's own sheet first (whoever made it) */
+    remove(vault: string, id: string, ifUpdatedAt: string, o?: { ask?: true }): Promise<unknown>;
     /** A write kept on this device until `vault` can be reached (as `vault.queue`, anywhere it may write there): judged
      *  as `create` / `update` are. Not on an app before 12-11. */
     queue?(vault: string, rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; path?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[]; madeAt?: string }): Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }>;
@@ -471,6 +472,8 @@ declare module "parachute" {
     /** The app's recorder, on the person's tap; no length unless `max_s` asks for one. `bytes` on Send (a long one also
      *  `parts`, the pieces it was kept in, for a place that takes sound a few minutes at a time), null on Cancel. `bytes` is the whole of it. With `note`: see the kit's Record, which is built on it. */
     record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] } | null>;
+    /** With `note`: the note, made and sent from the device, however short (an older app hands one part's `bytes`). A
+     *  send the vault refuses rejects with `kept: true`: the app keeps the sound on this screen, with Send again. */
     record<R extends { id: string }>(opts: { max_s?: number; note: (body: string, at: Date) => Promise<R>; transcribe?: boolean; diarize?: boolean | "auto" }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
     /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
      *  the device as it is heard. The app shows its own line with the time and Stop while it goes. */
@@ -485,6 +488,9 @@ declare module "parachute" {
     remove?(id: string): Promise<null>;
     /** `cb(live)` as its own recording goes (`levels`: only the new ones), `cb(null)` when it ends. Returns the way to stop. */
     onLive?(cb: (live: LiveRecording | null) => void): () => void;
+    /** A voice note's recording the vault refused at first (the app kept it on the device, with Send again) is on its
+     *  note now: `note` its id. The kit's Record hands it to `onRecorded` again by itself. Absent in an older app. */
+    onSent?(cb: (sent: { note: string; recording: string; type: string; duration: number }) => void): () => void;
   };
   export const saved: {
     get(key: string): unknown;
@@ -599,9 +605,11 @@ declare module "parachute" {
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; action?: ReactNode; children?: ReactNode }): ReactNode;
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long
-   *  one is sent while it records. Without, `onRecorded` gets the sound as one file (a long one also `parts`, its pieces). */
+   *  one is sent while it records. A note whose sound the vault refused is kept on the device with Send again: once
+   *  that lands, `onRecorded` is called again for it with `again: true`. Without `note`, `onRecorded` gets the sound as
+   *  one file (a long one also `parts`, its pieces). */
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
-  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; transcribe?: boolean; diarize?: boolean | "auto"; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string, at: Date) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number; again?: true }) => unknown; transcribe?: boolean; diarize?: boolean | "auto"; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). `onView`: open a stored file in the shared viewer. */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob>; onView?: (src: string, among?: readonly string[]) => unknown }): ReactNode;

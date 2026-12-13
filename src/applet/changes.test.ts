@@ -414,17 +414,37 @@ describe("what the review found (T-476 round 1)", () => {
   });
 });
 
-describe("remove takes away only what putting back takes away (T-476 round 2)", () => {
-  it("never a record this device's Parachute made, nor one with no maker recorded; one a put back re-made, yes", async () => {
+describe("remove: what putting back takes away goes unasked; the person's own only by their Delete, after their yes (T-476 round 2, T-700)", () => {
+  it("never a record this device's Parachute made, nor one with no maker recorded, by putting back; one a put back re-made, yes", async () => {
     const mine = hub({ records: { S: { ...soup, createdVia: "key:0f8a6c2e-1111-4222-8333-944455556666" } }, versions: { S: [v0] }, self: "0f8a6c2e-1111-4222-8333-944455556666" });
     await expect(mine.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt })).rejects.toMatchObject({ code: "out_of_scope" });
     expect(mine.calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(mine.asked).toEqual([]);
     const unknown = hub({ records: { S: { ...soup, createdVia: null } }, versions: { S: [v0] } });
     await expect(unknown.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt })).rejects.toMatchObject({ code: "out_of_scope" });
+    // another's record (putting its making back) goes without a sheet
+    const theirs = hub({ records: { S: soup }, versions: { S: [v0] } });
+    await theirs.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt });
+    expect(theirs.asked).toEqual([]);
+    expect(theirs.calls.some((c) => c.method === "DELETE")).toBe(true);
     const remade = hub({ records: { S: { ...soup, createdVia: "key:0f8a6c2e-1111-4222-8333-944455556666" } }, self: "0f8a6c2e-1111-4222-8333-944455556666",
       versions: { S: [{ ...v0, version_ix: 2, op: "restore" }, { ...v0, version_ix: 1, op: "delete" }, v0] } });
     await remade.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt });
     expect(remade.calls.some((c) => c.method === "DELETE")).toBe(true);
+  });
+  it("the person's own Delete (`ask`) asks on the app's own sheet whoever made it: no, nothing goes; yes, it goes", async () => {
+    for (const createdVia of ["key:0f8a6c2e-1111-4222-8333-944455556666", null, "api"]) {
+      const no = hub({ records: { S: { ...soup, createdVia } }, versions: { S: [v0] }, self: "0f8a6c2e-1111-4222-8333-944455556666", yes: false });
+      await expect(no.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt, ask: true })).rejects.toThrow(/not_confirmed/);
+      expect(no.asked).toEqual(["Delete “Recipes/Soup”?"]);
+      expect(no.calls.some((c) => c.method === "DELETE")).toBe(false);
+      const yes = hub({ records: { S: { ...soup, createdVia } }, versions: { S: [v0] }, self: "0f8a6c2e-1111-4222-8333-944455556666" });
+      await yes.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt, ask: true });
+      expect(yes.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/records/S"]);
+    }
+    await expect(hub({ records: { S: soup }, versions: { S: [v0] } }).call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt, ask: false })).rejects.toMatchObject({ code: "bad_params" });
+    // never the app's own, asked or not
+    await expect(hub({ records: { S: { ...soup, tags: ["applet"] } }, versions: { S: [v0] } }).call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt, ask: true })).rejects.toMatchObject({ code: "out_of_scope" });
   });
   it("a vault that keeps no history: nothing is deleted, since nothing could bring it back", async () => {
     const h = hub({ records: { S: soup } });

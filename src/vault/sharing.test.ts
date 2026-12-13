@@ -72,6 +72,9 @@ describe("an invite by email, as Cloud answers it", () => {
     cloud({ invites: () => new Response(null, { status: 500 }) });
     await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("The download couldn't be made (500).");
     await expect(copyOf(findVault("shared")!)).rejects.toThrow("The copy couldn't be made (500).");
+    // a 404 from Cloud is no old Parachute: said as it is (the update words are for a hub of one's own, CI #396)
+    cloud({ invites: () => new Response(null, { status: 404 }) });
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("The download couldn't be made (404).");
     setWhose(rec, "mine");
     cloud({ refuses: true });
     await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute's sign-in to shared has ended.");

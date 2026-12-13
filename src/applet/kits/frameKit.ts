@@ -54,11 +54,13 @@
 //                                      shell makes the session again. No length unless max_s says one
 //   uni.voice.record({note})         → the same, made a note: note(body, at) makes the record (yours: its path, its
 //                                      fields) once a part of it is whole, and each part goes onto it as it is, so its
-//                                      words come while it records. On Send: one part, {bytes, type, duration} (make
-//                                      the note yourself: the kit's voiceNote); longer, {note, type, duration, parts}
+//                                      words come while it records. On Send, however short: {note, type, duration,
+//                                      parts}, the sound kept on the device until the vault has it. Refused, it rejects
+//                                      with `kept: true`: the app keeps it on this screen with Send again (voice.onSent)
 //                                      (docs/design/KEYRING.md "Voice, files, links, storage")
 //   uni.voice.start({name}) / pause() / resume() / stop() / now() / recordings() / part(id, n) / rename(id, name) /
 //   remove(id) / onLive(cb)          → the long recorder (modules/voice.ts): kept on the device as it is heard
+//   uni.voice.onSent(cb)             → a voice note's recording sent again (Send again) is on its note: {note, recording, type, duration}
 //   uni.vault.attachRecording(noteId, recording, {transcribe, onProgress}) → a long recording onto a note, part by part
 //   uni.storage.get/set/keys         → (storage) a little JSON kept by the shell on this device for it, 256 KB in all (a
 //                                      value of any size within it: set sends it as bytes)
@@ -87,7 +89,7 @@
 
 export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
-  var uploadCbs = {}, recordingCbs = {}, liveCbs = [], voiceNotes = {}, noteSend = null;
+  var uploadCbs = {}, recordingCbs = {}, liveCbs = [], sentCbs = [], sentLater = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
   var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [], vaultsQueuedCbs = [], audioNow = null, audioCbs = [];
   function applyReach(r) {
@@ -436,6 +438,9 @@ export const FRAME_KIT = String.raw`(function () {
       return;
     }
     if (m.event === "voice.live") { liveCbs.slice().forEach(function (f) { try { f(m.data || null); } catch (e) {} }); return; }
+    // a voice note's recording the person sent again from where the app kept it, now on its note: {note, recording, type, duration}
+    // (none listening now, as when its Record isn't on screen: kept for the first that listens)
+    if (m.event === "voice.sent") { var vs = m.data || {}; if (typeof vs.note === "string") { if (sentCbs.length) sentCbs.slice().forEach(function (f) { try { f(vs); } catch (e) {} }); else if (sentLater.push(vs) > 20) sentLater.shift(); } return; }
     if (m.event === "audio.state") { audioNow = m.data || null; audioCbs.slice().forEach(function (f) { try { f(audioNow); } catch (e) {} }); return; }
     if (m.event === "vault.recording") {
       var rd = m.data || {}, rc = recordingCbs[rd.id];
@@ -677,8 +682,10 @@ export const FRAME_KIT = String.raw`(function () {
             done();
             return { note: rec, type: r.type, duration: r.duration, parts: r.parts };
           }, function (e) {
-            // not sent: the app keeps it for this screen again (Send again, or save a copy)
-            done(); call("voice", "unsent", { id: r.recording }).catch(function () {}); throw e;
+            // not sent: the app keeps it for this screen again (Send again, or save a copy); said so (kept)
+            done(); call("voice", "unsent", { id: r.recording }).catch(function () {});
+            if (e && typeof e === "object") { try { e.kept = true; e.sendAgain = !!st.note; } catch (err) {} }
+            throw e;
           });
         }, function (e) { done(); throw e; });
       },
@@ -693,6 +700,14 @@ export const FRAME_KIT = String.raw`(function () {
       part: function (id, n) { return call("voice", "part", { id: id, n: n }); },
       rename: function (id, name) { return call("voice", "rename", { id: id, name: name }); },
       remove: function (id) { return call("voice", "remove", { id: id }); },
+      // cb({note, recording, type, duration}) when a voice note's recording that couldn't be sent at first (kept on the
+      // device, Send again) is on its note now; returns a function that stops telling
+      onSent: function (cb) {
+        if (typeof cb !== "function") throw new TypeError("onSent needs a function");
+        sentCbs.push(cb);
+        sentLater.splice(0).forEach(function (vs) { try { cb(vs); } catch (e) {} });
+        return function () { var i = sentCbs.indexOf(cb); if (i >= 0) sentCbs.splice(i, 1); };
+      },
       // cb(going | null) as its own recording goes on (about four times a second) and once when it ends; returns a
       // function that stops telling
       onLive: function (cb) {
@@ -834,7 +849,8 @@ export const FRAME_KIT = String.raw`(function () {
       changes: function (vault, since, offset) { return call("vaults", "changes", offset ? { vault: vault, since: since, offset: offset } : { vault: vault, since: since }); },
       compare: function (vault, id, before, after) { return call("vaults", "compare", { vault: vault, id: id, before: before === undefined ? null : before, after: after === undefined ? null : after }); },
       restore: function (vault, id, ix, ifUpdatedAt) { return call("vaults", "restore", ifUpdatedAt ? { vault: vault, id: id, ix: ix, if_updated_at: ifUpdatedAt } : { vault: vault, id: id, ix: ix }); },
-      remove: function (vault, id, ifUpdatedAt) { return call("vaults", "remove", { vault: vault, id: id, if_updated_at: ifUpdatedAt }); },
+      // (o.ask: the person's own Delete, which asks on the app's own sheet whoever made it)
+      remove: function (vault, id, ifUpdatedAt, o) { return call("vaults", "remove", o && o.ask ? { vault: vault, id: id, if_updated_at: ifUpdatedAt, ask: true } : { vault: vault, id: id, if_updated_at: ifUpdatedAt }); },
       update: function (vault, id, change) { return call("vaults", "update", { vault: vault, id: id, bytes: new TextEncoder().encode(JSON.stringify(change)).buffer }); },
       create: function (vault, rec) { return call("vaults", "create", { vault: vault, bytes: new TextEncoder().encode(JSON.stringify(rec)).buffer }); },
       queue: function (vault, r, o) {

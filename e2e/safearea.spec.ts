@@ -8,7 +8,7 @@
 // declarations replaced with `unset` (CSS Variables Level 1 §3 IACVT). Chromium here reports no insets, so the
 // stylesheet is served with each env(safe-area-inset-*) as a fixed length.
 import { expect, test } from "./test";
-import { VAULT } from "./hub";
+import { api, hubState, record, VAULT } from "./hub";
 import { asOldWebView, hasNewerCss } from "./oldwebview";
 import type { Page } from "@playwright/test";
 
@@ -120,4 +120,69 @@ test("an open applet's frame never falls to nothing under lines that outgrow a s
   });
   await footLine(page, true);
   await expect.poll(() => tall(page), "the frame keeps min(150px, 40%)").toBeGreaterThanOrEqual(-1);
+});
+
+// A talk with what you write in docked at its foot, as a WebView older than Chromium 108 reads the frame's own styles
+// (the kit's sheets are inlined into the frame, so they are rewritten there): the page ends above the dock, so the
+// last message shows whole above it, with the keyboard down and up. The page's padding for the dock was keyed on
+// :has(), which such a WebView drops, and the dock covered the last 2-3 messages (T-700 P1-4).
+const stamp = Date.now().toString(36);
+const TALK = `import { Page, Write } from "parachute";
+import { useState } from "react";
+export default function Talk() {
+  const [text, setText] = useState("");
+  return <Page title="Talk" start="last">
+    {Array.from({ length: 30 }, (_, i) => <p key={i} className="msg">Message {String(i).padStart(2, "0")} of the talk</p>)}
+    <Write dock label="Say something" labelled placeholder="Say something" value={text} onChange={setText} onSend={() => setText("")} send="Send" />
+  </Page>;
+}
+`;
+let talkId = "";
+test.describe("a docked composer in an older WebView", () => {
+  test.beforeAll(async () => {
+    talkId = (await record(hubState(), "create", {
+      path: `Applets/Docked talk ${stamp}`, extension: "tsx", tags: ["applet"], body: TALK,
+      fields: { needs: 7, applet: { contract: 2, id: `docked-talk-${stamp}`, name: "Docked talk", glyph: "❦", access: [] } },
+    })).id;
+  });
+  test.afterAll(async () => { if (talkId) await api(hubState(), "DELETE", `notes/${talkId}`).catch(() => {}); });
+
+  test("the last message shows whole above a docked composer, the keyboard down and up", async ({ page }) => {
+    const width = 600, height = 800;
+    await page.setViewportSize({ width, height });
+    await page.goto(`/v/${VAULT}/a/${talkId}`);
+    const start = page.getByRole("button", { name: "Open Docked talk" });
+    await start.or(page.getByRole("button", { name: "Allow" })).first().waitFor({ timeout: 30_000 });
+    if (await start.isVisible()) await start.click();
+    const allow = page.getByRole("button", { name: "Allow" });
+    if (await allow.isVisible().catch(() => false)) await allow.click();
+    const app = page.frameLocator('iframe[title="Docked talk"]');
+    await expect(app.getByText("Message 29 of the talk")).toBeAttached({ timeout: 30_000 });
+    await expect(app.locator(".pa-dock .pa-write")).toBeVisible();
+    const inner = (await (await page.locator('iframe[title="Docked talk"]').elementHandle())!.contentFrame())!;
+    // the frame's styles as an older WebView reads them
+    const sheets = await inner.evaluate(() => [...document.querySelectorAll("style")].map((s) => s.textContent ?? ""));
+    expect(sheets.some((css) => css.includes(".pa-dock")), "the kit's sheets are inlined into the frame").toBe(true);
+    const old = sheets.map(asOldWebView);
+    for (const css of old) expect(css).not.toMatch(/:has\(/);
+    await inner.evaluate((css) => document.querySelectorAll("style").forEach((s, i) => { s.textContent = css[i]; }), old);
+    // how far the last message's foot is above the dock's top, at the page's foot: never negative
+    const clear = () => inner.evaluate(() => {
+      scrollTo(0, document.documentElement.scrollHeight);
+      const msgs = document.querySelectorAll(".msg"), last = msgs[msgs.length - 1].getBoundingClientRect();
+      const dock = document.querySelector(".pa-dock")!.getBoundingClientRect();
+      return { gap: dock.top - last.bottom, top: last.top, dock: dock.height };
+    });
+    const check = async (state: string) => {
+      await expect.poll(async () => (await clear()).gap, `the last message clears the dock ${state}`).toBeGreaterThanOrEqual(0);
+      const c = await clear();
+      expect(c.dock, `the dock is taller than the fallback ${state}`).toBeGreaterThan(64);
+      expect(c.top, `the last message is on the screen ${state}`).toBeGreaterThanOrEqual(0);
+    };
+    await check("with the keyboard down");
+    // the keyboard up: Android shrinks the WebView to what's above it and marks the root (MainActivity.kt)
+    await page.setViewportSize({ width, height: Math.round(height * 0.5) });
+    await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+    await check("with the keyboard up");
+  });
 });

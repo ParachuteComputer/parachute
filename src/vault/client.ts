@@ -11,6 +11,7 @@ import { dropKept, keptFetch, writeThrough } from "./readCache";
 import { handleVaultAuthRefused } from "./kept/lifecycle";
 import { forgetWriters } from "./writersKept";
 import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
+import { marksUnreadable } from "./unreadable";
 
 /** The fetch for a vault's hub: someone else's is read up to a limit (limited.ts), the person's own as before. Judged per
  *  call, so a change of whose it is applies at once. */
@@ -123,7 +124,7 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
 };
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
-const chainFor = (rec: VaultRecord): typeof fetch => tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec)))))));
+const chainFor = (rec: VaultRecord): typeof fetch => marksUnreadable(rec.key, tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec))))))));
 
 /** Who hears that a vault's hub answered (the outbox's sender, vault/outbox: a vault reached again sends what waits). */
 const answeredListeners = new Set<(key: string) => void>();

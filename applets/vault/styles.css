@@ -83,6 +83,7 @@
 /* Note reading & writing paper: Literata serif reading measure */
 .vlt .paper .words { min-height: 4em; margin-bottom: var(--gap); }
 .vlt .paper .words .start { margin-top: 4px; }
+.vlt .gone-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .vlt .paper .words.again .pa-note { animation: none; }
 .vlt .rbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 12px; min-height: 40px; margin: 0 0 8px; padding: 4px 0; background: var(--ground); border-bottom: var(--divider-w) solid var(--line); }
 .vlt .rbar-say { flex: 1; min-width: 0; margin: 0; font: 400 var(--fs-label) var(--sans); color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
