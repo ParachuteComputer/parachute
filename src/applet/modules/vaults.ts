@@ -756,9 +756,18 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   async function getRec(vault: string, id: string, body: boolean, shows = false): Promise<Rec> {
     const door = await deps.door(vault);
     const fresh = !shows || changedMeanwhile.delete(`${vault} ${id}`);
-    const raw = await (fresh ? (v: string, p: string) => deps.request(v, "GET", p) : shown)(vault, `/${door}/${encodeURIComponent(id)}?include_links=true${body ? "" : door === "records" ? "&include_body=false" : "&include_content=false"}`);
+    const at = (withBody: boolean) => `/${door}/${encodeURIComponent(id)}?include_links=true${withBody ? "" : door === "records" ? "&include_body=false" : "&include_content=false"}`;
+    let raw: unknown, widened = false;
+    try { raw = await (fresh ? (v: string, p: string) => deps.request(v, "GET", p) : shown)(vault, at(body)); } catch (e) {
+      // out of reach, and this device never kept the read without its words: the read with them, kept when the note
+      // was opened, holds the same record (T-700 R2: an offline edit to a note read online was refused, not queued)
+      if (body || !shows || !isOfflineFailure(e)) throw e;
+      raw = await shown(vault, at(true)).catch(() => { throw e; });
+      widened = true;
+    }
     const r = recOf(raw, await namesFor(vault, shows));
     if (!r) throw new ContractError(ERROR_CODES.failed, "not_found");
+    if (widened) delete r.body;
     return r;
   }
   /** Parachute's trust records are no applet's, nor their history (T-625): a record's versions are judged on each
