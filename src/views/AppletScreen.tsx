@@ -460,7 +460,7 @@ export default function AppletScreen() {
         // code that doesn't compile is said in its report on this device too (applet/report.ts), for the AI that wrote it,
         // also while the version allowed keeps running over it; Parachute's own never get one
         const compileFailed = (error: string) => {
-          if (!o && !asShipped) deviceReporter.report({ rec, slug: a.entry.manifest.id, codeHash: hash, record: n.id }, { status: "error", phase: "compile", message: error.slice(0, MESSAGE_MAX), stack: null, viewport: { w: window.innerWidth, h: window.innerHeight } });
+          if (on && !o && !asShipped) deviceReporter.report({ rec, slug: a.entry.manifest.id, codeHash: hash, record: n.id }, { status: "error", phase: "compile", message: error.slice(0, MESSAGE_MAX), stack: null, viewport: { w: window.innerWidth, h: window.innerHeight } });
           refuse({ state: "refused", error });
         };
         if (code.compiled && !code.compiled.ok) { compileFailed(`its code doesn't compile: ${code.compiled.error}`); return; }

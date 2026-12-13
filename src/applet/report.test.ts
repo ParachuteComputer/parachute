@@ -98,6 +98,11 @@ describe("createReporter", () => {
     expect(r.report(at("c1"), err("thrown on tap", "runtime"))).toBe("written");
     expect(wrote.map((w) => w.status)).toEqual(["ok", "error"]);
   });
+  it("an applet that draws then stops on every open writes each outcome once per REPORT_EVERY_MS", () => {
+    const r = reporter();
+    for (let i = 0; i < 10; i++) { r.report(at("c1"), OK); now += 1000; r.report(at("c1"), err(`stop ${i}`, "runtime")); now += 1000; }
+    expect(wrote.map((w) => w.status)).toEqual(["ok", "error"]);
+  });
   it("each applet is throttled on its own", () => {
     const r = reporter();
     r.report(at("c1", "a"), err("x"));

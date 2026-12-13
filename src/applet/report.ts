@@ -102,17 +102,19 @@ export async function writeReport(rec: VaultRecord, slug: string, rr: { fields: 
  *  and its failure is swallowed here. */
 export function createReporter(o: { write: (t: ReportTarget, r: FrameReport, at: Date) => Promise<unknown>; may: (rec: VaultRecord) => boolean; now?: () => number }) {
   const now = o.now ?? Date.now;
-  const last = new Map<string, { sig: string; code: string; status: string; at: number }>();
+  // per applet record: the last report written, and when each outcome was last written for its code
+  const last = new Map<string, { sig: string; code: string; at: Partial<Record<FrameReport["status"], number>> }>();
   return {
     /** "written" once the write was started; else why not. */
     report(t: ReportTarget, r: FrameReport): "written" | "not-here" | "same" | "too-soon" {
       if (!t.slug || !o.may(t.rec)) return "not-here";
-      const key = `${t.rec.key}\u0000${t.slug}`;
-      const sig = [t.record, t.codeHash, r.status, r.phase ?? "", r.message ?? ""].join("\u0000");
+      const key = `${t.rec.key}\u0000${t.slug}\u0000${t.record}`;
+      const sig = [t.codeHash, r.status, r.phase ?? "", r.message ?? ""].join("\u0000");
       const was = last.get(key), at = now();
       if (was?.sig === sig) return "same";
-      if (was && was.code === t.codeHash && was.status === r.status && at - was.at < REPORT_EVERY_MS) return "too-soon";
-      last.set(key, { sig, code: t.codeHash, status: r.status, at });
+      const when = was && was.code === t.codeHash ? was.at : {};
+      if (at - (when[r.status] ?? -Infinity) < REPORT_EVERY_MS) return "too-soon";
+      last.set(key, { sig, code: t.codeHash, at: { ...when, [r.status]: at } });
       void o.write(t, r, new Date(at)).catch(() => { /* best effort: dropped */ });
       return "written";
     },
