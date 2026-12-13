@@ -42,7 +42,7 @@ export function requiresOf(js: string): string[] {
 }
 
 /** Does the compiled module set a default export (`exports.default = …`, `exports. default = …`, `export { x as default } from`)? */
-const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_createNamedExportFrom\([^,]{1,200},\s*'default'/.test(js);
+const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_createNamedExportFrom\([^,]{1,1000},\s*'default'/.test(js);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

@@ -59,6 +59,7 @@ export function stringsAfter(code: string, prefix: string): string[] {
   const out: string[] = [];
   const re = new RegExp(`(?:${prefix})$`);
   const n = code.length, ticks: Ticks = { open: false };
+  let unclosed = false;
   let i = 0, tokStart = 0;
   while (i < n) {
     const c = code.charCodeAt(i);
@@ -70,9 +71,12 @@ export function stringsAfter(code: string, prefix: string): string[] {
       continue;
     }
     // Block comment `/*...*/`
-    if (c === 47 /* / */ && i + 1 < n && code.charCodeAt(i + 1) === 42 /* * */) {
+    // (one that never closes, a regex's `/[/*]/` say, is one character as the old regex had it; once none closes, no
+    // later one will, so none is searched for again)
+    if (c === 47 /* / */ && i + 1 < n && code.charCodeAt(i + 1) === 42 /* * */ && !unclosed) {
       const end = code.indexOf("*/", i + 2);
-      i = end < 0 ? n : end + 2;
+      if (end < 0) { unclosed = true; i++; continue; }
+      i = end + 2;
       tokStart = i;
       continue;
     }

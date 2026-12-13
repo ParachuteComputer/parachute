@@ -207,7 +207,7 @@ export async function bringThingIn(vault: string, noteId: string): Promise<void>
     return;
   }
   // a component reads itself in full, whether or not the vault's applets could be listed
-  const c = await fullComponent(rec, noteId).catch((err: unknown) => { throw fresh ? err : unreachable(); });
+  const c = await fullComponent(rec, noteId).catch((err: unknown) => { throw !fresh && err instanceof TypeError ? unreachable() : err; });
   await bringIn(rec, noteId, { kind: "component", id: c.component.id, name: c.component.name, code: c.hash });
 }
 

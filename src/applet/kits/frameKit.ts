@@ -1317,9 +1317,27 @@ export const FRAME_KIT = String.raw`(function () {
     notice.appendChild(x);
     if (!notice.parentNode) document.body.appendChild(notice);
   });
-  // a raw HTML applet that draws .pa-page itself marks <html> without :has() (screen.tsx handles React Pages)
-  function syncPage() { if (document && document.documentElement && document.documentElement.classList && typeof document.querySelector === "function" && document.querySelector(".pa-page")) document.documentElement.classList.add("pa-has-page"); }
-  if (document && document.readyState === "loading" && typeof document.addEventListener === "function") document.addEventListener("DOMContentLoaded", syncPage, { once: true }); else syncPage();
+  // What the kit's CSS would read with :has(), marked as classes for HTML the kit's parts didn't draw (List and Page mark
+  // their own): <html> holds a .pa-page (no frame column then, on any browser), and, on a WebView without :has() (the
+  // Daylight DC-1), a row with a mark and its list take the marks' columns. Kept as the page changes, as :has() was.
+  (function () {
+    try {
+      var root = document.documentElement;
+      if (!root || !root.classList || typeof document.getElementsByClassName !== "function" || typeof MutationObserver !== "function") return;
+      var pages = document.getElementsByClassName("pa-page"), marks = document.getElementsByClassName("pa-row-mark");
+      var noHas = !(window.CSS && CSS.supports && CSS.supports("selector(:has(a))"));
+      var sync = function () {
+        root.classList.toggle("pa-has-page", pages.length > 0);
+        if (noHas) for (var k = 0; k < marks.length; k++) {
+          var row = marks[k].closest(".pa-row"), list = marks[k].closest(".pa-list");
+          if (row && !row.classList.contains("pa-has-mark")) row.classList.add("pa-has-mark");
+          if (list && !list.classList.contains("pa-has-marks")) list.classList.add("pa-has-marks");
+        }
+      };
+      sync();
+      new MutationObserver(sync).observe(root, { childList: true, subtree: true });
+    } catch (e) {}
+  })();
   Object.freeze(uni.theme);
   var kit = Object.freeze(uni);
   Object.defineProperty(window, "uni", { value: kit, writable: false, configurable: false });

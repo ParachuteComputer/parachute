@@ -229,6 +229,7 @@ describe("checkAppletRecord, second review", () => {
       "import " + "a ".repeat(20_000),
       "import " + " ".repeat(40_000) + 'from "parachute"',
       "/* x ".repeat(10_000),
+      "a /*".repeat(20_000) + 'from "component:x"',
       "from" + " ".repeat(40_000) + '"component:foo"',
       "require(" + " ".repeat(40_000) + '"lodash")',
     ];
@@ -268,6 +269,8 @@ describe("checkAppletRecord, second review", () => {
     expect(scanImports(ticked).map((i) => i.source)).toEqual(["a", "component:late"]);
     // a file saved with a byte-order mark still starts with its import
     expect(usesNote("\uFEFFimport { Note } from 'parachute';")).toBe(true);
+    // nor after a `/*` that never closes (a regex's)
+    expect(importsOf(`const glob = /[/*]/;\nimport Card from "component:card";\n`)).toEqual(["card"]);
     // prose is not an import statement
     expect(scanImports(`export default () => <p>We import notes from 'Inbox' daily</p>;`)).toEqual([]);
     expect(scanImports(`import { Page } from "parachute"; import Card from "component:card"\n  import * as P from "parachute"`).map((i) => i.clause))
