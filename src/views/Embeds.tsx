@@ -47,6 +47,7 @@ import { effectiveThemeNow, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import { clientFor, keptClientFor } from "../vault/client";
+import { onFresh } from "../vault/readCache";
 import { endedSaying, failureOf, settled, signInAgainHref } from "../vault/failure";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { originOf, listVaults, hostOf, type VaultRecord } from "../vault/store";
@@ -65,7 +66,8 @@ export const EMBED_MIN = 40, EMBED_MAX = 2000, PAGE_MAX = 20_000;
 /** What an embed holds: a component, or an applet (docs/design/EMBED.md "An applet in a page"), as its frame runs it:
  *  its rules, what it may ask of the app (embeds.ts EMBED_APP_WORDS), the props it takes, and what it imports. */
 type Found = { what: "component" | "applet"; rec: VaultRecord; whose: Whose; noteId: string; path: string; kind: CodeKind; source: string;
-  id: string; name: string; glyph: string; allow: Rule[]; app: AppWord[]; props: Record<string, PropKind>; imports: Imported[]; pointer: PointerNote | null };
+  id: string; name: string; glyph: string; allow: Rule[]; app: AppWord[]; props: Record<string, PropKind>; imports: Imported[]; pointer: PointerNote | null;
+  /** the id or path its record was read by: the hub's answer to that read, when it differs from the copy, finds it again */ readAs: string };
 type Place =
   | { state: "reading" }
   | { state: "held" }
@@ -80,8 +82,10 @@ type Place =
 const theirsOf = (p: Place) => p.state === "found" && p.found.whose !== "mine";
 
 /** Find what an embed names: a pointer in the home vault (by id or path), else a component or an applet in the host's
- *  vault. Its record is read from what this device kept when the hub can't be reached (vault/client.ts keptClientFor):
- *  it runs only while its code is what its grant allowed, so a page works offline as far as what it shows was kept. */
+ *  vault. Its record is read as the list of applets reads its own (vault/client.ts keptClientFor): the copy this device
+ *  kept, the hub asked behind it, and found again when the hub's answer differs (EmbedPlace, `onFresh`), so a change
+ *  there asks again. It runs only while its code is what its grant allowed, so a page works offline as far as what it
+ *  shows was kept. */
 async function find(host: VaultRecord, embed: Embed): Promise<Place> {
   const pointers = await readPointers().catch(() => [] as PointerNote[]);
   const named = pointers.find((p) => p.noteId === embed.record || stripExt(p.path) === stripExt(embed.record)) ?? null;
@@ -117,7 +121,7 @@ async function find(host: VaultRecord, embed: Embed): Promise<Place> {
   if (applet ? ext !== "tsx" && ext !== "jsx" && ext !== "html" : ext !== "tsx" && ext !== "jsx") return { state: "invalid", name, why: applet ? "an applet is TSX, JSX or HTML" : "a component is TSX or JSX" };
   const source = n.content ?? "";
   if (whose !== "mine" && source.length > MAX_CODE_CHARS) return { state: "invalid", name, why: "its code is bigger than one from someone else's vault may be" };
-  const base = { rec, whose, noteId: n.id, path: n.path ?? "", kind: ext as CodeKind, source, pointer: named };
+  const base = { rec, whose, noteId: n.id, path: n.path ?? "", kind: ext as CodeKind, source, pointer: named, readAs: ref };
   let found: Found;
   if (applet) {
     // read as the list of applets reads it (discovery.ts): someone else's asks nothing of the app
@@ -178,9 +182,18 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const [, bump] = useState(0);
   const placeEl = useRef<HTMLDivElement>(null);
   const subject = embedSubject(host.key, hostNote, embed.name, place.state === "found" ? place.found.rec.key : "");
+  // the hub's answer to the read of its record differs from the copy it was found by: found again, in place
+  const [fresh, setFresh] = useState(0);
+  const again = useRef(false);
+  const readBy = place.state === "found" ? { vault: place.found.rec.key, ref: place.found.readAs } : null;
+  useEffect(() => readBy ? onFresh((vault, read) => {
+    if (vault === readBy.vault && new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id") === readBy.ref) { again.current = true; setFresh((n) => n + 1); }
+  }) : undefined, [readBy?.vault, readBy?.ref]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let on = true;
-    setPlace({ state: "reading" }); setKeys(null); setBroke(null);
+    // found again (fresh): what is on the page stays until what was found replaces it
+    if (!again.current) { setPlace({ state: "reading" }); setKeys(null); setBroke(null); }
+    again.current = false;
     void find(host, embed).then(async (p) => {
       if (!on) return;
       // something from someone else's vault that the host's card didn't name (its pointer changed since): not run
@@ -196,7 +209,7 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
       if (on) setPlace(p);
     });
     return () => { on = false; };
-  }, [host.key, hostNote, embed.name, embed.record, JSON.stringify(embed.props)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [host.key, hostNote, embed.name, embed.record, JSON.stringify(embed.props), fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const found = place.state === "found" ? place.found : null;
   const status = found && keys ? grants.status(subject, keys.scope, keys.hash) : "none";
@@ -339,7 +352,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
     let on = true;
     void buildPage(found.kind, found.source, found.imports, name).then((b) => { if (on) setPage(b.ok ? { ok: true, html: b.page } : b); });
     return () => { on = false; };
-  }, [found.source, found.kind, found.imports, name]);
+  }, [found.source, found.kind, found.imports.map((i) => `${i.id}=${i.hash}`).join(), name]); // eslint-disable-line react-hooks/exhaustive-deps
   const router = useMemo(() => {
     const deps = vaultDeps(clientFor(found.rec), keptClientFor(found.rec));
     // the shell watches its own calls to that vault: a refusal of this device, or a hub that can't be reached
@@ -368,7 +381,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
   }, [found.rec.key, found.noteId]); // eslint-disable-line react-hooks/exhaustive-deps
   const ready = useMemo(() => ({ applet: { id: found.id, name }, props, page: { sized: true } }), [found.id, name, JSON.stringify(props)]); // eslint-disable-line react-hooks/exhaustive-deps
   // what its card allowed: its rules, in its own vault
-  const grant = useMemo(() => resolvedOf({ allow: found.allow } as Manifest), [found.allow]);
+  const grant = useMemo(() => resolvedOf({ allow: found.allow } as Manifest), [JSON.stringify(found.allow)]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!page) return <p className="quiet embed-said">Opening…</p>;
   if (!page.ok) return <p className="embed-said error" role="alert">«{name}» can't run: its code doesn't compile: {page.error}.</p>;
   return <EmbedIframe html={page.html} name={name} router={router} grant={grant} ready={ready} height={height} props={props} onPageStopped={onPageStopped} frameEl={frameEl} />;
