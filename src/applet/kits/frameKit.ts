@@ -1317,6 +1317,9 @@ export const FRAME_KIT = String.raw`(function () {
     notice.appendChild(x);
     if (!notice.parentNode) document.body.appendChild(notice);
   });
+  // a raw HTML applet that draws .pa-page itself marks <html> without :has() (screen.tsx handles React Pages)
+  function syncPage() { if (document && document.documentElement && document.documentElement.classList && typeof document.querySelector === "function" && document.querySelector(".pa-page")) document.documentElement.classList.add("pa-has-page"); }
+  if (document && document.readyState === "loading" && typeof document.addEventListener === "function") document.addEventListener("DOMContentLoaded", syncPage, { once: true }); else syncPage();
   Object.freeze(uni.theme);
   var kit = Object.freeze(uni);
   Object.defineProperty(window, "uni", { value: kit, writable: false, configurable: false });

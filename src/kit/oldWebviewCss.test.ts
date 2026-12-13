@@ -16,23 +16,10 @@ import { cssOf, DEFAULT_THEME, onScreen, tokensOf } from "../theme/theme";
 import { unguardedModernCss } from "./oldWebviewCss.testlib";
 
 /** The :has() rules the kit ships unguarded today, each dropped whole by a WebView before Chromium 105, with what that
- *  WebView draws instead. A new one fails the test: guard it in `@supports selector(:has(a))`, or add it here with its
- *  reason. Seen on the bench (docs/BENCH.md, `webview=old`): text-only rows sit one empty mark column (50px) in. */
-const KNOWN_HAS: Record<string, string> = {
-  // frameCss.ts FRAME_PAGE: the frame's column; dropped, the body keeps the browser's own 8px margin
-  ":where(html:not(:has(.pa-page)):not(:has(> body > #root:empty))) > :where(body)": "no page column: the browser's 8px margin",
-  ".pa-list:has(.pa-row-mark) .pa-row::after": "a row's hairline runs under the mark instead of starting after it",
-  ".pa-row:not(:has(.pa-row-mark))": "a text-only row keeps the empty 38px mark column (its text indented 50px)",
-  ".pa-row:not(:has(.pa-row-mark)) .pa-row-title, .pa-row:not(:has(.pa-row-mark)) .pa-row-meta": "the same: title and meta in column 2",
-  ".pa-row:not(:has(.pa-row-mark)) .pa-row-aside": "the same: the aside in column 3",
-  ".pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark))": "already the default columns: nothing changes",
-  ".pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) :is(.pa-row-title, .pa-row-meta)": "already the default: nothing changes",
-  ".pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) .pa-row-aside": "already the default: nothing changes",
-  ".pa-list:has(.pa-row-mark) li.pa-has-action::after": "a row with an action's hairline runs under the mark",
-  ":root:has(.pa-page) body": "a Page keeps the body's 8px margin and the base sheet's background",
-  ".pa-tabs + .pa-list:not(:has(> .pa-list-label:not(.pa-unseen))) ul": "a list under tabs keeps its top border (a double line)",
-  ".pa-list .pa-row:has(> .pa-row-go)": "a row with a › keeps its plain padding (the › may touch the aside)",
-};
+ *  WebView draws instead. Target is empty: every layout rule works via explicit classes, and any progressive-enhancement
+ *  `:has()` fallback for raw non-React HTML is guarded inside `@supports selector(:has(a))`. A new unguarded `:has()`
+ *  fails the test. */
+const KNOWN_HAS: Record<string, string> = {};
 
 type Shipped = { head: string; embed: string; note: string; failure: string };
 let shipped: Shipped;
@@ -68,7 +55,8 @@ describe("the CSS inside every applet frame, on an older WebView (Daylight DC-1)
   it("is the real thing: the kit's sheets, the column and the note renderer's sheet, not the test build's empty strings", () => {
     expect(shipped.head.length).toBeGreaterThan(50_000);
     expect(shipped.head).toContain(".pa-row");
-    expect(shipped.head).toContain(":has(.pa-page)");
+    expect(shipped.head).toContain(".pa-has-page");
+    expect(shipped.head).toContain(".pa-empty-root");
     expect(shipped.note.length).toBeGreaterThan(1_000);
     expect(shipped.failure).toContain(".parachute-error");
   });

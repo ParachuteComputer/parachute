@@ -15,8 +15,10 @@ export const LAYERS = "@layer parachute.base, parachute.parts, parachute.app;";
  *  or full-bleed layout) lays out exactly as it would in any page, and one that sets nothing gets the kit's page. An
  *  embed's frame is not a page (it is sized to what it draws, inside someone's page), nor is a page with embeds. */
 // The column is there only once the frame holds what it is for, and never under a `Page`: before a TSX applet's first
-// render the body is empty (its #root too), so the switch to a Page moves nothing already on the screen.
-const COLUMN = ":where(html:not(:has(.pa-page)):not(:has(> body > #root:empty))) > :where(body)";
+// render the body is empty (its #root too, marked `pa-empty-root` by code.ts; a Page marks `<html>` `pa-has-page` in
+// screen.tsx, and frameKit.ts marks raw HTML `.pa-page`), so the switch to a Page moves nothing already on the screen,
+// without relying on `:has()` (dropped by Chromium <105 / Daylight DC-1).
+const COLUMN = ":where(html:not(.pa-has-page):not(.pa-empty-root)) > :where(body)";
 const FRAME_PAGE = `@layer parachute.base{${COLUMN}{margin:calc(var(--pad) * .5) max(var(--pad), calc((100% - max(var(--measure, 760px), 20em)) / 2 + var(--pad))) calc(var(--pad) * 4);}}`;
 
 /** An embed's body shows the page it sits in through it, as it always did. */

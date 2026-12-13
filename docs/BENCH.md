@@ -47,7 +47,7 @@ blank band at the foot (2px at most).
 npx playwright test -c playwright.bench.config.ts
 ```
 
-It builds the page (`vite.bench.config.ts` → `dist-bench/`), serves it on port 4184 (`BENCH_PORT` to change it), and
+It builds the page (`vite.bench.config.ts` → `dist-bench/`), serves it on port 4184 (`BENCH_PORT` to change it; `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` runs it in another Chromium), and
 runs Starter, Capture, Vault and Parts × light, dark, Daylight × phone (390×844), Daylight DC-1 (600×800, with
 `webview=old`) and desktop (1440×900) × empty, sample, refused: 108 cells. Then the fixtures in `bench/fixtures/`,
 which must fail for the right reason: code that doesn't compile, an applet that throws when it draws, one that tries
@@ -85,8 +85,8 @@ this for how it draws, and read `problems` for each failing cell.
 
 - `src/kit/oldWebviewCss.test.ts` builds the CSS every frame gets (the kit's sheets, the frame's column, the note
   renderer's sheet, the failure line), as the app's build inlines it, and holds each `:has()`, `color-mix()`,
-  `light-dark()` and `dvh`/`svh`/`lvh` in it to a guard an older WebView respects. The kit's `:has()` rules that ship
-  unguarded today are listed there with what the DC-1 draws instead; a new one fails.
+  `light-dark()` and `dvh`/`svh`/`lvh` in it to a guard an older WebView respects. Zero unguarded `:has()` rules ship
+  today (`KNOWN_HAS` is empty); any new unguarded use fails.
 - `src/applet/sealMutations.test.ts` shows each guard (including the frames made by hand: the MCP view's and the bench's) of the seal and of the old WebView's CSS passing on what ships,
   then failing on one concrete break: the frame's policy without `connect-src 'none'` or `default-src 'none'`, or
   allowing eval; a frame with `allow-same-origin`, without `no-referrer`, or with the microphone not refused; a record

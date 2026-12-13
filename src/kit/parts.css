@@ -19,34 +19,37 @@
 /* an unrendered row is guessed a little taller than a row with a meta line (about 3.9em): a guess under the real height
    leaves a scroll to the end short of it, one over is clamped by the browser */
 .pa-list li { position: relative; content-visibility: auto; contain-intrinsic-size: auto 4.2em; }
-.pa-row { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; width: 100%;
+.pa-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; width: 100%;
   min-height: var(--row); padding: calc(var(--gap) * .65) var(--pa-row-pad-x, 0px);
   border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 /* Indented divider hairline: spans full width on text-only rows, indents past 38px mark + 12px gap when icons/avatars sit */
 .pa-row::after { content: ""; position: absolute; right: var(--pa-row-pad-x, 0px); bottom: 0; left: var(--pa-row-pad-x, 0px);
   height: var(--divider-w); background: var(--line); pointer-events: none; }
-.pa-list:has(.pa-row-mark) .pa-row::after { left: calc(var(--pa-row-pad-x, 0px) + 50px); }
+.pa-list.pa-has-marks .pa-row::after { left: calc(var(--pa-row-pad-x, 0px) + 50px); }
 .pa-list li:last-child .pa-row::after { display: none; }
 /* Immediate crisp press highlight — zero 160ms ease lag */
 button.pa-row:active, a.pa-row:active { transition: none; background: var(--fill); }
 a.pa-row { text-decoration: none; -webkit-touch-callout: none; user-select: none; }
 div.pa-row { cursor: default; }
 /* Clean mark — no Victorian double-ring medallion border */
-.pa-row-mark { grid-row: 1 / 3; box-sizing: border-box; display: inline-grid; place-items: center; width: 38px; height: 38px;
+.pa-row-mark { grid-column: 1; grid-row: 1 / 3; box-sizing: border-box; display: inline-grid; place-items: center; width: 38px; height: 38px;
   border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control); background: var(--fill);
   color: var(--ink-muted); font: 600 var(--fs-body)/1 var(--sans); font-variant-emoji: text; }
 .pa-row-mark.pa-check { border-radius: var(--radius-pill); border: var(--border-w) solid var(--line-strong); background: var(--surface); color: var(--ink); }
 .pa-row-mark.pa-check.pa-on { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
-.pa-row-title { grid-column: 2; font: 500 var(--fs-body)/1.3 var(--sans); letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
-.pa-row-meta { grid-column: 2; font: 400 var(--fs-small)/1.35 var(--sans); color: var(--ink-muted); overflow-wrap: anywhere; }
-.pa-row-aside { grid-column: 3; grid-row: 1; font: 400 var(--fs-label)/1.2 var(--sans); color: var(--ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pa-row:not(:has(.pa-row-mark)) { grid-template-columns: minmax(0, 1fr) auto; }
-.pa-row:not(:has(.pa-row-mark)) .pa-row-title, .pa-row:not(:has(.pa-row-mark)) .pa-row-meta { grid-column: 1; }
-.pa-row:not(:has(.pa-row-mark)) .pa-row-aside { grid-column: 2; }
-/* in a list where some rows have a mark, a row without one keeps the marks' column, so every title lines up */
-.pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) { grid-template-columns: 38px minmax(0, 1fr) auto; }
-.pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) :is(.pa-row-title, .pa-row-meta) { grid-column: 2; }
-.pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) .pa-row-aside { grid-column: 3; }
+.pa-row-title { grid-column: 1; font: 500 var(--fs-body)/1.3 var(--sans); letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+.pa-row-meta { grid-column: 1; font: 400 var(--fs-small)/1.35 var(--sans); color: var(--ink-muted); overflow-wrap: anywhere; }
+.pa-row-aside { grid-column: 2; grid-row: 1; font: 400 var(--fs-label)/1.2 var(--sans); color: var(--ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Rows with a mark (or any row in a list where some rows have one) expand to 3 columns so every title lines up */
+.pa-row.pa-has-mark, .pa-list.pa-has-marks .pa-row { grid-template-columns: 38px minmax(0, 1fr) auto; }
+.pa-row.pa-has-mark :is(.pa-row-title, .pa-row-meta), .pa-list.pa-has-marks .pa-row :is(.pa-row-title, .pa-row-meta) { grid-column: 2; }
+.pa-row.pa-has-mark .pa-row-aside, .pa-list.pa-has-marks .pa-row .pa-row-aside { grid-column: 3; }
+@supports selector(:has(a)) {
+  .pa-row:has(.pa-row-mark), .pa-list:has(.pa-row-mark) .pa-row { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .pa-row:has(.pa-row-mark) :is(.pa-row-title, .pa-row-meta), .pa-list:has(.pa-row-mark) .pa-row :is(.pa-row-title, .pa-row-meta) { grid-column: 2; }
+  .pa-row:has(.pa-row-mark) .pa-row-aside, .pa-list:has(.pa-row-mark) .pa-row .pa-row-aside { grid-column: 3; }
+  .pa-list:has(.pa-row-mark) .pa-row::after { left: calc(var(--pa-row-pad-x, 0px) + 50px); }
+}
 
 .pa-card { margin: 0 0 var(--gap); padding: var(--pad); background: var(--surface); border: var(--border-w) solid var(--card-border);
   border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
@@ -97,7 +100,8 @@ div.pa-row { cursor: default; }
 /* List actions, current state, badges */
 .pa-list li.pa-has-action { display: flex; align-items: center; gap: 8px; }
 .pa-list li.pa-has-action::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: var(--divider-w); background: var(--line); pointer-events: none; }
-.pa-list:has(.pa-row-mark) li.pa-has-action::after { left: 50px; }
+.pa-list.pa-has-marks li.pa-has-action::after { left: 50px; }
+@supports selector(:has(a)) { .pa-list:has(.pa-row-mark) li.pa-has-action::after { left: 50px; } }
 .pa-list li:last-child.pa-has-action::after { display: none; }
 .pa-list li.pa-has-action > .pa-row { flex: 1; min-width: 0; }
 .pa-list li.pa-has-action > .pa-row::after { display: none; }
@@ -114,7 +118,8 @@ div.pa-row { cursor: default; }
   color: var(--ink); font: 500 var(--fs-small) var(--sans); cursor: pointer; }
 
 /* The screen parts (screen.tsx): clean OKLCH ground, Fraunces naming the place once at the top */
-:root:has(.pa-page) body { margin: 0; background: var(--ground); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); }
+:root.pa-has-page body { margin: 0; background: var(--ground); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); }
+@supports selector(:has(a)) { :root:has(.pa-page) body { margin: 0; background: var(--ground); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); } }
 .pa-page { box-sizing: border-box; max-width: max(var(--measure), 20em); margin: 0 auto; padding: calc(var(--pad) * .5) var(--pad) calc(var(--pad) * 4); color: var(--ink); }
 .pa-page.pa-wide { max-width: 1240px; }
 :where(.pa-page) :where(button, input, textarea) { font: inherit; color: inherit; }
@@ -253,7 +258,8 @@ select.pa-finput { appearance: auto; }
 .pa-row-aside, .pa-badge, .pa-tcount, .pa-days figcaption, .pa-tabs { font-variant-numeric: tabular-nums; }
 .pa-list + .pa-list { margin-top: calc(var(--gap) * 1.6); }
 .pa-grid > .pa-list + .pa-list { margin-top: 0; }
-.pa-tabs + .pa-list:not(:has(> .pa-list-label:not(.pa-unseen))) ul { border-top: 0; }
+.pa-tabs + .pa-list:not(.pa-has-label) ul { border-top: 0; }
+@supports selector(:has(a)) { .pa-tabs + .pa-list:has(> .pa-list-label:not(.pa-unseen)) ul { border-top: var(--divider-w) solid var(--line); } }
 .pa-wide > :is(.pa-field, .pa-search, .pa-write) { max-width: var(--measure); }
 .pa-row .pa-days { margin: 0; }
 
@@ -328,7 +334,8 @@ select.pa-finput { appearance: auto; }
 
 /* Row disclosure, Choice segmented control, Said confirmation */
 @layer parachute.parts {
-.pa-list .pa-row:has(> .pa-row-go) { position: relative; padding-inline-end: var(--s5, 24px); }
+.pa-list .pa-row.pa-has-go { position: relative; padding-inline-end: var(--s5, 24px); }
+@supports selector(:has(a)) { .pa-list .pa-row:has(> .pa-row-go) { position: relative; padding-inline-end: var(--s5, 24px); } }
 .pa-row-go { position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%); color: var(--ink-muted); opacity: .75; }
 .pa-choice { margin: 0 0 var(--s3, 12px); }
 .pa-choice-label { display: block; margin: 0 0 5px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }

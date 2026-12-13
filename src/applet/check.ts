@@ -4,7 +4,7 @@
 // network. scripts/check-applet.ts runs it from the command line (through vite-node, which reads the app's modules).
 import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.ts";
 import { readApplet, type AppletEntry } from "./discovery.ts";
-import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, stringsAfter } from "./imports.ts";
+import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, stringsAfter } from "./imports.ts";
 import { PART_LEVEL, PART_NAMES } from "./kits/partLevel.ts";
 import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
@@ -42,16 +42,15 @@ export function requiresOf(js: string): string[] {
 }
 
 /** Does the compiled module set a default export (`exports.default = …`, `exports. default = …`, `export { x as default } from`)? */
-const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_createNamedExportFrom\([^,]+,\s*'default'/.test(js);
+const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_createNamedExportFrom\([^,]{1,200},\s*'default'/.test(js);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Imported local identifiers (excluding `import type`). */
+/** Imported local identifiers (excluding `import type`). Linear-time scan via scanImports. */
 function importedNames(clean: string): string[] {
   const out: string[] = [];
-  for (const m of clean.matchAll(/^\s*import\s*([^;]+?)\s*from\s*["'][^"']+["'];?/gm)) {
-    if (/^type\s+/.test(m[1])) continue;
-    const spec = m[1];
+  for (const { clause: spec } of scanImports(clean)) {
+    if (!spec || /^type(?:\s|\{)/.test(spec)) continue;
     const braces = /\{([^}]*)\}/.exec(spec);
     if (braces) {
       for (const part of braces[1].split(",")) {
@@ -75,15 +74,23 @@ function topLevelDeclared(clean: string): string[] {
  *  `Ns.Part` through a namespace import. Either may fall back on an older app with `??`. */
 function kitPartsImported(clean: string): { part: string; as: string }[] {
   const out: { part: string; as: string }[] = [];
-  for (const m of clean.matchAll(/import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\*\s*as\s+([A-Za-z_$][\w$]*)\s*from\s*["']parachute["']/g)) {
-    for (const part of PART_NAMES) if (new RegExp(`(^|[^\\w$.])${escapeRe(m[1])}\\s*\\.\\s*${part}\\b`).test(clean)) out.push({ part, as: `${m[1]}.${part}` });
-  }
-  for (const m of clean.matchAll(/import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]*)\}\s*from\s*["']parachute["']/g)) {
-    for (const raw of m[1].split(",")) {
-      const p = raw.trim();
-      if (!p || /^type\s+/.test(p)) continue;
-      const [part, as] = p.split(/\s+as\s+/);
-      if ((PART_NAMES as readonly string[]).includes(part)) out.push({ part, as: (as ?? part).trim() });
+  for (const { clause, source } of scanImports(clean)) {
+    if (source !== "parachute" || /^type(?:\s|\{)/.test(clause)) continue;
+    const ns = /(?:^|,)\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s*$/.exec(clause);
+    if (ns) {
+      for (const part of PART_NAMES) {
+        if (new RegExp(`(^|[^\\w$.])${escapeRe(ns[1])}\\s*\\.\\s*${part}\\b`).test(clean)) out.push({ part, as: `${ns[1]}.${part}` });
+      }
+      continue;
+    }
+    const braces = /\{([^}]*)\}/.exec(clause);
+    if (braces) {
+      for (const raw of braces[1].split(",")) {
+        const p = raw.trim();
+        if (!p || /^type\s+/.test(p)) continue;
+        const [part, as] = p.split(/\s+as\s+/);
+        if ((PART_NAMES as readonly string[]).includes(part)) out.push({ part, as: (as ?? part).trim() });
+      }
     }
   }
   return out;
