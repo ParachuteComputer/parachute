@@ -92,6 +92,10 @@ describe("vault.attachments, .part manifest collapse, and includeAttachments (T-
     ],
   };
 
+  it("a file listed with the name it came with (original_name, T-700 R2) shows by it, not by its stored path", () => {
+    const [a] = normalizeAttachments([{ id: "a1", path: "2026-12-12/1765-5f3c0a9e.bin", mimeType: "application/octet-stream", metadata: { original_name: "firmware.bin" } }]);
+    expect(a).toMatchObject({ name: "firmware.bin", path: "2026-12-12/1765-5f3c0a9e.bin" });
+  });
   it("collapses legacy .part upload manifests into a single logical Attachment", () => {
     const raw = [
       { id: "att-owl", path: OWL, mimeType: "image/png", size: 1234, metadata: { width: 640, height: 480 } },

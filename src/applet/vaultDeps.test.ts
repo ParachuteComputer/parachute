@@ -1,4 +1,5 @@
 // The asks the vault module's deps make, on surface-client's real VaultClient: what goes over the wire.
+import { Blob as NodeBlob } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { VaultClient } from "@openparachute/surface-client";
 import { vaultDeps, sendRecordingTo } from "./vaultDeps";
@@ -35,6 +36,35 @@ describe("attach", () => {
       addAttachment: async (_id: string, a: { path: string; mimeType: string }) => ({ id: "a1", ...a }) } as unknown as VaultClient;
     await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, type, false, { name: given });
     expect(names).toEqual([stored]);
+  });
+});
+
+describe("a file keeps the name it came with (T-700 R2: original_name)", () => {
+  it("a picked file in one piece is attached with its name: the hub's clean copy, else the file's own", async () => {
+    for (const [said, expected] of [["firmware.bin", "firmware.bin"], [undefined, "firmware.bin"]] as const) {
+      const attached: Record<string, unknown>[] = [];
+      const c = {
+        getNote: async (id: string) => ({ id, path: "Lab/Board", content: "", tags: [], metadata: {}, updatedAt: "1" }),
+        updateNote: async () => ({}),
+        listAttachments: async () => [],
+        uploadStorageFile: async (f: File) => ({ path: `2026-12-12/1-5f3c0a9e.bin`, ...(said ? { original_name: said } : {}), size: f.size }),
+        addAttachment: async (_id: string, a: Record<string, unknown>) => { attached.push(a); return { id: "a1", ...a }; },
+      } as unknown as VaultClient;
+      // (node's Blob: jsdom's has no arrayBuffer)
+      const file = new NodeBlob([new Uint8Array([1, 2, 3, 4])], { type: "application/octet-stream" }) as unknown as File;
+      await vaultDeps(c).upload!("r1", { name: "firmware.bin", type: "application/octet-stream", size: 4, file }, () => {}, () => false);
+      expect(attached).toEqual([{ path: "2026-12-12/1-5f3c0a9e.bin", mimeType: "application/octet-stream", original_name: expected }]);
+    }
+  });
+  it("bytes an applet attaches with a name go with original_name (the hub's, with the extension it stored it by)", async () => {
+    const attached: Record<string, unknown>[] = [];
+    const c = { uploadStorageFile: async (f: File) => ({ path: "2026-12-12/1-ab12.png", original_name: f.name }),
+      addAttachment: async (_id: string, a: Record<string, unknown>) => { attached.push(a); return { id: "a1", ...a }; } } as unknown as VaultClient;
+    await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, "image/png", false, { name: "Owl sketch" });
+    expect(attached[0]).toMatchObject({ original_name: "Owl sketch.png", metadata: { name: "Owl sketch" } });
+    // no name given: none sent (a voice note is named by its note)
+    await vaultDeps(c).attach!("r1", new Uint8Array([1, 2, 3, 4]).buffer, "audio/webm", false);
+    expect(attached[1]).not.toHaveProperty("original_name");
   });
 });
 
