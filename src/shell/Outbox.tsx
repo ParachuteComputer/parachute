@@ -53,6 +53,20 @@ export function OutboxLine() {
   );
 }
 
+/** The sheet's first line, true to what is in it (T-700 R2): what waits by itself goes when the vault can be reached;
+ *  what a vault refused (a sign-in that reads only, or was refused: 401/403) goes only once the person signs in again
+ *  with write, and what it refused for good, or that changed meanwhile, only once they say what to do. */
+export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly OutboxItem[]): string {
+  const signIn = needs.some((i) => i.state === "needs-sign-in");
+  if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
+  if (!waiting.length) return signIn && needs.every((i) => i.state === "needs-sign-in")
+    ? "Kept on this device. It goes once you sign in again with write access."
+    : "Kept on this device. What needs you goes only once you choose what to do with it.";
+  return signIn
+    ? "Kept on this device. What waits goes when your vault can be reached; what needs a sign-in, once you sign in again with write access."
+    : "Kept on this device. What waits goes when your vault can be reached; what needs you, once you choose what to do with it.";
+}
+
 /** Waiting to send: what waits, what needs the person, what went this week. */
 export function OutboxSheet({ onClose }: { onClose: () => void }) {
   const items = useOutbox();
@@ -64,7 +78,7 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
     <div className="sheet-scrim sheet-over-frames" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet outbox-sheet" role="dialog" aria-modal="true" aria-label="Waiting to send">
         <h2>Waiting to send</h2>
-        <p className="quiet">Kept on this device. It goes to your vault when it can be reached.</p>
+        <p className="quiet">{outboxHeader(waiting, needs)}</p>
         {needs.length > 0 && (
           <section aria-label="Needs you">
             <h3>Needs you</h3>
