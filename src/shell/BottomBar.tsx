@@ -52,7 +52,7 @@ export default function BottomBar() {
   const here = (href: string) => pathname === href;
   const [askedApp, setAskedApp] = useState<AppPlace | null>(null);
   const [askedGroup, setAskedGroup] = useState<{ index: number; first: boolean; last: boolean } | null>(null);
-  const [askedMember, setAskedMember] = useState<{ entry: Entry; index: number; first: boolean; last: boolean } | null>(null);
+  const [askedMember, setAskedMember] = useState<{ entry: Entry; index: number; group: string; first: boolean; last: boolean } | null>(null);
   // the group whose panel is open (a phone's), and its spot, which takes focus back when it closes
   const [opened, setOpened] = useState<{ index: number; anchor: HTMLElement } | null>(null);
   const wide = useWide();
@@ -73,7 +73,8 @@ export default function BottomBar() {
       // a place reached with Tab scrolls clear of them too
       el.style.scrollPaddingInlineEnd = `${held + 8}px`;
       if (el.scrollWidth <= el.clientWidth) return;
-      const cur = el.querySelector<HTMLElement>('.home-bar-place[aria-current="page"]');
+      // (a group's spot, lit while one of its members is in front, stands for it)
+      const cur = el.querySelector<HTMLElement>('.home-bar-place[aria-current="page"], .home-bar-groupspot.lit');
       if (!cur || cur.closest(".home-bar-held")) return;
       const view = el.clientWidth - held;
       const left = cur.offsetLeft, right = left + cur.offsetWidth;
@@ -120,13 +121,13 @@ export default function BottomBar() {
         {bar.spots.map((sp, k) => (sp.kind === "one"
           ? ("href" in sp.entry
             ? <Place key={sp.entry.href} item={item(sp.entry)} current={here(sp.entry.href)} onHold={() => setAsked(item(sp.entry as Pin))} />
-            : <AppPlaceLink key={JSON.stringify(sp.entry)} place={sp.entry} notes={notes} pathname={pathname} onHold={() => setAskedApp(sp.entry as AppPlace)} />)
+            : <AppPlaceLink key={JSON.stringify(sp.entry)} place={sp.entry} notes={notes} pathname={pathname} onHold={() => { if (!bundle.live) setAskedApp(sp.entry as AppPlace); }} />)
           // a group: on a wide window an open heading with its members under it; on a phone one spot that opens its panel
           : wide
             ? <div key={`g${sp.index}`} className="home-bar-group" role="group" aria-label={sp.group.name}>
                 <GroupHeading group={sp.group} onHold={() => setAskedGroup({ index: sp.index, first: k === 0, last: k === bar.spots.length - 1 })} />
                 {sp.members.map((m, j) => <Member key={itemKey(m)} entry={m} face={faceOf(m)} current={isHere(m)} className="home-bar-place home-bar-member"
-                  onHold={() => setAskedMember({ entry: m, index: sp.index, first: j === 0, last: j === sp.members.length - 1 })} />)}
+                  onHold={() => setAskedMember({ entry: m, index: sp.index, group: sp.group.name, first: j === 0, last: j === sp.members.length - 1 })} />)}
               </div>
             : <GroupSpot key={`g${sp.index}`} group={sp.group} members={sp.members} here={isHere} open={opened?.index === sp.index} faceOf={faceOf}
                 onOpen={(el) => setOpened((o) => (o?.index === sp.index ? null : { index: sp.index, anchor: el }))}
@@ -145,12 +146,20 @@ export default function BottomBar() {
       </nav>
       {openGroup && openGroup.kind === "group" && <GroupPanel group={openGroup.group} members={openGroup.members} anchor={opened!.anchor} faceOf={faceOf} here={isHere}
         onClose={(back) => { const a = opened?.anchor; setOpened(null); if (back) a?.focus(); }}
-        onHoldMember={(m) => { const j = openGroup.members.indexOf(m); setAskedMember({ entry: m, index: openGroup.index, first: j === 0, last: j === openGroup.members.length - 1 }); }} />}
+        onTile={(e) => {
+          // a tile is a place on the bar: the one in front goes to its top, another lands as a bar tap does
+          const tile = (e.target as Element).closest(".group-tile");
+          if (!tile) return;
+          const m = e as React.MouseEvent;
+          if (tile.getAttribute("aria-current") === "page" && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); setOpened(null); toTop(); return; }
+          fromTab();
+        }}
+        onHoldMember={(m) => { const j = openGroup.members.indexOf(m); setAskedMember({ entry: m, index: openGroup.index, group: openGroup.group.name, first: j === 0, last: j === openGroup.members.length - 1 }); }} />}
       {asked && <PlaceSheet item={asked} first={movable[0] === itemKey(asked)} last={movable.at(-1) === itemKey(asked)} spots={bar.spots} faceOf={faceOf} canGroup={!bundle.live} onClose={() => setAsked(null)} />}
       {askedApp && <AppPlaceSheet entry={askedApp} face={faceOf(askedApp)} spots={bar.spots} faceOf={faceOf} onClose={() => setAskedApp(null)} />}
       {askedGroup && opened === null && (() => { const sp = bar.spots.find((x) => x.kind === "group" && x.index === askedGroup.index); return sp && sp.kind === "group"
         ? <GroupSheet group={sp.group} index={sp.index} first={movable[0] === `g${sp.index}`} last={movable.at(-1) === `g${sp.index}`} onClose={() => setAskedGroup(null)} /> : null; })()}
-      {askedMember && <MemberSheet entry={askedMember.entry} face={faceOf(askedMember.entry)} index={askedMember.index} first={askedMember.first} last={askedMember.last} onClose={() => { setAskedMember(null); setOpened(null); }} />}
+      {askedMember && <MemberSheet entry={askedMember.entry} face={faceOf(askedMember.entry)} index={askedMember.index} group={askedMember.group} first={askedMember.first} last={askedMember.last} onClose={() => { setAskedMember(null); setOpened(null); }} />}
       {askedNew && <NewSheet place={askedNew} canPin={!bundle.live} onClose={() => setAskedNew(null)} />}
     </>
   );

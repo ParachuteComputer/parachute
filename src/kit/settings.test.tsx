@@ -276,6 +276,20 @@ describe("useSettings, the first time an applet runs", () => {
       expect(vault.createRecord).not.toHaveBeenCalled();
     }
   });
+  it("a save of the person's that lands first stands: the first write never writes over a record", async () => {
+    may(true);
+    // the person's own save reaches the vault while the first write is on its way
+    const create = vault.createRecord.getMockImplementation()!;
+    vault.createRecord.mockImplementationOnce(async (o) => {
+      vault.recs.set(o.path, { id: "mine", path: o.path, updatedAt: "t0", fields: { chips: ["mine"] }, body: "" });
+      return create(o);
+    });
+    render(<First initialSave={() => STARTS} />);
+    await vi.waitFor(() => expect(vault.createRecord).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vault.recs.get("Parachute/Settings/Capture")!.fields).toEqual({ chips: ["mine"] });
+    expect(vault.updateRecord).not.toHaveBeenCalled();
+  });
   it("in an older app (no mayKeepSettings), with initialSave false, or when the record is there: nothing written", async () => {
     render(<First initialSave={() => STARTS} />);
     await screen.findByText("task,book default");

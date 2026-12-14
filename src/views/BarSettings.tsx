@@ -63,13 +63,13 @@ export default function BarSettings() {
             <div className="line">
               <span>{sp.group.glyph && <span aria-hidden="true"><Glyph g={sp.group.glyph} /> </span>}<b>{sp.group.name}</b> <span className="quiet small">group</span></span>
               {!bundle.live && <span className="bar-pin-acts">
-                <button type="button" className="quiet-button" aria-label={`Move ${sp.group.name} up`} aria-disabled={ends(`g${sp.index}`).first} onClick={() => !ends(`g${sp.index}`).first && act(() => moveSpot({ group: sp.index }, -1))}>↑</button>
-                <button type="button" className="quiet-button" aria-label={`Move ${sp.group.name} down`} aria-disabled={ends(`g${sp.index}`).last} onClick={() => !ends(`g${sp.index}`).last && act(() => moveSpot({ group: sp.index }, 1))}>↓</button>
+                <button type="button" className="quiet-button" aria-label={`Move ${sp.group.name} up`} aria-disabled={ends(`g${sp.index}`).first} onClick={() => !ends(`g${sp.index}`).first && act(() => moveSpot({ group: { index: sp.index, name: sp.group.name } }, -1))}>↑</button>
+                <button type="button" className="quiet-button" aria-label={`Move ${sp.group.name} down`} aria-disabled={ends(`g${sp.index}`).last} onClick={() => !ends(`g${sp.index}`).last && act(() => moveSpot({ group: { index: sp.index, name: sp.group.name } }, 1))}>↓</button>
                 <button type="button" className="quiet-button" onClick={() => { setRenaming(sp.index); setNewName(sp.group.name); }}>Rename</button>
-                <button type="button" className="quiet-button" aria-label={`Ungroup ${sp.group.name}`} onClick={() => act(() => ungroup(sp.index))}>Ungroup</button>
+                <button type="button" className="quiet-button" aria-label={`Ungroup ${sp.group.name}`} onClick={() => act(() => ungroup({ index: sp.index, name: sp.group.name }))}>Ungroup</button>
               </span>}
             </div>
-            {renaming === sp.index && <form className="group-name-form bar-inline" onSubmit={(e) => { e.preventDefault(); act(() => renameGroup(sp.index, newName).then(() => setRenaming(null))); }}>
+            {renaming === sp.index && <form className="group-name-form bar-inline" onSubmit={(e) => { e.preventDefault(); act(() => renameGroup({ index: sp.index, name: sp.group.name }, newName).then(() => setRenaming(null))); }}>
               <label className="sr-only" htmlFor={`rename-${sp.index}`}>Name of the group</label>
               <input id={`rename-${sp.index}`} autoFocus maxLength={GROUP_NAME_MAX} value={newName} onChange={(e) => setNewName(e.target.value)} />
               <span><button type="submit" className="quiet-button" disabled={!newName.trim()}>Save</button> <button type="button" className="quiet-button" onClick={() => setRenaming(null)}>Cancel</button></span>
@@ -79,9 +79,9 @@ export default function BarSettings() {
                 <li key={itemKey(m)} className="line">
                   <span><span aria-hidden="true"><Glyph g={glyph(m)} /></span> {name(m)}</span>
                   {!bundle.live && <span className="bar-pin-acts">
-                    <button type="button" className="quiet-button" aria-label={`Move ${name(m)} up in ${sp.group.name}`} aria-disabled={j === 0} onClick={() => j > 0 && act(() => moveMember(sp.index, itemKey(m), -1))}>↑</button>
-                    <button type="button" className="quiet-button" aria-label={`Move ${name(m)} down in ${sp.group.name}`} aria-disabled={j === sp.members.length - 1} onClick={() => j < sp.members.length - 1 && act(() => moveMember(sp.index, itemKey(m), 1))}>↓</button>
-                    <button type="button" className="quiet-button" aria-label={`Take ${name(m)} out of ${sp.group.name}`} onClick={() => act(() => takeOut(sp.index, itemKey(m)))}>Take out</button>
+                    <button type="button" className="quiet-button" aria-label={`Move ${name(m)} up in ${sp.group.name}`} aria-disabled={j === 0} onClick={() => j > 0 && act(() => moveMember({ index: sp.index, name: sp.group.name }, itemKey(m), -1))}>↑</button>
+                    <button type="button" className="quiet-button" aria-label={`Move ${name(m)} down in ${sp.group.name}`} aria-disabled={j === sp.members.length - 1} onClick={() => j < sp.members.length - 1 && act(() => moveMember({ index: sp.index, name: sp.group.name }, itemKey(m), 1))}>↓</button>
+                    <button type="button" className="quiet-button" aria-label={`Take ${name(m)} out of ${sp.group.name}`} onClick={() => act(() => takeOut({ index: sp.index, name: sp.group.name }, itemKey(m)))}>Take out</button>
                   </span>}
                 </li>))}
             </ol>

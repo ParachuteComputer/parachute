@@ -46,6 +46,8 @@ export type Settings<T> = {
   read(): Promise<{ values: T; saved: boolean }>;
   /** Keeps these choices in the record (made the first time). Resolves what was kept. */
   save(values: T): Promise<T>;
+  /** The first write, only where there is none yet (useSettings `initialSave`): null when one was there or it failed. */
+  first?(values: T): Promise<T | null>;
   /** The body the record is given for these choices. */
   body(values: T): string;
 };
@@ -166,7 +168,14 @@ export function settings<T extends Record<string, unknown>>(name: string, defaul
       } catch (e) { if (!conflict(e) || tries >= 2) throw e; }
     }
   };
-  return { path, read, save, body };
+  /** The first write (useSettings `initialSave`): only where there is no record yet, never over one (a save of the
+   *  person's that got there first stands). null: not written. */
+  const first = async (values: T): Promise<T | null> => {
+    if (await findExisting().catch(() => true)) return null;
+    const fields = choicesOf(defaults, values);
+    try { await store.create({ path, body: body(fields), fields }); return fields; } catch { return null; }
+  };
+  return { path, read, save, body, first };
 }
 /** The store for a vault reached through `vaults`: `settings("Capture", d, { store: settings.vaults(key) })`. */
 settings.vaults = vaultsStore;
@@ -211,10 +220,9 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
     const v = kit()?.vault;
     if (typeof v?.mayKeepSettings !== "function" || !(await v.mayKeepSettings().catch(() => false)) || saves.current !== at) return;
     const values = typeof initial === "function" ? (initial as () => T)() : initial ?? defaults;
-    try {
-      const kept = await s.current!.s.save(values);
-      if (saves.current === at) setState({ name, values: kept, ready: true, saved: true, error: null });
-    } catch { /* not written: its choices stay the defaults until the person saves */ }
+    // (a save of the person's meanwhile is theirs: this one never writes over a record, and shows nothing once one began)
+    const kept = await s.current!.s.first?.(values).catch(() => null);
+    if (kept && saves.current === at) setState({ name, values: kept, ready: true, saved: true, error: null });
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { first.current = false; void readNow().then((saved) => (saved === false ? materialize(saves.current) : undefined)); }, [readNow, materialize]);
   // a read the app answered from what it kept, and the vault's answer differs (one saved on another device, by an AI):

@@ -48,10 +48,15 @@ describe("reading setups under their three names", () => {
     expect(writes(v)).toEqual([]);
   });
 
-  it("the settings note's choice: `setup` first, then the older `app` and `bundle`", async () => {
+  it("the settings note's choice: `setup` while the older names agree; one an older build changed since wins", async () => {
     const { settingsFrom } = await import("./homeSettings");
-    expect(settingsFrom({ parachute: { setup: "work", bundle: "lab", app: "lab" } }).bundle).toBe("work");
-    expect(settingsFrom({ parachute: { bundle: "lab" } }).bundle).toBe("lab");
+    const choice = (p: Record<string, string>) => settingsFrom({ parachute: p }).bundle;
+    expect(choice({ setup: "work", bundle: "work", app: "work" })).toBe("work");
+    expect(choice({ setup: "work" })).toBe("work");
+    // a build from 11-20 to T-734 chose lab (it writes `bundle` and `app`); one from before 11-20 chose old (`app` only)
+    expect(choice({ setup: "work", bundle: "lab", app: "lab" })).toBe("lab");
+    expect(choice({ setup: "work", bundle: "work", app: "old" })).toBe("old");
+    expect(choice({ bundle: "lab" })).toBe("lab");
   });
 });
 
@@ -100,6 +105,21 @@ describe("writing a setup record", () => {
     expect(Object.keys(all[0].fields)).toEqual(["bundle"]);
     // the person's own words in its body are theirs
     expect(all[0].body).toBe("My own words about my bar.");
+  });
+
+  it("on schema 34 (whose lists leave bodies out) the person's or their AI's own words are kept; the app's own wording is kept current", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34));
+    const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+    const app = v.plant({ path: "Applets/Capture", body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags, fields: { ...r.fields, slug: "capture" } });
+    const theirs = "# Your setup\n\nMy AI keeps this one: Capture stays first.\n";
+    const rec_ = v.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], body: theirs, fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }] } });
+    await readSettings();
+    await pinApplet(rec.key, app.id, true);
+    expect(v.records.get(rec_.id)!.body).toBe(theirs);
+    // the app's own wording is the app's to keep current
+    v.records.get(rec_.id)!.body = "# Your setup\n\nThis is how Parachute is arranged for you. You or your AI can change it here; nothing in this note runs code.\n\n- On your bar: Vault, Capture\n- Opens on: Vault\n- Look: yours, in [[Parachute/Theme]]\n- Applet settings: none yet\n";
+    await pinApplet(rec.key, app.id, false);
+    expect(v.records.get(rec_.id)!.body).toContain("- On your bar: Vault\n");
   });
 
   it("a record written meanwhile (by itself on this device, or by another device): the change goes into it, not a refusal", async () => {
@@ -156,6 +176,17 @@ describe("the setup record written by itself (as soon as the main vault can take
     const before = writes(v).length;
     await readSettings();
     expect(writes(v).length).toBe(before);
+    // it says only what isn't the default's (its id and name): a later default's bar and home still reach the person
+    expect(Object.keys(setups(v)[0].fields).sort()).toEqual(["contract", "name", "slug"]);
+    expect(setups(v)[0].body).toContain("- On your bar: Vault\n");
+  });
+
+  it("the settings note's pins (read until 2026-12-20) go into it, so they outlast that", async () => {
+    const v = on(fakeV34(ORIGIN, "home", null, { oldShape: true }));
+    v.plant({ path: "Parachute/Settings", tags: ["parachute-settings"], fields: { parachute: { bar: [{ vault: "home", applet: "Applets/Post" }] } } });
+    await readSettings();
+    await vi.waitFor(() => expect(setups(v)).toHaveLength(1));
+    expect((setups(v)[0].fields.setup as { bar?: unknown }).bar).toEqual([{ screen: "home" }, { vault: "home", applet: "Applets/Post" }]);
   });
 
   it("a main vault this device may only read: nothing written, and no write-ask raised", async () => {
@@ -217,7 +248,7 @@ describe("groups on the bar, changed by taps", () => {
     // written in the record: the bar with the group's members together, and the group
     expect((record(v).bar as unknown[]).slice(1)).toEqual(["People", "Reading", "Mail", "Calendar"].map((n) => ({ vault: "home", applet: `Applets/${n}` })));
     expect(record(v).groups).toEqual([{ name: "People", places: [{ vault: "home", applet: "Applets/People" }, { vault: "home", applet: "Applets/Reading" }] }]);
-    await groupWith(key("Mail"), { group: 0 });
+    await groupWith(key("Mail"), { group: { index: 0, name: "People" } });
     expect(order()).toEqual(["Vault", "People(People,Reading,Mail)", "Calendar"]);
   });
 
@@ -227,22 +258,41 @@ describe("groups on the bar, changed by taps", () => {
     await readSettings();
     await vi.waitFor(() => expect(barNow().pins).toHaveLength(4));
     await groupWith(key("Mail"), { key: key("People"), name: "People" });
-    await moveSpot({ group: 0 }, 1);
+    const people = { index: 0, name: "People" };
+    await moveSpot({ group: people }, 1);
     expect(order()).toEqual(["Vault", "Calendar", "People(People,Mail)", "Reading"]);
-    await moveSpot({ group: 0 }, 1);
+    await moveSpot({ group: people }, 1);
     expect(order()).toEqual(["Vault", "Calendar", "Reading", "People(People,Mail)"]);
     // the app's own places alone don't move, and nothing moves past the end
-    await moveSpot({ group: 0 }, 1);
+    await moveSpot({ group: people }, 1);
     expect(order()).toEqual(["Vault", "Calendar", "Reading", "People(People,Mail)"]);
-    await renameGroup(0, "  Friends\nand   family, all of them together ");
+    await renameGroup(people, "  Friends\nand   family, all of them together ");
     expect(barNow().spots.find((s) => s.kind === "group")!.kind === "group" && (barNow().spots.find((s) => s.kind === "group") as { group: { name: string } }).group.name).toBe("Friends and family, all");
-    await takeOut(0, key("People"));
+    const friends = { index: 0, name: "Friends and family, all" };
+    await takeOut(friends, key("People"));
     // one member left: drawn as that place alone, still a group in the record
     expect(order()).toEqual(["Vault", "Calendar", "Reading", "Mail", "People"]);
     expect((record(v).groups as unknown[]).length).toBe(1);
-    await ungroup(0);
+    await ungroup(friends);
     expect(record(v).groups).toBeUndefined();
     expect(order()).toEqual(["Vault", "Calendar", "Reading", "Mail", "People"]);
+  });
+
+  it("a change to a group that another device or an AI changed meanwhile never lands on another group", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34));
+    five(v);
+    await readSettings();
+    await vi.waitFor(() => expect(barNow().pins).toHaveLength(4));
+    await groupWith(key("Mail"), { key: key("People"), name: "People" });
+    await groupWith(key("Reading"), { key: key("Calendar"), name: "Work" });
+    // their change: People is gone, so Work is the first group now
+    const r = setups(v)[0];
+    r.fields = { ...r.fields, groups: (r.fields.groups as { name: string }[]).filter((g) => g.name !== "People") };
+    r.updated_at = new Date(Date.now() + 1000).toISOString();
+    // as this device showed it: People at 0, Work at 1
+    await expect(renameGroup({ index: 0, name: "People" }, "Friends")).rejects.toThrow(/changed meanwhile/);
+    await renameGroup({ index: 1, name: "Work" }, "Office");
+    expect((record(v).groups as { name: string }[]).map((g) => g.name)).toEqual(["Office"]);
   });
 
   it("unpinning a group's member takes it out of the group too", async () => {

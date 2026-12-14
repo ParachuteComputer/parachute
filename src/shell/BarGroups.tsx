@@ -85,7 +85,7 @@ export function Member({ entry, face, current, className, onHold, tile }: { entr
 }
 
 /** The open group's panel, right above the bar (a phone's): its members as tiles. */
-export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHoldMember }: { group: BarGroup; members: Entry[]; anchor: HTMLElement | null; faceOf: (e: Entry) => Face; here: (e: Entry) => boolean; onClose: (back: boolean) => void; onHoldMember: (e: Entry) => void }) {
+export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHoldMember, onTile }: { onTile?: (e: React.MouseEvent) => void; group: BarGroup; members: Entry[]; anchor: HTMLElement | null; faceOf: (e: Entry) => Face; here: (e: Entry) => boolean; onClose: (back: boolean) => void; onHoldMember: (e: Entry) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState<number | null>(null);
   // Back (the phone's) and Escape close it, and focus goes back to its spot
@@ -119,7 +119,7 @@ export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHo
       {/* a tap outside closes it: nothing drawn here, no veil (the Daylight redraws once to open, once to close) */}
       <div className="group-catch" aria-hidden="true" onClick={() => onClose(false)} />
       <div ref={box} id="group-panel" className={`group-panel${members.length <= 4 ? " group-panel-2" : ""}`} role="dialog" aria-label={group.name}
-        style={left === null ? { visibility: "hidden" } : { left }} onKeyDown={keys}>
+        style={left === null ? { visibility: "hidden" } : { left }} onKeyDown={keys} onClickCapture={onTile}>
         <p className="group-panel-name">{group.name}</p>
         <div className="group-tiles">
           {members.map((m) => <Member key={itemKey(m)} entry={m} face={faceOf(m)} current={here(m)} tile className="group-tile" onHold={() => onHoldMember(m)} />)}
@@ -143,31 +143,31 @@ export function GroupSheet({ group, index, first, last, onClose }: { group: BarG
   return (
     <Sheet label={group.name} title={<>{group.glyph && <span aria-hidden="true"><Glyph g={group.glyph} /> </span>}{group.name}<span className="quiet"> · group</span></>} error={error} onClose={onClose}>
       {naming
-        ? <form className="group-name-form" onSubmit={act(() => renameGroup(index, name))}>
+        ? <form className="group-name-form" onSubmit={act(() => renameGroup({ index, name: group.name }, name))}>
             <label className="field-label" htmlFor="group-name">Name</label>
             <input id="group-name" autoFocus maxLength={GROUP_NAME_MAX} value={name} onChange={(e) => setName(e.target.value)} />
             <button type="submit" className="sheet-choice" disabled={busy || !name.trim()}>Rename</button>
           </form>
         : <ul className="plain sheet-list">
             <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => setNaming(true)}>Rename</button></li>
-            {!first && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveSpot({ group: index }, -1))}>Move left</button></li>}
-            {!last && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveSpot({ group: index }, 1))}>Move right</button></li>}
-            <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => ungroup(index))}>Ungroup</button></li>
+            {!first && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveSpot({ group: { index, name: group.name } }, -1))}>Move left</button></li>}
+            {!last && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveSpot({ group: { index, name: group.name } }, 1))}>Move right</button></li>}
+            <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => ungroup({ index, name: group.name }))}>Ungroup</button></li>
           </ul>}
     </Sheet>
   );
 }
 
 /** Long-press on a member in the open panel (or under its heading): Take out, Move up, Move down, Unpin. */
-export function MemberSheet({ entry, face, index, first, last, onClose }: { entry: Entry; face: Face; index: number; first: boolean; last: boolean; onClose: () => void }) {
+export function MemberSheet({ entry, face, index, group, first, last, onClose }: { entry: Entry; face: Face; index: number; group: string; first: boolean; last: boolean; onClose: () => void }) {
   const { error, busy, act } = useAct(onClose);
   const key = itemKey(entry);
   return (
     <Sheet label={face.name} title={<><span aria-hidden="true"><Glyph g={face.glyph} /></span> {face.name}</>} error={error} onClose={onClose}>
       <ul className="plain sheet-list">
-        <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => takeOut(index, key))}>Take out of the group</button></li>
-        {!first && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveMember(index, key, -1))}>Move up</button></li>}
-        {!last && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveMember(index, key, 1))}>Move down</button></li>}
+        <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => takeOut({ index, name: group }, key))}>Take out of the group</button></li>
+        {!first && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveMember({ index, name: group }, key, -1))}>Move up</button></li>}
+        {!last && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveMember({ index, name: group }, key, 1))}>Move down</button></li>}
         {"href" in entry && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => pinApplet(entry.vault, entry.noteId, false))}>Unpin from the bar</button></li>}
       </ul>
     </Sheet>
@@ -195,7 +195,7 @@ export function GroupWith({ entry, spots, faceOf, onDone }: { entry: Entry; spot
   return (
     <>
       <ul className="plain sheet-list" aria-label="Group with">
-        {groups.map((g) => <li key={`g${g.index}`}><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => groupWith(key, { group: g.index }))}>
+        {groups.map((g) => <li key={`g${g.index}`}><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => groupWith(key, { group: { index: g.index, name: g.group.name } }))}>
           {g.group.glyph && <span aria-hidden="true"><Glyph g={g.group.glyph} /> </span>}{g.group.name}<span className="quiet"> · {g.members.length}</span></button></li>)}
         {alone.map((e) => <li key={itemKey(e)}><button type="button" className="sheet-choice" disabled={busy} onClick={() => {
           // the group is named after its first place on the bar, unless the person names it

@@ -108,7 +108,8 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
       const asked = (url.searchParams.get("type") ?? "").split(",").map((t) => t.trim());
       const unknownType = asked.find((t) => o.unknown?.includes(t));
       if (unknownType) return json(422, { error: `"${unknownType}" is in the reserved "parachute" namespace`, error_type: "reserved_namespace" });
-      return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)));
+      // (as core: a list leaves bodies out unless asked)
+      return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)).map((r) => (url.searchParams.get("include_body") === "true" || url.searchParams.has("id") ? r : { ...r, body: undefined })));
     }
     if (at === "/records" && method === "POST") {
       const items = Array.isArray(body?.records) ? body!.records as Record<string, unknown>[] : [body!];
