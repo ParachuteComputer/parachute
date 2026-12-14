@@ -50,7 +50,9 @@ export type Change = {
   /** the record's updatedAt when this was read (null: deleted): a put back stops if it changed since */
   seen?: string | null;
 };
-export type ChangesPage = { changes: Change[]; deletes: "shown" | "hidden"; more: boolean };
+/** `until`, when there is more to read: the latest time a change not read yet can have (the newest record or deletion
+ *  past the page), so the screen knows which runs of changes may go on in older changes and which are whole. */
+export type ChangesPage = { changes: Change[]; deletes: "shown" | "hidden"; more: boolean; until: string | null };
 
 /** How many of today's deletions Home's line reads the tombstone of, per vault. */
 export const HOME_DELETED = 4;
@@ -142,7 +144,7 @@ export async function readChanges(opts: {
   });
   // what was deleted since, newest deletion first, paged beside the records
   let deletes: ChangesPage["deletes"] = "shown";
-  let moreGone = false;
+  let moreGone = false, goneUntil: string | null = null;
   const dOffset = Math.round(offset / CHANGES_RECORDS) * CHANGES_DELETED;
   const gone = await get(`/history/deleted?limit=${CHANGES_DELETED + 1}&offset=${dOffset}`).catch((e: unknown) => { if (refused(e)) return null; throw e; });
   if (gone === null) deletes = "hidden";
@@ -151,6 +153,8 @@ export async function readChanges(opts: {
     // newest deletion first: those deleted since come first; one past the page that is still since means more
     const rows = listed.filter((n) => typeof n.deleted_at === "string" && n.deleted_at >= since);
     moreGone = rows.length > CHANGES_DELETED;
+    // a record deleted past the page changed last when it was deleted: none of its changes is later than that
+    if (moreGone) goneUntil = strOr(rows[CHANGES_DELETED].deleted_at);
     const take = rows.slice(0, CHANGES_DELETED);
     await few(take, async (n) => {
       const id = n.id as string, path = typeof n.path === "string" ? n.path : id;
@@ -171,7 +175,13 @@ export async function readChanges(opts: {
   }
   const once = [...new Map(out.map((c) => [c.key, c])).values()];
   once.sort((a, b) => (b.at < a.at ? -1 : b.at > a.at ? 1 : a.key.localeCompare(b.key)));
-  return { changes: once, deletes, more: all.length > CHANGES_RECORDS || moreGone };
+  // a record past the page was changed last no later than the newest of them (the list is by updated_at, newest first)
+  const next = plain(all[CHANGES_RECORDS]) ? all[CHANGES_RECORDS] as Record<string, unknown> : null;
+  // (one with no time said: the oldest on the page, which it can't be later than)
+  const last = page[page.length - 1];
+  const recordsUntil = all.length > CHANGES_RECORDS ? strOr(next?.updatedAt) ?? strOr(next?.updated_at) ?? strOr(last?.updatedAt) ?? strOr(last?.updated_at) ?? new Date().toISOString() : null;
+  const more = all.length > CHANGES_RECORDS || moreGone;
+  return { changes: once, deletes, more, until: more ? [recordsUntil, goneUntil ?? (moreGone ? new Date().toISOString() : null)].filter((x): x is string => !!x).sort().pop()! : null };
 }
 
 /** Is this write this device's Parachute's? It signed in as an app, whose key is named for its client id (`key:<id>`,

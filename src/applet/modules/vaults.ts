@@ -28,7 +28,8 @@
 //                                              the hub lists as the record's own, 25 MB at most (docs/design/PICTURES.md)
 //     history({vault, id})                     its kept versions, newest first; version({vault, id, ix}): one of them
 //     changes({vault, since, offset?})         what changed since, newest first, by whom (applet/changes.ts):
-//                                              {changes, deletes: "shown" | "hidden", more}
+//                                              {changes, deletes: "shown" | "hidden", more, until} (until: the
+//                                              latest time a change not read yet can have, null when all is read)
 //     compare({vault, id, before, after})      a change's two sides: {before, after}, each {path, body, fields, types?,
 //                                              tags?} or null (made by it; deleted by it)
 //     restore({vault, id, ix, if_updated_at?}) put a record back as version ix holds it (a deleted one comes back):
