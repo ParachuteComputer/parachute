@@ -477,7 +477,8 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                 _ if o.contains_key("program") => return Err(bad(format!("{id}: program goes with auth program"))),
                 _ => None,
             };
-            // read and held to its rules, then left off the service until notifications on an http service ship (T-668)
+            // read and held to its rules; the broker's service is the same without it (the door's pushes go through the
+            // senders list, notify.rs `push_door`, T-668 1.3)
             if let Some(n) = o.get("notify") {
                 http_notify(n, &u, &auth).map_err(|e| bad(format!("{id}: {e}")))?;
             }
@@ -489,7 +490,8 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
 }
 
 /// `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`), as services.ts `httpNotifyOf` reads
-/// it (src/applet/http-notify.json holds both to it): read and held to its rules, not acted on yet. `gateway`: where the
+/// it (src/applet/http-notify.json holds both to it): read and held to its rules here; the door becomes a sender
+/// (notify.rs `SenderEntry`) on the web side's list. `gateway`: where the
 /// phone registers, `<url>push/` unless it says; `detail`: how much a push says, "sender" unless it says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HttpNotify {
@@ -2704,7 +2706,7 @@ mod tests {
         assert_eq!(sent, vec![("GET".into(), "/msg/v1/people/ana".into()), ("HEAD".into(), "/msg/v1/people/ana".into()), ("DELETE".into(), "/all/ana".into())]);
     }
 
-    // ── T-668 1.1: notify on an http service, read and held to its rules, not acted on yet ──
+    // ── T-668 1.1: notify on an http service, read and held to its rules (acted on through the senders list, 1.3) ──
 
     #[test]
     fn http_notify_is_read_as_the_web_side_reads_it() {
@@ -2725,7 +2727,7 @@ mod tests {
             let ServiceKind::Http { auth, .. } = &s.kind else { panic!() };
             let n = http_notify(&svc["notify"], &Url::parse(&s.url).unwrap(), auth).unwrap();
             assert_eq!(json!({ "gateway": n.gateway, "detail": n.detail }), c["notify"], "{}", c["with"]);
-            // not acted on yet: the service is the one without it
+            // the broker's service is the one without it (pushes go through notify.rs's senders list)
             let mut bare = svc.clone();
             bare.as_object_mut().unwrap().remove("notify");
             assert_eq!(s, parse_service(&bare).unwrap(), "{}", c["with"]);

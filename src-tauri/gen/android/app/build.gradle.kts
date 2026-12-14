@@ -109,6 +109,8 @@ dependencies {
     // UnlockPlugin.kt: the device unlock before an approval (as the Uni app)
     implementation("androidx.biometric:biometric:1.1.0")
     testImplementation("junit:junit:4.13.2")
+    // org.json for unit tests: android.jar's is stubs that throw (PushV2Test reads pushes with it)
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }

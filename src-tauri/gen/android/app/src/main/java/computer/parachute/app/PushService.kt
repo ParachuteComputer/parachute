@@ -13,6 +13,12 @@ package computer.parachute.app
 // asked (the list NotifyPlugin.kt keeps: one whose gateway owns the instance the push came in on, for the key the phone
 // uses now (`to` is `me`), on the push's relay, for a room it named or any, mentions or `from`), as "A message for you
 // in <room>". Nothing from a push is written to the log beyond that one arrived.
+//
+// Payload v2 (T-668 1.3; PushV2.kt, packages/push/src/shape.ts) comes from a sender on the senders list (a door or a
+// vault home; kept apart from the relay list): taken only on that sender's own instance and for who it pushes to. A
+// notice is held to the device's detail (capped by the sender's), dropped when its thread was read up to it elsewhere,
+// and quiet when it came late; a read clears that thread's notification and shows nothing; a test always shows and is
+// noted as last heard, for Settings.
 
 import android.content.Context
 import android.util.Log
@@ -35,12 +41,7 @@ class PushService : org.unifiedpush.android.connector.PushService() {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** The UnifiedPush instance for a gateway: its origin (scheme, host, port). The one place it is worked out. */
-    fun instanceFor(gateway: String): String? = try {
-      val u = java.net.URI(gateway)
-      val scheme = u.scheme?.lowercase()
-      val host = u.host?.lowercase()
-      if (scheme == null || host == null) null else "$scheme://$host" + (if (u.port != -1) ":${u.port}" else "")
-    } catch (e: Exception) { null }
+    fun instanceFor(gateway: String): String? = PushV2.instanceFor(gateway)
 
     /** The endpoint and keys the distributor gave this instance, or null before it has (or after it took them back). */
     fun endpoint(ctx: Context, instance: String): JSONObject? {
@@ -91,10 +92,29 @@ class PushService : org.unifiedpush.android.connector.PushService() {
 
     fun setRegistered(ctx: Context, pairs: String) { prefs(ctx).edit().putString("registered", pairs).commit() }
 
-    /** The instances some registered (gateway, relay) pair still uses. */
+    /** The senders list (doors and vault homes; notify.rs `SenderEntry`), kept apart from the relay list. */
+    fun senders(ctx: Context): String = prefs(ctx).getString("senders", "[]") ?: "[]"
+
+    fun setSenders(ctx: Context, senders: String): Boolean = prefs(ctx).edit().putString("senders", senders).commit()
+
+    /** How much a notification on this phone may say (none | sender | preview): "sender" until the person picks. */
+    fun detail(ctx: Context): PushV2.Detail = PushV2.Detail.of(prefs(ctx).getString("detail", null)) ?: PushV2.Detail.SENDER
+
+    fun setDetail(ctx: Context, d: PushV2.Detail): Boolean = prefs(ctx).edit().putString("detail", d.word).commit()
+
+    /** When a verified push from each sender origin last arrived (seconds), for Settings' Send test. */
+    fun heard(ctx: Context): JSONObject = try { JSONObject(prefs(ctx).getString("heard", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    private fun noteHeard(ctx: Context, origin: String) {
+      val h = heard(ctx).put(origin, System.currentTimeMillis() / 1000)
+      prefs(ctx).edit().putString("heard", h.toString()).apply()
+    }
+
+    /** The instances some registered (gateway, relay) pair or some sender still uses. */
     fun inUse(ctx: Context): Set<String> {
-      val a = try { JSONArray(registered(ctx)) } catch (e: Exception) { return emptySet() }
-      return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("gateway")?.let(::instanceFor) }.toSet()
+      val a = try { JSONArray(registered(ctx)) } catch (e: Exception) { JSONArray() }
+      val pairs = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("gateway")?.let(::instanceFor) }
+      return (pairs + PushV2.senders(senders(ctx)).mapNotNull { instanceFor(it.gateway) }).toSet()
     }
 
     /** Is this applet's ask served by push: a registration for its gateway and relay, and an endpoint to push to? */
@@ -154,6 +174,7 @@ class PushService : org.unifiedpush.android.connector.PushService() {
       return
     }
     val o = try { JSONObject(String(message.content, Charsets.UTF_8)) } catch (e: Exception) { null }
+    if (o?.optInt("v") == 2) return onV2(o, instance)
     if (o?.optString("kind") == "signal") return onSignal(o, instance)
     val relay = o?.optString("relay") ?: ""
     val room = o?.optString("room") ?: ""
@@ -213,6 +234,46 @@ class PushService : org.unifiedpush.android.connector.PushService() {
     val name = entry.optString("name")
     // a relay's count rises with a message whose own notification already sounded: this one is quiet
     MessageNotices.signal(this, tag, "$name · $count new", entry.optString("label"), count, MessageNotices.link(entry.optString("subject"), null, null), entry.has("relay"))
+  }
+
+  /** Payload v2, from a door or a vault home on the senders list. */
+  private fun onV2(o: JSONObject, instance: String) {
+    val env = PushV2.parse(o)
+    if (env == null) { Log.w(TAG, "a v2 push that isn't a sender's: dropped"); return }
+    val sender = PushV2.senderFor(PushV2.senders(senders(this)), instance, env, PushV2::instanceFor)
+    if (sender == null) { Log.i(TAG, "a v2 push no sender on the list sends here: dropped"); return }
+    noteHeard(this, sender.origin)
+    val tag = PushV2.tag(env)
+    val marks = PushV2.Marks(prefs(this).getString("read_up_to", "{}"))
+    when (env.kind) {
+      PushV2.Kind.TEST -> {
+        Log.i(TAG, "a test push")
+        if (MessageNotices.mayShowTest(this)) MessageNotices.test(this, sender.origin, PushV2.testShown(sender.name))
+      }
+      PushV2.Kind.READ -> {
+        // shows nothing: the thread's notification goes, and anything at or before this stays away
+        marks.mark(tag, env.ts)
+        prefs(this).edit().putString("read_up_to", marks.json()).apply()
+        MessageNotices.clearRead(this, tag, env.thread == null)
+      }
+      PushV2.Kind.NOTICE -> {
+        if (PushV2.readAlready(marks, env)) { Log.i(TAG, "a notice already read elsewhere: dropped"); return }
+        if (!firstTime("${sender.origin} ${env.id}".hashCode().toString(36))) { Log.i(TAG, "a push already shown: dropped"); return }
+        if (!MessageNotices.mayShow(this)) return
+        val detail = PushV2.cap(detail(this), sender.ceiling)
+        val now = System.currentTimeMillis() / 1000
+        val link = MessageNotices.link(sender.open ?: "/", null, null, env.thread, env.at)
+        MessageNotices.notice(this, tag, PushV2.shown(sender.name, env, detail), link, PushV2.late(env.ts, now), env.ts * 1000)
+      }
+      PushV2.Kind.SIGNAL -> {
+        val count = env.count ?: return
+        val stag = "${env.subject}/${env.signal}"
+        if (count == 0) { MessageNotices.clearSignal(this, stag); return }
+        if (!MessageNotices.mayShow(this)) return
+        val f = PushV2.frame(sender.name)
+        MessageNotices.signal(this, stag, "$f · $count new", null, count, MessageNotices.link(sender.open ?: "/", null, null), false, PushV2.publicTitle(sender.name))
+      }
+    }
   }
 
   /** Not seen before (the last 200 event ids pushed are kept). */

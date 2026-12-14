@@ -46,7 +46,7 @@ services:
     kind: http
     url: https://door.example/msg/v1/
     auth: nip98
-    notify: { detail: sender }   # http, optional: read, not acted on yet (below)
+    notify: { detail: sender }   # http, optional: the door pushes to this phone (below)
 ```
 
 (The shell's own Techne services sign in a fourth way, `program`: Techne's program sign-in, in Rust (`program.rs`,
@@ -129,10 +129,11 @@ applet still opens, and reaches no service; its settings page says why):
   read like the service's url (https, or http to this device; a prefix ending in `/`; never a hub) and is `<url>push/`
   when absent. `detail` is how much a push may say: `none`, `sender` (the default) or `preview`. Words ride only where
   the sender is the source: a `gateway` on another origin than the service's url is refused unless it says `detail:
-  none`. **Reserved, not acted on yet:** this build reads it and holds it to these rules, so devices take it before any
-  applet declares it, and then leaves it out: the service, its card, its grant's key and the push registration are as
-  without it. The rollout that registers an http service with its gateway adds it to the card and the key (a grant then
-  asks again). `services.ts` `httpNotifyOf` and `services.rs` `http_notify` read it the same, held to one list of cases
+  none`. Acted on since T-668 1.3: it is on the service, its card says it ("Tell you about what's new there, even when
+  Parachute is closed, through <gateway>: <what it may say>", and, stressed, "<gateway> gets your public key and where
+  to reach this phone"), and it is part of the grant's key only when declared (a grant made before it holds; adding or
+  changing it asks again). The door becomes a sender (below, "Senders: doors and vault homes"). `services.ts`
+  `httpNotifyOf` and `services.rs` `http_notify` read it the same, held to one list of cases
   (`src/applet/http-notify.json`). An app below level 17 refuses the declaration whole, so an applet that declares
   it says `needs: 17`.
 
@@ -383,6 +384,47 @@ never carries words. It doesn't verify event signatures before matching: the rel
 sends there (a hostile relay could raise a notification that opens the applet at a message id; the applet then reads
 that message from the relay itself).
 
+**Senders: doors and vault homes** (T-668 1.3). Beside the relay list, the shell keeps a second list, `senders`, and
+never mixes them: the relay list (`entries`) is what the fallback listener reads, and keeps its shape.
+
+- A **door** is an allowed applet's http service with `notify` (`services/senders.ts` `doorSendersFrom`, one per
+  gateway): `{kind: "door", origin, gateway, subject, name, me, detail_ceiling, vapid?, open?}`. `subject` is the
+  applet's opaque id (as a signal's `gid`), `open` the applet's address a tap opens, `me` the everyday key. Rust's
+  `push_door` signs its three requests (NIP-98, after the hub check, no redirect followed, a line in the signature log):
+  `POST <gateway>register` `{endpoint, keys: {p256dh, auth}, subject, detail, signals: ["unread"]}`, `POST
+  <gateway>unregister` `{endpoint, subject}` (when no grant names it any more, or the endpoint changed), and `POST
+  <gateway>test` `{endpoint}`. Kept in `push-doors.json`; sent again when something changed or a week passed.
+- A **vault home** is a hub of the person's own vaults that answers `GET /account/push/key` (`{key_id, vapid, relay?,
+  play?}`; a 404, 405 or 501 is an older hub and is said nowhere): `{kind: "hub", origin, gateway:
+  "<origin>/account/push/", account_id, name, detail_ceiling: "preview", vapid, key_id, device_id?}`. Its routes go from
+  the web side with the vault's own sign-in (as vault/words.ts): `POST /account/push/devices` `{endpoint, keys, key_id,
+  platform: "android", label, visible_only: 0, detail}` → `{id, expires_at}`, `DELETE /account/push/devices/<id>`, and
+  `POST /account/push/devices/<id>/test`. The device id is kept on the device (`parachute.push.hubs.v1`). `account_id`
+  is the key response's when it names one, else the person's key. **To settle with core:** which id a home's pushes
+  carry as `to`.
+
+Every answer is read for the fields it needs; others are ignored. Rust checks the list (`notify_senders`: a row of a
+kind it doesn't know, malformed, or not holding is skipped, never fatal; at most 16; a door never on a home's origin)
+and hands it to `PushPlugin.kt`. Each sender has its own UnifiedPush instance (its origin), asked for with its VAPID key
+when it gives one (`push_sender_endpoint` hands a home's endpoint to the web side for its registration). Each
+registration carries the lesser of the device's detail and the sender's ceiling.
+
+**Payload v2** (`packages/push/src/shape.ts`; on the phone `PushV2.kt`, beside v1): `{v: 2, kind, subject, to, thread,
+id, ts, at?, from?, title?, body?, signal?, count?, badge?}`. A push counts only for the sender whose instance it came
+in on and only when `to` is who that sender pushes to (a door: `me`; a home: `account_id`); anything else is dropped,
+and so is one that doesn't open. A `notice` is one notification per thread, tagged `<subject>/<thread>`, counted from
+the system's own list of active notifications, held to the device's detail (KEYRING.md "Notifications while closed"),
+dropped when the thread was read up to it elsewhere, quiet when it came more than five minutes late; a tap opens the
+door's applet with `thread` and `record` (the push's `at`) as its launch, plain words it reads as untrusted. A `read`
+shows nothing: it clears that thread's notification (the whole subject's without a thread) and moves the thread's
+read-up-to mark (the newest 200 kept). A `signal` is "Mail · 3 new" under the sender's tag, gone at 0. A `test` always
+shows ("Mail · Test notification"). Each verified push notes when its sender was last heard.
+
+**Settings → Notifications** has the device's detail (None, Sender only, Sender & preview), says a locked screen shows
+only the app's name, counts every sender (so a door or a home alone never reads as "No applet asks…"), and lists each
+door and home with **Send test**: Sent (and when this phone last heard from it), Refused (with the status or reason),
+or Unreachable. A relay gateway has no test route (services/push-gateway), so it has none.
+
 **Desktop.** No system notifications yet, closed or running: `notify_set` answers that it is Android only. While the app
 runs, the bar shows each applet's count (a signal, APP-RECORD.md "Signals"); nothing else tells.
 
@@ -405,7 +447,9 @@ the same sealed blob (wake, room, kind: never words), so Google and Apple see on
 | Threat | What stops it |
 |---|---|
 | An applet registers the person somewhere they didn't see | Only the gateway the card names, only that request's shape, built by Rust; the signature is logged. |
-| A gateway is a hub (NIP-98 there is the whole account) | Refused at parse; `push_register` runs the hub check before it signs. |
+| A gateway is a hub (NIP-98 there is the whole account) | Refused at parse; `push_register` and `push_door` run the hub check before they sign. A vault home is reached with the vault's own sign-in, never NIP-98. |
+| A door pushes as a vault home, or as another door | Each sender has its own instance (its origin); a door is refused on a home's origin; a push counts only for the sender owning its instance, pushing to its own `to` (and, for a door, its own subject). |
+| A sender says more than the person allows | The registration carries the lesser detail; the phone holds every push to the device's detail again before it shows anything; a locked screen shows only the app's name. |
 | The gateway or push server reads messages | The push holds no words and is sealed; the gateway reads only the rooms it was added to, as a member (said on the card). |
 | A forged push | Doesn't open with the phone's keys: dropped. One that opens but names no allowed applet's relay and room: dropped. |
 | One applet's gateway pushes as another's | Each gateway has its own instance, endpoint and keys; a push counts only for applets whose gateway owns the instance it came in on. |

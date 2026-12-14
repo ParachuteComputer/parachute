@@ -1,25 +1,21 @@
-# Changes: named Put back buttons, and a run counted whole across pages (T-709)
+# Notifications: how much a notification says, and Send test (T-668 1.3)
 
-**What is judged:** that an AI's burst of changes larger than one page is counted whole without a tap, never claims
-"all" before it is, and puts every record back; and that a change's Put back names its record. Look at: the run's
-button, the line under it, and the button on an opened change.
+**What is judged:** that Settings → Notifications lets the person choose how much a notification on this phone says,
+says plainly what a locked screen shows, and lets them test each door and vault home that pushes here. Look at: the
+three choices and the line under them, then each sender's row and the line a test leaves.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core> WALKTHROUGH_DIR=walkthrough/t709 npx playwright test e2e/auth.setup.ts
-e2e/changes.spec.ts --project=setup --project=signs-in --no-deps -g "sign in on the hub|26 changes"`. It starts a throwaway hub and
-the web build; an AI key changes 26 records over MCP before Changes opens. (The test saves the screens as
-`c-01-reading-the-rest.png`, `c-02-put-all-26.png` and `c-03-named-put-back.png`; renamed here.)
+**How to run it:** the installed Android app → Settings → This device → Notifications while closed. The screenshots
+are the real card from the web build (`npx vite`), with only the phone's side (the Tauri bridge) stood in for: a Mail
+door and a vault home on the senders list, ntfy as the push service. The phone-only parts (a door's push arriving, a
+read clearing it, the locked-screen version) need a real Android device: see the PR's open items.
 
-1. **One page read: "Put back these 20"** (`walkthrough/t709/01-reading-on.png`). Show: the AI's run with 20 changes,
-   its button, and "Reading on to the end of this run…".
-   Say: "Changes reads 20 records at a time. This AI changed 26. It used to say 'Put all 20 back', which was wrong. Now
-   it says 'these 20' and reads on by itself."
-2. **Whole: "Put all 26 back"** (`walkthrough/t709/02-put-all-26.png`). Show: 26 changes, "Put all 26 back", no line
-   under it.
-   Say: "About ten seconds later the run is whole. No tap on Older changes. Put all 26 back puts back all 26."
-3. **A change names its record** (`walkthrough/t709/03-named-put-back.png`). Show: Bed 3 opened, its button "Put back
-   “Bed 3”".
-   Say: "Each change's button names its record, so two side by side never read alike. A long title is cut short on the
-   button and read whole by a screen reader."
-
-A run longer than about a hundred records (five pages) stops there, keeps "Put back these 100", and says "More of this
-run may be in older changes."
+1. **What a notification says** (`walkthrough/t668-01-notifications.png`). Show the three choices with "Sender only"
+   picked, and the line under them.
+   *Narration:* "Each phone now chooses how much a notification says: only which app, who it's from, or who and the
+   first words. A sender may say less, never more, and a locked screen only ever shows the app's name."
+2. **Send test** (`walkthrough/t668-02-send-test.png`). Tap Send test on Mail.
+   *Narration:* "Each door and vault home that pushes here gets a Send test. It says Sent, Refused with the reason, or
+   Unreachable, and when this phone last heard from that sender."
+3. **Pick None** (`walkthrough/t668-03-detail-none.png`). Tap None.
+   *Narration:* "Pick None and every notification from here on is just 'Mail · Something new'. Each door and home is
+   registered again with the new choice."

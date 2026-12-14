@@ -12,7 +12,9 @@ package computer.parachute.app
 // only to a one-room subscription), paced under the relay's rate. A new message that names the person (`p`) or comes
 // from a `from` key, never their own, is shown as "<who> in <room>" and its first words, through MessageNotices.kt (the
 // one notification path); a tap opens parachute://notify?subject=…&room=…&event=…. Nothing about a message (and never
-// the key) is written to the log.
+// the key) is written to the log. What it shows is held to the device's detail (Settings → Notifications; PushV2.kt):
+// none shows only "<applet> · Something new", sender only who, preview who and the first words; a locked screen shows
+// only the applet's name (MessageNotices.kt sets the public version).
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -583,9 +585,9 @@ class NotifyService : Service() {
   /** Keep the message for the next flush. Nothing while the app is in front, or without the permission. */
   private fun show(entry: Entry, room: String, roomName: String?, author: String, ev: JSONObject) {
     if (!MessageNotices.mayShow(this)) return
-    val text = gist(ev)
     val link = MessageNotices.link(entry.subject, room, ev.optString("id"))
-    MessageNotices.add(this, room, "$author: $text", MessageNotices.Newest("$author in ${roomName ?: "a room"}", text, entry.name, link, ev.optLong("created_at") * 1000))
+    val (title, text, line) = PushV2.fallback(PushService.detail(this), entry.name, author, roomName, gist(ev))
+    MessageNotices.add(this, room, line, MessageNotices.Newest(title, text, entry.name, link, ev.optLong("created_at") * 1000))
     if (pending.isEmpty()) {
       awake()
       later(FLUSH_MS) { flush() }
