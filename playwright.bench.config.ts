@@ -6,6 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // BENCH_PORT: another port, so two runs (or the app's own e2e) can share a machine
 const PORT = process.env.BENCH_PORT ?? "4184";
+const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({
   testDir: "bench",
@@ -16,7 +17,7 @@ export default defineConfig({
   timeout: 60_000,
   reporter: process.env.CI ? [["list"], ["html", { open: "never", outputFolder: "playwright-report-bench" }]] : "list",
   outputDir: "test-results-bench",
-  use: { ...devices["Desktop Chrome"], browserName: "chromium", baseURL: `http://localhost:${PORT}/`, trace: "retain-on-failure" },
+  use: { ...devices["Desktop Chrome"], browserName: "chromium", ...(executablePath ? { launchOptions: { executablePath } } : {}), baseURL: `http://localhost:${PORT}/`, trace: "retain-on-failure" },
   // a fresh build every run: a server left from before could be serving yesterday's kit
   webServer: { command: `npx vite build -c vite.bench.config.ts && npx vite preview -c vite.bench.config.ts --port ${PORT} --strictPort`, url: `http://localhost:${PORT}/`, reuseExistingServer: false, timeout: 120_000 },
 });

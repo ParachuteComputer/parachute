@@ -10,7 +10,7 @@ import { MAX_CODE_CHARS } from "../vault/limited";
 import { whoseOf } from "../vault/whose";
 import { embedsFrom, readPointers } from "./pointers";
 import { compositeHash, filesOf, importsOf } from "./imports";
-import { readImports } from "./resolveImports";
+import { readImports, type ImportsRead } from "./resolveImports";
 import { discoverApplets, type AppletEntry, type Discovery, type SkippedApplet } from "./discovery";
 import { plain, stripExt } from "./contract";
 import { shownName } from "./manifest";
@@ -39,7 +39,9 @@ export type Made = { by: string | null; via: string | null; at: string | null };
 /** An applet as read now, with the two keys its status is judged on: the grant's and its code's. */
 /** `shipped`: a copy Make it mine made that is still, byte for byte, Parachute's own (applet/mine.ts shippedCopy). */
 /** `files`: the names of its own files (imports.ts), when it is a folder of records. */
-export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made; shipped?: true; files?: string[] };
+/** `importsError`: set when an import (`./…` or `component:…`) couldn't be read during discovery, so `keys.html` is
+ *  only the plain hash of the main record rather than the composite hash with its imports. */
+export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made; shipped?: true; files?: string[]; importsError?: string };
 export type Read = { entries: Keyed[]; skipped: number; unreadable: SkippedApplet[] };
 
 /** The rows of a vault's applets, with their code. From someone else's vault (`notMine`), listed without their code and
@@ -55,7 +57,7 @@ async function appletRows(client: Pick<VaultClient, "queryNotes" | "getNote">, n
   return out;
 }
 
-export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getNote">, vault: string, notMine = false, host?: VaultRecord): Promise<Read> {
+export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getNote">, vault: string, notMine = false, host?: VaultRecord, fresh = false): Promise<Read> {
   const [rows, roles] = await Promise.all([appletRows(client, notMine), readRoleTags(client)]);
   const found: Discovery = discoverApplets(rows.filter((r) => codeKindOf(r as { extension?: string }) !== null), vault, notMine, hubCheck());
   const html = new Map(rows.map((r) => [r.id, r.content ?? ""]));
@@ -68,14 +70,24 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
   const entries = await Promise.all(found.entries.map((e) => ({ ...e, opens: withoutRoles(e.opens, roles) })).map(async (e) => {
     const from = e.embeds.length && host ? await embedsFrom(host, e.embeds, pointers) : [];
     // as the applet screen hashes it: with what it imports, when it imports (an import it can't find leaves the plain
-    // hash, and its screen refuses it)
+    // hash, and marks `importsError` so nothing pins a broken plain hash as the applet's code)
     const kind = kinds.get(e.noteId)!, source = html.get(e.noteId) ?? "";
-    const imp = kind !== "html" && host && (importsOf(source).length || filesOf(source).length) ? await readImports(host, source, e.path).catch(() => null) : null;
+    const wantsImports = kind !== "html" && (importsOf(source).length > 0 || filesOf(source).length > 0);
+    let imp: ImportsRead | null = null;
+    let importsError: string | undefined;
+    if (wantsImports && host) {
+      try {
+        imp = await readImports(host, source, e.path, { fresh });
+        if (!imp.ok) importsError = imp.error;
+      } catch {
+        importsError = "what it imports couldn't be read";
+      }
+    }
     const code = imp?.ok && imp.imports.length && kind !== "html" ? await compositeHash(kind, source, imp.imports) : await codeHash(kind, source);
     const row = e.copiedFrom ? rows.find((r) => r.id === e.noteId) : undefined;
     const shipped = row && e.copiedFrom && host && await shippedWith(row as CopyNote, [BUNDLED[e.copiedFrom.applet], await officialNow(e.copiedFrom.applet)], (o) => sameFiles(o, host, source, e.path)) ? { shipped: true as const } : {};
     const files = imp?.ok ? imp.imports.filter((i) => i.id.startsWith("./")).map((i) => i.id.slice(2)) : [];
-    return { ...e, ...shipped, ...(files.length ? { files } : {}), made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne, e.offline ?? []), embedsFrom: from }, e.path), html: code } };
+    return { ...e, ...shipped, ...(files.length ? { files } : {}), ...(importsError ? { importsError } : {}), made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne, e.offline ?? []), embedsFrom: from }, e.path), html: code } };
   }));
   const nonCode: SkippedApplet[] = rows
     .filter((r): r is typeof r & { id: string } => typeof r.id === "string" && !!r.id && codeKindOf(r as { extension?: string }) === null && !inParachuteSpace(r.id) && marked(r, "applet") && (fromV34(r) || (plain(r.metadata) && plain(r.metadata.applet))))
@@ -99,7 +111,7 @@ export function refreshApplets(rec: VaultRecord, fresh = false): Promise<boolean
   if (!cache.has(rec.key)) cache.set(rec.key, { state: "loading" });
   // a read from the copy that set off before the hub's own answer landed never lays its list over that answer
   const set = freshSet.get(rec.key) ?? 0;
-  const p = readApplets(fresh ? clientFor(rec) : keptClientFor(rec), rec.key, whoseOf(rec) !== "mine", rec)
+  const p = readApplets(fresh ? clientFor(rec) : keptClientFor(rec), rec.key, whoseOf(rec) !== "mine", rec, fresh)
     .then((found) => {
       if (!fresh && (freshSet.get(rec.key) ?? 0) !== set) return true;
       if (fresh) freshSet.set(rec.key, (freshSet.get(rec.key) ?? 0) + 1);

@@ -80,6 +80,8 @@ const Dock = createContext<HTMLElement | null>(null);
 /** A frame drawn at its content's height (a page with embeds, an embed) never scrolls itself. */
 // (the kit marks such a frame's root `data-sized`, frameKit.ts)
 const sizedFrame = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-sized");
+/** Active Page count: marks `<html>` `pa-has-page` without `:has()` (Daylight DC-1 / Chromium <105). */
+let pageCount = 0;
 
 export function Page({ title, kicker, aside, back, onRefresh, wide, start, className, children }: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean;
   /** (every page scrolls now; kept for applets written when pages turned) */ scroll?: boolean;
@@ -137,6 +139,16 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
   const [dock, setDock] = useState<HTMLElement | null>(null);
   const [docked, setDocked] = useState(false);
   const sized = sizedFrame();
+  // mark <html> with `pa-has-page` so parts.css and frameCss.ts need no :has() (Chromium <105 / Daylight DC-1)
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    pageCount++;
+    document.documentElement.classList.add("pa-has-page");
+    return () => {
+      pageCount = Math.max(0, pageCount - 1);
+      if (pageCount === 0) document.documentElement.classList.remove("pa-has-page");
+    };
+  }, []);
   // the page ends above the strip, by its height (it grows as a line grows). Something in the strip marks the page
   // `pa-has-dock`: a class, not :has(), which a WebView older than Chromium 105 (the Daylight DC-1) doesn't read
   useLayoutEffect(() => {

@@ -111,10 +111,9 @@ describe("each guard goes red on its mutation", () => {
 
   it("10. an unguarded :has() rule, or a color-mix() custom property, slipped into the kit's CSS", () => {
     const parts = read("src/kit/parts.css");
-    const known = new Set(unguardedModernCss(parts).filter((f) => f.what === "has").map((f) => f.where));
-    expect(unguardedModernCss(parts, known)).toEqual([]);
+    expect(unguardedModernCss(parts)).toEqual([]);
     const slipped = `${parts}\n.pa-card:has(img) { padding: 0; }\n.pa-card { --pa-tint: color-mix(in srgb, var(--accent) 20%, transparent); }`;
-    expect(unguardedModernCss(slipped, known).map((f) => `${f.what}: ${f.where}`)).toEqual(["has: .pa-card:has(img)", "custom-property: .pa-card"]);
+    expect(unguardedModernCss(slipped).map((f) => `${f.what}: ${f.where}`)).toEqual(["has: .pa-card:has(img)", "custom-property: .pa-card"]);
     // guarded, both are fine
     expect(unguardedModernCss("@supports selector(:has(a)) { .pa-card:has(img) { padding: 0; } } @supports (color: color-mix(in srgb, red, red)) { .pa-card { --pa-tint: color-mix(in srgb, var(--accent) 20%, transparent); } }")).toEqual([]);
   });

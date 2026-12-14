@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { checkAppletRecord, type AppletRecordInput } from "./check";
+import { checkAppletRecord, requiresOf, type AppletRecordInput } from "./check";
+import { usesNote, usesYaml } from "./code";
+import { filesOf, importsOf, scanImports } from "./imports";
 import { PART_NAMES } from "./kits/modules";
 
 const VALID: AppletRecordInput = {
@@ -215,6 +217,64 @@ describe("checkAppletRecord, second review", () => {
   it("reads no import from require(...) written in a comment or a string", async () => {
     const res = await checkAppletRecord({ ...VALID, body: `// see require("lodash") for details\nconst hint = "require('fs')";\nexport default function A() { return <div>{hint}</div>; }\n` });
     expect(res.errors).toEqual([]);
+  });
+
+  it("scans pathological import and comment inputs in linear time (well under 50ms)", async () => {
+    // Warm up sucrase lazy import before timing checkAppletRecord
+    await checkAppletRecord(VALID);
+
+    const payloads = [
+      "import a\n".repeat(10_000),
+      "import {".repeat(10_000),
+      "import " + "a ".repeat(20_000),
+      "import " + " ".repeat(40_000) + 'from "parachute"',
+      "/* x ".repeat(10_000),
+      "a /*".repeat(20_000) + 'from "component:x"',
+      "from" + " ".repeat(40_000) + '"component:foo"',
+      "require(" + " ".repeat(40_000) + '"lodash")',
+    ];
+
+    // the best of three runs, so a busy machine's pause (a GC, another worker) isn't read as the scan's own time
+    for (const bad of payloads) {
+      let elapsed = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const t0 = performance.now();
+        scanImports(bad);
+        importsOf(bad);
+        filesOf(bad);
+        requiresOf(bad);
+        usesNote(bad);
+        usesYaml(bad);
+        elapsed = Math.min(elapsed, performance.now() - t0);
+      }
+      expect(elapsed, `scanner took ${elapsed.toFixed(1)}ms on ${bad.slice(0, 24)}`).toBeLessThan(50);
+    }
+
+    // End to end, through the transpiler too, on lines of `import ` with no `;` or `from` (quadratic before: >1.5s at
+    // 8,000 lines, so about 6s at 16,000), and on a module with no default export whose string repeats the start of
+    // sucrase's re-export (`hasDefault`, quadratic before: about 2s at this size). A loose bound, so a slow runner passes.
+    for (const body of ["import a\n".repeat(16_000), `export const x = "${"_createNamedExportFrom(".repeat(8_000)}";\n`]) {
+      const t0 = performance.now();
+      const res = await checkAppletRecord({ ...VALID, body });
+      const elapsed = performance.now() - t0;
+      expect(res.ok).toBe(false);
+      expect(elapsed, `checkAppletRecord took ${elapsed.toFixed(1)}ms on ${body.slice(0, 24)}`).toBeLessThan(500);
+    }
+  });
+
+  it("reads every import after a lone backtick, and no 'import' in a paragraph's text", () => {
+    // a regex literal's backtick never closes: the imports after it are still read
+    const ticked = `import X from "a";\nconst r = /\x60/g;\nimport Y from "component:late";\n`;
+    expect(importsOf(ticked)).toEqual(["late"]);
+    expect(scanImports(ticked).map((i) => i.source)).toEqual(["a", "component:late"]);
+    // a file saved with a byte-order mark still starts with its import
+    expect(usesNote("\uFEFFimport { Note } from 'parachute';")).toBe(true);
+    // nor after a `/*` that never closes (a regex's)
+    expect(importsOf(`const glob = /[/*]/;\nimport Card from "component:card";\n`)).toEqual(["card"]);
+    // prose is not an import statement
+    expect(scanImports(`export default () => <p>We import notes from 'Inbox' daily</p>;`)).toEqual([]);
+    expect(scanImports(`import { Page } from "parachute"; import Card from "component:card"\n  import * as P from "parachute"`).map((i) => i.clause))
+      .toEqual(["{ Page }", "Card", "* as P"]);
   });
 
   it("sees a part imported beside a default import or through a namespace", async () => {

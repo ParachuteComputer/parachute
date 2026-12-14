@@ -12,7 +12,7 @@ import { candidates, resolve } from "../open/resolve";
 import { viewerHref } from "../open/paths";
 import { carryMark, clearMark, markTap } from "../open/mark";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
-import { messageOf } from "../vault/hooks";
+import { messageOf, reachedNoOne } from "../vault/hooks";
 import { inShell } from "../vault/oauth";
 import { confirmLinkOut, confirmWrite, homeVault, type WriteAsk } from "./frameSource";
 import { fullComponent, refreshComponents } from "../applet/useComponents";
@@ -190,15 +190,24 @@ export async function vaultAtTap(href: string): Promise<string | null> {
 const heldFor = (hub: string, vault: string) => listVaults().find((v) => originOf(v.issuer) === hub && v.vault === vault) ?? null;
 
 /** Bring an applet or a component of someone else's vault in: a pointer in the home vault, pinned to its code as read now. */
-async function bringThingIn(vault: string, noteId: string): Promise<void> {
+export async function bringThingIn(vault: string, noteId: string): Promise<void> {
   const rec = listVaults().find((v) => v.key === vault);
   if (!rec) throw new Error("This device doesn't hold that vault.");
   if (isMine(rec)) throw new Error("It's in a vault of yours already.");
-  await refreshApplets(rec, true);
+  // an applet is pinned to its code as read now, with what it imports: never a copy kept from before, and never the
+  // plain hash a read that couldn't reach its imports leaves (it would say `changed` once they're read)
+  const fresh = await refreshApplets(rec, true);
+  const unreachable = () => new Error(`${rec.vault} can't be reached right now, so this can't be brought in.`);
   const a = appletsNow(rec.key);
   const e = a?.state === "ok" ? a.found.entries.find((x) => x.noteId === noteId) : undefined;
-  if (e) { await bringIn(rec, noteId, { kind: "applet", id: e.manifest.id, name: e.manifest.name, code: e.keys.html }); return; }
-  const c = await fullComponent(rec, noteId);
+  if (e) {
+    if (!fresh) throw unreachable();
+    if (e.importsError) throw new Error(`«${e.manifest.name}» can't be brought in: ${e.importsError.replace(/\.$/, "")}.`);
+    await bringIn(rec, noteId, { kind: "applet", id: e.manifest.id, name: e.manifest.name, code: e.keys.html });
+    return;
+  }
+  // a component reads itself in full, whether or not the vault's applets could be listed
+  const c = await fullComponent(rec, noteId).catch((err: unknown) => { throw reachedNoOne(err) ? unreachable() : err; });
   await bringIn(rec, noteId, { kind: "component", id: c.component.id, name: c.component.name, code: c.hash });
 }
 
