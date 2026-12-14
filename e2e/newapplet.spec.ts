@@ -20,7 +20,7 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
   const hub = hubState();
   const stamp = Date.now().toString(36);
   const made: string[] = [];
-  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   // the person's settings say Parachute Simplified, as a person new to Parachute Cloud gets
   made.push((await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings", metadata: { parachute: { bundle: "simple" } } }) as Row).id);
   // the AI's own key, as a person connects one: its writes are stamped key:<its name>
@@ -83,7 +83,7 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
     await expect(bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) })).toHaveCount(0);
   } finally {
     for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
-    for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+    for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   }
 });
 
@@ -93,7 +93,7 @@ test("in a bundle with the list, it is first there too, under New, with Not now"
   const hub = hubState();
   const stamp = Date.now().toString(36);
   // no settings note: Everything, which opens on the list
-  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   const ai = { origin: hub.origin, token: await aiKey(`claude-${stamp}`) };
   const made: string[] = [];
   try {
@@ -111,7 +111,7 @@ test("in a bundle with the list, it is first there too, under New, with Not now"
     await expect.poll(async () => ((await tagged("parachute-settings"))[0]?.metadata?.parachute?.notNew ?? []).map((p: { applet: string }) => p.applet)).toEqual([shells.id]);
   } finally {
     for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
-    for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+    for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   }
 });
 
@@ -123,7 +123,7 @@ test("an applet under New is listed once: not again under Yours", async ({ page 
   const hub = hubState();
   const lists = (await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } })).status === 200;
   const stamp = Date.now().toString(36);
-  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   // a key of its own that the hub calls an agent where it lists its writers, else any named key (the rule alone)
   let token: string | null = null;
   try { token = lists ? await aiKey(`claude-${stamp}`) : cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string; } catch { /* a hub with no named keys (core 0.8) */ }
@@ -151,6 +151,6 @@ test("an applet under New is listed once: not again under Yours", async ({ page 
     await expect(yours.getByRole("link", { name: new RegExp(`Kiln log ${stamp}`) })).toBeVisible();
   } finally {
     for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
-    for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+    for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   }
 });

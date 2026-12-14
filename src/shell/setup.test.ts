@@ -101,6 +101,49 @@ describe("writing a setup record", () => {
     // the person's own words in its body are theirs
     expect(all[0].body).toBe("My own words about my bar.");
   });
+
+  it("a record written meanwhile (by itself on this device, or by another device): the change goes into it, not a refusal", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34, { unknown: ["parachute/setup"] }));
+    const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+    const app = v.plant({ path: "Applets/Capture", body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags, fields: { ...r.fields, slug: "capture" } });
+    setNewPersonView(true);
+    await readSettings();
+    setNewPersonView(false);
+    // the record lands just before this device's own first write of it
+    let planted = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!planted && (init?.method ?? "GET").toUpperCase() === "POST" && String(input).includes("/records")) {
+        planted = true;
+        v.plant({ path: "Parachute/Bundles/start", types: ["parachute/bundle"], fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }], start: null } });
+      }
+      return v.fetch(input, init);
+    });
+    await pinApplet(rec.key, app.id, true);
+    const all = setups(v);
+    expect(all.map((x) => x.path)).toEqual(["Parachute/Bundles/start"]);
+    expect((all[0].fields.bar as { applet?: string }[]).map((p) => p.applet)).toEqual([undefined, "Applets/Capture"]);
+  });
+});
+
+describe("a record's own names", () => {
+  it("on schema 34 the two older names are one type, answered to both: a change is written under the record's own field, whichever answer found it", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34, { unknown: ["parachute/setup"] }));
+    const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+    const app = v.plant({ path: "Applets/Capture", body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags, fields: { ...r.fields, slug: "capture" } });
+    v.plant({ path: "Parachute/Bundles/start", types: ["parachute/bundle"], fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }], start: null } });
+    await readSettings();
+    // the asking for `parachute-bundle` answered before the record was there (a copy kept from before), the asking for
+    // `parachute-app` after: the same type, the same record
+    let n = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("type=parachute%2Fbundle") && n++ % 2 === 0) return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      return v.fetch(input, init);
+    });
+    await pinApplet(rec.key, app.id, true);
+    const [x] = setups(v);
+    expect(Object.keys(x.fields).sort()).not.toContain("app");
+    expect((x.fields.bar as { applet?: string }[]).map((p) => p.applet)).toEqual([undefined, "Applets/Capture"]);
+  });
 });
 
 describe("the setup record written by itself (as soon as the main vault can take it)", () => {

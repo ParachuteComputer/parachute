@@ -81,12 +81,12 @@ export default function BundleChoice() {
     <section className="card" aria-labelledby="s-bundle">
       <h3 id="s-bundle">Your setup</h3>
       {/* the main vault, first and plainly: everything below lives there */}
-      <div className="setup-main" aria-label="Main vault">
+      <div className="setup-main" role="group" aria-label="Main vault">
         <p>Stored in <strong>{home.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(home.issuer)}</span>}
           {mine.length > 1 && !changingMain && <> · <button type="button" className="link-button" aria-expanded={false} onClick={() => setChangingMain(true)}>Change</button></>}</p>
         <p className="setup-main-says">Your setup, look, and applet settings live in your main vault across your devices.</p>
         {mine.length > 1 && changingMain && <fieldset className="plain">
-          <legend className="settings-sub">Main vault</legend>
+          <legend className="settings-sub">Choose your main vault</legend>
           {mine.map((v) => (
             <label key={v.key} className="line"><span className="check"><input type="radio" name="home" checked={home.key === v.key} onChange={() => { void chooseMain(v).then((said) => { if (said) setError(said); else setChangingMain(false); }); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
           ))}

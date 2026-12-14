@@ -8,7 +8,7 @@ test.use({ storageState: "e2e/.signed-in.json", viewport: { width: 390, height: 
 
 type Row = { id: string; metadata?: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
-const clean = async () => { for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); };
+const clean = async () => { for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); };
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 
 test("at 390 px, Parachute Simplified with a pin and a New applet: every place on the bar is whole, its name readable", async ({ page }) => {

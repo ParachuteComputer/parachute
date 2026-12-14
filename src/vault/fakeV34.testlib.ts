@@ -117,6 +117,8 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
         const r = { types: (b.types as string[]) ?? [], tags: (b.tags as string[]) ?? [], fields: (b.fields as Record<string, unknown>) ?? {} };
         const why = refusal(r);
         if (why) return json(422, { error: why, error_type: why.split(":")[0] });
+        // (as core: a path holds one record)
+        if ([...records.values()].some((x) => x.path === b.path)) return json(409, { error: "Conflict", error_type: "UNIQUE_CONFLICT", message: `Another record already uses path=${JSON.stringify(b.path)}.` });
         made.push(plant({ path: b.path as string, body: (b.body as string) ?? "", ...(b.extension ? { extension: b.extension as string } : {}), ...r }));
       }
       return json(201, Array.isArray(body?.records) ? made : made[0]);

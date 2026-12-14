@@ -580,7 +580,14 @@ async function bundleRows(c: Client): Promise<{ rows: { row: Row; body: unknown;
   asked.forEach((a, i) => {
     if (a.status !== "fulfilled") return;
     const n = order[i];
-    for (const row of a.value) if (!seen.has(row.id)) { seen.add(row.id); rows.push({ row, body: plain(row.metadata) ? row.metadata[NAMES[n].field] : undefined, names: n }); }
+    for (const row of a.value) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      // its names are its own (its tag), not the query's: on schema 34 the two older names are one type, answered to both
+      const tags = Array.isArray((row as { tags?: unknown }).tags) ? (row as { tags: unknown[] }).tags : [];
+      const own = order.find((m) => tags.includes(NAMES[m].tag) && plain(row.metadata) && plain(row.metadata[NAMES[m].field])) ?? n;
+      rows.push({ row, body: plain(row.metadata) ? row.metadata[NAMES[own].field] : undefined, names: own });
+    }
   });
   return { rows, whole: asked.every((a) => a.status === "fulfilled") };
 }
@@ -746,7 +753,7 @@ const refusedName = (e: unknown) => /failed \((?:400|422)\)|reserved_namespace|o
  *  sees two records of one setup, and the builds that read only the older names still read it. A new record takes the
  *  newest names (`Parachute/Setups/<id>`, `parachute-setup`, `fields.setup`); on a hub that refuses them (a core from
  *  before it declared `parachute/setup`) it is written as the build before wrote it (`Parachute/Bundles/<id>`). */
-async function changeBundle(change: (was: Record<string, unknown>) => Record<string, unknown>, home: VaultRecord | null = homeVault()): Promise<void> {
+async function changeBundle(change: (was: Record<string, unknown>) => Record<string, unknown>, home: VaultRecord | null = homeVault(), again = true): Promise<void> {
   if (!home) throw new Error("There's no main vault yet.");
   const app = openBundleNow();
   const c = clientFor(home);
@@ -767,13 +774,26 @@ async function changeBundle(change: (was: Record<string, unknown>) => Record<str
     return;
   }
   const make = (n: SetupNames) => c.createNote({ path: `${NAMES[n].folder}${app.id}`, content, tags: [NAMES[n].tag], metadata: { [NAMES[n].field]: body } } as Parameters<typeof c.createNote>[0]);
-  try { await make("setup"); }
-  catch (e) { if (!refusedName(e)) throw e; await make("bundle"); }
+  try {
+    try { await make("setup"); }
+    catch (e) { if (!refusedName(e)) throw e; await make("bundle"); }
+  } catch (e) {
+    // written meanwhile (this device's own first write, materializeSetup, or another device's): the change goes to that
+    // record instead, once
+    if (again && targetExists(e)) return changeBundle(change, home, false);
+    throw e;
+  }
 }
+/** A create refused because the path's record is there already: core answers 409 (UNIQUE_CONFLICT on the slug), which
+ *  the client throws as a conflict (a create sends no if_updated_at, so a 409 there means only this). */
+const targetExists = (e: unknown) => {
+  const x = e as { name?: string; status?: unknown; message?: unknown } | null;
+  return x?.status === 409 || x?.name === "VaultConflictError" || x?.name === "VaultTargetExistsError" || /already exists|failed \(409\)/.test(String(x?.message ?? e));
+};
 
 /** A change to the bar or the home: to the open bundle's record, made the first time from what the person has now (a
  *  default's start of a bar, then the settings note's pins and home). The settings note's own are left as they were. */
-async function changeChoices(f: (raw: Raw) => Raw): Promise<void> {
+async function changeChoices(f: (raw: Raw) => Raw, again = true): Promise<void> {
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   if (openBundleNow().live) throw new Error(`${openBundleNow().name} is offered by someone else: its bar is theirs.`);
   const e = effective(settingsNow(), bundlesNow());
@@ -786,7 +806,7 @@ async function changeChoices(f: (raw: Raw) => Raw): Promise<void> {
     const groups = r.groups.map((g) => ({ ...g, places: g.places.filter((p) => { const k = groupKey(p); return k !== null && onBar.has(k); }) })).filter((g) => g.places.length > 0);
     const { groups: _was, ...rest } = was;
     return { ...rest, bar, start: r.start ?? null, ...(groups.length ? { groups } : {}) };
-  });
+  }, homeVault(), again);
   await readSettings();
 }
 /** The homes whose setup this session has tried to write already (once each: a hub that refuses it isn't asked again
@@ -805,10 +825,10 @@ export async function materializeSetup(home: VaultRecord): Promise<boolean> {
   materialized.add(home.key);
   const { rows, whole } = await bundleRows(clientFor(home));
   if (!whole || rows.length || homeVault()?.key !== home.key || newPersonView()) return false;
-  try { await changeChoices((r) => r); }
+  try { await changeChoices((r) => r, false); }
   catch (e) {
     // (written meanwhile by another device: theirs stands, and is read)
-    if ((e as { name?: string })?.name === "VaultTargetExistsError" || /target_exists|already exists|failed \(409\)/.test(String((e as { message?: unknown })?.message ?? e))) { void readSettings(); return false; }
+    if (targetExists(e)) { void readSettings(); return false; }
     throw e;
   }
   return true;

@@ -14,7 +14,7 @@ type Row = { id: string; path: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 const made: string[] = [];
 const tidy = async () => {
-  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
+  for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
   for (const id of made.splice(0)) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {});
 };
 // before too: a spec before this one may have left a settings note (each test writes its own)
@@ -72,16 +72,16 @@ test("a way back: a record that doesn't load gives Parachute's own, a calm line 
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "broken" } } });
   await start(page);
   // Vault, the starting layout's home, says so above it
-  await expect(page.getByRole("status").filter({ hasText: "Your bar didn't load, so this is Parachute's own." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Your setup didn't load, so this is Parachute's own." })).toBeVisible();
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-  await expect(ui(page).getByText("Your bar didn't load")).toBeVisible();
+  await expect(ui(page).getByText("Your setup didn't load")).toBeVisible();
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(list.getByRole("link", { name: /Cook mode/ })).toBeVisible();
   // (the line's Settings opens the page with the bundle's choice: You, where Your bar is)
   await ui(page).getByRole("link", { name: "Settings" }).first().click();
   await expect(page).toHaveURL(/\/settings\/you$/);
-  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your setup" })).toBeVisible();
 });
 
 test("a record made for a newer Parachute gives the plain list and says to update (docs/design/VERSIONS.md)", async ({ page }) => {
@@ -93,7 +93,7 @@ test("a record made for a newer Parachute gives the plain list and says to updat
   await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
   await expect(ui(page).getByText("Update Parachute to open Later.")).toBeVisible();
-  await expect(ui(page).getByText("Your bar didn't load")).toHaveCount(0);
+  await expect(ui(page).getByText("Your setup didn't load")).toHaveCount(0);
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ })).toBeVisible();
 });
 
@@ -110,7 +110,7 @@ test("a way back: a home applet that throws still leaves the bar, the list and S
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Thrower/ })).toBeVisible();
   await bar(page).getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^You\b/ }).click();
-  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your setup" })).toBeVisible();
 });
 
 test("trust: an unsigned record grants nothing and runs nothing; only home, pins and the list change", async ({ page }) => {
@@ -138,12 +138,12 @@ test("a way back: an address that doesn't decode leaves the app working, Setting
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/settings/you");
-  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your setup" })).toBeVisible();
   // in the app (a link, a deep link): the server never sees it
   const go = (to: string) => page.evaluate((u) => { history.pushState({}, "", u); dispatchEvent(new PopStateEvent("popstate")); }, to);
   await go("/v/%/a/x");
   await page.waitForTimeout(500);
   await go("/settings/you");
-  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your setup" })).toBeVisible();
   expect(errors.filter((m) => /URI/.test(m))).toEqual([]);
 });

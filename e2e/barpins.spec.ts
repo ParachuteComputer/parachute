@@ -4,15 +4,16 @@
 // into one of the person's own first.
 import { expect, test, type Page } from "./test";
 import { api, hubState } from "./hub";
+import { setupBody, setupRecord } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
 type Row = { id: string; path: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
-test.afterEach(async () => { for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); });
+test.afterEach(async () => { for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); });
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
-// (a first record is written under the names the vault already uses: the older ones, in a vault with none yet)
-const barOfRecord = async () => { const r = [...await tagged("parachute-bundle"), ...await tagged("parachute-app")][0]?.metadata; return (r?.bundle ?? r?.app)?.bar as { vault: string; applet: string }[] | undefined; };
+// (the open setup's record, under whichever name it has)
+const barOfRecord = async () => { const r = await setupRecord("start"); return r && setupBody(r)?.bar as { vault: string; applet: string }[] | undefined; };
 
 test("Settings → Your bar: pin applets to the bar, move and unpin them; the bundle record holds the bar", async ({ page }) => {
   await page.goto("/settings/you");

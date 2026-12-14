@@ -17,7 +17,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
   const hub = hubState();
   // a person with no bundle chosen and no record of their own (the start of the starting layout)
   const keep: Row[] = [];
-  for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
+  for (const tag of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
   const before = new Set((await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]).map((n) => n.id));
   // nor a main vault the hub names: a spec before this one signed in to another vault, which tells a hub that keeps one
   // (core after 0.9.0-pre.2) that it is the main (e2e/parachutes.spec.ts tidy does the same)
@@ -99,7 +99,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await shot(page, "07-first-change-asks");
   } finally {
     for (const n of await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]) if (!before.has(n.id)) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
-    for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
+    for (const tag of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
     for (const n of keep) await api(hub, "POST", "notes", { path: n.path, content: n.content ?? "", tags: n.tags, metadata: n.metadata }).catch(() => undefined);
   }
 });
