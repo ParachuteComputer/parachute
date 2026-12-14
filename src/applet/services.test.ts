@@ -55,14 +55,28 @@ describe("the declaration", () => {
     ["overlapping private prefixes", relay({ private: [{ kind: 30078, d: "a:", t: "a" }, { kind: 30078, d: "a:b:", t: "b" }] })],
     ["a hidden character", relay({ url: "wss://relay.example​" })],
   ])("refuses %s", (_why, x) => { expect(parse([x]).ok).toBe(false); });
+  it("keeps room admin in its rooms, by one h tag", () => {
+    const s = one<RelayService>(relay({ publish: [9000, 9002], rooms: [{ id: "garden", name: "Garden" }] }));
+    for (const kind of [9000, 9002]) {
+      expect(checkPublish(s, { kind, content: "", tags: [["h", "garden"], ["p", "ab".repeat(32), "member"]] }).ok, `kind ${kind}`).toBe(true);
+      for (const tags of [[], [["h", "finance"]], [["h", "garden"], ["h", "finance"]]]) expect(checkPublish(s, { kind, content: "", tags }), `kind ${kind}`).toEqual({ ok: false, error: "it may post only in its rooms there" });
+    }
+    expect(checkPublish(s, { kind: 9007, content: "", tags: [["h", "garden"]] }).ok).toBe(false);
+  });
   it("takes any kind its service declares, but none on the shell's deny list", () => {
     expect(one<RelayService>(relay({ publish: [30023, 1, 9] })).publish).toEqual([1, 9, 30023]);
     expect(parse([relay({ publish: [20002, 9100, 8999, 50000] })]).ok).toBe(true);
     expect(parse([relay({ publish: [1, 27235] })])).toEqual({ ok: false, error: "rooms: no applet may publish kind 27235: it would sign as you in a way the shell keeps for itself" });
-    for (const k of [4, 41, 1985, 3063, 30000, 30001, 30003, 30024, 39999, 443, 30443, 2022, 34128, 0, 3, 62, 9734, 9735, 13194, 23194, 23195, 30078, 30480, 30617, 46042, 1630, 1633, 5000, 7000, 9000, 9099, 10000, 19999, 20000, 29999, 30174, 30179, 30620, 30622, 40000, 49999]) expect(deniedKind(k), `kind ${k}`).toBe(true);
-    for (const k of [1, 1629, 1634, 4999, 7001, 8999, 9100, 20002, 30023, 40003, 50000]) expect(deniedKind(k), `kind ${k}`).toBe(false);
+    for (const k of [4, 41, 1985, 3063, 30000, 30001, 30003, 30024, 39999, 443, 30443, 2022, 34128, 0, 3, 62, 9734, 9735, 13194, 23194, 23195, 30078, 30480, 30617, 46042, 1630, 1633, 5000, 7000, 9001, 9003, 9004, 9005, 9006, 9008, 9009, 9010, 9029, 9030, 9033, 9035, 9036, 9040, 9044, 9099, 10000, 19999, 20000, 29999, 30174, 30179, 30620, 30622, 40000, 49999]) expect(deniedKind(k), `kind ${k}`).toBe(true);
+    for (const k of [1, 1629, 1634, 4999, 7001, 8999, 9000, 9002, 9007, 9100, 20002, 30023, 40003, 50000]) expect(deniedKind(k), `kind ${k}`).toBe(false);
     // what a denied range lets through is said in words on the card
     for (const k of DENIED.except) expect(NAMED_KINDS[k], `kind ${k}`).toBeTruthy();
+  });
+  it("takes room admin (NIP-29 9007, 9000, 9002), but never making a room on a service limited to rooms", () => {
+    expect(one<RelayService>(relay({ publish: [9, 7, 5, 40003, 20002, 9007, 9000, 9002] })).publish).toEqual([5, 7, 9, 9000, 9002, 9007, 20002, 40003]);
+    expect(parse([relay({ publish: [9, 9000, 9002], rooms: [{ id: "garden", name: "Garden" }] })]).ok).toBe(true);
+    expect(parse([relay({ publish: [9, 9007], rooms: [{ id: "garden", name: "Garden" }] })])).toEqual({ ok: false, error: "rooms: a service limited to rooms can't make rooms (kind 9007): a new room isn't one of them" });
+    for (const k of [9001, 9005, 9008, 9009]) expect(parse([relay({ publish: [9, k] })])).toEqual({ ok: false, error: `rooms: no applet may publish kind ${k}: it would sign as you in a way the shell keeps for itself` });
   });
   it("takes plain http and ws to this device", () => {
     expect(parse([relay({ url: "ws://localhost:3871" }), http({ url: "http://127.0.0.1:8452/mail/" })]).ok).toBe(true);
@@ -107,6 +121,26 @@ describe("the card and the key", () => {
     expect(lines).toContain("With your everyday key: delete your messages, articles and kind 1 events there");
     expect(serviceLines([one<RelayService>(relay({ publish: [1, 5] }))]).map((l) => l.text)).toEqual(expect.arrayContaining([
       "With your everyday key: post as you anywhere there: kind 1 events", "With your everyday key: delete your kind 1 events there"]));
+  });
+  it("says room admin on a line of its own, never as posts, and never as something a deletion undoes", () => {
+    const lines = serviceLines([one<RelayService>(relay({ publish: [9, 7, 5, 40003, 20002, 9007, 9000, 9002], media: false }))]);
+    expect(lines.map((l) => l.text)).toEqual([
+      "With your everyday key: sign in to relay.example as you",
+      "With your everyday key: post as you in your rooms there: messages, reactions, edits of your messages and typing",
+      "With your everyday key: manage rooms as you there: make rooms, add people and set their roles, and change a room's name, settings or archive state",
+      "With your everyday key: delete your messages, reactions and edits there",
+      "What it reads here could reach relay.example",
+    ]);
+    expect(lines[2].stress).toBe(true);
+    const scoped = serviceLines([one<RelayService>(relay({ publish: [9000], media: false, rooms: [{ id: "garden", name: "Garden" }] }))]).map((l) => l.text);
+    expect(scoped).toContain("With your everyday key: manage rooms as you there, only in «Garden» (garden), named by the applet: add people and set their roles");
+    expect(serviceLines([one<RelayService>(relay({ publish: [9002], media: false }))]).map((l) => l.text)).toContain("With your everyday key: manage rooms as you there: change a room's name, settings or archive state");
+    for (const l of serviceLines([one<RelayService>(relay({ publish: [9, 9007, 9000, 9002] }))])) expect(l.text).not.toMatch(l.text.includes(": post as you") ? /make rooms|people|archive|kind 900\d/ : /kind 900\d/);
+  });
+  it("asks again when room admin is added or taken away, one kind at a time", async () => {
+    const k = (publish: number[]) => grantKey(grantOf(m, "v", [], [], [one(relay({ publish }))]), "Applets/Rooms");
+    const keys = await Promise.all([[9, 7], [9, 7, 9007], [9, 7, 9000], [9, 7, 9002], [9, 7, 9000, 9002], [9, 7, 9000, 9002, 9007]].map(k));
+    expect(new Set(keys).size).toBe(keys.length);
   });
   it("says only room kinds stay in its rooms: a note or an article goes anywhere on the relay, whatever its h tag", () => {
     const lines = serviceLines([one<RelayService>(relay({ publish: [9, 1, 30023], rooms: [{ id: "garden", name: "Garden" }] }))]).map((l) => l.text);

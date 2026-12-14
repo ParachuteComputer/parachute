@@ -105,6 +105,25 @@ describe("a post signed before, sent as it is (a retry keeps its id: T-476)", ()
     await expect(b.publish({ service: "rooms", event: { ...ev, extra: 1 } })).rejects.toMatchObject({ code: "bad_params" });
   });
 
+  it("deletes the person's own message, never their room admin: a room they made, a member added, a room changed", async () => {
+    const { b } = setup(real(), [{ ...relay, publish: [5, 9, 9000, 9002, 9007] } as Service]);
+    b.subscribe({ service: "rooms", sub: "a", filters: [{ kinds: [9] }] });
+    await tick();
+    const sock = FakeSocket.all[0];
+    await signIn(sock);
+    for (const kind of [9007, 9000, 9002, 9]) {
+      const mine = finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["h", "r"]] }, sk);
+      const deletion = b.sign({ service: "rooms", event: { kind: 5, content: "", tags: [["e", mine.id]] } });
+      await tick(5);
+      const req = sock.reqs().at(-1)!;
+      expect(req[2], `kind ${kind}`).toEqual({ ids: [mine.id] });
+      sock.from(["EVENT", req[1], mine]);
+      sock.from(["EOSE", req[1]]);
+      if (kind === 9) await expect(deletion).resolves.toMatchObject({ kind: 5, tags: [["e", mine.id]] });
+      else await expect(deletion, `kind ${kind}`).rejects.toMatchObject({ code: "out_of_scope" });
+    }
+  });
+
   it("a bot's /approve is never signed to keep (it could go later, untapped); one handed back signed needs a tap every time", async () => {
     const svc: Service = { ...relay, approvals: { from: ["c".repeat(64)] } } as Service;
     let taps = 0;

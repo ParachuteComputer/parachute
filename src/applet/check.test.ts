@@ -172,6 +172,16 @@ describe("checkAppletRecord", () => {
     // without them, no level asked
     expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, services: [door({})] } })).errors).toEqual([]);
   });
+
+  it("a relay service with room admin (9000, 9002, 9007) needs level 20: an older app refuses those kinds and with them every service", async () => {
+    const relay = (publish: number[]) => ({ id: "buzz", kind: "nostr-relay", url: "wss://relay.example", publish });
+    for (const publish of [[9, 9007], [9, 9000], [9002]]) {
+      const bare = await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 19, services: [relay(publish)] } });
+      expect(bare.errors.some((e) => e.includes("level 20") && e.includes('"needs": 20')), JSON.stringify(bare.errors)).toBe(true);
+      expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 20, services: [relay(publish)] } })).errors).toEqual([]);
+    }
+    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, services: [relay([9, 7, 5])] } })).errors).toEqual([]);
+  });
 });
 
 describe("checkAppletRecord reads code the way the frame runs it", () => {

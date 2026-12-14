@@ -6,7 +6,8 @@ import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, stringsAfter } from "./imports.ts";
 import { PART_LEVEL, PART_NAMES } from "./kits/partLevel.ts";
-import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
+import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, ROOM_ADMIN_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
+import { ROOM_ADMIN_KINDS } from "./services.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
 import { typedOf, unshape } from "../vault/builtins.ts";
 import { MAX_CODE_CHARS } from "../vault/limited.ts";
@@ -139,6 +140,10 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
   const later = Array.isArray(meta.services) ? (meta.services as unknown[]).flatMap((x) => (x && typeof x === "object" && (x as Record<string, unknown>).kind === "http"
     ? (["methods", "notify"] as const).filter((k) => (x as Record<string, unknown>)[k] !== undefined) : [])) : [];
   if (later.length && levelNeeded(meta.needs) < HTTP_SERVICE_LEVEL) errors.push(`an http service with ${[...new Set(later)].join(" and ")} needs app level ${HTTP_SERVICE_LEVEL}: add "needs": ${HTTP_SERVICE_LEVEL} in fields, so an older app says to update rather than reaching no service`);
+  // room admin was a denied kind before: an older app refuses it, and then every service
+  const admin = Array.isArray(meta.services) ? (meta.services as unknown[]).flatMap((x) => (x && typeof x === "object" && Array.isArray((x as Record<string, unknown>).publish)
+    ? ((x as Record<string, unknown>).publish as unknown[]).filter((k): k is number => ROOM_ADMIN_KINDS.includes(k as number)) : [])) : [];
+  if (admin.length && levelNeeded(meta.needs) < ROOM_ADMIN_LEVEL) errors.push(`a relay service that publishes room admin (kind ${[...new Set(admin)].sort((a, b) => a - b).join(", ")}) needs app level ${ROOM_ADMIN_LEVEL}: add "needs": ${ROOM_ADMIN_LEVEL} in fields, so an older app says to update rather than reaching no service`);
 
   // 3. Size advisories
   if (record.body.length > MAX_CODE_CHARS) {
