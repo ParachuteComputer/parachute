@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { api, hubState, mcp, record, VAULT } from "./hub";
 import { ui } from "./helpers";
+import { newKey } from "./keys";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -49,7 +50,7 @@ test("a change to the frame (one MCP update) shows the card again; the version a
   await page.goto("/applets");
   const card = page.getByRole("region", { name: /frame asks to run/ });
   await expect(card).toContainText("Its code changed since you allowed it");
-  await expect(card).toContainText("read every vault this device holds");
+  await expect(card).toContainText("Can read all your vaults.");
   await expect(frameEl(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Use this version" }).click();
   await expect(frameEl(page)).toHaveAttribute("data-frame", "vault");
@@ -261,4 +262,29 @@ export default function L() { return <button onClick={() => { void call("link.ou
   expect(hits).toEqual([]);
   await page.keyboard.press("Enter");
   await expect.poll(() => hits.length).toBe(1);
+});
+
+// T-721: the card says first that a frame can read all your vaults; on a device with the person's key, Use it signs an
+// approval of that exact code (kept in Parachute/Approvals/ in the main vault), and a cancelled unlock allows nothing
+test("a frame from the vault: Can read all your vaults, and on a device with the person's key Use it is signed", async ({ page }) => {
+  await page.addInitScript((k) => { if (window === window.top) Object.assign(window, { __parachuteE2EKey: k }); }, newKey());
+  await write('export default function Tiny() { return <main><h1>A signed frame</h1></main>; }');
+  await page.goto("/applets");
+  const card = page.getByRole("region", { name: /frame asks to run/ });
+  await expect(card.locator(".grant-warn strong")).toHaveText("Can read all your vaults.");
+  // the unlock cancelled: not approved, and the built-in frame stays
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__parachuteE2EApprove = "cancel"; });
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Use it" }).click();
+  await expect(card.getByRole("alert")).toHaveText("Not approved: The device unlock was cancelled or failed.");
+  await expect(frameEl(page)).toHaveCount(0);
+  if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/02-frame-card.png`, fullPage: true });
+  // the unlock passes (after the 5 s a cancelled one cools for): signed for the frame's record, kept in the main vault, and it runs
+  await page.waitForTimeout(5_200);
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__parachuteE2EApprove = "pass"; });
+  await page.getByRole("button", { name: "Use it" }).click();
+  await expect(ui(page).getByRole("heading", { name: "A signed frame" })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __parachuteE2EApprovals?: string[] }).__parachuteE2EApprovals)).toEqual(["Your frame", "Your frame"]);
+  const [frameRec] = await frameNotes();
+  await expect.poll(async () => ((await api(hubState(), "GET", "notes?path_prefix=Parachute/Approvals/&include_metadata=true")) as { path: string }[]).map((n) => n.path.split("/").at(-1))).toContain(frameRec.id);
 });

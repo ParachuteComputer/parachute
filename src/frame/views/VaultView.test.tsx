@@ -17,7 +17,7 @@ vi.mock("../data", () => ({
   useVaults: () => (mockVault ? [mockVault] : []),
 }));
 
-import VaultView from "./VaultView";
+import VaultView, { loadVaultNotes } from "./VaultView";
 
 const at = (v: FrameVault) => {
   mockVault = v;
@@ -55,5 +55,33 @@ describe("VaultView on a schema-34 vault (T-643)", () => {
     expect(screen.getByText("Cook mode")).toBeTruthy();
     expect(document.body.textContent).toContain("#applet");
     expect(document.body.textContent).not.toMatch(/parachute\//);
+  });
+});
+
+describe("loadVaultNotes paging past Parachute housekeeping (T-721)", () => {
+  it("pages past Parachute/Reports and Parachute/Approvals so user notes aren't crowded off the first screen", async () => {
+    const all = [
+      ...Array.from({ length: 50 }, (_, i) => ({ id: `r${i}`, path: `Parachute/Reports/app-${i}`, tags: ["applet-report"] })),
+      ...Array.from({ length: 20 }, (_, i) => ({ id: `a${i}`, path: `Parachute/Approvals/h/v/${i}`, tags: ["parachute-approval"] })),
+      { id: "u1", path: "Recipes/Tomato toast", tags: ["recipe"] },
+    ];
+    const seenOffsets: Array<number | undefined> = [];
+    const out = await loadVaultNotes({
+      queryNotes: async (q) => {
+        seenOffsets.push(q.offset);
+        const start = q.offset ?? 0;
+        return all.slice(start, start + (q.limit ?? 60)) as never;
+      },
+    }, "");
+    expect(seenOffsets).toEqual([undefined, 60]);
+    expect(out.map((n) => n.path)).toEqual(["Recipes/Tomato toast"]);
+  });
+
+  it("returns the first housekeeping page when no user notes exist so VaultView doesn't misread a full housekeeping vault as empty", async () => {
+    const all = Array.from({ length: 65 }, (_, i) => ({ id: `r${i}`, path: `Parachute/Reports/app-${i}`, tags: ["applet-report"] }));
+    const out = await loadVaultNotes({
+      queryNotes: async (q) => all.slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 60)) as never,
+    }, "");
+    expect(out).toHaveLength(60);
   });
 });

@@ -69,6 +69,16 @@ export const frameVault = (r: VaultRecord, whose?: FrameVault["whose"], home?: b
   return { key: r.key, vault: r.vault, host, issuer: r.issuer, hub: originOf(r.issuer), url: vaultUrlOf(r), ...(whose ? { whose } : {}), ...(home ? { home: true } : {}), ...(level !== undefined ? { level } : {}), ...(may ? { may } : {}), ...(cloud ? { cloud: true } : {}) };
 };
 
+/** Strip hub stamp fields (`createdVia` / `lastUpdatedVia` carry `key:<oauth-client-id>-…` on Core 0.9, so returning
+ *  raw records would hand the shell's OAuth client id to an untrusted frame). */
+function frameNote<T>(note: T): T {
+  if (!note || typeof note !== "object") return note;
+  const r = note as Record<string, unknown>;
+  if (!("createdVia" in r) && !("lastUpdatedVia" in r)) return note;
+  const { createdVia: _c, lastUpdatedVia: _u, ...rest } = r;
+  return rest as T;
+}
+
 const pathOf = (to: string) => new URL(to, "http://app.invalid").pathname;
 
 export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
@@ -99,10 +109,10 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
     }
     switch (method) {
       case "vaults.list": return deps.vaults().map((r) => frameVault(r, deps.whose?.(r), deps.homeKey?.() === r.key, deps.level?.(r), deps.may?.(r), deps.cloud?.(r)));
-      case "vault.query": return deps.client(vault(p.vault as string)).queryNotes(p.query as Query);
+      case "vault.query": return (await deps.client(vault(p.vault as string)).queryNotes(p.query as Query)).map(frameNote);
       case "vault.note": {
         const rec = vault(p.vault as string);
-        try { return await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string); } catch (e) { if ((e as { status?: number } | null)?.status === 404) return null; throw e; }
+        try { return frameNote(await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string)); } catch (e) { if ((e as { status?: number } | null)?.status === 404) return null; throw e; }
       }
       case "vault.file": {
         const rec = vault(p.vault as string);

@@ -8,7 +8,8 @@
 // (`isTrusted`), begun once the card has settled on screen (`settle`). Allow is a tap, never a hold: where a grant matters,
 // what confirms it is drawn outside every frame (the device unlock, docs/design/PERMISSIONS.md "Allow is a tap"). From
 // the Uni app's GrantCard, reworded for this app.
-import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useId, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { codeDiff, diffSummary } from "./diff";
 import { Glyph } from "../ui/Glyph";
 import { siteOfHost } from "../vault/site";
 import { grantLines, type Grant } from "./grant";
@@ -60,6 +61,39 @@ export const FRESH_DETAILS_LINE = `${ASKS_OTHER_LINE} What is new is marked New 
 
 /** The props a page hands a component, as the card shows them: every one, in full. */
 export const handedLine = (props: Record<string, unknown>) => `Your page hands it: ${Object.entries(props).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(", ")}.`;
+
+/** The review of a change (T-721): the AI's note, and the code's diff against the version this device approved. */
+export const NO_EARLIER_COPY = "No earlier copy on this device to compare.";
+export const TOO_BIG_TO_COMPARE = "Too big a change to compare here.";
+/** Its own code is as it was: what changed is a component it imports. */
+export const SAME_OWN_CODE = "Its own code is the same: what changed is in what it imports.";
+/** Every line reads the same; only how its lines end (or blank space at its end) changed. */
+export const LINE_ENDS_ONLY = "Its lines read the same: only how they end changed.";
+/** At most this many lines of the diff are drawn; the count says the rest. */
+export const DIFF_LINES_SHOWN = 400;
+export type Review = { note: string | null; before: string | null; after: string };
+
+function ChangeReview({ review, codeMoved, open, onToggle }: { review: Review; codeMoved: boolean; open: boolean; onToggle: () => void }) {
+  const id = useId();
+  const d = useMemo(() => (codeMoved && review.before !== null ? codeDiff(review.before, review.after) : null), [codeMoved, review.before, review.after]);
+  const shown = d ? d.lines.slice(0, DIFF_LINES_SHOWN) : [];
+  return (
+    <div className="grant-review">
+      {review.note && <p className="grant-change-note"><strong>What changed:</strong> <span data-untrusted="true">{review.note}</span> <span className="quiet">(its maker's words, not checked)</span></p>}
+      {codeMoved && (review.before === null ? <p className="grant-sub quiet">{NO_EARLIER_COPY}</p>
+        : review.before === review.after ? <p className="grant-sub quiet">{SAME_OWN_CODE}</p>
+        : d && !d.added && !d.removed ? <p className="grant-sub quiet">{LINE_ENDS_ONLY}</p>
+        : !d ? <p className="grant-sub quiet">{TOO_BIG_TO_COMPARE}</p>
+        : <>
+          <p className="grant-diff-line"><button type="button" className="grant-more" aria-expanded={open} aria-controls={id} onClick={onToggle}>{open ? "Hide code diff" : "See code diff"}</button> <span className="quiet">{diffSummary(d)}</span></p>
+          <div className="ldiff grant-diff" id={id} hidden={!open} role="region" aria-label="Code diff">
+            {open && shown.map((l, i) => <p key={i} className={l.kind}><span className="sign" aria-hidden="true">{l.kind === "del" ? "−" : l.kind === "ins" ? "+" : l.kind === "gap" ? "⋯" : " "}</span>{l.text || "\u00a0"}</p>)}
+            {open && d.lines.length > shown.length && <p className="gap">{d.lines.length - shown.length} more lines not shown</p>}
+          </div>
+        </>)}
+    </div>
+  );
+}
 
 export const IMPORTS_CHANGED_LINE = "This applet's code, or what it imports, changed since you allowed it. Only the version you allow runs.";
 
@@ -114,7 +148,7 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
   return rows;
 }
 
-export default function GrantCard({ name, glyph, vault, whose = "mine", host, runs, place = whereNow(), grant, ownFolder, keyring = {}, imports = [], scope, code, status, was, fingerprint, expires, broughtChanged = false, onAllow, onNotNow, onBack, what = "applet", handed, settle, hubAsk = null, approvedElsewhere = null, signing = null, history, pick }: {
+export default function GrantCard({ name, glyph, vault, whose = "mine", host, runs, place = whereNow(), grant, ownFolder, keyring = {}, imports = [], scope, code, status, was, fingerprint, expires, broughtChanged = false, onAllow, onNotNow, onBack, what = "applet", handed, settle, hubAsk = null, approvedElsewhere = null, signing = null, history, pick, review = null }: {
   name: string; glyph: string; vault: string; runs: Runs;
   /** where it runs approved code only (browser or phone): the card says which, and why */
   place?: Where;
@@ -152,13 +186,18 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   history?: { changed?: string | null; other?: string | null };
   /** For an applet that reaches across vaults: the shell's ticks, which vaults it may reach (docs/ACCESS.md proposal 5). */
   pick?: ReactNode;
+  /** A change to review (T-721): what its maker said changed, and the code before (null: no copy on this device) and now. */
+  review?: Review | null;
 }) {
   const [about, setAbout] = useState<number | null>(null);
   const tap = (f: () => void) => (e: MouseEvent) => { if (e.isTrusted) f(); };
   const [open, setOpen] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
   const detailsId = useId();
-  // Show details can move Allow (a sheet anchored at the bottom grows upward): the press settles again after each toggle
-  const press = useSettledPress(settle ?? 0, open);
+  // Show details can move Allow (a sheet anchored at the bottom grows upward), and so can the diff: the press settles
+  // again after each toggle
+  // (and when the review lands under it, read a moment after the card shows)
+  const press = useSettledPress(settle ?? 0, `${open}|${diffOpen}|${review ? review.before === null : "-"}`);
   const face = faceOf(grant, ownFolder, keyring, imports);
   const lines = [...grantLines(grant, ownFolder, keyring), ...importLines(imports)];
   const asked: Asked = askedOf(grant, ownFolder, keyring, imports);
@@ -199,6 +238,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
       {approvedElsewhere && <p className="grant-changed" role="status"><strong>You approved this exact version on {approvedElsewhere}.</strong> On this device your Parachute asks first.</p>}
       {!approvedElsewhere && notice && <p className="grant-changed" role="status"><strong>{notice}</strong></p>}
       {!approvedElsewhere && (history?.other || ((codeChanged || broughtChanged) && history?.changed)) && <p className="grant-sub grant-who">{[history?.other, history?.changed].filter(Boolean).join(" ")}</p>}
+      {!approvedElsewhere && review && (codeChanged || broughtChanged || (change.kind === "asks" && !!review.note)) && <ChangeReview review={review} codeMoved={codeChanged || broughtChanged} open={diffOpen} onToggle={() => setDiffOpen((o) => !o)} />}
       {rows.length ? <ul className="grant-face grant-rows" role="list" aria-label="What it would do">{rows.map((r, i) => (
         <li key={i} className={isNew(r.text) ? "grant-fresh" : undefined}>
           <span className="grant-mark" aria-hidden="true">{r.mark}</span>

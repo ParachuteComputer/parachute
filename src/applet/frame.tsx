@@ -14,6 +14,7 @@ import type { Router } from "./router";
 import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
+import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
@@ -38,6 +39,7 @@ export const frameSrcDoc = (html: string, { page = true }: { page?: boolean } = 
  * evidence that something tried one. The real frame stops on a violation.
  */
 export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Resolved; ready?: unknown; stopOnViolation?: boolean; onViolation?: () => void; onSession?: (s: Session | null) => void;
+  /** What the frame said of its run (report.ts): it stopped, or it drew. Checked here; a frame without a listener's is dropped. */ onReport?: (r: FrameReport) => void;
   /** The look the frame gets (an embed's is narrower, embeds.ts `embedTokens`); the app's own by default. */ tokens?: () => Record<string, string> }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
@@ -50,6 +52,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   onViolationRef.current = opts.onViolation;
   const onSessionRef = useRef(opts.onSession);
   onSessionRef.current = opts.onSession;
+  const onReportRef = useRef(opts.onReport);
+  onReportRef.current = opts.onReport;
   // stopped because this frame tried to leave ("named"), or because something on the page did and no one frame could be
   // named ("unnamed")
   const [stopped, setStopped] = useState<false | "named" | "unnamed">(false);
@@ -70,7 +74,12 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     onSessionRef.current?.(s);
     // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready.
     if (loaded.current === srcDoc) s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
-    const onMessage = (e: MessageEvent) => { if (e.source === null || e.source !== frame.current?.contentWindow) return; s.handle(e.data); };
+    const onMessage = (e: MessageEvent) => {
+      if (e.source === null || e.source !== frame.current?.contentWindow) return;
+      // the kit's report of the run (not a call: no id, no answer, and not counted as one)
+      if (e.data && typeof e.data === "object" && (e.data as { type?: unknown }).type === REPORT_MESSAGE) { const r = parseFrameReport(e.data); if (r) onReportRef.current?.(r); return; }
+      s.handle(e.data);
+    };
     const onViolation = (e: SecurityPolicyViolationEvent) => {
       if (!(e.effectiveDirective || e.violatedDirective || "").startsWith("frame-src")) return;
       onViolationRef.current?.();
@@ -108,13 +117,14 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
  * network, inside a host whose own CSP allows only `frame-src about:`. Its
  * only door is the contract session.
  */
-export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
+export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
+  /** What the frame said of its run (report.ts). */ onReport?: (r: FrameReport) => void;
   /** This frame's element, for the shell to tell a tap in it from a tap anywhere else. */ onElement?: (el: HTMLIFrameElement | null) => void;
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
   const srcDoc = useMemo(() => frameSrcDoc(html, { page: !sized }), [html, sized]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession });
+  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport });
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);
