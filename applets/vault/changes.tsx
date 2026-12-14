@@ -260,7 +260,8 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     }
   };
   // another vault: nothing of the last one's pages stays
-  useEffect(() => { scope.current++; askedFresh(); moveOffset(0); setPage(null); void load(); }, [v.key]);
+  // (a read of the last one still on its way is dropped: seq)
+  useEffect(() => { scope.current++; seq.current++; askedFresh(); moveOffset(0); setPage(null); void load(); }, [v.key]);
   // an AI writing as you look: read again, once every eight seconds at most (a read costs up to 34 of the frame's 60
   // reads in ten seconds, charged before it starts)
   useEffect(() => {
@@ -275,6 +276,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     let on = true;
     // (five while a run is read on: its next read of changes keeps its room)
     const want = page.changes.filter((c) => !sides[sideKey(c)] && !c.own && c.op !== "deleted").slice(0, reading ? 5 : 10);
+    // (read again once the run is whole: ten again)
     (async () => {
       for (const c of want) {
         if (!on) return;
@@ -283,7 +285,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
       }
     })();
     return () => { on = false; };
-  }, [page]);
+  }, [page, reading]);
   /** Older changes: the person's (`byItself` false), or read by itself to finish a run that crosses the page's end. */
   const olderChanges = (byItself = false) => {
     if (!page) return;
@@ -292,19 +294,21 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
       if (olderOut.current) { if (!byItself) olderOut.current.person = true; return; }
       const out = { person: !byItself }, sc = scope.current;
       olderOut.current = out;
-      if (byItself) chase.current.tries++;
+      // (counted on the chase it was read for: a tap meanwhile starts a fresh one)
+      const mineCh = chase.current;
+      if (byItself) mineCh.tries++;
       let at = 0, moved = 0;
       changesRead(days, () => { moved = moves.current; return (at = offsetRef.current + 20); }).then((x: ChangesRead) => {
         // the vault or the days changed, or the first page read again moved where Older changes reads from: not this one's
         if (sc !== scope.current || !alive.current || moves.current !== moved) return;
         moveOffset(at);
-        if (byItself) chase.current.pages++;
+        if (byItself) mineCh.pages++;
         setPage((p) => p && { ...p, more: x.more, until: x.until ?? null, changes: [...p.changes, ...x.changes.filter((c) => !p.changes.some((y) => y.key === c.key))].sort((a, b) => (a.at < b.at ? 1 : -1)) });
       }, (e: unknown) => {
         if (!alive.current) return;
         // refused (the frame's reads spent, the hub away): a run read on stays as far as it was read, and says so
         const ch = chase.current;
-        ch.done = true; setReading(false);
+        if (byItself || (ch.run && !ch.done)) { ch.done = true; setReading(false); }
         if (out.person) toast(`Older changes couldn't be read: ${said(e)}`, { error: true });
       }).finally(() => { if (olderOut.current === out) olderOut.current = null; if (alive.current) setNudge((k) => k + 1); });
     } else { const d = days < 30 ? 30 : 180; scope.current++; setDays(d); moveOffset(0); void load(d); }
