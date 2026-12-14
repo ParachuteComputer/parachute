@@ -22,4 +22,5 @@ Decisions: hub routes go from the web side with the vault's bearer (as vault/wor
 a home's `account_id` is the key response's `account_id`, else the person's key (to settle with core); Send test only
 for doors and homes (the relay push-gateway has no test route); Settings lists the senders Rust holds (`push_status`).
 
-Next: review round, PR against next.
+Review: round 1 (/code-review high): 3 important + 4 nits, all fixed (2a872e78). Round 2 (fresh Claude reviewer; mts rereview refused the diff for a key-shaped test string): nothing important, 2 nits fixed.
+Next: PR against next; device checks (see PR).

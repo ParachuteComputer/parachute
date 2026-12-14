@@ -167,7 +167,7 @@ const LABEL = "Parachute on Android";
  *  home's VAPID key), and remove it from homes no longer there. The kept list after. */
 export type Home = { origin: string; rec: VaultRecord; sender: Sender & { kind: "hub" }; held?: boolean };
 export async function syncHomes(homes: readonly Home[], detail: Detail, pushOn: boolean,
-  endpointOf: (gateway: string) => Promise<Endpoint>, f: HubFetch, kept: HubKept[], now: number, failed: NotifyOutcome["failed"]): Promise<HubKept[]> {
+  endpointOf: (gateway: string) => Promise<Endpoint>, f: HubFetch, kept: HubKept[], now: number, failed: NotifyOutcome["failed"], hold: ReadonlySet<string> = new Set()): Promise<HubKept[]> {
   const out: HubKept[] = [];
   for (const h of homes) {
     const k = kept.find((x) => x.origin === h.origin);
@@ -194,6 +194,8 @@ export async function syncHomes(homes: readonly Home[], detail: Detail, pushOn: 
   // homes gone (no key now, or no vault there): their registrations go, where a vault there can still ask
   for (const k of kept) {
     if (out.some((x) => x.origin === k.origin)) continue;
+    // couldn't be asked just now (and nothing kept to keep it a sender): its registration stays until a real answer
+    if (hold.has(k.origin)) { out.push(k); continue; }
     const rec = listVaults().find((r) => isMine(r) && originOf(r.issuer) === k.origin);
     if (rec && !homes.some((h) => h.origin === k.origin)) await f(rec, `/account/push/devices/${encodeURIComponent(k.id)}`, { method: "DELETE" }).catch(() => null);
   }
@@ -244,10 +246,12 @@ export function syncNotify(): Promise<void> {
       if (!status.available) { senders = read.doors; told(); return; }
       // the senders: each door, and each vault home of the person's own vaults that pushes (an older hub says nothing)
       const kept = hubsKept();
+      const unasked = new Set<string>();
       const asked: (Home | null)[] = read.me ? await Promise.all(homesOf(listVaults().filter((r) => isMine(r))).map(async (h): Promise<Home | null> => {
         const key = await hubKey(h.rec, hubFetch);
         const k = kept.find((x) => x.origin === h.origin);
         if (key === "none") return null;
+        if (key === "unknown") unasked.add(h.origin);
         // couldn't ask just now: the home stays a sender, with the key kept at its last registration
         if (key === "unknown") return k?.key ? { ...h, sender: hubSender(h.origin, k.key, read!.me!, k), held: true } : null;
         return { ...h, sender: hubSender(h.origin, key, read!.me!, k) };
@@ -269,7 +273,8 @@ export function syncNotify(): Promise<void> {
       const doors = senders.filter((s): s is DoorSender => s.kind === "door");
       for (const d of status.doors ?? []) if (!doors.some((s) => s.gateway === d.gateway)) await invoke("push_door", { gateway: d.gateway, op: "unregister", detail, hubs }).catch(() => {});
       if (pushOn) for (const d of doors) await invoke("push_door", { gateway: d.gateway, op: "register", detail, hubs }).catch((e: unknown) => { failed.push({ gateway: d.gateway, why: said(e) }); });
-      keepHubs(await syncHomes(homes, detail, pushOn, (gateway) => invoke<Endpoint>("push_sender_endpoint", { gateway }), hubFetch, kept, Date.now(), failed));
+      // without the person's key no home was asked: what was kept stands
+      if (read.me) keepHubs(await syncHomes(homes, detail, pushOn, (gateway) => invoke<Endpoint>("push_sender_endpoint", { gateway }), hubFetch, kept, Date.now(), failed, unasked));
       told();
     } catch (e) { told(said(e)); }
   };

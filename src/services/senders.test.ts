@@ -131,6 +131,10 @@ describe("registering with vault homes", () => {
     const k: HubKept = { origin: "https://a.example", id: "dev1", endpoint: "https://ntfy.example/old", hash: "x", at: 1, key: { key_id: "k1", vapid: VAPID } };
     expect(await syncHomes([{ ...home, held: true }], "sender", true, async () => ep, f, [k], 1000, [])).toEqual([k]);
     expect(calls).toEqual([]);
+    // one kept from before keys were kept, not asked this time: not removed either
+    const old: HubKept = { origin: "https://a.example", id: "dev0", endpoint: "https://ntfy.example/old", hash: "x", at: 1 };
+    expect(await syncHomes([], "sender", true, async () => ep, f, [old], 1000, [], new Set(["https://a.example"]))).toEqual([old]);
+    expect(calls).toEqual([]);
   });
   it("a refusal is said, and the kept registration stays; without a push service nothing is sent", async () => {
     const { f, calls } = fake({ "POST /account/push/devices": () => new Response("no", { status: 403 }) });
