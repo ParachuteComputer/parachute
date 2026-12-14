@@ -418,4 +418,108 @@ describe("Attachment kit parts & useAttachments", () => {
     rerender(<Attachments record="r9" />);
     expect(await screen.findByText("Transcribing 4 of 9…")).toBeTruthy();
   });
+
+  it("renders queued offline attachments with a 'Waiting to send' badge and swaps cleanly when synced (T-684)", async () => {
+    let queuedListener: ((items: unknown[]) => void) | null = null;
+    let syncedList: AttType[] = [];
+    const pendingQueued = {
+      id: "01J00000000000000000000001",
+      record: "r1",
+      kind: "attach",
+      path: "Journal/Trip",
+      state: "waiting",
+      madeAt: "2026-12-14T10:00:00Z",
+      last: null,
+      attachment: {
+        name: "field-photo.png",
+        type: "image/png",
+        kind: "image" as const,
+        size: 2048,
+        width: 800,
+        height: 600,
+      },
+    };
+    const pendingPdf = {
+      id: "01J00000000000000000000002",
+      record: "r1",
+      kind: "attach",
+      path: "Journal/Trip",
+      state: "waiting",
+      madeAt: "2026-12-14T10:01:00Z",
+      last: null,
+      attachment: {
+        name: "offline-doc.pdf",
+        type: "application/pdf",
+        kind: "pdf" as const,
+        size: 51200,
+      },
+    };
+    const fileMock = vi.fn(async () => new Blob([new Uint8Array(8)], { type: "image/png" }));
+    const viewMock = vi.fn(async () => null);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: {
+        attachments: vi.fn(async () => syncedList),
+        queued: vi.fn(async () => [pendingQueued, pendingPdf]),
+        file: fileMock,
+        view: viewMock,
+      },
+      onQueued: (cb: (items: unknown[]) => void) => {
+        queuedListener = cb;
+        return () => { queuedListener = null; };
+      },
+    };
+
+    render(<Attachments record="r1" />);
+    // Both pending image and pending PDF show with "Waiting to send" badges; neither calls vault.file/view while waiting
+    expect(await screen.findByText("field-photo.png")).toBeTruthy();
+    expect(await screen.findByText("offline-doc.pdf")).toBeTruthy();
+    expect(screen.getAllByText("Waiting to send")).toHaveLength(2);
+    expect(fileMock).not.toHaveBeenCalled();
+
+    // Outbox flushes: attachments become synced and onQueued notifies done
+    syncedList = [{ ...photo1, name: "field-photo.png" }, { ...doc, name: "offline-doc.pdf" }];
+    await act(async () => {
+      queuedListener?.([
+        { ...pendingQueued, state: "done" },
+        { ...pendingPdf, state: "done" },
+      ]);
+    });
+
+    await waitFor(() => expect(screen.queryByText("Waiting to send")).toBeNull());
+    await screen.findByRole("button", { name: "View field-photo.png" });
+    await screen.findByRole("button", { name: "View offline-doc.pdf" });
+  });
+
+  it("a file held for a sign-in says so, and one the vault refused isn't shown as going (T-684, T-700 R3 P2-4)", async () => {
+    const row = (id: string, state: string, name: string) => ({ id, record: "r1", kind: "attach", path: "Journal/Trip", state, madeAt: "2026-12-14T10:00:00Z", last: null,
+      attachment: { name, type: "application/pdf", kind: "pdf" as const, size: 1024 } });
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: { attachments: vi.fn(async () => []), queued: vi.fn(async () => [row("01J00000000000000000000003", "needs-sign-in", "held.pdf"), row("01J00000000000000000000004", "rejected", "refused.pdf")]) },
+      onQueued: () => () => {},
+    };
+    render(<Attachments record="r1" />);
+    expect(await screen.findByText("held.pdf")).toBeTruthy();
+    expect(screen.getByText("Sign in again to send")).toBeTruthy();
+    expect(screen.queryByText("Waiting to send")).toBeNull();
+    expect(screen.queryByText("refused.pdf")).toBeNull();
+  });
+
+  it("with a file waiting to send, a sent one still opens in the viewer, paging only through the sent files (T-684)", async () => {
+    const viewMock = vi.fn(async (_id: string, _att: unknown, _o?: { among?: readonly { path: string }[] }) => null);
+    (globalThis as unknown as { parachute: unknown }).parachute = {
+      vault: {
+        attachments: vi.fn(async () => [doc]),
+        queued: vi.fn(async () => [{ id: "01J00000000000000000000005", record: "r1", kind: "attach", path: "Journal/Trip", state: "waiting", madeAt: "2026-12-14T10:00:00Z", last: null,
+          attachment: { name: "later.pdf", type: "application/pdf", kind: "pdf" as const, size: 10 } }]),
+        view: viewMock,
+      },
+      onQueued: () => () => {},
+    };
+    render(<Attachments record="r1" />);
+    expect(await screen.findByText("later.pdf")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: `View ${doc.name}` }));
+    await waitFor(() => expect(viewMock).toHaveBeenCalled());
+    const among = viewMock.mock.calls[0]![2]?.among ?? [];
+    expect(among.every((a) => !!a.path)).toBe(true);
+  });
 });

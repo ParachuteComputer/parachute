@@ -16,6 +16,7 @@ import { carriedOf } from "../applet/carried";
 import { setWhose, whoseOf, whoseSaid } from "./whose";
 import { homeRecordsWithKey, keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
 import { noteAdmin, noteEvery, noteListed, undismissOn } from "./newVaults";
+import { onCloud } from "./onCloud";
 import { holdHome, homeVault, setHome } from "../shell/frameSource";
 import { deviceGrants } from "../applet/grants";
 import { noteOwnWrite } from "./writeAsk";
@@ -208,7 +209,7 @@ const vaultAt = (issuer: string, vault: string) => `/vault?${new URLSearchParams
  *  once the hub gives the vault (finishStep). Through the key door when the shell has a key, else the hub's page
  *  (Parachute Cloud's own web app shows no page here: its grant already reaches every vault of the person's). */
 async function openMade(parachute: Parachute, vault: string, line: string | null, f: typeof fetch, move?: Pending["move"], share?: boolean): Promise<string> {
-  // Share this folder or "People I'll share it with": opens on the new vault's Sharing, to invite the people it is for
+  // Share this folder or a new vault: opens on the new vault's Sharing, to invite people or connect an AI
   const back = move || share ? `/vault?${new URLSearchParams({ vault: keyFor(listVaults(), parachute.issuer, vault), show: "sharing" })}` : vaultAt(parachute.issuer, vault);
   const b = { parachute, step: "open" as const, vault, level: "write" as const, why: "open" as const, whose: "mine" as const, back, ...(line ? { say: line } : {}), ...(move ? { move } : {}) };
   if (keysHere()) {
@@ -338,6 +339,12 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // whether the person reaches every vault there: then the hub's public list is theirs, for vaults made later (newVaults.ts)
     // (strictly: a list cut at MAX_VAULTS is taken as every vault for the pick, never here)
     noteEvery(p.hub, listed.all && listed.vaults.length < MAX_VAULTS);
+    // the person said this Parachute is theirs, reaches every vault on it, and the hub says a vault there has no one else
+    // in it (`shared: false`): they run it, as the key's own listing would say, so a vault made there later (in the hub's
+    // pages, by an AI) opens as theirs (opensAs) and offers Download my vault (T-700 R3 P2-3). Never on Parachute Cloud,
+    // where one origin holds many people's vaults (its own listing says which are theirs: ownsOnCloud); never said back
+    // here (only the key's listing takes it back)
+    if (pending.whose === "mine" && p.door !== "cloud" && !onCloud({ issuer: p.issuer }) && listed.all && listed.own?.length) noteAdmin(p.hub, true);
     // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476): the first of those opens,
     // as someone else's, at the level they were given
     if (!listed.vaults.length && listed.shared?.length) {

@@ -22,8 +22,9 @@ export const NEW_VAULTS_KEY = "parachute.newvaults.v1";
 /** At most this often per hub. */
 export const RELIST_MS = 60_000;
 /** `every`: hubs where the person reaches every vault (the public list is theirs to read); `admin`: hubs where the key's
- *  own listing found them the hub's admin (core's `covered: "all"` for a key is an admin's only), what "yours" is
- *  inferred from (`opensAs`). */
+ *  own listing found them the hub's admin (core's `covered: "all"` for a key is an admin's only), or a sign-in to a
+ *  Parachute they said is theirs found them reaching every vault, one with no one else in it (signInFlow, T-700 R3
+ *  P2-3), what "yours" is inferred from (`opensAs`). */
 type Kept = { every: string[]; admin: string[]; dismissed: string[]; listed: Record<string, string[]>;
   /** What the last sign-in's listing said was shared with the person (Parachute Cloud's `shared` rows, T-476), by hub:
    *  the vaults on that hub, and those on another Parachute; and the hub's front door (where its account pages are). */
@@ -200,9 +201,9 @@ export async function relistVaults(now = Date.now(), gap = RELIST_MS): Promise<v
   }));
 }
 
-/** Does the person run this Parachute: the key's own listing found them its admin, and they said it is theirs (a vault
- *  of theirs is held here)? Reaching every vault isn't enough: without a key that is read from what a sign-in could
- *  list, which a member given every vault also can. */
+/** Does the person run this Parachute: the key's own listing found them its admin (or their sign-in did: `admin` above),
+ *  and they said it is theirs (a vault of theirs is held here)? Reaching every vault isn't enough: without a key that is
+ *  read from what a sign-in could list, which a member given every vault also can (but then no vault has them alone). */
 export function runsHub(hub: string): boolean {
   const h = originOf(hub);
   return read().admin.includes(h) && listVaults().some((v) => originOf(v.issuer) === h && isMine(v));

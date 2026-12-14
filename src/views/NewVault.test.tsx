@@ -1,6 +1,6 @@
-// P1-4: NewVault Cloud slug rules (underscores -> hyphens, max 63 chars), quiet helper hint,
+// P1-4 + T-684: NewVault Cloud slug rules (underscores -> hyphens, max 63 chars), quiet helper hint,
 // invalid Latin slug explanation, form state preservation + refusal recovery from OAuthCallback,
-// and "People I'll share it with" landing on the new vault's Sharing screen.
+// clear 2-way vault vs topic choice (plus legacy ?who=people / ?who=apart compatibility), and landing on Sharing.
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -49,7 +49,10 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByLabelText(/People I'll share it with/));
+    // Defaults to a separate vault so the name field and Cloud hint are visible immediately
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect((screen.getByLabelText(/A separate space \(for people, clients, or an AI\)/) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/Anyone or any AI you give access to sees only this vault, never your other vaults\./)).toBeTruthy();
     expect(screen.getByText(/Names are shared across Parachute Cloud, so make it yours \(for example, mara-recipes\)\./)).toBeTruthy();
 
     const input = screen.getByLabelText("Its name");
@@ -58,7 +61,22 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     expect(screen.getByText(/letters.*numbers/i)).toBeTruthy();
   });
 
-  it("preserves typed name, audience, and description in back and passes share: true for 'People I'll share it with'", async () => {
+  it("maps legacy ?who=people and ?who=apart URLs cleanly to the separate vault choice", () => {
+    seedCloudHome();
+    for (const legacy of ["people", "apart"]) {
+      cleanup();
+      render(
+        <MemoryRouter initialEntries={[`/vaults/new?who=${legacy}`]}>
+          <Routes>
+            <Route path="/vaults/new" element={<NewVault />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect((screen.getByLabelText(/A separate space \(for people, clients, or an AI\)/) as HTMLInputElement).checked).toBe(true);
+    }
+  });
+
+  it("preserves typed name, audience, and description in back and passes share: true for new vaults", async () => {
     seedCloudHome();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -80,7 +98,6 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByLabelText(/People I'll share it with/));
     fireEvent.change(screen.getByLabelText("Its name"), { target: { value: "mara_recipes" } });
     fireEvent.change(screen.getByLabelText(/What it's for/), { target: { value: "Family meals" } });
     fireEvent.click(screen.getByRole("button", { name: "Make the vault" }));
@@ -93,7 +110,7 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     expect(pending.make).toMatchObject({ name: "mara-recipes", line: "Family meals", share: true });
     expect(pending.back).toContain("/vaults/new?");
     const backParams = new URLSearchParams(pending.back!.split("?")[1]);
-    expect(backParams.get("who")).toBe("people");
+    expect(backParams.get("who")).toBe("vault");
     expect(backParams.get("name")).toBe("mara_recipes");
     expect(backParams.get("line")).toBe("Family meals");
   });
@@ -103,7 +120,7 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: P, step: "list", why: "open", how: "page", whose: "mine",
       make: { name: "mara-recipes", line: "Family meals", share: true },
-      back: "/vaults/new?who=people&name=mara-recipes",
+      back: "/vaults/new?who=vault&name=mara-recipes",
       issuer: CLOUD_HUB, tokenEndpoint: `${CLOUD_HUB}/oauth/token`, revocationEndpoint: `${CLOUD_HUB}/oauth/revoke`,
       clientId: "c1", codeVerifier: "v", state: "s-share", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now(),
     }));
@@ -165,7 +182,7 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     const lineInput = screen.getByLabelText(/What it's for/) as HTMLInputElement;
     expect(nameInput.value).toBe("recipes");
     expect(lineInput.value).toBe("Family meals");
-    expect((screen.getByLabelText(/People I'll share it with/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText(/A separate space \(for people, clients, or an AI\)/) as HTMLInputElement).checked).toBe(true);
 
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toBe("That vault name is already taken.");

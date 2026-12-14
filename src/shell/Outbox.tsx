@@ -23,12 +23,28 @@ export function useOutbox(): OutboxItem[] {
   return store.all();
 }
 
-/** What an item is, in a few words: its name, else its first words. */
+/** What an item is, in a few words: its attachment name, else its note's name, else its first words. */
+const attachBlobOf = (i: OutboxItem) => (i.kind === "attach" ? (i.blobs ?? [])[0] : undefined);
 const nameOf = (i: OutboxItem) => {
+  const b = attachBlobOf(i);
+  if (b) {
+    if ("key" in b) return b.name || (b.type.startsWith("audio/") ? "Voice attachment" : "Attachment");
+    return "Voice recording";
+  }
   const last = (i.result?.path ?? i.payload.path ?? "").split("/").pop()?.replace(/\.[A-Za-z0-9]{1,8}$/, "");
   return last || firstWords(i.payload.body) || (i.kind === "create" ? "A new note" : "A change");
 };
-const whereOf = (i: OutboxItem) => { const f = folderOf({ path: i.payload.path ?? "" }); return f ? `${f} in ${i.vault.name}` : i.vault.name; };
+const whereOf = (i: OutboxItem) => {
+  const f = folderOf({ path: i.payload.path ?? "" });
+  const loc = f ? `${f} in ${i.vault.name}` : i.vault.name;
+  const b = attachBlobOf(i);
+  if (b) {
+    const type = "key" in b ? b.type : (b.type || "audio");
+    const note = (i.result?.path ?? i.payload.path ?? "").split("/").pop()?.replace(/\.[A-Za-z0-9]{1,8}$/, "");
+    return [type, note ? `on ${note}` : "", loc].filter(Boolean).join(" · ");
+  }
+  return loc;
+};
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The quiet line above the bar while anything waits or needs the person: a tap opens the sheet. */

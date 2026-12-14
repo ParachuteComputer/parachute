@@ -69,6 +69,10 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
   await vaultUi(page).getByRole("button", { name: "New vault" }).click();
   await page.waitForURL((u) => u.pathname === "/vaults/new");
   await expect(page.getByRole("group", { name: "Who is it for?" })).toBeVisible();
+  // two choices: a separate vault (people, clients or an AI alike: never the either/or of before, T-684), or a folder
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await expect(page.getByRole("radio", { name: /A separate space \(for people, clients, or an AI\)/ })).toBeChecked();
+  if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/01-new-vault.png` });
   // a topic of their own: a folder in the main vault instead
   await page.getByRole("radio", { name: /Just me, for a topic/ }).check();
   await expect(page.getByText(/a folder in kitchen keeps it with your notes/)).toBeVisible();
@@ -78,8 +82,8 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
   await page.waitForURL((u) => /\/v\/[^/]+\/new$/.test(u.pathname));
   await expect(page.getByText(`Into Recipes in ${VAULT}`)).toBeVisible();
   await page.goBack();
-  // for people they'll share it with: a vault; its name made a vault's name, and a line for their AI
-  await page.getByRole("radio", { name: /People I'll share it with/ }).check();
+  // a separate vault (for people, clients, or an AI): its name made a vault's name, and a line for their AI
+  await page.getByRole("radio", { name: /A separate space/ }).check();
   await page.getByLabel("Its name").fill("Podcast");
   await expect(page.getByText(/It will be called podcast/)).toBeVisible();
   await page.getByLabel(/What it's for/).fill("The podcast I make with Yun");

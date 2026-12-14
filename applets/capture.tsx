@@ -11,7 +11,7 @@
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
 import { useEffect, useRef, useState } from "react";
 import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
-import { DEFAULT_TX, LiveRecording, OpenedRecording, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
+import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
@@ -115,7 +115,7 @@ export default function Capture() {
   const [opened, setOpened] = useState<string | null>(null);
   // how many captures the list shows (More adds a page), and the one just saved (Open + Move to mode under the box)
   const [shownN, setShownN] = useState(PAGE);
-  const [just, setJust] = useState<{ r: Rec; mode: CaptureMode; said: string; waiting?: boolean } | null>(null);
+  const [just, setJust] = useState<{ r: Rec; mode: CaptureMode; said: string; waiting?: boolean; recordingWaiting?: boolean } | null>(null);
 
   // the list shows the active mode's folder (a dated one from its fixed part: Journal/), or today's when it has none
   const listed = here ? modeFolderPrefix(activeMode.folder) || resolveFolderTemplate(activeMode.folder) : INBOX;
@@ -300,7 +300,7 @@ export default function Capture() {
     setText("");
     // (the mode picked stays for the next capture, this sitting)
     if (made.waiting) {
-      setJust({ r: made, mode, said: "Kept on this device. It goes to your vault when it can be reached.", waiting: true });
+      setJust({ r: made, mode, said: queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
     } else {
       setJust({ r: made, mode, said: `Saved to ${mode.name}.` });
       await load().catch(() => {});
@@ -367,7 +367,7 @@ export default function Capture() {
       if (r.duration > 0 && typeof vault.queue === "function") {
         await vault.queue({ id: r.note.id, fields: { seconds: Math.round(r.duration) } }).catch(() => {});
       }
-      setJust({ r: r.note, mode: createdMode, said: "Kept on this device. It goes to your vault when it can be reached.", waiting: true });
+      setJust({ r: r.note, mode: createdMode, said: queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
       return;
     }
 
@@ -392,8 +392,8 @@ export default function Capture() {
       }
     }
     await ctx.keepSeconds(r.note.id, r.duration, ctx.here).catch(() => {});
-    setJust({ r: finalRec, mode: landedMode, said: r.note.waiting
-      ? `Saved to ${landedMode.name}. The recording is kept on this device and goes to your vault when it can be reached.`
+    setJust({ r: finalRec, mode: landedMode, ...(r.note.waiting ? { recordingWaiting: true } : {}), said: r.note.waiting
+      ? `Saved to ${landedMode.name}. The recording is kept on this device and ${queued.some((q) => q.state === "needs-sign-in") ? "goes once you sign in again with write access." : "goes to your vault when it can be reached."}`
       // (words promised only when they were asked for: not of a vault that said it can't transcribe)
       : `Saved ${long(r.duration)} of voice to ${landedMode.name}.${created?.asked ?? ctx.tx.ask ? " The words follow in a moment." : ""}` });
     await ctx.load().catch(() => {});
@@ -496,20 +496,34 @@ export default function Capture() {
         )}
       </Write>
       {tx.notice && <Row quiet>{tx.notice}</Row>}
-      {just && !text && (
-        <div className="cap-said-wrap">
-          <Said then={just.waiting ? undefined : (
-            <span className="cap-said-actions">
-              <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
-              {here && (
-                <Button small kind="quiet" aria-label={`Move to mode (currently ${just.mode.name})`} onClick={() => setRouting(just.r)}>
-                  Move
-                </Button>
-              )}
-            </span>
-          )}>{just.said}</Said>
-        </div>
-      )}
+      {just && !text && (() => {
+        const justQueued = unsentQueued.filter((q) => q.record === just.r.id || (just.r.queuedId && q.id === just.r.queuedId));
+        const liveSaid = just.waiting
+          ? (justQueued.length ? queuedNotice(justQueued) : just.said)
+          : just.recordingWaiting && justQueued.length
+            ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
+                justQueued.some((q) => q.state === "needs-sign-in")
+                  ? "goes once you sign in again with write access."
+                  : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
+                    ? "goes only once you choose what to do with it."
+                    : "goes to your vault when it can be reached."
+              }`
+            : just.said;
+        return (
+          <div className="cap-said-wrap">
+            <Said then={just.waiting ? undefined : (
+              <span className="cap-said-actions">
+                <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
+                {here && (
+                  <Button small kind="quiet" aria-label={`Move to mode (currently ${just.mode.name})`} onClick={() => setRouting(just.r)}>
+                    Move
+                  </Button>
+                )}
+              </span>
+            )}>{liveSaid}</Said>
+          </div>
+        );
+      })()}
       {waitingRows.length > 0 && (
         <>
           <List
@@ -522,7 +536,7 @@ export default function Capture() {
             }))}
           />
           {/* (said once: just after a Save it is said above) */}
-          {!(just?.waiting && !text) && <Row quiet>Kept on this device. It goes to your vault when it can be reached.</Row>}
+          {!(just?.waiting && !text) && <Row quiet>{queuedNotice(unsentQueued)}</Row>}
         </>
       )}
       <RecordingList r={rec} />
