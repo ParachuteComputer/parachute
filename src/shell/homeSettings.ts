@@ -303,8 +303,9 @@ async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => S
   if (!n && rows.length > 1) throw new Error(`Your main vault has ${rows.length} settings notes; keep one, at ${SETTINGS_PATH}.`);
   const was = plain(n?.metadata) && plain(n!.metadata!.parachute) ? n!.metadata!.parachute as Record<string, unknown> : {};
   const next = change({ hubs: Array.isArray(was.hubs) ? was.hubs : [], ...(Array.isArray(was.notNew) ? { notNew: was.notNew } : {}) }, !n);
-  // the choice of bundle is written under its new name and, until 2026-12-20, its older one, which the builds before
-  // 11-20 read (a new device of the person's may run one)
+  // the choice of setup is written under its new name and, until 2026-12-20, its older two, which the builds before
+  // T-734 read (a device of the person's may run one). When a build stops writing them, it removes them in the same
+  // write: setupChoice trusts `setup` only while they agree, so ones left behind would win over every later choice.
   // (the settings note made for a person this device started on `simple` before 11-30 says so, as it would have then)
   if (!n && !next.bundle && simpleHere()) next.bundle = "simple";
   const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { setup: next.bundle, bundle: next.bundle, app: next.bundle } : {}),
@@ -595,7 +596,7 @@ type Row = Awaited<ReturnType<Client["queryNotes"]>>[number];
 async function bundleRows(c: Client): Promise<{ row: Row; body: unknown; names: SetupNames }[]> {
   const order: SetupNames[] = ["setup", "bundle", "app"];
   // a hub that refuses to be asked for a name it doesn't know holds no record of it: answered, with none
-  const asked = await Promise.allSettled(order.map((n) => c.queryNotes({ tag: NAMES[n].tag, includeMetadata: true, limit: 50 }).catch((e: unknown) => { if (refusedName(e)) return [] as Row[]; throw e; })));
+  const asked = await Promise.allSettled(order.map((n) => c.queryNotes({ tag: NAMES[n].tag, includeMetadata: true, limit: 50 }).catch((e: unknown) => { if (refusedName(e) || noneThere(e)) return [] as Row[]; throw e; })));
   const failed = asked.find((a): a is PromiseRejectedResult => a.status === "rejected");
   if (failed) throw failed.reason;
   const seen = new Set<string>();
@@ -745,7 +746,7 @@ export function effective(s: Settings, apps: readonly Bundle[]): Settings {
 /** The app's own wording of a setup's body (setupBody, or what builds before wrote), the app's to keep current; any other
  *  words there are the person's or their AI's, and are kept. */
 const APP_BODY = /^# Your setup\n\nThis is how Parachute is arranged for you\. You or your AI can change it here; nothing in this note runs code\.\n\n(?:It is called [^\n]*\.\n\n)?- On your bar: [^\n]*\n- Opens on: [^\n]*\n- Look: [^\n]*\n- Applet settings: [^\n]*\n?$/;
-const appWrote = (content: string) => content.trim() === "" || APP_BODY.test(content) || content === NO_BODY || /^(?:The [^\n]* bundle: where its applets come from, its bar and its home\. See docs\/NAVIGATION\.md\.|an app|a bundle)\s*$/.test(content);
+const appWrote = (raw: string) => { const content = raw.replace(/\r\n/g, "\n").trimEnd() + "\n"; return content.trim() === "" || APP_BODY.test(content) || content === NO_BODY || /^(?:The [^\n]* bundle: where its applets come from, its bar and its home\. See docs\/NAVIGATION\.md\.|an app|a bundle)\s*$/.test(content); };
 const NO_BODY = "# Your setup\n\nHow Parachute is arranged for you. See docs/NAVIGATION.md.\n";
 /** The applet settings records in the main vault (`Parachute/Settings/<Name>`), by name: listed on Your setup and in
  *  the setup record's body. */
@@ -768,6 +769,9 @@ export function setupBody(b: Bundle, settingsNames: readonly string[], pins: rea
   const called = b.id === "start" ? "" : `It is called ${b.name}.\n\n`;
   return `# Your setup\n\nThis is how Parachute is arranged for you. You or your AI can change it here; nothing in this note runs code.\n\n${called}${lines.join("\n")}\n`;
 }
+/** A name this hub answers it holds none of, or that this sign-in may not read: none there for this device (404, 403).
+ *  Out of reach (the network, a 5xx) is no answer. */
+const noneThere = (e: unknown) => { const x = e as { status?: unknown; name?: unknown; message?: unknown } | null; return x?.status === 403 || x?.status === 404 || x?.name === "VaultNotFoundError" || x?.name === "VaultPermissionError" || /failed \((?:403|404)\)|→ 404/.test(String(x?.message ?? e)); };
 /** A hub that refused a name it doesn't know (a core from before `parachute/setup`): 400 or 422, or its teaching error. */
 const refusedName = (e: unknown) => /failed \((?:400|422)\)|reserved_namespace|old_platform_name|tag_kind/.test(String((e as { message?: unknown })?.message ?? e));
 
@@ -854,7 +858,8 @@ export async function materializeSetup(home: VaultRecord): Promise<boolean> {
   if (rows.length || homeVault()?.key !== home.key || newPersonView()) return false;
   try {
     // only what isn't the default's: a later default (a place more on the starting layout's bar) still reaches the
-    // person. The settings note's pins and home, read until 2026-12-20, go into it, so they outlast that.
+    // person. The settings note's pins and home, read until 2026-12-20, go into it, so they outlast that (with them the
+    // default's own places of now: a record's bar is the whole bar, as a first pin made it before T-734).
     await changeBundle((was) => {
       const s = settingsNow(), open = openBundleNow();
       return { ...was, ...(!open.bar && s.bar.length ? { bar: effective(s, bundlesNow()).bar } : {}), ...(open.start === undefined && s.start ? { start: s.start } : {}) };

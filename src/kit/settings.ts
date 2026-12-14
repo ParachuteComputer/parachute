@@ -46,7 +46,8 @@ export type Settings<T> = {
   read(): Promise<{ values: T; saved: boolean }>;
   /** Keeps these choices in the record (made the first time). Resolves what was kept. */
   save(values: T): Promise<T>;
-  /** The first write, only where there is none yet (useSettings `initialSave`): null when one was there or it failed. */
+  /** (Internal, for useSettings `initialSave`.) The first write, at `Parachute/Settings/<name>` only, and only where
+   *  there is none yet: null when one was there, or it couldn't be written (an applet granted only the legacy path). */
   first?(values: T): Promise<T | null>;
   /** The body the record is given for these choices. */
   body(values: T): string;

@@ -70,13 +70,13 @@ export function GroupSpot({ group, members, here, open, faceOf, onOpen, onHold }
 }
 
 /** One member as a tile in the panel, or as a line under its heading in the sidebar. */
-export function Member({ entry, face, current, className, onHold, tile }: { entry: Entry; face: Face; current: boolean; className: string; onHold: () => void; tile?: boolean }) {
+export function Member({ entry, face, current, className, onHold, tile, onTap }: { entry: Entry; face: Face; current: boolean; className: string; onHold: () => void; tile?: boolean; onTap?: (e: React.MouseEvent) => void }) {
   const hold = useHold(onHold, clearMark);
   const pin = "href" in entry ? entry : null;
   const count = useBadge(pin?.vault ?? "", pin?.noteId ?? "");
   const shown = !pin || current ? 0 : count;
   return (
-    <Link className={className} to={face.href} aria-current={current ? "page" : undefined} {...hold}>
+    <Link className={className} to={face.href} aria-current={current ? "page" : undefined} {...hold} {...(onTap ? { onClick: onTap } : {})}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>
       {shown > 0 && <span className="home-bar-badge" aria-hidden="true">{shown > 99 ? "99+" : shown}</span>}
       <span className={tile ? "group-tile-name" : "home-bar-name"}>{face.name}</span>{shown > 0 && <span className="sr-only">, {shown} new</span>}
@@ -85,7 +85,7 @@ export function Member({ entry, face, current, className, onHold, tile }: { entr
 }
 
 /** The open group's panel, right above the bar (a phone's): its members as tiles. */
-export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHoldMember, onTile }: { onTile?: (e: React.MouseEvent) => void; group: BarGroup; members: Entry[]; anchor: HTMLElement | null; faceOf: (e: Entry) => Face; here: (e: Entry) => boolean; onClose: (back: boolean) => void; onHoldMember: (e: Entry) => void }) {
+export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHoldMember, onTile }: { /** a tap on a tile (a long-press never is one) */ onTile?: (e: React.MouseEvent) => void; group: BarGroup; members: Entry[]; anchor: HTMLElement | null; faceOf: (e: Entry) => Face; here: (e: Entry) => boolean; onClose: (back: boolean) => void; onHoldMember: (e: Entry) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState<number | null>(null);
   // Back (the phone's) and Escape close it, and focus goes back to its spot
@@ -119,10 +119,10 @@ export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHo
       {/* a tap outside closes it: nothing drawn here, no veil (the Daylight redraws once to open, once to close) */}
       <div className="group-catch" aria-hidden="true" onClick={() => onClose(false)} />
       <div ref={box} id="group-panel" className={`group-panel${members.length <= 4 ? " group-panel-2" : ""}`} role="dialog" aria-label={group.name}
-        style={left === null ? { visibility: "hidden" } : { left }} onKeyDown={keys} onClickCapture={onTile}>
+        style={left === null ? { visibility: "hidden" } : { left }} onKeyDown={keys}>
         <p className="group-panel-name">{group.name}</p>
         <div className="group-tiles">
-          {members.map((m) => <Member key={itemKey(m)} entry={m} face={faceOf(m)} current={here(m)} tile className="group-tile" onHold={() => onHoldMember(m)} />)}
+          {members.map((m) => <Member key={itemKey(m)} entry={m} face={faceOf(m)} current={here(m)} tile className="group-tile" onHold={() => onHoldMember(m)} onTap={onTile} />)}
         </div>
       </div>
     </>
