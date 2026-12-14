@@ -7,10 +7,12 @@
 // open on start. After the pins, an applet the person's AI just made, marked New (shell/newApplets.ts), until they pin it
 // or say Not now: a long-press on it offers both.
 import { useSheetBack } from "./nativeBack";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useHold } from "../ui/hold";
 import { Link, useLocation } from "react-router";
-import { move, pinApplet, setStart, useSettings, type Found, type Pin, type Place } from "./homeSettings";
+import { itemKey, move, pinApplet, setStart, useSettings, type Found, type Pin, type Place } from "./homeSettings";
+import { GroupHeading, GroupPanel, GroupSheet, GroupSpot, GroupWith, Member, MemberSheet, type Entry, type Face } from "./BarGroups";
+import type { Spot } from "./bundles";
 import { CONNECT_FACE, homeFace, type AppPlace } from "./bundles";
 import { chooseStart, forgetStart } from "./start";
 import { clearMark } from "../open/mark";
@@ -47,9 +49,15 @@ export default function BottomBar() {
   const fresh = useNewPlaces();
   const [askedNew, setAskedNew] = useState<NewPlace | null>(null);
   const item = (p: Pin): Item => ({ ...p, home: !!bar.start && bar.start.href === p.href });
-  const items = bar.pins.map(item);
   const here = (href: string) => pathname === href;
-  useEffect(() => { setAsked(null); setAskedNew(null); }, [pathname]);
+  const [askedApp, setAskedApp] = useState<AppPlace | null>(null);
+  const [askedGroup, setAskedGroup] = useState<{ index: number; first: boolean; last: boolean } | null>(null);
+  const [askedMember, setAskedMember] = useState<{ entry: Entry; index: number; first: boolean; last: boolean } | null>(null);
+  // the group whose panel is open (a phone's), and its spot, which takes focus back when it closes
+  const [opened, setOpened] = useState<{ index: number; anchor: HTMLElement } | null>(null);
+  const wide = useWide();
+  useEffect(() => { setAsked(null); setAskedNew(null); setAskedApp(null); setAskedGroup(null); setAskedMember(null); setOpened(null); }, [pathname]);
+  useEffect(() => { if (wide) setOpened(null); }, [wide]);
   // a phone's bar scrolls sideways when full: the place you are in is brought into view, clear of the held Applets and
   // Settings (a start, or the hub's page coming back, opens it scrolled to its left end)
   const nav = useRef<HTMLElement>(null);
@@ -83,11 +91,22 @@ export default function BottomBar() {
   const own = (e: AppPlace) => (!homeKey ? null : "shipped" in e ? officialPath(homeKey, e.shipped) : e.screen === "connect" ? CONNECT_FACE.href : listHome ? null : officialPath(homeKey, SIMPLE_HOME));
   const onBar = bar.entries.some((e) => ("href" in e ? here(e.href) : own(e) === pathname)) || fresh.some((p) => here(p.href));
   const inApplet = /^\/v\/[^/]+\/a\/[^/]+$/.test(pathname) && !onBar;
+  // how each place shows, and whether it is the one in front (for a group's spot and its members)
+  const faceOf = (e: Entry): Face => ("href" in e ? { glyph: e.glyph, name: e.name, href: e.href }
+    : "shipped" in e ? { ...officialFace(e.shipped), href: homeKey ? officialPath(homeKey, e.shipped) : `/${e.shipped}` }
+    : e.screen === "connect" ? { glyph: CONNECT_FACE.glyph, name: CONNECT_FACE.name, href: CONNECT_FACE.href }
+    : { glyph: notes.glyph, name: notes.name, href: "/" });
+  const isHere = (e: Entry) => ("href" in e ? here(e.href) : "shipped" in e ? pathname === faceOf(e).href || pathname === `/${e.shipped}`
+    : e.screen === "connect" ? pathname === CONNECT_FACE.href : pathname === "/" || (notes.vault && !!homeKey && (pathname === officialPath(homeKey, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`)));
+  // what moves left and right, in order (a place of the app's own alone stays where it is, as before groups)
+  const movable = bar.spots.flatMap((sp) => (sp.kind === "group" ? [`g${sp.index}`] : "href" in sp.entry ? [itemKey(sp.entry)] : []));
+  const openGroup = opened ? bar.spots.find((x) => x.kind === "group" && x.index === opened.index) : undefined;
   return (
     <>
       <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => {
         const tab = (e.target as Element).closest(".home-bar-place");
-        if (!tab) return;
+        // a group's spot opens its panel: no place of its own to be at the top of
+        if (!tab || tab.classList.contains("home-bar-groupspot")) return;
         // the place you are in: its top, not another step (a plain tap; a modifier opens a new tab, as any link)
         const m = e as React.MouseEvent;
         // (the shell's own places, Applets and Settings, are at their top only at their own address: lit for an applet
@@ -98,9 +117,20 @@ export default function BottomBar() {
         if (tab.getAttribute("aria-current") === "page" && !(tab as HTMLElement).dataset.forApplet && !away && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
         fromTab();
       }}>
-        {bar.entries.map((e) => ("href" in e
-          ? <Place key={e.href} item={item(e)} current={here(e.href)} onHold={() => setAsked(item(e))} />
-          : listHome && "screen" in e && e.screen === "home" ? null : <AppPlaceLink key={JSON.stringify(e)} place={e} notes={notes} pathname={pathname} />))}
+        {bar.spots.map((sp, k) => (sp.kind === "one"
+          ? ("href" in sp.entry
+            ? <Place key={sp.entry.href} item={item(sp.entry)} current={here(sp.entry.href)} onHold={() => setAsked(item(sp.entry as Pin))} />
+            : <AppPlaceLink key={JSON.stringify(sp.entry)} place={sp.entry} notes={notes} pathname={pathname} onHold={() => setAskedApp(sp.entry as AppPlace)} />)
+          // a group: on a wide window an open heading with its members under it; on a phone one spot that opens its panel
+          : wide
+            ? <div key={`g${sp.index}`} className="home-bar-group" role="group" aria-label={sp.group.name}>
+                <GroupHeading group={sp.group} onHold={() => setAskedGroup({ index: sp.index, first: k === 0, last: k === bar.spots.length - 1 })} />
+                {sp.members.map((m, j) => <Member key={itemKey(m)} entry={m} face={faceOf(m)} current={isHere(m)} className="home-bar-place home-bar-member"
+                  onHold={() => setAskedMember({ entry: m, index: sp.index, first: j === 0, last: j === sp.members.length - 1 })} />)}
+              </div>
+            : <GroupSpot key={`g${sp.index}`} group={sp.group} members={sp.members} here={isHere} open={opened?.index === sp.index} faceOf={faceOf}
+                onOpen={(el) => setOpened((o) => (o?.index === sp.index ? null : { index: sp.index, anchor: el }))}
+                onHold={() => setAskedGroup({ index: sp.index, first: k === 0, last: k === bar.spots.length - 1 })} />))}
         {fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}
         {/* Applets and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a frame of the
             person's own says; held together at the edge, so a full bar scrolls under them */}
@@ -113,7 +143,14 @@ export default function BottomBar() {
           </Link>
         </span>
       </nav>
-      {asked && <PlaceSheet item={asked} first={items[0]?.href === asked.href} last={items.at(-1)?.href === asked.href} onClose={() => setAsked(null)} />}
+      {openGroup && openGroup.kind === "group" && <GroupPanel group={openGroup.group} members={openGroup.members} anchor={opened!.anchor} faceOf={faceOf} here={isHere}
+        onClose={(back) => { const a = opened?.anchor; setOpened(null); if (back) a?.focus(); }}
+        onHoldMember={(m) => { const j = openGroup.members.indexOf(m); setAskedMember({ entry: m, index: openGroup.index, first: j === 0, last: j === openGroup.members.length - 1 }); }} />}
+      {asked && <PlaceSheet item={asked} first={movable[0] === itemKey(asked)} last={movable.at(-1) === itemKey(asked)} spots={bar.spots} faceOf={faceOf} canGroup={!bundle.live} onClose={() => setAsked(null)} />}
+      {askedApp && <AppPlaceSheet entry={askedApp} face={faceOf(askedApp)} spots={bar.spots} faceOf={faceOf} onClose={() => setAskedApp(null)} />}
+      {askedGroup && opened === null && (() => { const sp = bar.spots.find((x) => x.kind === "group" && x.index === askedGroup.index); return sp && sp.kind === "group"
+        ? <GroupSheet group={sp.group} index={sp.index} first={movable[0] === `g${sp.index}`} last={movable.at(-1) === `g${sp.index}`} onClose={() => setAskedGroup(null)} /> : null; })()}
+      {askedMember && <MemberSheet entry={askedMember.entry} face={faceOf(askedMember.entry)} index={askedMember.index} first={askedMember.first} last={askedMember.last} onClose={() => { setAskedMember(null); setOpened(null); }} />}
       {askedNew && <NewSheet place={askedNew} canPin={!bundle.live} onClose={() => setAskedNew(null)} />}
     </>
   );
@@ -121,22 +158,24 @@ export default function BottomBar() {
 
 /** One of the app's own places a bundle's bar names (docs/SIMPLE.md): its home screen (Notes, or the list), Connect an
  *  AI, or one of Parachute's own applets, Vault or Capture (docs/design/PARACHUTE-SOURCE.md). */
-function AppPlaceLink({ place, notes: face, pathname }: { place: AppPlace; notes: ReturnType<typeof homeFace>; pathname: string }) {
+function AppPlaceLink({ place, notes: face, pathname, onHold }: { place: AppPlace; notes: ReturnType<typeof homeFace>; pathname: string; onHold: () => void }) {
   const home = homeVault(useVaults());
-  if ("shipped" in place) return <ShippedPlace which={place.shipped} pathname={pathname} />;
+  // a long-press offers Group with… (the app's own places stay where they are otherwise)
+  const hold = useHold(onHold, clearMark);
+  if ("shipped" in place) return <ShippedPlace which={place.shipped} pathname={pathname} hold={hold} />;
   // Connect an AI: the shell's own screen (views/ConnectAI.tsx)
-  if (place.screen === "connect") return <Link className="home-bar-place" to={CONNECT_FACE.href} aria-current={pathname === CONNECT_FACE.href ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={CONNECT_FACE.glyph} /></span><span className="home-bar-name">{CONNECT_FACE.name}</span></Link>;
+  if (place.screen === "connect") return <Link className="home-bar-place" to={CONNECT_FACE.href} aria-current={pathname === CONNECT_FACE.href ? "page" : undefined} {...hold}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={CONNECT_FACE.glyph} /></span><span className="home-bar-name">{CONNECT_FACE.name}</span></Link>;
   // the home: "/", which opens Parachute's own Vault in the starting layout (shell/App.tsx), or the list
   const at = pathname === "/" || (face.vault && !!home && (pathname === officialPath(home.key, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`));
-  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
+  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined} {...hold}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
-function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: string }) {
+function ShippedPlace({ which, pathname, hold }: { which: OfficialName; pathname: string; hold: ReturnType<typeof useHold> }) {
   // named on the bar, it is there, whatever the bundle's publishers say (they decide what is offered on their own: the
   // list, where a record opens, the home)
   const home = homeVault(useVaults());
   const href = home ? officialPath(home.key, which) : `/${which}`;
   const face = officialFace(which);
-  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
+  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined} {...hold}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
 
 function Place({ item, current, onHold }: { item: Item; current: boolean; onHold: () => void }) {
@@ -196,9 +235,10 @@ function NewSheet({ place, canPin, onClose }: { place: NewPlace; canPin: boolean
 }
 
 /** What a long-press on a place offers. Every choice is a tap here, in the shell. */
-function PlaceSheet({ item, first, last, onClose }: { item: Item; first: boolean; last: boolean; onClose: () => void }) {
+function PlaceSheet({ item, first, last, spots, faceOf, canGroup, onClose }: { item: Item; first: boolean; last: boolean; spots: Spot<Entry>[]; faceOf: (e: Entry) => Face; canGroup: boolean; onClose: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [grouping, setGrouping] = useState(false);
   const act = (f: () => Promise<void>) => (e: React.MouseEvent) => {
     if (!e.isTrusted || busy) return;
     setBusy(true); setError("");
@@ -209,17 +249,39 @@ function PlaceSheet({ item, first, last, onClose }: { item: Item; first: boolean
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={item.name}>
         <h2><span aria-hidden="true"><Glyph g={item.glyph} /></span> {item.name}{item.home && <span className="quiet"> · opens on start</span>}</h2>
-        <ul className="plain sheet-list">
+        {grouping ? <GroupWith entry={item} spots={spots} faceOf={faceOf} onDone={onClose} /> : <ul className="plain sheet-list">
           {!first && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => move(item.place, -1))}>Move left</button></li>}
           {!last && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => move(item.place, 1))}>Move right</button></li>}
           <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => pinApplet(item.vault, item.noteId, false))}>Unpin from the bar</button></li>
           {item.home
             ? <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(async () => { await setStart(null); forgetStart(); })}>Don't open on start</button></li>
             : <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(async () => { await setStart(item.place); chooseStart(item.vault, item.noteId); })}>Open on start</button></li>}
-        </ul>
+          {canGroup && spots.length > 1 && <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => setGrouping(true)}>Group with…</button></li>}
+        </ul>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="grant-actions"><button type="button" className="quiet-button" onClick={onClose}>Cancel</button></div>
       </section>
     </div>
   );
+}
+
+/** A long-press on one of the app's own places on the bar (Vault, Capture, Connect): Group with… */
+function AppPlaceSheet({ entry, face, spots, faceOf, onClose }: { entry: AppPlace; face: Face; spots: Spot<Entry>[]; faceOf: (e: Entry) => Face; onClose: () => void }) {
+  useSheetBack(onClose);
+  return (
+    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section className="sheet" role="dialog" aria-modal="true" aria-label={face.name}>
+        <h2><span aria-hidden="true"><Glyph g={face.glyph} /></span> {face.name}<span className="quiet"> · group with</span></h2>
+        <GroupWith entry={entry} spots={spots} faceOf={faceOf} onDone={onClose} />
+        <div className="grant-actions"><button type="button" className="quiet-button" onClick={onClose}>Cancel</button></div>
+      </section>
+    </div>
+  );
+}
+
+/** Whether the bar is the sidebar (a wide window): the same width styles.css turns it at. */
+const WIDE = "(min-width: 960px)";
+function useWide(): boolean {
+  const q = () => (typeof matchMedia === "function" ? matchMedia(WIDE) : null);
+  return useSyncExternalStore((cb) => { const m = q(); m?.addEventListener?.("change", cb); return () => m?.removeEventListener?.("change", cb); }, () => !!q()?.matches, () => false);
 }

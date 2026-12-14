@@ -620,7 +620,7 @@ async function readBundleRecords(home: VaultRecord): Promise<{ out: RawBundle[];
   }
   return { out, whole: read.whole };
 }
-/** The person's own bundle records in a vault that isn't the home (Settings → Your bundle offers them: choosing one makes
+/** The person's own bundle records in a vault that isn't the home (Settings → Your setup offers them: choosing one makes
  *  that vault the home). Read as the home's are, but for following someone else's: a followed one is listed as written. */
 export async function bundlesIn(rec: VaultRecord): Promise<Bundle[]> {
   const shipped = new Set(defaultBundles().map((d) => d.id));
@@ -659,7 +659,7 @@ const DEVICE_BUNDLE_KEY = "parachute.app.open.v1";
 export function deviceBundle(): string | null {
   try { const v = JSON.parse(localStorage.getItem(DEVICE_BUNDLE_KEY) ?? "{}") as Record<string, unknown>; const home = homeVault(); const x = home ? v[home.key] : null; return typeof x === "string" ? x : null; } catch { return null; }
 }
-/** Open this bundle here (Settings → Your bundle), and make it the one a new device opens. */
+/** Open this bundle here (Settings → Your setup), and make it the one a new device opens. */
 export async function chooseBundle(id: string): Promise<void> {
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
@@ -815,6 +815,15 @@ export async function materializeSetup(home: VaultRecord): Promise<boolean> {
 }
 /** For tests: this session's tries forgotten. */
 export const forgetMaterialized = () => materialized.clear();
+
+/** Where the open setup's record is in the main vault (its path, as Settings → Your setup says it), or null while
+ *  there is none (the starting layout before its record is written). */
+export function openSetupPath(): string | null {
+  const b = openBundleNow(), k = keptNow();
+  if (!b.noteId || !k) return null;
+  const r = k.apps?.find((a) => a.noteId === b.noteId);
+  return r?.path ? stripExt(r.path) : null;
+}
 
 /** The open bundle's security levels, written to its record (made from the built-in the first time) so every device
  *  that opens it follows (shell/levels.ts): only `security` changes. A lowering is signed first (`signLowering`);

@@ -381,10 +381,11 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
     <main className={`screen settings settings-page settings-${page}`}>
       <Bar title={TITLE[page]} back="/settings" />
       {page === "you" && <Group id="g-you" title="You">
+        {/* your setup first: the main vault it lives in, said plainly (T-734) */}
+        <BundleChoice />
         <KeySettings />
         {shown.approving && <ApprovalSettings />}
         <KeyringSettings cards={shown.cards} />
-        <BundleChoice />
         {shown.frame && <FrameSettings />}
       </Group>}
       {page === "look" && <Group id="g-look" title="Look"><ThemeSettings /></Group>}

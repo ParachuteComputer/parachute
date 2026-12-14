@@ -386,7 +386,7 @@ export function migrateStoredTheme(raw: unknown): { vault: string; theme: Theme;
   };
 }
 
-/** An optional theme overlay carried by a bundle record (`Parachute/Bundles/<id>`), validated by the same strict grammar
+/** An optional theme overlay carried by a setup record (`Parachute/Setups/<id>`; `Parachute/Bundles/<id>` before T-734), validated by the same strict grammar
  *  as `Parachute/Theme`. Any field left out inherits from the person's `Parachute/Theme` (or the built-in theme). */
 export type BundleTheme = {
   look?: LookName;

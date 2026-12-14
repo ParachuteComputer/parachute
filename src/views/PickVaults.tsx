@@ -26,7 +26,7 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
         {pick.vaults.map((v) => (
           <label key={v} className="line"><span className="check"><input type="checkbox" checked={mine.includes(v)} onChange={() => flip(v)} /> {v}</span></label>
         ))}
-        <p className="small quiet">Yours can hold your bar and applets as your main vault. The others are someone else's: their applets are kept apart, and can't ask the app for anything or show things from elsewhere.</p>
+        <p className="small quiet">Yours can hold your setup and applets as your main vault. The others are someone else's: their applets are kept apart, and can't ask the app for anything or show things from elsewhere.</p>
       </fieldset>}
       {choices.length > 1 && <fieldset className="plain">
         <legend>{pick.home ? "Which one is your main vault?" : "Which vault do you want to open?"}</legend>

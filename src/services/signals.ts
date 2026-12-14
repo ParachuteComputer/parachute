@@ -55,6 +55,11 @@ export function useBadge(vaultKey: string, noteId: string): number {
   useSyncExternalStore((cb) => book.subscribe(cb), () => book.version);
   return book.badge(vaultKey, noteId);
 }
+/** The badges of several applets, summed (a group's spot on the bar, T-734): one subscription, however many. */
+export function useBadges(applets: readonly { vault: string; noteId: string }[]): number {
+  useSyncExternalStore((cb) => book.subscribe(cb), () => book.version);
+  return applets.reduce((n, a) => n + book.badge(a.vault, a.noteId), 0);
+}
 
 /** The user a sign-in is (its token's `sub`), to tell the person's own notes from someone else's. */
 export function userOf(token: string): string | null {

@@ -1,7 +1,7 @@
 // When the home vault can't be reached (T-476: Aaron's Mac kept a home from an older install that it can't reach, so
 // every one of Parachute's own applets and his bundle were out of reach): the person's other vaults on this device that
 // it can reach, one tap each to make that one home. Settings shows it at the top; one of Parachute's own shows it on its
-// card; the list links to Settings. (Settings → Your bar → Home vault does the same at any time; this is the
+// card; the list links to Settings. (Settings → Your setup → Home vault does the same at any time; this is the
 // shortcut while the home is out of reach.)
 import { useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
@@ -53,7 +53,7 @@ export function HomeUnreached() {
     <section className="card" role="region" aria-labelledby="s-home-unreached">
       <h2 id="s-home-unreached" className="sr-only">Your main vault</h2>
       <p>Parachute can't reach {home.vault}, your main vault. Its Parachute is {siteOf(home.issuer)}.</p>
-      <p className="small quiet">Parachute's own applets and your bar live in your main vault. Choose another:</p>
+      <p className="small quiet">Your setup, look and applet settings live in your main vault. Choose another:</p>
       <OtherHomes onChosen={(v) => setChosen(v.vault)} />
     </section>
   );
