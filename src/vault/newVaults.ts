@@ -22,10 +22,11 @@ export const NEW_VAULTS_KEY = "parachute.newvaults.v1";
 /** At most this often per hub. */
 export const RELIST_MS = 60_000;
 /** `every`: hubs where the person reaches every vault (the public list is theirs to read); `admin`: hubs where the key's
- *  own listing found them the hub's admin (core's `covered: "all"` for a key is an admin's only), or a sign-in to a
- *  Parachute they said is theirs found them reaching every vault, one with no one else in it (signInFlow, T-700 R3
- *  P2-3), what "yours" is inferred from (`opensAs`). */
-type Kept = { every: string[]; admin: string[]; dismissed: string[]; listed: Record<string, string[]>;
+ *  own listing found them the hub's admin (core's `covered: "all"` for a key is an admin's only); `ran`: hubs where a
+ *  sign-in to a Parachute they said is theirs found them reaching every vault, one with no one else in it (signInFlow,
+ *  T-700 R3 P2-3), kept apart so a key the hub doesn't know never takes it back. What "yours" is inferred from
+ *  (`opensAs`). */
+type Kept = { every: string[]; admin: string[]; ran: string[]; dismissed: string[]; listed: Record<string, string[]>;
   /** What the last sign-in's listing said was shared with the person (Parachute Cloud's `shared` rows, T-476), by hub:
    *  the vaults on that hub, and those on another Parachute; and the hub's front door (where its account pages are). */
   shared: Record<string, SharedRow[]>; elsewhere: Record<string, ElsewhereRow[]>; front: Record<string, string> };
@@ -48,8 +49,8 @@ const read = (): Kept => {
     const elsewhere = byHub<ElsewhereRow>(v?.elsewhere, (x) => (isVaultName(x.name) && typeof x.ref === "string" && typeof x.door === "string" ? { name: x.name, ref: x.ref, door: x.door, may: level(x.may) } : null));
     const front: Record<string, string> = {};
     if (v?.front && typeof v.front === "object" && !Array.isArray(v.front)) for (const [h, o] of Object.entries(v.front).slice(0, 50)) if (typeof o === "string") front[h] = o;
-    return { every: strs(v?.every), admin: strs(v?.admin), dismissed: strs(v?.dismissed), listed, shared, elsewhere, front };
-  } catch { return { every: [], admin: [], dismissed: [], listed: {}, shared: {}, elsewhere: {}, front: {} }; }
+    return { every: strs(v?.every), admin: strs(v?.admin), ran: strs(v?.ran), dismissed: strs(v?.dismissed), listed, shared, elsewhere, front };
+  } catch { return { every: [], admin: [], ran: [], dismissed: [], listed: {}, shared: {}, elsewhere: {}, front: {} }; }
 };
 const write = (k: Kept) => { try { localStorage.setItem(NEW_VAULTS_KEY, JSON.stringify(k)); } catch { /* lasts this session */ } };
 const keyOf = (hub: string, vault: string) => `${originOf(hub)} ${vault}`;
@@ -101,7 +102,10 @@ export function noteEvery(hub: string, every: boolean) { noteIn("every", hub, ev
 /** The key's own listing of `hub` (signed by the shell): whether it found the person the hub's admin. */
 export function noteAdmin(hub: string, admin: boolean) { noteIn("admin", hub, admin); }
 
-function noteIn(list: "every" | "admin", hub: string, on: boolean) {
+/** A sign-in found the person runs `hub` (signInFlow: theirs, every vault, one no one else is in). */
+export function noteRan(hub: string) { noteIn("ran", hub, true); }
+
+function noteIn(list: "every" | "admin" | "ran", hub: string, on: boolean) {
   const k = read();
   const h = originOf(hub);
   if (k[list].includes(h) === on) return;
@@ -206,7 +210,8 @@ export async function relistVaults(now = Date.now(), gap = RELIST_MS): Promise<v
  *  read from what a sign-in could list, which a member given every vault also can (but then no vault has them alone). */
 export function runsHub(hub: string): boolean {
   const h = originOf(hub);
-  return read().admin.includes(h) && listVaults().some((v) => originOf(v.issuer) === h && isMine(v));
+  const k = read();
+  return (k.admin.includes(h) || k.ran.includes(h)) && listVaults().some((v) => originOf(v.issuer) === h && isMine(v));
 }
 
 /** Is `hub` Parachute Cloud itself (never a door that only calls itself "cloud": any hub can say that of itself), where

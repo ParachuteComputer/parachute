@@ -473,11 +473,12 @@ export function Attachment({
   const { url, failed } = useThumbnailUrl(recordId, attachment, thumbWidth, isRasterImage);
 
   const open = () => {
+    // a file waiting to send has no path yet: nothing to open or hand on
+    if (isWaiting) return;
     if (onPress) {
       onPress(attachment);
       return;
     }
-    if (isWaiting) return;
     const view = host().vault?.view;
     if (typeof view === "function" && recordId) {
       void view(recordId, attachment, among?.length ? { among } : undefined).catch((e: unknown) => {
@@ -508,7 +509,7 @@ export function Attachment({
           type="button"
           className="pa-att-media-btn"
           aria-label={isWaiting ? `${attachment.name} (${waitingSaid})` : `View ${attachment.name}`}
-          disabled={isWaiting && !onPress}
+          disabled={isWaiting}
           style={isWaiting ? undefined : as === "thumb" ? { aspectRatio: aspect ?? "1 / 1" } : aspect ? { aspectRatio: aspect } : undefined}
           onClick={open}
         >
@@ -541,7 +542,7 @@ export function Attachment({
         type="button"
         className="pa-att-row-btn"
         aria-label={isWaiting ? `${attachment.name} (${waitingSaid})` : `View ${attachment.name}`}
-        disabled={isWaiting && !onPress}
+        disabled={isWaiting}
         onClick={open}
       >
         {isRasterImage && url ? (

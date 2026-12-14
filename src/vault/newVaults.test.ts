@@ -1,7 +1,7 @@
 // Which vaults the launcher offers as new (newVaults.ts), without a key: the hub's public list, only on a hub where the
 // sign-in found the person reaches every vault, never one held or waved away, and asked at most once a minute.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dismissVault, newVaultsOn, noteAdmin, noteEvery, opensAs, relistVaults, resetNewVaults, RELIST_MS, subscribeNewVaults } from "./newVaults";
+import { dismissVault, newVaultsOn, noteAdmin, noteEvery, noteRan, opensAs, relistVaults, resetNewVaults, RELIST_MS, runsHub, subscribeNewVaults } from "./newVaults";
 import { saveVault } from "./store";
 import { setWhose } from "./whose";
 
@@ -72,6 +72,14 @@ describe("whose a vault on offer opens as", () => {
     mine();
     noteEvery(HUB, true);
     expect(opensAs(HUB, "playground")).toEqual({ whose: "theirs", line: "someone else's" });
+  });
+
+  it("a sign-in that found them running it (T-700 R3 P2-3) stands when a key's listing takes its own word back", () => {
+    mine();
+    noteRan(HUB);
+    noteAdmin(HUB, false);
+    expect(runsHub(HUB)).toBe(true);
+    expect(opensAs(HUB, "playground")).toEqual({ whose: "mine", line: "yours" });
   });
 
   it("on a hub they run but said is someone else's: someone else's", () => {

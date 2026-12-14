@@ -522,4 +522,12 @@ describe("Attachment kit parts & useAttachments", () => {
     const among = viewMock.mock.calls[0]![2]?.among ?? [];
     expect(among.every((a) => !!a.path)).toBe(true);
   });
+
+  it("a tile waiting to send is never handed to the applet's onPress: it has no path yet (T-684)", async () => {
+    const onPress = vi.fn();
+    const waiting = { ...doc, id: null, path: "", embed: "", name: "later.pdf", waiting: true, queuedId: "01J00000000000000000000006" } as AttType;
+    render(<Gallery of={[waiting]} record="r1" onPress={onPress} />);
+    fireEvent.click(await screen.findByRole("button", { name: "later.pdf (Waiting to send)" }));
+    expect(onPress).not.toHaveBeenCalled();
+  });
 });

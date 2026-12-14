@@ -15,7 +15,7 @@ import { readHosted } from "./hosted";
 import { carriedOf } from "../applet/carried";
 import { setWhose, whoseOf, whoseSaid } from "./whose";
 import { homeRecordsWithKey, keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
-import { noteAdmin, noteEvery, noteListed, undismissOn } from "./newVaults";
+import { noteAdmin, noteEvery, noteListed, noteRan, undismissOn } from "./newVaults";
 import { onCloud } from "./onCloud";
 import { holdHome, homeVault, setHome } from "../shell/frameSource";
 import { deviceGrants } from "../applet/grants";
@@ -343,8 +343,8 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // in it (`shared: false`): they run it, as the key's own listing would say, so a vault made there later (in the hub's
     // pages, by an AI) opens as theirs (opensAs) and offers Download my vault (T-700 R3 P2-3). Never on Parachute Cloud,
     // where one origin holds many people's vaults (its own listing says which are theirs: ownsOnCloud); never said back
-    // here (only the key's listing takes it back)
-    if (pending.whose === "mine" && p.door !== "cloud" && !onCloud({ issuer: p.issuer }) && listed.all && listed.own?.length) noteAdmin(p.hub, true);
+    // here (kept apart from the key's word: a key the hub doesn't know never takes it back)
+    if (pending.whose === "mine" && p.door !== "cloud" && !onCloud({ issuer: p.issuer }) && listed.all && listed.own?.length) noteRan(p.hub);
     // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476): the first of those opens,
     // as someone else's, at the level they were given
     if (!listed.vaults.length && listed.shared?.length) {

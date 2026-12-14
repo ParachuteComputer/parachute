@@ -45,7 +45,7 @@
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
 import { attachedMedia, attachmentLists, bareName, checkListedAttachment, DEFAULT_TEXT_WINDOW, displayNameOfPath, embedMarkdown, extensionFor, FILE_MAX, fileKind, imageDimensions, isSafeTextBytes, listedPicture, MAX_TEXT_WINDOW, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment, type AttachmentKind } from "../files.ts";
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
-import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWrite, type RecordRef } from "../tiers.ts";
+import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWrite, canVaultsWriteRecord, type RecordRef } from "../tiers.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
@@ -1169,7 +1169,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       if (!note) note = made.get(noteId) ?? handed.get(noteId) ?? null;
     }
     if (!note) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
-    if (unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+    if (unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) || !canVaultsWriteRecord(note) : !writable(update, note.path))) {
       throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     }
     return { note, after };
@@ -1505,7 +1505,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   }
 
   // its writes kept for later, as they change (the kit's onQueued, useQueued)
-  let prevPendingAttachRecords = new Set<string>();
+  // (from what is queued already: a module made while a file still waits, after a restart, forgets its list when it goes)
+  let prevPendingAttachRecords = new Set<string>((opts.outbox?.mine() ?? []).filter((r) => r.kind === "attach" && r.state !== "done").map((r) => r.record));
   const unqueue = opts.outbox
     ? opts.outbox.subscribe(() => {
         const rows = opts.outbox!.mine();
@@ -1824,7 +1825,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               if (!localNote) localNote = made.get(id) ?? null;
               if (localNote && readable(granted, localNote)) {
                 const pending = pendingAttachmentsFor(localNote.id);
-                if (pending.length) return pending;
+                // (the files a kept copy names stay listed beside what waits)
+                const already = Array.isArray(localNote.attachments) ? normalizeAttachments(localNote.attachments, { id: localNote.id, metadata: localNote.metadata }) : [];
+                if (pending.length) return [...already, ...pending];
               }
             }
             return null;
