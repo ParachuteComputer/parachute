@@ -257,7 +257,7 @@ class PushService : org.unifiedpush.android.connector.PushService() {
         MessageNotices.clearRead(this, tag, env.thread == null)
       }
       PushV2.Kind.NOTICE -> {
-        if (marks.stale(tag, env.ts)) { Log.i(TAG, "a notice already read elsewhere: dropped"); return }
+        if (PushV2.readAlready(marks, env)) { Log.i(TAG, "a notice already read elsewhere: dropped"); return }
         if (!firstTime("${sender.origin} ${env.id}".hashCode().toString(36))) { Log.i(TAG, "a push already shown: dropped"); return }
         if (!MessageNotices.mayShow(this)) return
         val detail = PushV2.cap(detail(this), sender.ceiling)

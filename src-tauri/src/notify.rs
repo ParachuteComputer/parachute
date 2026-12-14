@@ -231,7 +231,8 @@ pub fn gateway_url(raw: &str) -> Result<Url, String> {
     crate::services::normal_url(&Value::String(raw.to_string()), "https", "http", true).map_err(|e| format!("The gateway's address: {e}"))
 }
 
-/// The two requests the shell sends a gateway, and nothing else: `<gateway>register` and `<gateway>unregister`.
+/// The requests the shell sends a gateway, and nothing else: `<gateway>register` and `<gateway>unregister`;
+/// `<gateway>signals` (counts, only through `push_signals`); `<gateway>test` (a door's Send test, only through `push_door`).
 pub fn push_url(gateway: &str, op: PushOp) -> Result<Url, String> {
     let g = gateway_url(gateway)?;
     let u = Url::parse(&format!("{}{}", g.as_str(), op.path())).map_err(|_| "The gateway's address doesn't take a request.".to_string())?;
@@ -902,7 +903,7 @@ pub async fn push_register<R: Runtime>(
 
 /// Keep the senders list (doors and vault homes; never inside the relay list) and hand it to the phone, which takes a
 /// payload v2 push only from a sender on it, on that sender's instance. Rows that don't read or hold are skipped.
-/// Answers `{ kept, skipped, permission? }`.
+/// Answers `{ kept, skipped, senders, permission? }`: `senders` is the list as kept, which the web side registers.
 #[tauri::command]
 pub async fn notify_senders<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyState>, senders: Vec<Value>) -> Result<Value, String> {
     let me = state.get(&app).await?.map(|k| k.public_key().to_hex());
@@ -916,11 +917,12 @@ pub async fn notify_senders<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyS
         let mut v = push_call(&app, "senders", json!({ "senders": raw, "ask": ask })).await?;
         v["kept"] = json!(list.len());
         v["skipped"] = json!(skipped);
+        v["senders"] = json!(list);
         Ok(v)
     }
     #[cfg(not(target_os = "android"))]
     {
-        Ok(json!({ "android_only": true, "kept": list.len(), "skipped": skipped }))
+        Ok(json!({ "android_only": true, "kept": list.len(), "skipped": skipped, "senders": list }))
     }
 }
 
@@ -958,6 +960,14 @@ pub async fn push_door<R: Runtime>(
     let path = doors_path(&app)?;
     let mut kept: Vec<DoorKept> = crate::services::read_json(&path);
     let had = kept.iter().position(|k| k.gateway == gateway);
+    // a register or a test is only for a door on the list now (an unregister, for one this device registered with):
+    // nothing is signed, and the key isn't opened, for any other
+    match op {
+        PushOp::Register if door.is_none() => return Err("No allowed applet's door has that gateway.".into()),
+        PushOp::Test if door.is_none() || had.is_none() => return Ok(json!({ "status": "refused", "reason": "This phone isn't registered there yet." })),
+        PushOp::Unregister if had.is_none() => return Err("This device didn't register with that door.".into()),
+        _ => {}
+    }
     let k = crate::services::held(&app, &keys).await.map_err(|r| r.message)?;
     let broker = services.broker(&app).map_err(|r| r.message)?;
     let hubs: HashSet<String> = hubs.into_iter().take(1000).collect();

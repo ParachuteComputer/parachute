@@ -1,7 +1,7 @@
 // Senders besides the relay gateways (T-668 1.3): doors from allowed applets, vault homes from /account/push/key, the
 // detail a registration carries, what a Send test came to, and the count Settings says.
 import { describe, expect, it } from "vitest";
-import { capDetail, doorSendersFrom, homesOf, hubDeviceBody, hubDeviceOf, hubFresh, hubKeyOf, hubSender, hubsKept, keepHubs, testOutcomeOf, vapidOk, type HubFetch, type HubKept } from "./senders";
+import { capDetail, doorSendersFrom, homesOf, hubDeviceBody, hubDeviceOf, hubFresh, hubKey, hubKeyOf, hubSender, hubsKept, keepHubs, testOutcomeOf, vapidOk, type HubFetch, type HubKept } from "./senders";
 import { askingCount, outcomeLines, syncHomes } from "./notify";
 import type { VaultRecord } from "../vault/store";
 
@@ -43,6 +43,15 @@ describe("vault homes: the hub's push routes, read for what they need", () => {
     expect(hubKeyOf({ key_id: "k1", vapid: VAPID, relay: "https://relay.example/", play: true, later: { x: 1 } })).toEqual({ key_id: "k1", vapid: VAPID });
     expect(hubKeyOf({ key_id: "k1", vapid: VAPID, account_id: "acct_9" })).toEqual({ key_id: "k1", vapid: VAPID, account_id: "acct_9" });
     for (const bad of [null, [], {}, { key_id: "k1" }, { key_id: "k 1", vapid: VAPID }, { key_id: "k1", vapid: "B".repeat(86) }, { key_id: "k1", vapid: VAPID.slice(0, -1) + "!" }]) expect(hubKeyOf(bad), JSON.stringify(bad)).toBeNull();
+  });
+  it("tells a home that doesn't push from one that couldn't be asked just now", async () => {
+    const r = rec("https://a.example");
+    const answering = (res: () => Response): HubFetch => async () => res();
+    expect(await hubKey(r, answering(() => Response.json({ key_id: "k1", vapid: VAPID, later: 1 })))).toEqual({ key_id: "k1", vapid: VAPID });
+    for (const status of [404, 405, 501]) expect(await hubKey(r, answering(() => new Response("", { status }))), String(status)).toBe("none");
+    for (const status of [401, 429, 500, 502, 503]) expect(await hubKey(r, answering(() => new Response("", { status }))), String(status)).toBe("unknown");
+    expect(await hubKey(r, answering(() => new Response("<html>", { status: 200 })))).toBe("unknown");
+    expect(await hubKey(r, async () => { throw new TypeError("offline"); })).toBe("unknown");
   });
   it("checks a VAPID key is an uncompressed P-256 point's size", () => {
     expect(vapidOk(VAPID)).toBe(true);
@@ -100,18 +109,28 @@ describe("registering with vault homes", () => {
     const kept = await syncHomes([home], "sender", true, async () => ep, f, [], 1000, failed);
     expect(failed).toEqual([]);
     expect(calls).toEqual([{ path: "/account/push/devices", method: "POST", body: hubDeviceBody(ep, "k1", "sender", "Parachute on Android") }]);
-    expect(kept).toMatchObject([{ origin: "https://a.example", id: "dev1", endpoint: ep.endpoint, at: 1000 }]);
+    expect(kept).toMatchObject([{ origin: "https://a.example", id: "dev1", endpoint: ep.endpoint, at: 1000, key: { key_id: "k1", vapid: VAPID, account_id: "f".repeat(64) } }]);
     calls.length = 0;
     expect(await syncHomes([home], "sender", true, async () => ep, f, kept, 2000, failed)).toEqual(kept);
     expect(calls).toEqual([]);
   });
-  it("a new endpoint removes the old registration first; a changed detail registers again", async () => {
+  it("a new registration (new endpoint, changed detail, a week on) removes the one before it once it's in", async () => {
     const { f, calls } = fake({ "POST /account/push/devices": () => Response.json({ id: "dev2" }), "DELETE /account/push/devices/dev1": () => new Response(null, { status: 204 }) });
-    const old: HubKept = { origin: "https://a.example", id: "dev1", endpoint: "https://ntfy.example/old", hash: "x", at: 1 };
-    const kept = await syncHomes([home], "preview", true, async () => ep, f, [old], 1000, []);
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["DELETE /account/push/devices/dev1", "POST /account/push/devices"]);
-    expect((calls[1].body as { detail: string }).detail).toBe("preview");
+    const sameEndpoint: HubKept = { origin: "https://a.example", id: "dev1", endpoint: ep.endpoint, hash: JSON.stringify(hubDeviceBody(ep, "k1", "sender", "Parachute on Android")), at: 1 };
+    const kept = await syncHomes([home], "preview", true, async () => ep, f, [sameEndpoint], 1000, []);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /account/push/devices", "DELETE /account/push/devices/dev1"]);
+    expect((calls[0].body as { detail: string }).detail).toBe("preview");
     expect(kept[0].id).toBe("dev2");
+    // a home that upserts (the same id back) keeps it: nothing is removed
+    const up = fake({ "POST /account/push/devices": () => Response.json({ id: "dev1" }) });
+    await syncHomes([home], "none", true, async () => ep, up.f, [sameEndpoint], 1000, []);
+    expect(up.calls.map((c) => c.method)).toEqual(["POST"]);
+  });
+  it("a home that couldn't be asked just now keeps its registration untouched, and isn't removed", async () => {
+    const { f, calls } = fake({});
+    const k: HubKept = { origin: "https://a.example", id: "dev1", endpoint: "https://ntfy.example/old", hash: "x", at: 1, key: { key_id: "k1", vapid: VAPID } };
+    expect(await syncHomes([{ ...home, held: true }], "sender", true, async () => ep, f, [k], 1000, [])).toEqual([k]);
+    expect(calls).toEqual([]);
   });
   it("a refusal is said, and the kept registration stays; without a push service nothing is sent", async () => {
     const { f, calls } = fake({ "POST /account/push/devices": () => new Response("no", { status: 403 }) });

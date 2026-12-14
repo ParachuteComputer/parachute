@@ -60,7 +60,7 @@ export async function doorSendersFrom(me: string, reads: readonly { rec: VaultRe
 }
 
 /** `GET /account/push/key`: the hub's push key. Null when the answer isn't one (other fields are ignored). */
-export function hubKeyOf(x: unknown): { key_id: string; vapid: string; account_id?: string } | null {
+export function hubKeyOf(x: unknown): HubKey | null {
   if (!x || typeof x !== "object" || Array.isArray(x)) return null;
   const o = x as Record<string, unknown>;
   if (typeof o.key_id !== "string" || !TOKEN.test(o.key_id) || !vapidOk(o.vapid)) return null;
@@ -111,7 +111,10 @@ export const senderHost = (s: Pick<Sender, "gateway">) => { try { return new URL
 
 /** The registrations this device made with vault homes, kept on the device: the device id each gave (to remove it and
  *  test it), the endpoint and what was sent (sent again only when that changed, or a week passed). */
-export type HubKept = { origin: string; id: string; endpoint: string; hash: string; at: number };
+export type HubKept = { origin: string; id: string; endpoint: string; hash: string; at: number; key?: HubKey };
+/** A vault home's push key, as `GET /account/push/key` gives it (kept with its registration, so a home that can't be
+ *  asked for a moment stays a sender). */
+export type HubKey = { key_id: string; vapid: string; account_id?: string };
 const HUBS_KEY = "parachute.push.hubs.v1";
 type Store = Pick<Storage, "getItem" | "setItem">;
 const store = (): Store | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
@@ -122,7 +125,7 @@ export function hubsKept(s: Store | null = store()): HubKept[] {
   try { raw = JSON.parse(s?.getItem(HUBS_KEY) ?? "[]"); } catch { return []; }
   if (!Array.isArray(raw)) return [];
   return raw.filter((k): k is HubKept => !!k && typeof k === "object" && typeof k.origin === "string" && typeof k.id === "string" && TOKEN.test(k.id)
-    && typeof k.endpoint === "string" && typeof k.hash === "string" && typeof k.at === "number");
+    && typeof k.endpoint === "string" && typeof k.hash === "string" && typeof k.at === "number" && (k.key === undefined || hubKeyOf(k.key) !== null));
 }
 export function keepHubs(list: HubKept[], s: Store | null = store()) { try { s?.setItem(HUBS_KEY, JSON.stringify(list)); } catch { /* this session only */ } }
 
@@ -133,11 +136,15 @@ export const hubFresh = (k: HubKept | undefined, endpoint: string, hash: string,
 /** A vault's sign-in for its hub's account routes (vault/words.ts asks the same way). */
 export type HubFetch = (rec: VaultRecord, path: string, init?: { method?: string; body?: unknown }) => Promise<Response>;
 
-/** The home's push key, or null when it doesn't push (404, 405, 501: an older hub, said nowhere) or didn't answer. */
-export async function hubKey(rec: VaultRecord, f: HubFetch): Promise<{ key_id: string; vapid: string; account_id?: string } | null> {
+/** The home's push key; "none" when it doesn't push (404, 405, 501: an older hub, said nowhere); "unknown" when it
+ *  couldn't be asked just now (no answer, a 5xx, a refused sign-in, an answer that doesn't read): then what was kept
+ *  stands, rather than one bad moment taking the phone off its pushes. */
+export async function hubKey(rec: VaultRecord, f: HubFetch): Promise<HubKey | "none" | "unknown"> {
   const res = await f(rec, "/account/push/key").catch(() => null);
-  if (!res || !res.ok) return null;
-  return hubKeyOf(await res.json().catch(() => null));
+  if (!res) return "unknown";
+  if (res.status === 404 || res.status === 405 || res.status === 501) return "none";
+  if (!res.ok) return "unknown";
+  return hubKeyOf(await res.json().catch(() => null)) ?? "unknown";
 }
 
 /** One home per origin among the person's own vaults: the first vault there signs its requests. */
@@ -149,7 +156,7 @@ export function homesOf(recs: readonly VaultRecord[]): { origin: string; rec: Va
 
 /** A home as a sender: its words may ride (it holds the person's own vaults); `to` is its account id, or the person's
  *  key when it doesn't name one. */
-export const hubSender = (origin: string, key: { key_id: string; vapid: string; account_id?: string }, me: string, kept?: HubKept): HubSender =>
+export const hubSender = (origin: string, key: HubKey, me: string, kept?: HubKept): HubSender =>
   ({ kind: "hub", origin, gateway: `${origin}/account/push/`, account_id: key.account_id ?? me, name: new URL(origin).host, detail_ceiling: "preview", vapid: key.vapid, key_id: key.key_id,
     ...(kept ? { device_id: kept.id } : {}) });
 

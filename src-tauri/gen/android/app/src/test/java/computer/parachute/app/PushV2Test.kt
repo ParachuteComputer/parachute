@@ -115,6 +115,17 @@ class PushV2Test {
     assertEquals(0, PushV2.Marks("{not json").size)
   }
 
+  @Test fun aReadOfTheWholeSubjectStopsEachOfItsThreads() {
+    val m = PushV2.Marks(null)
+    val notice = PushV2.parse(env())!!.copy(ts = 90)
+    assertFalse(PushV2.readAlready(m, notice))
+    val read = PushV2.parse(JSONObject("""{"v":2,"kind":"read","subject":"Z2lkLW9mLWRvb3I","to":"$me","id":"r1","ts":100}"""))!!
+    m.mark(PushV2.tag(read), read.ts)
+    assertTrue("a thread's notice before the subject's read", PushV2.readAlready(m, notice))
+    assertFalse("after it", PushV2.readAlready(m, notice.copy(ts = 101)))
+    assertFalse("another subject", PushV2.readAlready(m, notice.copy(subject = "other")))
+  }
+
   @Test fun aLateNoticeIsQuiet() {
     assertFalse(PushV2.late(1000, 1000 + 300))
     assertTrue(PushV2.late(1000, 1000 + 301))

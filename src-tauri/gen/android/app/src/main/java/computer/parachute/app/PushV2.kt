@@ -185,6 +185,9 @@ object PushV2 {
   /** The notification's tag: `<subject>/<thread>`. */
   fun tag(env: Envelope): String = if (env.thread != null) "${env.subject}/${env.thread}" else env.subject
 
+  /** Read on another device already: at or before its thread's mark, or its whole subject's (a read without a thread). */
+  fun readAlready(marks: Marks, env: Envelope): Boolean = marks.stale(tag(env), env.ts) || marks.stale(env.subject, env.ts)
+
   /** A notice that waited more than five minutes on its way: shown without a sound. */
   const val LATE_S = 300L
   fun late(ts: Long, nowS: Long): Boolean = nowS - ts > LATE_S

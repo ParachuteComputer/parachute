@@ -42,9 +42,9 @@ export default function NotifySettings() {
   const [error, setError] = useState<string | null>(null);
   // how the last bringing-up-to-date went (services/notify.ts): a vault it couldn't read, a gateway that refused
   const [outcome, setOutcome] = useState(notifyOutcome);
-  useEffect(() => onNotifyOutcome(() => setOutcome(notifyOutcome())), []);
-
   const read = () => invoke<PushStatus>("push_status").then(setS, () => setS(null));
+  // a sync just ended: the senders the shell holds may have changed (the first one after the app starts fills them)
+  useEffect(() => onNotifyOutcome(() => { setOutcome(notifyOutcome()); if (inShell()) void read(); }), []);
   // read again when the app comes back to the front (after Get ntfy, installed, the person returns here)
   useEffect(() => {
     if (!inShell()) return;

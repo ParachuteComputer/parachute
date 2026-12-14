@@ -165,23 +165,27 @@ const LABEL = "Parachute on Android";
 
 /** Register this phone with each vault home that pushes (its endpoint for that home's instance, sealed to with the
  *  home's VAPID key), and remove it from homes no longer there. The kept list after. */
-export async function syncHomes(homes: readonly { origin: string; rec: VaultRecord; sender: Sender & { kind: "hub" } }[], detail: Detail, pushOn: boolean,
+export type Home = { origin: string; rec: VaultRecord; sender: Sender & { kind: "hub" }; held?: boolean };
+export async function syncHomes(homes: readonly Home[], detail: Detail, pushOn: boolean,
   endpointOf: (gateway: string) => Promise<Endpoint>, f: HubFetch, kept: HubKept[], now: number, failed: NotifyOutcome["failed"]): Promise<HubKept[]> {
   const out: HubKept[] = [];
   for (const h of homes) {
     const k = kept.find((x) => x.origin === h.origin);
-    if (!pushOn) { if (k) out.push(k); continue; }
+    // without a push service, or a home that couldn't be asked just now (`held`): its registration stands as it was
+    if (!pushOn || h.held) { if (k) out.push(k); continue; }
     try {
       const ep = await endpointOf(h.sender.gateway);
       const body = hubDeviceBody(ep, h.sender.key_id, capDetail(detail, h.sender.detail_ceiling), LABEL);
       const hash = JSON.stringify(body);
-      if (k && hubFresh(k, ep.endpoint, hash, now)) { out.push(k); continue; }
-      // the distributor gave a new endpoint: the old registration goes first
-      if (k && k.endpoint !== ep.endpoint) await f(h.rec, `/account/push/devices/${encodeURIComponent(k.id)}`, { method: "DELETE" }).catch(() => null);
+      const key = { key_id: h.sender.key_id, vapid: h.sender.vapid, account_id: h.sender.account_id };
+      if (k && hubFresh(k, ep.endpoint, hash, now)) { out.push({ ...k, key }); continue; }
       const res = await f(h.rec, "/account/push/devices", { method: "POST", body });
       const dev = res.ok ? hubDeviceOf(await res.json().catch(() => null)) : null;
       if (!dev) { failed.push({ gateway: h.sender.gateway, why: res.ok ? "its answer had no device id." : `it answered ${res.status}.` }); if (k) out.push(k); continue; }
-      out.push({ origin: h.origin, id: dev.id, endpoint: ep.endpoint, hash, at: now });
+      // the registration before this one (another endpoint, another detail, a week old) goes once the new one is in,
+      // so the home never keeps pushing to it with what it said then
+      if (k && k.id !== dev.id) await f(h.rec, `/account/push/devices/${encodeURIComponent(k.id)}`, { method: "DELETE" }).catch(() => null);
+      out.push({ origin: h.origin, id: dev.id, endpoint: ep.endpoint, hash, at: now, key });
     } catch (e) {
       failed.push({ gateway: h.sender.gateway, why: said(e) });
       if (k) out.push(k);
@@ -240,14 +244,21 @@ export function syncNotify(): Promise<void> {
       if (!status.available) { senders = read.doors; told(); return; }
       // the senders: each door, and each vault home of the person's own vaults that pushes (an older hub says nothing)
       const kept = hubsKept();
-      const homes = read.me ? (await Promise.all(homesOf(listVaults().filter((r) => isMine(r))).map(async (h) => {
+      const asked: (Home | null)[] = read.me ? await Promise.all(homesOf(listVaults().filter((r) => isMine(r))).map(async (h): Promise<Home | null> => {
         const key = await hubKey(h.rec, hubFetch);
-        return key ? { ...h, sender: hubSender(h.origin, key, read!.me!, kept.find((k) => k.origin === h.origin)) } : null;
-      }))).filter((h) => h !== null) : [];
-      senders = [...read.doors, ...homes.map((h) => h.sender)].slice(0, MAX_SENDERS);
-      // their own list, beside the relay list (never in it): Rust checks it and hands it to the phone
-      const kept2 = await invoke<{ permission?: boolean } | null>("notify_senders", { senders });
-      off = off || (senders.length > 0 && kept2?.permission === false);
+        const k = kept.find((x) => x.origin === h.origin);
+        if (key === "none") return null;
+        // couldn't ask just now: the home stays a sender, with the key kept at its last registration
+        if (key === "unknown") return k?.key ? { ...h, sender: hubSender(h.origin, k.key, read!.me!, k), held: true } : null;
+        return { ...h, sender: hubSender(h.origin, key, read!.me!, k) };
+      })) : [];
+      const wanted = [...read.doors, ...asked.filter((h) => h !== null).map((h) => h.sender)].slice(0, MAX_SENDERS);
+      // their own list, beside the relay list (never in it): Rust checks it, hands it to the phone, and answers what it
+      // kept; only those are registered and counted
+      const held = await invoke<{ permission?: boolean; senders?: Sender[] } | null>("notify_senders", { senders: wanted });
+      senders = Array.isArray(held?.senders) ? held.senders : wanted;
+      off = off || (senders.length > 0 && held?.permission === false);
+      const homes = asked.filter((h): h is Home => h !== null && senders.some((s) => s.gateway === h.sender.gateway));
       const plan = pushPlan(entries, status.registered ?? []);
       const pushOn = (await toRegister(plan.register.length || senders.length ? [true] : [], status, () => invoke("push_setup", {}))).length > 0;
       const register = pushOn ? plan.register : [];
