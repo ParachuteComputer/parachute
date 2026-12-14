@@ -317,6 +317,18 @@ you), read again on reconnect and every 15 minutes. It subscribes one room at a 
 new kind 9 that names you (`p`) or comes from a `from` key, never your own. It shows who and the first words. The newest
 message shown per room is kept, so a restarted service doesn't show it again.
 
+**Doors and vault homes** (T-668 1.3; SERVICES.md "Senders: doors and vault homes") push payload v2 to their own
+instances, from a **senders** list kept apart from this one (the fallback listener's list keeps its shape).
+`PushService.kt` reads them through `PushV2.kt`.
+
+**How much a notification says** is the person's choice on each device (Settings → Notifications: **None**, **Sender
+only**, **Sender & preview**; "Sender only" until they pick), kept on the phone and sent in each registration. A sender
+may say less, never more: the device's choice is capped by what the sender declared (a door's `notify.detail`). None
+shows "Mail · Something new"; sender only shows who ("Mail · Ana"), no words of the message; preview shows who and the
+first words. The fallback listener follows it too (none: "Rooms · Something new"; sender: the author; preview: "Ana in
+Garden" and up to 140 characters). Every notification has a lock-screen public version (`VISIBILITY_PRIVATE` with
+`setPublicVersion`): a locked phone shows only "<app> · New notification".
+
 Both paths post through `MessageNotices.kt`: one notification per room, a group summary with the count (the launcher's
 badge). A signal push (APP-RECORD.md "Signals") is one more notification per applet's signal, "Ideas · 2 new", sounding
 only when the count rises (a relay's never: its message already did), gone when the count is 0; its tap opens the applet, not a message. Tapping opens `parachute://notify?…`: the applet's screen at that message. The applet waits stopped there, with
@@ -346,7 +358,7 @@ denial until Android removed the app). While they are off, Settings → Notifica
 | The data key or a secret reaches the applet | The view never carries `dek`; secrets are typed on the shell's sheet and sealed in Rust. |
 | An applet scoped to one room posts or reads elsewhere | `rooms`: one `h` in the list on every event (web side and Rust), targets checked, filters refused without an in-scope `#h`. |
 | Posting rights approve a held send | The everyday key never signs a body whose `field` is an approve op, and a body read two ways is refused (fails closed); full separation needs the gateway to know the approval key (said). |
-| A notification leaks a message | Pushed: no words reach the gateway's push, the push server or the screen ("A message for you in <room>"). Fallback listener: who and the first words, on the lock screen as Android's settings allow. |
+| A notification leaks a message | Pushed by a relay gateway: no words reach the gateway's push, the push server or the screen ("A message for you in <room>"). A door's or a vault home's push carries only what the device's detail lets through (capped by the sender's), sealed. Fallback listener: as the device's detail lets it. A locked screen shows only the app's name, whatever the detail. |
 | A push is forged or sent in someone's name | Sealed to the phone's push keys (RFC 8291): one that doesn't open is dropped; the gateway takes a registration only signed by the key it registers. |
 | An applet exfiltrates through a link or a saved file | `links` is stressed on the card; a saved file goes where the person's own files are. |
 | An applet exfiltrates through a web picture's address, or reaches the local network with one | `pictures` is its own word, stressed on the card, 120 a minute; Rust dials only public addresses (each name resolved there, redirects too), never this device, the LAN or the tailnet. |
