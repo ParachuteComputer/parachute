@@ -319,11 +319,11 @@ const safeRef = (ref: string) => ref.length > 0 && ref.length <= 300 && !/[\u000
 const writablePath = (p: unknown): p is string => typeof p === "string" && p.length <= 300 && !hasHidden(p) && !/%(?:2e|2f|5c|25)/i.test(p)
   && !CODE_PATH.test(p) && p.trim() === p && !p.split("/").some((s) => s.trim() !== s);
 /** A note no applet may change: a code note (HTML, TSX, JSX: an applet's or a component's code), or one tagged `applet`,
- *  `component` or `parachute-pointer` (docs/design/EMBED.md), or a bundle record (and one under its older tag), an
+ *  `component` or `parachute-pointer` (docs/design/EMBED.md), or a setup record (and one under its older tags), an
  *  approval or the key list (docs/design/APP-RECORD.md). */
 /** An applet's own settings record on a schema-34 vault (tiers.ts canSealedAppletWriteRecord keeps it to its own path). */
 const APPLET_SETTINGS_TYPE = "parachute/applet-settings";
-const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys", "parachute-allowed"];
+const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-setup", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys", "parachute-allowed"];
 /** Runtime read/write gates backed by the canonical 4-tier policy (tiers.ts). */
 /** A path, or a record: a record is judged by its type's tier too (tiers.ts, DESIGN-TYPE-SYSTEM §6.1), so one of the app's
  *  own (a `parachute/*` type) is out of reach wherever it lives, but the applet's own settings record. */

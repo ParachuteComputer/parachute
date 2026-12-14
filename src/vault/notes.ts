@@ -87,10 +87,10 @@ const SCRIPT_EXT = /^(?:js|ts|mjs|cjs)$/i;
 export const isCodeNote = (n: { path?: string | null; tags?: readonly string[] | null; extension?: string | null }) =>
   isCodeExtension(n) || SCRIPT_EXT.test(extensionOf(n)) || (n.tags ?? []).includes("applet");
 
-/** The tags of the records the app keeps for itself (homeSettings.ts, bundles.ts and its older tag, frameSource.ts,
+/** The tags of the records the app keeps for itself (homeSettings.ts, bundles.ts and its older tags, frameSource.ts,
  *  theme/store.ts, applet/pointer.ts, approvals.ts, the keyring's, receipts, saved views): exactly these, so a person's
  *  own `parachute-jumps` stays theirs. */
-const APP_TAGS = new Set(["parachute-settings", "parachute-bundle", "parachute-app", "parachute-frame", "parachute-theme", POINTER_TAG,
+const APP_TAGS = new Set(["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app", "parachute-frame", "parachute-theme", POINTER_TAG,
   "parachute-approval", "parachute-keys", "parachute-receipt", "parachute-view"]);
 /** The records the app keeps for itself: anything carrying one of its own tags, and what sits in its folders
  *  (`Parachute/…`, the vault's system space `.parachute/`). A person's own note under `Parachute/From/` (where the

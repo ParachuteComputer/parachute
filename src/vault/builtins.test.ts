@@ -118,8 +118,8 @@ describe("the registry", () => {
     expect([...ALLOWED_BLOB_KEYS].sort()).toEqual(["allowed", "asks", "at", "code", "expires", "face", "from", "held", "others", "runs", "src", "subject", "v"]);
   });
 
-  it("names exactly the catalog's fifteen types (§4.2); a look-alike is not one", () => {
-    expect(BUILTINS.map((b) => b.type).sort()).toEqual(["parachute/allowed", "parachute/applet", "parachute/applet-settings", "parachute/approval", "parachute/bundle", "parachute/component", "parachute/frame", "parachute/held", "parachute/keys", "parachute/pointer", "parachute/receipt", "parachute/settings", "parachute/skill", "parachute/theme", "parachute/view"]);
+  it("names exactly the catalog's types (§4.2, and the setup record's from T-734); a look-alike is not one", () => {
+    expect(BUILTINS.map((b) => b.type).sort()).toEqual(["parachute/allowed", "parachute/applet", "parachute/applet-settings", "parachute/approval", "parachute/bundle", "parachute/component", "parachute/frame", "parachute/held", "parachute/keys", "parachute/pointer", "parachute/receipt", "parachute/settings", "parachute/setup", "parachute/skill", "parachute/theme", "parachute/view"]);
     expect(isBuiltinType("parachute/applet")).toBe(true);
     expect(isBuiltinType("pаrachute/applet")).toBe(false);
     expect(BUILTINS.filter((b) => b.pinned).map((b) => b.type).sort()).toEqual(["parachute/allowed", "parachute/approval", "parachute/keys"]);

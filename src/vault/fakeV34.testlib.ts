@@ -22,7 +22,10 @@ function mergePatch(target: unknown, patch: unknown): unknown {
 const BLOBS = new Map(BUILTINS.filter((b) => b.blob).map((b) => [b.type, b.blob!.name]));
 
 /** `schema`: what `GET /api/vault` says, or null for an engine that says nothing (before 0.9.2). */
-export function fakeV34(origin = "https://hub.example", vault = "home", schema: number | null | "down" = 34) {
+/** `o.unknown`: built-in types this engine doesn't declare yet (a core from before them refuses each, written or asked
+ *  for, `reserved_namespace`, as core's tag-kind.ts does); `o.oldShape`: an engine from before schema 34, which keeps the
+ *  old shape (a `parachute-…` tag and its blob are a plain tag and a field there). */
+export function fakeV34(origin = "https://hub.example", vault = "home", schema: number | null | "down" = 34, o: { unknown?: readonly string[]; oldShape?: boolean } = {}) {
   const api = `${origin}/vault/${vault}/api`;
   const records = new Map<string, FakeRecord>();
   const seen: string[] = [];
@@ -32,6 +35,9 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
   const stamp = () => `2026-12-08T10:00:${String(clock++).padStart(2, "0")}.000Z`;
   /** Why this engine refuses the record, or null. */
   const refusal = (r: Pick<FakeRecord, "types" | "tags" | "fields">): string | null => {
+    if (o.oldShape) return null;
+    const unknownType = r.types.find((t) => o.unknown?.includes(t));
+    if (unknownType) return `reserved_namespace: "${unknownType}" is in the reserved "parachute" namespace`;
     if (r.tags.some((t) => /^parachute/i.test(t))) return `old_name: ${r.tags.find((t) => /^parachute/i.test(t))} (use types)`;
     const typed = r.types.filter(isBuiltinType);
     if (typed.length > 1) return "two built-in types";
@@ -98,7 +104,12 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     if (at === "/vault") return json(200, { name: vault, description: null, ...(schema === null ? {} : { schema_version: schema }) });
     if (at === "/types" && url.searchParams.get("hidden") === "true") return json(200, [...hidden].map((name) => ({ name, hidden: true })));
     if (at === "/types") return json(200, [...new Set([...records.values()].flatMap((r) => r.types))].map((name) => ({ name })));
-    if (at === "/records" && method === "GET") return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)));
+    if (at === "/records" && method === "GET") {
+      const asked = (url.searchParams.get("type") ?? "").split(",").map((t) => t.trim());
+      const unknownType = asked.find((t) => o.unknown?.includes(t));
+      if (unknownType) return json(422, { error: `"${unknownType}" is in the reserved "parachute" namespace`, error_type: "reserved_namespace" });
+      return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)));
+    }
     if (at === "/records" && method === "POST") {
       const items = Array.isArray(body?.records) ? body!.records as Record<string, unknown>[] : [body!];
       const made: FakeRecord[] = [];

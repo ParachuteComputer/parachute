@@ -9,7 +9,7 @@
 //                               `Parachute/Keys` (and `Parachute/Keys/**`), `Parachute/Approved/**`
 //                               Shell-only; never readable or writable by any applet (including Vault).
 //   Tier 2 — Shell Config/Code: `Parachute/Settings` (exact shell record), `Parachute/Theme`,
-//                               `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`,
+//                               `Parachute/Setups/**`, `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`,
 //                               `Parachute/Applets/**`, `Parachute/Components/**`,
 //                               `Parachute/From/**`, `Parachute/Receipts/**`, any other `Parachute/**`
 //                               outside Tier 1/3, plus legacy `Applets/**` and `Components/**`.
@@ -128,7 +128,7 @@ export function classifyPath(raw: string | null | undefined): PathClass {
     return { tier: 2, kind: "settings-folder" };
   }
 
-  // Tier 2: All other Parachute/** (Settings, Theme, Bundles, Apps, Frame, Applets, Components, From, Receipts, unknown)
+  // Tier 2: All other Parachute/** (Settings, Theme, Setups, Bundles, Apps, Frame, Applets, Components, From, Receipts, unknown)
   // plus legacy top-level Applets/** and Components/**
   if (
     lo === "parachute" || lo.startsWith("parachute/")

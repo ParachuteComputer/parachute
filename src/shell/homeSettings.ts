@@ -7,12 +7,12 @@
 //                   start: {vault, hub?, applet} | null   the home applet: it opens on start, first on the bar
 //                   hubs:  [{hub, name?}]   the person's Parachutes (docs/design/ONE-SIGN-IN.md): shown, never signed
 //                          in to by themselves
-//                   bundle: <id>   which bundle this person's devices open (shell/bundles.ts): a bundle record's id.
+//                   setup: <id>   which setup this person's devices open (shell/bundles.ts): a setup record's id.
 //                          Absent: Parachute's own starting layout (`start`: Vault, then Applets and Settings). Nothing
 //                          writes it at a sign-in (until 11-30 a new person's first sign-in on Cloud wrote "simple";
 //                          "simple" and "everything" are still read until 2027-01-31, bundles.ts OLD_UNTIL).
-//                          Until 2026-12-20 it is written under its older name `app` too, which builds from before
-//                          11-20 read, and `app` is read first: only such a build changes one name alone
+//                          Written under its older names too: `bundle` (builds before T-734 read it) and, until
+//                          2026-12-20, `app` (builds before 11-20). Read `setup` first, then `app`, then `bundle`
 //                   services: [{name, kind, url}]   the servers the person's applets reach (docs/design/SERVICES.md):
 //                          their relay, their mail gateway. Shown in Settings with the applets that reach each; an
 //                          applet's own record still names what it reaches, and its card is what allows it
@@ -41,13 +41,14 @@ import { parsePick, sortPick, type VaultRef } from "../applet/vaultPick";
 import { madeByOwnAi } from "./ownAi";
 import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
-import { ANY_HUB, barEntryOf, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, offersOwn, oldChoiceOver, openBundle, startingBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
+import { adjacent, ANY_HUB, barEntryOf, barNames, entryKey, groupNameOf, groupsOf, recordOf, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, MAX_GROUPS, MAX_PLACES, NAMES, newerBundle, offersOwn, oldChoiceOver, openBundle, SETUP_FOLDERS, spotsOf, startingBundle, type AppPlace, type BarEntry, type BarGroup, type Bundle, type SetupNames, type Spot } from "./bundles";
 import { fromV34 } from "../vault/builtins";
+import { canWrite } from "../vault/writeAsk";
 
 export const SETTINGS_TAG = "parachute-settings";
 export const SETTINGS_PATH = "Parachute/Settings";
 export const SETTINGS_KEY = "parachute.homesettings.v1";
-export const MAX_PLACES = 12;
+export { MAX_PLACES };
 
 /** A place as the note names it. */
 export type Place = { vault: string; hub?: string; applet: string };
@@ -60,7 +61,9 @@ export type ServiceEntry = { name: string; kind: "nostr-relay" | "http"; url: st
 export type BundleChoice = string;
 /** `bar`: the settings note's is applets only (read until 2026-12-20); the bar a bundle gives (`effective`) may hold the
  *  app's own places too. */
-export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null; notNew?: Place[]; hiddenVaults?: VaultRef[] };
+export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null; notNew?: Place[]; hiddenVaults?: VaultRef[];
+  /** The open setup's groups (`effective` only; T-734), each place meaning the hub its bar's places mean. */
+  groups?: BarGroup[] };
 export const applets = (bar: readonly BarEntry[]): Place[] => bar.filter((e): e is Place => !isAppPlace(e));
 /** A place this device can open: its vault (this device's key) and the applet's note. */
 /** `sub`: a sub-applet (applet/discovery.ts `parent`), part of another: never a place on the bar of its own. */
@@ -103,7 +106,7 @@ export function settingsFrom(metadata: unknown): Settings {
   const services = Array.isArray(p.services) ? p.services.slice(0, 20).map(serviceOf).filter((x): x is ServiceEntry => !!x) : [];
   const notNew = Array.isArray(p.notNew) ? dedupe(p.notNew.slice(-MAX_NOT_NEW).map(placeOf).filter((x): x is Place => !!x)) : [];
   const hiddenVaults = "hiddenVaults" in p ? parsePick(p.hiddenVaults) : null;
-  return { bar: dedupe(bar), start: placeOf(p.start), hubs, services, bundle: choiceOf(p.app) ?? choiceOf(p.bundle), notNew, ...(hiddenVaults !== null ? { hiddenVaults } : {}) };
+  return { bar: dedupe(bar), start: placeOf(p.start), hubs, services, bundle: choiceOf(p.setup) ?? choiceOf(p.app) ?? choiceOf(p.bundle), notNew, ...(hiddenVaults !== null ? { hiddenVaults } : {}) };
 }
 const same = (a: Place, b: Place) => a.vault === b.vault && a.applet === b.applet && (a.hub ?? "") === (b.hub ?? "");
 const dedupe = (xs: Place[]) => xs.filter((x, i) => xs.findIndex((y) => same(x, y)) === i);
@@ -227,7 +230,7 @@ const pick = (rows: { path?: string | null }[]) => (rows.length === 1 ? rows[0] 
 
 let generation = 0;
 // the hub's answer to a read of the settings, the bundles or the applets they name differs from the copy shown: read again
-const SETTINGS_READS = /[?&]tag=(?:parachute-settings|parachute-bundle|parachute-app|applet)(?:&|$)/;
+const SETTINGS_READS = /[?&]tag=(?:parachute-settings|parachute-setup|parachute-bundle|parachute-app|applet)(?:&|$)/;
 let again: ReturnType<typeof setTimeout> | null = null;
 onFresh((vault, key) => {
   // the settings and bundles are the home vault's; the applets the bar names may be in any vault
@@ -246,7 +249,8 @@ export async function readSettings(): Promise<void> {
     const n = pick(rows) as (typeof rows)[number] | null;
     if (mine !== generation || homeVault()?.key !== home.key) return;
     const settings = n ? settingsFrom(n.metadata) : { ...EMPTY };
-    const apps = await readBundleRecords(home).catch(() => keptNow()?.vault === home.key ? keptNow()?.apps ?? [] : []);
+    let whole = false;
+    const apps = await readBundleRecords(home).then((r) => { whole = r.whole; return r.out; }, () => keptNow()?.vault === home.key ? keptNow()?.apps ?? [] : []);
     if (mine !== generation || homeVault()?.key !== home.key) return;
     await readPlaces(effective(settings, parseBundles(apps)));
     if (mine !== generation || homeVault()?.key !== home.key) return;
@@ -263,6 +267,8 @@ export async function readSettings(): Promise<void> {
     keepNow({ vault: home.key, settings, noteId: n?.id ?? null, updatedAt: (n as { updatedAt?: string } | null)?.updatedAt ?? null, found, apps });
     readThisSession = home.key;
     bump({ read: "read" });
+    // the person's setup, written as soon as their main vault can take it, so they and their AI can read it there
+    if (whole && !apps.length) void materializeSetup(home).catch(() => undefined);
   } catch (e) {
     if (mine !== generation) return;
     readThisSession = null;
@@ -271,7 +277,7 @@ export async function readSettings(): Promise<void> {
 }
 
 /** The bar and home as written (the open bundle's record's), entries this app doesn't read included: a change keeps them. */
-type Raw = { bar: unknown[]; start: unknown };
+type Raw = { bar: unknown[]; start: unknown; groups: BarGroup[] };
 /** What the settings note says that the app changes: the person's Parachutes, the bundle a new device opens, and vaults hidden from Vault's list. */
 type SettingsRaw = { hubs: unknown[]; bundle?: BundleChoice; notNew?: unknown[]; hiddenVaults?: VaultRef[] };
 const parsedAs = (x: unknown, f: (p: Place) => boolean) => { const p = placeOf(x); return !!p && f(p); };
@@ -292,13 +298,13 @@ async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => S
   // 11-20 read (a new device of the person's may run one)
   // (the settings note made for a person this device started on `simple` before 11-30 says so, as it would have then)
   if (!n && !next.bundle && simpleHere()) next.bundle = "simple";
-  const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { bundle: next.bundle, app: next.bundle } : {}),
+  const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { setup: next.bundle, bundle: next.bundle, app: next.bundle } : {}),
     ...(next.notNew ? { notNew: next.notNew } : {}), ...(next.hiddenVaults !== undefined ? { hiddenVaults: next.hiddenVaults } : {}) };
   if (n) {
     const updatedAt = (n as { updatedAt?: string }).updatedAt;
     await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), parachute }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
   } else {
-    await c.createNote({ path: SETTINGS_PATH, content: "The Parachutes of the Parachute app and the bundle a new device opens. See docs/NAVIGATION.md.", tags: [SETTINGS_TAG], metadata: { parachute } } as Parameters<typeof c.createNote>[0]);
+    await c.createNote({ path: SETTINGS_PATH, content: "The Parachutes of the Parachute app and the setup a new device opens. See docs/NAVIGATION.md.", tags: [SETTINGS_TAG], metadata: { parachute } } as Parameters<typeof c.createNote>[0]);
   }
   await readSettings();
 }
@@ -311,13 +317,6 @@ function pinRaw(raw: Raw, match: (p: Place) => boolean, add: Place | null): Raw 
   const onBar = new Set(raw.bar.map((x) => { const p = placeOf(x); const f = p ? find(p) : null; return f ? `${f.vault}|${f.noteId}` : null; }).filter(Boolean));
   if (onBar.size >= MAX_PLACES) throw new Error(`The bar holds ${MAX_PLACES} places: unpin one first.`);
   return { ...raw, bar: [...raw.bar, add] };
-}
-/** The raw entries the bar shows, as barNow picks them: found here, the first name of each applet. */
-function shownIndices(r: Raw): number[] {
-  const seen = new Set<string>();
-  const out: number[] = [];
-  r.bar.forEach((x, i) => { const p = placeOf(x), f = p ? find(p) : null; if (f && out.length < MAX_PLACES && !seen.has(`${f.vault}|${f.noteId}`)) { seen.add(`${f.vault}|${f.noteId}`); out.push(i); } });
-  return out;
 }
 /** Make the open bundle, one someone else offers (`live`), a copy of the person's own: theirs as it is now, each place
  *  naming their hub, written over the person's record without `live`, so its bar takes the person's pins. Their later
@@ -332,19 +331,101 @@ export async function copyBundle(): Promise<void> {
   const hub = app.hubOf;
   const at = <T extends { hub?: string }>(p: T): T => (p.hub ? p : { ...p, hub });
   const own: Bundle = { ...app, live: undefined, hubOf: undefined, sources: app.sources.map((x) => (x.hub === ANY_HUB ? x : at(x))), hide: app.hide.map(at),
-    bar: app.bar && app.bar.map((e) => (isAppPlace(e) ? e : at(e))), start: app.start ? at(app.start) : app.start, opens: app.opens.map(at) };
+    bar: app.bar && app.bar.map((e) => (isAppPlace(e) ? e : at(e))), start: app.start ? at(app.start) : app.start, opens: app.opens.map(at),
+    // its groups kept, each place naming their hub as its bar's places do
+    groups: app.groups.map((g) => ({ ...g, places: g.places.map((e) => (isAppPlace(e) ? e : at(e))) })) };
   await changeBundle(() => recordOf(own));
   await readSettings();
 }
-/** Swap a place with its neighbour on the bar as shown, left or right (entries the bar doesn't show don't count). */
-export const move = (p: Place, by: -1 | 1) => changeChoices((r) => {
-  const shown = shownIndices(r);
-  const k = shown.findIndex((i) => parsedAs(r.bar[i], (y) => same(y, p)));
-  if (k < 0 || k + by < 0 || k + by >= shown.length) return r;
-  const i = shown[k], j = shown[k + by];
+// ── the bar's spots and groups (T-734): moves, and the groups' own changes, each a tap's, into the open setup's record ──
+
+/** Which spot a change names: a place on the bar by its key (`itemKey`), or a group by its index in the setup's groups. */
+export type SpotRef = { key: string } | { group: number };
+/** The places the bar draws from a record's bar as written, with where each is in it and whether it moves (the app's
+ *  own places, one by one, stay where they are, as before groups). */
+function drawnRaw(r: Raw): { i: number; key: string; pin: boolean }[] {
+  const l = layout(r.bar.map(barEntryOf));
+  return l.entries.flatMap((e, k) => (shownOnBar(e) ? [{ i: l.at[k], key: itemKey(e), pin: "href" in e }] : []));
+}
+const rawSpots = (r: Raw) => spotsOf(drawnRaw(r), r.groups, (d) => d.key, groupKey);
+const membersOf = <E,>(sp: Spot<E>): E[] => (sp.kind === "one" ? [sp.entry] : sp.members);
+const named = (sp: Spot<{ key: string }>, ref: SpotRef) => ("group" in ref ? sp.kind === "group" && sp.index === ref.group : membersOf(sp).some((d) => d.key === ref.key));
+/** Move a spot (a place, or a group as one block) past its neighbour on the bar as drawn, left or right. The app's own
+ *  places drawn alone keep their places; entries this device doesn't draw keep theirs. */
+export const moveSpot = (ref: SpotRef, by: -1 | 1) => changeChoices((r) => {
+  const spots = rawSpots(r).filter((sp) => sp.kind === "group" || sp.entry.pin);
+  const k = spots.findIndex((sp) => named(sp, ref));
+  if (k < 0 || k + by < 0 || k + by >= spots.length) return r;
+  const order = [...spots];
+  [order[k], order[k + by]] = [order[k + by], order[k]];
+  const flat = order.flatMap(membersOf);
+  const slots = flat.map((d) => d.i).sort((a, b) => a - b);
+  const bar = [...r.bar];
+  flat.forEach((d, t) => { bar[slots[t]] = r.bar[d.i]; });
+  return { ...r, bar };
+});
+/** Move a place left or right on the bar as drawn (with a group it is in, the group moves). */
+export const move = (p: Place, by: -1 | 1) => { const f = find(p); return moveSpot({ key: f ? `${f.vault}|${f.noteId}` : entryKey(p) }, by); };
+/** Move a group's member up or down among its members (its order on the bar). */
+export const moveMember = (group: number, key: string, by: -1 | 1) => changeChoices((r) => {
+  const sp = rawSpots(r).find((x) => x.kind === "group" && x.index === group);
+  if (!sp || sp.kind !== "group") return r;
+  const k = sp.members.findIndex((d) => d.key === key);
+  if (k < 0 || k + by < 0 || k + by >= sp.members.length) return r;
+  const i = sp.members[k].i, j = sp.members[k + by].i;
   const bar = [...r.bar];
   [bar[i], bar[j]] = [bar[j], bar[i]];
   return { ...r, bar };
+});
+const notIn = (groups: readonly BarGroup[], key: string) => groups.map((g) => ({ ...g, places: g.places.filter((p) => groupKey(p) !== key) }));
+/** Group a place with an existing group, or with another place on the bar as a new group named `name` (the first
+ *  member's name, unless the person names it). A place is in one group at most. */
+export const groupWith = (key: string, to: { group: number } | { key: string; name: string }) => changeChoices((r) => {
+  const drawn = drawnRaw(r);
+  const me = drawn.find((d) => d.key === key);
+  if (!me) throw new Error("That isn't on the bar here.");
+  const entry = (i: number) => barEntryOf(r.bar[i])!;
+  let groups = notIn(r.groups, key);
+  if ("group" in to) {
+    const g = groups[to.group];
+    if (!g) throw new Error("That group is gone; look again.");
+    if (g.places.length >= MAX_PLACES) throw new Error(`A group holds ${MAX_PLACES} places.`);
+    groups = groups.map((x, i) => (i === to.group ? { ...x, places: [...x.places, entry(me.i)] } : x));
+  } else {
+    const other = drawn.find((d) => d.key === to.key);
+    if (!other || other.key === key) throw new Error("That isn't on the bar here.");
+    const name = groupNameOf(to.name);
+    if (!name) throw new Error("A group needs a name.");
+    groups = notIn(groups, other.key).filter((g) => g.places.length > 0);
+    if (groups.length >= MAX_GROUPS) throw new Error(`A setup holds ${MAX_GROUPS} groups: ungroup one first.`);
+    const [a, b] = me.i < other.i ? [me, other] : [other, me];
+    groups = [...groups, { name, places: [entry(a.i), entry(b.i)] }];
+  }
+  return { ...r, groups: groups.filter((g) => g.places.length > 0) };
+});
+/** Name a group anew (one line, GROUP_NAME_MAX characters at most). */
+export const renameGroup = (group: number, name: string) => changeChoices((r) => {
+  const n = groupNameOf(name);
+  if (!n) throw new Error("A group needs a name.");
+  if (!r.groups[group]) throw new Error("That group is gone; look again.");
+  return { ...r, groups: r.groups.map((g, i) => (i === group ? { ...g, name: n } : g)) };
+});
+/** Ungroup: its places stay on the bar, in their order, each a spot of its own. */
+export const ungroup = (group: number) => changeChoices((r) => ({ ...r, groups: r.groups.filter((_, i) => i !== group) }));
+/** Take a place out of its group: it stays on the bar, right after the group. */
+export const takeOut = (group: number, key: string) => changeChoices((r) => {
+  const sp = rawSpots(r).find((x) => x.kind === "group" && x.index === group);
+  const g = r.groups[group];
+  if (!g || !sp || sp.kind !== "group") return { ...r, groups: notIn(r.groups, key) };
+  const me = sp.members.find((d) => d.key === key);
+  const groups = notIn(r.groups, key).filter((x) => x.places.length > 0);
+  if (!me) return { ...r, groups };
+  // after the group's last member, so the group's spot keeps its place
+  const last = Math.max(...sp.members.filter((d) => d.key !== key).map((d) => d.i), -1);
+  if (last < me.i) return { ...r, groups };
+  const bar = r.bar.filter((_, i) => i !== me.i);
+  bar.splice(last, 0, r.bar[me.i]);
+  return { ...r, bar, groups };
 });
 /** Put a Parachute on the person's list (after a sign-in to it), unless it is there; or take it off. No bundle is
  *  chosen here: a settings note that names none opens the starting layout. */
@@ -411,7 +492,10 @@ export async function swapOnBar(match: (e: BarEntry) => boolean, to: BarEntry, s
     // nothing matched: `add` puts it on the bar anyway (Go back for a copy that was unpinned), unless it is there
     const there = r.bar.some((x) => JSON.stringify(barEntryOf(x)) === JSON.stringify(to));
     const bar = swapped ? r.bar.map((x, j) => (j === i ? to : x)) : add && !there ? (add === "first" ? [to, ...r.bar] : [...r.bar, to]) : r.bar;
-    return { bar, start: now === undefined ? r.start : now };
+    // the copy takes the original's place in its group too
+    const was = swapped ? rawKey(r.bar[i]) : null;
+    const groups = was === null ? r.groups : r.groups.map((g) => ({ ...g, places: g.places.map((p) => (groupKey(p) === was ? to : p)) }));
+    return { bar, start: now === undefined ? r.start : now, groups };
   });
   return swapped;
 }
@@ -432,54 +516,87 @@ export function barOwnIds(entries: readonly (Pin | AppPlace)[], bundle: Pick<Bun
   return entries.flatMap((e) => ("href" in e ? [] : "shipped" in e ? [officialId(e.shipped)] : e.screen === "connect" ? []
     : homeFace(bundle).vault ? [officialId(SIMPLE_HOME)] : []));
 }
-/** The bar as this device can show it, in the bundle's order: the app's own places as written, and the pins it can find,
- *  each once; and the home applet, which is on the bar only when it is pinned (the bundle's bar is the bar). `pins`: the
- *  applets alone. */
-export function barNow(s: Settings = effective(settingsNow(), bundlesNow())): { start: Pin | null; pins: Pin[]; entries: (Pin | AppPlace)[] } {
+/** How a place of the app's own is matched: Vault beside a home that is Vault is the home. */
+const appKey = (e: AppPlace) => ("shipped" in e && e.shipped === SIMPLE_HOME && homeFace(openBundleNow()).vault ? "screen:home" : entryKey(e));
+/** A place on the bar as this device keys it: an applet's by what it opens (its vault here and its note, however its
+ *  place is written: by id or path, with or without its hub), one of the app's own by what it names. A group's places
+ *  and the bar's are matched by this key (T-734). */
+export const groupKey = (e: BarEntry): string => { if (isAppPlace(e)) return appKey(e); const f = find(e); return f ? `${f.vault}|${f.noteId}` : entryKey(e); };
+/** An entry of a record's bar as written, keyed as groupKey keys it; null for one that doesn't parse. */
+const rawKey = (x: unknown): string | null => { const e = barEntryOf(x); return e ? groupKey(e) : null; };
+/** A place the bar draws, keyed as groupKey keys the place it was found for. */
+export const itemKey = (e: Pin | AppPlace): string => ("href" in e ? `${e.vault}|${e.noteId}` : appKey(e));
+/** Is this one of the bar's places drawn as a spot of its own? Not the home where the home is the list: Applets, held
+ *  at the bar's edge, is it. */
+const shownOnBar = (e: Pin | AppPlace) => !(!("href" in e) && "screen" in e && e.screen === "home" && openBundleNow().look !== "notes");
+
+/** The places the bar can draw from a bar's entries, each once (null: an entry that doesn't parse), and where each
+ *  was in them. */
+function layout(bar: readonly (BarEntry | null)[]): { pins: Pin[]; entries: (Pin | AppPlace)[]; at: number[] } {
+  // a pin of one retired since (T-582) that stands for a place the bar has already (Recorder's beside Capture's, Notes'
+  // beside Vault as the home) is that place: shown once, and not counted as a pin
+  const own = new Set(barOwnIds(bar.filter((e): e is AppPlace => !!e && isAppPlace(e)), openBundleNow()));
+  const pins: Pin[] = [], entries: (Pin | AppPlace)[] = [], at: number[] = [];
+  bar.forEach((p, i) => {
+    if (!p) return;
+    if (isAppPlace(p)) { if (!entries.some((e) => JSON.stringify(e) === JSON.stringify(p))) { entries.push(p); at.push(i); } return; }
+    if (pins.length === MAX_PLACES) return;
+    const f = find(p);
+    if (f && officialNowOf(p.applet) && own.has(f.noteId)) return;
+    // a sub-applet pinned by hand, or one that moved into another's folder since: it opens from its parent
+    if (f?.sub) return;
+    if (f && !pins.some((x) => x.vault === f.vault && x.noteId === f.noteId)) { pins.push({ ...f, place: p }); entries.push(pins[pins.length - 1]); at.push(i); }
+  });
+  return { pins, entries, at };
+}
+/** The bar as this device can show it, in the setup's order: the app's own places as written, and the pins it can find,
+ *  each once; and the home applet, which is on the bar only when it is pinned (the setup's bar is the bar). `pins`: the
+ *  applets alone. `spots`: what the bar draws, in order, its groups gathered (T-734; bundles.ts spotsOf). */
+export function barNow(s: Settings = effective(settingsNow(), bundlesNow())): { start: Pin | null; pins: Pin[]; entries: (Pin | AppPlace)[]; spots: Spot<Pin | AppPlace>[] } {
   // a sub-applet is never the home (docs/SUB-APPLETS.md): one named before it moved into another's folder opens nothing
   const found = s.start ? find(s.start) : null;
   const start = found?.sub ? null : found;
-  // a pin of one retired since (T-582) that stands for a place the bar has already (Recorder's beside Capture's, Notes'
-  // beside Vault as the home) is that place: shown once, and not counted as a pin
-  const own = new Set(barOwnIds(s.bar.filter(isAppPlace), openBundleNow()));
-  const pins: Pin[] = [], entries: (Pin | AppPlace)[] = [];
-  for (const p of s.bar) {
-    if (isAppPlace(p)) { if (!entries.some((e) => JSON.stringify(e) === JSON.stringify(p))) entries.push(p); continue; }
-    if (pins.length === MAX_PLACES) continue;
-    const f = find(p);
-    if (f && officialNowOf(p.applet) && own.has(f.noteId)) continue;
-    // a sub-applet pinned by hand, or one that moved into another's folder since: it opens from its parent
-    if (f?.sub) continue;
-    if (f && !pins.some((x) => x.vault === f.vault && x.noteId === f.noteId)) { pins.push({ ...f, place: p }); entries.push(pins[pins.length - 1]); }
-  }
-  return { start: start && s.start ? { ...start, place: s.start } : null, pins, entries };
+  const { pins, entries } = layout(s.bar);
+  const spots = spotsOf(entries.filter(shownOnBar), s.groups ?? [], itemKey, groupKey);
+  return { start: start && s.start ? { ...start, place: s.start } : null, pins, entries, spots };
 }
 
 // ── bundles (shell/bundles.ts): the records, which one is open here, and the bar and home it gives ──
 
 type Client = ReturnType<typeof clientFor>;
 type Row = Awaited<ReturnType<Client["queryNotes"]>>[number];
-/** A vault's bundle records with their bodies: the ones under `parachute-bundle` first, then the older ones under
- *  `parachute-app` (read for one release, until 2026-12-20), so a bundle of the same id wins (bundlesFrom keeps the
- *  first). `old`: the record still has its older tag, path and field. */
-async function bundleRows(c: Client): Promise<{ row: Row; body: unknown; old: boolean }[]> {
-  const [rows, olds] = await Promise.all([c.queryNotes({ tag: BUNDLE_TAG, includeMetadata: true, limit: 50 }), c.queryNotes({ tag: OLD_BUNDLE_TAG, includeMetadata: true, limit: 50 })]);
-  const seen = new Set(rows.map((r) => r.id));
-  return [...rows.map((row) => ({ row, body: plain(row.metadata) ? row.metadata.bundle : undefined, old: false })),
-    ...olds.filter((r) => !seen.has(r.id)).map((row) => ({ row, body: plain(row.metadata) ? row.metadata.app : undefined, old: true }))];
+/** A vault's setup records with their bodies, under each of their three names, newest first (shell/bundles.ts): a
+ *  setup of the same id under a newer name wins (bundlesFrom keeps the first). `names`: which names the record has, so a
+ *  change is written in place under them. `whole`: every name was asked and answered. A hub that doesn't know a name
+ *  may refuse to be asked for it (a core before `parachute/setup` answers 422): it holds none, so that is an answer.
+ *  A name that couldn't be asked (out of reach) is no answer: not whole; only when none answers is it a failure. */
+async function bundleRows(c: Client): Promise<{ rows: { row: Row; body: unknown; names: SetupNames }[]; whole: boolean }> {
+  const order: SetupNames[] = ["setup", "bundle", "app"];
+  // a hub that refuses to be asked for a name it doesn't know holds no record of it: answered, with none
+  const asked = await Promise.allSettled(order.map((n) => c.queryNotes({ tag: NAMES[n].tag, includeMetadata: true, limit: 50 }).catch((e: unknown) => { if (refusedName(e)) return [] as Row[]; throw e; })));
+  if (asked.every((a) => a.status === "rejected")) throw (asked[0] as PromiseRejectedResult).reason;
+  const seen = new Set<string>();
+  const rows: { row: Row; body: unknown; names: SetupNames }[] = [];
+  asked.forEach((a, i) => {
+    if (a.status !== "fulfilled") return;
+    const n = order[i];
+    for (const row of a.value) if (!seen.has(row.id)) { seen.add(row.id); rows.push({ row, body: plain(row.metadata) ? row.metadata[NAMES[n].field] : undefined, names: n }); }
+  });
+  return { rows, whole: asked.every((a) => a.status === "fulfilled") };
 }
-const atFolder = (path: string | null | undefined, id: unknown) => [BUNDLE_FOLDER, OLD_BUNDLE_FOLDER].some((f) => stripExt(path ?? "") === `${f}${String(id)}`);
-/** Two paths of one bundle record: the same, or the same id under the newer and the older folder. */
+const atFolder = (path: string | null | undefined, id: unknown) => SETUP_FOLDERS.some((f) => stripExt(path ?? "") === `${f}${String(id)}`);
+/** Two paths of one setup record: the same, or the same id under any of its three folders. */
 export const sameRecord = (a: string | null | undefined, b: string) => {
-  const tail = (x: string) => { const y = stripExt(x); const f = [BUNDLE_FOLDER, OLD_BUNDLE_FOLDER].find((g) => y.startsWith(g)); return f ? `${BUNDLE_FOLDER}${y.slice(f.length)}` : y; };
+  const tail = (x: string) => { const y = stripExt(x); const f = SETUP_FOLDERS.find((g) => y.startsWith(g)); return f ? `${SETUP_FOLDERS[0]}${y.slice(f.length)}` : y; };
   return tail(a ?? "") === tail(b);
 };
 
 /** The bundle records in the home vault, and for each that follows someone else's bundle (`live`), that one as it is in
  *  their vault now, when this device holds it. */
-async function readBundleRecords(home: VaultRecord): Promise<RawBundle[]> {
+async function readBundleRecords(home: VaultRecord): Promise<{ out: RawBundle[]; whole: boolean }> {
   const out: RawBundle[] = [];
-  for (const { row: r, body: raw } of await bundleRows(keptClientFor(home))) {
+  const read = await bundleRows(keptClientFor(home));
+  for (const { row: r, body: raw } of read.rows) {
     const anywhere = fromV34(r) ? { anywhere: true as const } : {};
     const a = bundleRecordOf(raw, anywhere.anywhere ? null : r.path ?? null, r.id);
     // one made for a newer Parachute is kept as it is (never read here), so the list can say to update
@@ -490,7 +607,7 @@ async function readBundleRecords(home: VaultRecord): Promise<RawBundle[]> {
     try {
       // a slow Parachute of theirs never holds up the start: past a few seconds, the copy kept from before
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const listed = await Promise.race([bundleRows(keptClientFor(there)), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("slow")), 3000); })]).finally(() => clearTimeout(timer));
+      const listed = await Promise.race([bundleRows(keptClientFor(there)).then((x) => x.rows), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("slow")), 3000); })]).finally(() => clearTimeout(timer));
       // their record may have moved to the newer folder (or not yet): the same id in either is the same record
       const theirs = listed.find((x) => sameRecord(x.row.path, a.live!.path));
       // its places mean their hub when they name none
@@ -501,21 +618,21 @@ async function readBundleRecords(home: VaultRecord): Promise<RawBundle[]> {
       out.push(was ?? { app: raw, path: r.path ?? null, noteId: r.id, ...anywhere });
     }
   }
-  return out;
+  return { out, whole: read.whole };
 }
 /** The person's own bundle records in a vault that isn't the home (Settings → Your bundle offers them: choosing one makes
  *  that vault the home). Read as the home's are, but for following someone else's: a followed one is listed as written. */
 export async function bundlesIn(rec: VaultRecord): Promise<Bundle[]> {
   const shipped = new Set(defaultBundles().map((d) => d.id));
   // each id once: the newer record first, as the home's are read (bundlesFrom)
-  const all = (await bundleRows(keptClientFor(rec))).map(({ row, body }) => bundleRecordOf(body, fromV34(row) ? null : row.path ?? null, row.id)).filter((b): b is Bundle => !!b && !shipped.has(b.id));
+  const all = (await bundleRows(keptClientFor(rec))).rows.map(({ row, body }) => bundleRecordOf(body, fromV34(row) ? null : row.path ?? null, row.id)).filter((b): b is Bundle => !!b && !shipped.has(b.id));
   return all.filter((b, i) => all.findIndex((x) => x.id === b.id) === i);
 }
 /** Open a bundle kept in another of the person's vaults: it is read there first, then that vault becomes the home and
  *  the bundle opens as chooseBundle opens one. If it can't be read there or the choice can't be saved, the home and
  *  this device's choice go back to what they were, and the error says why. */
 export async function chooseBundleIn(rec: VaultRecord, id: string): Promise<void> {
-  if (!(await bundlesIn(rec)).some((b) => b.id === id)) throw new Error("That bundle couldn't be read there just now.");
+  if (!(await bundlesIn(rec)).some((b) => b.id === id)) throw new Error("That setup couldn't be read there just now.");
   const before = homeVault()?.key ?? null;
   let chosen: Record<string, unknown> = {};
   try { chosen = JSON.parse(localStorage.getItem(DEVICE_BUNDLE_KEY) ?? "{}") as Record<string, unknown>; } catch { /* none */ }
@@ -589,35 +706,69 @@ export function effective(s: Settings, apps: readonly Bundle[]): Settings {
   const named = bar.some((e) => isAppPlace(e) && "screen" in e && e.screen === "home");
   const first = bar.find(twice);
   const own = bar.flatMap((e): BarEntry[] => (!twice(e) ? [e] : !named && e === first ? [{ screen: "home" }] : [])).map((e) => (isAppPlace(e) ? e : at(e)));
+  // its groups' places mean what its bar's places mean (a group never names the settings note's pins by another hub)
+  const groups = app.groups.map((g) => ({ ...g, places: g.places.map((e) => (isAppPlace(e) ? e : at(e))) }));
   // what a new person sees: the starting layout's own places alone, no pins and no home applet of the person's
-  if (fresh) return { ...s, bar: own, start: null };
-  return { ...s, bar: app.bar ? own : [...own, ...s.bar], start: app.start === undefined ? s.start : app.start && at(app.start) };
+  if (fresh) return { ...s, bar: own, start: null, groups };
+  return { ...s, bar: app.bar ? own : [...own, ...s.bar], start: app.start === undefined ? s.start : app.start && at(app.start), groups };
 }
 
-/** Change the open bundle's record: read it now, change only what `change` touches, and write it back with
- *  if_updated_at; made from a default the first time. An older record (`Parachute/Apps/<id>`, `parachute-app`,
- *  `fields.app`) is written as it is, under its older names: the builds before 11-20 read only those, and one of the
- *  person's devices may still run one. A new record takes the names the vault already uses: the older ones until a
- *  record under the newer is there (scripts/migrate-bundles.ts moves them all once no device runs such a build). */
-async function changeBundle(change: (was: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
-  const home = homeVault();
+/** Was this content written by the app (so a change may write it again in plain words)? The person's or their AI's own
+ *  words in the note are left as they are. */
+const appWrote = (content: unknown) => typeof content !== "string" || content.trim() === "" || content.startsWith("# Your setup\n") || /^The .* bundle: where its applets come from/.test(content);
+/** The applet settings records in the main vault (`Parachute/Settings/<Name>`), by name: listed on Your setup and in
+ *  the setup record's body. */
+export async function appletSettingsIn(home: VaultRecord): Promise<{ name: string; path: string; id: string }[]> {
+  const rows = await keptClientFor(home).queryNotes({ pathPrefix: "Parachute/Settings/", limit: 100 });
+  const out = rows.flatMap((r) => { const path = stripExt((r as { path?: string }).path ?? ""); const name = path.slice("Parachute/Settings/".length); return name && !name.includes("/") && path.startsWith("Parachute/Settings/") ? [{ name, path, id: r.id }] : []; });
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** The setup record's body (T-734): what it does, in plain markdown a person and their AI can read, linking the look
+ *  and each applet's settings. Nothing in it is read back: the fields are the setup. */
+export function setupBody(b: Bundle, settingsNames: readonly string[], pins: readonly BarEntry[] = [], nameOf: (p: Place) => string | null = (p) => find(p)?.name ?? null): string {
+  const opens = b.start ? nameOf(b.start) ?? stripExt(b.start.applet.split("/").pop() ?? b.start.applet) : homeFace(b).name;
+  const look = b.theme ? "this setup's own, over yours in [[Parachute/Theme]]" : "yours, in [[Parachute/Theme]]";
+  const lines = [
+    `- On your bar: ${barNames(b, pins, nameOf).join(", ")}`,
+    `- Opens on: ${opens}`,
+    `- Look: ${look}`,
+    `- Applet settings: ${settingsNames.length ? settingsNames.map((n) => `[[Parachute/Settings/${n}]]`).join(", ") : "none yet"}`,
+  ];
+  const called = b.id === "start" ? "" : `It is called ${b.name}.\n\n`;
+  return `# Your setup\n\nThis is how Parachute is arranged for you. You or your AI can change it here; nothing in this note runs code.\n\n${called}${lines.join("\n")}\n`;
+}
+/** A hub that refused a name it doesn't know (a core from before `parachute/setup`): 400 or 422, or its teaching error. */
+const refusedName = (e: unknown) => /failed \((?:400|422)\)|reserved_namespace|old_platform_name|tag_kind/.test(String((e as { message?: unknown })?.message ?? e));
+
+/** Change the open setup's record: read it now, change only what `change` touches, and write it back with
+ *  if_updated_at; made from a default the first time. A record is changed in place, under the names it has
+ *  (`Parachute/Bundles/<id>` with `fields.bundle`, `Parachute/Apps/<id>` with `fields.app`): never moved, so no device
+ *  sees two records of one setup, and the builds that read only the older names still read it. A new record takes the
+ *  newest names (`Parachute/Setups/<id>`, `parachute-setup`, `fields.setup`); on a hub that refuses them (a core from
+ *  before it declared `parachute/setup`) it is written as the build before wrote it (`Parachute/Bundles/<id>`). */
+async function changeBundle(change: (was: Record<string, unknown>) => Record<string, unknown>, home: VaultRecord | null = homeVault()): Promise<void> {
   if (!home) throw new Error("There's no main vault yet.");
   const app = openBundleNow();
   const c = clientFor(home);
-  const rows = await bundleRows(c);
+  const { rows } = await bundleRows(c);
   const found = rows.find((r) => (app.noteId ? r.row.id === app.noteId : atFolder(r.row.path, app.id))) ?? null;
-  if (app.noteId && !found) throw new Error("The bundle's record is gone; read it again.");
+  if (app.noteId && !found) throw new Error("The setup's record is gone; read it again.");
   // a default's record says only what changes, and its name (a build from before 11-20 reads no record without one):
   // the rest stays the default's (shell/bundles.ts)
   const body = change(found && plain(found.body) ? found.body : { contract: 1, id: app.id, name: app.name });
-  const content = `The ${app.name} bundle: where its applets come from, its bar and its home. See docs/NAVIGATION.md.`;
+  // its body says what it does in plain words (the person's or their AI's own words there are kept)
+  const parsed = bundleRecordOf(body, null, "body");
+  const names = await appletSettingsIn(home).then((l) => l.map((x) => x.name), () => [] as string[]);
+  const content = parsed ? setupBody(parsed, names, settingsNow().bar) : "# Your setup\n\nHow Parachute is arranged for you. See docs/NAVIGATION.md.\n";
   if (found) {
     const n = found.row, updatedAt = (n as { updatedAt?: string }).updatedAt;
-    await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), [found.old ? "app" : "bundle"]: body }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
-  } else {
-    const newer = rows.some((r) => !r.old);
-    await c.createNote({ path: `${newer ? BUNDLE_FOLDER : OLD_BUNDLE_FOLDER}${app.id}`, content, tags: [newer ? BUNDLE_TAG : OLD_BUNDLE_TAG], metadata: { [newer ? "bundle" : "app"]: body } } as Parameters<typeof c.createNote>[0]);
+    const keep = appWrote((n as { content?: unknown }).content) ? { content } : {};
+    await c.updateNote(n.id, { ...keep, metadata: { ...(n.metadata ?? {}), [NAMES[found.names].field]: body }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
+    return;
   }
+  const make = (n: SetupNames) => c.createNote({ path: `${NAMES[n].folder}${app.id}`, content, tags: [NAMES[n].tag], metadata: { [NAMES[n].field]: body } } as Parameters<typeof c.createNote>[0]);
+  try { await make("setup"); }
+  catch (e) { if (!refusedName(e)) throw e; await make("bundle"); }
 }
 
 /** A change to the bar or the home: to the open bundle's record, made the first time from what the person has now (a
@@ -627,11 +778,44 @@ async function changeChoices(f: (raw: Raw) => Raw): Promise<void> {
   if (openBundleNow().live) throw new Error(`${openBundleNow().name} is offered by someone else: its bar is theirs.`);
   const e = effective(settingsNow(), bundlesNow());
   await changeBundle((was) => {
-    const r = f({ bar: Array.isArray(was.bar) ? was.bar : e.bar, start: was.start === undefined ? e.start : was.start });
-    return { ...was, bar: r.bar, start: r.start ?? null };
+    const r = f({ bar: Array.isArray(was.bar) ? was.bar : e.bar, start: was.start === undefined ? e.start : was.start, groups: groupsOf(was.groups) });
+    // a group's members kept together after its first (bundles.ts adjacent), and a group none of the bar's places is in
+    // left out
+    const bar = r.groups.length ? adjacent(r.bar, r.groups, rawKey, groupKey) : r.bar;
+    const onBar = new Set(bar.map(rawKey).filter((k): k is string => k !== null));
+    const groups = r.groups.map((g) => ({ ...g, places: g.places.filter((p) => { const k = groupKey(p); return k !== null && onBar.has(k); }) })).filter((g) => g.places.length > 0);
+    const { groups: _was, ...rest } = was;
+    return { ...rest, bar, start: r.start ?? null, ...(groups.length ? { groups } : {}) };
   });
   await readSettings();
 }
+/** The homes whose setup this session has tried to write already (once each: a hub that refuses it isn't asked again
+ *  on every read). */
+const materialized = new Set<string>();
+/** Write the person's setup record as soon as their main vault can take it (T-734), so they and their AI see how
+ *  Parachute is arranged for them, in their vault: only when the main vault is theirs, this device may write it
+ *  without asking (never the write-ask sheet), this device isn't showing what a new person sees, the open setup isn't
+ *  someone else's, and the vault holds no setup record under any of its names. Asked again just before it writes,
+ *  since another device may have written it meanwhile; one written there first is left as it is. Best-effort: it never
+ *  throws into the start. */
+export async function materializeSetup(home: VaultRecord): Promise<boolean> {
+  if (materialized.has(home.key) || newPersonView() || !isMine(home) || !canWrite(home.key)) return false;
+  const app = openBundleNow();
+  if (app.live || app.noteId !== null) return false;
+  materialized.add(home.key);
+  const { rows, whole } = await bundleRows(clientFor(home));
+  if (!whole || rows.length || homeVault()?.key !== home.key || newPersonView()) return false;
+  try { await changeChoices((r) => r); }
+  catch (e) {
+    // (written meanwhile by another device: theirs stands, and is read)
+    if ((e as { name?: string })?.name === "VaultTargetExistsError" || /target_exists|already exists|failed \(409\)/.test(String((e as { message?: unknown })?.message ?? e))) { void readSettings(); return false; }
+    throw e;
+  }
+  return true;
+}
+/** For tests: this session's tries forgotten. */
+export const forgetMaterialized = () => materialized.clear();
+
 /** The open bundle's security levels, written to its record (made from the built-in the first time) so every device
  *  that opens it follows (shell/levels.ts): only `security` changes. A lowering is signed first (`signLowering`);
  *  without that signature this write only ever raises another device. */

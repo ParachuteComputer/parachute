@@ -19,7 +19,7 @@ const HOSTILE = {
   publishers: [{ url: "https://evil.example/applets/", keys: ["3ea0evil"] }],
 };
 /** Everything a record can carry into the running app: an App's own fields. */
-const APP_FIELDS = ["id", "name", "glyph", "note", "look", "sources", "hide", "bar", "base", "start", "opens", "keep", "security", "parachute", "own", "live", "noteId", "hubOf"];
+const APP_FIELDS = ["id", "name", "glyph", "note", "look", "sources", "hide", "bar", "groups", "base", "start", "opens", "keep", "security", "parachute", "own", "live", "noteId", "hubOf"];
 
 
 describe("an unsigned bundle record", () => {
@@ -127,5 +127,72 @@ describe("an unsigned bundle record", () => {
     expect(broken).toEqual([null, null, null]);
     expect(openBundle(bundlesFrom([]), "uni", "uni").id).toBe("start");
     expect(openBundle(bundlesFrom([]), "uni", "simple").id).toBe("simple");
+  });
+});
+
+// A setup's `groups` (T-734): an overlay on its bar that names which of the bar's places share a spot. Anyone who can
+// write the main vault can write it, unsigned, and a setup someone else offers carries theirs: read strictly, it can
+// only gather places the bar already has, and nothing in it runs, grants, approves or draws as anything but text.
+describe("a setup record's groups, written by anyone", () => {
+  const evilPlaces = [
+    { vault: "home", applet: "Applets/Rooms" },
+    { vault: "home", applet: "Applets/Rooms", code: "<script>alert(1)</script>", allow: "all" },
+    { vault: "home", applet: "*" }, { vault: "*", applet: "*", hub: "https://evil.example" }, { vault: "../etc", applet: "x" },
+    { vault: "home", applet: "x", hub: "javascript:alert(1)" }, { screen: "settings" }, { shipped: "evil" }, { href: "https://evil.example" },
+    "Applets/Rooms", null, 7, [],
+  ];
+  const HOSTILE_GROUPS = [
+    { name: "<img src=x onerror=alert(1)>", glyph: "<script>", places: evilPlaces, grants: "all", approved: true, code: "export default 1", security: { code: "nothing" }, html: "<b>x</b>" },
+    { name: "Two\nlines‮evil\u0000", glyph: "◆", places: [{ vault: "home", applet: "Applets/Mail" }] },
+    { name: "", places: [{ vault: "home", applet: "Applets/Calendar" }] },
+    { name: "   ", places: [{ vault: "home", applet: "Applets/Calendar" }] },
+    { name: 42, places: [{ vault: "home", applet: "Applets/Calendar" }] },
+    { name: "No places", places: [] },
+    { name: "Not a list", places: "Applets/Calendar" },
+    "a string", null, [{ name: "x" }],
+  ];
+  const record = (groups: unknown) => bundleOf({ ...HOSTILE, groups }, "Parachute/Setups/uni", "01UNI")!;
+
+  it("reads only names, glyphs as the setup's own are read, and bar places: no code, grant, approval or HTML comes through", () => {
+    const app = record(HOSTILE_GROUPS);
+    expect(app.groups).toEqual([
+      // the place written twice is one place; every place that isn't an applet's place or one of the app's own is left out
+      { name: "<img src=x onerror=alert", places: [{ vault: "home", applet: "Applets/Rooms" }] },
+      { name: "Two lines evil", glyph: "◆", places: [{ vault: "home", applet: "Applets/Mail" }] },
+    ]);
+    // a glyph over four characters, as the setup's own glyph, is left out; the name is only ever text
+    for (const k of ["grants", "approved", "code", "security", "html", "allow"]) expect(JSON.stringify(app.groups)).not.toContain(`"${k}"`);
+    expect(JSON.stringify(app.groups)).not.toContain("javascript:");
+    expect(JSON.stringify(app.groups)).not.toContain("evil.example");
+    // nothing a group says changes what the setup offers, its levels or its bar
+    const plain = bundleOf({ ...HOSTILE }, "Parachute/Setups/uni", "01UNI")!;
+    expect({ ...app, groups: [] }).toEqual(plain);
+    expect(Object.keys(app).every((k) => APP_FIELDS.includes(k))).toBe(true);
+  });
+
+  it("is bounded: at most 8 groups, 12 places each, names of 24 characters, a place in one group only", () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ name: `Group ${i} with a very long name indeed`, places: Array.from({ length: 30 }, (_, j) => ({ vault: "home", applet: `Applets/A${i}-${j}` })) }));
+    const app = record(many);
+    expect(app.groups).toHaveLength(8);
+    for (const g of app.groups) { expect(g.places).toHaveLength(12); expect(Array.from(g.name).length).toBeLessThanOrEqual(24); }
+    expect(app.groups[0].name).toBe("Group 0 with a very long");
+    const twice = record([{ name: "A", places: [{ shipped: "capture" }, { vault: "home", applet: "Applets/X" }] }, { name: "B", places: [{ shipped: "capture" }, { vault: "home", applet: "Applets/Y" }] }]);
+    expect(twice.groups.map((g) => g.places)).toEqual([[{ shipped: "capture" }, { vault: "home", applet: "Applets/X" }], [{ vault: "home", applet: "Applets/Y" }]]);
+    // a huge name is cut, never read whole
+    expect(record([{ name: "x".repeat(1_000_000), places: [{ shipped: "capture" }] }]).groups[0].name).toBe("x".repeat(24));
+  });
+
+  it("what the app writes back (recordOf) carries the groups as read, and nothing else of the hostile ones", () => {
+    const back = recordOf(record(HOSTILE_GROUPS));
+    expect(back.groups).toEqual(record(HOSTILE_GROUPS).groups);
+    expect(bundleOf(back, "Parachute/Setups/uni", "01UNI")!.groups).toEqual(record(HOSTILE_GROUPS).groups);
+  });
+
+  it("a setup someone else offers, followed live, brings its groups as data only, never lowering the person's levels", () => {
+    const own = bundleOf({ contract: 1, id: "techne", name: "Techne", live: { hub: "https://techne.example", vault: "techne", path: "Parachute/Setups/techne" }, security: { approve: "passcode" } }, "Parachute/Setups/techne", "01T")!;
+    const theirs = { contract: 1, id: "techne", name: "Theirs", sources: [{ vault: "techne", applet: "*" }], groups: HOSTILE_GROUPS, security: { approve: "unlock" } };
+    const merged = bundleOf(followed(own, {}, theirs), "Parachute/Setups/techne", "01T")!;
+    expect(merged.security).toEqual({ code: "passcode" });
+    expect(merged.groups).toEqual(record(HOSTILE_GROUPS).groups);
   });
 });
