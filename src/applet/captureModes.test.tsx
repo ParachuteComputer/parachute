@@ -611,3 +611,27 @@ describe("Optional speakers field on Capture modes (T-701 A2, D9)", () => {
     expect(sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes).find((m) => m.id === "auto-meet")?.speakers).toBe(true);
   });
 });
+
+// T-734: the real Capture applet, run for the first time in a vault of the person's own this device may write, writes
+// its settings record with the four modes it starts with (never `modes: []`), so the person and their AI see them; in
+// one it may not (the app's `mayKeepSettings` says no) it writes nothing.
+describe("Capture's settings record, the first time it runs", () => {
+  afterEach(() => { delete (vault as { mayKeepSettings?: unknown }).mayKeepSettings; });
+  it("is written with its four starter modes where the vault takes it quietly", async () => {
+    (vault as { mayKeepSettings?: () => Promise<boolean> }).mayKeepSettings = vi.fn(async () => true);
+    render(<Capture />);
+    await settle();
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+    const kept = recs.get("Parachute/Settings/Capture")!.fields;
+    expect((kept.modes as string[]).length).toBe(4);
+    expect(kept.defaultMode).toBe("inbox");
+    expect((kept.modes as string[]).join(" ")).toMatch(/Inbox[\s\S]*Journal[\s\S]*Work log[\s\S]*Brainstorming/);
+  });
+  it("is not written where the app says no (someone else's vault, or one it may only read)", async () => {
+    (vault as { mayKeepSettings?: () => Promise<boolean> }).mayKeepSettings = vi.fn(async () => false);
+    render(<Capture />);
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(recs.has("Parachute/Settings/Capture")).toBe(false);
+  });
+});

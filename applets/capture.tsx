@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
 import { DEFAULT_TX, LiveRecording, OpenedRecording, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
-  aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
+  aOr, buildChoices, STARTER_MODES, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
   inModeFolder, resolveFolderTemplate, resolveModes, serializeMode, slugOf, Title,
 } from "./modes";
@@ -95,7 +95,8 @@ export default function Capture() {
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
   const [here, setHere] = useState<string | null>(null);
   const [types, setTypes] = useState<string[]>([]);
-  const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices });
+  // its record written the first time with the four modes it starts with (not an empty list), so the person sees them
+  const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices, initialSave: () => buildChoices(STARTER_MODES, "inbox", DEFAULTS) });
 
   // Resolved modes from Parachute/Settings/Capture (or starter modes / legacy Settings/Capture migration).
   const resolved = here ? resolveModes(chosen, state.saved) : resolveModes(DEFAULTS, false);

@@ -258,6 +258,10 @@ declare module "parachute" {
     queueAttachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; diarize?: boolean | "auto"; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
     /** Its kept writes: waiting, needing the person, sent this week. */
     queued?(): Promise<Queued[]>;
+    /** Whether its settings record (`Parachute/Settings/<Name>`) may be written now without asking anyone: the vault is
+     *  the person's own and this device may change it. The kit's useSettings asks before writing that record the first
+     *  time. Absent in older apps. */
+    mayKeepSettings?(): Promise<boolean>;
     /** Keep a folder inside this applet's read grants on this device for offline queries and `vault.file` reads.
      *  `files`: `"all"` keeps attached files (up to 100 MB per file, subject to per-vault storage cap); `"none"` keeps records only. */
     keep?(opts: { pathPrefix: string; files?: "all" | "none" }): Promise<KeptFolderInfo>;
@@ -655,6 +659,10 @@ declare module "parachute" {
     title?: string;
     /** Where the record is kept (default: this vault, through `vault`; `settings.vaults(key)`: a vault through `vaults`). */
     store?: SettingsStore;
+    /** useSettings only: what the record is written with the first time the applet runs and has none (the defaults, or
+     *  the choices it really starts with), so the person and their AI see its choices in their vault from the start.
+     *  Written only in a vault of the person's own this device may change, asking no one; `false`: not until a save. */
+    initialSave?: T | (() => T) | false;
   }
   /** An applet's settings record, `Parachute/Settings/<name>` (level 14; a rule naming it, level 15): its fields hold the
    *  choices, its body says what they mean. Ask for it in `access` like any note:
@@ -672,7 +680,8 @@ declare module "parachute" {
     vaults(key: string): SettingsStore;
   };
   /** An applet's settings as state (level 14): the defaults, then the record's choices once read; `save` shows the new
-   *  choices at once and keeps them in `Settings/<name>`. */
+   *  choices at once and keeps them in `Parachute/Settings/<name>`. With none there, it is written the first time with
+   *  `initialSave` (or the defaults), in a vault of the person's own this device may change. */
   export function useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }];
   export function useTheme(): Record<string, string> | null;
   export function voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean; diarize?: boolean | "auto" }): Promise<R>;

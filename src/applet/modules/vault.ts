@@ -401,7 +401,11 @@ const sharedFetchFailed = (e: unknown) => e instanceof ContractError && e.code =
 
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress); `recordings`: this applet's long recordings by id (voice.recordings), for attachRecording. */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads; view?: (session: MediaViewerSession) => void } = {}): UniModule & { stop(): void } {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads; view?: (session: MediaViewerSession) => void;
+  /** Whether this applet's vault takes its settings record now with no ask (T-734): the person's own, and this device
+   *  holds write of it. Asked by the kit's useSettings before it writes the record the first time; never raises the
+   *  write-ask sheet. Absent: no. */
+  quietWrite?: () => boolean } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
   const vaultKey = opts.vaultKey ?? opts.name ?? "vault";
@@ -1458,6 +1462,14 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           }, { create, update });
           return { id: row.id, record: note.id, path: row.path, waiting: true };
         },
+      },
+      // vault.mayKeepSettings(): {ok} whether its settings record may be written now without asking anyone (T-734: the
+      // kit writes an applet's settings the first time it runs in a vault of the person's own that this device may
+      // write; in a vault that is someone else's, or one it may only read, it writes nothing and asks nothing)
+      mayKeepSettings: {
+        cap: null,
+        validate: (p: unknown) => (plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }),
+        async run() { try { return { ok: !!opts.quietWrite?.() }; } catch { return { ok: false }; } },
       },
       // vault.queued(): its writes kept for later, waiting, needing the person, or sent this week
       queued: {

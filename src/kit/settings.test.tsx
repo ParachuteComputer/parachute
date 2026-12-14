@@ -243,3 +243,51 @@ describe("useSettings", () => {
     expect(saved.set).not.toHaveBeenCalled();
   });
 });
+
+// Written the first time (T-734): an applet's settings record shows in the person's vault from its first run, with the
+// choices it starts with, but only where that asks no one: a vault of the person's own this device may write, which
+// the app tells the kit through `vault.mayKeepSettings` (views/AppletScreen.tsx quietWrite). Never elsewhere.
+describe("useSettings, the first time an applet runs", () => {
+  const STARTS = { ...DEFAULTS, chips: ["task", "book", "film"] };
+  function First({ initialSave }: { initialSave?: typeof DEFAULTS | (() => typeof DEFAULTS) | false }) {
+    const [v, , s] = useSettings("Capture", DEFAULTS, { explain, ...(initialSave !== undefined ? { initialSave } : {}) });
+    return <p>{s.ready ? `${v.chips.join(",")} ${s.saved ? "saved" : "default"}` : "reading"}</p>;
+  }
+  const may = (answer: boolean | "throws") => { (vault as unknown as { mayKeepSettings: () => Promise<boolean> }).mayKeepSettings = vi.fn(async () => { if (answer === "throws") throw new Error("no"); return answer; }); };
+  it("in a vault that takes it quietly: written with what it starts with (initialSave), and shown as saved", async () => {
+    may(true);
+    render(<First initialSave={() => STARTS} />);
+    await screen.findByText("task,book,film saved");
+    expect(vault.recs.get("Parachute/Settings/Capture")!.fields).toEqual(STARTS);
+    expect(vault.recs.get("Parachute/Settings/Capture")!.body).toMatch(/^# Capture settings\n\nCaptures land in Inbox\/\./);
+  });
+  it("with no initialSave: written with the defaults", async () => {
+    may(true);
+    render(<First />);
+    await screen.findByText("task,book saved");
+    expect(vault.recs.get("Parachute/Settings/Capture")!.fields).toEqual(DEFAULTS);
+  });
+  it("in a vault that isn't the person's, or one this device may only read (mayKeepSettings says no): nothing written", async () => {
+    for (const answer of [false, "throws"] as const) {
+      cleanup(); may(answer);
+      render(<First initialSave={() => STARTS} />);
+      await screen.findByText("task,book default");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(vault.createRecord).not.toHaveBeenCalled();
+    }
+  });
+  it("in an older app (no mayKeepSettings), with initialSave false, or when the record is there: nothing written", async () => {
+    render(<First initialSave={() => STARTS} />);
+    await screen.findByText("task,book default");
+    cleanup(); may(true);
+    render(<First initialSave={false} />);
+    await screen.findByText("task,book default");
+    cleanup();
+    vault.recs.set("Parachute/Settings/Capture", { id: "s1", path: "Parachute/Settings/Capture", updatedAt: "t0", fields: { chips: ["mine"] }, body: "" });
+    render(<First initialSave={() => STARTS} />);
+    await screen.findByText("mine saved");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vault.createRecord).not.toHaveBeenCalled();
+    expect(vault.updateRecord).not.toHaveBeenCalled();
+  });
+});

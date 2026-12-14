@@ -32,6 +32,11 @@ export type SettingsOptions<T> = {
   title?: string;
   /** Where the record is kept: the applet's own vault through `vault` by default. */
   store?: SettingsStore;
+  /** useSettings only (T-734): what the record is written with the first time the applet runs and has none, so the person
+   *  and their AI can see its choices in their vault from the start: the defaults, unless this says the choices it
+   *  really starts with (Capture's four starter modes, not its empty list). Written only in a vault of the person's own
+   *  this device may change (`vault.mayKeepSettings`), never asking anyone; `false`: never written until a save. */
+  initialSave?: T | (() => T) | false;
 };
 export type Settings<T> = {
   /** Where a new record goes, `Parachute/Settings/<name>`; one already kept at legacy `Settings/<name>` stays there,
@@ -46,6 +51,7 @@ export type Settings<T> = {
 };
 
 type VaultLike = {
+  mayKeepSettings?(): Promise<boolean>;
   getRecord(ref: string): Promise<SettingsRecord | null>;
   createRecord(rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
   updateRecord(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
@@ -183,16 +189,34 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
   // another record (the name changed): nothing of the last one's carries, until this one is read
   if (!s.current || s.current.name !== name) { s.current = { name, s: settings(name, defaults, o) }; read.current = false; saves.current++; }
   if (state.name !== name) setState({ name, values: defaults, ready: false, saved: false, error: null });
-  const reload = useCallback(async () => {
+  /** Read the record; says whether one was there (null: not read, or overtaken by a save). */
+  const readNow = useCallback(async (): Promise<boolean | null> => {
     const at = saves.current;
     try {
       const r = await s.current!.s.read();
-      if (saves.current !== at) return;
+      if (saves.current !== at) return null;
       read.current = true;
       setState({ name, values: r.values, ready: true, saved: r.saved, error: null });
-    } catch (e) { if (saves.current === at) setState((was) => ({ ...was, ready: true, error: e })); }
+      return r.saved;
+    } catch (e) { if (saves.current === at) setState((was) => ({ ...was, ready: true, error: e })); return null; }
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { void reload(); }, [reload]);
+  const reload = useCallback(async () => { await readNow(); }, [readNow]);
+  // written the first time, with the choices it starts with, where that asks no one (T-734): only through the applet's
+  // own vault (a store passed in is the applet's own business), and only once a read found none
+  const first = useRef(false);
+  const materialize = useCallback(async (at: number) => {
+    const initial = o.initialSave;
+    if (first.current || initial === false || o.store || !read.current) return;
+    first.current = true;
+    const v = kit()?.vault;
+    if (typeof v?.mayKeepSettings !== "function" || !(await v.mayKeepSettings().catch(() => false)) || saves.current !== at) return;
+    const values = typeof initial === "function" ? (initial as () => T)() : initial ?? defaults;
+    try {
+      const kept = await s.current!.s.save(values);
+      if (saves.current === at) setState({ name, values: kept, ready: true, saved: true, error: null });
+    } catch { /* not written: its choices stay the defaults until the person saves */ }
+  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { first.current = false; void readNow().then((saved) => (saved === false ? materialize(saves.current) : undefined)); }, [readNow, materialize]);
   // a read the app answered from what it kept, and the vault's answer differs (one saved on another device, by an AI):
   // read again
   useEffect(() => kit()?.onFresh?.(() => { void reload(); }), [reload]);

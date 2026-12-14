@@ -989,6 +989,8 @@ export default function AppletScreen() {
         // Tier-2 kept folders & local offline query/file reads strictly under this applet's read scope
         kept: appletKept(h, subjectOf(rec.key, entry.noteId)),
         local: localVaultReads(h),
+        // its settings record is written the first time it runs only in a vault of the person's own this device may write
+        quietWrite: () => isMine(h) && canWrite(h.key),
         view: (s) => { if (shownRef.current) openMediaViewer(s); },
         // its own long recordings (voice.recordings), for attachRecording
         ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),

@@ -117,8 +117,9 @@ describe("the setup record written by itself (as soon as the main vault can take
 
   it("a main vault this device may only read: nothing written, and no write-ask raised", async () => {
     const v = on(fakeV34(ORIGIN, "home", 34), "vault:home:read");
-    await readSettings();
     expect(await materializeSetup(rec)).toBe(false);
+    await readSettings();
+    await new Promise((r) => setTimeout(r, 30));
     expect(writes(v)).toEqual([]);
     expect(pendingWriteAsk()).toBeNull();
   });
@@ -126,8 +127,9 @@ describe("the setup record written by itself (as soon as the main vault can take
   it("while this device shows what a new person sees: nothing written", async () => {
     const v = on(fakeV34(ORIGIN, "home", 34));
     setNewPersonView(true);
-    await readSettings();
     expect(await materializeSetup(rec)).toBe(false);
+    await readSettings();
+    await new Promise((r) => setTimeout(r, 30));
     expect(writes(v)).toEqual([]);
   });
 
