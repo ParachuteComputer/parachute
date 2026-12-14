@@ -343,6 +343,86 @@ export function madeWords(r: Pick<Rec, "maker" | "madeBy" | "createdBy" | "creat
   if (r.createdVia === undefined) return "";
   return !r.createdBy && !r.createdVia ? unstamped(r, shared) : r.madeBy && r.madeBy !== NOT_RECORDED ? r.madeBy : "";
 }
+/** The words on a button that acts on one record, naming it, so two such buttons side by side are never alike: "Put back
+ *  “Soup”", "Delete “Soup”", "Put back “Soup” anyway". Its words are cut short past 40 characters; its name for a screen
+ *  reader (`name`) keeps the whole title. */
+export function onRecord(verb: "Put back" | "Delete", title: string, anyway = false): { text: string; name: string } {
+  const whole = title.replace(/\s+/g, " ").trim() || "this record";
+  const chars = Array.from(whole);
+  // cut at a word's end when one is near
+  const cut = chars.slice(0, 39).join(""), space = cut.lastIndexOf(" ");
+  const short = chars.length > 40 ? `${(space >= 28 ? cut.slice(0, space) : cut).trimEnd()}…` : whole;
+  const say = (t: string) => `${verb} “${t}”${anyway ? " anyway" : ""}`;
+  return { text: say(short), name: say(whole) };
+}
+/** The runs of changes (newest first, as Changes shows them) that may go on in changes not read yet: one read pages
+ *  20 records, so a writer's run can cross into the next page. `until` is the latest time an unread change can have
+ *  (the hub's word, `vaults.changes`): such a change can join a run only by sorting just below it, on its day. */
+export function openRuns<R extends { day: string; changes: readonly { at: string }[] }>(runs: readonly R[], more: boolean, until: string | null, dayOf: (at: string) => string): Set<R> {
+  const out = new Set<R>();
+  if (!more) return out;
+  // more to read and no word on how far: the oldest run may go on
+  if (!until) { if (runs.length) out.add(runs[runs.length - 1]); return out; }
+  runs.forEach((r, i) => {
+    const oldest = r.changes[r.changes.length - 1].at, next = runs[i + 1];
+    if ((!next || next.changes[0].at <= until) && (oldest <= until || dayOf(until) === r.day)) out.add(r);
+  });
+  return out;
+}
+/** Each writer's changes in a row (newest first), under the day the newest of them was made: by which writer it was,
+ *  not its name, so putting back one writer's run never takes another's (two apps of one name stay two runs). */
+export function runsOf<C extends { key: string; at: string; who: string; from?: string; mine: boolean }>(all: readonly C[], dayOf: (at: string) => string): { key: string; day: string; who: string; from: string; mine: boolean; changes: C[] }[] {
+  const runs: { key: string; day: string; who: string; from: string; mine: boolean; changes: C[] }[] = [];
+  for (const c of all) {
+    const last = runs[runs.length - 1];
+    const day = dayOf(c.at), from = c.from ?? c.who;
+    if (last && last.from === from && last.day === day) last.changes.push(c);
+    else runs.push({ key: c.key, day, who: c.who, from, mine: c.mine, changes: [c] });
+  }
+  return runs;
+}
+/** A run's Put back, for `n` records (`first`: the one when it is one): "Put all 6 back" only when the run is whole;
+ *  one that may go on in older changes (`going`) puts back "these 6"; "Put back anyway" once it has warned. */
+export function runWords(n: number, first: string, going: boolean, anyway: boolean): { text: string; name: string } {
+  if (anyway) return { text: "Put back anyway", name: "Put back anyway" };
+  if (n === 1) return onRecord("Put back", first);
+  const t = going ? `Put back these ${n}` : `Put all ${n} back`;
+  return { text: t, name: t };
+}
+/** Was this change put back? This device put it back (`puts`), or the record's very next change undid it: a put back
+ *  after a change; a deletion after a making; a put back after a deletion. A put back further on may have gone to another
+ *  version, so it isn't taken as this one's. */
+export function putBackOf(c: Change, all: Change[], puts: string[]): { who?: string; at?: string } | null {
+  const next = all.filter((x) => x.id === c.id && x.at > c.at).sort((a, b) => (a.at < b.at ? -1 : 1))[0];
+  if (next && (next.op === "restored" ? !c.recreated : c.op === "created" || c.recreated ? next.op === "deleted" : false)) return { who: next.who, at: next.at };
+  return puts.includes(c.key) ? {} : null;
+}
+
+/** What "Put all" does for a run: the records it puts back (each to how it was before the run's first change to it), so
+ *  its button's number is that many; and for every other change in the run, why it isn't counted (so the run's
+ *  "9 changes" and the button's "6" say what they are). */
+export function planOf(run: Change[], all: Change[], puts: string[]): { plan: Change[]; notes: string[] } {
+  const first = new Map<string, Change>();
+  let already = 0, own = 0, kept = 0, more = 0;
+  // newest first: a later change of the same record replaces the earlier one, the run's first to it
+  for (const c of run) {
+    if (c.own) own++;
+    else if (putBackOf(c, all, puts)) already++;
+    else if (c.before === null && !(c.op === "created" && !c.mine)) kept++;
+    else { if (first.has(c.id)) more++; first.set(c.id, c); }
+  }
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  return { plan: [...first.values()], notes: [
+    already ? `${already} already put back` : "", own ? `${own} ${own === 1 ? "is" : "are"} the app's own` : "", kept ? `${n(kept, "new record", "new records")} of yours, kept` : "",
+    more ? `${n(more, "more change", "more changes")} to a record already counted` : "",
+  ].filter(Boolean) };
+}
+/** What is left to read once Changes' first page is read again over pages read before: what was left then, unless more
+ *  was written since than a page holds (the first page's unread part reaches past the newest change read before). */
+export function merged(p: { more: boolean; until?: string | null; changes: readonly { at: string }[] }, x: { more: boolean; until?: string | null }): { more: boolean; until: string | null } {
+  const gap = x.more && (!x.until || !p.changes.length || x.until >= p.changes[0].at);
+  return gap ? { more: true, until: x.until ?? null } : { more: p.more, until: p.more ? p.until ?? null : null };
+}
 // ── end pure helpers ──
 
 /** Who else is in a vault, for the line under its name (T-476): the names of its people, once its Sharing screen has

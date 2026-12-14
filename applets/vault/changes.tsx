@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { app, Button, Empty, Field, Fields, List, Loading, Note, onBack, Page, Problem, toast, useSaved, vaults, when } from "parachute";
-import { Change, Held, NOT_RECORDED, ReadProblem, Rec, Side, Sides, Where, byLine, honestWho, isShared, label, mayChange, numberedWho, quiet, said, shown } from "./helpers";
+import { Change, Held, NOT_RECORDED, ReadProblem, Rec, Side, Sides, Where, byLine, honestWho, isShared, label, mayChange, merged, numberedWho, onRecord, openRuns, planOf, putBackOf, quiet, runWords, runsOf, said, shown } from "./helpers";
 
 export const opWord = (c: Pick<Change, "op">) => (c.op === "created" ? "Made" : c.op === "deleted" ? "Deleted" : c.op === "restored" ? "Put back" : "Changed");
 /** A record's history as changes, newest first: each kept version is the record before a write, so its after is the
@@ -133,7 +133,11 @@ export function ChangeView({ v, c, all, canWrite, done, sides, puts, put }: { v:
         {later.length > 0 && sure && <p className="warn">It changed again after this ({later.map((x) => `${x.who}, ${when.short(x.at)}`).join("; ")}). Putting it back undoes that too.</p>}
         {c.op === "deleted" && !nb && <p className="lede">It comes back with its words and fields. Its types and tags weren't kept in history, so add them again if it had any.{c.made && c.made >= c.at.slice(0, 10) ? ` It was made ${when.full(c.made)}.` : ""}</p>}
         {moved && <p className="lede">Its words and fields go back; its place doesn't: it stays at {a!.path}.</p>}
-        <Button small kind="primary" busy={busy} onClick={() => (later.length > 0 && !sure ? setSure(true) : void go())}>{later.length > 0 && sure ? "Put it back anyway" : takes ? "Delete it" : "Put it back"}</Button>
+        {(() => {
+          // named for its record: two of these side by side (a list of deletions) are never the same button
+          const w = onRecord(takes ? "Delete" : "Put back", c.title, later.length > 0 && sure);
+          return <Button small kind="primary" busy={busy} aria-label={w.name} onClick={() => (later.length > 0 && !sure ? setSure(true) : void go())}>{w.text}</Button>;
+        })()}
       </>}
       {back && <p className="lede">Put back since{back.who ? ` (${back.who}, ${when.short(back.at!)})` : ""}.</p>}
       {c.own && <p className="lede">The app's own record (an applet's code, a setting): it isn't put back here.</p>}
@@ -144,61 +148,16 @@ export function ChangeView({ v, c, all, canWrite, done, sides, puts, put }: { v:
 /** Where a change's two sides are kept: a side that is the record "now" is read again once the record changes. */
 const sideKey = (c: Change) => `${c.key}|${c.after === null ? c.seen ?? "" : ""}`;
 
-/** Was this change put back? This device put it back (`puts`), or the record's very next change undid it: a put back
- *  after a change; a deletion after a making; a put back after a deletion. A put back further on may have gone to another
- *  version, so it isn't taken as this one's. */
-function putBackOf(c: Change, all: Change[], puts: string[]): { who?: string; at?: string } | null {
-  const next = all.filter((x) => x.id === c.id && x.at > c.at).sort((a, b) => (a.at < b.at ? -1 : 1))[0];
-  if (next && (next.op === "restored" ? !c.recreated : c.op === "created" || c.recreated ? next.op === "deleted" : false)) return { who: next.who, at: next.at };
-  return puts.includes(c.key) ? {} : null;
-}
+/** How many pages past the one the person asked for are read by themselves to finish a run that crosses a page's end
+ *  (20 records a page: a run of up to about a hundred records shows whole). */
+const RUN_PAGES = 4;
+/** A frame's reads are counted over ten seconds, and a read of changes takes 34 of its 60: one such read per window. */
+const READS_WINDOW = 10_250;
+type ChangesRead = { changes: Change[]; deletes: "shown" | "hidden"; more: boolean; until?: string | null };
 
-/** What "Put all" does for a run: the records it puts back (each to how it was before the run's first change to it), so
- *  its button's number is that many; and for every other change in the run, why it isn't counted (so the run's
- *  "9 changes" and the button's "6" say what they are). */
-function planOf(run: Change[], all: Change[], puts: string[]): { plan: Change[]; notes: string[] } {
-  const first = new Map<string, Change>();
-  let already = 0, own = 0, kept = 0, more = 0;
-  // newest first: a later change of the same record replaces the earlier one, the run's first to it
-  for (const c of run) {
-    if (c.own) own++;
-    else if (putBackOf(c, all, puts)) already++;
-    else if (c.before === null && !(c.op === "created" && !c.mine)) kept++;
-    else { if (first.has(c.id)) more++; first.set(c.id, c); }
-  }
-  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
-  return { plan: [...first.values()], notes: [
-    already ? `${already} already put back` : "", own ? `${own} ${own === 1 ? "is" : "are"} the app's own` : "", kept ? `${n(kept, "new record", "new records")} of yours, kept` : "",
-    more ? `${n(more, "more change", "more changes")} to a record already counted` : "",
-  ].filter(Boolean) };
-}
-
-/** Put one change back: the record as it was before it (a made one, or one a put back re-made, is deleted; a deleted
- *  one comes back). Judged on the record as the hub has it now, against what the list saw (`seen`): a write since then
- *  stops it (`changed_again`), and the person looks again. Only a stale copy of the read (a conflict on a record that
- *  didn't change since the list) is read once more. */
-async function putBack(v: Held, c: Change) {
-  const fresh = async (): Promise<Rec | null> => vaults.get(v.key, c.id).catch((e: unknown) => { if (/not_found/.test(said(e))) return null; throw e; });
-  for (let tries = 0; ; tries++) {
-    const now = await fresh();
-    // a live record changed since the list was read, or one the list saw deleted that is back now: the person looks again
-    if (now && (c.seen === null ? c.gone : c.seen && now.updatedAt && now.updatedAt > c.seen)) throw new Error("changed_again: it changed again since you looked");
-    // and one the list saw live that is deleted now: putting it back would undo that delete without a word
-    if (!now && !c.gone) throw new Error("changed_again: it was deleted since you looked");
-    try {
-      if (c.op === "created" || c.recreated) { if (!now) return; await vaults.remove(v.key, c.id, now.updatedAt); return; }
-      if (c.before === null) return;
-      await vaults.restore(v.key, c.id, c.before, now ? now.updatedAt ?? undefined : undefined);
-      return;
-    } catch (e) { if (tries > 0 || !/^conflict|failed: conflict|\bconflict:/.test(said(e)) || /path_taken/.test(said(e))) throw e; }
-  }
-}
-
-/** What changed in a vault, newest first, by whom: each writer's run of changes together, each change opening to its
- *  before and after, and Put it back for one or for a whole run. */
 export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void }) {
   const [days, setDays] = useState(7);
-  const [page, setPage] = useState<{ changes: Change[]; deletes: "shown" | "hidden"; more: boolean } | null>(null);
+  const [page, setPage] = useState<ChangesRead | null>(null);
   const [offset, setOffset] = useState(0);
   const [failed, setFailed] = useState<unknown>(null);
   const [sides, setSides] = useState<Record<string, Sides>>({});
@@ -210,6 +169,12 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   const put = (keys: string[]) => setPuts((p: string[]) => [...keys, ...p.filter((k) => !keys.includes(k))].slice(0, 500));
   const seq = useRef(0);
   const shownRef = useRef(false);
+  // when changes were last read (the next read waits for the frame's reads to allow it), and the run being read to its end
+  const lastRead = useRef(0);
+  const chase = useRef<{ run: string | null; pages: number; done: boolean; timer: ReturnType<typeof setTimeout> | null }>({ run: null, pages: 0, done: false, timer: null });
+  const [reading, setReading] = useState(false);
+  /** The person asked for a page (Changes opened, Older changes): a run crossing its end is read to its end anew. */
+  const askedFresh = () => { if (chase.current.timer) clearTimeout(chase.current.timer); chase.current = { run: null, pages: 0, done: false, timer: null }; };
   // one read at a time: a read asked for while one runs is made once, after it
   const flight = useRef<{ running: boolean; again: number | null }>({ running: false, again: null });
   const since = (d: number) => new Date(Date.now() - d * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
@@ -218,10 +183,11 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     flight.current.running = true;
     const n = ++seq.current;
     try {
-      const x: { changes: Change[]; deletes: "shown" | "hidden"; more: boolean } = await vaults.changes(v.key, since(d));
+      lastRead.current = Date.now();
+      const x: ChangesRead = await vaults.changes(v.key, since(d));
       if (n === seq.current) {
         // older pages already read stay; what is "now" in a change read before is read again
-        setPage((p) => (p && d === days ? { ...x, more: x.more || p.more, changes: [...x.changes, ...p.changes.filter((c) => !x.changes.some((y) => y.key === c.key) && !x.changes.some((y) => y.id === c.id))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) } : x));
+        setPage((p) => (p && d === days ? { ...x, ...merged(p, x), changes: [...x.changes, ...p.changes.filter((c) => !x.changes.some((y) => y.key === c.key) && !x.changes.some((y) => y.id === c.id))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) } : x));
         // a change's two sides stay read while the record is as the list saw it (a side that is "now" changes with it)
         setSides((s) => Object.fromEntries(Object.entries(s).filter(([k]) => x.changes.some((c) => sideKey(c) === k))));
         setFailed(null); shownRef.current = true;
@@ -236,7 +202,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
       if (again !== null) void load(again);
     }
   };
-  useEffect(() => { void load(); }, [v.key]);
+  useEffect(() => { askedFresh(); void load(); }, [v.key]);
   // an AI writing as you look: read again, once every eight seconds at most (a read costs up to 34 of the frame's 60
   // reads in ten seconds, charged before it starts)
   useEffect(() => {
@@ -246,7 +212,8 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   }, [v.key, days]);
   // what each change did, read a few at a time behind the list (each is two reads of the frame's budget)
   useEffect(() => {
-    if (!page) return;
+    // not while a run is read to its end: the frame's reads go to that first
+    if (!page || reading) return;
     let on = true;
     const want = page.changes.filter((c) => !sides[sideKey(c)] && !c.own && c.op !== "deleted").slice(0, 10);
     (async () => {
@@ -257,27 +224,40 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
       }
     })();
     return () => { on = false; };
-  }, [page]);
-  const older = () => {
+  }, [page, reading]);
+  /** Older changes: the person's (`byItself` false), or read by itself to finish a run that crosses the page's end. */
+  const olderChanges = (byItself = false) => {
     if (!page) return;
+    if (!byItself) askedFresh();
     if (page.more) {
       const n = seq.current, at = offset + 20;
-      vaults.changes(v.key, since(days), at).then((x: { changes: Change[]; more: boolean }) => { if (n !== seq.current) return; setOffset(at); setPage((p) => p && { ...p, more: x.more, changes: [...p.changes, ...x.changes.filter((c) => !p.changes.some((y) => y.key === c.key))].sort((a, b) => (a.at < b.at ? 1 : -1)) }); }, (e: unknown) => toast(`Older changes couldn't be read: ${said(e)}`, { error: true }));
+      lastRead.current = Date.now();
+      vaults.changes(v.key, since(days), at).then((x: ChangesRead) => { if (n !== seq.current) return; setOffset(at); setPage((p) => p && { ...p, more: x.more, until: x.until ?? null, changes: [...p.changes, ...x.changes.filter((c) => !p.changes.some((y) => y.key === c.key))].sort((a, b) => (a.at < b.at ? 1 : -1)) }); },
+        // read by itself and refused (the frame's reads spent, the hub away): the run stays as far as it was read, and says so
+        (e: unknown) => { if (byItself) { chase.current.done = true; setReading(false); } else toast(`Older changes couldn't be read: ${said(e)}`, { error: true }); });
     } else { const d = days < 30 ? 30 : 180; setDays(d); setOffset(0); void load(d); }
   };
   const canWrite = mayChange(v);
   // two writers shown alike, numbered over all that shows (pages merged by Older changes too)
   // a write the hub stamped nothing on says what is known of it, run together apart from any writer's (T-641)
   const all = useMemo(() => numberedWho((page?.changes ?? []).map((c) => (c.who === NOT_RECORDED ? { ...c, ...honestWho(c.who, null, false, isShared(v)), from: `unstamped|${c.from ?? ""}` } : c))), [page, v.key, isShared(v)]);
-  // each writer's changes in a row, under the day the newest of them was made: by which writer it was, not its name, so
-  // putting back one writer's run never takes another's (two apps of one name stay two runs)
-  const runs: { key: string; day: string; who: string; from: string; mine: boolean; changes: Change[] }[] = [];
-  for (const c of all) {
-    const last = runs[runs.length - 1];
-    const day = when.day(c.at), from = c.from ?? c.who;
-    if (last && last.from === from && last.day === day) last.changes.push(c);
-    else runs.push({ key: c.key, day, who: c.who, from, mine: c.mine, changes: [c] });
-  }
+  // each writer's changes in a row, by which writer it was (helpers.tsx `runsOf`)
+  const runs = runsOf(all, when.day);
+  // the runs that may go on in changes not read yet: their Put back counts only what is read, and says so
+  const openSet = openRuns(runs, !!page?.more, page?.until ?? null, when.day);
+  // a run the person sees crossing the page's end is read to its end by itself, a page per window of the frame's reads,
+  // RUN_PAGES at most; its Put back says "Put back these N" until it is whole, never "Put all N back"
+  useEffect(() => {
+    const ch = chase.current;
+    if (!page || !page.more || !canWrite || ch.done) { setReading(false); return; }
+    const target = ch.run ? runs.find((r) => r.changes.some((x) => x.key === ch.run)) : runs.find((r) => openSet.has(r) && planOf(r.changes, all, puts).plan.length > 0);
+    if (!target || !openSet.has(target) || ch.pages >= RUN_PAGES) { ch.done = true; setReading(false); return; }
+    ch.run = target.changes[0].key;
+    setReading(true);
+    const t = setTimeout(() => { ch.timer = null; ch.pages++; olderChanges(true); }, Math.max(0, lastRead.current + READS_WINDOW - Date.now()));
+    ch.timer = t;
+    return () => { clearTimeout(t); if (ch.timer === t) ch.timer = null; };
+  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   /** A run put back: each record to how it was before the run's first change to it. */
   const putRun = async (run: (typeof runs)[number]) => {
     const { plan } = planOf(run.changes, all, puts);
@@ -310,6 +290,10 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
             : runs.map((run, i) => {
                 const { plan: left, notes } = planOf(run.changes, all, puts);
                 const outside = sure === run.key;
+                // a run that may go on in older changes puts back these, not all
+                const going = openSet.has(run);
+                const readingIt = going && reading && !!chase.current.run && run.changes.some((x) => x.key === chase.current.run);
+                const words = runWords(left.length, left[0]?.title ?? "", going, outside);
                 // why the button's number is less than the run's changes (not while it asks "Put back anyway")
                 const covers = canWrite && left.length > 0 && notes.length > 0 && !outside
                   ? `${left.length} ${left.length === 1 ? "record" : "records"} to put back. Not counted: ${notes.join(", ")}.` : "";
@@ -318,12 +302,13 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
                   <div className="run">
                     <span className="who">{run.who}</span>
                     <span className="when">{run.changes.length} {run.changes.length === 1 ? "change" : "changes"} · {when.time(run.changes[run.changes.length - 1].at)}{when.time(run.changes[0].at) !== when.time(run.changes[run.changes.length - 1].at) ? `–${when.time(run.changes[0].at)}` : ""}</span>
-                    {canWrite && left.length > 0 && <Button small busy={busy === run.key} aria-label={`${outside ? "Put back anyway" : left.length === 1 ? "Put it back" : `Put all ${left.length} back`}, by ${run.who}`} onClick={() => void putRun(run)}>{outside ? "Put back anyway" : left.length === 1 ? "Put it back" : `Put all ${left.length} back`}</Button>}
+                    {canWrite && left.length > 0 && <Button small busy={busy === run.key} aria-label={`${words.name}, by ${run.who}`} onClick={() => void putRun(run)}>{words.text}</Button>}
                     {canWrite && !left.length && run.changes.some((c) => putBackOf(c, all, puts)) && <span className="done">put back</span>}
                   </div>
                   {(covers || run.changes[0].unnamed) && <p className="lede">
                     {covers}{covers && run.changes[0].unnamed ? " " : ""}
                     {run.changes[0].unnamed ? "Your Parachute doesn't say which app this was. Name an app's key when you make it, and its changes show here under that name." : ""}</p>}
+                  {canWrite && left.length > 0 && going && (readingIt ? <Loading>Reading the rest of this run…</Loading> : <p className="lede">More of this run may be in older changes.</p>)}
                   {outside && <p className="warn">Some of these records changed again after. Putting them back undoes that too.</p>}
                   <div className="chg"><List label={`${run.who}, ${run.day}`} hideLabel rows={run.changes.map((c) => {
                     const b = putBackOf(c, all, puts);
@@ -333,7 +318,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
                   })} /></div>
                 </div>;
               })}
-          {page && (page.more || days < 180) && <Button small kind="quiet" onClick={older}>Older changes</Button>}
+          {page && (page.more || days < 180) && <Button small kind="quiet" onClick={() => olderChanges()}>Older changes</Button>}
         </section>
         {openC && <aside className="side">
           <h2 className="pa-title">{openC.title}</h2>

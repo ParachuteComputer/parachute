@@ -197,7 +197,8 @@ test("two writers with the same name are two runs: putting back one leaves the o
   await expect(overMcp.getByRole("button", { name: /Cup/ })).toHaveCount(0);
   await expect(alike.filter({ has: vault.getByRole("button", { name: /Changed Cup/ }) })).toBeVisible();
   const header = overMcp.locator("xpath=ancestor::div[contains(@class,'chg')][1]/preceding-sibling::div[contains(@class,'run')][1]");
-  await header.getByRole("button", { name: /^Put it back/ }).click();
+  // one record's Put back names it (T-709)
+  await header.getByRole("button", { name: /^Put back “Jug”, by / }).click();
   await expect(vault.getByText("Jug is back as it was.")).toBeVisible({ timeout: 20_000 });
   expect((await api(hub, "GET", `records/${jug.id}`) as Rec).body).toBe("# Jug\n\nWhite.");
   expect((await api(hub, "GET", `records/${cup.id}`) as Rec).body).toBe("# Cup\n\nBlue, chipped.");
@@ -269,4 +270,61 @@ test("apps connected by OAuth read by the name the person approved: Claude, and 
   await shot(page, "b-03-claude-by-name");
   // no run is named by a client id, a key, a channel
   for (const who of await vault.locator(".run .who").allInnerTexts()) expect(who).not.toMatch(/An app \(|\bkey\b|\bvia\b|\bMCP\b/);
+});
+
+// T-709 (field study Pass 2, P2-02a): an AI's burst of 26 changes crosses the end of a page (a read pages 20 records).
+// "Put all N back" counted only the first page ("Put all 10 back", then "Put all 19 back" after Older changes), and a
+// morning put back would have left the rest. Changes now reads on to the run's end by itself, says "Put back these N"
+// until then, and "Put all 26 back" puts back all 26. And two changes opened side by side name their records.
+test("an AI's 26 changes across two pages: Changes counts them all by itself, and Put all 26 back puts back every one", async ({ page }) => {
+  test.setTimeout(300_000);
+  const hub = hubState();
+  const stamp = Date.now().toString(36);
+  const door = await fetch(`${hub.origin}/vault/${VAULT}/api/records?limit=1`, { headers: { authorization: `Bearer ${hub.token}` } });
+  test.skip(door.status === 404, "a hub before the record door (core 0.8): Vault's e2e runs on 0.9");
+  const ai = `gardener${stamp}`;
+  const key = cli(hub, ["keys", "new", ai, "--vault", VAULT, "--can", "write", "--json"]).token as string;
+  const N = 26;
+  const beds: Rec[] = [];
+  for (let i = 1; i <= N; i++) beds.push(await api(hub, "POST", "records", { path: `Beds ${stamp}/Bed ${i}`, body: `# Bed ${i}\n\nFallow.`, fields: {}, types: [`bed${stamp}`] }) as Rec);
+  // the AI's burst: every bed, one after another, over MCP
+  for (const [i, b] of beds.entries()) await mcp(key, "update-record", { id: b.id, body: `# Bed ${i + 1}\n\nGarlic, planted.`, force: true });
+
+  await signIn(page);
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=changes`);
+  const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
+  await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
+  const run = vault.getByRole("region", { name: `${ai}, Today` });
+  const header = run.locator("xpath=ancestor::div[contains(@class,'chg')][1]/preceding-sibling::div[contains(@class,'run')][1]");
+  const button = header.getByRole("button", { name: new RegExp(`, by ${ai}$`) });
+  // first what one page holds: never "Put all" for less than the whole run
+  await expect(button).toBeVisible({ timeout: 30_000 });
+  const first = await button.getAttribute("aria-label");
+  expect(first).toMatch(new RegExp(`^(?:Put back these \\d+|Put all ${N} back), by `));
+  await shot(page, "c-01-reading-the-rest");
+  // then, read on by itself (no Older changes): all 26, and no line saying more may be older
+  await expect(button).toHaveAccessibleName(`Put all ${N} back, by ${ai}`, { timeout: 60_000 });
+  await expect(run.getByRole("button")).toHaveCount(N);
+  // (the oldest run on the page may go on, and says so: this one is whole, and says nothing)
+  const block = header.locator("xpath=..");
+  await expect(block.getByText("More of this run may be in older changes.")).toHaveCount(0);
+  await expect(block.getByText("Reading the rest of this run…")).toHaveCount(0);
+  await header.scrollIntoViewIfNeeded();
+  await shot(page, "c-02-put-all-26");
+
+  // two changes opened one after the other: each Put back names its record
+  await run.getByRole("button", { name: /Changed Bed 3: see what changed/ }).click();
+  await expect(vault.getByRole("button", { name: "Put back “Bed 3”", exact: true })).toBeVisible();
+  await shot(page, "c-03-named-put-back");
+  // (on a phone the change takes the list's place: Back to it)
+  await page.locator("header.bar .bar-back:visible").click();
+  await run.getByRole("button", { name: /Changed Bed 4: see what changed/ }).click();
+  await expect(vault.getByRole("button", { name: "Put back “Bed 4”", exact: true })).toBeVisible();
+  await expect(vault.getByRole("button", { name: "Put back “Bed 3”", exact: true })).toHaveCount(0);
+  await page.locator("header.bar .bar-back:visible").click();
+
+  // Put all 26 back: every bed as it was, on the hub
+  await button.click();
+  await expect(vault.getByText(`${N} records are back as they were.`)).toBeVisible({ timeout: 60_000 });
+  for (const [i, b] of beds.entries()) expect((await api(hub, "GET", `records/${b.id}`) as Rec).body, `Bed ${i + 1}`).toBe(`# Bed ${i + 1}\n\nFallow.`);
 });

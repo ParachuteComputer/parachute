@@ -132,6 +132,23 @@ describe("reading what changed", () => {
     const page = await readChanges({ get: get(h), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
     expect(page.changes.map((c) => c.title)).toEqual(["Call the roofer about the flashing", "Call the roofer about the flashing"]);
   });
+  it("says how late an unread change can be (`until`): the next record past the page, or the next deletion; none when all is read (T-709)", async () => {
+    const at = (k: number) => new Date(Date.parse("2026-11-21T09:59:59.000Z") - k * 1000).toISOString();
+    // 21 records answered for a page of 20 (the hub's list is newest first): the 21st is the latest an unread one can be
+    const recs = Object.fromEntries(Array.from({ length: 21 }, (_, k) => [`R${k}`, { ...soup, id: `R${k}`, path: `Beds/${k}`, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: at(k) }]));
+    const page = await readChanges({ get: get(hub({ records: recs })), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
+    expect(page.more).toBe(true);
+    expect(page.until).toBe(at(20));
+    // 13 deletions for a page of 12: the 13th's time, the later of the two when both have more
+    const gone = Array.from({ length: 13 }, (_, k) => ({ id: `D${k}`, path: `Old/${k}`, deleted_at: at(k * 2), versions: 1 }));
+    const both = await readChanges({ get: get(hub({ records: recs, deleted: gone })), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
+    expect(both.until).toBe(at(20));
+    const onlyGone = await readChanges({ get: get(hub({ deleted: gone })), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
+    expect([onlyGone.more, onlyGone.until]).toEqual([true, at(24)]);
+    // one page holds it all: nothing unread
+    const all = await readChanges({ get: get(hub({ records: { S: soup }, versions: { S: [v0] } })), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
+    expect([all.more, all.until]).toEqual([false, null]);
+  });
   it("on a hub that lists deleted records only to its admin, deletes are said to be hidden, not left out silently", async () => {
     const h = hub({ records: { S: soup }, versions: { S: [v0] }, deleted: "refused" });
     expect((await readChanges({ get: get(h), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own })).deletes).toBe("hidden");
