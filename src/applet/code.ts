@@ -134,7 +134,12 @@ const FAILURE = String.raw`(function () {
   // name (a call of a newer kit, or a PART_LEVEL part a test's kit lacks) says to update, as before
   var missing = window.__parachuteMissing = [];
   var unknown = window.__parachuteUnknown = [];
-  window.__parachuteFail = function (e) {
+  // a module page: the kit's report (kits/frameKit.ts) waits for the loader to say it drew, and leaves a load error
+  // with nothing drawn to the line below, which says it as "compile"
+  window.__parachuteModule = true;
+  window.__parachuteFail = function (e, phase) {
+    // what stopped it, for the shell's report on the device (src/applet/report.ts): the first line and a short stack
+    if (typeof window.__parachuteReport === "function") window.__parachuteReport(phase || "runtime", e);
     var root = document.getElementById("root"); if (!root) return; root.textContent = "";
     // the line sits at the frame's edge, like the shell card's text (a style on the element, which the CSP allows; it
     // also takes the place of the kit's page column, which is the body's margin)
@@ -169,7 +174,7 @@ const FAILURE = String.raw`(function () {
     }
     root.appendChild(box);
   };
-  addEventListener("error", function (e) { var root = document.getElementById("root"); if (root && !root.firstChild) window.__parachuteFail(e.error || e.message); });
+  addEventListener("error", function (e) { var root = document.getElementById("root"); if (root && !root.firstChild) window.__parachuteFail(e.error || e.message, "compile"); });
 })();`;
 /** The failure line's look: the text of the shell's card for the same thing (styles.css `.card`, `.quiet`, `.error`;
  *  the frame itself is the card around it), on the theme's tokens, which the frame has (frame.tsx frameSrcDoc, Embeds). */
@@ -212,7 +217,7 @@ const LOADER_HEAD = String.raw`(function () {
   }
   var module = { exports: {} }, begun = false;
   // a module still waiting at its top after this long, with nothing drawn, stops: a blank frame says nothing
-  setTimeout(function () { if (!begun && !root.firstChild) fail(new Error("It was still starting after 20 seconds, and drew nothing.")); }, 20000);
+  setTimeout(function () { if (!begun && !root.firstChild) fail(new Error("It was still starting after 20 seconds, and drew nothing."), "compile"); }, 20000);
   (async function (require, module, exports) {
 `;
 const LOADER_TAIL = String.raw`
@@ -232,10 +237,11 @@ const LOADER_TAIL = String.raw`
     // an app that never sends ready still paints, a moment later
     // a throw while it draws, or in an effect, after it first drew: React takes the whole tree down, which left the frame
     // blank; it stops with the reason instead
-    var go = function () { M["react-dom/client"].createRoot(root, { onUncaughtError: function (e) { fail(e); } }).render(R.createElement(WithProps)); };
-    var once = false, start = function () { if (!once) { once = true; try { go(); } catch (e) { fail(e); } } };
+    var go = function () { M["react-dom/client"].createRoot(root, { onUncaughtError: function (e) { fail(e, "render"); } }).render(R.createElement(WithProps)); };
+    // drawn: the kit says so to the shell a moment later, if nothing went wrong meanwhile
+    var once = false, start = function () { if (!once) { once = true; try { go(); if (typeof window.__parachuteMounted === "function") window.__parachuteMounted(); } catch (e) { fail(e, "render"); } } };
     if (kit.ready) { kit.ready().then(start, start); setTimeout(start, 1500); } else start();
-  }).catch(function (e) { begun = true; fail(e); });
+  }).catch(function (e) { begun = true; fail(e, "compile"); });
 })();`;
 
 /** Does this module import the `Note` part (by name, or the whole kit as a namespace)? Then its frame gets the note renderer. */

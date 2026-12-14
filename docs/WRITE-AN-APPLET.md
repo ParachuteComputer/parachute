@@ -1103,3 +1103,32 @@ isn't Parachute's code gains nothing from it: it is an ordinary applet and its c
 
 To change the screens around the notes instead (the list, a vault, a note), see
 [CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md).
+
+## After you change it: the change note and the device's report
+
+When you change an applet the person already allowed, say what you changed in one plain line, in the record's own
+fields at the top level (not inside `applet`, where contract 2 refuses a key it doesn't know):
+
+```json
+"change_note": "The Save button keeps the draft when the vault can't be reached."
+```
+
+The review card shows it as "What changed: …", marked as your words, and under **See code diff** the lines that differ
+from the version this device approved. It is outside every hash, so writing it never makes the card ask for more. Write a
+new one with each change: a note the approved version already carried is about that change, so the card leaves it out.
+Keep it short: the card cuts it at 400 characters.
+
+Then read whether it worked. Each time the applet runs on one of the person's devices, Parachute keeps what happened in
+one note in the applet's own vault, `Parachute/Reports/<applet id>` (tagged `applet-report`), with these fields:
+
+| Field | What it holds |
+| --- | --- |
+| `status` | `ok` (it drew, and 1.5 s later nothing had gone wrong) or `error` |
+| `phase` | for an error: `compile` (its code or a module didn't load, or it never finished starting), `render` (a throw while it drew), `runtime` (an uncaught error), `call` (a `parachute.*` call refused that it didn't catch, such as a missing grant) |
+| `message`, `stack` | the error's first line (300 characters at most) and a short stack (1 KB at most) |
+| `code_hash`, `record` | the hash of the code that ran (compare it with your version's before you trust an `ok`) and the applet's record id |
+| `viewport`, `device`, `reported_at` | the frame's size, the device's kind, and when |
+
+It is written only in a vault of the person's own that the device may change and no one shares, never while offline,
+at most once every 30 seconds for the same code and outcome, and not again when it says the same thing. It holds nothing the applet
+read, but its message is whatever the applet threw: don't put the person's notes in your errors.

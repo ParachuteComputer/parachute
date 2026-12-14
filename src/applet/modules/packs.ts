@@ -35,12 +35,13 @@ const enc = encodeURIComponent;
 const messageOf = (e: unknown) => `${(e as Error)?.message ?? ""} ${(e as { body?: unknown })?.body ?? ""}`;
 
 /** A vault as the applier sees it, over the vault's own record door. */
-export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
+export function packTarget(deps: VaultsDeps, vault: string, charge?: (n: number) => void): NotionTarget {
   const receiptAt = (id: string) => `${RECEIPTS}${id}`;
   /** Types whose schema gives `published` a default: a record given one would be published with no sheet (vaults.ts). */
   let publishing = new Set<string>();
   return {
     async types() {
+      charge?.(1);
       const raw = await deps.request(vault, "GET", "/types?include_schema=true");
       const rows = Array.isArray(raw) ? raw : [];
       const out = rows.flatMap((r: unknown): HeldType[] => {
@@ -52,6 +53,7 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
       return out;
     },
     async defineType(name, def) {
+      charge?.(1);
       try {
         await deps.request(vault, "PUT", `/types/${enc(name)}`, { kind: "type", ...def });
         return "ok";
@@ -66,11 +68,13 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
     },
     async create(r) {
       if ([...(r.types ?? []), ...(r.tags ?? [])].some((t) => publishing.has(t))) return { refused: "a type of yours would publish it" };
+      charge?.(1);
       const raw = await deps.request(vault, "POST", "/records", { path: r.path, body: r.body, types: r.types ?? [], tags: r.tags ?? [], ...(r.fields ? { fields: r.fields } : {}), if_exists: "ignore" });
       if (!plain(raw) || typeof raw.id !== "string") throw new Error(`${r.path} wasn't written`);
       return { id: raw.id, updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null, ...(typeof raw.body_rev === "string" && raw.body_rev ? { bodyRev: raw.body_rev } : {}), existed: raw.existed === true };
     },
     async receipt(id) {
+      charge?.(1);
       try {
         const raw = await deps.request(vault, "GET", `/records/${enc(receiptAt(id))}?include_body=false`);
         if (!plain(raw) || typeof raw.id !== "string" || !plain(raw.fields)) return null;
@@ -88,6 +92,7 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
       }
     },
     async writeReceipt(r, was) {
+      charge?.(1);
       const rec = receiptRecord(r);
       if (was) await deps.request(vault, "PATCH", `/records/${enc(was.id)}`, { fields: rec.fields, body: rec.body, if_updated_at: was.updatedAt });
       else await deps.request(vault, "POST", "/records", rec);
@@ -187,11 +192,12 @@ export function packMethods(deps: VaultsDeps, word: (p: unknown) => void, held: 
         held(vault as string);
         const pack = STARTERS.find((s) => s.id === id);
         if (!pack) throw new ContractError(ERROR_CODES.outOfScope, "Parachute has no pack by that name");
-        // a request for each type and record, the two reads and the receipt
-        ctx.charge(3 + Object.keys(pack.types).length + pack.records.length);
+        // charge each actual hub request (the door check plus each read/write applyPack performs), so a no-op re-apply
+        // doesn't spend 19 tokens on writes it never makes and starve the reads that follow
+        ctx.charge(1);
         if ((await deps.door(vault as string)) !== "records") throw new ContractError(ERROR_CODES.failed, "This vault's server is older (0.8): packs need types, which come with 0.9. Nothing was changed.");
         try {
-          const { added, kept, notes, changed } = await applyPack(pack, packTarget(deps, vault as string));
+          const { added, kept, notes, changed } = await applyPack(pack, packTarget(deps, vault as string, (n) => ctx.charge(n)));
           return { added, kept, notes, changed };
         } catch (e) {
           if ((e as { name?: string })?.name === "NeedsWriteError") throw new ContractError(ERROR_CODES.notGranted, String((e as Error).message).slice(0, 300));

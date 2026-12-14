@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import GrantCard, { approvedCodeShort, codeChangedLine, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, NOTHING_NEW } from "./GrantCard";
+import GrantCard, { approvedCodeShort, codeChangedLine, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, LINE_ENDS_ONLY, NO_EARLIER_COPY, NOTHING_NEW, SAME_OWN_CODE } from "./GrantCard";
 import { askedOf } from "./face";
 import type { Grant } from "./grant";
 
@@ -151,5 +151,58 @@ describe("changed code says who, when and how many (approval fatigue)", () => {
   it("a first card with nothing approved before says neither", () => {
     const t = face(changed({ changed: "Changed 2 hours ago by Uni." }, null));
     expect(t).not.toContain("Changed 2 hours ago");
+  });
+});
+
+// T-721: the review of a change says what its maker said changed, and shows the code's diff against the version this
+// device approved, folded until asked for; with no copy here it says so.
+describe("the review of a change", () => {
+  const was = { scope: "s1", code: "c1", grantedUnder: "sealed" as const, asked: askedOf(RECIPES, "Applets/") };
+  const review = (r: { note: string | null; before: string | null; after: string } | null, o: { status?: "none" | "updated"; scope?: string } = {}) =>
+    render(<GrantCard name="Recipes" glyph="❀" vault="kitchen" runs="sealed" place="browser" grant={RECIPES} ownFolder="Applets/" scope={o.scope ?? "s1"} code="c2" status={o.status ?? "updated"} was={o.status === "none" ? null : was}
+      fingerprint="9b13 b2ae" expires={new Date(2027, 0, 1)} onAllow={() => {}} onNotNow={() => {}} review={r} />).container;
+  const BEFORE = "export default function App() {\n  return <p>One</p>;\n}\n";
+  const AFTER = "export default function App() {\n  return <p>Two</p>;\n}\n";
+
+  it("shows the change note, marked as its maker's words, and the diff folded with its count", () => {
+    const c = review({ note: "Says Two now.", before: BEFORE, after: AFTER });
+    const note = c.querySelector(".grant-change-note")!;
+    expect(note.textContent).toBe("What changed: Says Two now. (its maker's words, not checked)");
+    expect(note.querySelector("[data-untrusted]")!.textContent).toBe("Says Two now.");
+    const toggle = [...c.querySelectorAll("button")].find((b) => b.textContent === "See code diff")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(c.querySelector(".grant-diff-line")!.textContent).toContain("+1 / -1 lines");
+    expect(c.querySelector<HTMLElement>(".grant-diff")!.hidden).toBe(true);
+    fireEvent.click(toggle);
+    const diff = c.querySelector<HTMLElement>(".grant-diff")!;
+    expect(diff.hidden).toBe(false);
+    expect([...diff.querySelectorAll("p.del")].map((p) => p.textContent)).toEqual(["−  return <p>One</p>;"]);
+    expect([...diff.querySelectorAll("p.ins")].map((p) => p.textContent)).toEqual(["+  return <p>Two</p>;"]);
+    expect(toggle.textContent).toBe("Hide code diff");
+  });
+  it("with no copy on this device, says so plainly, and offers no diff", () => {
+    const c = review({ note: null, before: null, after: AFTER });
+    expect(c.textContent).toContain(NO_EARLIER_COPY);
+    expect(c.querySelector(".grant-change-note")).toBeNull();
+    expect([...c.querySelectorAll("button")].some((b) => b.textContent === "See code diff")).toBe(false);
+  });
+  it("only what it imports changed: says its own code is the same, with no empty diff", () => {
+    const c = review({ note: null, before: AFTER, after: AFTER });
+    expect(c.textContent).toContain(SAME_OWN_CODE);
+    expect([...c.querySelectorAll("button")].some((b) => b.textContent === "See code diff")).toBe(false);
+  });
+  it("only its line ends changed: says so, never that its own code is the same", () => {
+    const c = review({ note: null, before: AFTER.replace(/\n/g, "\r\n"), after: AFTER });
+    expect(c.textContent).toContain(LINE_ENDS_ONLY);
+    expect(c.textContent).not.toContain(SAME_OWN_CODE);
+  });
+  it("a first card shows no review, whatever the record says", () => {
+    const c = review({ note: "Made it.", before: null, after: AFTER }, { status: "none" });
+    expect(c.querySelector(".grant-review")).toBeNull();
+  });
+  it("a change of asks alone shows the note, and no diff (the code is the same)", () => {
+    const c = review({ note: "Now reads Pantry/.", before: AFTER, after: AFTER }, { status: "updated", scope: "s2" });
+    expect(c.querySelector(".grant-change-note")!.textContent).toContain("Now reads Pantry/.");
+    expect(c.querySelector(".grant-diff-line")).toBeNull();
   });
 });

@@ -210,3 +210,16 @@ describe("a frame kept hidden behind a shell screen", () => {
     expect((await ask("applets.list", PARAMS["applets.list"]))?.result).toMatchObject({ ok: true });
   });
 });
+
+describe("frame reads never carry the shell's OAuth client id", () => {
+  it("strips createdVia and lastUpdatedVia from vault.query and vault.note answers", async () => {
+    const stamped = { id: "n1", path: "Parachute/Reports/tally", tags: ["applet-report"], createdVia: "key:client-secret-id-2", lastUpdatedVia: "key:client-secret-id-2" };
+    const { ask, deps } = setup(false);
+    deps.client = () => ({ queryNotes: vi.fn(async () => [stamped]), getNote: vi.fn(async () => stamped) }) as unknown as ReturnType<HostDeps["client"]>;
+    const listed = (await ask("vault.query", PARAMS["vault.query"]))?.result;
+    const single = (await ask("vault.note", { vault: "kitchen", id: "n1" }))?.result;
+    expect(JSON.stringify(listed)).not.toContain("client-secret-id");
+    expect(JSON.stringify(single)).not.toContain("client-secret-id");
+    expect(listed).toEqual([{ id: "n1", path: "Parachute/Reports/tally", tags: ["applet-report"] }]);
+  });
+});
