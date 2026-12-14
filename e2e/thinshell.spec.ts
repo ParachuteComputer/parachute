@@ -78,7 +78,7 @@ test("a way back: a record that doesn't load gives Parachute's own, a calm line 
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(list.getByRole("link", { name: /Cook mode/ })).toBeVisible();
-  // (the line's Settings opens the page with the bundle's choice: You, where Your bar is)
+  // (the line's Settings opens the page with the bundle's choice: You, where Your setup is)
   await ui(page).getByRole("link", { name: "Settings" }).first().click();
   await expect(page).toHaveURL(/\/settings\/you$/);
   await expect(page.getByRole("heading", { name: "Your setup" })).toBeVisible();

@@ -67,7 +67,7 @@ test("hostile: a record can't widen its sources with every hub or a star inside 
   await expect(ui(page).getByRole("link", { name: /Cook mode/ })).toHaveCount(0);
 });
 
-test("Settings → Your bar: choose between Parachute's own and a bundle record; this device opens it, and a new one does too", async ({ page }) => {
+test("Settings → Your setup: choose between Parachute's own and a bundle record; this device opens it, and a new one does too", async ({ page }) => {
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/kitchen-table", content: "an app", tags: ["parachute-bundle"], metadata: { bundle: {
     contract: 1, id: "kitchen-table", name: "Kitchen table", note: "just the recipes", sources: [{ vault: VAULT, applet: "Applets/Recipes" }] } } });
   await start(page);

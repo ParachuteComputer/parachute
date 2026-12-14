@@ -1,4 +1,4 @@
-// The bar, in Settings → Your bar (T-476, Aaron 11-23 via Uni: "I'd also like to be able to select what gets pinned
+// The bar, in Settings → Your setup (T-734; Your bar in T-476, Aaron 11-23 via Uni: "I'd also like to be able to select what gets pinned
 // to the menu bar. Which should be updating the Bundle as we go right?"). Pin, unpin and move, written to the open
 // bundle's record in the home vault, so every device of the person's follows; a bundle someone else offers is copied
 // into one of the person's own first.
@@ -15,7 +15,7 @@ const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 // (the open setup's record, under whichever name it has)
 const barOfRecord = async () => { const r = await setupRecord("start"); return r && setupBody(r)?.bar as { vault: string; applet: string }[] | undefined; };
 
-test("Settings → Your bar: pin applets to the bar, move and unpin them; the bundle record holds the bar", async ({ page }) => {
+test("Settings → Your setup: pin applets to the bar, move and unpin them; the setup record holds the bar", async ({ page }) => {
   await page.goto("/settings/you");
   const onBar = page.getByRole("group", { name: "On the bar" });
   // Parachute's own starting layout: Vault, the bundle's own place, and no pins yet

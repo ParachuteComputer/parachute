@@ -786,8 +786,9 @@ async function changeBundle(change: (was: Record<string, unknown>) => Record<str
   const app = openBundleNow();
   const c = clientFor(home);
   const rows = await bundleRows(c);
-  const found = rows.find((r) => (app.noteId ? r.row.id === app.noteId : atFolder(r.row.path, app.id))) ?? null;
-  if (app.noteId && !found) throw new Error("The setup's record is gone; read it again.");
+  // the record this device read, else the one of its id there now (the one read may since be gone, deleted on another
+  // device and written again, or by itself here): a change goes to the record that is there, or makes one
+  const found = (app.noteId ? rows.find((r) => r.row.id === app.noteId) : undefined) ?? rows.find((r) => atFolder(r.row.path, app.id)) ?? null;
   // a default's record says only what changes, and its name (a build from before 11-20 reads no record without one):
   // the rest stays the default's (shell/bundles.ts)
   const body = change(found && plain(found.body) ? found.body : { contract: 1, id: app.id, name: app.name });

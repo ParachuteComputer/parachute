@@ -122,6 +122,20 @@ describe("writing a setup record", () => {
     expect(v.records.get(rec_.id)!.body).toContain("- On your bar: Vault\n");
   });
 
+  it("the record this device read is gone, and another is there of its id (written again meanwhile): the change goes to that one", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34));
+    const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+    const app = v.plant({ path: "Applets/Capture", body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags, fields: { ...r.fields, slug: "capture" } });
+    const was = v.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }] } });
+    await readSettings();
+    expect(openBundleNow().noteId).toBe(was.id);
+    v.records.delete(was.id);
+    const now = v.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }] } });
+    await pinApplet(rec.key, app.id, true);
+    expect(setups(v).map((x) => x.id)).toEqual([now.id]);
+    expect((v.records.get(now.id)!.fields.bar as { applet?: string }[]).map((p) => p.applet)).toEqual([undefined, "Applets/Capture"]);
+  });
+
   it("a record written meanwhile (by itself on this device, or by another device): the change goes into it, not a refusal", async () => {
     const v = on(fakeV34(ORIGIN, "home", 34, { unknown: ["parachute/setup"] }));
     const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
