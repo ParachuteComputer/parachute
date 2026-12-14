@@ -3,7 +3,7 @@ import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
 import { openLinkOut, progressWords, type Progress } from "../shell/device";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { List } from "../kit/parts";
@@ -248,9 +248,32 @@ function VaultsToAdd({ hub, name }: { hub: string; name: string }) {
 }
 
 /** A group of Settings: a title, and the sections under it (each with its own small heading). Hidden while none of its
- *  sections shows (styles.css). */
+ *  sections shows, and a small heading whose list is empty with it: told by a class, never by `:has()`, which the
+ *  Daylight DC-1's older WebView drops whole (styles.css; kit/oldWebviewCss.test.ts reads the shell's sheet too). */
 function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return <div className="settings-group" role="group" aria-labelledby={id}><h2 id={id}>{title}</h2>{children}</div>;
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const look = () => tidyGroup(el);
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+    return () => watch.disconnect();
+  }, []);
+  return <div ref={box} className="settings-group" role="group" aria-labelledby={id}><h2 id={id}>{title}</h2>{children}</div>;
+}
+/** Hide a group with nothing in it but its title (and section places not yet drawn), and a small heading whose list
+ *  under it is empty. Only changes a class when it differs, so the observer settles. */
+export function tidyGroup(el: HTMLElement) {
+  const blank = (c: Element) => c.tagName === "H2" || (c.classList.contains("bundle-section-place") && !c.childElementCount && !c.getAttribute("style"));
+  const empty = [...el.children].every(blank);
+  if (el.classList.contains("settings-group-empty") !== empty) el.classList.toggle("settings-group-empty", empty);
+  for (const h of el.querySelectorAll<HTMLElement>(".settings-sub")) {
+    const next = h.nextElementSibling;
+    const hide = !!next && next.matches("ul.plain") && !next.childElementCount;
+    if (h.hidden !== hide) h.hidden = hide;
+  }
 }
 
 /** What decides which sections for the person's key show (settingsShown.ts), read for this screen. */

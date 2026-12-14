@@ -9,7 +9,7 @@ export function CircleTicks({ circles, ticked, onChange }: { circles: readonly C
     <fieldset className="plain pick-ticks">
       <legend>Which of your Techne circles may it use?</legend>
       {circles.map((c) => (
-        <label key={c.id} className="line"><span><input type="checkbox" checked={ticked.includes(c.id)} onChange={() => flip(c.id)} /> «{c.name}»</span></label>
+        <label key={c.id} className="line"><span className="check"><input type="checkbox" checked={ticked.includes(c.id)} onChange={() => flip(c.id)} /> «{c.name}»</span></label>
       ))}
       <p className="small quiet">Only the circles you tick. Its names for them are its own.</p>
     </fieldset>

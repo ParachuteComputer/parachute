@@ -1347,7 +1347,7 @@ export default function AppletScreen() {
   const shownName = entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : undefined;
   const shownGlyph = entry ? entry.manifest.glyph : loaded.state === "newer" ? loaded.entry.manifest.glyph : "·";
   // `full`: the running applet's own menu, drawn by that screen; any other screen's menu is Pin and Settings
-  const shell = (body: React.ReactNode, full = false) => <main className="screen applet-screen"><Bar title={shownName ? `${shownGlyph} ${shownName}${theirsLabel}` : "Applet"}
+  const shell = (body: React.ReactNode, full = false) => <main className={`screen applet-screen${full && device.docked ? " applet-docked" : ""}`}><Bar title={shownName ? `${shownGlyph} ${shownName}${theirsLabel}` : "Applet"}
     named={shownName} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={full || pinChoice ? () => setMenu(true) : undefined} />
     {pinError && <p className="error" role="alert">{pinError}</p>}
     {/* one the person's AI just made, on the bar as New: one quiet line answers it, Pin or Not now */}

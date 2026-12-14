@@ -171,7 +171,7 @@ function MakeVault() {
         <fieldset className="plain">
           <legend>Who is it for?</legend>
           {AUDIENCES.map((a) => (
-            <label key={a.id} className="line"><span>
+            <label key={a.id} className="line"><span className="check">
               <input type="radio" name="who" checked={who === a.id} onChange={() => { setWho(a.id); setError(null); }} /> {a.label}
               <span className="quiet small"> · {a.hint}</span>
             </span></label>

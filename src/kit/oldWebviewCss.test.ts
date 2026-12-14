@@ -83,3 +83,24 @@ describe("the CSS inside every applet frame, on an older WebView (Daylight DC-1)
     expect(asOldWebView(css)).not.toMatch(/:has\(|color-mix\(|light-dark\(|\d[dsl]v(?:h|w|i|b|min|max)\b/i);
   });
 });
+
+// The shell's own sheets (T-734): the bar, the sidebar, the group panel, Settings, the recorder's dock. The Daylight
+// DC-1 draws the shell in the same old WebView, so the shell holds to the same rules, with no known :has() at all:
+// each layout that once read the page with :has() is told by a class the shell sets (Settings' Group, the applet
+// screen's `applet-docked`, `.line-wrap`, `span.check`).
+describe("the shell's own CSS, on an older WebView (Daylight DC-1)", () => {
+  const sheets = ["src/styles.css", "src/shell/media-viewer.css"] as const;
+  it.each(sheets)("%s: no :has() at all", async (file) => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(join(process.cwd(), file), "utf8");
+    expect(css.length).toBeGreaterThan(file === "src/styles.css" ? 20_000 : 100);
+    expect(unguardedModernCss(css).filter((f) => f.what === "has").map((f) => `${f.where} { ${f.text} }`)).toEqual([]);
+    // not even guarded: the shell has no layout that waits on a newer WebView
+    expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/:has\(/);
+  });
+  it.each(sheets)("%s: no unguarded color-mix(), light-dark() or dvh/svh/lvh", async (file) => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(join(process.cwd(), file), "utf8");
+    expect(unguardedModernCss(css).map((f) => `${f.what}: ${f.where} { ${f.text} }`)).toEqual([]);
+  });
+});

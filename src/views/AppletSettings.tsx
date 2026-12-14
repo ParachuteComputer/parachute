@@ -155,7 +155,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
     const a = entryOf(subject);
     const r = grants.record(subject);
     return (
-      <li key={subject} className="line">
+      <li key={subject} className={a ? "line line-wrap" : "line"}>
         <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">{a?.parent ? `part of ${a.parent.name}, ` : ""}in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
         <button type="button" className="quiet-button" onClick={() => revoke(subject, id, a)}>Revoke</button>
         {a && (a.services.length > 0 || a.servicesError) && <AppletServices subject={subject} entry={a} />}

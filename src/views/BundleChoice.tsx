@@ -79,19 +79,19 @@ export default function BundleChoice() {
       {choose && !fresh && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Which bar opens</legend>
         {order.map((a) => (
-          <label key={a.id} className="line"><span><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
+          <label key={a.id} className="line"><span className="check"><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
         ))}
         {others_.map(({ v, b }) => (
-          <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
+          <label key={`${v.key} ${b.id}`} className="line"><span className="check"><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
         ))}
       </fieldset>}
       {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bar kept in another vault makes that vault your main vault." : ""}</p>}
       {/* someone else's bundle: its first screen is theirs, as its bar is */}
       {!bundle.live && !fresh && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Opens on</legend>
-        <label className="line"><span><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true"><Glyph g={homeFace(bundle).glyph} /></span> <b>{homeFace(bundle).name}</b></span></label>
+        <label className="line"><span className="check"><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true"><Glyph g={homeFace(bundle).glyph} /></span> <b>{homeFace(bundle).name}</b></span></label>
         {firsts.map((p) => (
-          <label key={`${p.vault}/${p.noteId}`} className="line"><span><input type="radio" name="opens-on" checked={now === keyOf(p)} onChange={(e) => opensOn(e, p)} /> <span aria-hidden="true"><Glyph g={p.glyph} /></span> <b>{p.name}</b></span></label>
+          <label key={`${p.vault}/${p.noteId}`} className="line"><span className="check"><input type="radio" name="opens-on" checked={now === keyOf(p)} onChange={(e) => opensOn(e, p)} /> <span aria-hidden="true"><Glyph g={p.glyph} /></span> <b>{p.name}</b></span></label>
         ))}
       </fieldset>}
       {/* what is on the open bundle's bar: move, unpin, pin another (BarSettings.tsx) */}
@@ -101,7 +101,7 @@ export default function BundleChoice() {
         <fieldset className="plain">
           <legend className="settings-sub">Main vault</legend>
           {mine.map((v) => (
-            <label key={v.key} className="line"><span><input type="radio" name="home" checked={home.key === v.key} onChange={() => { void chooseMain(v).then((said) => { if (said) setError(said); }); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
+            <label key={v.key} className="line"><span className="check"><input type="radio" name="home" checked={home.key === v.key} onChange={() => { void chooseMain(v).then((said) => { if (said) setError(said); }); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
           ))}
         </fieldset>
       )}
