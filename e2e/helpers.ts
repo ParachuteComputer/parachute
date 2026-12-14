@@ -248,7 +248,7 @@ export async function bundleOf(): Promise<{ id: string; body: Record<string, any
 
 /** What a chat AI with the Parachute MCP would write to change the bar or the home: the open setup's record (the
  *  person's record of Parachute's own starting layout, `start`), made or replaced. */
-export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[] }) {
+export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[]; groups?: unknown[] }) {
   const app = { contract: 1, id: "start", name: "Parachute's own", ...parts };
   // (the app's own record of it, under whichever name: changed, never a second made beside it)
   const n = await setupRecord("start");

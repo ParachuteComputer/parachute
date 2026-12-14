@@ -97,8 +97,14 @@ export function GroupPanel({ group, members, anchor, faceOf, here, onClose, onHo
     const a = anchor.getBoundingClientRect(), w = el.offsetWidth, vw = document.documentElement.clientWidth;
     setLeft(Math.round(Math.max(12, Math.min(vw - w - 12, a.left + a.width / 2 - w / 2))));
   }, [anchor, members.length]);
-  // the first tile takes focus, so a keyboard goes on from the spot into the panel
-  useEffect(() => { box.current?.querySelector<HTMLElement>(".group-tile")?.focus({ preventScroll: true }); }, []);
+  // the first tile takes focus once the panel is placed (hidden until then, it can't), so a keyboard goes on from the
+  // spot into the panel
+  const focused = useRef(false);
+  useEffect(() => {
+    if (left === null || focused.current) return;
+    focused.current = true;
+    box.current?.querySelector<HTMLElement>(".group-tile")?.focus({ preventScroll: true });
+  }, [left]);
   const keys = (e: React.KeyboardEvent) => {
     const tiles = [...(box.current?.querySelectorAll<HTMLElement>(".group-tile") ?? [])];
     const i = tiles.indexOf(document.activeElement as HTMLElement);
