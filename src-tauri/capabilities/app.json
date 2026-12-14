@@ -97,6 +97,9 @@
     "allow-push-status",
     "allow-push-setup",
     "allow-push-register",
+    "allow-push-door",
+    "allow-push-sender-endpoint",
+    "allow-notify-senders",
     "allow-push-signals"
   ]
 }
