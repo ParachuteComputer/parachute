@@ -27,6 +27,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__; });
 
 describe("what a notification says", () => {
+  it("lists the senders the shell holds, each with Send test", async () => {
+    const door = { kind: "door", origin: "https://door.example", gateway: "https://door.example/push/", subject: "Z2lkLW9mLWRvb3I", name: "Mail", me: "a".repeat(64), detail_ceiling: "sender" };
+    answers = { push_status: () => ({ ...status("sender"), senders: [door] }) };
+    render(<NotifySettings />);
+    expect(await screen.findByText("Mail")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send test" })).toBeTruthy();
+  });
   it("shows the device's detail and sets it on the phone when another is picked", async () => {
     let detail = "sender";
     answers = { push_status: () => status(detail), push_setup: (a) => { detail = String(a?.detail); return status(detail); } };

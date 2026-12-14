@@ -58,7 +58,7 @@ export default function NotifySettings() {
   const ds = s.distributors ?? [];
   const using = ds.find((d) => d.id === s.distributor);
   const detail: Detail = isDetail(s.detail) ? s.detail : "sender";
-  const senders = outcome?.senders ?? [];
+  const senders = s.senders ?? [];
   return (
     <section className="card" aria-labelledby="s-notify">
       <h3 id="s-notify">Notifications while closed</h3>

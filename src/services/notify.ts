@@ -88,7 +88,7 @@ export async function notifyEntries(): Promise<{ entries: NotifyEntry[] | null; 
  *  applets ask to tell the person something, and each gateway that didn't take this phone, with why. `off`: applets ask,
  *  and the phone's notifications for Parachute are off (the person said no to the one question, or turned them off
  *  since): Settings says so and opens the phone's switch, since Parachute never asks again by itself. */
-export type NotifyOutcome = { unread: string[]; noKey: boolean; asking: number; failed: { gateway: string; why: string }[]; error?: string; off?: boolean; senders?: Sender[] };
+export type NotifyOutcome = { unread: string[]; noKey: boolean; asking: number; failed: { gateway: string; why: string }[]; error?: string; off?: boolean };
 let outcome: NotifyOutcome | null = null;
 const outcomeListeners = new Set<() => void>();
 export const notifyOutcome = () => outcome;
@@ -115,6 +115,8 @@ export type PushStatus = {
   heard?: Record<string, number>;
   /** The doors Rust registered with (notify.rs `DoorKept`). */
   doors?: { gateway: string }[];
+  /** The senders Rust holds now (the last `notify_senders`): Settings lists them, with Send test. */
+  senders?: Sender[];
   available: boolean;
   /** Installed UnifiedPush distributors (package names) and the one in use. */
   distributors?: { id: string; name: string }[];
@@ -219,7 +221,7 @@ export function syncNotify(): Promise<void> {
     let senders: Sender[] = [];
     const told = (error?: string) => {
       outcome = { unread: read?.unread ?? [], noKey: read?.noKey ?? false, asking: askingCount(read?.entries ?? null, senders.length ? senders : read?.doors ?? []), failed,
-        ...(error ? { error } : {}), ...(off ? { off } : {}), senders };
+        ...(error ? { error } : {}), ...(off ? { off } : {}) };
       outcomeListeners.forEach((f) => f());
     };
     try {

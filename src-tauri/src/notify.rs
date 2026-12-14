@@ -698,9 +698,11 @@ fn doors_path<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, Stri
 }
 
 /// The phone's push state: the distributors installed (ntfy, …), the one in use, whether it gave an endpoint, the
-/// fallback listener's switch, and the gateways registered with. Desktop: `{ available: false }`.
+/// fallback listener's switch, the gateways registered with, and the senders the last `notify_senders` kept (Settings
+/// lists them, with Send test). Desktop: `{ available: false }`.
 #[tauri::command]
-pub async fn push_status<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
+pub async fn push_status<R: Runtime>(app: AppHandle<R>, senders: State<'_, SenderState>) -> Result<Value, String> {
+    let senders = senders.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let kept: Vec<Kept> = crate::services::read_json(&kept_path(&app)?);
     let registered: Vec<Value> = kept.iter().map(|k| json!({ "gateway": k.gateway, "relay": k.relay })).collect();
     let doors: Vec<DoorKept> = crate::services::read_json(&doors_path(&app)?);
@@ -711,11 +713,12 @@ pub async fn push_status<R: Runtime>(app: AppHandle<R>) -> Result<Value, String>
         v["available"] = json!(true);
         v["registered"] = json!(registered);
         v["doors"] = json!(doors);
+        v["senders"] = json!(senders);
         Ok(v)
     }
     #[cfg(not(target_os = "android"))]
     {
-        Ok(json!({ "available": false, "registered": registered, "doors": doors, "note": "Notifications while the app is closed are Android only for now." }))
+        Ok(json!({ "available": false, "registered": registered, "doors": doors, "senders": senders, "note": "Notifications while the app is closed are Android only for now." }))
     }
 }
 
