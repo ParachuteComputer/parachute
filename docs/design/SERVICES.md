@@ -75,13 +75,15 @@ applet still opens, and reaches no service; its settings page says why):
   | 20002 | typing | |
   | 30023 | articles (it can replace yours) | the one addressable kind an applet may declare (below); a new one with the `d` of an article the person wrote elsewhere replaces it |
   | 9007 | make rooms | NIP-29: the relay makes the room, with the person as its admin. Not with `rooms` (a new room's id isn't one of them): such a declaration is refused whole |
-  | 9000 | add people and set their roles | NIP-29: in the room its one `h` tag names (with `rooms`, one of them); the relay takes it only from that room's admins |
-  | 9002 | change a room's name, settings or archive state | NIP-29: as 9000 |
+  | 9000 | add people and set their roles, admin included | NIP-29: in the room its one `h` tag names (with `rooms`, one of them); the relay takes it only from that room's admins |
+  | 9002 | change a room's name, who can see and join it, or whether it is archived | NIP-29: as 9000 |
 
   Room admin (9007, 9000, 9002) is said on a line of its own, never as posts, and stressed: "manage rooms as you there:
-  make rooms, add people and set their roles, and change a room's name, settings or archive state" (with `rooms`,
+  make rooms; add people and set their roles, admin included; and change a room's name, who can see and join it, or whether it is archived" (with `rooms`,
   "there, only in «Garden» (garden), named by the applet"); the card's face says "Manages rooms as you on <host> (your
-  everyday key): …". Each adds or changes, never removes, and the relay takes it only from someone allowed to. The
+  everyday key): …". Each adds or changes, never removes, and the relay takes it only from someone allowed to. "Admin
+  included" is said because an admin it adds (any key) may then do what the applet can't: remove people, delete posts
+  or the room. The
   rest of running a room stays denied (below): removing someone (9001), deleting others' posts (9005), deleting a room
   (9008), invite codes (9009). An app before level 20 refuses these kinds, and with them every service the applet
   declares, so an applet that declares one says `needs: 20` (VERSIONS.md; `scripts/check-applet.ts` asks for it).

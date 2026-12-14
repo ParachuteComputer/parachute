@@ -111,8 +111,8 @@ services:
 `publish` names any kind the applet needs (a note is 1, a comment 1111); the card says each, the five above and
 articles (30023) in words, any other by its number. Only those five stay in its rooms; any other kind goes anywhere on
 the relay, and the card says so. Room admin on a NIP-29 relay may be declared too, on a line of its own on the card:
-making rooms (9007, not with `rooms`), adding people and setting their roles (9000) and changing a room's name,
-settings or archive state (9002); it says `needs: 20`. Of the addressable kinds (30000–39999) only articles may be declared. A few the app never signs, declared or not, because they would hand over the
+making rooms (9007, not with `rooms`), adding people and setting their roles, admin included (9000), and changing a room's name,
+who can see and join it, or whether it is archived (9002); it says `needs: 20`. Of the addressable kinds (30000–39999) only articles may be declared. A few the app never signs, declared or not, because they would hand over the
 person's identity, money or an authority they hold: the profile, contacts and relay lists, plain-text DMs, labels,
 sign-ins, wallets, zaps, bids and paid jobs, the rest of room admin (removing people, deleting others' posts or a room, invite codes), relay and community admin, git maintainers' status, settings sets,
 Buzz's commands, and the app's own approvals. A declaration that names one is refused.

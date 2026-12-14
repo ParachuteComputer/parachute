@@ -114,12 +114,12 @@ describe("the face keeps every stressed line's facts", () => {
     const { g, folder } = grantFor("rooms", (f) => ({ ...f, services: [{ id: "r", kind: "nostr-relay", url: "wss://buzz.example.org", publish: [9, 7, 5, 40003, 20002, 9007, 9000, 9002] }] }));
     const t = faceTexts(holds(g, folder, trusted));
     expect(t).toContain("As you on buzz.example.org (your everyday key): posts messages, reactions, edits and typing in your rooms, and deletes what you posted. What it reads can go there.");
-    expect(t).toContain("Manages rooms as you on buzz.example.org (your everyday key): makes rooms, adds people and sets their roles, and changes a room's name, settings or archive state.");
+    expect(t).toContain("Manages rooms as you on buzz.example.org (your everyday key): makes rooms; adds people and sets their roles, admin included; and changes a room's name, who can see and join it, or whether it is archived.");
     expect(faceOf(g, folder, trusted).lines.find((l) => l.lead.startsWith("Manages rooms"))?.risky).toBe(true);
     const garden = grantFor("rooms", (f) => ({ ...f, services: [{ id: "r", kind: "nostr-relay", url: "wss://buzz.example.org", publish: [9000, 9002], rooms: [{ id: "garden", name: "Garden" }] }] }));
     const gt = faceTexts(holds(garden.g, garden.folder, trusted));
     expect(gt).toContain("As you on buzz.example.org (your everyday key): signs in. What it reads can go there.");
-    expect(gt).toContain("Manages rooms as you on buzz.example.org (your everyday key), only in «Garden» (garden), named by the applet: adds people and sets their roles, and changes a room's name, settings or archive state.");
+    expect(gt).toContain("Manages rooms as you on buzz.example.org (your everyday key), only in «Garden» (garden), named by the applet: adds people and sets their roles, admin included; and changes a room's name, who can see and join it, or whether it is archived.");
     // an applet without room admin: the face as it was
     const plain = grantFor("rooms", (f) => ({ ...f, services: [{ id: "r", kind: "nostr-relay", url: "wss://buzz.example.org", publish: [9, 7, 5] }] }));
     expect(faceTexts(holds(plain.g, plain.folder, trusted)).join("\n")).not.toContain("Manages rooms");
