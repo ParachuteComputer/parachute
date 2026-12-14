@@ -8,7 +8,7 @@ import { COMPONENT_TAG, componentNewer, parseComponent } from "./component";
 import { fileModule, fileName, filesFolder, filesOf, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId } from "./imports";
 import { readPointers } from "./pointers";
 import { fullComponent, refreshComponents } from "./useComponents";
-import { keptClientFor } from "../vault/client";
+import { clientFor, keptClientFor } from "../vault/client";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { originOf, listVaults, type VaultRecord } from "../vault/store";
 import { whoseOf } from "../vault/whose";
@@ -67,8 +67,10 @@ export async function readFiles(rec: VaultRecord, source: string, path: string, 
   return { ok: true, imports: out };
 }
 
-export async function readImports(rec: VaultRecord, source: string, path?: string): Promise<ImportsRead> {
-  const [parts, files] = await Promise.all([readComponentImports(rec, source), path ? readFiles(rec, source, path) : Promise.resolve({ ok: true as const, imports: [] })]);
+export async function readImports(rec: VaultRecord, source: string, path?: string, opts?: { fresh?: boolean }): Promise<ImportsRead> {
+  const fresh = !!opts?.fresh;
+  const list = fresh ? (folder: string) => clientFor(rec).queryNotes({ pathPrefix: folder, limit: FOLDER_READ, includeContent: true }) : undefined;
+  const [parts, files] = await Promise.all([readComponentImports(rec, source, fresh), path ? readFiles(rec, source, path, list) : Promise.resolve({ ok: true as const, imports: [] })]);
   if (!parts.ok) return parts;
   if (!files.ok) return files;
   return { ok: true, imports: [...parts.imports, ...files.imports] };
@@ -82,7 +84,7 @@ export const IMPORT_DEPTH = 2;
  *  list, each once, so the frame's import table holds them all and the applet's composite hash covers every one: a
  *  change to a component it imports through another asks again. A cycle, a third level, or two different components
  *  under one id refuse the applet, saying which. */
-async function readComponentImports(rec: VaultRecord, source: string): Promise<ImportsRead> {
+async function readComponentImports(rec: VaultRecord, source: string, fresh = false): Promise<ImportsRead> {
   const out: Imported[] = [];
   const pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null } = { list: null };
   const walk = async (from: VaultRecord, code: string, chain: string[]): Promise<{ ok: false; error: string; newer?: true } | null> => {
@@ -95,7 +97,7 @@ async function readComponentImports(rec: VaultRecord, source: string): Promise<I
     for (const id of ids) {
       if (chain.includes(id)) return { ok: false, error: `${[...chain, id].map((x) => `«${x}»`).join(" imports ")}: an import can't come back round` };
       if (chain.length >= IMPORT_DEPTH) return { ok: false, error: `«${chain[chain.length - 1]}» imports components itself, and imports go ${IMPORT_DEPTH} levels deep at most (${[...chain, id].join(" › ")})` };
-      const got = await readOne(rec, from, id, pointerList, who);
+      const got = await readOne(rec, from, id, pointerList, who, fresh);
       if (!got.ok) return got;
       const had = out.find((i) => i.id === id);
       if (had && had.hash !== got.imported.hash) return { ok: false, error: `two different components are imported as «${id}» (from ${had.vault} and ${got.imported.vault}); keep one` };
@@ -113,8 +115,8 @@ async function readComponentImports(rec: VaultRecord, source: string): Promise<I
 /** One component by its id, as `rec` (the vault of what imports it) finds it: its own, else a pointer in the home vault.
  *  `own`: it is in the applet's vault (`host`). `who`: what imports it, as its refusal names it ("it", the applet; or
  *  «card», a component it imports). */
-async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null }, who = "it"): Promise<{ ok: true; imported: Imported; rec: VaultRecord } | { ok: false; error: string; newer?: true }> {
-  const read = await refreshComponents(rec).catch(() => null);
+async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null }, who = "it", fresh = false): Promise<{ ok: true; imported: Imported; rec: VaultRecord } | { ok: false; error: string; newer?: true }> {
+  const read = await refreshComponents(rec, fresh).catch(() => null);
   const own = read?.state === "ok" ? read : null;
   const listed = own?.entries.find((c) => c.component.id === id);
   // from a listing without code (the vault is someone else's): read that one in full
@@ -134,7 +136,7 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   const whose = whoseOf(from);
   if (whose === "theirs" && from.key !== rec.key) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings` };
   let n: Note | null;
-  try { n = await keptClientFor(from).getNote(p.record); } catch { return { ok: false, error: `${p.vault} can't be reached right now, so «${id}» can't be checked` }; }
+  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return { ok: false, error: `${p.vault} can't be reached right now, so «${id}» can't be checked` }; }
   if (!n) return { ok: false, error: `«${id}» is gone from ${p.vault}` };
   const ext = String((n as { extension?: string }).extension ?? "md").replace(/^\./, "").toLowerCase();
   const body = n.content ?? "";

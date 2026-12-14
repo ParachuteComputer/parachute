@@ -105,7 +105,8 @@ async function main() {
   }
   const port = await freePort();
   const server = await preview({ configFile: CONFIG, logLevel: "error", preview: { port, strictPort: true, host: "127.0.0.1" } });
-  const browser = await chromium.launch();
+  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  const browser = await chromium.launch(executablePath ? { executablePath } : undefined);
   const cells = allCells(themes, viewports, states);
   if (shots) mkdirSync(resolve(shots), { recursive: true });
   const results: CellResult[] = new Array(cells.length);

@@ -103,14 +103,18 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
     for (const k of novel) { seen.current.add(k); if (added) fresh.current.add(k); }
   }
   last.current = keys;
+  const hasMarks = rows.some((r) => typeof r.check === "boolean" || !!r.glyph);
+  const hasLabel = !!label && !hideLabel;
+  const listCls = ["pa-list", hasMarks && "pa-has-marks", hasLabel && "pa-has-label"].filter(Boolean).join(" ");
   return (
-    <section className="pa-list" aria-label={typeof label === "string" ? label : undefined}>
+    <section className={listCls} aria-label={typeof label === "string" ? label : undefined}>
       {label && <h3 className={hideLabel ? "pa-list-label pa-unseen" : "pa-list-label"}>{label}</h3>}
       <ul>
         {rows.map((r, i) => {
           const data = Object.fromEntries(Object.entries(r.data ?? {}).filter(([k]) => /^[a-z][a-z0-9-]*$/.test(k)).map(([k, v]) => [`data-${k}`, v]));
-          const cls = `pa-row${r.strong ? " pa-strong" : ""}`;
           const ticks = typeof r.check === "boolean";
+          const hasMark = ticks || !!r.glyph;
+          const cls = ["pa-row", hasMark && "pa-has-mark", r.strong && "pa-strong", r.go && "pa-has-go"].filter(Boolean).join(" ");
           const inner = (
             <>
               {ticks ? <span className={`pa-row-mark pa-check${r.check ? " pa-on" : ""}`} aria-hidden="true">{r.check ? "✓\ufe0e" : ""}</span>

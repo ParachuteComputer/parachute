@@ -7,6 +7,8 @@
 // kind too, so the same bytes run another way (an extension changed, nothing else) ask again (`codeHash`).
 
 import { sha256Hex } from "./needs.ts";
+import { scanImports, stringsAfter } from "./imports.ts";
+import { withoutComments } from "../kit/conformance.ts";
 import { updateLine } from "./level.ts";
 import { PART_LEVEL } from "./kits/partLevel.ts";
 import { inlineScript } from "./srcdoc.ts";
@@ -119,6 +121,13 @@ export async function prepare(source: string, kind: CodeKind, cache: CompileCach
  * export rendered into #root.
  */
 const FAILURE = String.raw`(function () {
+  // mark <html> while #root is empty so frameCss.ts FRAME_PAGE skips the column before first render without :has()
+  var rootEl = document.getElementById("root");
+  if (rootEl && document.documentElement && document.documentElement.classList) {
+    var syncRoot = function () { document.documentElement.classList.toggle("pa-empty-root", !rootEl.firstChild); };
+    syncRoot();
+    if (typeof MutationObserver === "function") new MutationObserver(syncRoot).observe(rootEl, { childList: true });
+  }
   // what it asked of the kit that this app doesn't have (the loader notes it). A part's name (capitalised, or a hook: useX; not in this
   // build's PART_LEVEL) says this Parachute has no such part: true of a misspelled or invented one (Modal), and of a
   // newer part an applet used without saying needs, which only the AI that wrote it can tell apart and fix. Any other
@@ -235,18 +244,20 @@ const LOADER_TAIL = String.raw`
   }).catch(function (e) { begun = true; fail(e, "compile"); });
 })();`;
 
-// comments out (a brace or a word in one doesn't count), in one pass that keeps strings: a "/*" or "//" inside a string
-// or a line comment is not a comment's start
-const withoutComments = (code: string) => code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_m: string, s: string | undefined) => s ?? " ");
 /** Does this module import the `Note` part (by name, or the whole kit as a namespace)? Then its frame gets the note renderer. */
 export const usesNote = (code: string) => {
-  const source = withoutComments(code);
-  return /import\s*(?:\*\s*as\s+\w+|[^;]*\{[^}]*\bNote\b[^}]*\})\s*from\s*["']parachute["']/.test(source) || /import\s+[\w$]+\s*(?:,[^;]*)?from\s*["']parachute["']/.test(source);
+  for (const { clause, source } of scanImports(withoutComments(code))) {
+    if (source !== "parachute" || /^type(?:\s|\{)/.test(clause)) continue;
+    const braces = /\{([^}]*)\}/.exec(clause);
+    if (braces && /\bNote\b/.test(braces[1])) return true;
+    if (clause.replace(/\{[^}]*\}/, "").trim()) return true;
+  }
+  return false;
 };
 
 /** Does this module import `yaml`? Then its frame gets the YAML parser (kits/yamlEntry.ts, kits/kitFor.ts); no other
  *  frame carries it. */
-export const usesYaml = (code: string) => /(?:\bfrom|\bimport)\s*(?:\(\s*)?["']yaml["']/.test(withoutComments(code));
+export const usesYaml = (code: string) => stringsAfter(code, String.raw`\bfrom\s*|\bimport\s*\(?\s*`).includes("yaml");
 
 /** The page a TSX/JSX applet runs as: a root, React, the components it imports, then its module. `reactSource` sets
  *  `window.__ParachuteModules` (and `window.__ParachuteYaml` when it imports yaml: kits/kitFor.ts). `name`: the
