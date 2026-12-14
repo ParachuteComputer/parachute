@@ -7,7 +7,7 @@ the Parachute app reads the record, shows the person what it asks for, and runs 
 **Single source of truth.** This guide (`docs/WRITE-AN-APPLET.md`) and the parts reference ([PARTS.md](PARTS.md)) are the
 single source of truth for building applets. A Parachute hub's `docs` tool (`docs {topic: "build/make-an-applet"}`) and
 `pages-and-applets` skill sync from them (`e2e/airecipe.spec.ts` checks the served recipe in the app). **Vocabulary:**
-**theme** (tokens) → **parts** (the kit) → **components** (vault records) → **applets** (screens) → **bundles** (which
+**theme** (tokens) → **parts** (the kit) → **components** (vault records) → **applets** (screens) → **setups** (which
 applets, where); styles use **theme tokens** and **your own CSS**. **Changing one:** read the record, then
 `update-record` with `body_edit` (or `body`) for the code. A hub's `fields` merge at **any depth** (RFC 7386: nested
 objects merge, a list is replaced whole, `null` removes a key). An older pre-0.9.2 / pre-Schema-34 hub merges one level
@@ -69,7 +69,7 @@ paths into four protected tiers:
 
 - **Tier 0 (Vault Engine):** `.parachute/**` — hard refused everywhere (read and write, manifest and runtime).
 - **Tier 1 (Sealed Trust):** `Parachute/Approvals/**`, `Parachute/Allowed/**`, `Parachute/Keys`, `Parachute/Approved/**` — shell-only; never readable or writable by any applet (including Vault).
-- **Tier 2 (Shell Config & Code):** `Parachute/Settings`, `Parachute/Theme`, `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`, `Parachute/Applets/**`, `Parachute/Components/**`, `Parachute/From/**`, `Parachute/Receipts/**`, plus legacy `Applets/**` and `Components/**` — shell-managed; ordinary sealed applets cannot request, read, or write these.
+- **Tier 2 (Shell Config & Code):** `Parachute/Settings`, `Parachute/Theme`, `Parachute/Setups/**`, `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`, `Parachute/Applets/**`, `Parachute/Components/**`, `Parachute/From/**`, `Parachute/Receipts/**`, plus legacy `Applets/**` and `Components/**` — shell-managed; ordinary sealed applets cannot request, read, or write these.
 - **Tier 3 (Applet Data & Views):** `Parachute/Settings/<Name>` (and legacy alias `Settings/<Name>`) one named settings record, never folder-wide `Settings/` or `Parachute/Settings/`. A `Parachute/Settings/<Name>` rule must name this applet (its `name` or `slug`; `id` on an older hub); a legacy `Settings/<Other>` rule still loads, as in 0.9.0, and its card stresses it as another note it reads and changes. Plus `Parachute/Views/<type>/**` for Vault's saved views. A folder of the person's own inside `Settings/` (`Settings/Home/`) is theirs, like any folder.
 
 No applet can change a code note (HTML, TSX, JSX, or an applet's CSS) or a record typed `parachute/applet`, `parachute/component`, or `parachute/pointer` (or carrying the legacy tags `applet`, `component`, or `parachute-pointer`), whatever its rules say. `reach` takes only `voice`: a room in it (`{room: …}`) is refused, since
@@ -235,7 +235,7 @@ device's card said it (its name, its screen and the applet's name), else the car
 up the first time the applet is opened on this device, and from then on Settings shows the section. Changed code takes the section away until it
 is allowed again; a Revoke on another device revokes it here too, as soon as the home vault's answer shows it (also
 when this device read the approvals before). The section keeps the most room it has
-taken while Settings is open, even when its frame stops or goes or the applet leaves the list, so nothing above it moves under a tap. Only an applet in a vault of the person's own, offered by the open bundle, has one; an HTML applet,
+taken while Settings is open, even when its frame stops or goes or the applet leaves the list, so nothing above it moves under a tap. Only an applet in a vault of the person's own, offered by the open setup, has one; an HTML applet,
 or one that imports a component or has embeds, gets a line saying it can't. A bad `settings` costs the applet its
 section, not the applet. Older apps leave the field out and show nothing ([design/VERSIONS.md](design/VERSIONS.md)).
 
@@ -411,7 +411,7 @@ example), so the two can't differ; change a part's words in `src/kit/catalogue.t
 | `useAttachments(recordId)` | `vault.attachments(recordId)` as state: `[files, { ready, error, reload }]`, read again when an `<Attach to={recordId} />` on the screen adds one. Level 19. ([example](PARTS.md#useattachments)) |
 | `when (.time, .day, .date, .short, .full, .ago, .stamp, .path, .parse)` | Dates and times, one way in every applet, in the person's language: `when.short(t)` is "9:41 AM" today, "Yesterday", "Mon", "Nov 17"; `when.day(t)` "Today", "Yesterday" or the date; `when.date(t)` "Saturday, November 21"; `when.time(t)` "9:41 AM"; `when.full(t)` the date and time; `when.ago(t)` "now", "5m", "3h", then as `short`; `when.parse(t)` a `Date` (or null). `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`"2026-11-21"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.stamp(Date.now()).slice(0, 10)` (`when.stamp` is `"2026-11-21 09-41"`, this device's day and time). ([example](PARTS.md#when)) |
 | `useSaved(key, initial)` | `useState` that the app keeps on this device: a draft, the box it was on, the item open. See [Saved state](#saved-state). ([example](PARTS.md#usesaved)) |
-| `useSettings(name, defaults, opts?)` | `useSettings(name, defaults, { explain?, title?, store? })` is `[choices, save, { ready, saved, error, reload }]`: the defaults at first, then the record's choices once read (each default's own kind of value; what the record lacks stays the default). Reading writes nothing. `save(next)` shows the new choices at once and keeps them in `Parachute/Settings/<name>` (reading legacy `Settings/<name>` if it is there, and moving it to the new place at the first save where `access` lets it only read the old one): its fields the choices, its body what they mean (`explain`). Ask for the record in `access`: `{ path: "Parachute/Settings/<name>", verbs: [read, create, update] }`. See [Its settings](#its-settings). Level 14; asking for `Parachute/Settings/<name>`, level 15. ([example](PARTS.md#usesettings)) |
+| `useSettings(name, defaults, opts?)` | `useSettings(name, defaults, { explain?, title?, store?, initialSave? })` is `[choices, save, { ready, saved, error, reload }]`: the defaults at first, then the record's choices once read (each default's own kind of value; what the record lacks stays the default). Reading writes nothing, except on the applet's first run: see `initialSave` below. `save(next)` shows the new choices at once and keeps them in `Parachute/Settings/<name>` (reading legacy `Settings/<name>` if it is there, and moving it to the new place at the first save where `access` lets it only read the old one): its fields the choices, its body what they mean (`explain`). Ask for the record in `access`: `{ path: "Parachute/Settings/<name>", verbs: [read, create, update] }`. `initialSave` (`T`, `() => T`, or `false`): on the first run, with no settings note yet, the kit writes it (or the defaults) once so the person and their AI can see and change it; `false` turns that off. See [Its settings](#its-settings). Level 14; asking for `Parachute/Settings/<name>`, level 15. ([example](PARTS.md#usesettings)) |
 | `useQueued()` | `[{ id, record, kind, path, state, madeAt, last, recording?, copy? }]`, kept up to date; `[]` before an app of 12-11. See [Writing offline](#writing-offline). Level 18. ([example](PARTS.md#usequeued)) |
 | `settings (.vaults)` | `settings(name, defaults, { explain?, title?, store? })` gives `{ path, read(), save(values), body(values) }`. `read()` is `{ values, saved }`: the defaults until the record is there (nothing is written by reading). `save` makes the record the first time and after that changes it, naming the version it read (`if_updated_at`; one changed meanwhile is read again). The store is the applet's own vault through `vault` (the record named in `access`); `settings.vaults(key)` keeps it in a vault reached through `vaults`; any `{ get(path), create(rec), update(id, change) }` does. See [Its settings](#its-settings). Level 14. ([example](PARTS.md#settings)) |
 | `useTheme()` | The look as values (`accent`, `bg`, …, `scheme`, `density`, `motion`), or null until the app has sent it. Most applets need only the CSS variables. ([example](PARTS.md#usetheme)) |
@@ -610,10 +610,11 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
 <Button onClick={() => void save({ ...choices, sort: "date" })}>Sort by date</Button>
 ```
 
-- **Nothing until saved.** With no record, `choices` are the defaults and nothing is written; the first `save` makes
+- **Nothing until saved, bar one case.** With no record, `choices` are the defaults and nothing is written; the first `save` makes
   `Parachute/Settings/<Name>` (or changes a legacy `Settings/<Name>` already there, when `access` lets it), later ones
   change it. A save reads the record just before it writes and names that version (`if_updated_at`, read again if it changes in between):
   what the person saves last is what holds, over a change their AI made while the screen was open.
+- **Written the first time.** `useSettings(name, defaults, { initialSave })`: on an applet's first run, when no settings note exists yet and the person's own main vault can be written without asking (never the write-ask), the kit writes `initialSave` (a value, or a function that returns one; else the defaults) once to `Parachute/Settings/<Name>`, so the person and their AI can see and change it. `initialSave: false` turns that off. The frame's `vault` object has an optional `vault.mayKeepSettings?(): Promise<boolean>` that says whether this is allowed here; an older app lacks it, and then nothing is written. Capture writes its four starter modes this way.
 - **Read as written.** Each default takes the record's value when it holds one of the same kind (text, a number,
   yes/no, a list); a value of another kind, or a choice the applet dropped, leaves the default. A value of the right
   kind is handed over as it is: the person or their AI may have written it, so check it as you would their words
@@ -934,15 +935,15 @@ pinned applets. It reads no folder of its own vault, so it has no `access`; it a
 }
 ```
 
-Then make it the first screen: set `start` in the open bundle's record (`Parachute/Bundles/<id>`,
-[NAVIGATION.md](NAVIGATION.md#bundles)):
+Then make it the first screen: set `start` in the open setup's record (`Parachute/Setups/<id>`, or the older name the record already has,
+[NAVIGATION.md](NAVIGATION.md#setups)):
 
 ```json
 "start": { "vault": "<the vault's name>", "applet": "Parachute/Applets/Home" }
 ```
 
 The next time the app starts, it opens on Home and shows its card; once the person taps Allow, it opens there by itself.
-They can also choose it in Settings → **Your bar** → **Opens on** (it lists the applets on the bar), or long-press it in Applets
+They can also choose it in Settings → **Your setup** → **Opens on** (it lists the applets on the bar), or long-press it in Applets
 and tap **Open on start**, and pin it first on the bar.
 
 No home applet ships with the app: Parachute's own `home` was retired on 12-05 (T-582; Vault is the starting layout's home), and the personal `today` applet is gone from the app. `app.open` also takes an applet
