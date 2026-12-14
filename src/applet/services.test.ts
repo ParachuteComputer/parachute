@@ -134,6 +134,7 @@ describe("the card and the key", () => {
     expect(lines[2].stress).toBe(true);
     const scoped = serviceLines([one<RelayService>(relay({ publish: [9000], media: false, rooms: [{ id: "garden", name: "Garden" }] }))]).map((l) => l.text);
     expect(scoped).toContain("With your everyday key: manage rooms as you there, only in «Garden» (garden), named by the applet: add people and set or take away their roles, admin included");
+    expect(serviceLines([one<RelayService>(relay({ publish: [9000, 9002], media: false }))]).map((l) => l.text)).toContain("With your everyday key: manage rooms as you there: add people and set or take away their roles, admin included; change a room's name, who can see and join it, or whether it is archived");
     expect(serviceLines([one<RelayService>(relay({ publish: [9002], media: false }))]).map((l) => l.text)).toContain("With your everyday key: manage rooms as you there: change a room's name, who can see and join it, or whether it is archived");
     for (const l of serviceLines([one<RelayService>(relay({ publish: [9, 9007, 9000, 9002] }))])) expect(l.text).not.toMatch(l.text.includes(": post as you") ? /make rooms|people|archive|kind 900\d/ : /kind 900\d/);
   });

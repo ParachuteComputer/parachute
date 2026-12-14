@@ -53,10 +53,10 @@ export type HttpNotify = { gateway: string; detail: (typeof NOTIFY_DETAILS)[numb
  *  deny list's ranges let through has words here (services.test.ts holds it). */
 export const NAMED_KINDS: Record<number, string> = { 9: "messages", 7: "reactions", 40003: "edits of your messages", 5: "deletions", 20002: "typing", 30023: "articles (it can replace yours)",
   9007: "make rooms", 9000: "add people and set or take away their roles, admin included", 9002: "change a room's name, who can see and join it, or whether it is archived" };
-/** NIP-29's room admin an applet may declare (services.rs `ROOM_ADMIN_KINDS`): add a member or set their role (9000)
- *  and change a room (9002), each in the room its `h` tag names, and make a room (9007), whose new id can't be one of
- *  `rooms`. They are said on a line of their own ("manage rooms"), never as posts, and no deletion is of one. In the
- *  order the card says them. */
+/** NIP-29's room admin an applet may declare (services.rs `ROOM_ADMIN_KINDS`): add a member or set their roles (9000,
+ *  which may also take a role away, admin included) and change a room (9002), each in the room its `h` tag names, and
+ *  make a room (9007), whose new id can't be one of `rooms`. They are said on a line of their own ("manage rooms"),
+ *  never as posts; the broker (src/services/broker.ts) refuses a deletion of one. In the order the card says them. */
 export const ROOM_ADMIN_KINDS = [9007, 9000, 9002];
 /** Kinds a room relay files by their `h` tag: with `rooms`, these stay in them. Any other kind goes anywhere on the
  *  relay, whatever its tags (Buzz keeps a note or an article as global; a relay without rooms scopes nothing). */
@@ -298,7 +298,8 @@ export const postsSplit = (s: RelayService, words: Record<number, string>) => ({
  *  Never among its posts: named, they are none of `kindWords`'s. */
 export const adminWords = (s: RelayService, words: Record<number, string> = NAMED_KINDS) => {
   const xs = ROOM_ADMIN_KINDS.filter((k) => s.publish.includes(k)).map((k) => words[k]);
-  // each has commas of its own, so they part by semicolons: "make rooms; add people …, admin included; and change …"
+  // each has commas of its own, so they part by semicolons: "add people …, admin included; change …", and of three,
+  // "make rooms; add people …, admin included; and change …"
   return xs.length > 2 ? `${xs.slice(0, -1).join("; ")}; and ${xs[xs.length - 1]}` : xs.join("; ");
 };
 
