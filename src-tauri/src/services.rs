@@ -77,8 +77,8 @@ pub const DENIED_KINDS: [u16; 25] = [
 /// - 5000 to 7000, data vending (NIP-90): job requests carry a bid the person then owes; results and feedback ask for
 ///   payment.
 /// - 9000 to 9099, running a room or a relay, except making a room (9007), adding a member or setting their role
-///   (9000) and changing a room's name, settings or archive state (9002), which add or change, never remove, and which
-///   the relay takes only from someone allowed to: NIP-29 (9001 removes members, 9005 deletes other people's posts, which kind 5
+///   (9000, which may also take a role away, admin included) and changing a room's name, settings or archive state
+///   (9002), which remove no one and nothing, and which the relay takes only from someone allowed to: NIP-29 (9001 removes members, 9005 deletes other people's posts, which kind 5
 ///   may not, 9008 deletes a room, 9009 makes invite codes), Buzz's relay membership (9030 to 9033), its archiving of
 ///   an identity (9035, 9036) and its moderation (9040 to 9044: ban, timeout).
 /// - 10000 to 19999, replaceable events (NIP-01): the one copy of a setting every Nostr app of the person's reads, and
@@ -106,7 +106,8 @@ pub const DENIED_RANGES: [(u16, u16); 7] = [(1630, 1633), (5000, 7000), (9000, 9
 pub const RANGE_EXCEPTIONS: [u16; 6] = [9000, 9002, CREATE_ROOM_KIND, TYPING_KIND, 30023, 40003];
 /// NIP-29's room admin a declared applet may have signed: add a member or set their role (9000) and change a room
 /// (9002), each in the room its `h` tag names (with `rooms`, one of them), and make a room (9007), whose new id can't be
-/// one of `rooms`, so a service limited to rooms can't declare it. No deletion is of one (src/services/broker.ts).
+/// one of `rooms`, so a service limited to rooms can't declare it. The broker (src/services/broker.ts) refuses a
+/// deletion of one; this side doesn't read a deletion's targets.
 pub const ROOM_ADMIN_KINDS: [u16; 3] = [9000, 9002, CREATE_ROOM_KIND];
 const CREATE_ROOM_KIND: u16 = 9007;
 

@@ -52,7 +52,7 @@ export type HttpNotify = { gateway: string; detail: (typeof NOTIFY_DETAILS)[numb
 /** The words a card uses for the kinds it knows. Any other kind a service declares is "kind N events". Every kind the
  *  deny list's ranges let through has words here (services.test.ts holds it). */
 export const NAMED_KINDS: Record<number, string> = { 9: "messages", 7: "reactions", 40003: "edits of your messages", 5: "deletions", 20002: "typing", 30023: "articles (it can replace yours)",
-  9007: "make rooms", 9000: "add people and set their roles, admin included", 9002: "change a room's name, who can see and join it, or whether it is archived" };
+  9007: "make rooms", 9000: "add people and set or take away their roles, admin included", 9002: "change a room's name, who can see and join it, or whether it is archived" };
 /** NIP-29's room admin an applet may declare (services.rs `ROOM_ADMIN_KINDS`): add a member or set their role (9000)
  *  and change a room (9002), each in the room its `h` tag names, and make a room (9007), whose new id can't be one of
  *  `rooms`. They are said on a line of their own ("manage rooms"), never as posts, and no deletion is of one. In the
@@ -299,7 +299,7 @@ export const postsSplit = (s: RelayService, words: Record<number, string>) => ({
 export const adminWords = (s: RelayService, words: Record<number, string> = NAMED_KINDS) => {
   const xs = ROOM_ADMIN_KINDS.filter((k) => s.publish.includes(k)).map((k) => words[k]);
   // each has commas of its own, so they part by semicolons: "make rooms; add people …, admin included; and change …"
-  return xs.length > 1 ? `${xs.slice(0, -1).join("; ")}; and ${xs[xs.length - 1]}` : xs.join("");
+  return xs.length > 2 ? `${xs.slice(0, -1).join("; ")}; and ${xs[xs.length - 1]}` : xs.join("; ");
 };
 
 export type LineOptions = {
