@@ -6,7 +6,8 @@ button, the line under it, and the button on an opened change.
 
 **Run it:** `PARACHUTE_CORE=<parachute-core> WALKTHROUGH_DIR=walkthrough/t709 npx playwright test e2e/auth.setup.ts
 e2e/changes.spec.ts --project=setup --project=signs-in --no-deps -g "sign in on the hub|26 changes"`. It starts a throwaway hub and
-the web build; an AI key changes 26 records over MCP before Changes opens.
+the web build; an AI key changes 26 records over MCP before Changes opens. (The test saves the screens as
+`c-01-reading-the-rest.png`, `c-02-put-all-26.png` and `c-03-named-put-back.png`; renamed here.)
 
 1. **One page read: "Put back these 20"** (`walkthrough/t709/01-reading-on.png`). Show: the AI's run with 20 changes,
    its button, and "Reading on to the end of this run…".
