@@ -261,8 +261,8 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   }, [v.key, days]);
   // what each change did, read a few at a time behind the list (each is two reads of the frame's budget)
   useEffect(() => {
-    // not while a run is read to its end: the frame's reads go to that first
-    if (!page || reading) return;
+    // (beside a run read on to its end: a read of changes, 34, and these ten, 20, fit a frame's 60 in ten seconds)
+    if (!page) return;
     let on = true;
     const want = page.changes.filter((c) => !sides[sideKey(c)] && !c.own && c.op !== "deleted").slice(0, 10);
     (async () => {
@@ -273,7 +273,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
       }
     })();
     return () => { on = false; };
-  }, [page, reading]);
+  }, [page]);
   /** Older changes: the person's (`byItself` false), or read by itself to finish a run that crosses the page's end. */
   const olderChanges = (byItself = false) => {
     if (!page) return;

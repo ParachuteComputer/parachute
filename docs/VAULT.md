@@ -126,8 +126,7 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
 - **What it reads:** the 20 records changed most lately, each with its versions, and the 12 deleted most lately,
   six reads at a time; **Older changes** reads the next of each (one read costs at most 34 of a frame's 60 reads in ten
   seconds, charged before the first read, and two more once a minute for the writers and the receipts). A run that
-  crosses a page's end is read on by itself the same way, one page per ten seconds, four at most, while the change
-  sides wait (each read says how late an unread change can be, `until`, so the screen knows which runs are whole). A change's two sides as it shows them (`vaults.compare`), the first ten behind
+  crosses a page's end is read on by itself the same way, one page per ten seconds, four at most (each read says how late an unread change can be, `until`, so the screen knows which runs are whole). A change's two sides as it shows them (`vaults.compare`), the first ten behind
   the list, kept until the record changes. While an AI writes, the list is read again at most every eight seconds. Home's
   line is lighter: per vault, one read of what changed today, one of what was deleted, four deletions' tombstones at
   most, and the writers and the receipts, kept a minute (six vaults, with the recent notes, fit a frame's 60 reads); it waits four seconds at most, then shows no line rather than hold the notes
