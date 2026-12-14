@@ -108,7 +108,8 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   await vault.getByRole("region", { name: "You, here, Today" }).getByRole("button", { name: /Soup/ }).click();
   await vault.getByRole("button", { name: "Open the record" }).click();
   const rec = vault.getByRole("article", { name: "Soup" });
-  await expect(rec.getByRole("region", { name: "Versions" }).getByRole("button", { name: /^Put back by You, here/ })).toBeVisible();
+  // (its reads may wait their turn: Changes read on behind the list, within the frame's 60 reads in ten seconds)
+  await expect(rec.getByRole("region", { name: "Versions" }).getByRole("button", { name: /^Put back by You, here/ })).toBeVisible({ timeout: 20_000 });
   await expect(rec.getByRole("region", { name: "Versions" }).getByRole("button", { name: new RegExp(`^Changed by ${ai}`) })).toBeVisible();
   // the hub's history agrees: the newest version is the put back, stamped with this app's key, not the AI's
   const versions = await api(hub, "GET", `records/${recs[0].id}/versions`) as { versions: { op: string; via: string }[] };
@@ -308,7 +309,7 @@ test("an AI's 26 changes across two pages: Changes counts them all by itself, an
   // (the oldest run on the page may go on, and says so: this one is whole, and says nothing)
   const block = header.locator("xpath=..");
   await expect(block.getByText("More of this run may be in older changes.")).toHaveCount(0);
-  await expect(block.getByText("Reading the rest of this run…")).toHaveCount(0);
+  await expect(block.getByText("Reading on to the end of this run…")).toHaveCount(0);
   await header.scrollIntoViewIfNeeded();
   await shot(page, "c-02-put-all-26");
 

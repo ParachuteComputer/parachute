@@ -148,6 +148,27 @@ export function ChangeView({ v, c, all, canWrite, done, sides, puts, put }: { v:
 /** Where a change's two sides are kept: a side that is the record "now" is read again once the record changes. */
 const sideKey = (c: Change) => `${c.key}|${c.after === null ? c.seen ?? "" : ""}`;
 
+/** Put one change back: the record as it was before it (a made one, or one a put back re-made, is deleted; a deleted
+ *  one comes back). Judged on the record as the hub has it now, against what the list saw (`seen`): a write since then
+ *  stops it (`changed_again`), and the person looks again. Only a stale copy of the read (a conflict on a record that
+ *  didn't change since the list) is read once more. */
+async function putBack(v: Held, c: Change) {
+  const fresh = async (): Promise<Rec | null> => vaults.get(v.key, c.id).catch((e: unknown) => { if (/not_found/.test(said(e))) return null; throw e; });
+  for (let tries = 0; ; tries++) {
+    const now = await fresh();
+    // a live record changed since the list was read, or one the list saw deleted that is back now: the person looks again
+    if (now && (c.seen === null ? c.gone : c.seen && now.updatedAt && now.updatedAt > c.seen)) throw new Error("changed_again: it changed again since you looked");
+    // and one the list saw live that is deleted now: putting it back would undo that delete without a word
+    if (!now && !c.gone) throw new Error("changed_again: it was deleted since you looked");
+    try {
+      if (c.op === "created" || c.recreated) { if (!now) return; await vaults.remove(v.key, c.id, now.updatedAt); return; }
+      if (c.before === null) return;
+      await vaults.restore(v.key, c.id, c.before, now ? now.updatedAt ?? undefined : undefined);
+      return;
+    } catch (e) { if (tries > 0 || !/^conflict|failed: conflict|\bconflict:/.test(said(e)) || /path_taken/.test(said(e))) throw e; }
+  }
+}
+
 /** How many pages past the one the person asked for are read by themselves to finish a run that crosses a page's end
  *  (20 records a page: a run of up to about a hundred records shows whole). */
 const RUN_PAGES = 4;
@@ -171,30 +192,58 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   const shownRef = useRef(false);
   // when changes were last read (the next read waits for the frame's reads to allow it), and the run being read to its end
   const lastRead = useRef(0);
-  const chase = useRef<{ run: string | null; pages: number; done: boolean; timer: ReturnType<typeof setTimeout> | null }>({ run: null, pages: 0, done: false, timer: null });
+  const chase = useRef<{ run: string | null; pages: number; done: boolean }>({ run: null, pages: 0, done: false });
   const [reading, setReading] = useState(false);
   /** The person asked for a page (Changes opened, Older changes): a run crossing its end is read to its end anew. */
-  const askedFresh = () => { if (chase.current.timer) clearTimeout(chase.current.timer); chase.current = { run: null, pages: 0, done: false, timer: null }; };
+  const askedFresh = () => { chase.current = { run: null, pages: 0, done: false }; };
+  /** A read of changes, in turn: each waits until the frame's reads allow it (a read again while an AI writes, the run
+   *  read on, the person's Older changes), so none is refused for another's sake. */
+  const turn = useRef<Promise<void>>(Promise.resolve());
+  const changesRead = (d: number, at?: number): Promise<ChangesRead> => {
+    const mine = turn.current.then(async () => {
+      const wait = lastRead.current + READS_WINDOW - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastRead.current = Date.now();
+    });
+    turn.current = mine;
+    // a read still waiting when the screen is gone (a record opened from it) isn't made
+    return mine.then(() => (alive.current ? vaults.changes(v.key, since(d), at) : Promise.reject(new Error("gone"))));
+  };
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // the page of older changes being read (one at a time: a second ask for it waits on the first)
+  const olderAt = useRef<number | null>(null);
+  const putting = useRef(false);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   // one read at a time: a read asked for while one runs is made once, after it
   const flight = useRef<{ running: boolean; again: number | null }>({ running: false, again: null });
   const since = (d: number) => new Date(Date.now() - d * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
   const load = async (d = days): Promise<void> => {
+    // not while a run is put back (each put back is a write, so the watch and the page's own refresh ask again): its
+    // reads go first, and it reads the list once, after
+    if (putting.current) return;
     if (flight.current.running) { flight.current.again = d; return; }
     flight.current.running = true;
     const n = ++seq.current;
     try {
-      lastRead.current = Date.now();
-      const x: ChangesRead = await vaults.changes(v.key, since(d));
+      const x = await changesRead(d);
       if (n === seq.current) {
+        // more written since than a page holds: what was read before no longer meets the first page, so Older changes
+        // reads on from the top again
+        if (pageRef.current && d === days && merged(pageRef.current, x).gap) setOffset(0);
         // older pages already read stay; what is "now" in a change read before is read again
-        setPage((p) => (p && d === days ? { ...x, ...merged(p, x), changes: [...x.changes, ...p.changes.filter((c) => !x.changes.some((y) => y.key === c.key) && !x.changes.some((y) => y.id === c.id))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) } : x));
+        setPage((p) => (p && d === days ? { ...x, more: merged(p, x).more, until: merged(p, x).until, changes: [...x.changes, ...p.changes.filter((c) => !x.changes.some((y) => y.key === c.key) && !x.changes.some((y) => y.id === c.id))].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) } : x));
         // a change's two sides stay read while the record is as the list saw it (a side that is "now" changes with it)
         setSides((s) => Object.fromEntries(Object.entries(s).filter(([k]) => x.changes.some((c) => sideKey(c) === k))));
         setFailed(null); shownRef.current = true;
       }
     } catch (e) {
+      if (!alive.current) return;
       // a read again that fails keeps what shows, and says so
       if (n === seq.current) { if (shownRef.current) toast(`Couldn't read the changes again: ${said(e)}`, { error: true }); else setFailed(e); }
+      // a run being read on waits for this read's page: without it, it stops where it is, and says so
+      if (chase.current.run && !chase.current.done) { chase.current.done = true; setReading(false); }
     } finally {
       flight.current.running = false;
       const again = flight.current.again;
@@ -230,11 +279,15 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     if (!page) return;
     if (!byItself) askedFresh();
     if (page.more) {
-      const n = seq.current, at = offset + 20;
-      lastRead.current = Date.now();
-      vaults.changes(v.key, since(days), at).then((x: ChangesRead) => { if (n !== seq.current) return; setOffset(at); setPage((p) => p && { ...p, more: x.more, until: x.until ?? null, changes: [...p.changes, ...x.changes.filter((c) => !p.changes.some((y) => y.key === c.key))].sort((a, b) => (a.at < b.at ? 1 : -1)) }); },
+      const n = seq.current, at = offset + 20, ch = chase.current;
+      // that page is on its way already: it lands, and the run the person sees is read on from there
+      if (olderAt.current === at) return;
+      olderAt.current = at;
+      if (byItself) ch.pages++;
+      changesRead(days, at).then((x: ChangesRead) => { if (n !== seq.current) return; setOffset(at); setPage((p) => p && { ...p, more: x.more, until: x.until ?? null, changes: [...p.changes, ...x.changes.filter((c) => !p.changes.some((y) => y.key === c.key))].sort((a, b) => (a.at < b.at ? 1 : -1)) }); },
         // read by itself and refused (the frame's reads spent, the hub away): the run stays as far as it was read, and says so
-        (e: unknown) => { if (byItself) { chase.current.done = true; setReading(false); } else toast(`Older changes couldn't be read: ${said(e)}`, { error: true }); });
+        (e: unknown) => { if (byItself) { ch.done = true; if (ch === chase.current) setReading(false); } else if (alive.current) toast(`Older changes couldn't be read: ${said(e)}`, { error: true }); })
+        .finally(() => { if (olderAt.current === at) olderAt.current = null; });
     } else { const d = days < 30 ? 30 : 180; setDays(d); setOffset(0); void load(d); }
   };
   const canWrite = mayChange(v);
@@ -254,9 +307,8 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     if (!target || !openSet.has(target) || ch.pages >= RUN_PAGES) { ch.done = true; setReading(false); return; }
     ch.run = target.changes[0].key;
     setReading(true);
-    const t = setTimeout(() => { ch.timer = null; ch.pages++; olderChanges(true); }, Math.max(0, lastRead.current + READS_WINDOW - Date.now()));
-    ch.timer = t;
-    return () => { clearTimeout(t); if (ch.timer === t) ch.timer = null; };
+    // in turn with the frame's other reads of changes (`changesRead`)
+    olderChanges(true);
   }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   /** A run put back: each record to how it was before the run's first change to it. */
   const putRun = async (run: (typeof runs)[number]) => {
@@ -267,10 +319,13 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     let ok = 0;
     const missed: string[] = [];
     const done: string[] = [];
-    for (const c of plan) {
-      try { await putBack(v, c); ok++; done.push(...run.changes.filter((x) => x.id === c.id).map((x) => x.key)); }
-      catch (e) { missed.push(`${c.title}: ${/changed_again/.test(said(e)) ? "it changed again since you looked" : said(e).replace(/^\w+: /, "")}`); }
-    }
+    putting.current = true;
+    try {
+      for (const c of plan) {
+        try { await putBack(v, c); ok++; done.push(...run.changes.filter((x) => x.id === c.id).map((x) => x.key)); }
+        catch (e) { missed.push(`${c.title}: ${/changed_again/.test(said(e)) ? "it changed again since you looked" : said(e).replace(/^\w+: /, "")}`); }
+      }
+    } finally { putting.current = false; }
     put(done);
     setBusy(null);
     toast(missed.length ? `Put back ${ok} of ${plan.length}. Not put back: ${missed.join("; ")}` : ok === 1 ? `${plan[0].title} is back as it was.` : `${ok} records are back as they were.`, { error: missed.length > 0 });
@@ -308,7 +363,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
                   {(covers || run.changes[0].unnamed) && <p className="lede">
                     {covers}{covers && run.changes[0].unnamed ? " " : ""}
                     {run.changes[0].unnamed ? "Your Parachute doesn't say which app this was. Name an app's key when you make it, and its changes show here under that name." : ""}</p>}
-                  {canWrite && left.length > 0 && going && (readingIt ? <Loading>Reading the rest of this run…</Loading> : <p className="lede">More of this run may be in older changes.</p>)}
+                  {canWrite && left.length > 0 && going && (readingIt ? <Loading>Reading on to the end of this run…</Loading> : <p className="lede">More of this run may be in older changes.</p>)}
                   {outside && <p className="warn">Some of these records changed again after. Putting them back undoes that too.</p>}
                   <div className="chg"><List label={`${run.who}, ${run.day}`} hideLabel rows={run.changes.map((c) => {
                     const b = putBackOf(c, all, puts);

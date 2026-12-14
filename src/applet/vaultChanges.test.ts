@@ -16,7 +16,7 @@ type C = { key: string; at: string; who: string; from?: string; mine: boolean };
 type Run = { key: string; day: string; who: string; from: string; mine: boolean; changes: C[] };
 type Words = { text: string; name: string };
 const { numberedWho, onRecord, openRuns, runsOf, runWords, planOf, merged } = new Function(`${code}; return { numberedWho, onRecord, openRuns, runsOf, runWords, planOf, merged };`)() as {
-  merged(p: { more: boolean; until?: string | null; changes: readonly { at: string }[] }, x: { more: boolean; until?: string | null }): { more: boolean; until: string | null };
+  merged(p: { more: boolean; until?: string | null; changes: readonly { at: string }[] }, x: { more: boolean; until?: string | null }): { more: boolean; until: string | null; gap: boolean };
   planOf(run: Change[], all: Change[], puts: string[]): { plan: Change[]; notes: string[] };
   numberedWho(items: readonly Item[]): Item[];
   onRecord(verb: "Put back" | "Delete", title: string, anyway?: boolean): Words;
@@ -217,12 +217,12 @@ describe("an AI's burst read across pages, counted whole", () => {
 describe("the first page read again over pages read before", () => {
   const before = { more: false, until: null, changes: [{ at: "2026-12-14T09:59:59.000Z" }, { at: "2026-12-14T08:00:00.000Z" }] };
   it("all was read: still all, though the first page alone has more", () => {
-    expect(merged(before, { more: true, until: "2026-12-14T09:59:39.000Z" })).toEqual({ more: false, until: null });
+    expect(merged(before, { more: true, until: "2026-12-14T09:59:39.000Z" })).toEqual({ more: false, until: null, gap: false });
   });
   it("more was left: the older of what was left stays (the deeper page's)", () => {
-    expect(merged({ ...before, more: true, until: "2026-12-14T07:00:00.000Z" }, { more: true, until: "2026-12-14T09:59:39.000Z" })).toEqual({ more: true, until: "2026-12-14T07:00:00.000Z" });
+    expect(merged({ ...before, more: true, until: "2026-12-14T07:00:00.000Z" }, { more: true, until: "2026-12-14T09:59:39.000Z" })).toEqual({ more: true, until: "2026-12-14T07:00:00.000Z", gap: false });
   });
-  it("more was written since than a page holds: there is a gap, and it is read as more", () => {
-    expect(merged(before, { more: true, until: "2026-12-14T10:30:00.000Z" })).toEqual({ more: true, until: "2026-12-14T10:30:00.000Z" });
+  it("more was written since than a page holds: there is a gap, read as more, and paging starts from the top again", () => {
+    expect(merged(before, { more: true, until: "2026-12-14T10:30:00.000Z" })).toEqual({ more: true, until: "2026-12-14T10:30:00.000Z", gap: true });
   });
 });

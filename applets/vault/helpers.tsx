@@ -418,10 +418,11 @@ export function planOf(run: Change[], all: Change[], puts: string[]): { plan: Ch
   ].filter(Boolean) };
 }
 /** What is left to read once Changes' first page is read again over pages read before: what was left then, unless more
- *  was written since than a page holds (the first page's unread part reaches past the newest change read before). */
-export function merged(p: { more: boolean; until?: string | null; changes: readonly { at: string }[] }, x: { more: boolean; until?: string | null }): { more: boolean; until: string | null } {
+ *  was written since than a page holds (the first page's unread part reaches past the newest change read before: a
+ *  `gap`, and Older changes reads on from the top again). */
+export function merged(p: { more: boolean; until?: string | null; changes: readonly { at: string }[] }, x: { more: boolean; until?: string | null }): { more: boolean; until: string | null; gap: boolean } {
   const gap = x.more && (!x.until || !p.changes.length || x.until >= p.changes[0].at);
-  return gap ? { more: true, until: x.until ?? null } : { more: p.more, until: p.more ? p.until ?? null : null };
+  return gap ? { more: true, until: x.until ?? null, gap } : { more: p.more, until: p.more ? p.until ?? null : null, gap };
 }
 // ── end pure helpers ──
 
