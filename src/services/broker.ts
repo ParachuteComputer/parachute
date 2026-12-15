@@ -2,7 +2,7 @@
 // policy (which service, which call; the checks in applet/services.ts), the relay connections and the queue of events
 // back to the frame; every signature and every signed request is the native side's (native.ts), which checks again.
 import { checkFilters, checkPublish, isCommandApproval, METHODS, ROOM_ADMIN_KINDS, REQUEST_HEADERS, requestUrl, LIMITS, originOf, type HttpService, type RelayService, type Service } from "../applet/services";
-import type { CardView, Native, Queued, SecretView, SignedEvent } from "./native";
+import type { CardView, Native, SecretView, SignedEvent } from "./native";
 import { RelayConn, type Status } from "./relay";
 import { verifyEvent } from "nostr-tools/pure";
 import * as nip19 from "nostr-tools/nip19";
@@ -64,8 +64,11 @@ const NO_SHELL: Shell = { tap: () => false, secret: async () => null, say: () =>
 /** One card's answer as the applet hears it: the card as it reads now, the rows the relay took, and why it stopped. */
 export type CardAnswer = { view: CardView; sent: string[]; failed?: string };
 const codeOf = (e: unknown) => (e && typeof e === "object" && "code" in e ? (e as { code: unknown }).code : null);
-/** The cards an applet handed the shell this session that are kept for its queue (the newest). */
-const QUEUE_KEEP = 50;
+/** The cards an applet handed the shell this session that are kept for its queue (the newest): with the one being
+ *  answered, at most the 50 Rust reads at once (cards.rs QUEUE_MAX). */
+const QUEUE_KEEP = 49;
+/** At most this many cards in one Approve all (Rust takes at most 20: approvals BATCH_MAX). */
+const APPROVE_ALL_MAX = 20;
 
 /** A native call that may ask this device's passcode: tried without, then with what the person types on the shell's
  *  sheet, until it passes, they cancel, or five tries (Rust then makes them wait). */
@@ -164,8 +167,8 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
   /** "Approve all" pressed on the sheet: this card's chosen rows and every open row of the other routine cards, under
    *  one gate in Rust (cards.rs `svc_card_answer_all`, which checks each again and refuses a powerful one). The others
    *  come back in `also`, so the applet can draw them answered. */
-  async function answerAll(s: RelayService, ev: SignedEvent, rids: string[], rest: Queued[]) {
-    const cards = [{ event: ev, rids }, ...rest.map((q) => ({ event: seen.get(q.card)!.ev, rids: q.rids }))];
+  async function answerAll(s: RelayService, ev: SignedEvent, rids: string[], rest: { ev: SignedEvent; rids: string[] }[]) {
+    const cards = [{ event: ev, rids }, ...rest.map((q) => ({ event: q.ev, rids: q.rids }))];
     const r = await unlocked(withPasscode(shell, `Approve ${cards.length} of your agent's cards`, (code) => native.cardAnswerAll(session, s.id, cards, code, true)));
     const results: (CardAnswer & { card: string })[] = [];
     for (const c of cards) {
@@ -496,7 +499,10 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       const self = open?.find((q) => q.card === ev.id);
       const rest = (open ?? []).filter((q) => q.card !== ev.id);
       // "Approve all": this card and the other routine ones, never a powerful one (Rust refuses it too)
-      const all = self?.routine ? rest.filter((q) => q.routine) : [];
+      // (at most what Rust takes in one batch; each with its event as it was handed over, read now: the sheet may stay
+      // open while the applet hands cards over again)
+      const evOf = new Map(others.map((c) => [c.ev.id, c.ev]));
+      const all = (self?.routine ? rest.filter((q) => q.routine && evOf.has(q.card)) : []).slice(0, APPROVE_ALL_MAX - 1);
       const queueOf = async (): Promise<Omit<ApprovalAsk, "applet">> => {
         const sum = await summary();
         const queue: Queue | undefined = rest.length ? { of: rest.length + 1, all: all.length ? [sum, ...all.map((q) => ({ title: q.title, reason: q.reason }))] : [] } : undefined;
@@ -505,7 +511,7 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       // the sheet first on a spent tap (its press pays), or when there is an "Approve all" to offer; else Rust decides
       let pressed = false;
       if (tapped === "spent" || all.length) {
-        if ((await asked(await queueOf())) === "all") return answerAll(s, ev, rids, all);
+        if ((await asked(await queueOf())) === "all") return answerAll(s, ev, rids, all.map((q) => ({ ev: evOf.get(q.card)!, rids: q.rids })));
         pressed = true;
       }
       const r = await unlocked(pressedOr(pressed, queueOf, (pr) => withPasscode(shell, "Approve your agent's card", (code) => native.cardAnswer(session, s.id, ev, decision, rids, code, pr))));

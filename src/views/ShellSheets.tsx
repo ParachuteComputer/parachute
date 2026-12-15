@@ -18,7 +18,9 @@ export type Over = { name: string; glyph: string };
 type Answer = "yes" | "all" | "no";
 /** One approval on the shell's sheet: `lead` said first (Rust's title of a checked card, or the shell's own question),
  *  `body` what it is, `quote` the applet's own words (a bot's message), `queue` its other open cards. */
-type Approving = { act: string; lead?: string; body: string; quote?: string; queue?: Queue; done: (x: Answer | null) => void };
+type Approving = { act: string; lead?: string; body: string; quote?: string; queue?: Queue; done: (x: Answer | null) => void;
+  /** The dialog's accessible name when it isn't "«Applet» asks": a Vault ask's own question. */
+  label?: string };
 
 /** Parachute's approval sheet: one for every per-action approval (a card, a held send, a join, a bot's message) and the
  *  Vault's own asks. Over the whole app, its bars too (a scrim the applet's frame can't draw over); the focus starts on
@@ -33,7 +35,7 @@ export function ApprovalSheet({ a, over }: { a: Approving; over: Over }) {
   const settling = press.armed ? "" : " settling";
   return (
     <div className="sheet-scrim sheet-over-frames approval-scrim" role="presentation">
-      <section className="sheet approval-sheet" role="dialog" aria-modal="true" aria-label={`${over.name} asks`}>
+      <section className="sheet approval-sheet" role="dialog" aria-modal="true" aria-label={a.label ?? `${over.name} asks`}>
         <h2 className="approval-head"><span aria-hidden="true"><Glyph g={over.glyph} /></span> {over.name} asks
           {a.queue && a.queue.of > 1 && <span className="approval-count quiet">1 of {a.queue.of}</span>}</h2>
         {a.lead && <p><strong>{a.lead}</strong></p>}
@@ -261,7 +263,7 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null, over: () =
     if (open.current || !f || !onScreen(f)) { done("no"); return; }
     // a live tap is enough: the sheet itself is the one answer (a tap spent on an earlier one doesn't make it wait)
     if (tap() === false) { done("untapped"); return; }
-    sheet({ act: q.act, lead: q.title, body: q.body }, (x) => done(x === "yes" ? "yes" : "no"));
+    sheet({ act: q.act, lead: q.title, body: q.body, label: q.title }, (x) => done(x === "yes" ? "yes" : "no"));
   });
   /** Show a key's secret once, over the screen; resolves when the person is done with it. */
   const reveal = (r: Reveal): Promise<void> => new Promise((done) => {

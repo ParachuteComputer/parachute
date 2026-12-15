@@ -625,10 +625,12 @@ pub fn batch_summary(cards: &[(&CardView, &[String])], now: u64) -> Result<(Stri
         if needs_fresh_unlock(v, rids) {
             return Err(invalid("a powerful request is approved by itself, with its own unlock"));
         }
-        reasons.push(approval_summary(v, rids)?.1);
+        approval_summary(v, rids)?;
+        // short: the device's own prompt is one paragraph (the shell's sheet lists each card in full)
+        reasons.extend(rids.iter().filter_map(|rid| v.rows.iter().find(|r| &r.rid == rid)).map(|r| format!("{} · {}", r.credential, r.action)));
     }
     let n = cards.len();
-    Ok((format!("Approve {n} of Uni's requests"), reasons.join(" ")))
+    Ok((format!("Approve {n} of Uni's requests"), format!("Uni: {}.", reasons.join("; "))))
 }
 
 /// The actions only the broker words itself (a caller's request can't use them), so the first line of their scope is the

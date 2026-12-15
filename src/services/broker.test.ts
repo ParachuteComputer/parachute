@@ -788,6 +788,21 @@ describe("a tap that already paid (T-765)", () => {
       expect(log).toEqual(["one card 3", "one card 1"]);
     });
 
+    it("Approve all takes the cards the sheet showed, even if the applet hands one over again while it is open", async () => {
+      let q!: ReturnType<typeof queueBroker>;
+      const shell: Shell = { ...shellOf().shell, approve: async () => {
+        // the applet draws again while the sheet waits: card 2 reads answered now, and the broker lets it go
+        q.answered.add(cardOf(2).id);
+        await q.b.card({ service: "rooms", event: cardOf(2) });
+        return "all";
+      } };
+      q = queueBroker(shell);
+      await show(q.b, [1, 2]);
+      await approveCard(q.b, 1);
+      // what the sheet showed goes to Rust, which checks each card again (and would refuse one not open)
+      expect(q.log).toEqual([`all card 1:${ridOf(1)}, card 2:${ridOf(2)} pressed`]);
+    });
+
     it("a card answered elsewhere, or closed, drops out of the queue", async () => {
       const s = shellOf(["yes"]);
       const { b, answered } = queueBroker(s.shell);

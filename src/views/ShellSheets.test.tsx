@@ -194,8 +194,9 @@ describe("the shell's approval sheet", () => {
     const s = mount();
     let said: Promise<string> = Promise.resolve("");
     act(() => { said = s().confirm({ title: "Publish “notes/a”?", body: "Anyone with its link can read it.", act: "Publish" }); });
-    const sheet = screen.getByRole("dialog", { name: "Rooms asks" });
-    expect(sheet.textContent).toContain("Publish “notes/a”?");
+    // named by its question (as screen readers say it), headed as every approval is
+    const sheet = screen.getByRole("dialog", { name: "Publish “notes/a”?" });
+    expect(sheet.textContent).toContain("Rooms asks");
     expect(screen.getByRole("button", { name: "Publish" }).getAttribute("aria-disabled")).toBe("true");
     act(() => { screen.getByRole("button", { name: "Cancel" }).click(); });
     await expect(said).resolves.toBe("no");

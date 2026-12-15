@@ -939,7 +939,7 @@ fn approve_all_takes_open_routine_cards_only_and_refuses_the_whole_batch_otherwi
     // two routine cards: one summary for the one unlock, both cards' words in it
     let (title, reason) = batch_summary(&[(&va, &ra), (&vb, &rb)], NOW).unwrap();
     assert_eq!(title, "Approve 2 of Uni's requests");
-    assert!(reason.contains("pages-deploy") && reason.contains("r2-read"), "{reason}");
+    assert_eq!(reason, "Uni: pages-deploy · dns.edit; r2-read · dns.edit.");
     // a powerful card is never batched: the whole batch is refused before anything is asked
     let e = batch_summary(&[(&va, &ra), (&vp, &rp)], NOW).unwrap_err();
     assert_eq!(e.to_string(), "a powerful request is approved by itself, with its own unlock");
