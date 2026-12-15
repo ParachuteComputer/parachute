@@ -93,13 +93,13 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     // a click on it, and the service closing it, are heard, in the order the service sent them
     let (events, heard) = mpsc::channel::<(&str, u32)>();
     let clicks = events.clone();
-    bus::listen(move |id| clicks.send(("click", id)).unwrap(), move |id| events.send(("closed", id)).unwrap());
-    std::thread::sleep(Duration::from_millis(200));
+    // (its rules are on the bus when it answers: no wait)
+    assert!(bus::listen(move |id| clicks.send(("click", id)).unwrap(), move |id| events.send(("closed", id)).unwrap()));
     // another program on the bus pretending to be the service is not heard
     let stranger = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().build().unwrap();
     stranger.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(99u32, "default")).unwrap();
-    // nor one it sends straight to the app (the bus delivers that whatever the app's rules say)
-    let me = bus::own_name().expect("the app is on the bus");
+    // nor one it sends straight to the listener (the bus delivers that whatever its rules say)
+    let me = bus::listener_name().expect("the listener is on the bus");
     stranger.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(98u32, "default")).unwrap();
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(42u32, "default")).unwrap();
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 2u32)).unwrap();
