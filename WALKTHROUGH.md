@@ -1,32 +1,23 @@
-# Your setup, and groups on the bar (T-734, Phase 1)
+# The Inbox, desktop toasts and Settings → Notifications (T-668 Phase 1.5)
 
-**What is judged:** that a group takes one spot on a phone's bar and opens in two taps; that Settings → You leads
-with where your setup is kept; and that Daylight and a desk's width each get the plain form. Look at: the bar's
-Kitchen spot, the panel above it, the top of Settings → You, and the sidebar's Kitchen heading.
+**What is judged:** that a notification written to your vault (by your AI, a script, a reminder) shows up at once on
+the bell, reads in the Inbox under a line the shell draws (who sent it · which vault), opens what it points at and
+counts as read everywhere; and that Settings → Notifications is one plain screen on every device. Look at: the bell's
+count, the grey frame line over each notification, and the three sections of Settings → Notifications.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core> SHOTS=walkthrough/t734 npx playwright test e2e/auth.setup.ts
-e2e/setupgroups.spec.ts --project=phone`. It starts a throwaway hub and the web build. The test writes a setup with
-Vault, a Kitchen group (Recipe box, Cook mode) and Post on the bar, then saves the screens below.
+**Run it:** `PARACHUTE_CORE=<parachute-core with T-668 1.4/2.3> E2E_PORT=4391 SHOTS=walkthrough/t668-1.5 npx playwright
+test e2e/inbox.spec.ts --project=phone`. It starts a throwaway hub, makes a key `reminders-…` and writes notifications
+with it over REST, as a script would.
 
-1. **A group is one spot** (`walkthrough/t734/01-group-on-the-bar.png`). Show: the phone bar: Vault, Kitchen, Post,
-   Applets, Settings.
-   Say: "Recipe box and Cook mode are grouped as Kitchen. On a phone they take one spot on the bar."
-2. **Two taps to any member** (`walkthrough/t734/02-group-panel-open.png`). Show: the panel just above the bar, two
-   big tiles.
-   Say: "A tap opens Kitchen above the bar. A second tap opens the applet. Tap outside, Back or Escape closes it. To
-   change a group, hold it: Rename, Move, Ungroup. Hold any place for Group with…."
-3. **Your setup leads Settings → You** (`walkthrough/t734/03-settings-your-setup.png`). Show: "Stored in kitchen ·
-   Change", the line under it, then the bar editor with the Kitchen group and its members.
-   Say: "Your setup is a note in your main vault, and Settings says which vault that is. Change picks another. Below
-   that, the same group changes as on the bar, with arrows."
-4. **Look and applet settings, and where the note is** (`walkthrough/t734/03b-settings-look-and-applet-settings.png`).
-   Show: the Look links, Applet settings, and "This setup is the note Parachute/Bundles/start in kitchen".
-   Say: "The app writes that note by itself, in plain words you or your AI can read and change. Nothing in it runs
-   code. Applets write their settings notes the first time too."
-5. **Daylight and a desk** (`walkthrough/t734/04-daylight-panel.png`, `walkthrough/t734/05-desktop-sidebar.png`). Show:
-   the panel as a plain black frame; then the sidebar with Kitchen as an open heading.
-   Say: "On the Daylight the panel is a black frame with no shadow and no motion. At a desk's width there is room, so
-   groups are open headings and each applet is one click."
-
-The note's path says Bundles here because the test hub's core doesn't declare the new `parachute/setup` type yet; the
-app falls back to the older name there, and writes `Parachute/Setups/start` once core does.
+1. **The bell** (`01-bell-phone.png`). *"A key of mine just wrote three notifications into my kitchen vault. The bell
+   counts them, live, with no reload. On a phone it only appears while something is new, so a full bar keeps its room."*
+2. **The Inbox** (`02-inbox-phone.png`). *"Each one sits under a grey line the app draws itself: the key that wrote it,
+   and the vault. A sender can't change that line, so nothing can pass for Parachute. Mark read, or mute that source."*
+3. **Read anywhere, gone here.** *"When I read one on another device, it leaves this list at once. Tapping one opens the
+   note it points at and marks it read at the vault."* (In the e2e: the PATCH from "another device", then the tap.)
+4. **On a computer** (`03-bell-desktop.png`, `04-inbox-desktop.png`). *"The sidebar has the Inbox first. In the desktop
+   app a new one also pops up as a system notification, says only what this device allows, and closes itself when it's
+   read anywhere."* (The toast itself: `src-tauri/tests/toast_dbus.rs` drives it over a real D-Bus.)
+5. **Settings → Notifications** (`05-settings-notifications-phone.png`, `06-settings-notifications-desktop.png`).
+   *"One screen everywhere: this device, my other devices with Sign out that device, and what I've muted. On Android
+   the push service settings stay here as before."*
