@@ -103,7 +103,7 @@ export function noteEvery(hub: string, every: boolean) { noteIn("every", hub, ev
 export function noteAdmin(hub: string, admin: boolean) { noteIn("admin", hub, admin); }
 
 /** A sign-in found the person runs `hub` (signInFlow: theirs, every vault, one no one else is in). */
-export function noteRan(hub: string) { noteIn("ran", hub, true); }
+export function noteRan(hub: string, ran = true) { noteIn("ran", hub, ran); }
 
 function noteIn(list: "every" | "admin" | "ran", hub: string, on: boolean) {
   const k = read();
@@ -205,7 +205,7 @@ export async function relistVaults(now = Date.now(), gap = RELIST_MS): Promise<v
   }));
 }
 
-/** Does the person run this Parachute: the key's own listing found them its admin (or their sign-in did: `admin` above),
+/** Does the person run this Parachute: the key's own listing found them its admin (`admin`), or their sign-in did (`ran`),
  *  and they said it is theirs (a vault of theirs is held here)? Reaching every vault isn't enough: without a key that is
  *  read from what a sign-in could list, which a member given every vault also can (but then no vault has them alone). */
 export function runsHub(hub: string): boolean {

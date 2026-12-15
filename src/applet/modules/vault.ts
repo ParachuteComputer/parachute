@@ -45,7 +45,7 @@
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
 import { attachedMedia, attachmentLists, bareName, checkListedAttachment, DEFAULT_TEXT_WINDOW, displayNameOfPath, embedMarkdown, extensionFor, FILE_MAX, fileKind, imageDimensions, isSafeTextBytes, listedPicture, MAX_TEXT_WINDOW, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment, type AttachmentKind } from "../files.ts";
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
-import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWrite, canVaultsWriteRecord, type RecordRef } from "../tiers.ts";
+import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWriteRecord, type RecordRef } from "../tiers.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
@@ -1169,7 +1169,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       if (!note) note = made.get(noteId) ?? handed.get(noteId) ?? null;
     }
     if (!note) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
-    if (unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) || !canVaultsWriteRecord(note) : !writable(update, note.path))) {
+    if (unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
       throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     }
     return { note, after };
@@ -1588,7 +1588,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
           const viaVaults = ob.createdViaVaults?.(ref) === true;
           if (viaVaults) {
-            if (!canVaultsWrite(note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, NOT_CHANGEABLE);
+            if (!canVaultsWriteRecord(note) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, NOT_CHANGEABLE);
             // its names, and anything that publishes, are `vaults.queue`'s to judge (the publishing guard is there): here
             // only words and plain fields
             if (checked.more.types || checked.more.tags || (checked.more.metadata && Object.keys(checked.more.metadata).some((k) => /^publish/i.test(k)))) {
@@ -1628,7 +1628,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             const d: Reads = deps.kept ?? deps;
             try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
           }
-          if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+          if (!note || unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           }
           const row = await ob.queue({ kind: "attach", id: note.id, path: note.path ?? null, bytes: v.bytes, type: v.type, transcribe: v.transcribe, ...(v.diarize !== undefined ? { diarize: v.diarize } : {}), after: v.after }, { create, update });
@@ -1657,7 +1657,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             const d: Reads = deps.kept ?? deps;
             try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
           }
-          if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+          if (!note || unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           }
           const from = await opts.recordings(v.recording).catch(() => null);
@@ -1827,7 +1827,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
                 const pending = pendingAttachmentsFor(localNote.id);
                 // (the files a kept copy names stay listed beside what waits)
                 const already = Array.isArray(localNote.attachments) ? normalizeAttachments(localNote.attachments, { id: localNote.id, metadata: localNote.metadata }) : [];
-                if (pending.length) return [...already, ...pending];
+                if (pending.length || already.length) return [...already, ...pending.filter((p) => !already.some((k) => k.name === p.name && k.size === p.size))];
               }
             }
             return null;

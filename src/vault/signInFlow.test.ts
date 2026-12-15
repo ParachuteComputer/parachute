@@ -2,10 +2,11 @@
 // the first vault, makes it with the account door's `create-vault`, ends the token, and asks for the new vault as home.
 // The hub is answered here (the app doesn't control it); the app's own sign-in code runs as it is.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveVault } from "./store";
 import { finishStep, SignInEnded, startShared, type FirstVault } from "./signInFlow";
 import { HubRefused, type Parachute } from "./parachute";
 import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
-import { opensAs, resetNewVaults, runsHub } from "./newVaults";
+import { noteRan, opensAs, resetNewVaults, runsHub } from "./newVaults";
 
 const HUB = "https://cloud.example";
 const P: Parachute = { hub: HUB, issuer: HUB, accountMcp: `${HUB}/account/mcp`, vaultTemplate: `${HUB}/vault/{name}`, door: "cloud" };
@@ -255,6 +256,20 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     await completeOpen(P);
     expect(runsHub(P.hub)).toBe(false);
     expect(opensAs(P.hub, "someone-elses").whose).toBe("theirs");
+  });
+
+  it("a later sign-in that no longer finds a vault the person has alone takes back that they run the hub (T-700 R3 P2-3)", async () => {
+    const held = saveVault({ issuer: SELF_P.issuer, vault: "aaron", tokenEndpoint: `${SELF_P.hub}/oauth/token`, clientId: "c", accessToken: "t", scope: "vault:aaron:write", addedAt: "2026-12-01T00:00:00Z" });
+    setWhose(held, "mine");
+    noteRan(SELF_P.hub);
+    expect(runsHub(SELF_P.hub)).toBe(true);
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "all",
+      vaults: [{ name: "alpha", shared: true }, { name: "aaron", main: true, shared: true }],
+    }, ["alpha", "aaron"]));
+    listPending(SELF_P, "mine");
+    await finishStep("code", "s-auto");
+    expect(runsHub(SELF_P.hub)).toBe(false);
   });
 
   it("on a hub the person runs where someone else is in a vault, still asks which are theirs, the main vault offered first", async () => {

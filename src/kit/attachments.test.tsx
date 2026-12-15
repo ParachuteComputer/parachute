@@ -527,7 +527,9 @@ describe("Attachment kit parts & useAttachments", () => {
     const onPress = vi.fn();
     const waiting = { ...doc, id: null, path: "", embed: "", name: "later.pdf", waiting: true, queuedId: "01J00000000000000000000006" } as AttType;
     render(<Gallery of={[waiting]} record="r1" onPress={onPress} />);
-    fireEvent.click(await screen.findByRole("button", { name: "later.pdf (Waiting to send)" }));
+    const tile = await screen.findByRole("button", { name: "later.pdf (Waiting to send)" }) as HTMLButtonElement;
+    expect(tile.disabled).toBe(true);
+    fireEvent.click(tile);
     expect(onPress).not.toHaveBeenCalled();
   });
 });

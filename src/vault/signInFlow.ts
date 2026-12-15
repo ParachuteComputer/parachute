@@ -344,7 +344,11 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // pages, by an AI) opens as theirs (opensAs) and offers Download my vault (T-700 R3 P2-3). Never on Parachute Cloud,
     // where one origin holds many people's vaults (its own listing says which are theirs: ownsOnCloud); never said back
     // here (kept apart from the key's word: a key the hub doesn't know never takes it back)
-    if (pending.whose === "mine" && p.door !== "cloud" && !onCloud({ issuer: p.issuer }) && listed.all && listed.own?.length) noteRan(p.hub);
+    // (a later sign-in that could tell, more than one vault there, and no longer finds it so: taken back)
+    if (pending.whose === "mine" && p.door !== "cloud" && !onCloud({ issuer: p.issuer })) {
+      if (listed.all && listed.own?.length) noteRan(p.hub);
+      else if (listed.vaults.length > 1) noteRan(p.hub, false);
+    }
     // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476): the first of those opens,
     // as someone else's, at the level they were given
     if (!listed.vaults.length && listed.shared?.length) {
