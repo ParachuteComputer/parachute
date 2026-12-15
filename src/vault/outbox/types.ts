@@ -36,7 +36,7 @@ export type OutboxPayload = {
 
 /** A file an item stages: kept beside it on this device (`key`), or one of the device's long recordings (`recording`). */
 export type OutboxBlob =
-  | { key: string; type: string; size: number; transcribe?: boolean; diarize?: DiarizeOption }
+  | { key: string; type: string; size: number; name?: string; width?: number; height?: number; seconds?: number; transcribe?: boolean; diarize?: DiarizeOption }
   | { recording: string; subject?: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe?: boolean; diarize?: DiarizeOption };
 
 export type OutboxItem = {

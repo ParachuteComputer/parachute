@@ -224,6 +224,12 @@ export interface Attachment {
   parts?: number;
   /** A long recording sent part by part (`vault.attachRecording`): this part's number (`segment_index`), from 0. */
   segment?: number;
+  /** True when queued offline in the device outbox (`path` and `embed` are empty until synced). */
+  waiting?: boolean;
+  /** Device outbox item id while `waiting` is true. */
+  queuedId?: string;
+  /** While `waiting`: "sign-in" when it goes only once the person signs in again with write access (a 401/403). */
+  waitingOn?: "sign-in";
 }
 
 /** A sound `vault.file` hands over, to play (PICTURES.md "Sounds"): 1 MB at most (a sentence, about a minute; a

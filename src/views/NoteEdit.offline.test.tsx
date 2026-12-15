@@ -5,7 +5,7 @@
 // @vitest-environment jsdom
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import NoteEdit from "./NoteEdit";
 import { dropClient } from "../vault/client";
@@ -209,5 +209,57 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     await screen.findByText(/Your offline edit was saved as a copy, because this note changed meanwhile\./);
     const link = screen.getByRole("link", { name: "Compare" });
     expect(link.getAttribute("href")).toBe(`/v/journal/compare/${cid}`);
+  });
+
+  it("shows truthful needs-sign-in wording when a queued edit is held after 403/needs-sign-in, and offline wording when waiting (T-700 R3 P2-4)", async () => {
+    stubHub();
+    const wid = ulid();
+    await store.put({
+      id: wid,
+      record: NOTE_ID,
+      kind: "change",
+      vault: { origin: "https://hub.example", name: "journal", key: "journal", account: null },
+      subject: { kind: "shell", name: "Parachute" },
+      madeAt: INITIAL_AT,
+      payload: { path: "Garden/Plan", body: "Edited offline" },
+      state: "waiting",
+      tries: 0,
+    });
+    const view = openEditor();
+    await screen.findByLabelText("The note's words");
+    const waitingBanner = await screen.findByRole("status");
+    expect(waitingBanner.textContent).toBe("Waiting to send · Kept on this device. It goes to your vault when it can be reached.");
+
+    // Transition the queued item to needs-sign-in (e.g. 403 read-only key)
+    await store.put({
+      ...store.get(wid)!,
+      state: "needs-sign-in",
+      last: "This device may only read this vault now: sign in again with write to send it.",
+    });
+    view.unmount();
+    openEditor();
+    await screen.findByLabelText("The note's words");
+    const signInBanner = await screen.findByRole("status");
+    expect(signInBanner.textContent).toBe("Sign in again · Kept on this device. It goes once you sign in again with write access.");
+    expect(signInBanner.textContent).not.toContain("when it can be reached");
+  });
+
+  it("a new note queued offline says so until it leaves the outbox: discarded in the sheet, nothing is said of it any more", async () => {
+    stubHub();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(
+      <MemoryRouter initialEntries={["/v/journal/new"]}>
+        <Routes><Route path="/v/:vault/new" element={<NoteEdit />} /></Routes>
+      </MemoryRouter>,
+    );
+    const box = (await screen.findByLabelText("The new note")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Written on the train" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const said = await screen.findByText(/Waiting to send · Kept on this device/);
+    expect(said).toBeTruthy();
+    await waitFor(() => expect(store.all()).toHaveLength(1));
+    // the person discards it in the Waiting to send sheet
+    await act(async () => { await store.drop(store.all()[0]!.id); });
+    await waitFor(() => expect(screen.queryByText(/Waiting to send · Kept on this device/)).toBeNull());
   });
 });

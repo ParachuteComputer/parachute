@@ -2,10 +2,11 @@
 // the first vault, makes it with the account door's `create-vault`, ends the token, and asks for the new vault as home.
 // The hub is answered here (the app doesn't control it); the app's own sign-in code runs as it is.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveVault } from "./store";
 import { finishStep, SignInEnded, startShared, type FirstVault } from "./signInFlow";
 import { HubRefused, type Parachute } from "./parachute";
 import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
-import { resetNewVaults } from "./newVaults";
+import { noteRan, opensAs, resetNewVaults, runsHub } from "./newVaults";
 
 const HUB = "https://cloud.example";
 const P: Parachute = { hub: HUB, issuer: HUB, accountMcp: `${HUB}/account/mcp`, vaultTemplate: `${HUB}/vault/{name}`, door: "cloud" };
@@ -215,6 +216,10 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     expect("done" in done && done.done.vault).toBe("personal");
     expect(whoseOf({ issuer: P.issuer, vault: "personal" })).toBe("mine");
     expect(whoseOf({ issuer: P.issuer, vault: "club" })).toBe("theirs");
+    // SECURITY (T-700 R3 P2-3): a door that says it is Parachute Cloud holds many people's vaults on one origin, so its
+    // `shared: false` never makes the person its admin, and a vault someone shares there later stays someone else's
+    expect(runsHub(P.hub)).toBe(false);
+    expect(opensAs(P.hub, "shared-later").whose).toBe("theirs");
   });
 
   it("on a hub the person runs alone, opens the main vault without the pick; the vaults no one else is in come in as theirs", async () => {
@@ -235,6 +240,36 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     await completeOpen(SELF_P);
     expect(whoseSaid({ issuer: SELF_P.issuer, vault: "aaron" })).toBe("mine");
     expect(whoseSaid({ issuer: SELF_P.issuer, vault: "alpha" })).toBe("mine");
+    // they run it (T-700 R3 P2-3): a vault made there later, in the hub's pages or by an AI, opens as theirs (with
+    // Download my vault), with no key on this device
+    expect(runsHub(SELF_P.hub)).toBe(true);
+    expect(opensAs(SELF_P.hub, "made-later")).toEqual({ whose: "mine", line: "yours" });
+  });
+
+  it("SECURITY: a door that says it is Parachute Cloud never makes the person its admin, even listing every vault with no one else in them (T-700 R3 P2-3)", async () => {
+    vi.stubGlobal("fetch", multiHub(P, {
+      covered: "all",
+      vaults: [{ name: "alpha", shared: false }, { name: "personal", main: true, shared: false }],
+    }, ["alpha", "personal"]));
+    listPending(P, "mine");
+    await finishStep("code", "s-auto");
+    await completeOpen(P);
+    expect(runsHub(P.hub)).toBe(false);
+    expect(opensAs(P.hub, "someone-elses").whose).toBe("theirs");
+  });
+
+  it("a later sign-in that no longer finds a vault the person has alone takes back that they run the hub (T-700 R3 P2-3)", async () => {
+    const held = saveVault({ issuer: SELF_P.issuer, vault: "aaron", tokenEndpoint: `${SELF_P.hub}/oauth/token`, clientId: "c", accessToken: "t", scope: "vault:aaron:write", addedAt: "2026-12-01T00:00:00Z" });
+    setWhose(held, "mine");
+    noteRan(SELF_P.hub);
+    expect(runsHub(SELF_P.hub)).toBe(true);
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "all",
+      vaults: [{ name: "alpha", shared: true }, { name: "aaron", main: true, shared: true }],
+    }, ["alpha", "aaron"]));
+    listPending(SELF_P, "mine");
+    await finishStep("code", "s-auto");
+    expect(runsHub(SELF_P.hub)).toBe(false);
   });
 
   it("on a hub the person runs where someone else is in a vault, still asks which are theirs, the main vault offered first", async () => {
@@ -280,6 +315,9 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     await completeOpen(SELF_P);
     expect(whoseOf({ issuer: SELF_P.issuer, vault: "org-main" })).toBe("theirs");
     expect(whoseOf({ issuer: SELF_P.issuer, vault: "org-board" })).toBe("theirs");
+    // a vault there alone isn't running the hub: one made there later is someone else's
+    expect(runsHub(SELF_P.hub)).toBe(false);
+    expect(opensAs(SELF_P.hub, "made-later").whose).toBe("theirs");
   });
 
   it("ambiguous shared/admin hub without main: true still prompts on PickVaults and never silently marks foreign vaults as mine", async () => {

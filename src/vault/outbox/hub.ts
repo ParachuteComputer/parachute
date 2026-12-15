@@ -4,7 +4,7 @@
 import { clientFor, hubFetchFor, refreshOnce, versionsOf } from "../client";
 import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
-import { mediaType } from "../../applet/files";
+import { bareName, extensionFor, mediaType } from "../../applet/files";
 import { statusOf } from "../../applet/upload";
 import { diarizeHint } from "../transcription";
 import { CAPTURE_RECORDINGS, recordingSource } from "../../shell/recorder/forApplet";
@@ -53,14 +53,34 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
     versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
-    attach: async (id, bytes, type, transcribe = false, diarize) => {
+    attach: async (id, bytes, type, transcribe = false, diarize, meta) => {
       if (!canWrite(rec.key)) return { status: 403, body: null };
       const c = clientFor(rec);
       try {
         const base = mediaType(type) ?? "";
-        const ext = EXTENSION[base] ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
-        const up = await c.uploadStorageFile(new File([bytes], `${type.startsWith("audio/") ? "voice" : "file"}.${ext}`, { type }));
-        const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}), ...diarizeHint(diarize, type) } as Parameters<typeof c.addAttachment>[1]);
+        const ext = EXTENSION[base] ?? extensionFor(base, meta?.name) ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
+        const stem = meta?.name ? bareName(meta.name).replace(/\.[A-Za-z0-9]{1,8}$/, "").slice(0, 120) : "";
+        const filename = `${stem || (type.startsWith("audio/") ? "voice" : "file")}.${ext}`;
+        const up = await c.uploadStorageFile(new File([bytes], filename, { type }));
+        const extraMeta = meta && (meta.width !== undefined || meta.height !== undefined || meta.seconds !== undefined || meta.name !== undefined)
+          ? {
+              ...(meta.name !== undefined ? { name: bareName(meta.name) } : {}),
+              ...(meta.width !== undefined ? { width: meta.width } : {}),
+              ...(meta.height !== undefined ? { height: meta.height } : {}),
+              ...(meta.seconds !== undefined ? { seconds: meta.seconds } : {}),
+            }
+          : undefined;
+        const rawOrig = up && typeof up === "object" ? (up as { original_name?: unknown }).original_name : undefined;
+        const upOrig = typeof rawOrig === "string" ? rawOrig.trim() : "";
+        const shownName = meta?.name !== undefined ? (upOrig || filename) : undefined;
+        const a = await c.addAttachment(id, {
+          path: up.path,
+          mimeType: type,
+          ...(shownName ? { original_name: shownName } : {}),
+          ...(transcribe ? { transcribe: true } : {}),
+          ...diarizeHint(meta?.diarize ?? diarize, type),
+          ...(extraMeta ? { metadata: extraMeta } : {}),
+        } as Parameters<typeof c.addAttachment>[1]);
         return { status: 201, body: a };
       } catch (e) {
         const status = statusOf(e);

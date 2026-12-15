@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { recordingRuns, storagePath, type Attachment, type AttachmentKind, type PickedFile } from "../applet/files";
 import { formatTranscribeStatus } from "../vault/transcription";
 import { notifyAttachmentsChanged, subscribeAttachmentsChanged, useInlinePaths } from "./inlineMedia";
+import type { Queued } from "./queued";
 import { Button, toast } from "./screen";
 import "./parts.css";
 
@@ -43,6 +44,7 @@ interface KitVaultBridge {
   text?(id: string, file: Attachment | string, opts?: { offset?: number; length?: number }): Promise<{ text: string; total: number; next: number | null }>;
   file?(id: string, file: Attachment | string, opts?: { width?: number }): Promise<Blob>;
   view?(id: string, file: Attachment | string, opts?: { among?: readonly (Attachment | string)[] }): Promise<null>;
+  queued?(): Promise<Queued[]>;
 }
 
 interface KitAppBridge {
@@ -53,6 +55,7 @@ interface KitHost {
   vault?: KitVaultBridge;
   app?: KitAppBridge;
   audio?: KitAudioBridge;
+  onQueued?(cb: (items: Queued[]) => void): () => void;
 }
 
 const host = (): KitHost => ((globalThis as unknown as { parachute?: KitHost }).parachute ?? {});
@@ -134,26 +137,56 @@ function useKitAudio(): KitAudioState | null {
   );
 }
 
-/** Reactive hook reading the normalized attachments on a record (`vault.attachments`). */
+const pendingForRecord = (items: readonly Queued[], recordId: string): Attachment[] =>
+  items
+    // (what the vault refused waits for the person in the Waiting to send sheet, not here as if it were going)
+    .filter((q) => q.kind === "attach" && q.record === recordId && (q.state === "waiting" || q.state === "sending" || q.state === "needs-sign-in") && !!q.attachment)
+    .map((q) => ({
+      id: null,
+      path: "",
+      name: q.attachment!.name,
+      type: q.attachment!.type,
+      kind: q.attachment!.kind,
+      size: q.attachment!.size,
+      embed: "",
+      recordId,
+      waiting: true,
+      queuedId: q.id,
+      ...(q.state === "needs-sign-in" ? { waitingOn: "sign-in" as const } : {}),
+      ...(q.attachment!.width !== undefined ? { width: q.attachment!.width } : {}),
+      ...(q.attachment!.height !== undefined ? { height: q.attachment!.height } : {}),
+      ...(q.attachment!.seconds !== undefined ? { seconds: q.attachment!.seconds } : {}),
+    }));
+
+const queuedSig = (items: readonly Queued[], recordId: string): string =>
+  items
+    .filter((q) => q.kind === "attach" && q.record === recordId)
+    .map((q) => `${q.id}:${q.state}`)
+    .join("|");
+
+/** Reactive hook reading the normalized attachments on a record (`vault.attachments`), including pending offline outbox
+ *  attachments (`waiting: true`) and refreshing automatically when queued attachments flush. */
 export function useAttachments(
   recordId: string | null | undefined,
 ): [Attachment[], { ready: boolean; error: unknown; reload: () => Promise<void> }] {
-  const [files, setFiles] = useState<Attachment[]>([]);
+  const [synced, setSynced] = useState<Attachment[]>([]);
+  const [queued, setQueued] = useState<Attachment[]>([]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const seq = useRef(0);
+  const lastSig = useRef<string>("");
 
   const reload = useCallback(async () => {
     const id = recordId;
     if (!id) {
-      setFiles([]);
+      setSynced([]);
       setReady(true);
       setError(null);
       return;
     }
     const api = host().vault?.attachments;
     if (typeof api !== "function") {
-      setFiles([]);
+      setSynced([]);
       setReady(true);
       setError(null);
       return;
@@ -162,7 +195,7 @@ export function useAttachments(
     try {
       const list = await api(id);
       if (n !== seq.current) return;
-      setFiles(Array.isArray(list) ? list : []);
+      setSynced(Array.isArray(list) ? list : []);
       setError(null);
       setReady(true);
     } catch (e) {
@@ -175,10 +208,39 @@ export function useAttachments(
   useEffect(() => {
     setReady(false);
     setError(null);
+    setQueued([]);
+    lastSig.current = "";
     void reload();
     if (!recordId) return;
-    return subscribeAttachmentsChanged(recordId, () => { void reload(); });
+    let live = true;
+    const applyQueued = (items: Queued[], triggerReload: boolean) => {
+      if (!live || !Array.isArray(items)) return;
+      const sig = queuedSig(items, recordId);
+      setQueued(pendingForRecord(items, recordId));
+      if (triggerReload && sig !== lastSig.current) {
+        lastSig.current = sig;
+        void reload();
+      } else {
+        lastSig.current = sig;
+      }
+    };
+    const offChanged = subscribeAttachmentsChanged(recordId, () => { void reload(); });
+    const h = host();
+    const offQueued = h.onQueued?.((items) => applyQueued(items, true));
+    void h.vault?.queued?.().then((items) => { if (Array.isArray(items)) applyQueued(items, false); }, () => {});
+    return () => {
+      live = false;
+      offChanged();
+      offQueued?.();
+    };
   }, [recordId, reload]);
+
+  const files = useMemo(() => {
+    if (!queued.length) return synced;
+    const seen = new Set(synced.flatMap((a) => (a.queuedId ? [a.queuedId] : [])));
+    const extra = queued.filter((q) => !q.queuedId || !seen.has(q.queuedId));
+    return extra.length ? [...synced, ...extra] : synced;
+  }, [synced, queued]);
 
   return [files, { ready, error, reload }];
 }
@@ -345,7 +407,7 @@ function useThumbnailUrl(recordId: string, att: Attachment, targetWidth: number,
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!enabled || !recordId || att.kind !== "image" || att.type === "image/svg+xml" || (att.parts && att.parts > 1)) {
+    if (!enabled || !recordId || att.waiting || !att.path || att.kind !== "image" || att.type === "image/svg+xml" || (att.parts && att.parts > 1)) {
       setUrl(null);
       setFailed(false);
       return;
@@ -403,11 +465,16 @@ export function Attachment({
   onRemove?: (attachment: Attachment) => unknown;
 }) {
   const recordId = record ?? attachment.recordId ?? "";
-  const isRasterImage = attachment.kind === "image" && attachment.type !== "image/svg+xml" && !(attachment.parts && attachment.parts > 1);
+  const isWaiting = attachment.waiting === true;
+  // what its badge says: true to why it hasn't gone (a sign-in that reads only, or ran out, holds it)
+  const waitingSaid = attachment.waitingOn === "sign-in" ? "Sign in again to send" : "Waiting to send";
+  const isRasterImage = !isWaiting && attachment.kind === "image" && attachment.type !== "image/svg+xml" && !(attachment.parts && attachment.parts > 1);
   const thumbWidth = as === "full" ? 960 : as === "thumb" ? 240 : 120;
   const { url, failed } = useThumbnailUrl(recordId, attachment, thumbWidth, isRasterImage);
 
   const open = () => {
+    // a file waiting to send has no path yet: nothing to open or hand on
+    if (isWaiting) return;
     if (onPress) {
       onPress(attachment);
       return;
@@ -420,7 +487,7 @@ export function Attachment({
     }
   };
 
-  if (attachment.kind === "audio" && as !== "thumb") {
+  if (attachment.kind === "audio" && as !== "thumb" && !isWaiting) {
     return (
       <div className={`pa-att-wrap pa-att-${as}`}>
         <Player of={attachment} record={recordId} />
@@ -432,17 +499,18 @@ export function Attachment({
   }
 
   const aspect = attachment.width && attachment.height ? `${attachment.width} / ${attachment.height}` : undefined;
-  const txStatus = attachment.kind === "audio" ? formatTranscribeStatus(attachment.transcribeStatus, attachment.transcribeProgress) : null;
+  const txStatus = !isWaiting && attachment.kind === "audio" ? formatTranscribeStatus(attachment.transcribeStatus, attachment.transcribeProgress) : null;
   const meta = [txStatus, fmtSize(attachment.size), attachment.parts && attachment.parts > 1 ? `${attachment.parts} parts` : ""].filter(Boolean).join(" · ");
 
   if (as === "thumb" || (as === "full" && isRasterImage)) {
     return (
-      <div className={`pa-att pa-att-${as}`}>
+      <div className={`pa-att pa-att-${as}${isWaiting ? " pa-att-is-waiting" : ""}`}>
         <button
           type="button"
           className="pa-att-media-btn"
-          aria-label={`View ${attachment.name}`}
-          style={as === "thumb" ? { aspectRatio: aspect ?? "1 / 1" } : aspect ? { aspectRatio: aspect } : undefined}
+          aria-label={isWaiting ? `${attachment.name} (${waitingSaid})` : `View ${attachment.name}`}
+          disabled={isWaiting}
+          style={isWaiting ? undefined : as === "thumb" ? { aspectRatio: aspect ?? "1 / 1" } : aspect ? { aspectRatio: aspect } : undefined}
           onClick={open}
         >
           {isRasterImage ? (
@@ -456,20 +524,27 @@ export function Attachment({
               <span className="pa-att-badge">{kindBadge(attachment.kind)}</span>
               <span className="pa-att-tile-name">{attachment.name}</span>
               {meta && <span className="pa-att-meta">{meta}</span>}
+              {isWaiting && <span className="pa-att-waiting" role="status">{waitingSaid}</span>}
             </span>
           )}
         </button>
-        {onRemove && (
+        {onRemove && !isWaiting && (
           <Button small kind="quiet" aria-label={`Remove ${attachment.name}`} onClick={() => void onRemove(attachment)}>Remove</Button>
         )}
       </div>
     );
   }
 
-  // Row presentation (default for PDFs, docs, videos, text, generic files, or image rows)
+  // Row presentation (default for PDFs, docs, videos, text, generic files, waiting files, or image rows)
   return (
-    <div className="pa-att pa-att-row">
-      <button type="button" className="pa-att-row-btn" aria-label={`View ${attachment.name}`} onClick={open}>
+    <div className={`pa-att pa-att-row${isWaiting ? " pa-att-is-waiting" : ""}`}>
+      <button
+        type="button"
+        className="pa-att-row-btn"
+        aria-label={isWaiting ? `${attachment.name} (${waitingSaid})` : `View ${attachment.name}`}
+        disabled={isWaiting}
+        onClick={open}
+      >
         {isRasterImage && url ? (
           <img className="pa-att-row-thumb" src={url} alt="" loading="lazy" />
         ) : (
@@ -479,8 +554,9 @@ export function Attachment({
           <span className="pa-att-name">{attachment.name}</span>
           {meta && <span className="pa-att-meta">{meta}</span>}
         </span>
+        {isWaiting && <span className="pa-att-waiting" role="status">{waitingSaid}</span>}
       </button>
-      {onRemove && (
+      {onRemove && !isWaiting && (
         <Button small kind="quiet" aria-label={`Remove ${attachment.name}`} onClick={() => void onRemove(attachment)}>Remove</Button>
       )}
     </div>
@@ -505,11 +581,13 @@ export function Gallery({
   const style = columns && columns > 0
     ? { gridTemplateColumns: `repeat(${Math.min(6, Math.max(1, Math.round(columns)))}, minmax(0, 1fr))` }
     : undefined;
+  // the viewer pages through the files that are there: one waiting to send has no path yet
+  const sent = attachments.filter((a) => !a.waiting);
   return (
     <div className="pa-gallery" role="list" aria-label="Gallery" style={style}>
       {attachments.map((att) => (
-        <div className="pa-gallery-item" role="listitem" key={`${att.recordId ?? record ?? ""}:${att.path}`}>
-          <Attachment of={att} as="thumb" record={record ?? att.recordId} among={attachments} onPress={onPress} onRemove={onRemove} />
+        <div className="pa-gallery-item" role="listitem" key={att.queuedId ? `q:${att.queuedId}` : `${att.recordId ?? record ?? ""}:${att.path}`}>
+          <Attachment of={att} as="thumb" record={record ?? att.recordId} among={sent} onPress={onPress} onRemove={onRemove} />
         </div>
       ))}
     </div>
@@ -587,6 +665,11 @@ export function Attach({
         attached.push(res);
       }
       notifyAttachmentsChanged(to);
+      if (attached.some((a) => a.waiting)) {
+        toast(attached.some((a) => a.waitingOn === "sign-in")
+          ? "Kept on this device. It goes once you sign in again with write access."
+          : "Kept on this device. It goes to your vault when it can be reached.");
+      }
       onAttached?.(attached);
     } catch (e) {
       // the files that landed before one failed are on the record: the lists show them
@@ -654,11 +737,12 @@ export function Attachments({
   const inlinePaths = useInlinePaths(record);
 
   const visible = useMemo(
-    () => oneRowPerRecording(files).filter((a) => !inlinePaths.has(normPath(a.path))),
+    () => oneRowPerRecording(files).filter((a) => a.waiting || !inlinePaths.has(normPath(a.path))),
     [files, inlinePaths],
   );
   const images = useMemo(() => visible.filter((a) => a.kind === "image"), [visible]);
   const others = useMemo(() => visible.filter((a) => a.kind !== "image"), [visible]);
+  const othersSent = useMemo(() => others.filter((a) => !a.waiting), [others]);
 
   const remove = onRemove ? async (a: Attachment) => { await onRemove(a); await reload(); } : undefined;
   const addOpts = typeof add === "object" && add !== null ? add : null;
@@ -669,7 +753,7 @@ export function Attachments({
 
   return (
     <div className="pa-attachments" aria-label="Attachments">
-      {error ? (
+      {error && !visible.some((a) => !a.waiting) ? (
         <p className="pa-att-meta" role="alert">Couldn't load attachments.</p>
       ) : null}
       {images.length > 0 && <Gallery of={images} record={record} onRemove={remove} />}
@@ -677,11 +761,11 @@ export function Attachments({
         <div className="pa-att-list">
           {others.map((att) => (
             <Attachment
-              key={`${record}:${att.path}`}
+              key={att.queuedId ? `q:${att.queuedId}` : `${record}:${att.path}`}
               of={att}
               as="row"
               record={record}
-              among={others}
+              among={othersSent}
               onRemove={remove}
             />
           ))}

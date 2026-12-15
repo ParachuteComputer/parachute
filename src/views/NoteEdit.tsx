@@ -19,8 +19,8 @@ import { atFirstEntry } from "../ui/history";
 import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
 import { queueWrite } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
-import { going } from "../vault/outbox/types";
-import { useOutbox } from "../shell/Outbox";
+import { going, needsYou, unsent } from "../vault/outbox/types";
+import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -138,7 +138,7 @@ export default function NoteEdit() {
   const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); syncDraft(textRef.current, v, valuesRef.current); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   const [error, setError] = useState("");
-  const [queuedNotice, setQueuedNotice] = useState(false);
+  const [queuedId, setQueuedId] = useState<string | null>(null);
   // a structured record's words that don't parse (.csv, .yaml, .json): said apart from a save's error, and gone as they change
   const [parseIssue, setParseIssue] = useState("");
   const [endedRec, setEndedRec] = useState<VaultRecord | null>(null);
@@ -162,10 +162,21 @@ export default function NoteEdit() {
   // the types' field definitions, kept to rebuild the inputs from their version on "Use theirs"
   const declaredRef = useRef<Record<string, FieldSpec>>({});
 
-  // queued outbox items for this note (waiting edit indicator & conflict copy notice)
+  // queued outbox items for this note (waiting / needs-sign-in / rejected edit indicator & conflict copy notice)
   const pendingChange = !isNew && rec && id
-    ? [...outboxItems].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && going(i)) ?? null
+    ? [...outboxItems].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && unsent(i) && i.state !== "conflict") ?? null
     : null;
+  const queuedNewItem = isNew && queuedId
+    ? outboxItems.find((i) => i.id === queuedId) ?? null
+    : null;
+  // the new note just queued, once the outbox has shown it: gone from it after (discarded in the sheet, or sent and
+  // let go), nothing is said of it any more
+  const queuedSeen = useRef(false);
+  useEffect(() => {
+    if (!queuedId) { queuedSeen.current = false; return; }
+    if (queuedNewItem) queuedSeen.current = true;
+    else if (queuedSeen.current) { queuedSeen.current = false; setQueuedId(null); }
+  }, [queuedId, !!queuedNewItem]);
   const conflictItem = !isNew && rec && id
     ? outboxItems.find((i) => i.vault.key === rec.key && i.state === "conflict" && i.copy?.of === id) ?? null
     : null;
@@ -180,7 +191,7 @@ export default function NoteEdit() {
     // (what is queued for it is read once the outbox has read the disk: a restart shows the words waiting to go, never
     // the older ones, so the next save can't put back what an earlier offline save changed)
     const store = deviceOutbox();
-    const queuedBody = () => [...store.all()].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && going(i))?.payload.body;
+    const queuedBody = () => [...store.all()].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && (going(i) || i.state === "needs-sign-in"))?.payload.body;
     Promise.all([readNote(), store.ready().catch(() => {})]).then(([n]) => {
       if (!live) return;
       if (!n) { setState("error"); setError("There's no such note."); return; }
@@ -239,16 +250,16 @@ export default function NoteEdit() {
       if (!check.ok) { setParseIssue(check.error); if (!theirs && !conflictAt && !conflictRev && !endedRec) setError(""); return; }
       setParseIssue("");
     }
-    setState("saving"); setError(""); setEndedRec(null); setQueuedNotice(false);
+    setState("saving"); setError(""); setEndedRec(null); setQueuedId(null);
     const c = clientFor(target);
     const queueNew = async () => {
       const basePath = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
-      await queueWrite(target, { kind: "shell", name: "Parachute" }, { kind: "create", payload: { path: basePath, body: text, naming: "time" } });
+      const made = await queueWrite(target, { kind: "shell", name: "Parachute" }, { kind: "create", payload: { path: basePath, body: text, naming: "time" } });
       dropDraft();
       setRestored(false);
       setTextNow("");
       textRef.current = "";
-      setQueuedNotice(true);
+      setQueuedId(made.id);
       setState("ready");
     };
     const queueEdit = async () => {
@@ -350,9 +361,21 @@ export default function NoteEdit() {
             <Link to={compareHref(rec.key, conflictItem.id)}>Compare</Link>
           </aside>
         )}
-        {(queuedNotice || pendingChange) && (
-          <p className="quiet small" role="status">Waiting to send · Kept on this device. It goes to your vault when it can be reached.</p>
-        )}
+        {(() => {
+          const active = [
+            ...(pendingChange ? [pendingChange] : []),
+            ...(queuedNewItem && unsent(queuedNewItem) ? [queuedNewItem] : []),
+          ];
+          if (!active.length && !(queuedId && !queuedNewItem)) return null;
+          const waiting = active.filter(going);
+          const needs = active.filter(needsYou);
+          const lead = needs.some((i) => i.state === "needs-sign-in")
+            ? "Sign in again"
+            : needs.length
+              ? "Needs you"
+              : "Waiting to send";
+          return <p className="quiet small" role="status">{lead} · {outboxHeader(waiting, needs)}</p>;
+        })()}
         {restored && (
           <p className="quiet small" role="status">
             Restored unsaved draft.{" "}

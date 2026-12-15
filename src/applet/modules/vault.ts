@@ -43,9 +43,9 @@
 // shown on a second record is that record's own as well. It never attaches a file it couldn't already name.
 
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
-import { attachedMedia, attachmentLists, bareName, checkListedAttachment, DEFAULT_TEXT_WINDOW, displayNameOfPath, embedMarkdown, FILE_MAX, fileKind, imageDimensions, isSafeTextBytes, listedPicture, MAX_TEXT_WINDOW, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment } from "../files.ts";
+import { attachedMedia, attachmentLists, bareName, checkListedAttachment, DEFAULT_TEXT_WINDOW, displayNameOfPath, embedMarkdown, extensionFor, FILE_MAX, fileKind, imageDimensions, isSafeTextBytes, listedPicture, MAX_TEXT_WINDOW, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment, type AttachmentKind } from "../files.ts";
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
-import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWrite, type RecordRef } from "../tiers.ts";
+import { canSealedAppletRead, canSealedAppletReadRecord, canSealedAppletWrite, canSealedAppletWriteRecord, canVaultsWriteRecord, type RecordRef } from "../tiers.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
@@ -132,12 +132,23 @@ export type VaultDeps = {
   transcription?(): Promise<VaultTranscriptionInfo | null>;
 };
 /** One of the applet's own writes kept on this device until its vault can be reached (vault/outbox, `vault.queue`). */
-export type QueuedRow = { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: string; madeAt: string; last: string | null; recording?: string | null; copy?: { id: string; path: string; of: string } | null };
+export type QueuedRow = {
+  id: string;
+  record: string;
+  kind: "create" | "change" | "attach";
+  path: string | null;
+  state: string;
+  madeAt: string;
+  last: string | null;
+  recording?: string | null;
+  attachment?: { name: string; type: string; kind: AttachmentKind; size: number; width?: number; height?: number; seconds?: number };
+  copy?: { id: string; path: string; of: string } | null;
+};
 /** A write to keep for later, judged here against the grant first. */
 export type QueuedWrite =
   | { kind: "create"; item: CreateItem; after: string[]; madeAt?: string }
   | { kind: "change"; id: string; path: string | null; content?: string; more: RecordChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] }
-  | { kind: "attach"; id: string; path: string | null; bytes: ArrayBuffer; type: string; transcribe: boolean; diarize?: DiarizeOption; after: string[] }
+  | { kind: "attach"; id: string; path: string | null; bytes: ArrayBuffer; type: string; name?: string; width?: number; height?: number; seconds?: number; transcribe: boolean; diarize?: DiarizeOption; after: string[] }
   | { kind: "attachRecording"; id: string; path: string | null; recording: string; subject: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe: boolean; diarize?: DiarizeOption; after: string[] };
 /** What waits on this device to go to the applet's vault, its own items only (vault/outbox/applet.ts). Absent: the host
  *  keeps nothing for later, and `vault.queue` is not_granted. */
@@ -282,6 +293,11 @@ export const isOfflineFailure = (e: unknown): boolean => {
   if (o.status === 0 || o.status === 502 || o.status === 503 || o.status === 504) return true;
   return typeof o.message === "string" && /failed to fetch|load failed|networkerror|network error|unreachable|offline|internetdisconnected/i.test(o.message);
 };
+/** A send that failed out of reach in a way that can't have landed: a gateway's timeout (504) may come after the hub
+ *  kept the file, so that one is said, never sent again from the outbox (a second copy on the record). */
+const neverLanded = (e: unknown): boolean => isOfflineFailure(e) && (e as { status?: unknown } | null)?.status !== 504;
+/** The states of a queued attach that still go: by themselves, or once the person signs in again. */
+const STILL_GOING: readonly string[] = ["waiting", "sending", "needs-sign-in"];
 /** The hub answered, and the record isn't there (deleted, or never was): not the hub out of reach. */
 const goneOnline = (e: unknown): boolean => {
   if (isOfflineFailure(e) || !e || typeof e !== "object") return false;
@@ -290,6 +306,8 @@ const goneOnline = (e: unknown): boolean => {
 };
 /** An attach while the vault is out of reach (T-700 R2). */
 export const ATTACH_OFFLINE = "Can't attach while offline. Try again once you're back online.";
+/** A picked file too big to stage in browser/device outbox storage while offline (T-684). */
+export const ATTACH_TOO_LARGE_OFFLINE = "Too large to queue offline (25 MB at most). Try again once you're back online.";
 /** A change to a record the hub says is gone, said as that rather than as being offline (T-700). */
 export const NOTE_DELETED = "This note was deleted";
 /** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
@@ -386,7 +404,7 @@ const groupedIn = (n: VaultNote, prefixes: readonly string[]) => (linksOf(n as u
 });
 /** `links`: the folders its links are judged on (asked with include_links); null leaves links out. */
 /** `rev`: with the body's revision, for a save to send as if_body_rev: where the body comes too, or a body was just saved. */
-const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null, rev = content, attachments?: Attachment[]) => {
+const shownNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null, rev = content, attachments?: Attachment[]) => {
   const out: Record<string, unknown> = { id: n.id, path: n.path ?? null, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null, ...(rev && typeof n.body_rev === "string" && n.body_rev ? { body_rev: n.body_rev } : {}), tags: n.tags ?? [], ...(n.types ? { types: n.types } : {}), metadata: n.metadata ?? {} };
   if (content) out.content = n.content ?? "";
   if (links) out.links = linksIn(n, links);
@@ -420,6 +438,18 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   // kept copy has it yet
   const made = new Map<string, VaultNote>();
   const madeHere = (id: string, note: VaultNote) => { made.delete(id); made.set(id, note); while (made.size > 50) made.delete(made.keys().next().value as string); };
+  // what it was handed this sitting (a list or a read: the hub gave it, and it may read it), without the words: an
+  // offline attach onto a note it only listed is judged against the note as it was given (path, tags, extension), as
+  // online (T-684)
+  const handed = new Map<string, VaultNote>();
+  const handedHere = (n: VaultNote) => {
+    if (!n?.id) return;
+    handed.delete(n.id);
+    handed.set(n.id, { ...n, content: undefined, links: undefined, attachments: undefined } as VaultNote);
+    while (handed.size > 500) handed.delete(handed.keys().next().value as string);
+  };
+  /** A note as the applet is given it (shownNote), noted as handed. */
+  const publicNote = (...a: Parameters<typeof shownNote>) => { handedHere(a[0]); return shownNote(...a); };
   const remember = (key: string, note: VaultNote) => {
     cache.delete(key);
     cache.set(key, { at: now(), note });
@@ -1089,18 +1119,156 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     : isOfflineFailure(e) ? new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE)
     : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
 
+  const isNavigatorOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
+  /** Pending outbox file attachments for one record, normalized into the Attachment shape (`waiting: true`). */
+  const pendingAttachmentsFor = (recordId: string): Attachment[] => {
+    const ob = opts.outbox;
+    if (!ob) return [];
+    return ob.mine()
+      // (what the vault refused waits for the person in the Waiting to send sheet, not here as if it were going)
+      .filter((r) => r.kind === "attach" && r.record === recordId && STILL_GOING.includes(r.state) && r.attachment)
+      .map((r) => ({
+        id: null,
+        path: "",
+        name: r.attachment!.name,
+        type: r.attachment!.type,
+        kind: r.attachment!.kind,
+        size: r.attachment!.size,
+        embed: "",
+        recordId,
+        waiting: true,
+        queuedId: r.id,
+        ...(r.state === "needs-sign-in" ? { waitingOn: "sign-in" as const } : {}),
+        ...(r.attachment!.width !== undefined ? { width: r.attachment!.width } : {}),
+        ...(r.attachment!.height !== undefined ? { height: r.attachment!.height } : {}),
+        ...(r.attachment!.seconds !== undefined ? { seconds: r.attachment!.seconds } : {}),
+      }));
+  };
+
+  /** Resolve a target note locally when offline (or when targeting a queued create), enforcing the exact same write scope
+   *  as an online attach: never queues onto a code note, system record, or out-of-scope folder. */
+  async function resolveOfflineAttachTarget(noteId: string, scopes: Resolved, ctx: CallCtx): Promise<{ note: VaultNote; after: string[] }> {
+    const ob = opts.outbox;
+    if (!ob) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+    const update = scopes["vault.update"] ?? [];
+    const read = scopes["vault.read"] ?? [];
+    let note: VaultNote | null = ob.created(noteId);
+    const viaVaults = !!note && ob.createdViaVaults?.(noteId) === true;
+    let after: string[] = [];
+    if (note) {
+      const createRow = ob.mine().find((r) => r.kind === "create" && r.record === note!.id && r.state !== "done");
+      if (createRow) after = [createRow.id];
+    } else {
+      if (deps.kept) {
+        try { note = await getNote(noteId, ctx, deps.kept); } catch (e) { if (e instanceof ContractError) throw e; note = null; }
+      }
+      if (!note && opts.local) {
+        try { note = await opts.local.getNote(noteId, read); } catch { note = null; }
+      }
+      if (!note) note = made.get(noteId) ?? handed.get(noteId) ?? null;
+    }
+    if (!note) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+    if (unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
+      throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+    }
+    return { note, after };
+  }
+
+  /** Stage bytes into the device outbox for an already scope-checked note and return the honest `waiting: true` Attachment. */
+  async function queueOfflineAttach(
+    noteIdRef: string,
+    note: VaultNote,
+    after: string[],
+    file: { bytes: ArrayBuffer; type: string; name?: string; dims: { width: number; height: number } | null; seconds?: number; transcribe: boolean; diarize?: DiarizeOption },
+    scopes: Resolved,
+    ctx: CallCtx,
+  ): Promise<Attachment> {
+    const ob = opts.outbox;
+    if (!ob) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+    if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+    if (file.bytes.byteLength > FILE_MAX) throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+    const create = scopes["vault.create"] ?? [];
+    const update = scopes["vault.update"] ?? [];
+    let row: QueuedRow;
+    try {
+      row = await ob.queue({
+        kind: "attach",
+        id: note.id,
+        path: note.path ?? null,
+        bytes: file.bytes,
+        type: file.type,
+        ...(file.name ? { name: file.name } : {}),
+        ...(file.dims ? { width: file.dims.width, height: file.dims.height } : {}),
+        ...(file.seconds !== undefined ? { seconds: file.seconds } : {}),
+        transcribe: file.transcribe,
+        ...(file.diarize !== undefined ? { diarize: file.diarize } : {}),
+        after,
+      }, { create, update });
+    } catch (e) {
+      if (e instanceof ContractError) throw e;
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/at most|too large/i.test(msg)) throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+      throw new ContractError(ERROR_CODES.failed, msg || ATTACH_OFFLINE);
+    }
+    forget(noteIdRef, note.id, note.path);
+    lists.forget(note.id);
+    const ext = extensionFor(file.type, file.name);
+    const fallbackName = `${file.type.startsWith("audio/") ? "voice" : "file"}${ext ? `.${ext}` : ""}`;
+    const shownName = file.name ?? fallbackName;
+    return {
+      id: null,
+      path: "",
+      name: shownName,
+      type: file.type,
+      // (from its type and name, as its outbox row says it: the same kind before and after a restart)
+      kind: fileKind({ mimeType: file.type, name: shownName }),
+      size: file.bytes.byteLength,
+      embed: "",
+      recordId: note.id,
+      waiting: true,
+      queuedId: row.id,
+      ...(row.state === "needs-sign-in" ? { waitingOn: "sign-in" as const } : {}),
+      ...(file.dims ? { width: file.dims.width, height: file.dims.height } : {}),
+      ...(file.seconds !== undefined ? { seconds: file.seconds } : {}),
+    };
+  }
+
   /** Single shared implementation behind `vault.attach` (bytes), keeping real file names and image dimensions. */
   async function attachBytesImpl(v: AttachBytesParams, scopes: Resolved, ctx: CallCtx): Promise<Attachment & { transcribe: boolean }> {
     if (!deps.attach) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
     const folders = scopes["vault.update"] ?? [];
     ctx.charge(1);
+    const cleanName = v.name ? bareName(v.name) : undefined;
+    const dims = fileKind({ mimeType: v.type, name: cleanName, bytes: v.bytes }) === "image" ? imageDimensions(v.bytes) : null;
+    const queueFor = async (note: VaultNote, after: string[]) => ({
+      ...(await queueOfflineAttach(v.noteId, note, after, {
+        bytes: v.bytes,
+        type: v.type,
+        name: cleanName,
+        dims,
+        seconds: v.seconds,
+        transcribe: v.transcribe,
+        diarize: v.diarize,
+      }, scopes, ctx)),
+      transcribe: v.transcribe,
+    });
+    if (opts.outbox && (opts.outbox.created(v.noteId) || isNavigatorOffline())) {
+      const target = await resolveOfflineAttachTarget(v.noteId, scopes, ctx);
+      return queueFor(target.note, target.after);
+    }
     let note: VaultNote;
-    try { note = await deps.getNote(v.noteId); } catch (e) { throw attachUnread(e); }
+    try { note = await deps.getNote(v.noteId); } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (opts.outbox && isOfflineFailure(e)) {
+        const target = await resolveOfflineAttachTarget(v.noteId, scopes, ctx);
+        return queueFor(target.note, target.after);
+      }
+      throw attachUnread(e);
+    }
     // judged as a PATCH is: on the note as read now, never a code note or one the app guards
     if (!writable(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-    const cleanName = v.name ? bareName(v.name) : undefined;
-    const dims = fileKind({ mimeType: v.type, name: cleanName, bytes: v.bytes }) === "image" ? imageDimensions(v.bytes) : null;
     const meta = (cleanName || dims || v.seconds !== undefined || v.diarize !== undefined)
       ? {
           ...(cleanName ? { name: cleanName } : {}),
@@ -1109,7 +1277,13 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ...(v.diarize !== undefined ? { diarize: v.diarize } : {}),
         }
       : undefined;
-    const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, isOfflineFailure(e) ? ATTACH_OFFLINE : refusedWords(e)); });
+    let a: { id?: string; path: string; mimeType?: string };
+    try {
+      a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, meta);
+    } catch (e) {
+      if (opts.outbox && neverLanded(e)) return queueFor(note, []);
+      throw new ContractError(ERROR_CODES.failed, isOfflineFailure(e) ? ATTACH_OFFLINE : refusedWords(e));
+    }
     forget(v.noteId, note.id, note.path);
     lists.forget(note.id);
     const path = a.path;
@@ -1131,13 +1305,46 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   }
 
   /** Single shared implementation behind `vault.attach` (picked file handle) and legacy `vault.upload`. */
-  async function attachFileImpl(v: UploadParams, scopes: Resolved, ctx: CallCtx): Promise<{ manifest: Manifest; attachment: Attachment }> {
+  async function attachFileImpl(v: UploadParams, scopes: Resolved, ctx: CallCtx, allowOffline = false): Promise<{ manifest: Manifest; attachment: Attachment }> {
     if (!deps.upload || !opts.files) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
     const chosen = opts.files(v.file);
     if (!chosen) throw new ContractError(ERROR_CODES.outOfScope, "only a file picked on this screen");
     ctx.charge(1);
+    const queuePicked = async (note: VaultNote, after: string[]) => {
+      if (chosen.size > FILE_MAX || (chosen.file && chosen.file.size > FILE_MAX)) {
+        throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+      }
+      if (!chosen.file || typeof chosen.file.arrayBuffer !== "function") {
+        throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+      }
+      const bytes = await chosen.file.arrayBuffer();
+      if (bytes.byteLength > FILE_MAX) throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+      if (!bytes.byteLength) throw new ContractError(ERROR_CODES.badParams, "empty files can't be queued offline");
+      const cleanName = bareName(chosen.name);
+      const type = mediaType(chosen.type) ?? mediaType(chosen.file.type) ?? "application/octet-stream";
+      const dims = fileKind({ mimeType: type, name: cleanName, bytes }) === "image" ? imageDimensions(bytes) : null;
+      const attachment = await queueOfflineAttach(v.noteId, note, after, {
+        bytes,
+        type,
+        name: cleanName,
+        dims,
+        transcribe: false,
+      }, scopes, ctx);
+      return { manifest: { name: cleanName, type, size: bytes.byteLength, parts: [] }, attachment };
+    };
+    if (allowOffline && opts.outbox && (opts.outbox.created(v.noteId) || isNavigatorOffline())) {
+      const target = await resolveOfflineAttachTarget(v.noteId, scopes, ctx);
+      return queuePicked(target.note, target.after);
+    }
     let note: VaultNote;
-    try { note = await deps.getNote(v.noteId); } catch (e) { throw attachUnread(e); }
+    try { note = await deps.getNote(v.noteId); } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (allowOffline && opts.outbox && isOfflineFailure(e)) {
+        const target = await resolveOfflineAttachTarget(v.noteId, scopes, ctx);
+        return queuePicked(target.note, target.after);
+      }
+      throw attachUnread(e);
+    }
     if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
     if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
     const dims = fileKind({ mimeType: chosen.type, name: chosen.name }) === "image" && chosen.file && typeof chosen.file.slice === "function"
@@ -1165,7 +1372,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       };
       return { manifest, attachment };
     } catch (e) {
-      throw new ContractError(ERROR_CODES.failed, refusedWords(e));
+      if (allowOffline && opts.outbox && neverLanded(e)) return queuePicked(note, []);
+      throw new ContractError(ERROR_CODES.failed, isOfflineFailure(e) ? ATTACH_OFFLINE : refusedWords(e));
     } finally {
       forget(v.noteId, note.id, note.path);
       lists.forget(note.id);
@@ -1297,7 +1505,18 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   }
 
   // its writes kept for later, as they change (the kit's onQueued, useQueued)
-  const unqueue = opts.outbox && opts.emit ? opts.outbox.subscribe(() => { try { opts.emit!("vault.queued", opts.outbox!.mine()); } catch { /* the screen went */ } }) : null;
+  // (from what is queued already: a module made while a file still waits, after a restart, forgets its list when it goes)
+  let prevPendingAttachRecords = new Set<string>((opts.outbox?.mine() ?? []).filter((r) => r.kind === "attach" && r.state !== "done").map((r) => r.record));
+  const unqueue = opts.outbox
+    ? opts.outbox.subscribe(() => {
+        const rows = opts.outbox!.mine();
+        const cur = new Set(rows.filter((r) => r.kind === "attach" && r.state !== "done").map((r) => r.record));
+        // when any pending attach finishes or is dropped, clear the 10 s attachment-list cache so the next read sees the hub's synced file immediately
+        for (const recId of prevPendingAttachRecords) if (!cur.has(recId)) lists.forget(recId);
+        prevPendingAttachRecords = cur;
+        if (opts.emit) { try { opts.emit("vault.queued", rows); } catch { /* the screen went */ } }
+      })
+    : null;
   /** A refusal of a write kept for later, in the words a fetch's would have. */
   const refusal = (r: FetchResult): ContractError => {
     let m: string | undefined;
@@ -1369,7 +1588,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
           const viaVaults = ob.createdViaVaults?.(ref) === true;
           if (viaVaults) {
-            if (!canVaultsWrite(note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, NOT_CHANGEABLE);
+            if (!canVaultsWriteRecord(note) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, NOT_CHANGEABLE);
             // its names, and anything that publishes, are `vaults.queue`'s to judge (the publishing guard is there): here
             // only words and plain fields
             if (checked.more.types || checked.more.tags || (checked.more.metadata && Object.keys(checked.more.metadata).some((k) => /^publish/i.test(k)))) {
@@ -1409,7 +1628,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             const d: Reads = deps.kept ?? deps;
             try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
           }
-          if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+          if (!note || unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           }
           const row = await ob.queue({ kind: "attach", id: note.id, path: note.path ?? null, bytes: v.bytes, type: v.type, transcribe: v.transcribe, ...(v.diarize !== undefined ? { diarize: v.diarize } : {}), after: v.after }, { create, update });
@@ -1438,7 +1657,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             const d: Reads = deps.kept ?? deps;
             try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
           }
-          if (!note || unwritable(note) || (viaVaults ? !canVaultsWrite(note.path) : !writable(update, note.path))) {
+          if (!note || unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           }
           const from = await opts.recordings(v.recording).catch(() => null);
@@ -1575,19 +1794,45 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         async run({ id }: { id: string }, scopes, ctx) {
           ctx.charge(1);
           const granted = scopes["vault.read"] ?? [];
+          await opts.outbox?.ready?.().catch(() => {});
+          const created = opts.outbox?.created(id) ?? null;
+          if (created) {
+            if (!readable(granted, created)) throw notAttached();
+            return pendingAttachmentsFor(created.id);
+          }
+          const withPending = (recordId: string, synced: Attachment[]): Attachment[] => {
+            const pending = pendingAttachmentsFor(recordId);
+            return pending.length ? [...synced, ...pending] : synced;
+          };
           const tryLocal = async (): Promise<Attachment[] | null> => {
-            if (!opts.local) return null;
-            const localNote = await opts.local.getNote(id, granted);
-            if (!localNote || !readable(granted, localNote)) return null;
-            const rec = { id: localNote.id, metadata: localNote.metadata };
-            if (opts.local.attachments) {
-              const loc = await opts.local.attachments(localNote.id, granted);
-              if (loc !== "not_kept") return normalizeAttachments(loc, rec);
+            if (opts.local) {
+              const localNote = await opts.local.getNote(id, granted);
+              if (localNote && readable(granted, localNote)) {
+                const rec = { id: localNote.id, metadata: localNote.metadata };
+                if (opts.local.attachments) {
+                  const loc = await opts.local.attachments(localNote.id, granted);
+                  if (loc !== "not_kept") return withPending(localNote.id, normalizeAttachments(loc, rec));
+                }
+                if (Array.isArray(localNote.attachments)) return withPending(localNote.id, normalizeAttachments(localNote.attachments, rec));
+              }
             }
-            if (Array.isArray(localNote.attachments)) return normalizeAttachments(localNote.attachments, rec);
+            // offline fallback for a note with pending outbox attachments verifiable locally (kept cache or created this sitting)
+            if (opts.outbox) {
+              let localNote: VaultNote | null = null;
+              if (deps.kept) {
+                try { localNote = await getNote(id, ctx, deps.kept); } catch { localNote = null; }
+              }
+              if (!localNote) localNote = made.get(id) ?? null;
+              if (localNote && readable(granted, localNote)) {
+                const pending = pendingAttachmentsFor(localNote.id);
+                // (the files a kept copy names stay listed beside what waits)
+                const already = Array.isArray(localNote.attachments) ? normalizeAttachments(localNote.attachments, { id: localNote.id, metadata: localNote.metadata }) : [];
+                if (pending.length || already.length) return [...already, ...pending.filter((p) => !already.some((k) => k.name === p.name && k.size === p.size))];
+              }
+            }
             return null;
           };
-          if (opts.local?.isOffline?.()) {
+          if (opts.local?.isOffline?.() || (opts.outbox && isNavigatorOffline())) {
             const hit = await tryLocal();
             if (hit) return hit;
             if (!deps.attachments) throw new ContractError(ERROR_CODES.failed, "not on this device");
@@ -1596,7 +1841,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let note: VaultNote;
           try { note = await getNote(id, ctx); } catch (e) {
             if (e instanceof ContractError) throw e;
-            if (opts.local && isOfflineFailure(e)) {
+            if ((opts.local || opts.outbox) && isOfflineFailure(e)) {
               const hit = await tryLocal();
               if (hit) return hit;
               throw new ContractError(ERROR_CODES.failed, "not on this device");
@@ -1607,14 +1852,14 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let raw: unknown[];
           try { raw = await lists(note.id, () => ctx.charge(1)); } catch (e) {
             if (e instanceof ContractError) throw e;
-            if (opts.local && isOfflineFailure(e)) {
+            if ((opts.local || opts.outbox) && isOfflineFailure(e)) {
               const hit = await tryLocal();
               if (hit) return hit;
               throw new ContractError(ERROR_CODES.failed, "not on this device");
             }
             throw new ContractError(ERROR_CODES.failed);
           }
-          return normalizeAttachments(raw, { id: note.id, metadata: note.metadata });
+          return withPending(note.id, normalizeAttachments(raw, { id: note.id, metadata: note.metadata }));
         },
       },
       attach: {
@@ -1664,7 +1909,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         },
         async run(v: UnifiedAttachParams, scopes, ctx) {
           if (v.kind === "bytes") return attachBytesImpl(v, scopes, ctx);
-          if (v.kind === "file") return (await attachFileImpl(v, scopes, ctx)).attachment;
+          if (v.kind === "file") return (await attachFileImpl(v, scopes, ctx, true)).attachment;
           if (v.kind === "recording") return (await attachRecordingImpl(v, scopes, ctx, true)).attachment;
           return attachFromImpl(v, scopes, ctx);
         },
