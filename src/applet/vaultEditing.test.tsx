@@ -20,6 +20,7 @@ const NOTE = { id: "r-1", path: "Garden/Plan", title: "Plan", createdAt: at, upd
 let rec: typeof NOTE = NOTE;
 const getFn = vi.fn();
 const updateFn = vi.fn();
+const queuedFn = vi.fn(async () => [] as { id: string; record: string; kind: string; path: string | null; state: string; madeAt: string; last: string | null; body?: string }[]);
 const backs: (() => void)[] = [];
 const kit = {
   ...KitParts, ...KitScreen, ...KitData, when,
@@ -42,6 +43,7 @@ const kit = {
     folders: vi.fn(async () => []),
     history: vi.fn(async () => []),
     applets: vi.fn(async () => []),
+    queued: () => queuedFn(),
     watch: () => () => {},
   },
 };
@@ -59,6 +61,7 @@ describe("Vault: reading and writing a note", () => {
     saved.clear(); backs.length = 0; rec = NOTE;
     getFn.mockReset().mockImplementation(async () => rec);
     updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { body?: string }) => { rec = { ...rec, body: c.body ?? rec.body, updatedAt: new Date().toISOString() }; return rec; });
+    queuedFn.mockReset().mockResolvedValue([]);
   });
   afterEach(() => { cleanup(); });
 
@@ -200,5 +203,21 @@ describe("Vault: reading and writing a note", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Start writing" }));
     await waitFor(() => expect(box()).not.toBeNull());
     expect(screen.queryByText("No words yet.")).toBeNull();
+  });
+
+  it("shows truthful needs-sign-in wording vs offline wording on a note's inline queued banner (T-700 R3 P2-4)", async () => {
+    queuedFn.mockResolvedValue([
+      { id: "q1", vault: "home", record: "r-1", kind: "change", path: "Garden/Plan", state: "waiting", madeAt: at, last: null, body: "Offline change." },
+    ] as never);
+    const first = render(<Vault />);
+    expect(await screen.findByText("Kept on this device. It goes to your vault when it can be reached.")).toBeTruthy();
+    first.unmount();
+
+    queuedFn.mockResolvedValue([
+      { id: "q1", vault: "home", record: "r-1", kind: "change", path: "Garden/Plan", state: "needs-sign-in", madeAt: at, last: "This device may only read this vault now.", body: "Blocked change." },
+    ] as never);
+    render(<Vault />);
+    expect(await screen.findByText("Kept on this device. It goes once you sign in again with write access.")).toBeTruthy();
+    expect(screen.queryByText(/when it can be reached/)).toBeNull();
   });
 });

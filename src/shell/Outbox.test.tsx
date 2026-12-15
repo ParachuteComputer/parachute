@@ -136,3 +136,27 @@ describe("an applet's grant, when its item goes", () => {
     expect(allowedNow(it, "Notes/Walk")).toContain("no longer allowed");
   });
 });
+
+describe("queued attachments in the Outbox sheet (T-684)", () => {
+  it("shows the queued attachment filename, MIME type, and target note", async () => {
+    const id = ulid();
+    await store.put({
+      id,
+      record: "note-1",
+      kind: "attach",
+      vault: { origin: "http://hub", name: "kitchen", key: "kitchen", account: null },
+      subject: { kind: "applet", subject: "kitchen\u0000app", name: "Notes", create: ["Recipes/"], update: ["Recipes/"] },
+      madeAt: new Date().toISOString(),
+      payload: { path: "Recipes/Soup" },
+      blobs: [{ key: "file", type: "image/png", size: 4096, name: "bowl.png", width: 800, height: 600 }],
+      state: "waiting",
+      tries: 0,
+    });
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "1 waiting to send" }));
+    const sheet = screen.getByRole("dialog", { name: "Waiting to send" });
+    expect(sheet.textContent).toContain("bowl.png");
+    expect(sheet.textContent).toContain("image/png");
+    expect(sheet.textContent).toContain("on Soup");
+  });
+});

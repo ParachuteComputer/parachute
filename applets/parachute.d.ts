@@ -31,7 +31,7 @@ declare module "parachute" {
   /** One of its writes kept on this device until its vault can be reached (`vault.queue`). `state`: waiting, sending,
    *  needs-sign-in, conflict (changed elsewhere meanwhile: its version saved beside it), rejected (the vault refused
    *  it: `last` says why), done. `record` the record it makes or changes; `last` what happened last, in plain words. */
-  export interface Queued { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null; recording?: string | null; copy?: { id: string; path: string; of: string } | null }
+  export interface Queued { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null; recording?: string | null; attachment?: { name: string; type: string; kind: AttachmentKind; size: number; width?: number; height?: number; seconds?: number } | null; copy?: { id: string; path: string; of: string } | null }
   /** `cb(items)` as its kept writes change. Not on an app before 12-11. */
   export function onQueued(cb: (items: Queued[]) => void): () => void;
   /** Whether the app can reach the applet's vaults now, and when the oldest cached copy it answered from was read (ms, or null). */
@@ -128,6 +128,12 @@ declare module "parachute" {
     transcribeProgress?: TranscribeProgress;
     done?: false;
     createdAt?: string | null;
+    /** True when queued offline in the device outbox (`path` and `embed` are empty until synced). */
+    waiting?: boolean;
+    /** Device outbox item id while `waiting` is true. */
+    queuedId?: string;
+    /** While `waiting`: "sign-in" when it goes only once the person signs in again with write access. */
+    waitingOn?: "sign-in";
   }
   /** Accepted inputs for unified `vault.attach(id, source, opts?)`. An `Attachment` (from a record it reads) is attached
    *  again with no new bytes, and only a picture: any other kind is refused. */

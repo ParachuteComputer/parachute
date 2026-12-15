@@ -1184,9 +1184,23 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     return (typeof err?.status === "number" && [0, 502, 503, 504].includes(err.status))
       || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(m);
   };
-  const vqQueue = (vaults as unknown as { queue?: (k: string, rec: Record<string, unknown>) => Promise<{ id: string; path: string | null; waiting: true }> }).queue;
+  const vqQueue = (vaults as unknown as { queue?: (k: string, rec: Record<string, unknown>) => Promise<{ id: string; path: string | null; waiting: true; state?: string }> }).queue;
+  const queuedBanner = (items: readonly { state: string }[]) => {
+    const waiting = items.filter((i) => i.state === "waiting" || i.state === "sending");
+    const needs = items.filter((i) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected");
+    const signIn = needs.some((i) => i.state === "needs-sign-in");
+    const choose = needs.some((i) => i.state !== "needs-sign-in");
+    if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
+    const parts = [
+      ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
+      ...(signIn ? [`${waiting.length || choose ? "what needs a sign-in goes" : "it goes"} once you sign in again with write access`] : []),
+      ...(choose ? ["what needs you goes only once you choose what to do with it"] : []),
+    ];
+    const line = parts.join("; ");
+    return `Kept on this device. ${line[0]!.toUpperCase()}${line.slice(1)}.`;
+  };
   const pendingChange = id
-    ? [...queued].reverse().find((q) => q.record === id && (q.kind === "change" || q.kind === "create") && (q.state === "waiting" || q.state === "sending")) ?? null
+    ? [...queued].reverse().find((q) => q.record === id && (q.kind === "change" || q.kind === "create") && (q.state === "waiting" || q.state === "sending" || q.state === "needs-sign-in")) ?? null
     : null;
   const conflictItem = id
     ? queued.find((q) => q.state === "conflict" && q.copy?.of === id && q.copy?.id) ?? null
@@ -1216,14 +1230,15 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     if (!r) return;
     const canQ = typeof vqQueue === "function" && !(r.fields.published === true || [...r.types, ...r.tags].some((t) => t === "publish"));
     const queueIt = async () => {
-      await vqQueue!(v.key, { id: r.id, path: r.path, if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
+      const queuedRow = await vqQueue!(v.key, { id: r.id, path: r.path, if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
       setR((cur: Rec | null) => {
         if (!cur) return cur;
         const nextFields = c.fields ? { ...cur.fields, ...(c.fields as Record<string, unknown>) } : cur.fields;
         const n = { ...cur, ...(c.body !== undefined ? { body: c.body as string } : {}), fields: nextFields };
         shownRef.current = n; rRef.current = n; return n;
       });
-      toast("Kept on this device. It goes to your vault when it can be reached.");
+      const heldForSignIn = queuedRow?.state === "needs-sign-in" || queued.some((q) => q.state === "needs-sign-in");
+      toast(queuedBanner(heldForSignIn ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
       return rRef.current;
     };
     try {
@@ -1584,7 +1599,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   };
   // the line at the note's head: what it is while it is read; while it is written, where the words are
   const say = deleted ? "This note was deleted elsewhere."
-    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? "Waiting to send" : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
+    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
@@ -1645,7 +1660,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         </Said>
       )}
       {editing === null && pendingChange && (
-        <p className="note-meta">Kept on this device. It goes to your vault when it can be reached.</p>
+        <p className="note-meta">{queuedBanner([pendingChange])}</p>
       )}
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}

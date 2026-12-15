@@ -1,14 +1,18 @@
 // One applet's view of the outbox (the vault module's `vault.queue`, `vault.queued`, read your own writes): it queues
 // under its own subject, with the folders its grant gave it then, and sees only its own items in its own vault.
 import type { AppletOutbox, QueuedRow, VaultNote } from "../../applet/modules/vault";
+import { bareName, extensionFor, fileKind } from "../../applet/files";
 import type { VaultRecord } from "../store";
 import { deviceGrants } from "../../applet/grants";
 import { changeQueuedCreate, queueWrite } from "./index";
 import { deviceOutbox, type OutboxStore } from "./store";
-import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "./types";
+import { DONE_KEEP_MS, recordingIdsOf, type OutboxBlob, type OutboxItem } from "./types";
 
 const rowOf = (i: OutboxItem): QueuedRow => {
   const rec = recordingIdsOf(i)[0];
+  const fileBlob = i.kind === "attach" ? (i.blobs ?? []).find((b): b is Extract<OutboxBlob, { key: string }> => "key" in b) : undefined;
+  const fallbackName = fileBlob ? `${fileBlob.type.startsWith("audio/") ? "voice" : "file"}${extensionFor(fileBlob.type) ? `.${extensionFor(fileBlob.type)}` : ""}` : "";
+  const shownName = fileBlob ? (fileBlob.name ? bareName(fileBlob.name) : fallbackName) : "";
   return {
     id: i.id,
     record: i.record,
@@ -18,6 +22,17 @@ const rowOf = (i: OutboxItem): QueuedRow => {
     madeAt: i.madeAt,
     last: i.last ?? null,
     ...(rec ? { recording: rec } : {}),
+    ...(fileBlob ? {
+      attachment: {
+        name: shownName,
+        type: fileBlob.type,
+        kind: fileKind({ mimeType: fileBlob.type, name: shownName }),
+        size: fileBlob.size,
+        ...(fileBlob.width !== undefined ? { width: fileBlob.width } : {}),
+        ...(fileBlob.height !== undefined ? { height: fileBlob.height } : {}),
+        ...(fileBlob.seconds !== undefined ? { seconds: fileBlob.seconds } : {}),
+      },
+    } : {}),
     ...(i.copy ? { copy: i.copy } : {}),
   };
 };
@@ -48,7 +63,19 @@ export function appletOutbox(rec: VaultRecord, subject: string, name: string, st
         const item = await queueWrite(rec, by, {
           kind: "attach", record: w.id, after, payload: path ? { path } : {},
           ...(w.kind === "attach"
-            ? { staged: [{ key: "file", bytes: w.bytes, type: w.type, transcribe: w.transcribe, ...(w.diarize !== undefined ? { diarize: w.diarize } : {}) }] }
+            ? {
+                staged: [{
+                  key: "file",
+                  bytes: w.bytes,
+                  type: w.type,
+                  ...(w.name !== undefined ? { name: w.name } : {}),
+                  ...(w.width !== undefined ? { width: w.width } : {}),
+                  ...(w.height !== undefined ? { height: w.height } : {}),
+                  ...(w.seconds !== undefined ? { seconds: w.seconds } : {}),
+                  transcribe: w.transcribe,
+                  ...(w.diarize !== undefined ? { diarize: w.diarize } : {}),
+                }],
+              }
             : { blobs: [{ recording: w.recording, subject: w.subject, ...(w.inherits?.length ? { inherits: w.inherits } : {}), ...(w.sheetFor ? { sheetFor: w.sheetFor } : {}), ...(w.type ? { type: w.type } : {}), transcribe: w.transcribe, ...(w.diarize !== undefined ? { diarize: w.diarize } : {}) }] }),
         }, store);
         return rowOf(item);

@@ -19,12 +19,14 @@ import { isMine } from "../vault/whose";
 import { signInWords, startNewVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
 
-export type Audience = "people" | "apart" | "topic";
-const AUDIENCES: { id: Audience; label: string; hint: string }[] = [
-  { id: "people", label: "People I'll share it with", hint: "Everyone you invite reads all of it." },
-  { id: "apart", label: "An AI or app I keep apart", hint: "It sees this vault and none of your other notes." },
-  { id: "topic", label: "Just me, for a topic", hint: "a folder" },
-];
+export type Audience = "vault" | "topic";
+
+/** Parse `?who=`: keeps legacy `?who=people` and `?who=apart` links mapping cleanly to `"vault"`. */
+export const parseAudience = (x: string | null): Audience | null => {
+  if (x === "vault" || x === "people" || x === "apart") return "vault";
+  if (x === "topic") return "topic";
+  return null;
+};
 
 /** Parachute Cloud's exact vault name rule: 2 to 63 lowercase letters, digits and hyphens, starting with a letter or digit. */
 export const CLOUD_VAULT_NAME = /^[a-z0-9][a-z0-9-]{1,62}$/;
@@ -37,7 +39,6 @@ export const nameFrom = (typed: string, cloud = false) => {
 /** A folder's name from what was typed (vault/folder.ts), or "" when it is none. */
 export const folderFrom = (typed: string) => cleanFolder(typed) ?? "";
 
-const isAudience = (x: string | null): x is Audience => x === "people" || x === "apart" || x === "topic";
 const stateError = (state: unknown): string | null =>
   state && typeof state === "object" && typeof (state as { error?: unknown }).error === "string"
     ? (state as { error: string }).error
@@ -131,7 +132,7 @@ function MakeVault() {
   const initialHub = params.get("hub");
   const initialWho = params.get("who");
   const [hub, setHub] = useState(() => (initialHub && hubs.includes(initialHub) ? initialHub : hubs[0] ?? ""));
-  const [who, setWho] = useState<Audience | null>(() => (isAudience(initialWho) ? initialWho : null));
+  const [who, setWho] = useState<Audience>(() => parseAudience(initialWho) ?? "vault");
   const [typed, setTyped] = useState(() => params.get("name") ?? "");
   const [line, setLine] = useState(() => params.get("line") ?? "");
   const [busy, setBusy] = useState(false);
@@ -139,13 +140,17 @@ function MakeVault() {
   const cloud = vaults.some((v) => originOf(v.issuer) === hub && (v.door === "cloud" || onCloud(v))) || hub === originOf(CLOUD);
   const name = nameFrom(typed, cloud);
   const validName = cloud ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
+  const choices: { id: Audience; label: string; hint: string }[] = [
+    { id: "vault", label: "A separate space (for people, clients, or an AI)", hint: "Anyone or any AI you give access to sees only this vault, never your other vaults." },
+    { id: "topic", label: "Just me, for a topic", hint: `a folder in ${main ? main.vault : "your main vault"}, with your other notes` },
+  ];
 
   if (!hubs.length) return <main className="screen"><Bar title="New vault" back={true} onBack={backOrLauncher} />
     <section className="card"><p>Sign in to a Parachute of your own first: a new vault is made there.</p></section></main>;
 
   async function make(e: FormEvent) {
     e.preventDefault();
-    if (!who || busy) return;
+    if (busy) return;
     if (who === "topic") {
       const folder = folderFrom(typed);
       if (!folder || !main) { setError("Give the folder a name."); return; }
@@ -156,7 +161,7 @@ function MakeVault() {
     setBusy(true); setError(null);
     const backParams = new URLSearchParams({ who, name: typed.trim(), ...(line.trim() ? { line: line.trim() } : {}), ...(hub ? { hub } : {}) });
     try {
-      await goTo(await startNewVault(hub, name, line.trim() || null, undefined, { share: who === "people", back: `/vaults/new?${backParams}` }));
+      await goTo(await startNewVault(hub, name, line.trim() || null, undefined, { share: true, back: `/vaults/new?${backParams}` }));
     } catch (err) {
       setBusy(false);
       setError(err instanceof HubRefused ? err.message : signInWords(err));
@@ -170,31 +175,29 @@ function MakeVault() {
       <form className="card stack" onSubmit={make} noValidate>
         <fieldset className="plain">
           <legend>Who is it for?</legend>
-          {AUDIENCES.map((a) => (
+          {choices.map((a) => (
             <label key={a.id} className="line"><span className="check">
               <input type="radio" name="who" checked={who === a.id} onChange={() => { setWho(a.id); setError(null); }} /> {a.label}
-              <span className="quiet small"> · {a.hint}</span>
+              <span className="quiet small" style={{ display: "block", marginLeft: "1.45em", marginTop: "0.15em" }}>{a.hint}</span>
             </span></label>
           ))}
         </fieldset>
-        {who && <>
-          {topic && <p className="small">A vault keeps things apart from people and AIs. For a topic of your own, a folder in {main ? <strong>{main.vault}</strong> : "your main vault"} keeps it with your notes, and your AI finds it there.</p>}
-          <label className="field">
-            <span>{topic ? "The folder's name" : "Its name"}</span>
-            <input autoCapitalize={topic ? "words" : "off"} autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => { setTyped(e.target.value); setError(null); }} aria-invalid={!!error} aria-describedby="nv-hint" />
-          </label>
-          {!topic && <p className="small quiet" id="nv-hint">{name && name !== typed.trim() ? <>It will be called <strong>{name}</strong>. </> : null}{cloud ? "Names are shared across Parachute Cloud, so make it yours (for example, mara-recipes). " : ""}The name is part of its address and can't change.</p>}
-          {!topic && typed.trim().length > 0 && !name && <p className="small quiet">Vault names use Latin letters (a–z), numbers, and hyphens.</p>}
-          {error && <p className="error" role="alert">{error}</p>}
-          {!topic && <label className="field">
-            <span>What it's for <span className="quiet">(optional)</span></span>
-            <input value={line} maxLength={160} placeholder={who === "people" ? "The podcast I make with Yun" : "Client work my work AI may read"} onChange={(e) => setLine(e.target.value)} aria-describedby="nv-line" />
-          </label>}
-          {!topic && <p className="small quiet" id="nv-line">One line in your words. Your AI is told it, so it knows what goes here.</p>}
-          {!topic && hubs.length > 1 && <label className="field"><span>On</span>
-            <select value={hub} onChange={(e) => setHub(e.target.value)}>{hubs.map((h) => <option key={h} value={h}>{hostOf(h)}</option>)}</select></label>}
-          <button className="primary" type="submit" disabled={busy || (topic ? !folderFrom(typed) : !name)}>{topic ? "Start the folder" : busy ? "Making it…" : "Make the vault"}</button>
-        </>}
+        {topic && <p className="small">A vault keeps things apart from people and AIs. For a topic of your own, a folder in {main ? <strong>{main.vault}</strong> : "your main vault"} keeps it with your notes, and your AI finds it there.</p>}
+        <label className="field">
+          <span>{topic ? "The folder's name" : "Its name"}</span>
+          <input autoCapitalize={topic ? "words" : "off"} autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => { setTyped(e.target.value); setError(null); }} aria-invalid={!!error} aria-describedby="nv-hint" />
+        </label>
+        {!topic && <p className="small quiet" id="nv-hint">{name && name !== typed.trim() ? <>It will be called <strong>{name}</strong>. </> : null}{cloud ? "Names are shared across Parachute Cloud, so make it yours (for example, mara-recipes). " : ""}The name is part of its address and can't change.</p>}
+        {!topic && typed.trim().length > 0 && !name && <p className="small quiet">Vault names use Latin letters (a–z), numbers, and hyphens.</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        {!topic && <label className="field">
+          <span>What it's for <span className="quiet">(optional)</span></span>
+          <input value={line} maxLength={160} placeholder="Client work, or notes for one AI" onChange={(e) => setLine(e.target.value)} aria-describedby="nv-line" />
+        </label>}
+        {!topic && <p className="small quiet" id="nv-line">One line in your words. Your AI is told it, so it knows what goes here.</p>}
+        {!topic && hubs.length > 1 && <label className="field"><span>On</span>
+          <select value={hub} onChange={(e) => setHub(e.target.value)}>{hubs.map((h) => <option key={h} value={h}>{hostOf(h)}</option>)}</select></label>}
+        <button className="primary" type="submit" disabled={busy || (topic ? !folderFrom(typed) : !name)}>{topic ? "Start the folder" : busy ? "Making it…" : "Make the vault"}</button>
       </form>
     </main>
   );

@@ -943,5 +943,28 @@ describe("Capture's long recordings", () => {
     await waitFor(() => expect(attachRecording).toHaveBeenCalledTimes(2));
     expect(attachRecording.mock.calls[1][2]).toMatchObject({ transcribe: true, diarize: true });
   });
+
+  it("shows truthful needs-sign-in wording (not 'when it can be reached') on Capture inline banners & recording drawer after 403/needs-sign-in (T-700 R3 P2-4)", async () => {
+    const id = ulid();
+    const rid = ulid();
+    kept = [keptRec({ id: "r1rokey12" })];
+    pushQueued({ id, record: id, kind: "create", path: "Inbox/Read-only capture", body: "Read-only capture", state: "needs-sign-in", madeAt: new Date().toISOString(), last: "This device may only read this vault now." });
+    pushQueued({ id: rid, record: "n-rec", kind: "attach", path: "Recordings/Bee course", state: "needs-sign-in", madeAt: new Date().toISOString(), last: "This device may only read this vault now.", recording: "r1rokey12" });
+
+    render(<Capture />);
+    await settle();
+
+    // Waiting list footer banner uses truthful needs-sign-in wording
+    const signInLine = await screen.findByText("Kept on this device. It goes once you sign in again with write access.");
+    expect(signInLine).toBeTruthy();
+    expect(screen.queryByText(/when it can be reached/)).toBeNull();
+
+    // Recording drawer also uses truthful needs-sign-in wording for its queued attach
+    const recList = await screen.findByRole("region", { name: "Recordings on this device" });
+    fireEvent.click(within(recList).getByText("Bee course"));
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("Kept on this device. It goes once you sign in again with write access.")).toBeTruthy();
+    expect(within(drawer).queryByText(/when it can be reached/)).toBeNull();
+  });
 });
 void act;

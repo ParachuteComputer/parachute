@@ -51,6 +51,23 @@ export const recordingPath = (r: { name: string; started: number }) => {
   const words = r.name.replace(/[#*_`>\[\]\\/:?"<>|^]/g, " ").split(/\s+/).filter(Boolean).join(" ").slice(0, 80).trim();
   return `${FOLDER}${when.path(new Date(r.started))}${words ? ` ${words}` : ""}`;
 };
+/** Truthful queued-item wording matching shell `outboxHeader` (T-700 R3 P2-4): never claims the vault is unreachable
+ *  when an item is held for sign-in (401/403 read-only key) or needs the person's choice. */
+export function queuedNotice(items: readonly { state: string }[]): string {
+  const waiting = items.filter((i) => i.state === "waiting" || i.state === "sending");
+  const needs = items.filter((i) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected");
+  const signIn = needs.some((i) => i.state === "needs-sign-in");
+  const choose = needs.some((i) => i.state !== "needs-sign-in");
+  if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
+  const parts = [
+    ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
+    ...(signIn ? [`${waiting.length || choose ? "what needs a sign-in goes" : "it goes"} once you sign in again with write access`] : []),
+    ...(choose ? ["what needs you goes only once you choose what to do with it"] : []),
+  ];
+  const said = parts.join("; ");
+  return `Kept on this device. ${said[0]!.toUpperCase()}${said.slice(1)}.`;
+}
+
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
@@ -173,7 +190,7 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
     }
     const wantDiarize = hintFor(r);
     await vault.queueAttachRecording!(noteId, r.id, { transcribe: r.sent ? r.sent.transcribe : tx.ask, ...(wantDiarize !== undefined ? { diarize: wantDiarize } : {}), ...(after ? { after } : {}) });
-    toast("Kept on this device. It goes to your vault when it can be reached.");
+    toast(queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
   };
   const send = async (r: Kept, name: string) => {
     const named = name.trim();
@@ -286,7 +303,7 @@ export function RecordingList({ r }: { r: Recorder }) {
         <p className="rec-facts">{long(opened.seconds)} · {size(opened.bytes)} · {when.full(new Date(opened.started))}<br />{stateOf(opened, sending[opened.id], openedQueued)}{opened.gaps?.length ? ` · ${opened.gaps.length === 1 ? "one stretch without the microphone was left out" : `${opened.gaps.length} stretches without the microphone were left out`}` : ""}</p>
         <Player rec={opened} />
         <Field label="Name" placeholder="What is it?" value={name} onChange={setName} action="Rename" onAction={(t: string) => void r.rename(opened, t)} clearOnAction={false} />
-        {openedQueued && <p className="rec-facts">Kept on this device. It goes to your vault when it can be reached.</p>}
+        {openedQueued && <p className="rec-facts">{queuedNotice([openedQueued])}</p>}
         {!opened.sent?.done && !openedQueued && r.tx.notice && <p className="rec-facts">{r.tx.notice}</p>}
         {sure && openedQueued && <p className="rec-facts">This recording is still waiting to be sent to your vault. Removing it cancels sending it.</p>}
         {opened.state === "done" && <div className="rec-actions">

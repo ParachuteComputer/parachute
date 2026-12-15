@@ -3,6 +3,18 @@
 // has no `onQueued`: then always [].
 import { useEffect, useState } from "react";
 
+import type { AttachmentKind } from "../applet/files";
+
+export type QueuedAttachment = {
+  name: string;
+  type: string;
+  kind: AttachmentKind;
+  size: number;
+  width?: number;
+  height?: number;
+  seconds?: number;
+};
+
 export type Queued = {
   id: string;
   record: string;
@@ -12,6 +24,7 @@ export type Queued = {
   madeAt: string;
   last: string | null;
   recording?: string | null;
+  attachment?: QueuedAttachment | null;
   copy?: { id: string; path: string; of: string } | null;
 };
 type Kit = { onQueued?(cb: (items: Queued[]) => void): () => void; vault?: { queued?(): Promise<Queued[]> } };

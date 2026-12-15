@@ -90,7 +90,7 @@ export const outboxSender = (): Flusher => flusher ?? startOutbox();
 /** Tests. */
 export const stopOutbox = () => { flusher?.stop(); flusher = null; seenTokens.clear(); };
 
-export type StagedBlob = { key: string; bytes: ArrayBuffer; type: string; transcribe?: boolean; diarize?: DiarizeOption };
+export type StagedBlob = { key: string; bytes: ArrayBuffer; type: string; name?: string; width?: number; height?: number; seconds?: number; transcribe?: boolean; diarize?: DiarizeOption };
 
 /** Queue a write: kept on disk before this answers. `after`: items it waits on (in the same vault). */
 export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { kind: "create" | "change" | "attach"; record?: string; madeAt?: string; payload: OutboxPayload; after?: string[]; blobs?: OutboxItem["blobs"]; staged?: StagedBlob[] }, store: OutboxStore = deviceOutbox()): Promise<OutboxItem> {
@@ -101,7 +101,17 @@ export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { 
   for (const s of w.staged ?? []) {
     if (s.bytes.byteLength > max) throw new Error(`A file kept for later is ${Math.round(max / (1024 * 1024))} MB at most.`);
     await store.backend.blobPut(id, s.key, s.bytes);
-    blobs.push({ key: s.key, type: s.type, size: s.bytes.byteLength, ...(s.transcribe ? { transcribe: true } : {}), ...(s.diarize !== undefined ? { diarize: s.diarize } : {}) });
+    blobs.push({
+      key: s.key,
+      type: s.type,
+      size: s.bytes.byteLength,
+      ...(s.name !== undefined ? { name: s.name } : {}),
+      ...(s.width !== undefined ? { width: s.width } : {}),
+      ...(s.height !== undefined ? { height: s.height } : {}),
+      ...(s.seconds !== undefined ? { seconds: s.seconds } : {}),
+      ...(s.transcribe ? { transcribe: true } : {}),
+      ...(s.diarize !== undefined ? { diarize: s.diarize } : {}),
+    });
   }
   const after = (w.after ?? []).filter((a) => store.get(a)?.vault.key === rec.key);
   const madeAt = w.madeAt && !Number.isNaN(Date.parse(w.madeAt)) ? new Date(w.madeAt).toISOString() : new Date().toISOString();

@@ -927,3 +927,336 @@ describe("vault.view & vaults.view scope, attachment membership & among verifica
     expect(opened[0].items.map((i) => i.attachment.path)).toEqual(["2026-12-11/owl.png"]);
   });
 });
+
+describe("offline applet attachments via outbox (T-684)", () => {
+  const REC = {
+    key: "home",
+    issuer: "http://127.0.0.1:1",
+    vault: "home",
+    tokenEndpoint: "http://127.0.0.1:1/oauth/token",
+    clientId: "c1",
+    accessToken: "tok",
+    scope: "vault:home:read vault:home:write",
+    addedAt: "2026-12-10T00:00:00Z",
+  };
+  const SUBJECT = "home\u0000note-applet";
+  const GRANT = { "vault.read": ["Recipes/"], "vault.create": ["Recipes/"], "vault.update": ["Recipes/"] };
+  const ctx = { charge() {}, closed: () => false };
+  const jsonBytes = (o: unknown) => {
+    const e = new TextEncoder().encode(JSON.stringify(o));
+    const b = new ArrayBuffer(e.length);
+    new Uint8Array(b).set(e);
+    return b;
+  };
+
+  async function setupOffline(o: { getOffline?: boolean; uploadOffline?: boolean; uploadErr?: unknown; noKept?: boolean; chosen?: ChosenFile; extraNotes?: Record<string, VaultNote> } = {}) {
+    const { appletOutbox } = await import("../vault/outbox/applet");
+    const { createOutboxStore, memoryBackend } = await import("../vault/outbox/store");
+    const { stopOutbox } = await import("../vault/outbox/index");
+    stopOutbox();
+    const backend = memoryBackend();
+    const store = createOutboxStore(backend);
+    await store.ready();
+    const keptNotes: Record<string, VaultNote> = {
+      r1: { id: "r1", path: "Recipes/Soup", content: "soup", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      rOut: { id: "rOut", path: "Journal/Secret", content: "secret", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      rCode: { id: "rCode", path: "Recipes/Hack.tsx", extension: "tsx", content: "export default () => null", tags: [], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      rSys: { id: "rSys", path: "Recipes/Settings", content: "sys", tags: [], types: ["parachute/settings"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      rGuarded: { id: "rGuarded", path: "Recipes/Approval", content: "app", tags: ["parachute-approval"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      ...(o.extraNotes ?? {}),
+    };
+    const netErr = () => Object.assign(new TypeError("Failed to fetch"), { status: 0 });
+    const chosen: ChosenFile = o.chosen ?? {
+      name: "dinner-photo.png",
+      type: "image/png",
+      size: PNG.byteLength,
+      file: new NodeBlob([PNG], { type: "image/png" }) as unknown as File,
+    };
+    const filesMap: Record<string, ChosenFile> = { f1: chosen };
+    const keptReads = {
+      listPaths: async () => [],
+      search: async () => [],
+      getNote: async (ref: string) => {
+        const hit = keptNotes[ref];
+        if (!hit) throw new Error("not found");
+        return hit;
+      },
+    };
+    const deps: VaultDeps = {
+      listPaths: async () => [],
+      search: async () => [],
+      ...(o.noKept ? {} : { kept: keptReads }),
+      getNote: async (ref) => {
+        if (o.getOffline) throw netErr();
+        const hit = keptNotes[ref];
+        if (!hit) throw new Error("not found");
+        return hit;
+      },
+      attachments: async () => {
+        if (o.getOffline) throw netErr();
+        return [];
+      },
+      attach: async () => {
+        if (o.uploadErr) throw o.uploadErr;
+        if (o.uploadOffline || o.getOffline) throw netErr();
+        return { id: "a-online", path: "2026-12-14/online.png", mimeType: "image/png" };
+      },
+      upload: async () => {
+        if (o.uploadOffline || o.getOffline) throw netErr();
+        return { name: chosen.name, type: chosen.type, size: chosen.size, parts: [{ path: "2026-12-14/up.png", size: chosen.size, sha256: "x", id: "u1" }] };
+      },
+    };
+    const events: { event: string; data: unknown }[] = [];
+    const ob = appletOutbox(REC, SUBJECT, "Recipes", store);
+    const mod = createVaultModule(deps, {
+      vaultKey: "home",
+      outbox: ob,
+      files: (h) => filesMap[h],
+      emit: (event, data) => events.push({ event, data }),
+    });
+    const router = createRouter([mod]);
+    return { store, backend, router, events, mod, ob };
+  }
+
+  it("queues bytes attach offline with preserved name/dimensions/seconds/diarize and returns waiting: true", async () => {
+    const s = await setupOffline({ getOffline: true });
+    const res = await s.router.call("vault", "attach", {
+      noteId: "r1",
+      bytes: PNG.buffer.slice(0),
+      type: "image/png",
+      name: "soup-bowl.png",
+      transcribe: false,
+    }, GRANT, ctx) as Record<string, unknown>;
+
+    expect(res).toMatchObject({
+      id: null,
+      path: "",
+      name: "soup-bowl.png",
+      type: "image/png",
+      kind: "image",
+      size: PNG.byteLength,
+      embed: "",
+      recordId: "r1",
+      width: 640,
+      height: 480,
+      waiting: true,
+      transcribe: false,
+    });
+    expect(typeof res.queuedId).toBe("string");
+
+    const items = s.store.all();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "attach",
+      record: "r1",
+      state: "waiting",
+      payload: { path: "Recipes/Soup" },
+      blobs: [expect.objectContaining({ key: "file", type: "image/png", name: "soup-bowl.png", width: 640, height: 480, size: PNG.byteLength })],
+    });
+
+    // vault.attachments surfaces the pending attachment offline too
+    const listed = await s.router.call("vault", "attachments", { id: "r1" }, GRANT, ctx) as Record<string, unknown>[];
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      name: "soup-bowl.png",
+      type: "image/png",
+      kind: "image",
+      width: 640,
+      height: 480,
+      waiting: true,
+      queuedId: res.queuedId,
+      path: "",
+      embed: "",
+    });
+  });
+
+  it("queues bytes attach when upload itself fails offline (after getNote succeeded) and preserves audio metadata", async () => {
+    const s = await setupOffline({ uploadOffline: true });
+    const res = await s.router.call("vault", "attach", {
+      noteId: "r1",
+      bytes: WEBM_BYTES.buffer.slice(0),
+      type: "audio/webm",
+      name: "tasting-notes.webm",
+      seconds: 18,
+      transcribe: true,
+      diarize: "auto",
+    }, GRANT, ctx) as Record<string, unknown>;
+
+    expect(res).toMatchObject({
+      id: null,
+      path: "",
+      name: "tasting-notes.webm",
+      kind: "audio",
+      seconds: 18,
+      transcribe: true,
+      waiting: true,
+    });
+    const item = s.store.all()[0]!;
+    expect(item.blobs?.[0]).toMatchObject({
+      key: "file",
+      type: "audio/webm",
+      name: "tasting-notes.webm",
+      seconds: 18,
+      transcribe: true,
+      diarize: "auto",
+    });
+  });
+
+  it("queues picked file handle attach offline with dimensions and rejects oversized files cleanly", async () => {
+    const s = await setupOffline({ getOffline: true });
+    const res = await s.router.call("vault", "attach", { noteId: "r1", file: "f1", id: "u1" }, GRANT, ctx) as Record<string, unknown>;
+    expect(res).toMatchObject({
+      id: null,
+      path: "",
+      name: "dinner-photo.png",
+      type: "image/png",
+      kind: "image",
+      size: PNG.byteLength,
+      width: 640,
+      height: 480,
+      embed: "",
+      recordId: "r1",
+      waiting: true,
+    });
+    expect(typeof res.queuedId).toBe("string");
+
+    // Oversize picked file (> 25 MB) is refused without staging into outbox storage
+    const huge = await setupOffline({
+      getOffline: true,
+      chosen: {
+        name: "movie.mp4",
+        type: "video/mp4",
+        size: 30 * 1024 * 1024,
+        file: { size: 30 * 1024 * 1024, type: "video/mp4", arrayBuffer: vi.fn(async () => new ArrayBuffer(0)) } as unknown as File,
+      },
+    });
+    await expect(huge.router.call("vault", "attach", { noteId: "r1", file: "f1", id: "u2" }, GRANT, ctx))
+      .rejects.toMatchObject({ code: "too_large", message: expect.stringMatching(/Too large to queue offline/) });
+    expect(huge.store.all()).toHaveLength(0);
+  });
+
+  it("chains `after` automatically when attaching onto a queued offline note", async () => {
+    const s = await setupOffline({ getOffline: true });
+    const created = await s.router.call("vault", "queue", {
+      bytes: jsonBytes({ record: { path: "Recipes/Bread", body: "Flour and water." } }),
+    }, GRANT, ctx) as { id: string; queuedId: string };
+
+    const att = await s.router.call("vault", "attach", {
+      noteId: created.id,
+      bytes: PNG.buffer.slice(0),
+      type: "image/png",
+      name: "loaf.png",
+    }, GRANT, ctx) as { recordId: string; waiting: boolean; queuedId: string };
+
+    expect(att).toMatchObject({ recordId: created.id, waiting: true });
+    const attachRow = s.store.get(att.queuedId)!;
+    expect(attachRow.kind).toBe("attach");
+    expect(attachRow.record).toBe(created.id);
+    expect(attachRow.after).toEqual([created.queuedId]);
+    expect(attachRow.payload.path).toBe("Recipes/Bread");
+
+    // vault.attachments on the queued note returns the queued file too
+    const listed = await s.router.call("vault", "attachments", { id: created.id }, GRANT, ctx) as Record<string, unknown>[];
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ name: "loaf.png", waiting: true, queuedId: att.queuedId });
+  });
+
+  it("enforces write scope offline: rejects out-of-scope, code, and system notes, and refuses unverified notes", async () => {
+    const s = await setupOffline({ getOffline: true });
+    // Out-of-scope folder
+    await expect(s.router.call("vault", "attach", { noteId: "rOut", bytes: PNG.buffer.slice(0), type: "image/png" }, GRANT, ctx))
+      .rejects.toMatchObject({ code: "out_of_scope" });
+    // Code note inside granted folder
+    await expect(s.router.call("vault", "attach", { noteId: "rCode", bytes: PNG.buffer.slice(0), type: "image/png" }, GRANT, ctx))
+      .rejects.toMatchObject({ code: "out_of_scope" });
+    // System / app-own notes inside granted folder (built-in type + guarded tag)
+    await expect(s.router.call("vault", "attach", { noteId: "rSys", bytes: PNG.buffer.slice(0), type: "image/png" }, GRANT, ctx))
+      .rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(s.router.call("vault", "attach", { noteId: "rGuarded", bytes: PNG.buffer.slice(0), type: "image/png" }, GRANT, ctx))
+      .rejects.toMatchObject({ code: "out_of_scope" });
+    // Unknown note (cannot be verified locally at all) -> ATTACH_OFFLINE
+    await expect(s.router.call("vault", "attach", { noteId: "rMissing", bytes: PNG.buffer.slice(0), type: "image/png" }, GRANT, ctx))
+      .rejects.toMatchObject({ code: "failed", message: "Can't attach while offline. Try again once you're back online." });
+    expect(s.store.all()).toHaveLength(0);
+  });
+
+  it("preserves original filename, dimensions, seconds, and diarize when the outbox flusher sends the attachment", async () => {
+    const s = await setupOffline({ getOffline: true });
+    const { createFlusher } = await import("../vault/outbox/flusher");
+
+    await s.router.call("vault", "attach", {
+      noteId: "r1",
+      bytes: PNG.buffer.slice(0),
+      type: "image/png",
+      name: "soup-bowl.png",
+    }, GRANT, ctx);
+
+    const flushed: { id: string; size: number; type: string; transcribe?: boolean; meta?: unknown }[] = [];
+    const flusher = createFlusher({
+      store: s.store,
+      hubFor: () => ({
+        create: async () => ({ status: 201, body: {} }),
+        get: async () => ({ status: 200, body: {} }),
+        patch: async () => ({ status: 200, body: {} }),
+        versions: async () => null,
+        attach: async (id, bytes, type, transcribe, _diarize, meta) => {
+          flushed.push({ id, size: bytes.byteLength, type, transcribe, meta });
+          return { status: 201, body: { id: "a-synced", path: "2026-12-14/soup-bowl.png", mimeType: type } };
+        },
+        refresh: async () => false,
+      }),
+      bodyRev: async () => null,
+      sha256: async () => null,
+    });
+    await flusher.kick();
+    await flusher.settled();
+    flusher.stop();
+
+    expect(flushed).toEqual([
+      {
+        id: "r1",
+        size: PNG.byteLength,
+        type: "image/png",
+        transcribe: false,
+        meta: { name: "soup-bowl.png", width: 640, height: 480 },
+      },
+    ]);
+    expect(s.store.all()[0]?.state).toBe("done");
+  });
+
+  it("a gateway timeout after the bytes went up is said, never queued: the hub may have kept the file (no second copy)", async () => {
+    const s = await setupOffline({ uploadErr: Object.assign(new Error("Gateway Timeout"), { status: 504 }) });
+    await expect(s.router.call("vault", "attach", { noteId: "r1", bytes: PNG.buffer.slice(0), type: "image/png", name: "soup.png", transcribe: false }, GRANT, ctx)).rejects.toMatchObject({ code: "failed" });
+    expect(s.store.all()).toHaveLength(0);
+    // a connection that never answered is queued
+    const t = await setupOffline({ uploadErr: Object.assign(new Error("Bad Gateway"), { status: 502 }) });
+    const res = await t.router.call("vault", "attach", { noteId: "r1", bytes: PNG.buffer.slice(0), type: "image/png", name: "soup.png", transcribe: false }, GRANT, ctx) as { waiting?: boolean };
+    expect(res.waiting).toBe(true);
+  });
+
+  it("lists a file held for a sign-in as such, and leaves out one the vault refused (it waits in the sheet, not as going)", async () => {
+    const s = await setupOffline({ getOffline: true });
+    const a = await s.router.call("vault", "attach", { noteId: "r1", bytes: PNG.buffer.slice(0), type: "image/png", name: "a.png", transcribe: false }, GRANT, ctx) as { queuedId: string };
+    const b = await s.router.call("vault", "attach", { noteId: "r1", bytes: PNG.buffer.slice(0), type: "image/png", name: "b.png", transcribe: false }, GRANT, ctx) as { queuedId: string };
+    await s.store.put({ ...s.store.get(a.queuedId)!, state: "needs-sign-in" });
+    await s.store.put({ ...s.store.get(b.queuedId)!, state: "rejected", last: "The note it goes on isn't in your vault any more." });
+    const listed = await s.router.call("vault", "attachments", { id: "r1" }, GRANT, ctx) as Record<string, unknown>[];
+    expect(listed.map((x) => [x.name, x.waitingOn ?? null])).toEqual([["a.png", "sign-in"]]);
+  });
+
+  it("offline, a note it read this sitting (with no kept copy) takes the file, judged as it was given; one never read is refused", async () => {
+    const o = { noKept: true, getOffline: false };
+    const s = await setupOffline(o);
+    const read = await s.router.call("vault", "fetch", { method: "GET", path: "/api/notes?id=r1", headers: {}, body: null }, GRANT, ctx) as { status: number };
+    expect(read.status).toBe(200);
+    await s.router.call("vault", "fetch", { method: "GET", path: "/api/notes?id=rGuarded", headers: {}, body: null }, GRANT, ctx);
+    o.getOffline = true;
+    const res = await s.router.call("vault", "attach", { noteId: "r1", bytes: PNG.buffer.slice(0), type: "image/png", name: "a.png", transcribe: false }, GRANT, ctx) as { waiting?: boolean };
+    expect(res.waiting).toBe(true);
+    // read, but guarded (an approval record): never queued onto
+    await expect(s.router.call("vault", "attach", { noteId: "rGuarded", bytes: PNG.buffer.slice(0), type: "image/png", transcribe: false }, GRANT, ctx)).rejects.toMatchObject({ code: "out_of_scope" });
+    // never read here: nothing to judge it by
+    await expect(s.router.call("vault", "attach", { noteId: "rCode", bytes: PNG.buffer.slice(0), type: "image/png", transcribe: false }, GRANT, ctx)).rejects.toMatchObject({ code: "failed" });
+    expect(s.store.all()).toHaveLength(1);
+  });
+});

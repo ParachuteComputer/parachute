@@ -30,6 +30,9 @@ export type HubNote = { id: string; path?: string | null; content?: string | nul
 export type CreateBody = { id: string; created_at: string; path: string; content: string; tags?: string[]; types?: string[]; metadata?: Record<string, unknown> };
 export type PatchBody = { content?: string; if_updated_at?: string; if_body_rev?: string; metadata?: Record<string, unknown>; tags?: Names; types?: Names };
 
+/** Metadata preserved on a queued file attachment through the outbox to the hub. */
+export type AttachMeta = { name?: string; width?: number; height?: number; seconds?: number; diarize?: DiarizeOption };
+
 /** What the sender asks of one vault's hub, as this device is signed in to it. */
 export type OutboxHub = {
   create(b: CreateBody): Promise<HubAnswer>;
@@ -39,7 +42,7 @@ export type OutboxHub = {
   /** Each of its kept versions: the sha-256 (hex) of its body and when it was replaced; null when the hub keeps none. */
   versions(id: string): Promise<{ hash: string; at: string }[] | null>;
   /** A file onto a record. */
-  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: DiarizeOption): Promise<HubAnswer>;
+  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: DiarizeOption, meta?: AttachMeta): Promise<HubAnswer>;
   /** A device recording onto a record, part by part (shell/recorder/send.ts). */
   attachRecording?(id: string, blob: Extract<OutboxBlob, { recording: string }>, item: OutboxItem): Promise<HubAnswer>;
   /** One refresh of the sign-in: whether a fresh token came. */
@@ -368,7 +371,16 @@ export function createFlusher(deps: FlusherDeps) {
       const bytes = await store.backend.blobGet(item.id, b.key).catch(() => null);
       if (!bytes) return park(item, "rejected", "The file it was to send isn't on this device any more.");
       await put({ ...item, state: "sending", sentOnce: true });
-      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type, b.transcribe === true, b.diarize), true);
+      const meta: AttachMeta | undefined = (b.name !== undefined || b.width !== undefined || b.height !== undefined || b.seconds !== undefined || b.diarize !== undefined)
+        ? {
+            ...(b.name !== undefined ? { name: b.name } : {}),
+            ...(b.width !== undefined ? { width: b.width } : {}),
+            ...(b.height !== undefined ? { height: b.height } : {}),
+            ...(b.seconds !== undefined ? { seconds: b.seconds } : {}),
+            ...(b.diarize !== undefined ? { diarize: b.diarize } : {}),
+          }
+        : undefined;
+      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type, b.transcribe === true, b.diarize, meta), true);
       if (a === true) return;
       if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
       if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
