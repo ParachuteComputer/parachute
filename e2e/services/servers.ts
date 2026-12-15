@@ -123,7 +123,8 @@ export async function startRelay() {
         const e = m[1] as Event;
         if (!c.who) { ws.send(JSON.stringify(["OK", e?.id, false, "auth-required: not authenticated"])); return; }
         if (!verifyEvent(e)) { ws.send(JSON.stringify(["OK", e?.id, false, "invalid: bad signature"])); return; }
-        if (e.pubkey !== c.who) { ws.send(JSON.stringify(["OK", e.id, false, "restricted: not the signed-in key"])); return; }
+        // a gift wrap (NIP-59) is signed by a throwaway key, as a relay takes it (an answer to Uni's card)
+        if (e.pubkey !== c.who && e.kind !== 1059) { ws.send(JSON.stringify(["OK", e.id, false, "restricted: not the signed-in key"])); return; }
         const refused = out.refuse?.(e);
         if (refused) { ws.send(JSON.stringify(["OK", e.id, false, refused])); return; }
         if (e.kind === 30078) { const d = tag(e, "d"); const i = events.findIndex((x) => x.kind === 30078 && x.pubkey === e.pubkey && tag(x, "d") === d); if (i >= 0) events.splice(i, 1); }

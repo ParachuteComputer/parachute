@@ -131,12 +131,15 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     const unlocks = () => page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks: string[] }).__parachuteE2EUnlocks);
     const next = log.getByRole("group", { name: "Uni asks to use a credential" }).filter({ hasText: `Read the test inbox ${stamp}` });
     await next.getByRole("button", { name: "Approve", exact: true }).click();
-    const another = page.getByRole("dialog", { name: "Another approval from Rooms" });
+    const another = page.getByRole("dialog", { name: "Rooms asks" });
     await expect(another).toContainText("Approve a credential");
+    // the third card (routine, open) waits behind it: 1 of 2, and Approve all for both (the powerful one, answered, is gone)
+    await expect(another).toContainText("1 of 2");
+    await expect(another.getByRole("button", { name: "Approve all 2" })).toBeVisible();
     await expect(another).toContainText(new RegExp(`Uni: mail-test · job\\.mail, 10 min, \\d+ uses?\\. Read the test inbox ${stamp}\\.`));
     await expect(another.getByRole("button", { name: "Cancel" })).toBeFocused();
     expect(await unlocks()).toHaveLength(2);
-    await another.getByRole("button", { name: "Approve" }).click();
+    await another.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(next).toContainText(/Approved · open until/, { timeout: 20_000 });
     expect(await unlocks()).toEqual(["powerful cloudflare-dns", "powerful cloudflare-dns", "routine mail-test"]);
 

@@ -61,8 +61,13 @@ export default function ApprovalsProbe() {
   const answer = async (e: Ev, rid: string) => {
     setErrs((p) => ({ ...p, [e.id]: "" }));
     try {
-      await services.answer("rooms", e, "approve", [rid]);
+      const r = await services.answer("rooms", e, "approve", [rid]) as { also?: { card: string; view: View }[] };
       setDone((p) => ({ ...p, [e.id]: "Approved · open until now" }));
+      // "Approve all" on Parachute's sheet answered these too: drawn answered as the Room applet draws them
+      for (const a of r.also ?? []) {
+        setViews((p) => ({ ...p, [a.card]: a.view }));
+        setDone((p) => ({ ...p, [a.card]: "Approved · open until now" }));
+      }
     } catch (err) {
       setErrs((p) => ({ ...p, [e.id]: String((err as Error)?.message ?? err) }));
     }
