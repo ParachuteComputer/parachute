@@ -181,7 +181,7 @@
 .vlt .words .pa-note :is(th, td):first-child { padding-left: 12px; }
 .vlt .words .pa-note th { background: var(--fill); font-weight: 600; color: var(--ink); white-space: nowrap; }
 .vlt .words .pa-note tbody tr:last-child td { border-bottom: 0; }
-.vlt .words .pa-note tbody tr:nth-child(even) td { background: color-mix(in oklab, var(--fill) 50%, transparent); }
+@supports (background: color-mix(in oklab, currentColor 50%, transparent)) { .vlt .words .pa-note tbody tr:nth-child(even) td { background: color-mix(in oklab, var(--fill) 50%, transparent); } }
 
 /* a picture: framed, its name (and size) under it, a tap opens it */
 .vlt .words .pa-note .pa-note-img { display: flex; flex-direction: column; width: fit-content; max-width: 100%; margin: var(--gap) 0; overflow: hidden; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--fill); }
@@ -206,3 +206,7 @@
   .vlt .rbar-acts .pa-button, .vlt .paper .acts .pa-button, .vlt .doors .pa-button { min-height: 44px; }
   .vlt .paper details.more > summary { padding-block: 12px; }
 }
+
+/* the list beside a note: the open one marked by a rule as well as its tint (Daylight shows no tint) */
+.vlt .np.pair .pa-row[aria-current="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+.vlt .np section > .sect + .pa-list > .pa-list-label { margin-top: 0; }
