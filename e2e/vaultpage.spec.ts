@@ -179,7 +179,7 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
   a = await openNote(page, id, title);
   expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
   const measure = await a.locator(".pa-note p").first().evaluate((p) => { const fs = parseFloat(getComputedStyle(p).fontSize); return p.getBoundingClientRect().width / fs; });
-  // 65–72ch of Literata is roughly 32–38em
+  // 65–72ch of Literata is roughly 34–38em: the kit's 36em, the same as the box Edit opens
   expect(measure).toBeLessThan(40);
   await shot(page, "desktop-top");
   await bringUp(page, ".pa-note table");

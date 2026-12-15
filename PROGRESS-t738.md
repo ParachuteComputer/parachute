@@ -9,7 +9,7 @@ own files so the PR merges cleanly: this file and walkthrough/t738/WALKTHROUGH.m
    Before: no page overflow, but the table squeezes columns to 36px ("T/a/b/le/t" stacked letters); code scrolls but has
    no Copy; the picture is unframed with no name; desktop note sits left in its pane.
 
-2. Reading CSS: measure (68ch, article centered in the pane), heading rhythm, quiet quotes and inline code; a table
+2. Reading CSS: the kit's measure and leading kept (36em ≈ 66ch, 1.65: the same as the Edit box, which e2e/vaultnotes.spec.ts holds; an 1.7 leading tried here broke it on CI), heading rhythm, quiet quotes and inline code; a table
    is its own scroll frame (columns ≥ 6em); code's frame holds still and the code scrolls in it.
 3. reading.tsx: Copy on code (portal of the kit Button into each `pre`, app.copy), picture caption (name, size),
    Attached list (vaults.attachments, feature-detected: the hub's list, so a file still in the outbox shows once sent). officialFiles.ts lists the new file;
