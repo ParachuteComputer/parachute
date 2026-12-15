@@ -94,7 +94,7 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     let (events, heard) = mpsc::channel::<(&str, u32)>();
     let clicks = events.clone();
     // (its rules are on the bus when it answers: no wait)
-    assert!(bus::listen(move |id| clicks.send(("click", id)).unwrap(), move |id| events.send(("closed", id)).unwrap()));
+    assert!(bus::listen(move |id| clicks.send(("click", id)).unwrap(), move |id| events.send(("closed", id)).unwrap(), || {}));
     // another program on the bus pretending to be the service is not heard
     let stranger = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().build().unwrap();
     stranger.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(99u32, "default")).unwrap();
@@ -117,8 +117,10 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     }
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(7u32, "default")).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 7));
-    // the service starts again under another connection: the new one is heard, the old one no longer
+    // the service goes: while no one owns the name, a stranger sending straight to the listener isn't heard
     service.release_name("org.freedesktop.Notifications").unwrap();
+    stranger.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(96u32, "default")).unwrap();
+    // it starts again under another connection: the new one is heard, the old one no longer
     let again = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().name("org.freedesktop.Notifications").unwrap().build().unwrap();
     service.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(6u32, "default")).unwrap();
     again.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(5u32, "default")).unwrap();
