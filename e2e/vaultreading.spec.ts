@@ -98,7 +98,10 @@ async function makeNote(): Promise<{ id: string; title: string }> {
   const picture = await upload(mockupPng(), "reading-room-mockup.png", "image/png");
   const rec = await api(h, "POST", "notes", { path: "Design/Reading room design notes", content: body(picture), tags: ["design"] }) as { id: string };
   made.push(rec.id);
-  await api(h, "POST", `notes/${rec.id}/attachments`, { path: picture, mimeType: "image/png" });
+  await api(h, "POST", `notes/${rec.id}/attachments`, { path: picture, mimeType: "image/png", original_name: "reading-room-mockup.png", metadata: { name: "reading-room-mockup.png" } });
+  // and a file its words don't show
+  const list = await upload(new TextEncoder().encode("1. Measure\n2. Tables\n3. Pictures\n"), "reading-checklist.txt", "text/plain");
+  await api(h, "POST", `notes/${rec.id}/attachments`, { path: list, mimeType: "text/plain", original_name: "reading-checklist.txt", metadata: { name: "reading-checklist.txt" } });
   return { id: rec.id, title: "Reading room design notes" };
 }
 async function openNote(page: Page, id: string, title: string) {
@@ -132,16 +135,16 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
   // a phone, 390px wide
   await page.setViewportSize({ width: 390, height: 844 });
   let a = await openNote(page, id, title);
-  expect.soft(await sideways(page)).toEqual({ frame: 0, app: 0 });
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
   // the table and the code are no wider than the note: each scrolls in its own frame
   const fits = await a.evaluate((art) => {
     const w = art.getBoundingClientRect().right + 0.5;
     return [...art.querySelectorAll(".pa-note table, .pa-note pre")].map((el) => ({ tag: el.tagName, fits: el.getBoundingClientRect().right <= w, scrolls: (el.tagName === "PRE" ? (el.querySelector("code") ?? el) : el).scrollWidth > (el.tagName === "PRE" ? (el.querySelector("code") ?? el) : el).clientWidth }));
   });
-  expect.soft(fits).toEqual([{ tag: "TABLE", fits: true, scrolls: true }, { tag: "PRE", fits: true, scrolls: true }]);
+  expect(fits).toEqual([{ tag: "TABLE", fits: true, scrolls: true }, { tag: "PRE", fits: true, scrolls: true }]);
   // a column of the table is never squeezed to a letter or two
   const narrowest = await a.locator("table th").evaluateAll((ths) => Math.min(...ths.map((t) => t.getBoundingClientRect().width)));
-  expect.soft(narrowest).toBeGreaterThan(56);
+  expect(narrowest).toBeGreaterThan(56);
   await shot(page, "phone-top");
   await bringUp(page, ".pa-note table");
   await shot(page, "phone-table");
@@ -149,26 +152,35 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
   await shot(page, "phone-picture");
 
   // the picture: framed, its name under it, a tap opens it
-  await expect.soft(a.locator("figure.note-figure figcaption")).toHaveText("Reading room mockup", { timeout: 2000 });
+  await expect(a.locator(".pa-note .note-cap-name")).toHaveText("Reading room mockup");
+  // (its size too, where the hub lists one: core 0.9 lists none for a file attached by its path)
   await expect(a.getByRole("button", { name: "View Reading room mockup" })).toBeVisible();
 
   // Copy on the code block puts the code (and only the code) on the clipboard
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const copy = a.getByRole("button", { name: "Copy code" });
-  await expect.soft(copy).toHaveCount(1, { timeout: 2000 });
-  if (await copy.count()) {
-    await copy.click();
-    await expect(page.getByText("Copied.")).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
-  }
+  await expect(copy).toHaveCount(1);
+  await copy.click();
+  await expect(vaultUi(page).getByText("Copied.")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
+
+  // a file its words don't show is listed under it, with what it is and its size
+  // (by the name it came with on a hub that keeps one, T-700; core 0.9 names it by its stored path)
+  const attached = a.locator(".attached");
+  await expect(attached).toContainText(/(reading-checklist|[0-9a-f-]{36})\.txt/);
+  await expect(attached).toContainText(/Text( · \d+ bytes)?/);
+  // the picture its words show isn't listed again
+  await expect(attached).not.toContainText(".png");
+  // a thumb reaches Edit and Copy
+  for (const b of [a.getByRole("button", { name: "Edit" }), copy]) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
   // a computer: the list beside the note, the note at a reading measure
   await page.setViewportSize({ width: 1280, height: 800 });
   a = await openNote(page, id, title);
-  expect.soft(await sideways(page)).toEqual({ frame: 0, app: 0 });
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
   const measure = await a.locator(".pa-note p").first().evaluate((p) => { const fs = parseFloat(getComputedStyle(p).fontSize); return p.getBoundingClientRect().width / fs; });
   // 65–72ch of Literata is roughly 32–38em
-  expect.soft(measure).toBeLessThan(40);
+  expect(measure).toBeLessThan(40);
   await shot(page, "desktop-top");
   await bringUp(page, ".pa-note table");
   await shot(page, "desktop-table");
@@ -181,7 +193,7 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
   a = await openNote(page, id, title);
   await bringUp(page, ".pa-note table");
   await shot(page, "phone-dark-table");
-  expect.soft(await sideways(page)).toEqual({ frame: 0, app: 0 });
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
   await page.emulateMedia({ colorScheme: "light" });
 
   // Daylight (the e-ink screen): black on white, crisp rules
@@ -191,7 +203,7 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
   await shot(page, "daylight-top");
   await bringUp(page, ".pa-note table");
   await shot(page, "daylight-table");
-  expect.soft(await sideways(page)).toEqual({ frame: 0, app: 0 });
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
   await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
 
   // the list, on a phone
