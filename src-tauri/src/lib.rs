@@ -266,6 +266,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         cards::svc_card_view,
         cards::svc_card_trust,
         cards::svc_card_answer,
+        cards::svc_card_summary,
         cards::svc_card_sent,
         cards::svc_secret_view,
         cards::svc_secret_send,

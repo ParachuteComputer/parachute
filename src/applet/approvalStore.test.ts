@@ -30,6 +30,8 @@ const vaultsList: VaultRecord[] = [
 ];
 
 const wroteTo: string[] = [];
+// the home vault's write, for allowSigned: held until the test lets it go, or refused
+const write = { hold: null as Promise<void> | null, fail: false };
 
 vi.mock("../services/native", () => ({
   nativeNow: async () => ({
@@ -58,7 +60,7 @@ vi.mock("../vault/words", () => ({
 vi.mock("../vault/client", () => ({
   clientFor: (v: VaultRecord) => ({
     queryNotes: async () => [],
-    createNote: async () => { wroteTo.push(v.vault); return { id: `id-${v.vault}` }; },
+    createNote: async () => { await write.hold; if (write.fail) throw new Error("read only"); wroteTo.push(v.vault); return { id: `id-${v.vault}` }; },
     updateNote: async () => { wroteTo.push(v.vault); return { id: `id-${v.vault}` }; },
   }),
   keptClientFor: () => ({ queryNotes: async () => [] }),
@@ -66,7 +68,37 @@ vi.mock("../vault/client", () => ({
 vi.mock("../shell/frameSource", () => ({ homeVault: () => vaultsList[0] }));
 vi.mock("./carriedStore", () => ({ withdrawCarried: async () => {} }));
 
-import { forgetOwnKey, signMain } from "./approvalStore";
+import { allowSigned, forgetOwnKey, signMain } from "./approvalStore";
+import { decide } from "./approvals";
+
+describe("Allow is over once it is signed; its record reaches the main vault behind it (T-765)", () => {
+  const subject = { hub: "https://hub.example", vault: "home", record: "note-1", applet: "recipes" };
+  const allow = () => allowSigned({ subject, name: "Recipes", approved: true, code: "c1", scope: "s1" });
+  beforeEach(() => { localStorage.clear(); wroteTo.length = 0; forgetOwnKey(); write.hold = null; write.fail = false; });
+
+  it("answers at the signature, while the write still waits; the approval already holds on this device", async () => {
+    let letGo!: () => void;
+    write.hold = new Promise((r) => { letGo = r; });
+    const r = await allow();
+    expect(r.content).toMatchObject({ approved: true, code: "c1" });
+    expect(wroteTo).toEqual([]);
+    // this device's own copy of what it signed decides, with nothing in the vault yet
+    const mine = Object.values(JSON.parse(localStorage.getItem("parachute.approvals.mine.v1") ?? "{}"));
+    expect(decide(mine, subject, "c1", "s1", new Set([pk]), Date.now(), null)).toMatchObject({ run: true });
+    letGo();
+    await expect(r.written).resolves.toBe(true);
+    expect(wroteTo).toEqual(["home"]);
+  });
+
+  it("says so when the main vault couldn't take it: signed here, not written", async () => {
+    write.fail = true;
+    try {
+      const r = await allow();
+      await expect(r.written).resolves.toBe(false);
+      expect(wroteTo).toEqual([]);
+    } finally { write.fail = false; }
+  });
+});
 
 describe("signMain does not spam MAIN_SUBJECT into shared vaults (T-625)", () => {
   beforeEach(() => {

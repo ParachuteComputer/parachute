@@ -20,21 +20,40 @@ type Pending = { events: SignedEvent[]; eose: boolean };
 
 const BATCH_MS = 50, BATCH_MAX = 200, IN_FLIGHT_MAX = 50 * 1024 * 1024;
 
+/** Which of a tap's two allowances a call takes: an approve (a card, a held send, a join, a bot's message, trust, a
+ *  secret), or a card's deny. One tap pays for one of each, so a deny is never held up by an approve a moment ago. */
+export type Allowance = "approve" | "deny";
+/** What the shell's own sheet says before a second approval inside one tap's few seconds: never the applet's words.
+ *  `lead` and `what` are Rust's summary of a checked card, or the host and the op of a held send; `quote` a bot's message. */
+export type Another = { applet: string; act: "Approve" | "Deny"; lead?: string; what: string; quote?: string };
 /** What the shell around the frame gives the broker for approvals (docs/design/KEYRING.md): a tap in this applet's
- *  frame, used up by the call that takes it ("again": there is one, but the last tap paid for a call a moment ago); its
- *  own sheet for a secret (null: the person cancelled); its own line over the applet. */
-export type Shell = { tap: () => boolean | "again"; secret: (v: SecretView) => Promise<string | null>; say: (text: string) => void;
+ *  frame, used up by the call that takes it ("spent": there is one, but it paid for a call a moment ago, so the shell's
+ *  own sheet asks: `another`; "again": the same just after the person said no, when nothing asks again); its own sheet
+ *  for a secret (null: the person cancelled); its own line over the applet. */
+export type Shell = { tap: (allowance?: Allowance) => boolean | "spent" | "again"; secret: (v: SecretView) => Promise<string | null>; say: (text: string) => void;
+  /** The shell's own sheet for one more approval on a spent tap: "yes" is the person's press on it (which pays), "no"
+   *  their Cancel, "busy" when another sheet is open or the applet's screen isn't in front (nothing was asked). */
+  another: (v: Another) => Promise<"yes" | "no" | "busy">;
+  /** A device unlock was cancelled: nothing asks again for the tap's few seconds (as after a Cancel on a sheet). */
+  cancelled: () => void;
   /** The shell's own sheet: whether to trust `key` (npub) for approvals, and the name the person gives it; null for no. */
   trust: (v: { applet: string; key: string }) => Promise<string | null>;
   /** The shell's own sheet for this device's passcode, when the level of what is asked says so (src-tauri/src/levels.rs):
    *  `what` in the shell's words, `wrong` the last try's refusal. null: cancelled. The applet never sees it. */
   passcode: (v: { what: string; wrong: string | null }) => Promise<string | null> };
-/** A second tap within an activation's few seconds: also after a cancelled unlock (nothing was approved, but the tap
- *  was used; the same request may also be inside Rust's cooldown). Said plainly, not "needs your tap". */
+/** A second call on one tap just after the person said no (a Cancel on the shell's sheet, a cancelled unlock: nothing
+ *  was approved, and the same request may also be inside Rust's cooldown). Said plainly, not "needs your tap". */
 export const TAP_AGAIN = "Tap again in a moment: one tap pays for one approval.";
 /** `sign` refuses a bot's approval: it is signed and sent together, at its tap (publish). */
 export const APPROVAL_GOES_AT_ONCE = "an approval is signed only as it is sent, at your tap";
-const NO_SHELL: Shell = { tap: () => false, secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null };
+/** Cancel on the shell's own sheet for another approval. */
+export const NOT_APPROVED = "Cancelled: nothing was sent.";
+/** Another approval was asked while a shell sheet was open (one at a time). */
+export const ONE_AT_A_TIME = "Answer the question on screen first: one approval at a time.";
+/** A bot's message the shell's sheet can show whole and as it is: short, with nothing unseen in it (no control or
+ *  format characters: zero-width, direction marks) but line breaks. Another can't be asked about truthfully. */
+const showsWhole = (text: string) => text.length <= 280 && !/[\p{Cf}\p{Zl}\p{Zp}]|(?!\n)\p{Cc}/u.test(text);
+const NO_SHELL: Shell = { tap: () => false, secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null, another: async () => "busy", cancelled: () => {} };
 
 /** A native call that may ask this device's passcode: tried without, then with what the person types on the shell's
  *  sheet, until it passes, they cancel, or five tries (Rust then makes them wait). */
@@ -54,9 +73,25 @@ export async function withPasscode<T>(shell: Pick<Shell, "passcode">, what: stri
 
 export function createBroker(opts: { native: Native; session: string; applet: { name: string; subject: string }; services: Service[]; hubs: string[]; emit: Emit; socket?: (url: string) => WebSocket; shell?: Shell }) {
   const shell = opts.shell ?? NO_SHELL;
-  /** A tap in the applet pays for this call, or it is refused: `words` when there is no tap, TAP_AGAIN when the last one
-   *  paid for a call a moment ago. */
-  const paid = (words: string) => { const tapped = shell.tap(); if (tapped !== true) throw new BrokerError("not_granted", tapped === "again" ? TAP_AGAIN : words); };
+  /** A tap in the applet pays for this call, or it is refused (`words`: there is no tap). A tap that paid for a call a
+   *  moment ago: the shell asks on its own sheet (`ask`: what it shows, read only when needed), and the person's press
+   *  there pays; `ask` null when the call's next step is a shell sheet of its own (trust, a secret). Just after a no
+   *  (the sheet's Cancel, a cancelled unlock), TAP_AGAIN. */
+  const paid = async (words: string, ask: (() => Promise<Omit<Another, "applet">>) | null, allowance: Allowance = "approve") => {
+    const tapped = shell.tap(allowance);
+    if (tapped === true) return;
+    if (tapped !== "spent") throw new BrokerError("not_granted", tapped === "again" ? TAP_AGAIN : words);
+    if (!ask) return;
+    const said = await shell.another({ applet: opts.applet.name, ...(await ask()) });
+    if (said !== "yes") throw new BrokerError("not_granted", said === "busy" ? ONE_AT_A_TIME : NOT_APPROVED);
+  };
+  /** A native call behind the device unlock: a cancelled one is told to the shell (nothing asks again for a moment). */
+  const unlocked = async <T>(call: Promise<T>): Promise<T> => {
+    try { return await call; } catch (e) {
+      if (e && typeof e === "object" && (e as { code?: unknown }).code === "unlock") shell.cancelled();
+      throw e;
+    }
+  };
   const { native, session, emit } = opts;
   const byId = new Map(opts.services.map((s) => [s.id, s]));
   const conns = new Map<string, RelayConn>();
@@ -136,7 +171,11 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
     if (isCommandApproval(t.value.content)) {
       // a bot's approval (Hermes's /approve) is an approval: the grant, and a tap
       if (!s.approvals) throw new BrokerError("not_granted", "answering a bot's approval needs the approvals grant");
-      paid("an approval needs your tap in the applet");
+      // on a spent tap the sheet shows the message itself: one it can't show whole waits for a tap of its own
+      await paid("an approval needs your tap in the applet", async () => {
+        if (!showsWhole(t.value.content)) throw new BrokerError("not_granted", TAP_AGAIN);
+        return { act: "Approve", what: `Send this message to ${new URL(s.url).host}, where a bot may take it as your approval:`, quote: t.value.content };
+      });
     }
     const me = (await opened).pubkey;
     if (s.rooms?.length && [7, 40003, 5].includes(t.value.kind)) {
@@ -203,13 +242,15 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
         try { const j = JSON.parse(new TextDecoder().decode(bytes)); op = j && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>)[line.field] : undefined; } catch { op = undefined; }
         if (typeof op === "string" && line.ops.includes(op)) held = op;
       }
-      if (held !== null) paid(s.join?.ops.includes(held) ? "joining a network needs your tap in the applet" : "an approval needs your tap in the applet");
+      // what the shell knows of it, for its own sheets: the op as the applet named it, and the host (services.rs `approve_reason`)
+      const heldWhat = held === null ? "" : s.join?.ops.includes(held) ? `Join a network: ${held} at ${new URL(s.url).host}` : `Approve ${held} at ${new URL(s.url).host}`;
+      if (held !== null) await paid(s.join?.ops.includes(held) ? "joining a network needs your tap in the applet" : "an approval needs your tap in the applet", async () => ({ act: "Approve", what: `${heldWhat}, signed with your approval key.` }));
       const release = bytesIn(bytes?.length ?? 0);
       try {
         await opened;
         const req = { method, path: p.path, headers, ...(bytes ? { body: toB64(bytes) } : {}) };
         const res = held === null ? await native.http(session, s.id, req)
-          : await withPasscode(shell, s.join?.ops.includes(held) ? `Join a network: ${held} at ${new URL(s.url).host}` : `Approve ${held} at ${new URL(s.url).host}`, (code) => native.http(session, s.id, req, code));
+          : await unlocked(withPasscode(shell, heldWhat, (code) => native.http(session, s.id, req, code)));
         if (res.graced) shell.say("Approved with your key: your unlock a moment ago covered it.");
         const body = fromB64(res.body);
         const as = p.as ?? "text";
@@ -350,12 +391,13 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
     async trust(p: { service: string; event: unknown }) {
       const s = approverOf(p.service);
       const ev = cardEvent(s, p.event);
-      paid("this needs your tap in the applet");
+      // a spent tap goes straight to the shell's trust sheet: the press on it is the person's
+      await paid("this needs your tap in the applet", null);
       await opened;
       const before = await native.cardView(session, s.id, ev);
       if (before.trust !== ev.pubkey) return before;
       const name = await shell.trust({ applet: opts.applet.name, key: nip19.npubEncode(ev.pubkey) });
-      if (name !== null) await native.cardTrust(session, s.id, ev, name);
+      if (name !== null) await unlocked(native.cardTrust(session, s.id, ev, name));
       return native.cardView(session, s.id, ev);
     },
 
@@ -366,11 +408,17 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       const ev = cardEvent(s, p.event);
       if (p.decision !== "approve" && p.decision !== "deny") throw new BrokerError("bad_params", "a decision is approve or deny");
       if (!Array.isArray(p.rids) || !p.rids.length || p.rids.length > 20 || !p.rids.every((r) => typeof r === "string" && /^[0-9a-f]{32}$/.test(r))) throw new BrokerError("bad_params", "rids are the card's request ids");
-      paid("an answer needs your tap in the applet");
-      await opened;
       const decision = p.decision, rids = p.rids as string[];
+      // a deny has its own allowance: it neither uses up the tap's approve nor waits on one. On a spent tap the shell's
+      // sheet shows Rust's own summary of the checked card (read only: cards.rs `svc_card_summary`)
+      await paid("an answer needs your tap in the applet", async () => {
+        await opened;
+        const sum = await native.cardSummary(session, s.id, ev, decision, rids);
+        return { act: decision === "deny" ? "Deny" : "Approve", lead: sum.title, what: sum.reason };
+      }, decision);
+      await opened;
       const r = decision === "deny" ? await native.cardAnswer(session, s.id, ev, decision, rids)
-        : await withPasscode(shell, "Approve your agent's card", (code) => native.cardAnswer(session, s.id, ev, decision, rids, code));
+        : await unlocked(withPasscode(shell, "Approve your agent's card", (code) => native.cardAnswer(session, s.id, ev, decision, rids, code)));
       const sent: string[] = [];
       let failed: string | null = null;
       for (const w of r.wraps) {
@@ -386,7 +434,8 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
     async secret(p: { service: string; event: unknown }) {
       const s = approverOf(p.service);
       const ev = cardEvent(s, p.event);
-      paid("a secret needs your tap in the applet");
+      // a spent tap goes straight to the shell's secret sheet: the press on it is the person's
+      await paid("a secret needs your tap in the applet", null);
       await opened;
       const v = await native.secretView(session, s.id, ev);
       const value = await shell.secret(v);
@@ -400,7 +449,7 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
     async forgetSecret(p: { service: string; event: unknown }) {
       const s = approverOf(p.service);
       const ev = cardEvent(s, p.event);
-      paid("this needs your tap in the applet");
+      await paid("this needs your tap in the applet", async () => ({ act: "Approve", what: "Ask the requester to forget the secret it kept for this request." }));
       await opened;
       const wrap = await native.secretForget(session, s.id, ev);
       const res = await conn(s).publish(wrap);

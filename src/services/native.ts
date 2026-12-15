@@ -64,6 +64,9 @@ export interface Native {
   cardTrust(session: string, service: string, event: SignedEvent, name: string): Promise<void>;
   /** Answer rows of a card: the device unlock first (native), the answers kept, the wraps handed back to publish. */
   cardAnswer(session: string, service: string, event: SignedEvent, decision: "approve" | "deny", rids: string[], passcode?: string | null): Promise<Answered>;
+  /** What answering those rows would do, in Rust's words from the checked card (the unlock prompt's own): read only,
+   *  for the shell's sheet before a second answer inside one tap's few seconds. Refused as an answer would be. */
+  cardSummary(session: string, service: string, event: SignedEvent, decision: "approve" | "deny", rids: string[]): Promise<{ title: string; reason: string }>;
   /** The relay took this row's wrap. */
   cardSent(session: string, service: string, card: string, rid: string): Promise<void>;
   secretView(session: string, service: string, event: SignedEvent): Promise<SecretView>;

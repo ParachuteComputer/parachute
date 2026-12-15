@@ -13,7 +13,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime, State};
 use zeroize::Zeroizing;
 
-use crate::approvals::{self, approval_summary, check_answerable, mark_sent, needs_fresh_unlock, prepare_answer, seal_delivery, seal_forget, seal_key, verified_request, view, Answers, ApprovalKeys, CardView, Decision};
+use crate::approvals::{self, answer_summary, approval_summary, check_answerable, mark_sent, needs_fresh_unlock, prepare_answer, seal_delivery, seal_forget, seal_key, verified_request, view, Answers, ApprovalKeys, CardView, Decision};
 use crate::door::Refusal;
 use crate::key::KeyState;
 use crate::keyring::{self, KeyringState};
@@ -109,6 +109,32 @@ pub async fn svc_card_trust<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeySt
     // kept: a log that can't be written doesn't undo it
     let _ = state.broker(&app).and_then(|b| b.log_for(&session, &service, format!("trust a key for approvals as {}", name.trim()), Some(r.ev.id.to_hex())));
     Ok(())
+}
+
+/// What answering these rows of the card would do, in the shell's words from the checked card: the same (title, reason)
+/// the device unlock shows for an approve. The shell's own sheet shows it before a second answer inside one tap's few
+/// seconds (views/ShellSheets.tsx), so what the person confirms is never the applet's words.
+#[derive(Serialize)]
+pub struct Summary {
+    title: String,
+    reason: String,
+}
+
+/// Read only: nothing is answered, unlocked or written to the ledger. Refused for a card that can't be answered now.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn svc_card_summary<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, state: State<'_, ServicesState>, session: String, service: String, event: Value, decision: String, rids: Vec<String>) -> Result<Summary, Refusal> {
+    let r = ready(&app, &keys, &ring, &state, &session, &service, &event).await?;
+    let decision = match decision.as_str() {
+        "approve" => Decision::Approve,
+        "deny" => Decision::Deny,
+        _ => return Err(no("bad_params", "A decision is approve or deny.")),
+    };
+    let seal = seal_key(&r.approval).map_err(refused)?;
+    let answers = Answers::load(&r.dir).map_err(refused)?;
+    let v = view(&r.ev, &r.trusted, &seal, &answers, now());
+    let (title, reason) = answer_summary(&v, &rids, decision).map_err(refused)?;
+    Ok(Summary { title, reason })
 }
 
 #[derive(Serialize)]

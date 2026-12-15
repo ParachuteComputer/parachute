@@ -206,3 +206,14 @@ describe("the review of a change", () => {
     expect(c.querySelector(".grant-diff-line")).toBeNull();
   });
 });
+
+describe("Allow while the approval is being signed (T-765)", () => {
+  it("says Signing… in place of Allow, marked busy and not to be pressed", () => {
+    const c = render(<GrantCard name="Recipes" glyph="❀" vault="kitchen" runs="sealed" place="browser" grant={RECIPES} ownFolder="Applets/" scope="s1" code="c2" status="none" was={null}
+      fingerprint="9b13 b2ae" expires={new Date(2027, 0, 1)} busy onAllow={() => {}} onNotNow={() => {}} />).container;
+    const b = [...c.querySelectorAll("button")].find((x) => x.textContent === "Signing…")!;
+    expect(b.getAttribute("aria-busy")).toBe("true");
+    expect(b.getAttribute("aria-disabled")).toBe("true");
+    expect([...c.querySelectorAll("button")].some((x) => x.textContent === "Allow")).toBe(false);
+  });
+});

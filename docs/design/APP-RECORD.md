@@ -32,7 +32,9 @@ know in a place is left out (docs/design/VERSIONS.md).
 On a device that holds the person's key, **Allow is an approval for every device**. The app asks the passcode (when
 this device's level for approving code says so, "Security levels" below), then the device unlock, then the native side (`src-tauri/src/approve.rs`) signs a kind 30479
 event with the person's key and the app writes it to `Parachute/Approvals/<host>/<vault>/<record id>` (tagged
-`parachute-approval`). Its content:
+`parachute-approval`). The Allow holds on this device from the signature (Allow reads "Signing…" until then): the
+write to the main vault goes on behind the applet opening, and when it fails a line over the applet says so
+("Allowed on this device. Your other devices will ask for themselves…"). Its content:
 
 ```json
 { "v": 1, "subject": { "hub": "https://box.example", "vault": "home", "record": "01ROOMS", "applet": "rooms" },

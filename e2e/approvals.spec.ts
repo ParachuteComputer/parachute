@@ -57,6 +57,11 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
   // a broker-worded scope (as uni-ops words a Cloudflare card): the key's true reach first, then a read key, then Uni's words
   const card = makeCard({ uni: uniSk, sealPubHex: sealPub(aliceSk), room, credential: "cloudflare-dns", action: "job.cloudflare", scope: `🔴 All of example.org · 10 min\nCan: change DNS records.\nRead key: the zone's names.\nUni says: Change one DNS record ${stamp}`, payload: { v: 1, zone: "example.org" }, class: "powerful", ttl_s: 600 });
   expect((await uni.send(card.event)).ok).toBe(true);
+  // two more of Uni's, routine: answered back to back, inside one tap's few seconds (T-765)
+  const second = makeCard({ uni: uniSk, sealPubHex: sealPub(aliceSk), room, credential: "mail-test", action: "job.mail", scope: `Read the test inbox ${stamp}`, payload: { v: 1 }, class: "routine", ttl_s: 600 });
+  expect((await uni.send(second.event)).ok).toBe(true);
+  const third = makeCard({ uni: uniSk, sealPubHex: sealPub(aliceSk), room, credential: "stripe-test", action: "job.stripe", scope: `Mint a test key ${stamp}`, payload: { v: 1 }, class: "routine", ttl_s: 600 });
+  expect((await uni.send(third.event)).ok).toBe(true);
   // the same card's fields, but posted by bob: not from a key this device trusts
   const forged = makeCard({ uni: bytes(bobKey), sealPubHex: sealPub(aliceSk), room, credential: "forged-cred", action: "job.x", scope: "Not from Uni", payload: {}, class: "routine", ttl_s: 60 });
   expect((await bob.send(forged.event)).ok).toBe(true);
@@ -90,7 +95,7 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     await expect(log.getByRole("group", { name: "Uni's card" }).filter({ hasText: "Not signed by Uni." })).toBeVisible({ timeout: 20_000 });
 
     // the powerful card: a tap asks for the unlock; a failed unlock sends nothing
-    const sealed = log.getByRole("group", { name: "Uni asks to use a credential" });
+    const sealed = log.getByRole("group", { name: "Uni asks to use a credential" }).filter({ hasText: `Change one DNS record ${stamp}` });
     await expect(sealed).toContainText(`Change one DNS record ${stamp}`);
     // it leads with the key's true reach (once), Uni's words under it (never as the lead), the read key once, the
     // credential once (counted in the text as written, whatever the styles), and the job id under Details
@@ -110,15 +115,47 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     await approve.click();
     await expect(sealed.getByRole("alert")).toContainText(/unlock was cancelled or failed/);
     expect(await page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks: string[] }).__parachuteE2EUnlocks)).toEqual(["powerful cloudflare-dns"]);
-    // tapped again at once: that tap paid a moment ago, and the card says so in the shell's words (asking nothing)
+    // tapped again at once, just after that cancelled unlock: nothing asks again for the tap's few seconds, and the card
+    // says so in the shell's words (no sheet, no unlock)
     await approve.click();
     await expect(sealed.getByRole("alert")).toContainText("Tap again in a moment: one tap pays for one approval.");
     expect(await page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks: string[] }).__parachuteE2EUnlocks)).toEqual(["powerful cloudflare-dns"]);
     await page.evaluate(() => { (window as unknown as { __parachuteE2EUnlock: string }).__parachuteE2EUnlock = "pass"; });
-    await page.waitForTimeout(5100); // a tap pays for one answer, and the same card waits out the cancel's cooldown
+    await page.waitForTimeout(5100); // the cancel's 5 seconds, the shell's and Rust's for this card
     await approve.click();
     await expect(sealed).toContainText(/Approved · open until/, { timeout: 20_000 });
     await expect(sealed).not.toContainText("not sent yet");
+
+    // the next card at once, inside that tap's 5 seconds: no wait and no refusal. The shell asks on its own sheet, with
+    // the checked card's own summary (never the applet's words), starting on Cancel; its Approve pays
+    const unlocks = () => page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks: string[] }).__parachuteE2EUnlocks);
+    const next = log.getByRole("group", { name: "Uni asks to use a credential" }).filter({ hasText: `Read the test inbox ${stamp}` });
+    await next.getByRole("button", { name: "Approve", exact: true }).click();
+    const another = page.getByRole("dialog", { name: "Another approval from Rooms" });
+    await expect(another).toContainText("Approve a credential");
+    await expect(another).toContainText(new RegExp(`Uni: mail-test · job\\.mail, 10 min, \\d+ uses?\\. Read the test inbox ${stamp}\\.`));
+    await expect(another.getByRole("button", { name: "Cancel" })).toBeFocused();
+    expect(await unlocks()).toHaveLength(2);
+    await another.getByRole("button", { name: "Approve" }).click();
+    await expect(next).toContainText(/Approved · open until/, { timeout: 20_000 });
+    expect(await unlocks()).toEqual(["powerful cloudflare-dns", "powerful cloudflare-dns", "routine mail-test"]);
+
+    // a third card at once: the sheet again, and Cancel on it sends nothing. After that no, nothing asks again for
+    // the tap's 5 seconds (an applet can't nag): the old refusal, in the shell's words, for a card or a secret
+    const last = log.getByRole("group", { name: "Uni asks to use a credential" }).filter({ hasText: `Mint a test key ${stamp}` });
+    await last.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(another).toContainText(new RegExp(`Uni: stripe-test · job\\.stripe, 10 min, \\d+ uses?\\. Mint a test key ${stamp}\\.`));
+    await another.getByRole("button", { name: "Cancel" }).click();
+    await expect(another).toBeHidden();
+    await expect(last.getByRole("alert")).toContainText("Cancelled: nothing was sent.");
+    await last.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(last.getByRole("alert")).toContainText("Tap again in a moment: one tap pays for one approval.");
+    await expect(another).toBeHidden();
+    expect(await unlocks()).toHaveLength(3);
+    const asks = log.getByRole("group", { name: "Uni asks for a secret" });
+    await asks.getByRole("button", { name: "Give it…" }).click();
+    await expect(asks.getByRole("alert")).toContainText("Tap again in a moment");
+    await expect(page.getByRole("dialog", { name: "Uni asks for a secret" })).toBeHidden();
 
     // Uni has the answer, and it checks as Uni checks it: the seal is alice's, the data key the one in the box
     const wraps = await uni.query({ kinds: [1059], "#p": [getPublicKey(uniSk)], since: Math.floor(Date.now() / 1000) - 1200 });
@@ -129,7 +166,7 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     // the secret: typed on the shell's own sheet, outside the frame; Uni opens it with its one-time key
     const ask = log.getByRole("group", { name: "Uni asks for a secret" });
     await expect(ask).toContainText(`The garden API token ${stamp}`);
-    await page.waitForTimeout(5100);
+    await page.waitForTimeout(5100); // the 5 seconds after that Cancel
     await ask.getByRole("button", { name: "Give it…" }).click();
     const sheet = page.getByRole("dialog", { name: "Uni asks for a secret" });
     await expect(sheet).toContainText("Uni says it keeps it in Uni's secret folder for 30 days");

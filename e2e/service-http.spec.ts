@@ -2,7 +2,8 @@
 //   1. Token-authenticated HTTP service (auth: "token"): the person gives the app a token in Settings (never the
 //      applet); the shell adds `Authorization: Bearer <token>` on each request and the applet never sees the token.
 //   2. Approval-signed HTTP ops (`approve: { field, ops }`): high-risk op requires a tap + device unlock before the
-//      approval key signs it; a cancelled unlock sends nothing and cools down before retry.
+//      approval key signs it; a cancelled unlock sends nothing and cools down before retry; a second approve inside one
+//      tap's few seconds is asked on the shell's own sheet (T-765).
 import { createServer } from "node:http";
 import { expect, test, type Page } from "./test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
@@ -130,7 +131,7 @@ export default function ApproveProbe() {
     expect(await unlocks()).toEqual(["approve send.approve"]);
     expect(http.seen.length).toBe(0);
 
-    // Immediate retry hits one-tap / cancel cooldown
+    // Immediate retry, just after that cancelled unlock: nothing asks again for the tap's few seconds (no sheet, no unlock)
     await setUnlock("pass");
     await app.getByRole("button", { name: "Approve op" }).click();
     await expect(app.locator("#out")).toContainText("Tap again in a moment", { timeout: 15_000 });
@@ -142,6 +143,30 @@ export default function ApproveProbe() {
     await expect(app.locator("#out")).toHaveText(`ok:200:${me}`, { timeout: 15_000 });
     expect(await unlocks()).toEqual(["approve send.approve", "approve send.approve"]);
     expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(1);
+
+    // Again at once, inside that tap's 5 seconds: no wait. The shell asks on its own sheet (the op as the applet named
+    // it, and the host), starting on Cancel; its Approve pays for this one
+    await app.getByRole("button", { name: "Approve op" }).click();
+    const another = page.getByRole("dialog", { name: "Another approval from Approve probe" });
+    await expect(another).toContainText(`Approve send.approve at ${host}, signed with your approval key.`);
+    await expect(another.getByRole("button", { name: "Cancel" })).toBeFocused();
+    // SHOTS: a folder for the walkthrough's pictures
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/01-another-approval.png` });
+    expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(1);
+    await another.getByRole("button", { name: "Approve" }).click();
+    await expect.poll(() => http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error).length, { timeout: 15_000 }).toBe(2);
+    expect(await unlocks()).toHaveLength(3);
+
+    // And once more: Cancel on the sheet sends nothing, and the retry at once is refused in plain words (no nagging)
+    await app.getByRole("button", { name: "Approve op" }).click();
+    await another.getByRole("button", { name: "Cancel" }).click();
+    await expect(app.locator("#out")).toContainText("Cancelled: nothing was sent.", { timeout: 15_000 });
+    await app.getByRole("button", { name: "Approve op" }).click();
+    await expect(app.locator("#out")).toContainText("Tap again in a moment", { timeout: 15_000 });
+    await expect(another).toBeHidden();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/02-after-cancel.png` });
+    expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(2);
+    expect(await unlocks()).toHaveLength(3);
   } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});
     await http.close();

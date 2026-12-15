@@ -148,7 +148,7 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
   return rows;
 }
 
-export default function GrantCard({ name, glyph, vault, whose = "mine", host, runs, place = whereNow(), grant, ownFolder, keyring = {}, imports = [], scope, code, status, was, fingerprint, expires, broughtChanged = false, onAllow, onNotNow, onBack, what = "applet", handed, settle, hubAsk = null, approvedElsewhere = null, signing = null, history, pick, review = null }: {
+export default function GrantCard({ name, glyph, vault, whose = "mine", host, runs, place = whereNow(), grant, ownFolder, keyring = {}, imports = [], scope, code, status, was, fingerprint, expires, broughtChanged = false, onAllow, onNotNow, onBack, what = "applet", handed, settle, hubAsk = null, approvedElsewhere = null, signing = null, busy = false, history, pick, review = null }: {
   name: string; glyph: string; vault: string; runs: Runs;
   /** where it runs approved code only (browser or phone): the card says which, and why */
   place?: Where;
@@ -181,6 +181,8 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   approvedElsewhere?: string | null;
   /** Why the approval wasn't signed (the unlock cancelled, a passcode wrong). */
   signing?: string | null;
+  /** The approval is being signed (the device unlock is up): Allow says so, and takes no second press. */
+  busy?: boolean;
   /** Who changed it, when and how many times today (changedBy.ts `changedLine`), and an approval of other code this
    *  device read (`approvedOtherLine`): shown when the code changed since something was allowed, here or elsewhere. */
   history?: { changed?: string | null; other?: string | null };
@@ -201,7 +203,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   const face = faceOf(grant, ownFolder, keyring, imports);
   const lines = [...grantLines(grant, ownFolder, keyring), ...importLines(imports)];
   const asked: Asked = askedOf(grant, ownFolder, keyring, imports);
-  const allow = (e: MouseEvent) => { if (settle ? press.counts(e) : e.isTrusted) onAllow(asked); };
+  const allow = (e: MouseEvent) => { if (!busy && (settle ? press.counts(e) : e.isTrusted)) onAllow(asked); };
   const change = changeOf(was, { scope, code, status, runs, ...asked });
   const codeChanged = change.kind === "code" || (change.kind === "expired" && change.codeMoved);
   const reaches = (grant.services?.length ?? 0) > 0 || grant.app.includes("links") || grant.app.includes("pictures");
@@ -263,7 +265,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
         <button type="button" className="grant-more" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((o) => !o)}>{open ? "Hide details" : "Show details"}</button>
         {onBack && <button type="button" className="quiet-button" onClick={tap(onBack)}>Back</button>}
         <button type="button" className="quiet-button" onClick={tap(onNotNow)}>Deny</button>
-        <button type="button" className="primary" {...(settle ? press.bind : {})} onClick={allow}>{approvedElsewhere ? "Continue" : codeChanged || broughtChanged ? "Allow this version" : "Allow"}</button>
+        <button type="button" className="primary" {...(settle ? press.bind : {})} {...(busy ? { "aria-disabled": true } : {})} aria-busy={busy || undefined} onClick={allow}>{busy ? "Signing…" : approvedElsewhere ? "Continue" : codeChanged || broughtChanged ? "Allow this version" : "Allow"}</button>
       </div>
       <div className="grant-details" id={detailsId} hidden={!open}>
         {what === "component"

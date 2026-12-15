@@ -26,6 +26,7 @@ export const shellNative: Native = {
   cardView: (session, service, event) => invoke("svc_card_view", { session, service, event }),
   cardTrust: (session, service, event, name) => invoke("svc_card_trust", { session, service, event, name }),
   cardAnswer: (session, service, event, decision, rids, passcode) => invoke("svc_card_answer", { session, service, event, decision, rids, passcode: passcode ?? null }),
+  cardSummary: (session, service, event, decision, rids) => invoke("svc_card_summary", { session, service, event, decision, rids }),
   cardSent: (session, service, card, rid) => invoke("svc_card_sent", { session, service, card, rid }),
   secretView: (session, service, event) => invoke("svc_secret_view", { session, service, event }),
   secretSend: (session, service, event, value) => invoke("svc_secret_send", { session, service, event, value }),
