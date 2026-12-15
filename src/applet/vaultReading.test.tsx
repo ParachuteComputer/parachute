@@ -25,7 +25,7 @@ const viewFn = vi.fn(async () => null);
 const attachmentsFn = vi.fn(async () => [
   { id: "a1", path: "2026/mockup.png", name: "mockup.png", type: "image/png", kind: "image", size: 48_200, embed: "" },
   { id: "a2", path: "2026/brief.pdf", name: "brief.pdf", type: "application/pdf", kind: "pdf", size: 1_400_000, embed: "" },
-  { id: null, path: "", name: "later.txt", type: "text/plain", kind: "text", size: 12, embed: "", waiting: true },
+  { id: "a3", path: "2026/report.docx", name: "report.docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", kind: "file", size: 1, embed: "" },
 ]);
 let queue: unknown[] = [];
 let tellQueue: (items: unknown[]) => void = () => {};
@@ -107,7 +107,7 @@ describe("Vault: reading a note", () => {
     expect(screen.getAllByRole("button", { name: "Copy code" })).toHaveLength(1);
   });
 
-  it("frames a picture with its name and size, and lists the files its words don't show (one waiting, said so)", async () => {
+  it("frames a picture with its name and size, and lists the files its words don't show", async () => {
     render(<Vault />);
     const pic = await screen.findByRole("button", { name: "View Mockup" });
     await waitFor(() => expect(within(pic).getByText("Mockup")).toBeTruthy());
@@ -119,7 +119,7 @@ describe("Vault: reading a note", () => {
     expect(within(list).queryByText("mockup.png")).toBeNull();
     expect(within(list).getByText("brief.pdf")).toBeTruthy();
     expect(within(list).getByText("PDF · 1.4 MB")).toBeTruthy();
-    expect(within(list).getByText("Text · 12 bytes · Waiting to send")).toBeTruthy();
+    expect(within(list).getByText("DOCX · 1 byte")).toBeTruthy();
     fireEvent.click(within(list).getByText("brief.pdf"));
     await waitFor(() => expect(viewFn).toHaveBeenCalledWith("home", "r-1", "2026/brief.pdf", undefined));
   });
@@ -136,10 +136,12 @@ describe("Vault: reading a note", () => {
 
   it("reads a note's pictures as the Note draws them, and says sizes in round units", () => {
     // a bare dated path is a picture too; a sound and code are not; a link's path is decoded
-    const body = "![](2026-11-23/owl.png)\n\n![memo](/api/storage/a/voice.mp3)\n\n```\n![x](/api/storage/a/in-code.png)\n```\n\n`![y](/api/storage/a/inline.png)`\n\n![Pic](/api/storage/a/my%20pic.png)";
-    expect(picturesIn(body).map((p) => p.path)).toEqual(["2026-11-23/owl.png", "a/my pic.png"]);
-    expect([sizeWords(980), sizeWords(48_200), sizeWords(999_800), sizeWords(1_400_000), sizeWords(9_990_000), sizeWords(null)])
-      .toEqual(["980 bytes", "48 KB", "1.0 MB", "1.4 MB", "10 MB", ""]);
+    // a bare dated path is an embed too, and one under a list item; one in code is not; a name with brackets comes escaped
+    const body = "![](2026-11-23/owl.png)\n\n![memo](/api/storage/a/voice.mp3)\n\n```\n![x](/api/storage/a/in-code.png)\n```\n\n`![y](/api/storage/a/inline.png)`\n\n![Pic](/api/storage/a/my%20pic.png)\n\n1. Mockup\n\n    ![Shot \\[2\\]](/api/storage/a/shot.png)";
+    expect(picturesIn(body).map((p) => p.path)).toEqual(["2026-11-23/owl.png", "a/voice.mp3", "a/my pic.png", "a/shot.png"]);
+    expect(picturesIn(body)[3].alt).toBe("Shot [2]");
+    expect([sizeWords(1), sizeWords(980), sizeWords(48_200), sizeWords(999_800), sizeWords(1_400_000), sizeWords(9_990_000), sizeWords(1_500_000_000), sizeWords(null)])
+      .toEqual(["1 byte", "980 bytes", "48 KB", "1.0 MB", "1.4 MB", "10 MB", "1.5 GB", ""]);
   });
 
   it("reads its files again when a file attached offline is sent (its words and its time don't change)", async () => {

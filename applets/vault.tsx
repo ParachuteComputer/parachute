@@ -1713,7 +1713,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
               {!deleted && !fmt && <ReadingExtras root={words} body={pendingChange?.body ?? r.body ?? ""} files={files}
                 copy={canCopy ? (text) => (app as { copy(t: string): Promise<boolean> }).copy(text).then((ok) => toast(ok ? "Copied." : "Couldn't copy it."), () => toast("Couldn't copy it.")) : undefined} />}
             </div>
-            {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} open={onView ? (f) => onView(f.path) : undefined} />}
+            {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
             {deleted ? null : promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />

@@ -152,7 +152,6 @@
 /* Reading a long note (T-738): a book's measure and rhythm; wide tables and code scroll in their own frame, never the
    page; pictures framed with their name. Only theme tokens, so Paper, dark and Daylight's ink each draw it their way.
    Nothing here moves. */
-.vlt .paper > article { max-width: 46rem; margin-inline: auto; }
 .vlt .words .pa-note { max-width: 68ch; }
 .vlt .words .pa-note :is(p, li) { line-height: 1.7; }
 .vlt .words .pa-note h1 { margin: calc(var(--gap) * 2) 0 8px; }
