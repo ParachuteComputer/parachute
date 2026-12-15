@@ -4,7 +4,7 @@
 own files so the PR merges cleanly: this file and walkthrough/t738/WALKTHROUGH.md.)
 
 ## Done
-1. Baseline: e2e/vaultreading.spec.ts (a design note: headings, long prose, wide table, wide code, wikilinks, an
+1. Baseline: e2e/vaultpage.spec.ts (a design note: headings, long prose, wide table, wide code, wikilinks, an
    attached PNG) against a real hub (core 0.9.0); "before" shots in walkthrough/t738/before/.
    Before: no page overflow, but the table squeezes columns to 36px ("T/a/b/le/t" stacked letters); code scrolls but has
    no Copy; the picture is unframed with no name; desktop note sits left in its pane.
@@ -15,7 +15,7 @@ own files so the PR merges cleanly: this file and walkthrough/t738/WALKTHROUGH.m
    Attached list (vaults.attachments, feature-detected; Waiting to send kept). officialFiles.ts lists the new file;
    the test loader gives react-dom. 44px tap targets on touch; the open note marked by a rule in the list.
 4. vitest vaultReading.test.tsx (red with vault.tsx reverted; the redraw case red with the watcher off); e2e
-   vaultreading.spec.ts (red on next: columns 36px, no Copy, no caption); after shots; walkthrough/t738/WALKTHROUGH.md.
+   vaultpage.spec.ts (red on next: columns 36px, no Copy, no caption); after shots; walkthrough/t738/WALKTHROUGH.md.
 
 ## Next
 - Independent review, fix, final checks, PR.

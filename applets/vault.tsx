@@ -1557,13 +1557,15 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   // the files attached to it (a Parachute before vaults.attachments has none to list): its pictures' sizes, and the files
   // its words don't show, read again when it changes
   const [files, setFiles] = useState<Attachment[] | null>(null);
+  // (a file attached while offline and sent since changes neither its words nor when it changed: the outbox says so)
+  const sending = queued.filter((q) => q.kind === "attach" && q.record === id).map((q) => `${q.id}:${q.state}`).join(" ");
   useEffect(() => {
     const list = (vaults as { attachments?: (vault: string, id: string) => Promise<Attachment[]> }).attachments;
     if (!id || typeof list !== "function") return;
     let live = true;
     list(v.key, id).then((a) => { if (live) setFiles(Array.isArray(a) ? a : null); }, () => { if (live) setFiles(null); });
     return () => { live = false; };
-  }, [v.key, id, r?.updatedAt]);
+  }, [v.key, id, r?.updatedAt, sending]);
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;

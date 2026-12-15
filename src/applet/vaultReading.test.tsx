@@ -27,6 +27,8 @@ const attachmentsFn = vi.fn(async () => [
   { id: "a2", path: "2026/brief.pdf", name: "brief.pdf", type: "application/pdf", kind: "pdf", size: 1_400_000, embed: "" },
   { id: null, path: "", name: "later.txt", type: "text/plain", kind: "text", size: 12, embed: "", waiting: true },
 ]);
+let queue: unknown[] = [];
+let tellQueue: (items: unknown[]) => void = () => {};
 /** Draw the note again, with new blocks (as the real Note does when a wikilink's answer comes in). */
 let redraw: () => void = () => {};
 
@@ -71,6 +73,8 @@ const kit = {
     file: vi.fn(async () => new Blob([])),
     view: (...a: unknown[]) => (viewFn as (...x: unknown[]) => unknown)(...a),
     watch: () => () => {},
+    queued: vi.fn(async () => queue),
+    onQueued: (cb: (items: unknown[]) => void) => { tellQueue = cb; return () => { tellQueue = () => {}; }; },
   },
 };
 const saved = new Map<string, unknown>();
@@ -80,6 +84,8 @@ const saved = new Map<string, unknown>();
 
 const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()));
 const Vault = out.default as React.ComponentType;
+const reading = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()), "reading");
+const { sizeWords, picturesIn } = reading as { sizeWords: (n: number | null) => string; picturesIn: (b: string) => { alt: string; path: string }[] };
 
 describe("Vault: reading a note", () => {
   beforeEach(() => { saved.clear(); copyFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY }; });
@@ -126,5 +132,23 @@ describe("Vault: reading a note", () => {
       await screen.findByRole("button", { name: "View Mockup" });
       expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
     } finally { kit.app.copy = was; }
+  });
+
+  it("reads a note's pictures as the Note draws them, and says sizes in round units", () => {
+    // a bare dated path is a picture too; a sound and code are not; a link's path is decoded
+    const body = "![](2026-11-23/owl.png)\n\n![memo](/api/storage/a/voice.mp3)\n\n```\n![x](/api/storage/a/in-code.png)\n```\n\n`![y](/api/storage/a/inline.png)`\n\n![Pic](/api/storage/a/my%20pic.png)";
+    expect(picturesIn(body).map((p) => p.path)).toEqual(["2026-11-23/owl.png", "a/my pic.png"]);
+    expect([sizeWords(980), sizeWords(48_200), sizeWords(999_800), sizeWords(1_400_000), sizeWords(9_990_000), sizeWords(null)])
+      .toEqual(["980 bytes", "48 KB", "1.0 MB", "1.4 MB", "10 MB", ""]);
+  });
+
+  it("reads its files again when a file attached offline is sent (its words and its time don't change)", async () => {
+    queue = [{ id: "q1", vault: "home", record: "r-1", kind: "attach", path: null, state: "waiting", madeAt: at, last: null }];
+    render(<Vault />);
+    await screen.findByText("brief.pdf");
+    const before = attachmentsFn.mock.calls.length;
+    act(() => tellQueue([]));
+    await waitFor(() => expect(attachmentsFn.mock.calls.length).toBeGreaterThan(before));
+    queue = [];
   });
 });

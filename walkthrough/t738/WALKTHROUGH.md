@@ -6,7 +6,7 @@ name. Look at: the table (columns you can read, scrolled in its own frame), the 
 caption, the files listed under the note.
 
 **Run it:** `PARACHUTE_CORE=<parachute-core> WALKTHROUGH_DIR=$PWD/walkthrough/t738 npx playwright test
-e2e/auth.setup.ts e2e/vaultreading.spec.ts --project=setup --project=phone`. It starts a throwaway hub (core 0.9.0
+e2e/auth.setup.ts e2e/vaultpage.spec.ts --project=setup --project=phone`. It starts a throwaway hub (core 0.9.0
 here), makes the note and its picture there, and saves the shots below. The before shots (`before/`) are the same
 spec on `next` at 06b8c3ea.
 

@@ -1,214 +1,175 @@
-// Reading a long note in Vault (T-738): a design note with headings, long prose, a wide table, a wide code block, a
-// wikilink and an attached picture reads at a calm measure; the table and the code scroll inside their own frame, so a
-// 390px phone never scrolls sideways; a code block has a Copy button; the picture is framed with its name under it.
-// Against the real hub (e2e/hub.ts): the note and its picture are made there, as the app would.
-// WALKTHROUGH_DIR: where its screenshots go (walkthrough/t738), when set; WALK_PREFIX: a prefix for their names.
-import { deflateSync } from "node:zlib";
+// Reading a note in Vault is reading (T-593): a tap in its words (a paragraph, a heading, a table's cell, code) never
+// turns it into Markdown. Edit, in one bar held at the note's head, writes from where the person was reading: the page
+// doesn't jump, the caret starts at the block on top, typing stays there; Escape and Done read again at the same place.
+// A published note's Cancel asks before it throws words away. On a computer (the note scrolls beside the list) and on a
+// phone (the page scrolls).
 import { expect, test, type Page } from "./test";
-import { api, hubState, VAULT } from "./hub";
+import { api, hubState } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
-
+// walkthrough shots (WALKTHROUGH.md), only when WALKTHROUGH_DIR is set
 const WALK = process.env.WALKTHROUGH_DIR;
-const PREFIX = process.env.WALK_PREFIX ?? "";
-const vaultUi = (page: Page) => page.frameLocator('iframe.applet-frame[title="Vault"]:visible');
-const made: string[] = [];
-test.afterAll(async () => { for (const id of made) await api(hubState(), "DELETE", `notes/${encodeURIComponent(id)}`).catch(() => {}); });
+const shot = async (page: Page, name: string) => { if (WALK) await page.screenshot({ path: `${WALK}/${name}.png` }); };
+const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
+const hub = () => hubState();
+type Row = { id: string; path: string; content?: string };
+const PREFIX = "Reading/";
+const under = async (prefix: string) => (await api(hub(), "GET", `notes?path_prefix=${encodeURIComponent(prefix)}&include_content=true&limit=50`)) as Row[];
+async function cleanup() { for (const n of await under(PREFIX)) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {}); }
 
-/** A small PNG that looks like a screen mockup: a header band, a sidebar and two cards, in quiet colors. */
-function mockupPng(width = 480, height = 300): Uint8Array {
-  const crcTable = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
-  const crc32 = (b: Uint8Array) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type: string, data: Uint8Array) => {
-    const out = new Uint8Array(12 + data.length); const dv = new DataView(out.buffer);
-    dv.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-    out.set(data, 8); dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length))); return out;
-  };
-  const ihdr = new Uint8Array(13); const idv = new DataView(ihdr.buffer);
-  idv.setUint32(0, width); idv.setUint32(4, height); ihdr[8] = 8; ihdr[9] = 2;
-  const raw = new Uint8Array(height * (1 + width * 3));
-  const color = (x: number, y: number): [number, number, number] => {
-    if (y < 36) return [62, 74, 92];
-    if (x < 110) return [228, 224, 214];
-    const inCard = (x0: number, y0: number, w: number, h: number) => x >= x0 && x < x0 + w && y >= y0 && y < y0 + h;
-    if (inCard(130, 56, 150, 100) || inCard(300, 56, 160, 100)) return y < 76 && (inCard(130, 56, 150, 20) || inCard(300, 56, 160, 20)) ? [196, 120, 80] : [255, 255, 255];
-    if (inCard(130, 176, 330, 100)) return [255, 255, 255];
-    return [244, 240, 232];
-  };
-  for (let y = 0; y < height; y++) {
-    const row = y * (1 + width * 3);
-    for (let x = 0; x < width; x++) { const [r, g, b] = color(x, y); raw.set([r, g, b], row + 1 + x * 3); }
+/** A long note: sections of paragraphs, a table and a code block in the middle. */
+const LONG = (() => {
+  const out: string[] = ["# Long read", ""];
+  for (let s = 1; s <= 6; s++) {
+    out.push(`## Section ${s}`, "");
+    for (let p = 1; p <= 8; p++) out.push(`Paragraph ${s}.${p}: the beans go in after the last frost, and the squash a week later, when the soil is warm enough to hold them.`, "");
+    if (s === 3) out.push("| Bed | Crop |", "| --- | --- |", "| North | Kale |", "| South | Tomato |", "", "```", "water(bed, 2)", "```", "");
   }
-  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const parts = [sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array(0))];
-  const full = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0;
-  for (const p of parts) { full.set(p, at); at += p.length; }
-  return full;
+  return out.join("\n");
+})();
+
+/** Open a note from the Vault's search (the vault holds other tests' notes too). */
+async function openNote(page: Page, title: string) {
+  await page.goto("/vault");
+  const ui = vaultUi(page);
+  await expect(ui.getByRole("heading", { level: 1 })).toBeVisible();
+  const pick = ui.getByRole("region", { name: "Yours" }).getByRole("button", { name: /^kitchen\b/ });
+  if (await pick.isVisible()) await pick.click();
+  await ui.getByRole("searchbox").first().fill(title);
+  await ui.getByRole("region", { name: "Found" }).getByRole("button", { name: new RegExp(title) }).first().click();
+  const note = ui.getByRole("article", { name: title });
+  await expect(note.locator(".words [data-line]").first()).toBeVisible({ timeout: 20_000 });
+  return note;
 }
-async function upload(bytes: Uint8Array, name: string, type: string): Promise<string> {
-  const h = hubState(); const fd = new FormData();
-  fd.append("file", new Blob([bytes], { type }), name);
-  const r = await fetch(`${h.origin}/vault/${VAULT}/api/storage/upload`, { method: "POST", headers: { authorization: `Bearer ${h.token}` }, body: fd });
-  if (!r.ok) throw new Error(`upload: ${r.status} ${await r.text()}`);
-  return ((await r.json()) as { path: string }).path;
+
+/** The note's scroller (the paper beside the list, else the page), and the scroll, caret and first block on top. */
+const look = (page: Page) => vaultUi(page).locator("article").first().evaluate((art) => {
+  let sc: HTMLElement = document.scrollingElement as HTMLElement;
+  for (let x = art.parentElement; x && x !== document.body; x = x.parentElement) { const o = getComputedStyle(x).overflowY; if (o === "auto" || o === "scroll") { sc = x; break; } }
+  const floor = Math.max(sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top, art.querySelector(".rbar")!.getBoundingClientRect().bottom);
+  const box = art.querySelector("textarea");
+  const block = [...art.querySelectorAll<HTMLElement>(".words [data-line]")].filter((b) => !b.querySelector("[data-line]")).find((b) => b.getBoundingClientRect().top >= floor - 1);
+  return { scrollTop: Math.round(sc.scrollTop), caret: box ? box.selectionStart : null, length: box ? box.value.length : null, after: box ? box.value.slice(box.selectionStart, box.selectionStart + 20) : null,
+    top: block ? (block.textContent ?? "").slice(0, 20) : null, offset: block ? Math.round(block.getBoundingClientRect().top - (sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top)) : null, barTop: Math.round(art.querySelector(".rbar")!.getBoundingClientRect().top - (sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top)) };
+});
+/** A tap on a control in the note's bar. Playwright's own click scrolls its target into view first, which for a control
+ *  held in a sticky bar scrolls the note back to where the bar was laid out (its top): no person's tap does that. */
+const tap = (target: ReturnType<ReturnType<typeof vaultUi>["locator"]>) => target.dispatchEvent("click");
+/** Scroll so a paragraph sits a little under the bar. */
+const scrollTo = (page: Page, text: string) => vaultUi(page).getByText(text, { exact: false }).first().evaluate((el) => {
+  // (the note's own scroller only, as a reader's wheel or finger does: scrollIntoView would move the page around it too)
+  let sc: HTMLElement = document.scrollingElement as HTMLElement;
+  for (let x = el.parentElement; x && x !== document.body; x = x.parentElement) { const o = getComputedStyle(x).overflowY; if (o === "auto" || o === "scroll") { sc = x; break; } }
+  sc.scrollTop += el.getBoundingClientRect().top - (sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top) - 80;
+});
+
+async function readEditRead(page: Page, where: string) {
+  const title = `Long read ${Date.now().toString(36)}`;
+  await api(hub(), "POST", "notes", { path: `${PREFIX}${title}`, content: LONG.replace("# Long read", `# ${title}`) });
+  const note = await openNote(page, title);
+  const box = note.getByRole("textbox", { name: "The note's words" });
+
+  // 1. a tap in a paragraph, a heading, a table's cell and the code reads on
+  for (const target of [note.getByText("Paragraph 1.2:"), note.getByRole("heading", { name: "Section 2" }), note.getByRole("cell", { name: "Kale" }), note.locator("pre").first()]) {
+    await target.click();
+    await expect(box).toHaveCount(0);
+  }
+  expect(await note.locator(".words").evaluate((e) => getComputedStyle(e).cursor)).not.toBe("text");
+  // reading: the chips can't be taken off, and the bar holds Edit
+  await expect(note.getByRole("button", { name: /^Take off/ })).toHaveCount(0);
+
+  // 2. Edit, from the middle of the note: the page stays, the caret starts at the block on top (not at the end)
+  await scrollTo(page, "Paragraph 4.3:");
+  const before = await look(page);
+  expect(before.scrollTop).toBeGreaterThan(500);
+  // the bar is held at the top of the view
+  expect(Math.abs(before.barTop)).toBeLessThan(4);
+  await shot(page, `${where}-1-reading`);
+  // (on a computer the note's head, its bar, stays in view beside the list, wherever the page around it is scrolled)
+  if (where === "computer") {
+    // (scrolled to the page's end, as a wheel over a short list leaves it)
+    const held = await note.evaluate((a) => { window.scrollTo(0, document.documentElement.scrollHeight); const p = a.closest(".paper")!.getBoundingClientRect(); return { top: Math.round(p.top), y: scrollY }; });
+    expect(held.top, JSON.stringify(held)).toBeGreaterThanOrEqual(0);
+  }
+  await tap(note.getByRole("button", { name: "Edit", exact: true }));
+  await expect(box).toBeFocused();
+  const editing = await look(page);
+  console.log(`[${where}] read → edit: scrollTop ${before.scrollTop} → ${editing.scrollTop}; first block "${before.top}" at ${before.offset}px; caret ${editing.caret} of ${editing.length}, at "${editing.after}"`);
+  expect(editing.caret).not.toBe(editing.length);
+  expect(editing.after).toBe(before.top);
+  // (the Markdown is taller than the note drawn, blank lines and all: the same line in the same place is further down)
+  expect(editing.scrollTop).toBeGreaterThanOrEqual(before.scrollTop);
+  await shot(page, `${where}-2-writing`);
+
+  // 3. typing stays at that paragraph: no jump
+  await box.pressSequentially("Note: ");
+  const typed = await look(page);
+  console.log(`[${where}] typing: scrollTop ${editing.scrollTop} → ${typed.scrollTop}; caret ${typed.caret}`);
+  expect(Math.abs(typed.scrollTop - editing.scrollTop)).toBeLessThan(4);
+  expect(typed.caret).toBe((editing.caret ?? 0) + 6);
+  expect(await box.inputValue()).toContain(`Note: ${before.top}`);
+
+  // 4. Escape reads again at the same place; and again with Done
+  await box.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(note.getByText("Note: Paragraph")).toBeVisible();
+  const back = await look(page);
+  console.log(`[${where}] Escape → read: scrollTop ${typed.scrollTop} → ${back.scrollTop}; first block "${back.top}" at ${back.offset}px (was ${before.offset}px)`);
+  expect(back.top).toBe(`Note: ${before.top}`.slice(0, 20));
+  expect(Math.abs((back.offset ?? 0) - (before.offset ?? 0))).toBeLessThan(8);
+  expect(Math.abs(back.scrollTop - before.scrollTop)).toBeLessThan(8);
+  await expect.poll(async () => (await under(`${PREFIX}${title}`))[0]?.content ?? "", { timeout: 10_000 }).toContain(`Note: ${before.top}`);
+
+  await scrollTo(page, "Paragraph 5.6:");
+  const before2 = await look(page);
+  await tap(note.getByRole("button", { name: "Edit", exact: true }));
+  await expect(box).toBeFocused();
+  const editing2 = await look(page);
+  expect(editing2.after).toBe(before2.top);
+  await tap(note.getByRole("button", { name: "Done" }));
+  await expect(box).toHaveCount(0);
+  const back2 = await look(page);
+  console.log(`[${where}] Edit → Done: scrollTop ${before2.scrollTop} → ${editing2.scrollTop} → ${back2.scrollTop}; block at ${before2.offset}px → ${back2.offset}px`);
+  expect(back2.top).toBe(before2.top);
+  expect(Math.abs((back2.offset ?? 0) - (before2.offset ?? 0))).toBeLessThan(8);
 }
 
-const CODE = `export async function syncReadingPlace(vault: string, record: string, scroll: number, options: { remember?: boolean; device?: string } = {}) {
-  const key = \`reading:\${vault}:\${record}\`; // where the person was, kept per device so a phone and a laptop don't fight
-  return options.remember === false ? null : await saved.put(key, { scroll, device: options.device ?? "this", at: Date.now() });
-}`;
-const body = (picture: string) => `# Reading room design notes
+test.describe("Vault: reading a note, and writing in it", () => {
+  test.beforeEach(cleanup);
+  test.afterAll(cleanup);
 
-A note in Vault should read like a page from a good book: a calm measure, generous leading, and headings that say where you are without shouting. This paragraph is long on purpose, so the measure and the rhythm between lines can be judged on a wide screen and on a phone held in one hand, the way design notes are usually read between other things.
-
-The second paragraph links to [[Pantry staples]] and to [[A note not written yet]], and has a bit of \`inline code\` in it. Links should be easy to spot and quiet at once.
-
-## What changes
-
-- Prose sits at a comfortable reading width.
-- Wide tables and code scroll inside their own frame.
-- Pictures are framed, with their name under them.
-
-> A quote stands apart from the prose, but doesn't shout over it.
-
-### The layout grid
-
-| Area | Phone | Tablet | Desktop | Daylight | Notes on the decision | Owner | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Reading measure | full width | 68ch | 68ch | 68ch | keeps lines between 60 and 75 characters | Design | Agreed |
-| Tables | scroll | scroll | fit | scroll | never wider than the page; the frame scrolls instead | App | Draft |
-| Code blocks | scroll | scroll | scroll | scroll | a Copy button on each one | App | Draft |
-
-#### The sync call
-
-\`\`\`ts
-${CODE}
-\`\`\`
-
-### The mockup
-
-![Reading room mockup](/api/storage/${picture})
-
-That is the whole idea: the words first, and everything else framed so it never pushes the page sideways.
-`;
-
-async function makeNote(): Promise<{ id: string; title: string }> {
-  const h = hubState();
-  const picture = await upload(mockupPng(), "reading-room-mockup.png", "image/png");
-  const rec = await api(h, "POST", "notes", { path: "Design/Reading room design notes", content: body(picture), tags: ["design"] }) as { id: string };
-  made.push(rec.id);
-  await api(h, "POST", `notes/${rec.id}/attachments`, { path: picture, mimeType: "image/png", original_name: "reading-room-mockup.png", metadata: { name: "reading-room-mockup.png" } });
-  // and a file its words don't show
-  const list = await upload(new TextEncoder().encode("1. Measure\n2. Tables\n3. Pictures\n"), "reading-checklist.txt", "text/plain");
-  await api(h, "POST", `notes/${rec.id}/attachments`, { path: list, mimeType: "text/plain", original_name: "reading-checklist.txt", metadata: { name: "reading-checklist.txt" } });
-  return { id: rec.id, title: "Reading room design notes" };
-}
-async function openNote(page: Page, id: string, title: string) {
-  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&record=${id}`);
-  const article = vaultUi(page).getByRole("article", { name: title });
-  await expect(article).toBeVisible({ timeout: 20_000 });
-  await expect(article.locator("table")).toBeVisible();
-  // the picture drawn from its bytes
-  await expect(article.locator(".pa-note img").first()).toBeVisible({ timeout: 15_000 });
-  await expect.poll(() => article.locator(".pa-note img").first().evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  return article;
-}
-const shot = async (page: Page, name: string, full = false) => {
-  if (!WALK) return;
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: `${WALK}/${PREFIX}${name}.png`, fullPage: full });
-};
-/** How far the frame's page and the app's page are wider than their windows (0: nothing scrolls sideways). */
-async function sideways(page: Page): Promise<{ frame: number; app: number }> {
-  const frame = await vaultUi(page).locator("html").evaluate((el) => el.scrollWidth - el.clientWidth);
-  const app = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  return { frame, app };
-}
-/** Scroll the note's own scroller (the paper beside the list, else the frame's page) so `el` is at the top. */
-const bringUp = (page: Page, sel: string) => vaultUi(page).locator(sel).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
-
-test("a long design note reads calmly: tables and code scroll in their frame, never the page; code has Copy; the picture is framed", async ({ page, context }) => {
-  test.setTimeout(180_000);
-  const { id, title } = await makeNote();
-
-  // a phone, 390px wide
-  await page.setViewportSize({ width: 390, height: 844 });
-  let a = await openNote(page, id, title);
-  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
-  // the table and the code are no wider than the note: each scrolls in its own frame
-  const fits = await a.evaluate((art) => {
-    const w = art.getBoundingClientRect().right + 0.5;
-    return [...art.querySelectorAll(".pa-note table, .pa-note pre")].map((el) => ({ tag: el.tagName, fits: el.getBoundingClientRect().right <= w, scrolls: (el.tagName === "PRE" ? (el.querySelector("code") ?? el) : el).scrollWidth > (el.tagName === "PRE" ? (el.querySelector("code") ?? el) : el).clientWidth }));
+  test("on a computer: taps read; Edit keeps the place and the caret there; typing, Escape and Done keep it too", async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await readEditRead(page, "computer");
   });
-  expect(fits).toEqual([{ tag: "TABLE", fits: true, scrolls: true }, { tag: "PRE", fits: true, scrolls: true }]);
-  // a column of the table is never squeezed to a letter or two
-  const narrowest = await a.locator("table th").evaluateAll((ths) => Math.min(...ths.map((t) => t.getBoundingClientRect().width)));
-  expect(narrowest).toBeGreaterThan(56);
-  await shot(page, "phone-top");
-  await bringUp(page, ".pa-note table");
-  await shot(page, "phone-table");
-  await bringUp(page, ".pa-note img");
-  await shot(page, "phone-picture");
 
-  // the picture: framed, its name under it, a tap opens it
-  await expect(a.locator(".pa-note .note-cap-name")).toHaveText("Reading room mockup");
-  // (its size too, where the hub lists one: core 0.9 lists none for a file attached by its path)
-  await expect(a.getByRole("button", { name: "View Reading room mockup" })).toBeVisible();
+  test("on a phone: the same, the page itself scrolling", async ({ page }) => {
+    test.setTimeout(90_000);
+    await readEditRead(page, "phone");
+  });
 
-  // Copy on the code block puts the code (and only the code) on the clipboard
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const copy = a.getByRole("button", { name: "Copy code" });
-  await expect(copy).toHaveCount(1);
-  await copy.click();
-  await expect(vaultUi(page).getByText("Copied.")).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
-
-  // a file its words don't show is listed under it, with what it is and its size
-  // (by the name it came with on a hub that keeps one, T-700; core 0.9 names it by its stored path)
-  const attached = a.locator(".attached");
-  await expect(attached).toContainText(/(reading-checklist|[0-9a-f-]{36})\.txt/);
-  await expect(attached).toContainText(/Text( · \d+ bytes)?/);
-  // the picture its words show isn't listed again
-  await expect(attached).not.toContainText(".png");
-  // a thumb reaches Edit and Copy
-  for (const b of [a.getByRole("button", { name: "Edit" }), copy]) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-
-  // a computer: the list beside the note, the note at a reading measure
-  await page.setViewportSize({ width: 1280, height: 800 });
-  a = await openNote(page, id, title);
-  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
-  const measure = await a.locator(".pa-note p").first().evaluate((p) => { const fs = parseFloat(getComputedStyle(p).fontSize); return p.getBoundingClientRect().width / fs; });
-  // 65–72ch of Literata is roughly 32–38em
-  expect(measure).toBeLessThan(40);
-  await shot(page, "desktop-top");
-  await bringUp(page, ".pa-note table");
-  await shot(page, "desktop-table");
-
-  // dark
-  await page.emulateMedia({ colorScheme: "dark" });
-  a = await openNote(page, id, title);
-  await shot(page, "desktop-dark");
-  await page.setViewportSize({ width: 390, height: 844 });
-  a = await openNote(page, id, title);
-  await bringUp(page, ".pa-note table");
-  await shot(page, "phone-dark-table");
-  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
-  await page.emulateMedia({ colorScheme: "light" });
-
-  // Daylight (the e-ink screen): black on white, crisp rules
-  await page.evaluate(() => localStorage.setItem("parachute.screen.v1", "daylight"));
-  await page.setViewportSize({ width: 1024, height: 1280 });
-  a = await openNote(page, id, title);
-  await shot(page, "daylight-top");
-  await bringUp(page, ".pa-note table");
-  await shot(page, "daylight-table");
-  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
-  await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
-
-  // the list, on a phone
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
-  await expect(vaultUi(page).locator(".pa-row").first()).toBeVisible({ timeout: 20_000 });
-  await shot(page, "phone-list");
+  test("a published note: Cancel with words not saved asks first, and Discard leaves the vault's words as they were", async ({ page }) => {
+    test.setTimeout(60_000);
+    const title = `Published ${Date.now().toString(36)}`;
+    await api(hub(), "POST", "notes", { path: `${PREFIX}${title}`, content: `# ${title}\n\nThe menu for Friday.`, tags: ["publish"] });
+    const note = await openNote(page, title);
+    await note.getByRole("button", { name: "Edit", exact: true }).click();
+    const box = note.getByRole("textbox", { name: "The note's words" });
+    await box.press("Control+End");
+    await box.pressSequentially(" And soup.");
+    await expect(note.getByText("Published · Save to update")).toBeVisible();
+    await note.getByRole("button", { name: "Cancel" }).click();
+    await expect(note.getByText("Discard changes?")).toBeVisible();
+    await expect(box).toHaveValue(/And soup\./);
+    await shot(page, "published-discard");
+    await note.getByRole("button", { name: "Keep editing" }).click();
+    await expect(box).toHaveValue(/And soup\./);
+    await box.press("Escape");
+    await expect(note.getByText("Discard changes?")).toBeVisible();
+    await note.getByRole("button", { name: "Discard" }).click();
+    await expect(box).toHaveCount(0);
+    await expect(note).not.toContainText("And soup.");
+    expect((await under(`${PREFIX}${title}`))[0]?.content).toBe(`# ${title}\n\nThe menu for Friday.`);
+  });
 });
