@@ -200,34 +200,39 @@ pub mod bus {
     /// order the bus sent it: a click is always seen before the close that follows it, and a change of the service's
     /// owner before the signals that come after it.
     pub fn listen(on_click: impl Fn(u32) + Send + 'static, on_closed: impl Fn(u32) + Send + 'static, on_end: impl FnOnce() + Send + 'static) -> bool {
+        use std::collections::VecDeque;
+        use std::sync::mpsc::TryRecvError;
         use zbus::blocking::MessageIterator;
+        use zbus::message::{Message, Type};
         const BUS: &str = "org.freedesktop.DBus";
         *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Only the service that owns the name speaks for it: any program on the bus could send these signals. The
         // rule's sender lets the bus drop a stranger's broadcast, but a signal sent straight to the listener passes
-        // it (and zbus can't match a well-known name), so each one's sender is checked against the name's owner,
-        // which the bus announces as it changes (NameOwnerChanged, from the bus itself: a name no program can take).
-        // The listener has a connection of its own and its thread reads from before the rules go in and never calls
-        // the bus on it: while that connection's queue is full it reads nothing, a reply included.
+        // it (and zbus can't match a well-known name), so each one's sender is checked against the name's owner:
+        // asked once, after the rules are in, and then followed as the bus announces it (NameOwnerChanged, from the
+        // bus itself: a name no program can take), in the stream's order.
+        // The listener has a connection of its own, and its thread reads from before the rules go in and never calls
+        // the bus: while that connection's queue is full it reads nothing, a reply included.
         let rules = [
             zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
-                .sender(DEST)
-                .and_then(|b| b.interface(DEST))
-                .and_then(|b| b.path(PATH))
-                .map(|b| b.build()),
-            zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
+                .msg_type(Type::Signal)
                 .sender(BUS)
                 .and_then(|b| b.interface(BUS))
                 .and_then(|b| b.member("NameOwnerChanged"))
                 .and_then(|b| b.add_arg(DEST))
                 .map(|b| b.build()),
+            zbus::MatchRule::builder()
+                .msg_type(Type::Signal)
+                .sender(DEST)
+                .and_then(|b| b.interface(DEST))
+                .and_then(|b| b.path(PATH))
+                .map(|b| b.build()),
         ];
         let Ok(c) = Connection::session() else { return false };
         let all = MessageIterator::from(&c);
+        let (first, owner_at_start) = std::sync::mpsc::channel::<Option<String>>();
         std::thread::spawn(move || {
-            // its end, however it comes (the stream ends, or a callback panics): started again at the next toast
+            // its end, however it comes (the stream ends, a failed start, or a callback panics)
             struct End<F: FnOnce()>(Option<F>);
             impl<F: FnOnce()> Drop for End<F> {
                 fn drop(&mut self) {
@@ -237,36 +242,22 @@ pub mod bus {
                 }
             }
             let _end = End(Some(on_end));
-            // who owns it: asked at the first signal, which came through the rules, so any change after the answer is
-            // in the stream; asked again only while the bus can't say. After that only the bus says (a stranger's
-            // flood costs one ask at most)
-            let (mut owner, mut ask): (Option<String>, bool) = (None, true);
-            for m in all.flatten() {
-                if m.message_type() != zbus::message::Type::Signal {
-                    continue;
-                }
+            let mut owner: Option<String> = None;
+            // until the owner is known, the service's signals wait here, in order (a stranger's flood fills it, no more)
+            let mut held: Option<VecDeque<Message>> = Some(VecDeque::new());
+            let handle = |m: &Message, owner: &mut Option<String>| {
                 let h = m.header();
-                let (Some(sender), Some(iface), Some(member)) = (h.sender(), h.interface(), h.member()) else { continue };
+                let (Some(sender), Some(iface), Some(member)) = (h.sender(), h.interface(), h.member()) else { return };
                 if sender.as_str() == BUS && iface.as_str() == BUS && member.as_str() == "NameOwnerChanged" {
                     if let Ok((name, _old, new)) = m.body().deserialize::<(String, String, String)>() {
                         if name == DEST {
-                            owner = (!new.is_empty()).then_some(new);
-                            ask = false;
+                            *owner = (!new.is_empty()).then_some(new);
                         }
                     }
-                    continue;
+                    return;
                 }
-                if iface.as_str() != DEST || h.path().map(|p| p.as_str()) != Some(PATH) {
-                    continue;
-                }
-                if ask {
-                    if let Ok(o) = owner_now() {
-                        owner = o;
-                        ask = false;
-                    }
-                }
-                if owner.as_deref() != Some(sender.as_str()) {
-                    continue;
+                if iface.as_str() != DEST || h.path().map(|p| p.as_str()) != Some(PATH) || owner.as_deref() != Some(sender.as_str()) {
+                    return;
                 }
                 let body = m.body();
                 match member.as_str() {
@@ -284,15 +275,45 @@ pub mod bus {
                     }
                     _ => {}
                 }
+            };
+            for m in all.flatten() {
+                if let Some(waiting) = held.as_mut() {
+                    match owner_at_start.try_recv() {
+                        Ok(o) => {
+                            owner = o;
+                            for w in held.take().into_iter().flatten() {
+                                handle(&w, &mut owner);
+                            }
+                        }
+                        Err(TryRecvError::Empty) => {
+                            if m.message_type() == Type::Signal && waiting.len() < 64 {
+                                waiting.push_back(m);
+                            }
+                            continue;
+                        }
+                        // the start failed
+                        Err(TryRecvError::Disconnected) => return,
+                    }
+                }
+                if m.message_type() == Type::Signal {
+                    handle(&m, &mut owner);
+                }
             }
         });
-        // the rules go in while the thread reads (if one fails, the connection is closed: its rules and reading go)
-        let added = zbus::blocking::fdo::DBusProxy::new(&c)
-            .is_ok_and(|dbus| rules.into_iter().all(|rule| rule.is_ok_and(|rule| dbus.add_match_rule(rule).is_ok())));
-        if !added {
+        // the rules go in while the thread reads, then the owner is asked: a change after the answer is in the stream.
+        // If either fails, the connection is closed (its rules and reading go) and the next toast starts again.
+        let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(&c) else {
             let _ = c.close();
             return false;
-        }
+        };
+        let added = rules.into_iter().all(|rule| rule.is_ok_and(|rule| dbus.add_match_rule(rule).is_ok()));
+        let Ok(o) = owner_now().map_err(|_| ()).and_then(|o| added.then_some(o).ok_or(())) else {
+            let _ = c.close();
+            return false;
+        };
+        let _ = first.send(o);
+        // one round trip of its own, so the thread reads again and handles what it held
+        let _ = dbus.get_id();
         *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
         true
     }
@@ -373,14 +394,16 @@ pub async fn toast_close(state: State<'_, ToastState>, id: String) -> Result<(),
 
 #[cfg(target_os = "linux")]
 fn start_listening<R: Runtime>(app: &AppHandle<R>) {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex;
     use tauri::{Emitter, Manager};
     // one start at a time: a second toast waits until the listener is in, so its click can't come first
     static STARTING: Mutex<()> = Mutex::new(());
-    static STARTED: AtomicBool = AtomicBool::new(false);
+    // the listener running now, by its start's number (0: none): an older one ending can't clear a newer one
+    static RUNNING: AtomicU64 = AtomicU64::new(0);
+    static STARTS: AtomicU64 = AtomicU64::new(0);
     let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
-    if STARTED.load(Ordering::SeqCst) {
+    if RUNNING.load(Ordering::SeqCst) != 0 {
         return;
     }
     // a click brings the window forward, which waits on the main thread: one worker does it, in the order clicked,
@@ -396,8 +419,12 @@ fn start_listening<R: Runtime>(app: &AppHandle<R>) {
         }
     });
     let (a, b) = (app.clone(), app.clone());
-    // marked before it starts: a reading that ends at once (`on_end`) isn't marked running after it
-    STARTED.store(true, Ordering::SeqCst);
+    let me = STARTS.fetch_add(1, Ordering::SeqCst) + 1;
+    // marked before it starts: a reading that ends at once isn't marked running after it
+    RUNNING.store(me, Ordering::SeqCst);
+    let ended = move || {
+        let _ = RUNNING.compare_exchange(me, 0, Ordering::SeqCst, Ordering::SeqCst);
+    };
     if !bus::listen(
         move |server| {
             if let Some(id) = a.state::<ToastState>().web_id(server) {
@@ -405,9 +432,9 @@ fn start_listening<R: Runtime>(app: &AppHandle<R>) {
             }
         },
         move |server| b.state::<ToastState>().forget(server),
-        || STARTED.store(false, Ordering::SeqCst),
+        ended,
     ) {
-        STARTED.store(false, Ordering::SeqCst);
+        ended();
     }
 }
 
