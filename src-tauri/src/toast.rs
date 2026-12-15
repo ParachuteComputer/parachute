@@ -181,30 +181,20 @@ pub mod bus {
     pub fn listen(on_click: impl Fn(u32) + Send + 'static, on_closed: impl Fn(u32) + Send + 'static) {
         use zbus::blocking::MessageIterator;
         let Some(c) = conn() else { return };
+        // only the service that owns the name speaks for it (any program on the bus could send these signals): the
+        // rule names it as the sender, which the bus and zbus check against whoever owns the name now
         let Ok(rule) = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .interface(DEST)
+            .sender(DEST)
+            .and_then(|b| b.interface(DEST))
             .and_then(|b| b.path(PATH))
             .map(|b| b.build())
         else {
             return;
         };
         let Ok(signals) = MessageIterator::for_match_rule(rule, c, None) else { return };
-        // only the service that owns the name speaks for it: any program on the bus could send these signals
-        let owner = move || {
-            let name = zbus::names::BusName::try_from(DEST).ok()?;
-            zbus::blocking::fdo::DBusProxy::new(c).ok()?.get_name_owner(name).ok().map(|o| o.to_string())
-        };
         std::thread::spawn(move || {
-            let mut known: Option<String> = None;
             for m in signals.flatten() {
-                let sender = m.header().sender().map(|s| s.to_string());
-                if sender.is_none() || sender != known {
-                    known = owner();
-                    if sender.is_none() || sender != known {
-                        continue;
-                    }
-                }
                 let body = m.body();
                 match m.header().member().map(|n| n.as_str()) {
                     Some("ActionInvoked") => {
@@ -302,19 +292,24 @@ fn start_listening<R: Runtime>(app: &AppHandle<R>) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    // a click brings the window forward, which waits on the main thread: one worker does it, in the order clicked,
+    // so the listener goes on reading
+    let (clicks, clicked) = std::sync::mpsc::channel::<String>();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        for id in clicked {
+            focus_main(&a);
+            if let Some(p) = open_payload(&id) {
+                let _ = a.emit_to("main", "toast-open", p);
+            }
+        }
+    });
     let (a, b) = (app.clone(), app.clone());
     bus::listen(
         move |server| {
-            let state = a.state::<ToastState>();
-            let Some(id) = state.web_id(server) else { return };
-            // bringing the window forward waits on the main thread: do it off the listener, which goes on reading
-            let a = a.clone();
-            std::thread::spawn(move || {
-                focus_main(&a);
-                if let Some(p) = open_payload(&id) {
-                    let _ = a.emit_to("main", "toast-open", p);
-                }
-            });
+            if let Some(id) = a.state::<ToastState>().web_id(server) {
+                let _ = clicks.send(id);
+            }
         },
         move |server| b.state::<ToastState>().forget(server),
     );

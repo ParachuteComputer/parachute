@@ -41,8 +41,11 @@ const NO_TYPE = "this hub's core has no parachute/notification (before core 462f
 test.beforeAll(async () => {
   const h = hubState();
   const res = await fetch(`${h.origin}/vault/${VAULT}/api/types/${encodeURIComponent("parachute/notification")}`, { headers: { authorization: `Bearer ${h.token}` } });
-  carried = res.status === 200 && ((await res.json().catch(() => null)) as { name?: unknown } | null)?.name === "parachute/notification";
+  // a hub that has the type answers it; one before 462ff004 has no such type (404) or no types door at all
+  carried = res.status === 200;
   if (!carried) return;
+  const named = ((await res.json().catch(() => null)) as { name?: unknown } | null)?.name;
+  if (named !== "parachute/notification") throw new Error(`the types door answered 200 but not the type: ${JSON.stringify(named)}`);
   const k = cli(hubState(), ["keys", "new", KEY, "--vault", VAULT, "--can", "write", "--json"]) as { token?: string };
   if (!k.token) throw new Error(`keys new: ${JSON.stringify(k).slice(0, 200)}`);
   writer = k.token;

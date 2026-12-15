@@ -38,12 +38,21 @@ impl Service {
 
 #[test]
 fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
-    let Ok(mut daemon) = Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).stdout(Stdio::piped()).spawn() else {
+    let Ok(daemon) = Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).stdout(Stdio::piped()).spawn() else {
         eprintln!("no dbus-daemon here: skipped");
         return;
     };
+    // the bus goes when the test ends, a failed one too (else the run waits on it)
+    struct Bus(std::process::Child);
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut daemon = Bus(daemon);
     let mut addr = String::new();
-    BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut addr).unwrap();
+    BufReader::new(daemon.0.stdout.take().unwrap()).read_line(&mut addr).unwrap();
     let addr = addr.trim().to_string();
     // the app's side finds the bus the way it does on a desktop
     std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &addr);
@@ -98,7 +107,9 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     assert_eq!(*seen.closed.lock().unwrap(), vec![42]);
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 3u32)).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("closed", 42));
+    // the stranger's fake click never came through: the next thing heard is the service's own
+    service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(7u32, "default")).unwrap();
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 7));
 
-    let _ = daemon.kill();
-    let _ = daemon.wait();
+    drop(daemon);
 }
