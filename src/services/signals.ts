@@ -8,7 +8,7 @@
 //   in front             the applet on screen (App.tsx), and the app going out of sight
 //   the gateway          in the app on a device with the key: Rust `push_signals`, signed (the applet as an opaque id,
 //                        the signal's id and the number, nothing else), at start, on each change, back in front
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { appletsNow, refreshApplets, subscribeApplets, type Keyed } from "../applet/useApplets";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { clientFor } from "../vault/client";
@@ -59,6 +59,12 @@ export function useBadge(vaultKey: string, noteId: string): number {
 export function useBadges(applets: readonly { vault: string; noteId: string }[]): number {
   useSyncExternalStore((cb) => book.subscribe(cb), () => book.version);
   return applets.reduce((n, a) => n + book.badge(a.vault, a.noteId), 0);
+}
+
+/** What doors count, per applet (the inbox's "Elsewhere" line): live. */
+export function useElsewhere(): { vaultKey: string; noteId: string; count: number }[] {
+  const v = useSyncExternalStore((cb) => book.subscribe(cb), () => book.version);
+  return useMemo(() => book.elsewhere(), [v]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** The user a sign-in is (its token's `sub`), to tell the person's own notes from someone else's. */

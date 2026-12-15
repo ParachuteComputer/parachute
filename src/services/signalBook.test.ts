@@ -255,3 +255,22 @@ describe("an applet's own number said before its signal is listed here (found on
     expect(b.badge("home", "X0")).toBe(3);
   });
 });
+
+describe("the inbox's Elsewhere line (T-668 1.5)", () => {
+  it("sums what doors count per applet (a relay's, a feed's), never notes in a vault, nor the applet in front", () => {
+    let t = Date.parse("2026-12-15T10:00:00Z");
+    const gw = gateway(() => t), b = make(gw, () => t);
+    b.setLit([lit("I", ideas), lit("M", mail), lit("R", rooms)]);
+    t += 60_000;
+    b.notes(lit("I", ideas).key, [{ createdAt: "2026-12-15T10:00:30Z", createdBy: "friend" }], "me");
+    b.own("home", "M", "unread", 3);
+    gw.set("gid-of-R", "for-you", 2, Math.floor(t / 1000));
+    expect(b.badge("home", "I")).toBe(1);
+    expect(b.elsewhere()).toEqual([{ vaultKey: "home", noteId: "M", count: 3 }]);
+    return b.exchange().then(() => {
+      expect(b.elsewhere()).toEqual([{ vaultKey: "home", noteId: "M", count: 3 }, { vaultKey: "home", noteId: "R", count: 2 }]);
+      b.setFront("home", "R");
+      expect(b.elsewhere()).toEqual([{ vaultKey: "home", noteId: "M", count: 3 }]);
+    });
+  });
+});
