@@ -120,6 +120,8 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     // the service goes: while no one owns the name, a stranger sending straight to the listener isn't heard
     service.release_name("org.freedesktop.Notifications").unwrap();
     stranger.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(96u32, "default")).unwrap();
+    // (a round trip of the stranger's: its 96 is at the listener before anything sent after this)
+    zbus::blocking::fdo::DBusProxy::new(&stranger).unwrap().get_id().unwrap();
     // it starts again under another connection: the new one is heard, the old one no longer
     let again = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().name("org.freedesktop.Notifications").unwrap().build().unwrap();
     service.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(6u32, "default")).unwrap();

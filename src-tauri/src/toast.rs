@@ -183,26 +183,32 @@ pub mod bus {
         LISTENER.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.unique_name().map(|n| n.to_string())
     }
 
-    /// Who owns the service's name now, asked on the app's connection (never the listener's).
-    fn owner_now() -> Option<String> {
-        let name = zbus::names::BusName::try_from(DEST).ok()?;
-        zbus::blocking::fdo::DBusProxy::new(conn()?).ok()?.get_name_owner(name).ok().map(|o| o.to_string())
+    /// Who owns the service's name now, asked on the app's connection (never the listener's): `Ok(None)` when no one
+    /// does, `Err` when the bus couldn't say.
+    fn owner_now() -> Result<Option<String>, ()> {
+        let name = zbus::names::BusName::try_from(DEST).map_err(|_| ())?;
+        match zbus::blocking::fdo::DBusProxy::new(conn().ok_or(())?).map_err(|_| ())?.get_name_owner(name) {
+            Ok(o) => Ok(Some(o.to_string())),
+            Err(zbus::fdo::Error::NameHasNoOwner(_)) => Ok(None),
+            Err(_) => Err(()),
+        }
     }
 
     /// Follow clicks and closes, for the life of the app (started before the first toast shows). False when it
-    /// couldn't start; `on_end` when its stream ends (the bus went away): either way, asked again at the next toast.
-    /// Everything the listener receives comes through one iterator on one thread, so it is handled in the order the
-    /// bus sent it: a click is always seen before the close that follows it, and a change of the service's owner
-    /// before the signals that come after it.
+    /// couldn't start; `on_end` when its reading stops (the bus went away): either way, started again at the next
+    /// toast. Everything the listener receives comes through one iterator on one thread, so it is handled in the
+    /// order the bus sent it: a click is always seen before the close that follows it, and a change of the service's
+    /// owner before the signals that come after it.
     pub fn listen(on_click: impl Fn(u32) + Send + 'static, on_closed: impl Fn(u32) + Send + 'static, on_end: impl FnOnce() + Send + 'static) -> bool {
         use zbus::blocking::MessageIterator;
         const BUS: &str = "org.freedesktop.DBus";
+        *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Only the service that owns the name speaks for it: any program on the bus could send these signals. The
         // rule's sender lets the bus drop a stranger's broadcast, but a signal sent straight to the listener passes
         // it (and zbus can't match a well-known name), so each one's sender is checked against the name's owner,
         // which the bus announces as it changes (NameOwnerChanged, from the bus itself: a name no program can take).
-        // The reading thread never calls the bus on the listener's connection: while its queue is full, that
-        // connection reads nothing, a reply included.
+        // The listener has a connection of its own and its thread reads from before the rules go in and never calls
+        // the bus on it: while that connection's queue is full it reads nothing, a reply included.
         let rules = [
             zbus::MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
@@ -218,25 +224,27 @@ pub mod bus {
                 .and_then(|b| b.add_arg(DEST))
                 .map(|b| b.build()),
         ];
+        // who owns it as the listening starts (a change while the rules go in is caught at the next one)
+        let first = owner_now();
         let Ok(c) = Connection::session() else { return false };
-        // reading from before the rules are in: zbus drops what comes while nothing reads
         let all = MessageIterator::from(&c);
-        let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(&c) else { return false };
-        for rule in rules {
-            // (the rules go with the connection, should this one fail)
-            let Ok(rule) = rule else { return false };
-            if dbus.add_match_rule(rule).is_err() {
-                return false;
-            }
-        }
-        *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-        let (first, owner_at_start) = std::sync::mpsc::channel::<Option<String>>();
         std::thread::spawn(move || {
-            // who owned it when the reading began (signals queued before the answer are checked against it)
-            let mut owner = owner_at_start.recv().ok().flatten();
-            // the first ask failed: asked once more, at the first signal; after that only the bus says who owns it
-            // (so a stranger's flood while no one does costs no asks)
-            let mut ask_again = owner.is_none();
+            // its end, however it comes (the stream ends, or a callback panics): started again at the next toast
+            struct End<F: FnOnce()>(Option<F>);
+            impl<F: FnOnce()> Drop for End<F> {
+                fn drop(&mut self) {
+                    if let Some(f) = self.0.take() {
+                        f();
+                    }
+                }
+            }
+            let _end = End(Some(on_end));
+            // the bus couldn't say who owns it: asked again at a signal, until it can; then only the bus says
+            // (a stranger's flood while no one owns it costs no asks)
+            let (mut owner, mut ask) = match first {
+                Ok(o) => (o, false),
+                Err(()) => (None, true),
+            };
             for m in all.flatten() {
                 if m.message_type() != zbus::message::Type::Signal {
                     continue;
@@ -247,7 +255,7 @@ pub mod bus {
                     if let Ok((name, _old, new)) = m.body().deserialize::<(String, String, String)>() {
                         if name == DEST {
                             owner = (!new.is_empty()).then_some(new);
-                            ask_again = false;
+                            ask = false;
                         }
                     }
                     continue;
@@ -255,9 +263,11 @@ pub mod bus {
                 if iface.as_str() != DEST || h.path().map(|p| p.as_str()) != Some(PATH) {
                     continue;
                 }
-                if ask_again {
-                    ask_again = false;
-                    owner = owner_now();
+                if ask {
+                    if let Ok(o) = owner_now() {
+                        owner = o;
+                        ask = false;
+                    }
                 }
                 if owner.as_deref() != Some(sender.as_str()) {
                     continue;
@@ -279,9 +289,15 @@ pub mod bus {
                     _ => {}
                 }
             }
-            on_end();
         });
-        let _ = first.send(owner_now());
+        // the rules go in while the thread reads (if one fails, the connection is closed: its rules and reading go)
+        let added = zbus::blocking::fdo::DBusProxy::new(&c)
+            .is_ok_and(|dbus| rules.into_iter().all(|rule| rule.is_ok_and(|rule| dbus.add_match_rule(rule).is_ok())));
+        if !added {
+            let _ = c.close();
+            return false;
+        }
+        *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
         true
     }
 }
@@ -362,9 +378,13 @@ pub async fn toast_close(state: State<'_, ToastState>, id: String) -> Result<(),
 #[cfg(target_os = "linux")]
 fn start_listening<R: Runtime>(app: &AppHandle<R>) {
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
     use tauri::{Emitter, Manager};
+    // one start at a time: a second toast waits until the listener is in, so its click can't come first
+    static STARTING: Mutex<()> = Mutex::new(());
     static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::SeqCst) {
+    let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    if STARTED.load(Ordering::SeqCst) {
         return;
     }
     // a click brings the window forward, which waits on the main thread: one worker does it, in the order clicked,
@@ -380,17 +400,18 @@ fn start_listening<R: Runtime>(app: &AppHandle<R>) {
         }
     });
     let (a, b) = (app.clone(), app.clone());
-    if !bus::listen(
-        move |server| {
-            if let Some(id) = a.state::<ToastState>().web_id(server) {
-                let _ = clicks.send(id);
-            }
-        },
-        move |server| b.state::<ToastState>().forget(server),
-        || STARTED.store(false, Ordering::SeqCst),
-    ) {
-        STARTED.store(false, Ordering::SeqCst);
-    }
+    STARTED.store(
+        bus::listen(
+            move |server| {
+                if let Some(id) = a.state::<ToastState>().web_id(server) {
+                    let _ = clicks.send(id);
+                }
+            },
+            move |server| b.state::<ToastState>().forget(server),
+            || STARTED.store(false, Ordering::SeqCst),
+        ),
+        Ordering::SeqCst,
+    );
 }
 
 #[cfg(test)]
