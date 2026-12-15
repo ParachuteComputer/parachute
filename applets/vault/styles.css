@@ -188,6 +188,15 @@
 .vlt .note-cap-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
 .vlt .note-cap-size { flex: none; font-variant-numeric: tabular-nums; }
 
+/* a picture attached to it that its words don't show: under the words, in the same frame (T-762) */
+.vlt .note-figs { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap); margin: calc(var(--gap) * 1.5) 0 var(--gap); }
+.vlt .note-fig { display: flex; flex-direction: column; align-items: stretch; width: fit-content; max-width: 100%; overflow: hidden; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--fill); }
+.vlt .note-fig.opens { cursor: zoom-in; -webkit-tap-highlight-color: transparent; }
+.vlt .note-fig:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vlt .note-fig img { display: block; max-width: 100%; height: auto; }
+.vlt .note-fig-wait { display: block; box-sizing: border-box; width: 20rem; max-width: 100%; min-height: 8rem; }
+.vlt .note-fig-wait.failed { min-height: 0; padding: 12px; font: 400 var(--fs-small) var(--sans); color: var(--ink-muted); }
+
 /* the files attached to it that its words don't show */
 .vlt .attached { max-width: calc(36 * var(--fs-lead)); margin: var(--gap) 0; }
 .vlt .attached .pa-list ul { border-top: var(--divider-w) solid var(--line); }
@@ -196,6 +205,15 @@
 .vlt .paper .chips { margin-bottom: 12px; }
 .vlt .paper .chips .chip { min-height: 24px; color: var(--ink-muted); }
 .vlt .paper .chips .chip.type { color: var(--accent-text); }
+
+/* the list put away (T-762): the note has the page, at a width wide tables and pictures can use, in its middle */
+.vlt .rbar .side-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; padding-inline: 8px; color: var(--ink-muted); }
+@media (min-width: 900px) {
+  .vlt .np.pair.solo { grid-template-columns: minmax(0, 1fr); }
+  .vlt .np.pair.solo > :not(.paper) { display: none; }
+  .vlt .np.pair.solo > .paper { padding-left: 0; border-left: 0; }
+  .vlt .np.pair.solo > .paper > article { max-width: 52rem; margin-inline: auto; }
+}
 
 /* a phone: every control at the head and foot of a note a thumb can hit */
 @media (pointer: coarse) {

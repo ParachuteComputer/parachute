@@ -2,8 +2,10 @@
 // and under each picture its name and size. Both are portals into the blocks the Note drew: nothing the Note's React
 // owns is moved or wrapped, so a note drawn again in place (Edit, then Done) and the reading place (each block's
 // `data-line`) stay as they were. A watcher on the words finds the blocks again when the Note redraws.
-// And the files attached to a note that its words don't show, as one quiet list under it.
-import { useEffect, useState, type RefObject } from "react";
+// And what is attached to a note that its words don't show: its pictures drawn under the words, each in the same frame
+// with its name and size (T-762: a tap opens it in the app's viewer, as a picture in the words does), and the other
+// files as one quiet list.
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button, List, type Attachment } from "parachute";
 
@@ -19,7 +21,7 @@ export const sizeWords = (n: number | null | undefined): string => {
 const safeDecode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 /** A link's target as a path in the vault's storage, as the Note reads it: `/api/storage/<path>`, or a bare dated path
  *  (`2026-11-23/owl.png`, what an import writes); else null. */
-const storageOf = (src: string): string | null => {
+export const storageOf = (src: string): string | null => {
   const m = /^\/api\/storage\/(.+)$/.exec(src);
   if (m) return safeDecode(m[1]);
   return /^\d{4}-\d{2}-\d{2}\/[^/?#\\]+\.[A-Za-z0-9]{1,8}$/.test(src) ? safeDecode(src) : null;
@@ -98,11 +100,87 @@ export function ReadingExtras({ root, body, files, copy }: { root: RefObject<HTM
 const KIND: Record<string, string> = { image: "Picture", audio: "Sound", video: "Video", pdf: "PDF", text: "Text" };
 /** What a file is, in a word: its kind, else its extension (DOCX, ZIP), else "File". */
 const kindWord = (f: Attachment) => KIND[f.kind] ?? (/\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1].toUpperCase() || "File");
-/** The files attached to a note that its words don't show: each with what it is and its size; a tap opens it. */
-export function Attached({ files, body, open }: { files: readonly Attachment[]; body: string; open?: (file: Attachment) => unknown }) {
+/** The files attached to a note that its words don't show.
+ *  (the hub's list: a file still in this device's outbox isn't in it until it is sent) */
+const unshown = (files: readonly Attachment[], body: string): Attachment[] => {
   const shown = pathsIn(body);
-  // (the hub's list: a file still in this device's outbox isn't in it until it is sent)
-  const rest = files.filter((f) => f.path && (f.segment ?? 0) === 0 && !shown.has(f.path));
+  return files.filter((f) => f.path && (f.segment ?? 0) === 0 && !shown.has(f.path));
+};
+/** A picture the app draws: a raster image in one piece (an SVG is a document to the app, `kind: "file"`: it stays in
+ *  the list, and opens from there). */
+const isPicture = (f: Attachment) => f.kind === "image" && !f.parts;
+/** A note's pictures: `under`, those attached that its words don't show (drawn under the words); `all`, every one in
+ *  the order it is read (the words' own first), for the viewer to step through. */
+export function picturesOf(files: readonly Attachment[] | null, body: string): { under: Attachment[]; all: Attachment[] } {
+  if (!files) return { under: [], all: [] };
+  const under = unshown(files, body).filter(isPicture);
+  const inWords: Attachment[] = [];
+  for (const p of picturesIn(body)) {
+    const f = files.find((x) => x.path === p.path && (x.segment ?? 0) === 0);
+    if (f && isPicture(f) && !inWords.includes(f)) inWords.push(f);
+  }
+  return { under, all: [...inWords, ...under] };
+}
+
+/** One attached picture in its frame: read when it nears the screen, its name and size under it; a tap opens it. */
+function Figure({ file, fetch, open }: { file: Attachment; fetch: (file: Attachment) => Promise<Blob>; open?: (file: Attachment) => unknown }) {
+  const box = useRef<HTMLSpanElement | null>(null);
+  const [near, setNear] = useState(typeof IntersectionObserver !== "function");
+  // (drawn once its size is known, the hub's or the picture's own: its place is kept as it comes in)
+  const [pic, setPic] = useState<{ url: string; width: number; height: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (near || !el) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "600px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!near) return;
+    let live = true, made: string | null = null;
+    fetch(file).then((blob) => {
+      if (!live) return;
+      const url = made = URL.createObjectURL(blob);
+      const show = (width: number, height: number) => { if (live) { setPic({ url, width, height }); setFailed(false); } };
+      if (file.width && file.height) { show(file.width, file.height); return; }
+      const probe = new Image();
+      probe.onload = () => show(probe.naturalWidth, probe.naturalHeight);
+      probe.onerror = () => { if (live) setFailed(true); };
+      probe.src = url;
+    }, () => { if (live) setFailed(true); });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [near, fetch, file.path, file.width, file.height]);
+  const size = sizeWords(file.size);
+  const known = file.width && file.height ? { aspectRatio: `${file.width} / ${file.height}`, width: file.width } : undefined;
+  const press = open ? { role: "button", tabIndex: 0, "aria-label": `View ${file.name}`, onClick: () => void open(file),
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void open(file); } } } : {};
+  // (a span with a button's role, as the Note frames a picture in the words)
+  return (
+    <span className={`note-fig${open ? " opens" : ""}`} ref={box} {...press}>
+      {pic && !failed
+        ? <img src={pic.url} alt={file.name} width={pic.width} height={pic.height} decoding="async" onError={() => setFailed(true)} />
+        : <span className={`note-fig-wait${failed ? " failed" : ""}`} style={failed ? undefined : known}>{failed ? "This picture couldn't be shown." : ""}</span>}
+      <span className="note-cap"><span className="note-cap-name">{file.name}</span>{size && <span className="note-cap-size">{size}</span>}</span>
+    </span>
+  );
+}
+/** The pictures attached to a note that its words don't show, each drawn under the words in its frame. */
+export function AttachedPictures({ pictures, fetch, open }: { pictures: readonly Attachment[];
+  /** a picture's bytes */ fetch: (file: Attachment) => Promise<Blob>;
+  /** opens one in the app's viewer; without it they are drawn, and a tap does nothing */ open?: (file: Attachment) => unknown }) {
+  if (!pictures.length) return null;
+  return (
+    <div className="note-figs" role="group" aria-label="Attached pictures">
+      {pictures.map((f) => <Figure key={f.id ?? f.path} file={f} fetch={fetch} open={open} />)}
+    </div>
+  );
+}
+
+/** The files attached to a note that its words don't show: each with what it is and its size; a tap opens it.
+ *  `drawn`: its pictures are drawn under the words (AttachedPictures), so they aren't listed again. */
+export function Attached({ files, body, drawn, open }: { files: readonly Attachment[]; body: string; drawn?: boolean; open?: (file: Attachment) => unknown }) {
+  const rest = unshown(files, body).filter((f) => !(drawn && isPicture(f)));
   if (!rest.length) return null;
   return (
     <div className="attached">

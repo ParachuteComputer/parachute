@@ -19,7 +19,7 @@ import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem,
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
-import { Attached, ReadingExtras } from "./reading";
+import { Attached, AttachedPictures, picturesOf, ReadingExtras, storageOf } from "./reading";
 import { StructuredView, formatJsonText, isCodeRec, structuredBadge, structuredFormatOf, validateStructured } from "./structured";
 import "./styles.css";
 
@@ -376,6 +376,8 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   // the folders whose first page was asked for (an open folder is read once, then kept up as the list is)
   const asked = useRef(new Set<string>());
   const wide = useWide();
+  // the list put away to read the open note across the whole page (a computer's page; kept on this device, T-762)
+  const [listHidden, setListHidden] = useSaved<boolean>("list:hidden", false);
   // the box a new note is written in stays the same box once the note is made (its id comes after its first words)
   const slot = useRef<{ key: string; id: string | null } | null>(null);
   if (fresh && slot.current?.key !== fresh) slot.current = { key: fresh, id: null };
@@ -582,7 +584,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const note = openNow
-    ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} openRules={openRules && shown === record} clearRules={clearRules} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null}
+    ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} side={wide ? { hidden: listHidden, toggle: () => setListHidden((was) => !was) } : undefined} openRules={openRules && shown === record} clearRules={clearRules} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null}
         onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); // a note goes to the list it is in, and leaves the other (a note moved into or out of a folder by its new path)
           const f = folderOfPath(n.path);
           setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, k === f ? { ...p, rows: withSaved(p.rows, n) } : { ...p, rows: p.rows.filter((r) => r.id !== n.id) }])));
@@ -636,7 +638,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
     <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
       aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
       {!alone && <WhoSees v={v} />}
-      <div className={`np${wide ? " pair" : ""}`}>
+      <div className={`np${wide ? " pair" : ""}${wide && note && listHidden ? " solo" : ""}`}>
         <div>
           <Search label={alone ? "Search notes" : `Search ${v.name}`} placeholder={alone ? "Search notes" : `Search ${v.name}`} value={q} onChange={setQ} onSearch={setTerm} live={300} />
           <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
@@ -1035,11 +1037,12 @@ type Place = { line: number; offset: number };
 const blocksIn = (el: Element) => [...el.querySelectorAll<HTMLElement>("[data-line]")].filter((b) => !b.querySelector("[data-line]"));
 
 /** One record: its fields, types and tags, words, links both ways, and history. */
-function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, onMade, onSaved, follow, scrollTo = null }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
+function RecordView({ v, id: given, open, notes, beside, side, openRules, clearRules, onMade, onSaved, follow, scrollTo = null }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
   /** a [[wikilink]] in its words followed: Back comes to this note again (absent: it opens as any other) */ follow?: Follow;
   /** come back to by Back from a note it linked to: read from where it was left */ scrollTo?: number | null;
   /** among the vault's notes: its fields, links and history wait under one line unless it is a record of a type */ notes?: boolean;
   /** it stands beside the vault's notes (a computer's page) */ beside?: boolean;
+  /** beside the notes: the list can be put away to read across the page, and brought back */ side?: { hidden: boolean; toggle: () => void };
   /** back from managing sign-in: open "Use as working rules" review panel automatically (T-641 A2) */ openRules?: boolean;
   clearRules?: () => void;
   onMade?: (id: string) => void; /** its words were kept: the record as it is now */ onSaved?: (r: Rec) => void }) {
@@ -1111,8 +1114,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   // its pictures, from the files attached to it (a Parachute before 11-22 has no vaults.file: their names show in their place)
   const fetchBlob = useCallback((src: string): Promise<Blob> => vaults.file(v.key, id!, src), [v.key, id]);
   const pictures = typeof (vaults as { file?: unknown }).file === "function" ? fetchBlob : undefined;
-  const viewFile = useCallback((src: string, among?: readonly string[]) => {
-    const viewFn = (vaults as { view?: (vault: string, recId: string, file: string, o?: { among?: readonly string[] }) => Promise<null> }).view;
+  const viewFile = useCallback((src: string | Attachment, among?: readonly (string | Attachment)[]) => {
+    const viewFn = (vaults as { view?: (vault: string, recId: string, file: string | Attachment, o?: { among?: readonly (string | Attachment)[] }) => Promise<null> }).view;
     if (typeof viewFn === "function" && id) return viewFn(v.key, id, src, among?.length ? { among } : undefined);
     return undefined;
   }, [v.key, id]);
@@ -1554,6 +1557,22 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [editing === null, canEdit, !!r, deleted]);
+  // S puts the list beside it away, and brings it back (as E, not while typing)
+  const sideToggle = useRef(side?.toggle);
+  sideToggle.current = side?.toggle;
+  useEffect(() => {
+    if (!side) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "s" || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
+      const t = (e.target as HTMLElement | null) ?? null;
+      if (t && (t.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])") || t.isContentEditable)) return;
+      // (nor under a sheet that asks something)
+      if (document.querySelector("[role=\"dialog\"], [role=\"alertdialog\"], dialog[open]")) return;
+      e.preventDefault(); sideToggle.current?.();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [!!side]);
   // the files attached to it (a Parachute before vaults.attachments has none to list): its pictures' sizes, and the files
   // its words don't show, read again when it changes
   const [files, setFiles] = useState<Attachment[] | null>(null);
@@ -1566,6 +1585,23 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     list(v.key, id).then((a) => { if (live) setFiles(Array.isArray(a) ? a : null); }, () => { if (live) setFiles(null); });
     return () => { live = false; };
   }, [v.key, id, r?.updatedAt, sending]);
+  // its pictures: those attached that its words don't show are drawn under the words; a tap on any picture opens the
+  // app's viewer on it, among all of them in the order they are read (T-762)
+  const wordsNow = pendingChange?.body ?? r?.body ?? "";
+  const pics = useMemo(() => picturesOf(files, wordsNow), [files, wordsNow]);
+  const fetchPicture = useCallback((f: Attachment): Promise<Blob> => vaults.file(v.key, id!, f), [v.key, id]);
+  const drawsPictures = typeof (vaults as { file?: unknown }).file === "function" && !!id;
+  const among = pics.all.length > 1 ? pics.all : undefined;
+  const viewPicture = onView ? (f: Attachment) => Promise.resolve(onView(f, among)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined;
+  // (a picture in the words: the Note names only the words' own; the attached ones follow them. One function for the
+  // note's life: a new one would have the Note draw its pictures again, and read their bytes again)
+  const picsRef = useRef(pics);
+  picsRef.current = pics;
+  const viewWords = useCallback((src: string, amongWords?: readonly string[]) => {
+    const now = picsRef.current, p = storageOf(src.split(/[?#]/)[0]);
+    return viewFile(src, p && now.under.length && now.all.some((f) => f.path === p) ? [...(amongWords?.length ? amongWords : [src]), ...now.under] : amongWords);
+  }, [viewFile]);
+  const viewInWords = onView ? viewWords : undefined;
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
@@ -1663,6 +1699,9 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     <article aria-label={r.title} ref={top}>
       {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
       <div className={`rbar${editing !== null ? " writing" : ""}`} ref={bar}>
+        {side && <Button small kind="quiet" className="side-toggle" aria-label={side.hidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!side.hidden} title={side.hidden ? "Show sidebar (S)" : "Hide sidebar (S)"} onClick={side.toggle}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M6 3v10" stroke="currentColor" strokeWidth="1.5" />{!side.hidden && <path d="M3.5 5.5h1M3.5 7.5h1" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />}</svg>
+        </Button>}
         {fmt && editing === null && <span className="fmt-badge">{structuredBadge(fmt)}</span>}
         <p className={`rbar-say${state === "failed" || state === "changed" || asking || deleted ? " heed" : ""}`} role={editing !== null || deleted ? "status" : undefined}>{say}</p>
         {acts && <div className="rbar-acts">{acts}</div>}
@@ -1700,7 +1739,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
                 ? <pre className="gone-words" aria-label="Your words, not kept yet">{orphan}</pre>
                 : fmt
                 ? <StructuredView format={fmt} body={pendingChange?.body ?? r.body ?? ""} canWrite={canEdit && !deleted} onStartWriting={write} />
-                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onView={onView} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
+                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onView={viewInWords} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
                   const hit = linkTo(target);
                   // (followed: Back comes back here, where it was read)
                   if (hit) { if (follow && hit.id !== r.id) follow(hit.id, { id: r.id, title: r.title, scroll: top.current ? scrollerOf(top.current).scrollTop : 0 }); else open(hit.id); return; }
@@ -1713,7 +1752,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
               {!deleted && !fmt && <ReadingExtras root={words} body={pendingChange?.body ?? r.body ?? ""} files={files}
                 copy={canCopy ? (text) => (app as { copy(t: string): Promise<boolean> }).copy(text).then((ok) => toast(ok ? "Copied." : "Couldn't copy it."), () => toast("Couldn't copy it.")) : undefined} />}
             </div>
-            {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}
+            {!deleted && !fmt && drawsPictures && <AttachedPictures pictures={pics.under} fetch={fetchPicture} open={viewPicture} />}
+            {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} drawn={drawsPictures} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
             {deleted ? null : promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />
