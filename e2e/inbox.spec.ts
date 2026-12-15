@@ -56,7 +56,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { for (const id of made) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {}); });
 
 test("the bell counts this person's notifications live; the sheet lists them under the shell's frame; a tap opens and reads", async ({ page }) => {
-  expect(odd).toBeNull();
+  expect(odd, "the inbox's probe of the hub's types door").toBeNull();
   test.skip(!carried, NO_TYPE);
   const welcome = (await api(hubState(), "GET", `notes?id=${encodeURIComponent("Welcome")}`)).id as string;
   const soup = await notify("The soup recipe changed", { target: welcome }, "Two new steps, and less salt.");
@@ -101,7 +101,7 @@ test("the bell counts this person's notifications live; the sheet lists them und
 });
 
 test("Mute this source and Mark all read, at a phone's and a computer's width", async ({ page }) => {
-  expect(odd).toBeNull();
+  expect(odd, "the inbox's probe of the hub's types door").toBeNull();
   test.skip(!carried, NO_TYPE);
   await notify("Backup failed again", {}, "Still full.");
   await notify("Backup failed a third time", {}, "Still full.");

@@ -113,11 +113,9 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     // the stranger's fake click never came through: the next thing heard is the service's own
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(7u32, "default")).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 7));
-    // the service starts again under another connection: the new one is heard, the old one no longer
+    // the service starts again under another connection: its first click is heard (the owner is asked again)
     service.release_name("org.freedesktop.Notifications").unwrap();
     let again = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().name("org.freedesktop.Notifications").unwrap().build().unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    service.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(6u32, "default")).unwrap();
     again.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(5u32, "default")).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 5));
 
