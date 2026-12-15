@@ -286,7 +286,9 @@ pub mod bus {
                             }
                         }
                         Err(TryRecvError::Empty) => {
-                            if m.message_type() == Type::Signal && waiting.len() < 64 {
+                            // (the bus's word on the owner is always kept: only the service's signals are capped)
+                            let from_bus = m.header().sender().is_some_and(|s| s.as_str() == BUS);
+                            if m.message_type() == Type::Signal && (from_bus || waiting.len() < 64) {
                                 waiting.push_back(m);
                             }
                             continue;
@@ -307,13 +309,16 @@ pub mod bus {
             return false;
         };
         let added = rules.into_iter().all(|rule| rule.is_ok_and(|rule| dbus.add_match_rule(rule).is_ok()));
-        let Ok(o) = owner_now().map_err(|_| ()).and_then(|o| added.then_some(o).ok_or(())) else {
+        let Some(o) = added.then(owner_now).and_then(Result::ok) else {
             let _ = c.close();
             return false;
         };
         let _ = first.send(o);
         // one round trip of its own, so the thread reads again and handles what it held
-        let _ = dbus.get_id();
+        if dbus.get_id().is_err() {
+            let _ = c.close();
+            return false;
+        }
         *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
         true
     }
