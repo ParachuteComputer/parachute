@@ -143,7 +143,7 @@ export default function BottomBar() {
           <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined} data-for-applet={inApplet || undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
-          <Bell ref={bell} open={inbox} onOpen={() => setInbox((o) => !o)} />
+          <Bell ref={bell} open={inbox} wide={wide} onOpen={() => setInbox((o) => !o)} />
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" || pathname.startsWith("/settings/") ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
@@ -172,9 +172,11 @@ export default function BottomBar() {
 }
 
 /** The inbox's bell: the shell's own, held with Applets and Settings. Its count is what is unread across the person's
- *  vaults and what doors count; nothing else. A phone shows the mark alone (its name is read out). */
-function Bell({ ref, open, onOpen }: { ref: React.Ref<HTMLButtonElement>; open: boolean; onOpen: () => void }) {
+ *  vaults and what doors count; nothing else. A computer's sidebar always has it, first; a phone's bar only while
+ *  something is new (the mark alone, its name read out), so a full bar keeps its room the rest of the time. */
+function Bell({ ref, open, wide, onOpen }: { ref: React.Ref<HTMLButtonElement>; open: boolean; wide: boolean; onOpen: () => void }) {
   const count = useInboxCount();
+  if (!wide && count === 0 && !open) return null;
   return (
     <button ref={ref} type="button" className="home-bar-place home-bar-inbox" aria-haspopup="dialog" aria-expanded={open} onClick={onOpen}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={BELL} /></span>
