@@ -224,8 +224,6 @@ pub mod bus {
                 .and_then(|b| b.add_arg(DEST))
                 .map(|b| b.build()),
         ];
-        // who owns it as the listening starts (a change while the rules go in is caught at the next one)
-        let first = owner_now();
         let Ok(c) = Connection::session() else { return false };
         let all = MessageIterator::from(&c);
         std::thread::spawn(move || {
@@ -239,12 +237,10 @@ pub mod bus {
                 }
             }
             let _end = End(Some(on_end));
-            // the bus couldn't say who owns it: asked again at a signal, until it can; then only the bus says
-            // (a stranger's flood while no one owns it costs no asks)
-            let (mut owner, mut ask) = match first {
-                Ok(o) => (o, false),
-                Err(()) => (None, true),
-            };
+            // who owns it: asked at the first signal, which came through the rules, so any change after the answer is
+            // in the stream; asked again only while the bus can't say. After that only the bus says (a stranger's
+            // flood costs one ask at most)
+            let (mut owner, mut ask): (Option<String>, bool) = (None, true);
             for m in all.flatten() {
                 if m.message_type() != zbus::message::Type::Signal {
                     continue;
@@ -400,18 +396,19 @@ fn start_listening<R: Runtime>(app: &AppHandle<R>) {
         }
     });
     let (a, b) = (app.clone(), app.clone());
-    STARTED.store(
-        bus::listen(
-            move |server| {
-                if let Some(id) = a.state::<ToastState>().web_id(server) {
-                    let _ = clicks.send(id);
-                }
-            },
-            move |server| b.state::<ToastState>().forget(server),
-            || STARTED.store(false, Ordering::SeqCst),
-        ),
-        Ordering::SeqCst,
-    );
+    // marked before it starts: a reading that ends at once (`on_end`) isn't marked running after it
+    STARTED.store(true, Ordering::SeqCst);
+    if !bus::listen(
+        move |server| {
+            if let Some(id) = a.state::<ToastState>().web_id(server) {
+                let _ = clicks.send(id);
+            }
+        },
+        move |server| b.state::<ToastState>().forget(server),
+        || STARTED.store(false, Ordering::SeqCst),
+    ) {
+        STARTED.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(test)]
