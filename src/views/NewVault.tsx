@@ -178,7 +178,7 @@ function MakeVault() {
           {choices.map((a) => (
             <label key={a.id} className="line"><span>
               <input type="radio" name="who" checked={who === a.id} onChange={() => { setWho(a.id); setError(null); }} /> {a.label}
-              <span className="quiet small"> · {a.hint}</span>
+              <span className="quiet small" style={{ display: "block", marginLeft: "1.45em", marginTop: "0.15em" }}>{a.hint}</span>
             </span></label>
           ))}
         </fieldset>
@@ -192,7 +192,7 @@ function MakeVault() {
         {error && <p className="error" role="alert">{error}</p>}
         {!topic && <label className="field">
           <span>What it's for <span className="quiet">(optional)</span></span>
-          <input value={line} maxLength={160} placeholder="Client work with Yun, or notes an AI may read" onChange={(e) => setLine(e.target.value)} aria-describedby="nv-line" />
+          <input value={line} maxLength={160} placeholder="Client work, or notes for one AI" onChange={(e) => setLine(e.target.value)} aria-describedby="nv-line" />
         </label>}
         {!topic && <p className="small quiet" id="nv-line">One line in your words. Your AI is told it, so it knows what goes here.</p>}
         {!topic && hubs.length > 1 && <label className="field"><span>On</span>
