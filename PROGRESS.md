@@ -1,16 +1,8 @@
 # T-668 Phase 1.5 progress (app shell: bell, inbox sheet, live feed, desktop toasts, Settings → Notifications)
 
-Done:
-1. Launch object: `at` added to the one validator (notifyLink.ts `LAUNCH_SLOTS`); Android link writes `at`.
-2. Live feed: `services/inbox.ts` (InboxBook, per-vault subscription on `parachute/notification`, `for` = sign-in's
-   person, source label = core's `sourceLabel`, markRead = `read_at` alone, mutes), `services/toasts.ts` (desktop
-   bridge), SignalBook `elsewhere()`.
+Done (all six units): launch object `at`; live feed (services/inbox.ts); bell + Inbox sheet; Settings → Notifications
+(This device / My devices / Muted); Rust D-Bus toasts (toast.rs, tests/toast_dbus.rs on a private dbus-daemon);
+e2e/inbox.spec.ts against a real hub; walkthrough; independent review (no P0/P1; 3 P2 + 1 nit fixed); PR.
 
-Next: 3 bell + InboxSheet in BottomBar; 4 NotifySettings unified; 5 Rust toast.rs (zbus, Linux only); 6 e2e,
-screenshots, review, PR.
-
-Facts pinned against a real hub (core 462ff004, e2e/hub.ts):
-- a row carries `createdVia: "key:<name>"`, path `Notifications/<for>/key:<name>/<leaf>`, metadata `for`, `title`, …
-- `tag=parachute/notification` and `type=` both list them over REST.
-- the e2e hub token has `person` = `sub`, no `shell`; `PUT /account/push/mutes` with it → 403 `shell_required`.
-- `target` is kept as given (a path stays a path).
+Open: Android/macOS/Windows/iOS `cargo check` not run here (no NDK, no cross toolchains); a real Omarchy desktop toast
+seen by eye not done (no session bus in this sandbox); barpins "Make it mine" e2e fails on base 81297ea7 too.
