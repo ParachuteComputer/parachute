@@ -7,7 +7,7 @@
 //                          whom (names only), and where Vault shows them: {count, names, more, href} (count 0: href null)
 //   app.pins()             what is on the bar: the home applet and the pins, by name, glyph and address
 //   app.open({href, launch?})  go to a note or an applet in the app, during a tap only (and a tap there starts it as any
-//                          tap does); an applet at a place: `launch` {room?, event?, record?, thread?} (or, as before,
+//                          tap does); an applet at a place: `launch` {room?, event?, record?, thread?, at?} (or, as before,
 //                          `?room=&event=` in its href), which that applet hears as its launch (`onLaunch`)
 //   app.yourAccount()      (open) go to Settings › Your account (Parachute Cloud's account page, linked out from there),
 //                          during a tap only: the one screen of the app's own an applet may send the person to

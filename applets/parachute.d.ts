@@ -12,9 +12,11 @@ declare module "parachute" {
     services: Record<string, unknown>[];
     theme?: Record<string, string>;
     open?: { note: { id: string; path: string }; screen: string };
-    /** Where it was opened: a room and a message in it (a notification's tap), a record or a thread (another applet's
-     *  `app.open(href, launch)`), or Parachute's own Vault's vault. Plain text from elsewhere: check it before use. */
-    launch?: { room?: string; event?: string; record?: string; thread?: string; vault?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" };
+    /** Where it was opened, the one launch object a notification's tap, a typed link and another applet's
+     *  `app.open(href, launch)` all hand over: a room and a message in it (Rooms), a thread and a place in it (`at`: a
+     *  door's notification), a record (a vault's notification), or Parachute's own Vault's vault. Plain text from
+     *  elsewhere, untrusted: check it before use. */
+    launch?: { room?: string; event?: string; record?: string; thread?: string; at?: string; vault?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" };
     place?: "settings";
     screen?: string;
     shown?: boolean;
@@ -449,9 +451,10 @@ declare module "parachute" {
     changes(): Promise<{ count: number; names: string[]; more: boolean; href: string | null }>;
     /** (open) During a tap: go to a note, an applet, a vault, the list (`/`) or Applets (`/applets`): whether it went.
      *  `launch`: open an applet (its address, no query) at a place, which it hears as its launch (`onLaunch`): a room, a
-     *  message in that room (its 64-hex id), a record, a thread, each plain text (a record or thread up to 200
-     *  characters, no control or invisible character). It grants nothing. An app before 12-09 refuses a launch. */
-    open(href: string, launch?: { room?: string; event?: string; record?: string; thread?: string }): Promise<boolean>;
+     *  message in that room (its 64-hex id), a record, a thread, a place in it (`at`), each plain text (up to 200
+     *  characters, no control or invisible character). It grants nothing. An app before 12-09 refuses a launch; one
+     *  before 12-15 refuses `at`. */
+    open(href: string, launch?: { room?: string; event?: string; record?: string; thread?: string; at?: string }): Promise<boolean>;
     /** (open) During a tap: go to Settings › Your account (on Parachute Cloud: export, connected AIs, deleting it). */
     yourAccount(): Promise<boolean>;
     /** (open) During a tap: Settings › Vaults, with this vault's row open at its Sign in again (`vault`: a vault given
