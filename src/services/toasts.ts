@@ -78,7 +78,9 @@ export async function testToast(invoke: Invoke = tauri): Promise<LocalTest> {
 export function startToasts(open: (href: string | null, n: Notice) => void, invoke: Invoke = tauri): () => void {
   let stopped = false;
   const ids = new Map<string, string>(); // toast id → notice key
-  const off = book.onEvent((e: InboxEvent) => { void (async () => {
+  // one at a time, in order: a read that lands moments after its notice closes the toast the notice raised
+  let queue: Promise<void> = Promise.resolve();
+  const off = book.onEvent((e: InboxEvent) => { queue = queue.then(async () => {
     if (stopped || !(await toastsAvailable(invoke))) return;
     if (e.kind === "gone") { await invoke("toast_close", { id: await toastId(e.key) }).catch(() => {}); return; }
     const n = e.notice;
@@ -87,7 +89,7 @@ export function startToasts(open: (href: string | null, n: Notice) => void, invo
     const id = await toastId(n.key);
     ids.set(id, n.key);
     await invoke("toast_show", { toast: { id, source: n.source, vault: n.vault, title: n.title, body: n.body, detail: deviceNotify().detail } }).catch(() => {});
-  })(); });
+  }).catch(() => {}); });
   // a click on one: Rust brought the window forward and says which
   let unlisten: (() => void) | null = null;
   void import("@tauri-apps/api/event").then(({ listen }) => listen<{ id?: unknown }>("toast-open", (ev) => {

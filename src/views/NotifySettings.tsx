@@ -90,7 +90,7 @@ export function ThisDevice({ toasts }: { toasts: boolean | null }) {
     <section className="card" aria-labelledby="s-notify">
       <h3 id="s-notify">This device</h3>
       {!app ? <p>In a browser, new notifications show in the Inbox (the bell) while this page is open. The installed app also shows them on the desktop.</p>
-        : toasts === false ? <p>New notifications show in the Inbox while Parachute runs. This computer has no notification service running, so none pop up.</p>
+        : toasts === false ? <p>New notifications show in the Inbox while Parachute runs. Nothing pops up on this device yet: it has no notification service Parachute can use.</p>
         : <>
           <label className="line"><span className="check"><input type="checkbox" checked={d.on} onChange={(e) => setDeviceNotify({ on: e.target.checked })} /> Show new notifications on this computer while Parachute runs</span></label>
           <p className="small quiet">{d.on ? "Closed when you read them here or on another device." : "Off: they still show in the Inbox."}</p>
@@ -100,7 +100,7 @@ export function ThisDevice({ toasts }: { toasts: boolean | null }) {
         <button type="button" className="quiet-button" disabled={testing || toasts === null} onClick={() => { setTesting(true); void testToast().then((o) => { setTest(o); setTesting(false); }); }}>{testing ? "Sending…" : "Send test"}</button>
       </div>}
       {test && <p className="small" role="status">{localTestLine(test)}</p>}
-      <p className="small quiet">With Parachute closed, this computer gets nothing yet; your phone does, through its push service.</p>
+      <p className="small quiet">With Parachute closed, this device gets nothing yet; an Android phone does, through its push service.</p>
     </section>
   );
 }

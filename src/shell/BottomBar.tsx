@@ -60,6 +60,9 @@ export default function BottomBar() {
   const [inbox, setInbox] = useState(false);
   const bell = useRef<HTMLButtonElement>(null);
   const wide = useWide();
+  // what the bell counts: on a phone it shows only while something is new, which moves the held places
+  const newCount = useInboxCount();
+  const bellShown = wide || newCount > 0 || inbox;
   useEffect(() => { setInbox(false); setAsked(null); setAskedNew(null); setAskedApp(null); setAskedGroup(null); setAskedMember(null); setOpened(null); }, [pathname]);
   useEffect(() => { if (wide) setOpened(null); }, [wide]);
   // a phone's bar scrolls sideways when full: the place you are in is brought into view, clear of the held Applets and
@@ -89,7 +92,7 @@ export default function BottomBar() {
     // a turn of the phone or a narrower window moves it under them again
     addEventListener("resize", show);
     return () => removeEventListener("resize", show);
-  }, [pathname, places, homeKey]);
+  }, [pathname, places, homeKey, bellShown]);
   // a bundle whose home is the list (`look: "launcher"`): its home is Applets, held at the edge, so not drawn twice
   const listHome = bundle.look !== "notes";
   // an applet no place on the bar is for (opened from the list): its place is Applets, lit while it is in front
@@ -143,7 +146,7 @@ export default function BottomBar() {
           <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined} data-for-applet={inApplet || undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
-          <Bell ref={bell} open={inbox} wide={wide} onOpen={() => setInbox((o) => !o)} />
+          {bellShown && <Bell ref={bell} open={inbox} count={newCount} onOpen={() => setInbox((o) => !o)} />}
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" || pathname.startsWith("/settings/") ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
@@ -174,9 +177,7 @@ export default function BottomBar() {
 /** The inbox's bell: the shell's own, held with Applets and Settings. Its count is what is unread across the person's
  *  vaults and what doors count; nothing else. A computer's sidebar always has it, first; a phone's bar only while
  *  something is new (the mark alone, its name read out), so a full bar keeps its room the rest of the time. */
-function Bell({ ref, open, wide, onOpen }: { ref: React.Ref<HTMLButtonElement>; open: boolean; wide: boolean; onOpen: () => void }) {
-  const count = useInboxCount();
-  if (!wide && count === 0 && !open) return null;
+function Bell({ ref, open, count, onOpen }: { ref: React.Ref<HTMLButtonElement>; open: boolean; count: number; onOpen: () => void }) {
   return (
     <button ref={ref} type="button" className="home-bar-place home-bar-inbox" aria-haspopup="dialog" aria-expanded={open} onClick={onOpen}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={BELL} /></span>

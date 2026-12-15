@@ -193,6 +193,8 @@ pub mod bus {
             std::thread::spawn(move || {
                 for m in closes {
                     if let Ok((server, _why)) = m.body().deserialize::<(u32, u32)>() {
+                        // a click is followed at once by its close, read on the other thread: the click goes first
+                        std::thread::sleep(std::time::Duration::from_millis(500));
                         on_closed(server);
                     }
                 }
