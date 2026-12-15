@@ -65,7 +65,7 @@ export function toastsAvailable(invoke: Invoke = tauri): Promise<boolean> {
 export type LocalTest = { status: "sent" | "refused" | "unreachable"; reason?: string };
 /** Send test on the desktop: a toast raised here, now, as this device's detail shapes it. */
 export async function testToast(invoke: Invoke = tauri): Promise<LocalTest> {
-  if (!(await toastsAvailable(invoke))) return { status: "unreachable", reason: "this desktop has no notification service running" };
+  if (!(await toastsAvailable(invoke))) return { status: "unreachable", reason: "nothing on this device shows notifications" };
   if (!deviceNotify().on) return { status: "refused", reason: "notifications are off on this device" };
   return invoke<{ shown: boolean; reason?: string }>("toast_show", {
     toast: { id: "test", source: "Parachute", vault: "test", title: "A test from this device", body: "If you can read this, notifications reach you here.", detail: deviceNotify().detail },
@@ -78,18 +78,30 @@ export async function testToast(invoke: Invoke = tauri): Promise<LocalTest> {
 export function startToasts(open: (href: string | null, n: Notice) => void, invoke: Invoke = tauri): () => void {
   let stopped = false;
   const ids = new Map<string, string>(); // toast id → notice key
-  // one at a time, in order: a read that lands moments after its notice closes the toast the notice raised
-  let queue: Promise<void> = Promise.resolve();
-  const off = book.onEvent((e: InboxEvent) => { queue = queue.then(async () => {
+  // in order per notice: a read that lands moments after its notice closes the toast the notice raised.
+  // One chain per notice, so a call that never answers holds up only that notice.
+  const chains = new Map<string, Promise<void>>();
+  const step = async (e: InboxEvent): Promise<void> => {
     if (stopped || !(await toastsAvailable(invoke))) return;
-    if (e.kind === "gone") { await invoke("toast_close", { id: await toastId(e.key) }).catch(() => {}); return; }
+    if (e.kind === "gone") {
+      const id = await toastId(e.key);
+      ids.delete(id);
+      await invoke("toast_close", { id }).catch(() => {});
+      return;
+    }
     const n = e.notice;
     const front = inFront(n, { href: `${location.pathname}${location.search}`, focused: document.hasFocus(), visible: document.visibilityState === "visible" });
     if (!shouldToast(n, deviceNotify(), isMutedHere(n), front)) return;
     const id = await toastId(n.key);
     ids.set(id, n.key);
     await invoke("toast_show", { toast: { id, source: n.source, vault: n.vault, title: n.title, body: n.body, detail: deviceNotify().detail } }).catch(() => {});
-  }).catch(() => {}); });
+  };
+  const off = book.onEvent((e: InboxEvent) => {
+    const key = e.kind === "gone" ? e.key : e.notice.key;
+    const next = (chains.get(key) ?? Promise.resolve()).then(() => step(e)).catch(() => {});
+    chains.set(key, next);
+    void next.then(() => { if (chains.get(key) === next) chains.delete(key); });
+  });
   // a click on one: Rust brought the window forward and says which
   let unlisten: (() => void) | null = null;
   void import("@tauri-apps/api/event").then(({ listen }) => listen<{ id?: unknown }>("toast-open", (ev) => {

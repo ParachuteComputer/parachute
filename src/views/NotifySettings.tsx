@@ -76,7 +76,7 @@ function DetailPicker({ detail, set, foot }: { detail: Detail; set: (d: Detail) 
 /** A local Send test's outcome, as a sender's test says it. Pure. */
 export function localTestLine(o: LocalTest): string {
   const why = o.reason ? `: ${o.reason}` : "";
-  return o.status === "sent" ? "Sent. It shows on this computer now." : o.status === "refused" ? `Refused${why}.` : `Unreachable${why}.`;
+  return o.status === "sent" ? "Sent. It shows on this device now." : o.status === "refused" ? `Refused${why}.` : `Unreachable${why}.`;
 }
 
 /** This device, where the app shows notifications itself: the desktop app (a toast while it runs) and a browser (the
@@ -92,7 +92,7 @@ export function ThisDevice({ toasts }: { toasts: boolean | null }) {
       {!app ? <p>In a browser, new notifications show in the Inbox (the bell) while this page is open. The installed app also shows them on the desktop.</p>
         : toasts === false ? <p>New notifications show in the Inbox while Parachute runs. Nothing pops up on this device yet: it has no notification service Parachute can use.</p>
         : <>
-          <label className="line"><span className="check"><input type="checkbox" checked={d.on} onChange={(e) => setDeviceNotify({ on: e.target.checked })} /> Show new notifications on this computer while Parachute runs</span></label>
+          <label className="line"><span className="check"><input type="checkbox" checked={d.on} onChange={(e) => setDeviceNotify({ on: e.target.checked })} /> Show new notifications on this device while Parachute runs</span></label>
           <p className="small quiet">{d.on ? "Closed when you read them here or on another device." : "Off: they still show in the Inbox."}</p>
         </>}
       {app && toasts !== false && <DetailPicker detail={d.detail} set={(detail) => setDeviceNotify({ detail })} foot="A notification never says more than its sender allows." />}

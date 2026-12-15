@@ -81,18 +81,20 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
         assert_eq!(*urgency, Some(1));
     }
 
-    // a click on it, and the service closing it, are heard
-    let (clicks, clicked) = mpsc::channel();
-    let (closes, closed) = mpsc::channel();
-    bus::listen(move |id| clicks.send(id).unwrap(), move |id| closes.send(id).unwrap());
+    // a click on it, and the service closing it, are heard, in the order the service sent them
+    let (events, heard) = mpsc::channel::<(&str, u32)>();
+    let clicks = events.clone();
+    bus::listen(move |id| clicks.send(("click", id)).unwrap(), move |id| events.send(("closed", id)).unwrap());
     std::thread::sleep(Duration::from_millis(200));
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(42u32, "default")).unwrap();
-    assert_eq!(clicked.recv_timeout(Duration::from_secs(5)).unwrap(), 42);
+    service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 2u32)).unwrap();
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 42));
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("closed", 42));
     // read on another device: the app closes it
     bus::close(42);
     assert_eq!(*seen.closed.lock().unwrap(), vec![42]);
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 3u32)).unwrap();
-    assert_eq!(closed.recv_timeout(Duration::from_secs(5)).unwrap(), 42);
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("closed", 42));
 
     let _ = daemon.kill();
     let _ = daemon.wait();

@@ -176,30 +176,40 @@ pub mod bus {
     }
 
     /// Follow clicks and closes, for the life of the app (started once, after the service first answered).
+    /// Both signals come through one iterator on one thread, so they are handled in the order the bus sent them:
+    /// a click is always seen before the close that follows it.
     pub fn listen(on_click: impl Fn(u32) + Send + 'static, on_closed: impl Fn(u32) + Send + 'static) {
-        let Some(p) = proxy() else { return };
-        if let Ok(clicks) = p.receive_signal("ActionInvoked") {
-            std::thread::spawn(move || {
-                for m in clicks {
-                    if let Ok((server, action)) = m.body().deserialize::<(u32, String)>() {
-                        if action == "default" {
-                            on_click(server);
+        use zbus::blocking::MessageIterator;
+        let Some(c) = conn() else { return };
+        let Ok(rule) = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(DEST)
+            .and_then(|b| b.path(PATH))
+            .map(|b| b.build())
+        else {
+            return;
+        };
+        let Ok(signals) = MessageIterator::for_match_rule(rule, c, None) else { return };
+        std::thread::spawn(move || {
+            for m in signals.flatten() {
+                let body = m.body();
+                match m.header().member().map(|n| n.as_str()) {
+                    Some("ActionInvoked") => {
+                        if let Ok((server, action)) = body.deserialize::<(u32, String)>() {
+                            if action == "default" {
+                                on_click(server);
+                            }
                         }
                     }
-                }
-            });
-        }
-        if let Ok(closes) = p.receive_signal("NotificationClosed") {
-            std::thread::spawn(move || {
-                for m in closes {
-                    if let Ok((server, _why)) = m.body().deserialize::<(u32, u32)>() {
-                        // a click is followed at once by its close, read on the other thread: the click goes first
-                        std::thread::sleep(std::time::Duration::from_millis(500));
-                        on_closed(server);
+                    Some("NotificationClosed") => {
+                        if let Ok((server, _why)) = body.deserialize::<(u32, u32)>() {
+                            on_closed(server);
+                        }
                     }
+                    _ => {}
                 }
-            });
-        }
+            }
+        });
     }
 }
 

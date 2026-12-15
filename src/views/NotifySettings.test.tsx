@@ -162,14 +162,14 @@ describe("one screen on every platform (T-668 1.5)", () => {
     const send = await screen.findByRole("button", { name: "Send test" });
     await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
     await act(async () => { fireEvent.click(send); });
-    await screen.findByText("Sent. It shows on this computer now.");
+    await screen.findByText("Sent. It shows on this device now.");
     expect(calls.find((c) => c.cmd === "toast_show")?.args).toEqual({ toast: expect.objectContaining({ id: "test", detail: "sender" }) });
     await act(async () => { fireEvent.click(screen.getByRole("radio", { name: /^None/ })); });
     shown = false;
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send test" })); });
     await screen.findByText("Refused: the notification service refused it.");
     expect(calls.filter((c) => c.cmd === "toast_show").at(-1)?.args).toEqual({ toast: expect.objectContaining({ detail: "none" }) });
-    await act(async () => { fireEvent.click(screen.getByRole("checkbox", { name: /Show new notifications on this computer/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("checkbox", { name: /Show new notifications on this device/ })); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send test" })); });
     await screen.findByText("Refused: notifications are off on this device.");
   });
