@@ -26,4 +26,10 @@ describe("a notification's link", () => {
     expect(launchOf(new URLSearchParams("vault=kitchen&record=01KA"))).toBeNull();
     expect(launchOf(new URLSearchParams("record=a&other=b"))).toEqual({ record: "a" });
   });
+  it("opens a door's push at its thread and place in it, plain words only (T-668 1.3)", () => {
+    const sub = encodeURIComponent("/v/k1/a/n1");
+    expect(notifyPath(`parachute://notify?subject=${sub}&thread=t-42&record=m_7`)).toBe("/v/k1/a/n1?thread=t-42&record=m_7");
+    expect(notifyPath(`parachute://notify?subject=${sub}&thread=a%0Ab&record=${"x".repeat(201)}`)).toBe("/v/k1/a/n1");
+    expect(notifyPath(`parachute://notify?subject=${encodeURIComponent("https://evil.example/")}&thread=t`)).toBe("/");
+  });
 });

@@ -5,7 +5,9 @@ package computer.parachute.app
 // own relay connection (NotifyService.kt, on unless turned off, for what no push serves). One notification per room, tagged with the room id,
 // counting what is unseen; a group summary with the total (the launcher's badge); a tap opens
 // parachute://notify?subject=…&room=…&event=… (src/services/notifyLink.ts). Nothing is shown while the app is in front,
-// and what was shown is cleared when it comes back.
+// and what was shown is cleared when it comes back. A door's or a vault home's push (payload v2, PushV2.kt) is one
+// notification per thread, tagged `<subject>/<thread>`; a read elsewhere clears it. Every notification has a public
+// version: a locked screen shows only the frame ("Rooms · New notification"), never who or what.
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -28,6 +30,8 @@ object MessageNotices {
   private const val SUMMARY_ID = 2
   private const val MESSAGE_ID = 3 // one per room, tagged with the room id
   private const val MAX_LINES = 5
+  private const val NOTICE_ID = 5 // one per sender's thread (payload v2), tagged "<subject>/<thread>"
+  private const val TEST_ID = 6 // a Send test, tagged by the sender's origin
 
   /** MainActivity is resumed: nothing is shown. */
   @Volatile @JvmStatic var appInFront = false
@@ -49,30 +53,103 @@ object MessageNotices {
     })
   }
 
-  fun link(subject: String, room: String?, event: String?): String = Uri.Builder().scheme("parachute").authority("notify")
+  fun link(subject: String, room: String?, event: String?, thread: String? = null, record: String? = null): String = Uri.Builder().scheme("parachute").authority("notify")
     .appendQueryParameter("subject", subject)
     .apply { if (room != null) appendQueryParameter("room", room) }
     .apply { if (event != null) appendQueryParameter("event", event) }
+    .apply { if (thread != null) appendQueryParameter("thread", thread) }
+    .apply { if (record != null) appendQueryParameter("record", record) }
     .build().toString()
 
   private const val SIGNAL_ID = 4 // one per applet's signal, tagged "<applet's opaque id>/<signal>"
 
+  /** What a locked screen shows instead: the frame alone, no sender, no words (VISIBILITY_PRIVATE + this). */
+  fun publicVersion(ctx: Context, title: String): android.app.Notification = NotificationCompat.Builder(ctx, CHANNEL)
+    .setSmallIcon(R.drawable.ic_notify)
+    .setContentTitle(title)
+    .build()
+
+  private fun NotificationCompat.Builder.lockedAs(ctx: Context, title: String): NotificationCompat.Builder =
+    setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(ctx, title))
+
+  /** How many notifications of this id and tag are on screen now (their `number`), from the system's own list. */
+  private fun shownCount(ctx: Context, id: Int, tag: String): Int =
+    ctx.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id && it.tag == tag }?.notification?.number ?: 0
+
+  /** A sender's notice (PushV2): one notification per thread, counting what is unseen in it; quiet when it came late. */
+  fun notice(ctx: Context, tag: String, shown: PushV2.Shown, link: String, quiet: Boolean, whenMs: Long) {
+    channel(ctx)
+    val n = shownCount(ctx, NOTICE_ID, tag) + 1
+    try {
+      NotificationManagerCompat.from(ctx).notify(tag, NOTICE_ID, NotificationCompat.Builder(ctx, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notify)
+        .setContentTitle(shown.title)
+        .apply { if (shown.text != null) setContentText(shown.text).setStyle(NotificationCompat.BigTextStyle().bigText(shown.text)) }
+        .setNumber(n)
+        .setWhen(whenMs)
+        .setShowWhen(true)
+        .setSilent(quiet)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .lockedAs(ctx, shown.publicTitle)
+        .setContentIntent(open(ctx, link, tag.hashCode()))
+        .build())
+    } catch (e: SecurityException) {
+      Log.w(TAG, "not allowed to notify")
+    }
+  }
+
+  /** Read elsewhere: the thread's notification goes (or, for a whole subject, each of its threads'). Shows nothing. */
+  fun clearRead(ctx: Context, tag: String, wholeSubject: Boolean) {
+    val nm = ctx.getSystemService(NotificationManager::class.java)
+    for (s in nm.activeNotifications) {
+      if (s.id != NOTICE_ID && s.id != SIGNAL_ID) continue
+      val t = s.tag ?: continue
+      if (t == tag || (wholeSubject && t.startsWith("$tag/"))) nm.cancel(t, s.id)
+    }
+  }
+
+  /** A Send test: shown even with the app in front (the person is in Settings, waiting for it). */
+  fun test(ctx: Context, origin: String, shown: PushV2.Shown) {
+    channel(ctx)
+    try {
+      NotificationManagerCompat.from(ctx).notify(origin, TEST_ID, NotificationCompat.Builder(ctx, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notify)
+        .setContentTitle(shown.title)
+        .setContentText(shown.text)
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setAutoCancel(true)
+        .setTimeoutAfter(60_000)
+        .lockedAs(ctx, shown.publicTitle)
+        .build())
+    } catch (e: SecurityException) {
+      Log.w(TAG, "not allowed to notify")
+    }
+  }
+
+  /** May a test be shown: only the permission counts. */
+  fun mayShowTest(ctx: Context): Boolean =
+    !(Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+
   /** An applet's signal (PushService.onSignal): one notification per signal, its count as the number (the launcher's
    *  badge), replaced as the count changes. No words from the applet's data: its name, the count, the signal's name. */
-  fun signal(ctx: Context, tag: String, title: String, text: String, count: Int, link: String, quiet: Boolean) {
+  fun signal(ctx: Context, tag: String, title: String, text: String?, count: Int, link: String, quiet: Boolean, publicTitle: String = title) {
     channel(ctx)
     // it sounds only when the count rises (something new); a count going down (read elsewhere) changes it quietly
-    val shown = ctx.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == SIGNAL_ID && it.tag == tag }?.notification?.number ?: 0
+    val shown = shownCount(ctx, SIGNAL_ID, tag)
     try {
       NotificationManagerCompat.from(ctx).notify(tag, SIGNAL_ID, NotificationCompat.Builder(ctx, CHANNEL)
         .setSmallIcon(R.drawable.ic_notify)
         .setContentTitle(title)
-        .setContentText(text)
+        .apply { if (text != null) setContentText(text) }
         .setNumber(count)
         .setSilent(quiet || count <= shown)
         .setCategory(NotificationCompat.CATEGORY_STATUS)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setAutoCancel(true)
+        .lockedAs(ctx, publicTitle)
         .setContentIntent(open(ctx, link, tag.hashCode()))
         .build())
     } catch (e: SecurityException) {
@@ -130,6 +207,7 @@ object MessageNotices {
           .setPriority(NotificationCompat.PRIORITY_HIGH)
           .setGroup(GROUP)
           .setAutoCancel(true)
+          .lockedAs(ctx, PushV2.publicTitle(n.app))
           .setContentIntent(open(ctx, n.link, room.hashCode()))
           .build())
         if (latest == null || n.whenMs >= latest.whenMs) latest = n
@@ -149,6 +227,7 @@ object MessageNotices {
         .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
+        .lockedAs(ctx, "Parachute · $total new")
         .setContentIntent(open(ctx, latest.link, 0))
         .build())
       Log.i(TAG, "shown: ${rooms.size} room(s), $total unseen")
@@ -172,7 +251,7 @@ object MessageNotices {
     val nm = ctx.getSystemService(NotificationManager::class.java)
     for (r in rooms) nm.cancel(r, MESSAGE_ID)
     nm.cancel(SUMMARY_ID)
-    for (s in nm.activeNotifications) if (s.id == MESSAGE_ID || s.id == SIGNAL_ID) nm.cancel(s.tag, s.id)
+    for (s in nm.activeNotifications) if (s.id == MESSAGE_ID || s.id == SIGNAL_ID || s.id == NOTICE_ID) nm.cancel(s.tag, s.id)
   }
 
   private fun open(ctx: Context, link: String, code: Int): PendingIntent {

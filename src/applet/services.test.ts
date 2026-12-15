@@ -328,7 +328,7 @@ describe("a bot's approval, read as leniently as the bot reads it", () => {
   });
 });
 
-describe("notify on an http service: read, held to its rules, not acted on yet (T-668 1.1)", () => {
+describe("notify on an http service: read, held to its rules, acted on (T-668 1.1, 1.3)", () => {
   const door = (x: Record<string, unknown> = {}) => http({ id: "door", url: "https://door.example/msg/v1/", ...x });
   it("reads and refuses the same cases as services.rs (http-notify.json)", () => {
     for (const c of notifyCases.cases) {
@@ -353,19 +353,29 @@ describe("notify on an http service: read, held to its rules, not acted on yet (
     expect(onHub.ok ? "" : onHub.error).toMatch(/that address is a Parachute hub/);
     expect(why({ notify: { gateway: "https://door.example/push" } })).toMatch(/a gateway's url ends in \//);
   });
-  it("changes nothing yet: the same service, card and grant key as without it", async () => {
+  it("is on the service, its card and its grant key only when declared: a grant made before it holds", async () => {
     const m = (() => { const r = parseManifest({ contract: 2, id: "door", name: "Door", access: [{ vault: "here", allow: [{ path: "Door/", verbs: ["read"] }] }] }); if (!r.ok) throw new Error(r.error); return r.manifest; })();
     const k = (x: Record<string, unknown>) => grantKey(grantOf(m, "v", [], [], [one(door(x))]), "Applets/Door");
     const without = one<HttpService>(door());
+    expect(without.notify).toBeUndefined();
     // the key as it was before notify was read on an http service (9870fd32), written out
     const before = await sha256Hex(canonical({ v: 3, note: "Applets/Door", applet: "door", vault: "v", allow: [canonical({ path: "Door/", verbs: ["read"] })], opens: [],
       services: [{ id: "door", kind: "http", url: "https://door.example/msg/v1/", auth: "nip98" }] }));
     expect(await k({})).toBe(before);
+    const keys = new Set<string>();
     for (const notify of [{}, { detail: "preview" }, { gateway: "https://push.example/", detail: "none" }]) {
-      expect(one(door({ notify }))).toEqual(without);
-      expect(await k({ notify })).toBe(before);
-      expect(serviceLines([one<HttpService>(door({ notify }))])).toEqual(serviceLines([without]));
+      const s = one<HttpService>(door({ notify }));
+      expect(s.notify).toEqual(httpNotifyOf(notify, new URL("https://door.example/msg/v1/"), "nip98").ok ? (httpNotifyOf(notify, new URL("https://door.example/msg/v1/"), "nip98") as { value: unknown }).value : null);
+      const key = await k({ notify });
+      expect(key).not.toBe(before);
+      keys.add(key);
+      const lines = serviceLines([s]).map((l) => l.text);
+      expect(lines.length).toBe(serviceLines([without]).length + 2);
+      expect(lines.join("\n")).toMatch(/even when Parachute is closed, through/);
+      expect(lines.join("\n")).toMatch(/gets your public key and where to reach this phone/);
     }
+    expect(keys.size, "a changed gateway or detail asks again").toBe(3);
+    expect(serviceLines([one<HttpService>(door({ notify: { detail: "none" } }))]).map((l) => l.text).join("\n")).toMatch(/only that something is new, no words/);
     // methods still narrow it, beside notify
     expect(one<HttpService>(door({ methods: ["get"], notify: {} })).methods).toEqual(["GET"]);
   });

@@ -1,5 +1,5 @@
-// The link a notification opens (src-tauri gen/android NotifyService.kt): parachute://notify?subject=<the applet's
-// address in the app>&room=<room id>&event=<event id>. The applet's screen hands room and event to the applet as its
+// The link a notification opens (src-tauri gen/android MessageNotices.kt): parachute://notify?subject=<the applet's
+// address in the app>&room=<room id>&event=<event id>, or for a door's push &thread=<thread>&record=<where in it>. The applet's screen hands room and event to the applet as its
 // launch (`uni.launch()`), and the applet opens there. Pure; only the app's own applet addresses pass.
 
 /** An applet's address in the app, read back exactly as written (as applet/modules/app.ts `appHref`, kept here so the
@@ -22,6 +22,8 @@ export function notifyPath(raw: string): string | null {
   const at = new URLSearchParams();
   if (ROOM.test(room)) at.set("room", room);
   if (EVENT.test(event)) at.set("event", event);
+  // a door's push (payload v2): the thread it is in, and where in it (`at`, as the record), plain words the applet reads
+  for (const slot of ["thread", "record"] as const) { const v = q.get(slot); if (v !== null && launchWord(slot, v)) at.set(slot, v); }
   const query = at.toString();
   return query ? `${subject}?${query}` : subject;
 }

@@ -39,12 +39,12 @@ export type Approve = { field: string; ops: string[] };
 /** `join`: ops that ask to join a private network, signed as you only after this device's join level (the passcode
  *  and the unlock, by default: docs/design/KEYRING.md "Joining a network"). `methods`: the only methods it may send
  *  (upper case, each once, sorted); absent, any of METHODS. */
-export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program };
+export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program; notify?: HttpNotify };
 export type Service = RelayService | HttpService;
 /** How much a push says when an http service's door pushes to this phone: nothing, who sent it, or a preview. */
 export const NOTIFY_DETAILS = ["none", "sender", "preview"] as const;
-/** `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`): read and held to its rules, but
- *  not acted on yet, so it isn't on the service, its card or its grant's key. `gateway`: where this phone registers,
+/** `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`): on the service, its card and its
+ *  grant's key only when declared (a grant made before it holds). `gateway`: where this phone registers,
  *  `<url>push/` unless it says; `detail`: how much a push says, "sender" unless it says. A gateway on another origin
  *  than the service's gets no words: `detail: "none"`, said. */
 export type HttpNotify = { gateway: string; detail: (typeof NOTIFY_DETAILS)[number] };
@@ -208,11 +208,12 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if (approve && join && (approve.field !== join.field || approve.ops.some((o) => join.ops.includes(o)))) return fail(`${id}: approve and join name their ops in one field, each op in one of them`);
     const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
     if (isHub(originOf(s))) return fail(`${id}: that address is a Parachute hub, which no applet reaches as a service`);
-    // read and held to its rules, then left off the service until notifications on an http service ship (T-668)
+    // the door pushes to this phone through its gateway (T-668 1.3): services/notify.ts makes it a sender
     if (x.notify !== undefined) {
       const n = httpNotifyOf(x.notify, u.value, auth);
       if (!n.ok) return fail(`${id}: ${n.error}`);
       if (isHub(new URL(n.value.gateway).origin)) return fail(`${id}: notify.gateway is a Parachute hub, which no applet reaches as a service`);
+      s.notify = n.value;
     }
     return { ok: true, value: s };
   }
@@ -340,6 +341,12 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
         : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });
       if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → Security asks for joining (your passcode and unlock, unless you changed it)`, stress: true });
+      if (s.notify) {
+        const gw = hostWords({ kind: "http", url: s.notify.gateway });
+        const says = s.notify.detail === "none" ? "only that something is new, no words" : s.notify.detail === "sender" ? "who it's from, no words of the message" : "who it's from and the first words";
+        out.push({ text: `Tell you about what's new there, even when Parachute is closed, through ${gw}: ${says} (Settings → Notifications may say less)`, stress: false });
+        out.push({ text: `${gw} gets your public key and where to reach this phone`, stress: true });
+      }
     }
     out.push({ text: `What it reads here could reach ${at}`, stress: true });
   }
@@ -355,7 +362,8 @@ export const servicesKeyPart = (services: readonly Service[]) =>
         ...(s.approvals ? { approvals: [...s.approvals.from].sort() } : {}),
         ...(s.notify ? { notify: { mentions: s.notify.mentions, from: [...s.notify.from].sort(), ...(s.notify.gateway ? { gateway: s.notify.gateway } : {}) } } : {}) }
     : { id: s.id, kind: s.kind, url: s.url, auth: s.auth, ...(s.methods ? { methods: [...s.methods].sort() } : {}), ...(s.approve ? { approve: { field: s.approve.field, ops: [...s.approve.ops].sort() } } : {}),
-        ...(s.join ? { join: { field: s.join.field, ops: [...s.join.ops].sort() } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
+        ...(s.join ? { join: { field: s.join.field, ops: [...s.join.ops].sort() } } : {}),
+        ...(s.notify ? { notify: { gateway: s.notify.gateway, detail: s.notify.detail } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
 
 // ── the checks on each call ──
 

@@ -194,6 +194,7 @@ pub fn run() {
         .manage(levels::LevelsState::default())
         .manage(notify::NotifyState::default())
         .manage(notify::SignalState::default())
+        .manage(notify::SenderState::default())
         .invoke_handler(commands())
         .setup(|app| {
             #[cfg(any(desktop, target_os = "ios"))]
@@ -315,6 +316,9 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         notify::push_status,
         notify::push_setup,
         notify::push_register,
+        notify::push_door,
+        notify::push_sender_endpoint,
+        notify::notify_senders,
         notify::push_signals
     ]
 }
