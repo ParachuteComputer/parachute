@@ -20,9 +20,9 @@ mod tests;
 // Until the shell wires this in (services.rs), nothing outside uses these names.
 #[allow(unused_imports)]
 pub use card::{
-    always_unlock, answer_summary, approval_summary, canonical_json, card_kind, check_card, needs_fresh_unlock, payload_digest,
+    always_unlock, answer_summary, approval_summary, batch_summary, canonical_json, card_kind, check_card, needs_fresh_unlock, open_rids, payload_digest,
     read_key_line, reach_line, request_digest, small_key, span, view, AnswerView, Card, CardKind, CardView, Class,
-    Decision, Refusal, Request, RowView, CARD_FENCE, KIND_APPROVAL_REPLY, LONG_LIVED_CHILD_S, MORNING_FENCE,
+    Decision, Refusal, Request, RowView, BATCH_MAX, CARD_FENCE, KIND_APPROVAL_REPLY, LONG_LIVED_CHILD_S, MORNING_FENCE,
     MORNING_MAX_ROWS,
 };
 #[allow(unused_imports)]

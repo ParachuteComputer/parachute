@@ -200,7 +200,8 @@ pub async fn approval_sign<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeySta
     } else {
         (format!("Stop «{name}»"), format!("Take back your approval of «{name}» on every device of yours"))
     };
-    levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || ring.confirm(&app, "approve-code", &d, false, &title, &reason)).await?;
+    // never silent: the level here is at least the unlock (levels.rs `code_level`), and no grace covers it
+    levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "approve-code", &d, false, p, &title, &reason)).await?;
     let k = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key."))?;
     crate::services::sign_template(&k, APPROVAL_KIND, &content, &[vec!["d".into(), d]])
 }
@@ -211,7 +212,7 @@ pub async fn passcode_set<R: Runtime>(app: AppHandle<R>, ring: State<'_, Keyring
     let (old, new) = (old.map(Zeroizing::new), new.map(Zeroizing::new));
     let path = passcode_path(&app)?;
     codes.check(&path, old.as_ref().map(|p| p.as_str()))?;
-    ring.confirm(&app, "passcode", "passcode", false, "Your passcode", "Change the passcode Parachute asks for what you set to need it").await?;
+    ring.confirm(&app, "passcode", "passcode", false, false, "Your passcode", "Change the passcode Parachute asks for what you set to need it").await?;
     set(&path, &codes, old.as_ref().map(|p| p.as_str()), new.as_ref().map(|p| p.as_str()))
 }
 

@@ -922,3 +922,42 @@ fn unis_verifier_accepts_the_answer() {
     let (ok, said) = run(&ev2, &out[0].wrap, &one_time, &w.me.public_key(), "approve", Some(&dek));
     assert!(!ok && said.contains("not signed by Aaron"), "the verifier took an answer sealed by another key: {said}");
 }
+
+#[test]
+fn approve_all_takes_open_routine_cards_only_and_refuses_the_whole_batch_otherwise() {
+    let w = world();
+    let dir = TempDir::new();
+    let (a, _) = fields(&w, "pages-deploy", "routine", 600, 1);
+    let (b, _) = fields(&w, "r2-read", "routine", 600, 1);
+    let (p, _) = fields(&w, "cloudflare-dns", "powerful", 600, 1);
+    let (ea, eb, ep) = (card(&w.uni, &a), card(&w.uni, &b), card(&w.uni, &p));
+    let (va, vb, vp) = (view_of(&w, &ea), view_of(&w, &eb), view_of(&w, &ep));
+    let (ra, rb, rp) = (rid_of(&a), rid_of(&b), rid_of(&p));
+    // open rows are what the batch may name
+    assert_eq!(open_rids(&va, NOW), ra);
+    assert!(open_rids(&va, NOW + 10_000).is_empty(), "an expired row isn't open");
+    // two routine cards: one summary for the one unlock, both cards' words in it
+    let (title, reason) = batch_summary(&[(&va, &ra), (&vb, &rb)], NOW).unwrap();
+    assert_eq!(title, "Approve 2 of Uni's requests");
+    assert!(reason.contains("pages-deploy") && reason.contains("r2-read"), "{reason}");
+    // a powerful card is never batched: the whole batch is refused before anything is asked
+    let e = batch_summary(&[(&va, &ra), (&vp, &rp)], NOW).unwrap_err();
+    assert_eq!(e.to_string(), "a powerful request is approved by itself, with its own unlock");
+    // a refused card, a card named twice, a row not on the card, none, or too many: refused whole
+    let forged = view_of(&w, &card(&Keys::generate(), &b));
+    assert!(batch_summary(&[(&va, &ra), (&forged, &rb)], NOW).is_err());
+    assert!(batch_summary(&[(&va, &ra), (&va, &ra)], NOW).is_err());
+    assert!(batch_summary(&[(&va, &["9".repeat(32)])], NOW).is_err());
+    assert!(batch_summary(&[(&va, &[])], NOW).is_err());
+    assert!(batch_summary(&[], NOW).is_err());
+    let many: Vec<(&CardView, &[String])> = (0..=BATCH_MAX).map(|_| (&va, ra.as_slice())).collect();
+    assert!(batch_summary(&many, NOW).is_err());
+    // once answered, a card's row is no longer open: a second batch naming it is refused
+    for (ev, rids) in [(&ea, &ra), (&eb, &rb)] {
+        assert_eq!(prepare_answer(&w.approval(), &w.trusted(), ev, Decision::Approve, rids, dir.path(), NOW).unwrap().len(), 1);
+    }
+    let answers = Answers::load(dir.path()).unwrap();
+    let va2 = view(&ea, &w.trusted(), &w.seal, &answers, NOW);
+    assert!(open_rids(&va2, NOW).is_empty());
+    assert_eq!(batch_summary(&[(&va2, &ra)], NOW).unwrap_err().to_string(), "a request in it isn't open now");
+}

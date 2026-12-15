@@ -126,26 +126,29 @@ impl KeyringState {
     }
 
     /// The device unlock before an approval. `routine`: a grace earned by this applet (`subject`) may cover it; else
-    /// it always asks. Returns whether a grace covered it (the shell then says so over the applet). `what`: the card or
-    /// request, for the cooldown after a cancel.
-    /// Refused while Parachute is locked (the idle lock, levels.rs): only its own unlock opens it.
-    pub async fn confirm<R: Runtime>(&self, app: &AppHandle<R>, subject: &str, what: &str, routine: bool, title: &str, reason: &str) -> Result<bool, Refusal> {
+    /// it always asks. A grace covers it only after the person pressed Approve on the shell's own sheet (`pressed`):
+    /// without, it is refused `needs_press` (levels.rs), so nothing passes with nothing on screen. Returns whether a
+    /// grace covered it (the shell then says so over the applet). `what`: the card or request, for the cooldown after a
+    /// cancel. Refused while Parachute is locked (the idle lock, levels.rs): only its own unlock opens it.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn confirm<R: Runtime>(&self, app: &AppHandle<R>, subject: &str, what: &str, routine: bool, pressed: bool, title: &str, reason: &str) -> Result<bool, Refusal> {
         if let Some(levels) = app.try_state::<crate::levels::LevelsState>() {
             if levels.locked(app).await? {
                 return Err(no("locked", "Parachute is locked. Unlock it first."));
             }
         }
-        self.ask(app, subject, what, routine, title, reason).await
+        self.ask(app, subject, what, routine, pressed, title, reason).await
     }
 
     /// The unlock itself, as `confirm` asks it (the idle lock's own unlock calls this).
-    pub async fn ask<R: Runtime>(&self, app: &AppHandle<R>, subject: &str, what: &str, routine: bool, title: &str, reason: &str) -> Result<bool, Refusal> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ask<R: Runtime>(&self, app: &AppHandle<R>, subject: &str, what: &str, routine: bool, pressed: bool, title: &str, reason: &str) -> Result<bool, Refusal> {
         if self.cooling(what) {
             return Err(no("refused", "That was just cancelled. Try again in a moment."));
         }
         let _one = self.unlocking.try_lock().map_err(|_| no("refused", "A device unlock is already showing."))?;
-        if routine && self.graced(subject, platform::epoch(app).await) {
-            return Ok(true);
+        if let Some(covered) = covered(routine && self.graced(subject, platform::epoch(app).await), pressed) {
+            return covered;
         }
         match platform::unlock(app, title, reason).await {
             Ok(()) => {
@@ -159,6 +162,16 @@ impl KeyringState {
                 Err(no("unlock", m))
             }
         }
+    }
+}
+
+/// A grace's part in an unlock: None when no grace holds (the unlock is asked); else covered only after a press on the
+/// shell's own sheet, refused `needs_press` without one (nothing passes with nothing on screen, T-765 T3).
+pub fn covered(graced: bool, pressed: bool) -> Option<Result<bool, Refusal>> {
+    match (graced, pressed) {
+        (false, _) => None,
+        (true, true) => Some(Ok(true)),
+        (true, false) => Some(Err(crate::levels::needs_press())),
     }
 }
 
@@ -367,7 +380,7 @@ pub async fn keyring_make_approval<R: Runtime>(app: AppHandle<R>, keys: State<'_
 /// Remove the separate approval key (the everyday key is the approval key again), after the device unlock.
 #[tauri::command]
 pub async fn keyring_remove_approval<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>) -> Result<KeyringStatus, Refusal> {
-    ring.confirm(&app, "settings", "remove-approval-key", false, "Remove the approval key", "Remove this device's approval key. Everything Uni sealed to it must be sealed again.").await?;
+    ring.confirm(&app, "settings", "remove-approval-key", false, false, "Remove the approval key", "Remove this device's approval key. Everything Uni sealed to it must be sealed again.").await?;
     {
         let mut slot = ring.approval.lock().await;
         store::clear_which(&app, Which::Approval).await.map_err(|m| no("storage", m))?;
@@ -403,7 +416,7 @@ pub async fn approvers_add<R: Runtime>(app: AppHandle<R>, ring: State<'_, Keyrin
 pub async fn add_approver<R: Runtime>(app: &AppHandle<R>, ring: &KeyringState, name: &str, key: &PublicKey) -> Result<Vec<Approver>, Refusal> {
     let list = with_approver(approvers(app)?, name, key)?;
     let npub = key.to_bech32().unwrap_or_else(|_| key.to_hex());
-    ring.confirm(app, "settings", "approvers", false, "Trust a key for approvals", &format!("Let {} ({npub}) ask this device for approvals and secrets.", name.trim())).await?;
+    ring.confirm(app, "settings", "approvers", false, false, "Trust a key for approvals", &format!("Let {} ({npub}) ask this device for approvals and secrets.", name.trim())).await?;
     crate::services::write_json(&approvers_path(app)?, &list).map_err(|_| no("storage", "The list couldn't be kept."))?;
     Ok(list)
 }
@@ -421,7 +434,7 @@ pub async fn approvers_remove<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
     if list.len() == before {
         return Ok(list);
     }
-    ring.confirm(&app, "settings", "approvers", false, "Stop trusting a key", "Stop answering approvals and secret requests from this key.").await?;
+    ring.confirm(&app, "settings", "approvers", false, false, "Stop trusting a key", "Stop answering approvals and secret requests from this key.").await?;
     crate::services::write_json(&approvers_path(&app)?, &list).map_err(|_| no("storage", "The list couldn't be kept."))?;
     ring.end_grace();
     Ok(list)
@@ -430,6 +443,15 @@ pub async fn approvers_remove<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grace_covers_an_unlock_only_after_a_press_on_the_shells_sheet() {
+        // no grace: the unlock is asked, press or not
+        assert!(covered(false, false).is_none() && covered(false, true).is_none());
+        // a grace with the press: covered; without: the typed refusal that opens the sheet (T-765 T3)
+        assert_eq!(covered(true, true).map(|r| r.unwrap()), Some(true));
+        assert_eq!(covered(true, false).map(|r| r.unwrap_err().code), Some(crate::levels::NEEDS_PRESS));
+    }
 
     #[test]
     fn a_card_offers_to_trust_only_a_key_its_grant_names_and_the_device_lacks() {

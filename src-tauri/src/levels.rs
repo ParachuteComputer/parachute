@@ -216,23 +216,37 @@ pub fn lowering_level(passcode_kept: bool) -> Level {
     if passcode_kept { Level::Passcode } else { Level::Unlock }
 }
 
+/// The refusal of an approval that would otherwise pass with nothing on screen (level `none`, or inside a grace),
+/// when no press on Parachute's own sheet confirmed it (T-765 T3). The shell opens its approval sheet on this code and
+/// asks again with `pressed` once the person pressed Approve there. Decided here, never predicted on the web side, so a
+/// grace can't begin or end between a check there and this gate.
+pub const NEEDS_PRESS: &str = "needs_press";
+
+pub fn needs_press() -> Refusal {
+    no(NEEDS_PRESS, "Press Approve on Parachute's sheet first.")
+}
+
 /// What an action at `level` asks, in order: this device's passcode (checked here, every time), then the device
-/// unlock (`unlock`: keyring.rs `confirm`, where a grace may cover a routine one). `none` asks nothing. A passcode
-/// level on a device with no passcode is refused: the unlock alone never stands in for it. Whether a grace covered it.
-pub async fn pass<F, Fut>(level: Level, passcode: &Path, codes: &PasscodeState, typed: Option<&str>, unlock: F) -> Result<bool, Refusal>
+/// unlock (`unlock`: keyring.rs `confirm`, where a grace may cover a routine one). `none` shows nothing, so it passes
+/// only with `pressed` (the person's press on the shell's own sheet), else `needs_press`. A passcode level on a device
+/// with no passcode is refused: the unlock alone never stands in for it. `unlock` is told whether a deliberate act
+/// came first (`pressed`, or the passcode just typed) so a grace covers it only then. Whether a grace covered it.
+pub async fn pass<F, Fut>(level: Level, passcode: &Path, codes: &PasscodeState, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
 where
-    F: FnOnce() -> Fut,
+    F: FnOnce(bool) -> Fut,
     Fut: Future<Output = Result<bool, Refusal>>,
 {
     match level {
-        Level::None => Ok(false),
-        Level::Unlock => unlock().await,
+        Level::None if pressed => Ok(false),
+        Level::None => Err(needs_press()),
+        Level::Unlock => unlock(pressed).await,
         Level::Passcode => {
             if !crate::approve::passcode_kept(passcode)? {
                 return Err(no("passcode_unset", "This asks your passcode, and this device has none yet: set one in Settings → Security."));
             }
             codes.check(passcode, typed)?;
-            unlock().await
+            // the passcode typed on the shell's sheet is the deliberate act: a grace on the unlock then doesn't ask more
+            unlock(true).await
         }
     }
 }
@@ -409,9 +423,9 @@ impl LevelsState {
 
     /// The gate every leveled action goes through: refused while Parachute is locked, then `pass` (the passcode this
     /// device keeps, when the level asks it; then `unlock`). Whether a grace covered the unlock.
-    pub async fn gate<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, level: Level, typed: Option<&str>, unlock: F) -> Result<bool, Refusal>
+    pub async fn gate<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, level: Level, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
     where
-        F: FnOnce() -> Fut,
+        F: FnOnce(bool) -> Fut,
         Fut: Future<Output = Result<bool, Refusal>>,
     {
         if self.locked(app).await? {
@@ -419,7 +433,7 @@ impl LevelsState {
         }
         let path = data_dir(app)?.join(crate::approve::PASSCODE_FILE);
         let codes = app.try_state::<PasscodeState>().ok_or_else(|| no("storage", "The passcode isn't ready."))?;
-        pass(level, &path, &codes, typed, unlock).await
+        pass(level, &path, &codes, typed, pressed, unlock).await
     }
 
     /// Whether Parachute is locked now (keyring.rs refuses every unlock-gated call meanwhile). An unreadable levels
@@ -490,7 +504,7 @@ pub async fn levels_lower<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyStat
     let passcode = passcode.map(Zeroizing::new);
     let level = lowering_level(crate::approve::passcode_kept(&data_dir(&app)?.join(crate::approve::PASSCODE_FILE))?);
     let reason = format!("Change how careful Parachute is on every device of yours: {}", plain(next));
-    levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || ring.confirm(&app, "settings", "levels", false, "Change your security", &reason)).await?;
+    levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "settings", "levels", false, p, "Change your security", &reason)).await?;
     let k = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key."))?;
     let ev = crate::services::sign_template(&k, APPROVAL_KIND, &content, &[vec!["d".into(), d]])?;
     levels.set(&app, next, ev.created_at.as_secs(), None).await?;
@@ -520,7 +534,7 @@ pub async fn idle_touch<R: Runtime>(app: AppHandle<R>, levels: State<'_, LevelsS
 /// Open Parachute again after the idle lock: the device unlock, always (no grace).
 #[tauri::command]
 pub async fn idle_unlock<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>) -> Result<Status, Refusal> {
-    ring.ask(&app, "idle", "idle", false, "Open Parachute", "Unlock to open Parachute").await?;
+    ring.ask(&app, "idle", "idle", false, false, "Open Parachute", "Unlock to open Parachute").await?;
     {
         let mut g = levels.0.lock().await;
         // the native gap of the quiet time before is spent here: it was what locked it
@@ -628,6 +642,30 @@ mod tests {
         Ok(false)
     }
 
+    #[tokio::test]
+    async fn nothing_passes_silently_without_a_press_on_the_shells_sheet() {
+        let (none, s) = passcode_at(None);
+        let asked = std::cell::Cell::new(false);
+        // level none shows nothing: refused with the typed code until the sheet's Approve was pressed
+        let e = pass(Level::None, &none, &s, None, false, |_| yes(&asked)).await.unwrap_err();
+        assert_eq!(e.code, NEEDS_PRESS);
+        assert!(!asked.get());
+        assert!(!pass(Level::None, &none, &s, None, true, |_| yes(&asked)).await.unwrap());
+        assert!(!asked.get(), "the press is the one act: no unlock asked at none");
+        // the unlock level hands the press on, so a grace there can tell (keyring.rs `covered`)
+        let told = std::cell::Cell::new(None);
+        pass(Level::Unlock, &none, &s, None, false, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
+        assert_eq!(told.get(), Some(false));
+        pass(Level::Unlock, &none, &s, None, true, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
+        assert_eq!(told.get(), Some(true));
+        // a passcode typed on the shell's sheet is the deliberate act: the unlock after it is told so
+        let (p, s2) = passcode_at(Some("garden-gate"));
+        pass(Level::Passcode, &p, &s2, Some("garden-gate"), false, |x| { told.set(Some(x)); yes(&asked) }).await.unwrap();
+        assert_eq!(told.get(), Some(true));
+        // and a press never stands in for the passcode
+        assert_eq!(pass(Level::Passcode, &p, &s2, None, true, |_| yes(&asked)).await.unwrap_err().code, "passcode");
+    }
+
     fn passcode_at(code: Option<&str>) -> (PathBuf, PasscodeState) {
         let d = std::env::temp_dir().join(format!("parachute-levels-{}-{}", std::process::id(), nostr::secp256k1::rand::random::<u64>()));
         std::fs::create_dir_all(&d).unwrap();
@@ -644,27 +682,27 @@ mod tests {
         let (p, s) = passcode_at(Some("garden-gate"));
         let unlocked = std::cell::Cell::new(false);
         // the unlock would pass; without the passcode, or with a wrong one, it isn't even asked
-        let e = pass(Level::Passcode, &p, &s, None, || yes(&unlocked)).await.unwrap_err();
+        let e = pass(Level::Passcode, &p, &s, None, false, |_| yes(&unlocked)).await.unwrap_err();
         assert_eq!(e.code, "passcode");
         assert!(!unlocked.get());
-        assert_eq!(pass(Level::Passcode, &p, &s, Some("garden-gat"), || yes(&unlocked)).await.unwrap_err().code, "passcode");
+        assert_eq!(pass(Level::Passcode, &p, &s, Some("garden-gat"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode");
         assert!(!unlocked.get());
         // the passcode, then the unlock
-        pass(Level::Passcode, &p, &s, Some("garden-gate"), || yes(&unlocked)).await.unwrap();
+        pass(Level::Passcode, &p, &s, Some("garden-gate"), false, |_| yes(&unlocked)).await.unwrap();
         assert!(unlocked.get());
         // the passcode alone isn't enough either: a refused unlock refuses
-        let e = pass(Level::Passcode, &p, &s, Some("garden-gate"), || async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
+        let e = pass(Level::Passcode, &p, &s, Some("garden-gate"), false, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
         assert_eq!(e.code, "unlock");
         // a device with no passcode can't pass a passcode level with its unlock
         let (none, s2) = passcode_at(None);
         let unlocked = std::cell::Cell::new(false);
-        assert_eq!(pass(Level::Passcode, &none, &s2, Some("anything"), || yes(&unlocked)).await.unwrap_err().code, "passcode_unset");
+        assert_eq!(pass(Level::Passcode, &none, &s2, Some("anything"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode_unset");
         assert!(!unlocked.get());
         // the unlock level asks only the unlock; none asks nothing
-        pass(Level::Unlock, &none, &s2, None, || yes(&unlocked)).await.unwrap();
+        pass(Level::Unlock, &none, &s2, None, false, |_| yes(&unlocked)).await.unwrap();
         assert!(unlocked.get());
         let asked = std::cell::Cell::new(false);
-        pass(Level::None, &none, &s2, None, || yes(&asked)).await.unwrap();
+        pass(Level::None, &none, &s2, None, true, |_| yes(&asked)).await.unwrap();
         assert!(!asked.get());
     }
 

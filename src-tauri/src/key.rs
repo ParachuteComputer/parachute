@@ -254,7 +254,7 @@ pub async fn secret_gate<R: Runtime>(
     let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
     let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
     levels
-        .gate(app, level, passcode, || ring.confirm(app, ask.subject, ask.subject, false, ask.title, &ask.reason))
+        .gate(app, level, passcode, false, |p| ring.confirm(app, ask.subject, ask.subject, false, p, ask.title, &ask.reason))
         .await
         // the unlock's own words are for approvals ("nothing was sent"): say what didn't happen here
         .map(|_| ())
