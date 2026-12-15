@@ -38,9 +38,10 @@ test("writing the theme note restyles the shell and the frame while the app runs
   await expect.poll(() => frameBg(page)).toBe(SAGE);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pad").trim())).toBe("20px");
 
-  // a value that doesn't read is the built-in one; the rest stand
+  // a value that doesn't read is the built-in one (clamped to AA against SAGE ground); the rest stand
   await api(hubState(), "PATCH", `notes/${note.id}`, { metadata: { theme: { ...THEME, colors: { ...THEME.colors, accent: "url(https://example.invalid/x.png)" } } }, if_updated_at: note.updatedAt });
-  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toBe("#bf4a2a");
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent-solid").trim())).toBe("#bf4a2a");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toBe("#ba4525");
   expect(await shellBg(page)).toBe(SAGE);
 
   await api(hubState(), "DELETE", `notes/${note.id}`);
@@ -132,3 +133,36 @@ test("Settings → Look exposes 6 semantic dials, live kit parts preview, and Da
   await expect(daylight).toHaveAttribute("aria-checked", "false");
   await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
 });
+
+test("a hostile personal theme is clamped to read, and the sheet and the way to Settings stay on the safe palette in its dark (T-798)", async ({ page }) => {
+  await page.goto(`/v/${VAULT}?with=vault`);
+  await expect(ui(page).getByRole("list", { name: "Notes" })).toBeVisible();
+  // light scheme, a dark ground, and ink that can't be read on it: the page draws dark, so the safe cards are dark too
+  await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { scheme: "light", colors: { bg: "#0f172a", text: "#111111" } } } });
+  await expect.poll(() => shellBg(page)).toBe("rgb(15, 23, 42)");
+  const read = () => page.evaluate(() => {
+    const lum = (c: string) => { const [r, g, b] = (c.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number).map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const sheet = document.createElement("section");
+    sheet.className = "sheet";
+    sheet.textContent = "Allow?";
+    document.body.appendChild(sheet);
+    const s = getComputedStyle(sheet), b = getComputedStyle(document.body);
+    const out = { scheme: s.colorScheme, source: document.documentElement.dataset.themeSource, pageRatio: ratio(b.color, b.backgroundColor), sheetBg: s.backgroundColor, sheetRatio: ratio(s.color, s.backgroundColor),
+      safeGround: getComputedStyle(document.documentElement).getPropertyValue("--safe-surface").trim(), settingsBg: (() => { const el = document.querySelector(".home-bar-settings:not([aria-current=page])"); return el ? getComputedStyle(el).backgroundColor : null; })() };
+    sheet.remove();
+    return out;
+  });
+  await expect.poll(async () => (await read()).pageRatio).toBeGreaterThanOrEqual(4.5);
+  const r = await read();
+  expect(r.source).toBe("vault");
+  expect(r.scheme).toBe("dark");
+  expect(r.sheetRatio).toBeGreaterThanOrEqual(4.5);
+  expect(lumOf(r.sheetBg)).toBeLessThan(0.2); // dark safe card under a dark-drawn theme, not a white one
+  if (r.settingsBg) expect(lumOf(r.settingsBg)).toBeLessThan(0.2);
+});
+
+function lumOf(c: string): number {
+  const [r, g, b] = (c.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}

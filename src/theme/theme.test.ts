@@ -22,6 +22,7 @@ import {
   withAccent,
   withTodays,
 } from "./theme";
+import { parseColor, parseHex, rgbToOklch } from "./derive";
 import { THEME_KEY, _resetThemeStoreForTest, tokensNow, themeNow } from "./store";
 
 describe("the theme record", () => {
@@ -285,10 +286,20 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     expect(tokensOf({ ...DEFAULT_THEME, density: "compact" }, false).radius).toBe("8px");
   });
 
-  it("audits what is drawn: a record's own colours are in the contrast audit, not only the derived ones", () => {
-    const t = fromV1({ look: "paper", scheme: "light", colors: { text: "#cccccc" } });
-    const failing = auditContrast(deriveFromTheme(t, false)).filter((c) => !c.pass).map((c) => c.name);
-    expect(failing).toContain("ink on ground");
+  it("audits what is drawn: a record's own colours are audited and clamped to WCAG AA", () => {
+    const lowContrast = fromV1({ look: "paper", scheme: "light", colors: { text: "#cccccc" } });
+    // Unclamped override fails ink-on-ground contrast (proves overrides are audited, not ignored)
+    const unclampedFailing = auditContrast(deriveFromTheme(lowContrast, false, { clamp: false })).filter((c) => !c.pass).map((c) => c.name);
+    expect(unclampedFailing).toContain("ink on ground");
+    // Default path clamps low-contrast overrides so every check passes >= AA
+    const clamped = deriveFromTheme(lowContrast, false);
+    expect(auditContrast(clamped).every((c) => c.pass)).toBe(true);
+    // Already-accessible overrides stay untouched and are audited verbatim
+    const accessible = fromV1({ look: "paper", scheme: "light", colors: { text: "#2b2118" } });
+    const derived = deriveFromTheme(accessible, false);
+    expect(derived.colors.ink).toBe("#2b2118");
+    expect(auditContrast(derived).find((c) => c.name === "ink on ground")?.fg).toBe("#2b2118");
+    expect(auditContrast(derived).every((c) => c.pass)).toBe(true);
   });
 
   it("withLook switches between paper and ink while preserving user choices", () => {
@@ -457,5 +468,202 @@ describe("store integration with legacy localStorage", () => {
     expect(() => themeNow()).not.toThrow();
     expect(() => tokensNow()).not.toThrow();
     expect(tokensNow()["radius-control"]).toBe("10px");
+  });
+});
+
+describe("personal-theme color override contrast clamping (T-798)", () => {
+  const hueDistance = (a: string, b: string) => {
+    const ha = rgbToOklch(parseHex(a)!).h;
+    const hb = rgbToOklch(parseHex(b)!).h;
+    const diff = Math.abs(ha - hb) % 360;
+    return Math.min(diff, 360 - diff);
+  };
+
+  it("clamps adversarial low-contrast light overrides so every auditContrast check passes AA", () => {
+    const cases: Array<{ label: string; raw: Record<string, unknown> }> = [
+      {
+        label: "white text/muted/accent/danger on white bg",
+        raw: {
+          look: "paper",
+          scheme: "light",
+          accent: "terracotta",
+          colors: { bg: "#ffffff", surface: "#ffffff", text: "#ffffff", muted: "#f4f4f4", accent: "#ffff00", danger: "#ffefef" },
+        },
+      },
+      {
+        label: "yellow text and muted on paper",
+        raw: {
+          look: "paper",
+          scheme: "light",
+          colors: { text: "#ffff00", muted: "#ffee55" },
+        },
+      },
+      {
+        label: "invisible danger matching paper ground",
+        raw: {
+          look: "paper",
+          scheme: "light",
+          colors: { danger: "#fbf7ef" },
+        },
+      },
+      {
+        label: "translucent near-invisible text and danger",
+        raw: {
+          look: "paper",
+          scheme: "light",
+          colors: { text: "rgb(0 0 0 / 0.05)", muted: "#00000010", danger: "rgba(180, 30, 30, 0.08)" },
+        },
+      },
+      {
+        label: "dark bg override on light theme without surface override",
+        raw: {
+          look: "paper",
+          scheme: "light",
+          colors: { bg: "#0f172a" },
+        },
+      },
+      {
+        label: "conflicting dark bg and light surface with grey text",
+        raw: {
+          look: "paper",
+          scheme: "light",
+          colors: { bg: "#333333", surface: "#cccccc", text: "#888888", muted: "#777777", danger: "#998888" },
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const derived = deriveFromTheme(fromV1(c.raw), false);
+      const checks = auditContrast(derived);
+      expect(checks).toHaveLength(18);
+      const failures = checks.filter((x) => !x.pass);
+      expect(
+        failures.map((f) => `${f.name}: ${f.ratio}:1 < ${f.min}:1 (${f.fg} on ${f.bg})`),
+        c.label,
+      ).toEqual([]);
+    }
+  });
+
+  it("clamps adversarial low-contrast dark overrides (near-black on ink, dark accent/danger) to AA", () => {
+    const t = fromV1({
+      look: "ink",
+      scheme: "dark",
+      accent: "slate",
+      dark: {
+        text: "#15171c",
+        muted: "#22262e",
+        accent: "#1d2230",
+        danger: "#2b1010",
+      },
+    });
+    const derived = deriveFromTheme(t, true);
+    const failures = auditContrast(derived).filter((c) => !c.pass);
+    expect(failures.map((f) => `${f.name}: ${f.ratio}:1 < ${f.min}:1 (${f.fg} on ${f.bg})`)).toEqual([]);
+  });
+
+  it("preserves user hue intent when clamping lightness", () => {
+    // Pale pink danger on white -> darkened red-family hue, not replaced with unrelated color
+    const lightDanger = deriveFromTheme(fromV1({ look: "paper", scheme: "light", colors: { bg: "#ffffff", surface: "#ffffff", danger: "#ff9999" } }), false);
+    expect(auditContrast(lightDanger).every((c) => c.pass)).toBe(true);
+    expect(hueDistance(lightDanger.colors.danger, "#ff9999")).toBeLessThan(15);
+
+    // Dark blue text on dark navy -> lightened blue-family hue
+    const darkText = deriveFromTheme(fromV1({ look: "ink", scheme: "dark", dark: { bg: "#0f172a", surface: "#1e293b", text: "#1e3a8a" } }), true);
+    expect(auditContrast(darkText).every((c) => c.pass)).toBe(true);
+    expect(hueDistance(darkText.colors.ink, "#1e3a8a")).toBeLessThan(15);
+  });
+
+  it("leaves already-accessible custom light, dark, and non-hex palettes completely untouched", () => {
+    const lightColors = {
+      bg: "#f4f1ea",
+      surface: "#ffffff",
+      text: "#1c1917",
+      muted: "#57534e",
+      line: "#d6d3d1",
+      accent: "#1d4ed8",
+      danger: "#b91c1c",
+    };
+    const lightDerived = deriveFromTheme(fromV1({ look: "paper", scheme: "light", accent: "slate", colors: lightColors }), false);
+    expect(auditContrast(lightDerived).every((c) => c.pass)).toBe(true);
+    expect(lightDerived.colors.ground).toBe(lightColors.bg);
+    expect(lightDerived.colors.surface).toBe(lightColors.surface);
+    expect(lightDerived.colors.ink).toBe(lightColors.text);
+    expect(lightDerived.colors.inkMuted).toBe(lightColors.muted);
+    expect(lightDerived.colors.line).toBe(lightColors.line);
+    expect(lightDerived.colors.accent).toBe(lightColors.accent);
+    expect(lightDerived.colors.danger).toBe(lightColors.danger);
+
+    const darkColors = {
+      bg: "#0f172a",
+      surface: "#1e293b",
+      text: "#f8fafc",
+      muted: "#cbd5e1",
+      line: "#334155",
+      accent: "#38bdf8",
+      danger: "#f87171",
+    };
+    const darkDerived = deriveFromTheme(fromV1({ look: "ink", scheme: "dark", accent: "slate", dark: darkColors }), true);
+    expect(auditContrast(darkDerived).every((c) => c.pass)).toBe(true);
+    expect(darkDerived.colors.ground).toBe(darkColors.bg);
+    expect(darkDerived.colors.surface).toBe(darkColors.surface);
+    expect(darkDerived.colors.ink).toBe(darkColors.text);
+    expect(darkDerived.colors.inkMuted).toBe(darkColors.muted);
+    expect(darkDerived.colors.line).toBe(darkColors.line);
+    expect(darkDerived.colors.accent).toBe(darkColors.accent);
+    expect(darkDerived.colors.danger).toBe(darkColors.danger);
+
+    // Accessible non-hex CSS color syntax (rgb/hsl/oklch) passes through untouched and passes auditContrast
+    const fnDerived = deriveFromTheme(
+      fromV1({
+        look: "paper",
+        scheme: "light",
+        accent: "slate",
+        colors: { text: "rgb(28, 25, 23)", muted: "hsl(25deg 5% 32%)", danger: "oklch(0.45 0.16 25)" },
+      }),
+      false,
+    );
+    expect(auditContrast(fnDerived).every((c) => c.pass)).toBe(true);
+    expect(fnDerived.colors.ink).toBe("rgb(28, 25, 23)");
+    expect(fnDerived.colors.inkMuted).toBe("hsl(25deg 5% 32%)");
+    expect(fnDerived.colors.danger).toBe("oklch(0.45 0.16 25)");
+  });
+
+  it("draws a see-through ground or surface as the opaque colour it was measured as", () => {
+    const d = deriveFromTheme(fromV1({ look: "paper", scheme: "light", colors: { bg: "rgb(0 0 0 / 0.5)", surface: "#ffffff00" } }), false);
+    expect(d.colors.ground).toMatch(/^#[0-9a-f]{6}$/);
+    expect(d.colors.surface).toMatch(/^#[0-9a-f]{6}$/);
+    expect(auditContrast(d).every((c) => c.pass)).toBe(true);
+  });
+
+  it("does not vouch for colour syntax browsers drop (legacy hsl without %, mixed legacy rgb)", () => {
+    expect(parseColor("hsl(220, 20, 18)")).toBeNull();
+    expect(parseColor("rgb(50%, 0, 0)")).toBeNull();
+    expect(parseColor("hsl(220 20 18)")).not.toBeNull(); // the modern form takes bare numbers
+    const d = deriveFromTheme(fromV1({ look: "ink", scheme: "dark", dark: { surface: "hsl(220, 20, 18)", text: "hsl(0, 0, 95)" } }), true);
+    expect(d.colors.surface).not.toBe("hsl(220, 20, 18)");
+    expect(d.colors.ink).not.toBe("hsl(0, 0, 95)");
+    expect(auditContrast(d).every((c) => c.pass)).toBe(true);
+  });
+});
+
+describe("the clamp holds for any palette an agent might write (T-798)", () => {
+  // a seeded walk through random overrides, mid-tones and see-through values included: every audited pair passes
+  it("passes every auditContrast pair over 6000 random override sets, light and dark", () => {
+    let seed = 798;
+    const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const hex = () => "#" + Array.from({ length: 3 }, () => Math.floor(rnd() * 256).toString(16).padStart(2, "0")).join("") + (rnd() < 0.15 ? Math.floor(rnd() * 256).toString(16).padStart(2, "0") : "");
+    const keys = ["bg", "surface", "text", "muted", "accent", "danger"] as const;
+    const failures: string[] = [];
+    for (let i = 0; i < 6000; i++) {
+      const o: Record<string, string> = {};
+      for (const k of keys) if (rnd() < 0.6) o[k] = hex();
+      const scheme = (["light", "dark", "system"] as const)[Math.floor(rnd() * 3)];
+      const systemDark = rnd() < 0.5;
+      const look = rnd() < 0.5 ? "paper" : "ink";
+      const d = deriveFromTheme(fromV1({ look, scheme, colors: o, dark: o }), systemDark);
+      const bad = auditContrast(d).filter((c) => !c.pass);
+      if (bad.length) failures.push(`${JSON.stringify({ look, scheme, systemDark, o })}: ${bad.map((b) => `${b.name} ${b.ratio}`).join(", ")}`);
+    }
+    expect({ count: failures.length, first: failures.slice(0, 4) }).toEqual({ count: 0, first: [] });
   });
 });

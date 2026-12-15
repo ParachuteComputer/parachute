@@ -15,6 +15,7 @@ import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
 import { openBundleNow, subscribeSettings } from "../shell/homeSettings";
 import { registerVaultForgetter } from "../vault/forget";
+import { contrastRatio, parseColor } from "./derive";
 import {
   DEFAULT_THEME,
   MOTION_CSS,
@@ -130,8 +131,15 @@ export const effectiveThemeNow = (): Theme => {
   return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
 };
 
-/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, Settings escape hatch). */
-export const safeTokensNow = (): Tokens => safeTokensOf(!!darkQuery()?.matches, screenNow() === "daylight", hourHere);
+/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, sheets, Settings escape hatch).
+ *  Follows the active theme's resolved light/dark scheme so a dark personal/setup theme on a light OS gets dark safe
+ *  approval cards (and vice versa). */
+export const safeTokensNow = (drawn: Tokens = tokensNow()): Tokens => {
+  // the ground as drawn decides: a record may set a dark `bg` under a light scheme, and the clamp follows the ground
+  const ground = parseColor(drawn.ground)?.rgb;
+  const dark = ground ? contrastRatio(ground, { r: 1, g: 1, b: 1 }) > contrastRatio(ground, { r: 0, g: 0, b: 0 }) : !!darkQuery()?.matches;
+  return safeTokensOf(dark, screenNow() === "daylight", hourHere);
+};
 
 /** The full derived OKLCH theme model now (for contrast auditing & Settings → Look live readouts). */
 export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(), !!darkQuery()?.matches);
@@ -156,6 +164,8 @@ const SAFE_TOKEN_KEYS = [
   "ground", "surface", "fill", "tint", "ink", "ink-muted", "line", "line-strong",
   "card-border", "field-border", "accent", "accent-solid", "on-accent", "danger",
   "current-bg", "current-ink", "sans", "serif", "display", "mono",
+  "accent-fill", "accent-text", "ink-subtle", "seg-active-bg", "seg-active-ink", "meter-border",
+  "scheme", "tag-wants-bg", "tag-wants-ink", "bubble-mine", "bubble-mine-ink", "bubble-theirs", "bubble-theirs-ink", "bubble-border",
 ] as const;
 
 let followingBundles = false;
@@ -171,7 +181,7 @@ export function applyToDocument() {
   if (typeof document === "undefined") return;
   const now = themeNow();
   const t = tokensNow();
-  const safe = safeTokensNow();
+  const safe = safeTokensNow(t);
   const css = JSON.stringify([now.from, t, safe]);
   if (css === appliedCss) return;
   appliedCss = css;

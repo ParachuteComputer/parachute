@@ -23,8 +23,9 @@ controls):
 
 ## The note
 
-`Parachute/Theme` in your home vault, tagged `parachute-theme`. The theme sits in its `fields.theme` (on older vaults
-where fields are called `metadata`, in `metadata.theme`):
+`Parachute/Theme` in your home vault. On schema-34 vaults (`schema_version >= 34`), the record has type
+`parachute/theme` and its keys sit directly at the top level of `fields`. On older vaults, it is tagged
+`parachute-theme` and the keys sit under `fields.theme` (or `metadata.theme`):
 
 ```json
 {
@@ -54,7 +55,7 @@ where fields are called `metadata`, in `metadata.theme`):
 | `motion` | `flowing` (sheets rise and screens arrive briefly) or `still` (nothing moves). A device set to reduce motion, an e-paper screen, or Daylight is always still. |
 | `daylight` | `true` or `false` (default `false`; usually controlled per-device in Settings → Look). |
 | `fonts` | `display` (Fraunces), `serif` (Literata for reading prose), `sans` (Instrument Sans for UI), and `mono`. All three app faces are bundled locally with zero network fetches. |
-| `colors`, `dark` | Optional explicit palette overrides (`bg`, `surface`, `text`, `muted`, `line`, `accent`, `danger`) if written by an agent; untouched v1 default palettes are stripped on migration so existing users inherit OKLCH Paper cleanly. |
+| `colors`, `dark` | Optional explicit palette overrides (`bg`, `surface`, `text`, `muted`, `line`, `accent`, `danger`) if written by an agent; the app clamps `text`, `muted`, `accent` and `danger` to WCAG AA (`≥ 4.5:1` on `bg` and `surface`) and keeps what is drawn from them (button ink, washes, strong borders) at AA too, leaving colours that already pass untouched; a see-through `bg` or `surface` is drawn opaque. `line` is used as written. Untouched v1 default palettes are stripped on migration so existing users inherit OKLCH Paper cleanly. |
 
 Every key is optional. Anything omitted or malformed falls back to the built-in value, and legacy v1 theme notes
 (including deprecated `tokens` maps) migrate cleanly without errors via `fromV1()`. A color must be hex or
@@ -65,15 +66,42 @@ Every key is optional. Anything omitted or malformed falls back to the built-in 
 - **In the app:** Settings → Look. Six semantic dials (Look, Appearance, Accent, Corners, Density, Daylight) plus Motion,
   alongside a live preview built from real kit parts and a live WCAG AA contrast badge. Choosing any vault-synced dial
   copies the theme into your main vault on first change (copy-on-write). Daylight is kept on this device only.
-- **By your agent:** update `Parachute/Theme` with `fields.theme`, e.g. `{ "look": "ink", "accent": "sage", "density": "roomy" }`.
+- **By your agent:** read `Parachute/Theme` first and write back in the shape the vault uses — flat top-level `fields`
+  on a schema-34 vault (`type: "parachute/theme"`), or nested `fields.theme` on an older vault — e.g.
+  `{ "look": "ink", "accent": "sage", "density": "roomy" }`.
 
 The app follows the note live over WebSocket and keeps the last copy locally so it opens in your look even offline.
 
+## For your AI
+
+When the person asks to change how Parachute looks, read `Parachute/Theme` and update it directly — do not send them to
+Settings → Look to do it themselves.
+
+- **Match the vault's shape:** on a schema-34 vault (`parachute/theme`), write the keys directly at the top level of
+  `fields`. On an older vault (`parachute-theme`), write them under `fields.theme`. Read the existing record first and
+  keep its shape.
+- **What the record takes:** `look` (`paper` or `ink`), `scheme` (`system`, `light`, or `dark`), `accent` (one of the
+  six presets or any `#rrggbb` hex), `corners` (`sharp`, `soft`, or `round`), `density` (`compact`, `regular`, or
+  `roomy`), `motion` (`flowing` or `still`), `daylight` (boolean), `fonts` (local family names only, no `url()`), and
+  optional `colors` / `dark` overrides. There is no `tokens` map and no `almanac` or `book` look.
+- **Per-setup look:** to style only one setup, write a `theme` object on that setup's record (`Parachute/Setups/<id>`,
+  or `Parachute/Bundles/<id>` on older vaults) instead of changing `Parachute/Theme`.
+- **Applets:** default to the Parachute look (kit parts, no custom CSS). When the person asks for a custom style on a
+  specific applet, custom CSS is allowed under four rules:
+  1. **Daylight:** put custom colors (including overridden theme variables on `body`) inside
+     `:root:not([data-daylight="true"])`, so Daylight stays black on white.
+  2. **Still:** honor the theme's motion timing tokens or `still()`.
+  3. **No network:** embed any custom fonts or images as `data:` URLs (the frame CSP blocks network fetches).
+  4. **Light and dark:** pair light and dark values (`light-dark()`) and never mix a custom text color with a token
+     background (or vice versa).
+
 ## Bundle themes
 
-A bundle record (`Parachute/Bundles/<id>`, [NAVIGATION.md](NAVIGATION.md#setups)) may optionally include a `theme`
-object under `fields.bundle.theme` to style that bundle as its own world. It is validated through the exact same strict
-parser and sanitizer (`src/theme/theme.ts`) as `Parachute/Theme` — malformed values or CSS injection attempts are dropped.
+A setup record (`Parachute/Setups/<id>`, or `Parachute/Bundles/<id>` before T-734; [NAVIGATION.md](NAVIGATION.md#setups))
+may optionally include a `theme` object — at top-level `fields.theme` on a schema-34 `parachute/setup` or
+`parachute/bundle` record, or under `fields.setup.theme` (`fields.bundle.theme` on a bundle record) on older vaults — to style that setup as its own world. It is
+validated through the exact same strict parser, sanitizer, and WCAG AA contrast clamp (`src/theme/theme.ts`) as
+`Parachute/Theme` — malformed values or CSS injection attempts are dropped.
 
 Resolution order (lowest to highest priority):
 
@@ -84,9 +112,12 @@ Resolution order (lowest to highest priority):
 4. **Device-local screen and accessibility overrides** (Daylight e-paper mode via `SCREEN_KEY`, OS
    `prefers-reduced-motion`).
 
-**Inviolable safety surfaces:** permission/grant cards (`.grant-card`), confirmation sheets (`.sheet`), and the Settings
-escape hatch (`.home-bar-settings`, `main.settings`) always bind to guaranteed-contrast shell tokens (`--safe-*`), so a
-custom bundle theme can never make security prompts or Settings illegible.
+**Inviolable safety surfaces:** permission/grant cards (`.grant-card`), confirmation/approval sheets (`.sheet`), and the
+Settings escape hatch (`.home-bar-settings`) always bind to guaranteed-contrast shell tokens (`--safe-*`) under both
+setup themes (`[data-theme-source="bundle"]`) and personal vault themes (`[data-theme-source="vault"]`), following the
+active theme's resolved light or dark scheme. Under a setup theme, `main.settings` stays on `--safe-*` too; under a
+personal theme, `main.settings` stays in the personal theme so Settings → Look previews it live (kept legible by the
+WCAG AA contrast clamp).
 
 ## In an applet
 

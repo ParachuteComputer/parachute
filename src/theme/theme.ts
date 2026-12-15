@@ -29,14 +29,26 @@ import {
   DENSITY_SCALES,
   LOOK_NAMES,
   auditContrast,
+  clampInkAlphaContrast,
+  clampOklchContrast,
+  compositeOver,
+  contrastOver,
+  contrastRatio,
   derive,
+  oklchToRgb,
+  parseColor,
   parseHex,
+  quantizeRgb,
   rgbToHex,
+  rgbToOklch,
+  rgbaString,
   type AccentPresetKey,
   type Corners,
   type Density,
   type DerivedTheme,
   type LookName,
+  type ParsedColor,
+  type Rgb,
 } from "./derive";
 
 export {
@@ -493,11 +505,16 @@ export function themeFrom(metadata: unknown): Theme {
   return fromV1(t);
 }
 
+const BLACK_RGB: Rgb = { r: 0, g: 0, b: 0 };
+const WHITE_RGB: Rgb = { r: 1, g: 1, b: 1 };
+
 /** Derive the full OKLCH theme model for the given `Theme` and system dark-mode preference, with the record's own
- *  colour overrides (`colors` / `dark`, kept from v1 themes) laid over it, so what is audited is what is drawn.
- *  Daylight takes no overrides: it is black on white whatever the record says. */
-export function deriveFromTheme(theme: Theme, systemDark: boolean): DerivedTheme {
+ *  colour overrides (`colors` / `dark`) laid over it and clamped to WCAG AA (leaving already-passing overrides
+ *  untouched and preserving hue via OKLCH lightness adjustment). Daylight takes no overrides: it is black on white
+ *  whatever the record says. Pass `{ clamp: false }` in tests to inspect unclamped override contrast. */
+export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clamp?: boolean }): DerivedTheme {
   const dark = theme.scheme === "dark" || (theme.scheme === "system" && systemDark);
+  const clamp = opts?.clamp !== false;
   const d = derive({
     look: theme.look,
     appearance: dark ? "dark" : "light",
@@ -505,20 +522,235 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean): DerivedTheme
     corners: theme.corners,
     density: theme.density,
     daylight: theme.daylight,
+    clamp,
   });
   const o = d.daylight ? undefined : dark ? theme.dark : theme.colors;
   if (!o || !Object.keys(o).length) return d;
+
+  if (!clamp) {
+    return {
+      ...d,
+      colors: {
+        ...d.colors,
+        ground: o.bg ?? d.colors.ground,
+        surface: o.surface ?? d.colors.surface,
+        ink: o.text ?? d.colors.ink,
+        inkMuted: o.muted ?? d.colors.inkMuted,
+        line: o.line ?? d.colors.line,
+        accent: o.accent ?? d.colors.accent,
+        danger: o.danger ?? d.colors.danger,
+      },
+    };
+  }
+
+  const canvas = dark ? BLACK_RGB : WHITE_RGB;
+
+  // 1. Resolve ground and its actual luminance polarity (guarantees >= 4.58:1 exists towards anchorInk).
+  const rawGround = o.bg ?? d.colors.ground;
+  const parsedGround = parseColor(rawGround);
+  const groundRgb = parsedGround
+    ? (parsedGround.alpha < 1 ? compositeOver(parsedGround.rgb, parsedGround.alpha, canvas) : parsedGround.rgb)
+    : parseColor(d.colors.ground)!.rgb;
+  // a see-through ground is drawn as the colour it was measured as, so layers that stack it (body, bar) can't drift
+  const ground = !parsedGround ? d.colors.ground : parsedGround.alpha < 1 ? rgbToHex(groundRgb) : rawGround;
+  const groundIsDark = contrastRatio(WHITE_RGB, groundRgb) > contrastRatio(BLACK_RGB, groundRgb);
+  const dir: "darker" | "lighter" = groundIsDark ? "lighter" : "darker";
+  const anchorInk = groundIsDark ? WHITE_RGB : BLACK_RGB;
+
+  // 2. Resolve surface; leave untouched unless it clashes with ground's polarity so no shared AA ink could exist.
+  const rawSurface = o.surface ?? d.colors.surface;
+  const parsedSurface = parseColor(rawSurface);
+  let surfaceRgb = parsedSurface
+    ? (parsedSurface.alpha < 1 ? compositeOver(parsedSurface.rgb, parsedSurface.alpha, groundRgb) : parsedSurface.rgb)
+    : parseColor(d.colors.surface)!.rgb;
+  let surface = !parsedSurface ? d.colors.surface : parsedSurface.alpha < 1 ? rgbToHex(surfaceRgb) : rawSurface;
+  if (contrastRatio(anchorInk, surfaceRgb) < 4.5) {
+    if (o.surface) {
+      surfaceRgb = clampOklchContrast(rgbToOklch(surfaceRgb), [anchorInk], 4.5, groundIsDark ? "darker" : "lighter");
+    } else {
+      const gLch = rgbToOklch(groundRgb);
+      const lifted = { l: Math.min(1, gLch.l + (groundIsDark ? 0.047 : 0.02)), c: gLch.c, h: gLch.h };
+      surfaceRgb = clampOklchContrast(lifted, [anchorInk], 4.5, groundIsDark ? "darker" : "lighter");
+    }
+    surface = rgbToHex(surfaceRgb);
+  }
+  const surfacePair = [groundRgb, surfaceRgb] as const;
+
+  // Clamp a foreground color only when it fails minRatio against bgs; already-passing values stay verbatim.
+  const clampFg = (
+    override: string | undefined,
+    fallback: string,
+    bgs: readonly Rgb[],
+    minRatio: number,
+  ): { value: string; rgb: Rgb; parsed: ParsedColor } => {
+    const raw = override ?? fallback;
+    const parsed = parseColor(raw);
+    if (parsed && bgs.every((bg) => contrastOver(parsed, bg) >= minRatio)) {
+      const rgb = parsed.alpha < 1 ? compositeOver(parsed.rgb, parsed.alpha, bgs[0]) : parsed.rgb;
+      return { value: raw, rgb, parsed };
+    }
+    const seed = parsed ? rgbToOklch(parsed.rgb) : rgbToOklch(parseColor(fallback)!.rgb);
+    const clamped = clampOklchContrast(seed, bgs, minRatio, dir);
+    return { value: rgbToHex(clamped), rgb: clamped, parsed: { rgb: clamped, alpha: 1 } };
+  };
+
+  // 3. Clamp text, muted, danger, accent (>= 4.5:1) and inkSubtle (>= 3.0:1) against ground & surface.
+  const ink = clampFg(o.text, d.colors.ink, surfacePair, 4.5);
+  const inkMuted = clampFg(o.muted, d.colors.inkMuted, surfacePair, 4.5);
+  const danger = clampFg(o.danger, d.colors.danger, surfacePair, 4.5);
+  const accent = clampFg(o.accent, d.colors.accent, surfacePair, 4.5);
+  const inkSubtle = clampFg(undefined, d.colors.inkSubtle, surfacePair, 3.0);
+
+  // 4. Keep tonal fill compatible with ground, ink, and inkMuted (>= 4.5:1) without mutating passing text overrides.
+  const groundChanged = ground.trim().toLowerCase() !== d.colors.ground.toLowerCase();
+  const surfaceChanged = surface.trim().toLowerCase() !== d.colors.surface.toLowerCase();
+  const inkChanged = ink.value.trim().toLowerCase() !== d.colors.ink.toLowerCase();
+
+  let fill = d.colors.fill;
+  let fillRgb = parseColor(d.colors.fill)!.rgb;
+  const fillPasses = (rgb: Rgb) => contrastOver(ink.parsed, rgb) >= 4.5 && contrastOver(inkMuted.parsed, rgb) >= 4.5;
+  if (groundChanged || !fillPasses(fillRgb)) {
+    const gLch = rgbToOklch(groundRgb);
+    const tonalSeed = groundChanged
+      ? { l: Math.max(0, Math.min(1, gLch.l + (groundIsDark ? 0.08 : -0.03))), c: gLch.c, h: gLch.h }
+      : rgbToOklch(fillRgb);
+    const candidate = oklchToRgb(tonalSeed);
+    if (fillPasses(candidate)) {
+      fillRgb = candidate;
+    } else {
+      const clampedFill = clampOklchContrast(tonalSeed, [ink.rgb, inkMuted.rgb], 4.5, groundIsDark ? "darker" : "lighter");
+      fillRgb = fillPasses(clampedFill) ? clampedFill : groundRgb;
+    }
+    fill = rgbToHex(fillRgb);
+  }
+
+  // 5. Keep solid accent (>= 3.0:1 against ground & surface) and onAccent (>= 4.5:1 against accentSolid).
+  // `o.accent` overrides text accent (`--accent`) only; solid accent stays tied to `theme.accent` unless ground/surface
+  // overrides push it below 3.0:1.
+  let accentSolid = d.colors.accentSolid;
+  let accentSolidRgb = parseColor(d.colors.accentSolid)!.rgb;
+  const accentSolidChanged = !surfacePair.every((bg) => contrastRatio(accentSolidRgb, bg) >= 3.0);
+  if (accentSolidChanged) {
+    const solid = clampFg(undefined, d.colors.accentSolid, surfacePair, 3.0);
+    accentSolid = solid.value;
+    accentSolidRgb = solid.rgb;
+  }
+
+  let onAccent = d.colors.onAccent;
+  const parsedOnAccent = parseColor(d.colors.onAccent);
+  if (accentSolidChanged || !parsedOnAccent || contrastRatio(parsedOnAccent.rgb, accentSolidRgb) < 4.5) {
+    const lightCand = { l: 0.99, c: 0.004, h: rgbToOklch(groundRgb).h };
+    const darkCand = { l: 0.16, c: 0.010, h: rgbToOklch(ink.rgb).h };
+    const lightRgb = oklchToRgb(lightCand);
+    const darkRgb = oklchToRgb(darkCand);
+    const useLight = contrastRatio(lightRgb, accentSolidRgb) >= contrastRatio(darkRgb, accentSolidRgb);
+    const clampedOnAccent = clampOklchContrast(
+      useLight ? lightCand : darkCand,
+      [accentSolidRgb],
+      4.5,
+      useLight ? "lighter" : "darker",
+    );
+    onAccent = rgbToHex(clampedOnAccent);
+    // a mid-tone solid can leave both inks short of 4.5:1: move the solid away from its ink, keeping 3:1 on the grounds
+    if (contrastRatio(quantizeRgb(clampedOnAccent), accentSolidRgb) < 4.5) {
+      const seed = rgbToOklch(accentSolidRgb);
+      for (const [inkRgb, toward] of [[WHITE_RGB, "darker"], [BLACK_RGB, "lighter"]] as const) {
+        const moved = quantizeRgb(clampOklchContrast(seed, [inkRgb], 4.5, toward));
+        if (contrastRatio(inkRgb, moved) >= 4.5 && surfacePair.every((bg) => contrastRatio(moved, bg) >= 3.0)) {
+          accentSolidRgb = moved;
+          accentSolid = rgbToHex(moved);
+          onAccent = rgbToHex(inkRgb);
+          break;
+        }
+      }
+    }
+  }
+
+  // 6. Keep accentFill wash and accentText (>= 4.5:1) consistent with overridden ground/text.
+  let accentFill = d.colors.accentFill;
+  let accentFillSolid = d.colors.accentFillSolid;
+  let accentText = d.colors.accentText;
+  if (groundChanged || inkChanged) {
+    let washBase = parseColor(d.colors.accentFill)?.rgb ?? accent.rgb;
+    const washAlpha = d.colors.accentFillAlpha;
+    let washSolidRgb = compositeOver(washBase, washAlpha, groundRgb);
+    if (contrastRatio(anchorInk, washSolidRgb) < 4.5) {
+      washBase = clampOklchContrast(rgbToOklch(washBase), [anchorInk], 4.5, groundIsDark ? "darker" : "lighter");
+      washSolidRgb = compositeOver(washBase, washAlpha, groundRgb);
+      accentFill = rgbaString(washBase, washAlpha);
+    }
+    const parsedAccentText = parseColor(d.colors.accentText);
+    if (!parsedAccentText || ![washSolidRgb, groundRgb].every((bg) => contrastOver(parsedAccentText, bg) >= 4.5)) {
+      // on a mid-tone ground even black or white may miss 4.5:1 on the wash: thin the wash towards the ground
+      // (which always carries an AA ink) until the clamped text reads on both
+      const reads = (wash: Rgb) => clampFg(undefined, ink.value, [quantizeRgb(wash), groundRgb], 4.5);
+      let text = reads(washSolidRgb);
+      for (let a = washAlpha; !(contrastRatio(text.rgb, quantizeRgb(washSolidRgb)) >= 4.5) && a > 0; ) {
+        a = a < 0.01 ? 0 : Number((a * 0.75).toFixed(3));
+        washSolidRgb = compositeOver(washBase, a, groundRgb);
+        accentFill = rgbaString(washBase, a);
+        text = reads(washSolidRgb);
+      }
+      accentText = text.value;
+    }
+    accentFillSolid = rgbToHex(washSolidRgb);
+  }
+
+  // 7. Keep ink-derived borders and hover tint consistent with overridden ground/surface/text (>= 3.0:1).
+  let line = o.line ?? d.colors.line;
+  let tint = d.colors.tint;
+  let lineStrong = d.colors.lineStrong;
+  let lineStrongAlpha = d.colors.lineStrongAlpha;
+  let lineStrongOnGround = d.colors.lineStrongOnGround;
+  let lineStrongOnSurface = d.colors.lineStrongOnSurface;
+  if (groundChanged || surfaceChanged || inkChanged) {
+    if (!o.line) line = rgbaString(ink.rgb, d.colors.lineAlpha);
+    tint = rgbaString(ink.rgb, d.colors.tintAlpha);
+    lineStrongAlpha = clampInkAlphaContrast(ink.rgb, d.colors.lineStrongAlpha, surfacePair, 3.0);
+    lineStrong = rgbaString(ink.rgb, lineStrongAlpha);
+    lineStrongOnGround = rgbToHex(compositeOver(ink.rgb, lineStrongAlpha, groundRgb));
+    lineStrongOnSurface = rgbToHex(compositeOver(ink.rgb, lineStrongAlpha, surfaceRgb));
+  }
+
+  const colors = {
+    ...d.colors,
+    ground,
+    surface,
+    fill,
+    tint,
+    accentFill,
+    accentFillSolid,
+    ink: ink.value,
+    inkMuted: inkMuted.value,
+    inkSubtle: inkSubtle.value,
+    accent: accent.value,
+    accentSolid,
+    onAccent,
+    accentText,
+    danger: danger.value,
+    line,
+    lineStrong,
+    lineStrongAlpha,
+    lineStrongOnGround,
+    lineStrongOnSurface,
+  };
+
   return {
     ...d,
-    colors: {
-      ...d.colors,
-      ground: o.bg ?? d.colors.ground,
-      surface: o.surface ?? d.colors.surface,
-      ink: o.text ?? d.colors.ink,
-      inkMuted: o.muted ?? d.colors.inkMuted,
-      line: o.line ?? d.colors.line,
-      accent: o.accent ?? d.colors.accent,
-      danger: o.danger ?? d.colors.danger,
+    colors,
+    surfaces: {
+      ...d.surfaces,
+      cardBorder: colors.line,
+      segActiveBg: colors.surface,
+      segActiveInk: colors.ink,
+      currentBg: colors.accentFill,
+      currentInk: colors.accentText,
+      tagWantsBg: colors.accentFill,
+      tagWantsInk: colors.accent,
+      bubbleMine: colors.accentFill,
+      bubbleMineInk: colors.accentText,
+      bubbleTheirs: colors.fill,
+      bubbleTheirsInk: colors.ink,
     },
   };
 }
