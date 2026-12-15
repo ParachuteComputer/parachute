@@ -181,51 +181,71 @@ pub mod bus {
     }
 
     /// Follow clicks and closes, for the life of the app (started once, after the service first answered).
-    /// Both signals come through one iterator on one thread, so they are handled in the order the bus sent them:
-    /// a click is always seen before the close that follows it.
+    /// Everything the app receives comes through one iterator on one thread, so it is handled in the order the bus
+    /// sent it: a click is always seen before the close that follows it, and a change of the service's owner before
+    /// the signals that come after it.
     pub fn listen(on_click: impl Fn(u32) + Send + 'static, on_closed: impl Fn(u32) + Send + 'static) {
         use zbus::blocking::MessageIterator;
+        const BUS: &str = "org.freedesktop.DBus";
         let Some(c) = conn() else { return };
         // Only the service that owns the name speaks for it: any program on the bus could send these signals. The
         // rule's sender lets the bus drop a stranger's broadcast, but a signal sent straight to this app passes it
-        // (and zbus can't match a well-known name), so each one's sender is checked against the name's owner. The
-        // owner is asked again, on this thread and in order, when a signal comes from another: the service started
-        // again under a new connection, or the first ask failed. (A service that gave the name up is believed until
-        // a signal from another sender: it is the one that just held it.)
-        let Ok(rule) = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(DEST)
-            .and_then(|b| b.interface(DEST))
-            .and_then(|b| b.path(PATH))
-            .map(|b| b.build())
-        else {
-            return;
-        };
-        let Ok(signals) = MessageIterator::for_match_rule(rule, c, None) else { return };
-        let ask = move || {
-            let name = zbus::names::BusName::try_from(DEST).ok()?;
-            zbus::blocking::fdo::DBusProxy::new(c).ok()?.get_name_owner(name).ok().map(|o| o.to_string())
-        };
+        // (and zbus can't match a well-known name), so each one's sender is checked against the name's owner, which
+        // the bus announces as it changes (NameOwnerChanged, from the bus itself: a name no program can take). The
+        // loop makes no calls on the bus: the replies would wait behind the messages it hasn't read.
+        let rules = [
+            zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender(DEST)
+                .and_then(|b| b.interface(DEST))
+                .and_then(|b| b.path(PATH))
+                .map(|b| b.build()),
+            zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender(BUS)
+                .and_then(|b| b.interface(BUS))
+                .and_then(|b| b.member("NameOwnerChanged"))
+                .and_then(|b| b.add_arg(DEST))
+                .map(|b| b.build()),
+        ];
+        let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(c) else { return };
+        for rule in rules {
+            let Ok(rule) = rule else { return };
+            if dbus.add_match_rule(rule).is_err() {
+                return;
+            }
+        }
+        let all = MessageIterator::from(c);
+        // who owns it now, asked after the reading began: a change after this is in the stream
+        let mut owner = zbus::names::BusName::try_from(DEST).ok().and_then(|n| dbus.get_name_owner(n).ok()).map(|o| o.to_string());
         std::thread::spawn(move || {
-            let mut owner = ask();
-            for m in signals.flatten() {
-                let Some(sender) = m.header().sender().map(|s| s.to_string()) else { continue };
-                if owner.as_deref() != Some(sender.as_str()) {
-                    owner = ask();
-                    if owner.as_deref() != Some(sender.as_str()) {
-                        continue;
+            for m in all.flatten() {
+                if m.message_type() != zbus::message::Type::Signal {
+                    continue;
+                }
+                let h = m.header();
+                let (Some(sender), Some(iface), Some(member)) = (h.sender(), h.interface(), h.member()) else { continue };
+                if sender.as_str() == BUS && iface.as_str() == BUS && member.as_str() == "NameOwnerChanged" {
+                    if let Ok((name, _old, new)) = m.body().deserialize::<(String, String, String)>() {
+                        if name == DEST {
+                            owner = (!new.is_empty()).then_some(new);
+                        }
                     }
+                    continue;
+                }
+                if iface.as_str() != DEST || h.path().map(|p| p.as_str()) != Some(PATH) || owner.as_deref() != Some(sender.as_str()) {
+                    continue;
                 }
                 let body = m.body();
-                match m.header().member().map(|n| n.as_str()) {
-                    Some("ActionInvoked") => {
+                match member.as_str() {
+                    "ActionInvoked" => {
                         if let Ok((server, action)) = body.deserialize::<(u32, String)>() {
                             if action == "default" {
                                 on_click(server);
                             }
                         }
                     }
-                    Some("NotificationClosed") => {
+                    "NotificationClosed" => {
                         if let Ok((server, _why)) = body.deserialize::<(u32, u32)>() {
                             on_closed(server);
                         }

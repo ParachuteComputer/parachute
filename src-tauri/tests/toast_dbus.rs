@@ -110,12 +110,17 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     assert_eq!(*seen.closed.lock().unwrap(), vec![42]);
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 3u32)).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("closed", 42));
-    // the stranger's fake click never came through: the next thing heard is the service's own
+    // the stranger's fake clicks never come through, a flood of them sent straight to the app holds nothing up:
+    // the next thing heard is the service's own
+    for _ in 0..200 {
+        stranger.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(97u32, "default")).unwrap();
+    }
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(7u32, "default")).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 7));
-    // the service starts again under another connection: its first click is heard (the owner is asked again)
+    // the service starts again under another connection: the new one is heard, the old one no longer
     service.release_name("org.freedesktop.Notifications").unwrap();
     let again = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().name("org.freedesktop.Notifications").unwrap().build().unwrap();
+    service.emit_signal(Some(me.as_str()), "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(6u32, "default")).unwrap();
     again.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(5u32, "default")).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 5));
 
