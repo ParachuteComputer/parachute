@@ -79,7 +79,7 @@ export function startToasts(open: (href: string | null, n: Notice) => void, invo
   let stopped = false;
   const ids = new Map<string, string>(); // toast id → notice key
   // in order per notice: a read that lands moments after its notice closes the toast the notice raised.
-  // One chain per notice, so a call that never answers holds up only that notice.
+  // One chain per notice, so a toast_show or toast_close that never answers holds up only that notice.
   const chains = new Map<string, Promise<void>>();
   const step = async (e: InboxEvent): Promise<void> => {
     if (stopped || !(await toastsAvailable(invoke))) return;

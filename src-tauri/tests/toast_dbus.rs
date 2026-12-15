@@ -86,6 +86,9 @@ fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
     let clicks = events.clone();
     bus::listen(move |id| clicks.send(("click", id)).unwrap(), move |id| events.send(("closed", id)).unwrap());
     std::thread::sleep(Duration::from_millis(200));
+    // another program on the bus pretending to be the service is not heard
+    let stranger = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().build().unwrap();
+    stranger.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(99u32, "default")).unwrap();
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(42u32, "default")).unwrap();
     service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 2u32)).unwrap();
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), ("click", 42));
