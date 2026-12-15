@@ -1,36 +1,52 @@
-// What the shell draws over a running applet, outside its frame (docs/design/KEYRING.md): the sheet a secret is typed
-// on (the value never enters the frame), and the shell's own line when an approval went through on an earlier unlock.
-// Every word is the app's; what comes from the agent's request is shown as the agent's.
+// What the shell draws over a running applet, outside its frame (docs/design/KEYRING.md): its one approval sheet (every
+// per-action approval, and the Vault's own asks), the sheet a secret is typed on (the value never enters the frame),
+// and the shell's own line when an approval went through on an earlier unlock. Every word is the app's; what comes from
+// the agent's request is shown as the agent's, and anything the applet wrote is quoted as the applet's.
 import { useSheetBack } from "../shell/nativeBack";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SecretView } from "../services/native";
-import type { Allowance, Shell } from "../services/broker";
+import type { Allowance, ApprovalAsk, Queue, Shell } from "../services/broker";
 import { onScreen } from "../shell/appDeps";
 import { useSettledPress } from "../ui/press";
+import { Glyph } from "../ui/Glyph";
 
 /** A question the shell asks over an applet, in its own words, before something the applet can't take back for the
  *  person (Vault's publish, revoke, read only: applet/modules/vaults.ts). The applet can't draw it or answer it. */
-export type Confirm = { title: string; body: string; act: string;
-  /** What it is, said first (Rust's own title of a checked card). */ lead?: string;
-  /** Text shown as it is, in its own box (a bot's message, about to be sent). */ quote?: string };
-type Confirming = Confirm & { done: (yes: boolean | null) => void };
+export type Confirm = { title: string; body: string; act: string };
+/** The applet the sheets are over, as the shell's own record names it (never the frame's word). */
+export type Over = { name: string; glyph: string };
+type Answer = "yes" | "all" | "no";
+/** One approval on the shell's sheet: `lead` said first (Rust's title of a checked card, or the shell's own question),
+ *  `body` what it is, `quote` the applet's own words (a bot's message), `queue` its other open cards. */
+type Approving = { act: string; lead?: string; body: string; quote?: string; queue?: Queue; done: (x: Answer | null) => void };
 
-function ConfirmSheet({ c }: { c: Confirming }) {
+/** Parachute's approval sheet: one for every per-action approval (a card, a held send, a join, a bot's message) and the
+ *  Vault's own asks. Over the whole app, its bars too (a scrim the applet's frame can't draw over); the focus starts on
+ *  Cancel; Approve (and Approve all) count only for a press begun 0.7 s after it showed, and look it until then. */
+export function ApprovalSheet({ a, over }: { a: Approving; over: Over }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // a tap that was on its way when the sheet came up doesn't answer it
   const press = useSettledPress(700);
-  useEffect(() => { cancel.current?.focus(); }, [c]);
-  useSheetBack(() => c.done(false));
+  useEffect(() => { cancel.current?.focus(); }, [a]);
+  useSheetBack(() => a.done("no"));
+  const all = a.queue?.all ?? [];
+  const settling = press.armed ? "" : " settling";
   return (
-    <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet" role="dialog" aria-modal="true" aria-label={c.title}>
-        <h2>{c.title}</h2>
-        {c.lead && <p><strong>{c.lead}</strong></p>}
-        <p>{c.body}</p>
-        {c.quote && <p className="trust-key"><code style={{ whiteSpace: "pre-wrap" }}>{c.quote}</code></p>}
-        <div className="grant-actions">
-          <button ref={cancel} type="button" className="quiet-button" onClick={() => c.done(false)}>Cancel</button>
-          <button type="button" className="primary" {...press.bind} onClick={(e) => { if (press.counts(e)) c.done(true); }}>{c.act}</button>
+    <div className="sheet-scrim sheet-over-frames approval-scrim" role="presentation">
+      <section className="sheet approval-sheet" role="dialog" aria-modal="true" aria-label={`${over.name} asks`}>
+        <h2 className="approval-head"><span aria-hidden="true"><Glyph g={over.glyph} /></span> {over.name} asks
+          {a.queue && a.queue.of > 1 && <span className="approval-count quiet">1 of {a.queue.of}</span>}</h2>
+        {a.lead && <p><strong>{a.lead}</strong></p>}
+        <p>{a.body}</p>
+        {a.quote && <figure className="approval-said"><figcaption className="quiet">{over.name} says:</figcaption><blockquote>{a.quote}</blockquote></figure>}
+        {all.length > 1 && <div className="approval-all">
+          <p className="quiet">Approve all {all.length} approves these routine requests, with one unlock:</p>
+          <ol>{all.map((x, i) => <li key={i}><strong>{x.title}</strong> {x.reason}</li>)}</ol>
+        </div>}
+        <div className="grant-actions approval-actions">
+          <button ref={cancel} type="button" className="quiet-button" onClick={() => a.done("no")}>Cancel</button>
+          {all.length > 1 && <button type="button" className={`secondary${settling}`} {...press.bind} onClick={(e) => { if (press.counts(e)) a.done("all"); }}>Approve all {all.length}</button>}
+          <button type="button" className={`primary${settling}`} {...press.bind} onClick={(e) => { if (press.counts(e)) a.done("yes"); }}>{a.act}</button>
         </div>
       </section>
     </div>
@@ -185,19 +201,28 @@ function SecretSheet({ asking, onDone }: { asking: Asking; onDone: (v: string | 
 
 /** The shell's half of an applet's approvals: its tap, its sheets, its line. `ui` goes over the frame. Every press on
  *  one of these sheets restarts the tap's few seconds (`pressed`), and a Cancel shuts the sheets for them. */
-export function useShellSheets(frame: () => HTMLIFrameElement | null) {
+export function useShellSheets(frame: () => HTMLIFrameElement | null, over: () => Over = () => ({ name: "This applet", glyph: "·" })) {
   const { tap, pressed } = useTaps(frame);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [trusting, setTrusting] = useState<Trusting | null>(null);
   const [coding, setCoding] = useState<Coding | null>(null);
-  const [confirming, setConfirming] = useState<Confirming | null>(null);
+  const [approving, setApproving] = useState<Approving | null>(null);
   const [line, setLine] = useState<string | null>(null);
   const [revealing, setRevealing] = useState<Revealing | null>(null);
   // the one shown now: a second replaces it (the first's caller is answered), and a cancel ends it
   const revealRef = useRef<Revealing | null>(null);
   useEffect(() => { if (!line) return; const t = setTimeout(() => setLine(null), 6000); return () => clearTimeout(t); }, [line]);
   // an open sheet answers "cancelled" when the screen goes
-  const open = useRef<Asking | Trusting | Coding | Confirming | null>(null);
+  const open = useRef<Asking | Trusting | Coding | Approving | null>(null);
+  /** Open the approval sheet, one at a time, only over a screen the person is looking at (else `busy`). Any press on it
+   *  starts the tap's 5 seconds again, and a Cancel shuts the sheets for them. */
+  const sheet = (q: Omit<Approving, "done">, done: (x: Answer | "busy") => void) => {
+    const f = frame();
+    if (open.current || !f || !onScreen(f)) { done("busy"); return; }
+    const c: Approving = { ...q, done: (x) => { open.current = null; setApproving(null); pressed(x !== "yes" && x !== "all"); done(x ?? "no"); } };
+    open.current = c;
+    setApproving(c);
+  };
   useEffect(() => () => { open.current?.done(null); }, []);
   const shell: Shell = {
     tap,
@@ -224,26 +249,19 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null) {
       open.current = c;
       setCoding(c);
     }),
-    // a second approval (or denial) inside one tap's few seconds: the shell's own question, in its words and Rust's
-    another: ({ applet, act, lead, what, quote }) => new Promise((done) => {
-      const f = frame();
-      if (open.current || !f || !onScreen(f)) { done("busy"); return; }
-      const c: Confirming = { title: `Another ${act === "Deny" ? "denial" : "approval"} from ${applet}`, lead, body: what, quote, act,
-        done: (x) => { open.current = null; setConfirming(null); pressed(x !== true); done(x === true ? "yes" : "no"); } };
-      open.current = c;
-      setConfirming(c);
-    }),
+    // an approval (or denial) on the shell's own sheet, in its words and Rust's: a second one inside one tap's few
+    // seconds, one Rust wouldn't pass with nothing on screen, or one with others from this applet waiting
+    approve: ({ act, lead, what, quote, queue }: ApprovalAsk) => new Promise((done) => sheet({ act, lead, body: what, quote, queue }, done)),
     cancelled: () => pressed(true),
   };
-  /** The shell's own yes or no, over a screen the person is looking at, after their tap in it (one tap, one question). */
+  /** The shell's own yes or no on its approval sheet, over a screen the person is looking at, after their tap in it
+   *  (one tap, one question). */
   const confirm = (q: Confirm): Promise<"yes" | "no" | "untapped"> => new Promise((done) => {
     const f = frame();
     if (open.current || !f || !onScreen(f)) { done("no"); return; }
     // a live tap is enough: the sheet itself is the one answer (a tap spent on an earlier one doesn't make it wait)
     if (tap() === false) { done("untapped"); return; }
-    const c: Confirming = { ...q, done: (x) => { open.current = null; setConfirming(null); pressed(x !== true); done(x === true ? "yes" : "no"); } };
-    open.current = c;
-    setConfirming(c);
+    sheet({ act: q.act, lead: q.title, body: q.body }, (x) => done(x === "yes" ? "yes" : "no"));
   });
   /** Show a key's secret once, over the screen; resolves when the person is done with it. */
   const reveal = (r: Reveal): Promise<void> => new Promise((done) => {
@@ -253,7 +271,7 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null) {
     setRevealing(x);
   });
   const ui = <>
-    {confirming && <ConfirmSheet c={confirming} />}
+    {approving && <ApprovalSheet a={approving} over={over()} />}
     {revealing && <RevealSheet key={revealing.token} r={revealing} />}
     {asking && <SecretSheet asking={asking} onDone={asking.done} />}
     {trusting && <TrustSheet t={trusting} />}

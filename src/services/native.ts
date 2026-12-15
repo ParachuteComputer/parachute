@@ -29,6 +29,10 @@ export type CardView = { kind: "single" | "morning" | null; event_id: string; re
   trust?: string };
 /** What an answer hands back to the shell: the wraps to publish (never to the frame), and whether a grace let it through. */
 export type Answered = { wraps: { rid: string; wrap: SignedEvent }[]; graced: boolean; summary: string };
+/** One open card of an applet's queue, as Rust reads it (cards.rs `Queued`). `routine`: no row always asks a fresh unlock. */
+export type Queued = { card: string; rids: string[]; title: string; reason: string; routine: boolean };
+/** How "Approve all" went, card by card (cards.rs `AnsweredAll`). */
+export type AnsweredAll = { cards: { card: string; wraps: { rid: string; wrap: SignedEvent }[]; failed?: string }[]; graced: boolean; summary: string };
 /** A secret request, for the shell's sheet: who asks (the trusted list's name), and Uni's words for it. */
 export type SecretView = { requester: string; rid: string; name: string; label: string; purpose: string; store: string; keep_days: number; expires: number };
 export type Approver = { name: string; pubkey: string };
@@ -44,7 +48,7 @@ export interface Native {
   signEvent(session: string, service: string, template: Template): Promise<SignedEvent>;
   /** `passcode`: typed on the shell's own sheet, when this device's level for the op asks it (a join op, or an approve
    *  op at the passcode level); refused with code `passcode` until it is given. */
-  http(session: string, service: string, req: HttpReq, passcode?: string | null): Promise<HttpRes>;
+  http(session: string, service: string, req: HttpReq, passcode?: string | null, pressed?: boolean): Promise<HttpRes>;
   /** The bytes as given (base64). `fit`: the applet asked to fit the server (ask it first, BUD-06; shrink a picture only
    *  when it says too large). */
   upload(session: string, service: string, body: string, type: string, fit?: boolean): Promise<unknown>;
@@ -63,7 +67,13 @@ export interface Native {
    *  on the shell's sheet, behind the device unlock. */
   cardTrust(session: string, service: string, event: SignedEvent, name: string): Promise<void>;
   /** Answer rows of a card: the device unlock first (native), the answers kept, the wraps handed back to publish. */
-  cardAnswer(session: string, service: string, event: SignedEvent, decision: "approve" | "deny", rids: string[], passcode?: string | null): Promise<Answered>;
+  cardAnswer(session: string, service: string, event: SignedEvent, decision: "approve" | "deny", rids: string[], passcode?: string | null, pressed?: boolean): Promise<Answered>;
+  /** Which of these cards (the ones the applet handed the shell this session) are still open to approve, as Rust reads
+   *  them now: open rows, the unlock prompt's words, routine or not. Read only (cards.rs `svc_card_queue`). */
+  cardQueue(session: string, service: string, events: SignedEvent[]): Promise<Queued[]>;
+  /** "Approve all": routine cards only, every one checked and the batch refused whole if one can't go, then this
+   *  device's level once (cards.rs `svc_card_answer_all`). `pressed`: the person pressed it on the shell's sheet. */
+  cardAnswerAll(session: string, service: string, cards: { event: SignedEvent; rids: string[] }[], passcode: string | null, pressed: boolean): Promise<AnsweredAll>;
   /** What answering those rows would do, in Rust's words from the checked card (the unlock prompt's own): read only,
    *  for the shell's sheet before a second answer inside one tap's few seconds. Refused as an answer would be. */
   cardSummary(session: string, service: string, event: SignedEvent, decision: "approve" | "deny", rids: string[]): Promise<{ title: string; reason: string }>;

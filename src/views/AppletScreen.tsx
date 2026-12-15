@@ -885,7 +885,10 @@ export default function AppletScreen() {
   // the servers it declared (docs/design/SERVICES.md): a broker for each of its frame's sessions, opened with the session
   // and closed with it; its calls wait for it
   const brokerRef = useRef<{ session: Session; broker: Promise<Broker | null> } | null>(null);
-  const sheets = useShellSheets(() => frameEl.current);
+  // the approval sheet's header: the applet as the shell's own record names it, never the frame's word
+  const overRef = useRef({ name: "This applet", glyph: "·" });
+  overRef.current = { name: entry?.manifest.name ?? "This applet", glyph: entry?.manifest.glyph ?? "·" };
+  const sheets = useShellSheets(() => frameEl.current, () => overRef.current);
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
   const shownRef = useRef(kept.shown);

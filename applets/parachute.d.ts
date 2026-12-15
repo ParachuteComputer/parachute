@@ -557,7 +557,11 @@ declare module "parachute" {
      *  video pass through untouched before 12-09. */
     cleanImage?(bytes: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
     media(id: string, sha256: string, ext: string): Promise<{ bytes: ArrayBuffer; type: string }>;
+    /** Uni's card in a room message, as Parachute checks it. Hand over every card you draw: one still open is kept for
+     *  this session, so approving one shows the others on Parachute's sheet ("1 of N", and "Approve all" for routine ones). */
     card(id: string, event: unknown): Promise<unknown>;
+    /** `{ view, sent, failed? }` for this card; after "Approve all" on Parachute's sheet, also `also`: the other cards it
+     *  answered, each `{ card, view, sent, failed? }`, to draw them answered too. */
     answer(id: string, event: unknown, decision: "approve" | "deny", rids?: string[]): Promise<unknown>;
     secret(id: string, event: unknown): Promise<unknown>;
     trust(id: string, event: unknown): Promise<unknown>;
