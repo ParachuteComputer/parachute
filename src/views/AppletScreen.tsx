@@ -1489,17 +1489,21 @@ export default function AppletScreen() {
           if (pickNow.asks && !approvedElsewhere && !signsNow && pickNow.canPick && approvalAt) setDevicePick(dOf(approvalAt), cardPick);
           // signed: the Allow holds here from then on; its record goes to the main vault behind it (T-765)
           let keptInHome: Promise<boolean> | null = null;
+          // (busy until the Allow is done with: also while its hub is asked, when the page leaves for it)
+          const allowDone = () => { allowingNow.current = false; setAllowing(false); };
           if (signsNow) {
             if (allowingNow.current) return;
             allowingNow.current = true; setAllowing(true);
+            setHubError(null);
             setSigning(null);
             try {
               const r = await allowSigned({ subject: approvalSubject(rec, entry.noteId, entry.manifest.id), name, approved: true, code: keys.html, scope: loaded.state === "ok" ? await loaded.asksFor(cardPick, cardCircles) : "", face: asked.face, passcode: needsPasscode && passcode ? passcode : null, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: cardPick, circles: cardCircles });
               mine = r.content; keptInHome = r.written;
             } catch (e) {
               setSigning(`Not approved: ${(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "it couldn't be signed").replace(/\.$/, "")}.`);
+              allowDone();
               return;
-            } finally { allowingNow.current = false; setAllowing(false); }
+            }
           }
           // what its manifest needs at the hub, when this device doesn't hold it yet: asked there first (one vault, one
           // consent), and the Allow recorded only when the hub says yes (vault/signInFlow.ts finishStep)
@@ -1511,9 +1515,10 @@ export default function AppletScreen() {
               // yes (the page goes to the hub and comes back as another)
               ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
               // (the page leaves for the hub: the approval's record is let finish first)
-              .then(async (url) => { await keptInHome; goTo(url); }, (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
+              .then(async (url) => { await keptInHome; goTo(url); }, (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer.")).finally(allowDone);
             return;
           }
+          allowDone();
           // said over the applet, which is running by then: nothing waits on it
           void keptInHome?.then((ok) => { if (!ok) sheetsRef.current.shell.say(ALLOW_NOT_KEPT); });
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);

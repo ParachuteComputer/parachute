@@ -133,7 +133,7 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     await next.getByRole("button", { name: "Approve", exact: true }).click();
     const another = page.getByRole("dialog", { name: "Another approval from Rooms" });
     await expect(another).toContainText("Approve a credential");
-    await expect(another).toContainText(`Uni: mail-test · job.mail. Read the test inbox ${stamp}.`);
+    await expect(another).toContainText(new RegExp(`Uni: mail-test · job\\.mail, 10 min, \\d+ uses?\\. Read the test inbox ${stamp}\\.`));
     await expect(another.getByRole("button", { name: "Cancel" })).toBeFocused();
     expect(await unlocks()).toHaveLength(2);
     await another.getByRole("button", { name: "Approve" }).click();
@@ -144,7 +144,7 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     // the tap's 5 seconds (an applet can't nag): the old refusal, in the shell's words, for a card or a secret
     const last = log.getByRole("group", { name: "Uni asks to use a credential" }).filter({ hasText: `Mint a test key ${stamp}` });
     await last.getByRole("button", { name: "Approve", exact: true }).click();
-    await expect(another).toContainText(`Uni: stripe-test · job.stripe. Mint a test key ${stamp}.`);
+    await expect(another).toContainText(new RegExp(`Uni: stripe-test · job\\.stripe, 10 min, \\d+ uses?\\. Mint a test key ${stamp}\\.`));
     await another.getByRole("button", { name: "Cancel" }).click();
     await expect(another).toBeHidden();
     await expect(last.getByRole("alert")).toContainText("Cancelled: nothing was sent.");

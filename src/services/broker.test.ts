@@ -679,6 +679,13 @@ describe("a tap that already paid (T-765)", () => {
     await tick(5);
     await expect(b.publish({ service: "rooms", event: { kind: 9, content: "@Uni /deny 2", tags: [["h", "r"]] } })).rejects.toThrow(NOT_APPROVED);
     expect(s.asked).toEqual([{ applet: "Rooms", act: "Approve", what: "Send this message to relay.example, where a bot may take it as your approval:", quote: "@Uni /deny 2" }]);
+    // a message the sheet couldn't show whole (too long, or with characters nobody sees) isn't asked about: it waits
+    s.wait(6000);
+    void b.publish({ service: "rooms", event: { kind: 9, content: "/approve 3", tags: [["h", "r"]] } }).catch(() => {});
+    await tick(5);
+    for (const content of [`${"\u200b".repeat(300)}/approve 4`, `@${"x".repeat(400)} /approve 4`, "/approve 4 \u202egnihton", "/approve 4\u0007"])
+      await expect(b.publish({ service: "rooms", event: { kind: 9, content, tags: [["h", "r"]] } }), JSON.stringify(content.slice(-12))).rejects.toThrow(TAP_AGAIN);
+    expect(s.asked).toHaveLength(1);
   });
 });
 

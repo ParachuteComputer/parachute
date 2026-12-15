@@ -45,11 +45,14 @@ export type Shell = { tap: (allowance?: Allowance) => boolean | "spent" | "again
  *  was approved, and the same request may also be inside Rust's cooldown). Said plainly, not "needs your tap". */
 export const TAP_AGAIN = "Tap again in a moment: one tap pays for one approval.";
 /** `sign` refuses a bot's approval: it is signed and sent together, at its tap (publish). */
+export const APPROVAL_GOES_AT_ONCE = "an approval is signed only as it is sent, at your tap";
 /** Cancel on the shell's own sheet for another approval. */
 export const NOT_APPROVED = "Cancelled: nothing was sent.";
 /** Another approval was asked while a shell sheet was open (one at a time). */
 export const ONE_AT_A_TIME = "Answer the question on screen first: one approval at a time.";
-export const APPROVAL_GOES_AT_ONCE = "an approval is signed only as it is sent, at your tap";
+/** A bot's message the shell's sheet can show whole and as it is: short, with nothing unseen in it (no control or
+ *  format characters: zero-width, direction marks) but line breaks. Another can't be asked about truthfully. */
+const showsWhole = (text: string) => text.length <= 280 && !/[\p{Cf}\p{Zl}\p{Zp}]|(?!\n)\p{Cc}/u.test(text);
 const NO_SHELL: Shell = { tap: () => false, secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null, another: async () => "busy", cancelled: () => {} };
 
 /** A native call that may ask this device's passcode: tried without, then with what the person types on the shell's
@@ -168,7 +171,11 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
     if (isCommandApproval(t.value.content)) {
       // a bot's approval (Hermes's /approve) is an approval: the grant, and a tap
       if (!s.approvals) throw new BrokerError("not_granted", "answering a bot's approval needs the approvals grant");
-      await paid("an approval needs your tap in the applet", async () => ({ act: "Approve", what: `Send this message to ${new URL(s.url).host}, where a bot may take it as your approval:`, quote: t.value.content.slice(0, 400) }));
+      // on a spent tap the sheet shows the message itself: one it can't show whole waits for a tap of its own
+      await paid("an approval needs your tap in the applet", async () => {
+        if (!showsWhole(t.value.content)) throw new BrokerError("not_granted", TAP_AGAIN);
+        return { act: "Approve", what: `Send this message to ${new URL(s.url).host}, where a bot may take it as your approval:`, quote: t.value.content };
+      });
     }
     const me = (await opened).pubkey;
     if (s.rooms?.length && [7, 40003, 5].includes(t.value.kind)) {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The shell's taps and its own sheet for another approval (T-765, docs/design/KEYRING.md "Approving inside an applet"):
 // the real hook over a real frame element, with the browser's activation flag and the clock the test's.
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useShellSheets, useTaps } from "./ShellSheets";
 
@@ -126,6 +126,36 @@ describe("the shell's sheet for another approval", () => {
     expect(s().shell.tap()).toBe(true);
     s().shell.cancelled();
     expect(s().shell.tap()).toBe("again");
+  });
+
+  it("a press on the secret, trust or passcode sheet is no fresh tap either, and a Cancel on one shuts the sheets", async () => {
+    const s = mount();
+    const view = { requester: "Uni", rid: "r", name: "n", label: "l", purpose: "", store: "s", keep_days: 1, expires: 0 };
+    const cancelOn = async (open: () => Promise<unknown>) => {
+      now += 6000; tapped();
+      expect(s().shell.tap()).toBe(true);
+      now += 4000;
+      let said: Promise<unknown> = Promise.resolve();
+      act(() => { said = open(); });
+      act(() => { screen.getByRole("button", { name: "Cancel" }).click(); });
+      await expect(said).resolves.toBeNull();
+      now += 2000; tapped(); // 6 s after the tap, 2 s after the Cancel
+      expect(s().shell.tap()).toBe("again");
+    };
+    await cancelOn(() => s().shell.secret(view));
+    await cancelOn(() => s().shell.trust({ applet: "Rooms", key: "npub1x" }));
+    await cancelOn(() => s().shell.passcode({ what: "Approve", wrong: null }));
+    // and a yes on one (a secret sent) starts the 5 seconds again without shutting them
+    now += 6000; tapped();
+    expect(s().shell.tap()).toBe(true);
+    now += 4000;
+    let sent: Promise<unknown> = Promise.resolve();
+    act(() => { sent = s().shell.secret(view); });
+    fireEvent.change(screen.getByPlaceholderText("Paste or type it here"), { target: { value: "soil" } });
+    act(() => { screen.getByRole("button", { name: "Send sealed" }).click(); });
+    await expect(sent).resolves.toBe("soil");
+    now += 2000; tapped();
+    expect(s().shell.tap()).toBe("spent");
   });
 
   it("asks nothing while the applet's screen is hidden", async () => {

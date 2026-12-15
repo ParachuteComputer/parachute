@@ -228,7 +228,8 @@ export function e2eNative(secretHex: string): Native {
       const rows = c.rows.filter((r) => rids.includes(r.f.rid as string));
       if (!rows.length || rows.length !== rids.length) throw { code: "refused", message: "that request isn't on this card" };
       const verb = decision === "approve" ? "Approve" : "Deny";
-      const one = (r: (typeof rows)[number]) => `${r.f.credential} · ${r.f.action}`;
+      const span = (t: number) => (t < 120 ? `${t} s` : t < 7200 ? `${Math.floor(t / 60)} min` : `${+(t / 3600).toFixed(1)} h`);
+      const one = (r: (typeof rows)[number]) => `${r.f.credential} · ${r.f.action}, ${span(r.f.ttl_s as number)}, ${r.f.uses} use${r.f.uses === 1 ? "" : "s"}`;
       return rows.length === 1
         ? { title: `${verb} a ${rows[0].f.class === "powerful" ? "powerful " : ""}credential`, reason: `Uni: ${one(rows[0])}. ${reachLine(rows[0].f.action as string, rows[0].f.scope as string) ?? rows[0].f.scope}. Exact job ${rows[0].digest.slice(0, 4)} ${rows[0].digest.slice(4, 8)}.` }
         : { title: `${verb} ${rows.length} of Uni's morning grants`, reason: `${rows.map(one).join("; ")}.` };

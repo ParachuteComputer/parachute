@@ -140,8 +140,9 @@ its own sheet, over the applet, and the person's press there pays for it.
   **Cancel** and **Approve** (or **Deny**). What it is never comes from the applet: for a sealed card, Rust's summary
   of the checked card and exactly the rows named (`svc_card_summary`, the same words as the device unlock's prompt,
   read before `answer` runs and changing nothing); for a held send or a join, the op as the applet named it and the
-  host; for a bot's `/approve` or `/deny`, the message itself and the relay's host; for forgetting a secret, the
-  shell's own line. The focus starts on Cancel, and Approve counts only for a press begun 0.7 s after the sheet showed
+  host; for a bot's `/approve` or `/deny`, the message itself and the relay's host (only a message the sheet can show
+  whole: up to 280 characters with nothing unseen in it; another is refused until a tap of its own); for forgetting a
+  secret, the shell's own line. The focus starts on Cancel, and Approve counts only for a press begun 0.7 s after the sheet showed
   (a tap on its way, or a stray key, doesn't answer it). The normal gate follows: the passcode and the device unlock,
   as this device's level says.
 - **Trusting a key and giving a secret** open a shell sheet of their own already, so a spent tap goes straight to it.
@@ -155,6 +156,7 @@ its own sheet, over the applet, and the person's press there pays for it.
   for that window: a call inside it reads "Tap again in a moment: one tap pays for one approval." (not "needs your
   tap"), and asks nothing. So an applet can't nag right after a no. Rust keeps its own cooldown beside it: after a
   cancelled unlock the same card can't ask again for 5 seconds ("That was just cancelled. Try again in a moment.").
+  (The Vault applet's own yes/no sheet, for publish and revoke, keeps its rule: any live tap opens it.)
 - **One sheet at a time**: a call that arrives while a sheet is open is refused ("Answer the question on screen
   first: one approval at a time."), and no sheet shows for an applet whose screen is hidden.
 

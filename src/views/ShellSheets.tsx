@@ -27,7 +27,7 @@ function ConfirmSheet({ c }: { c: Confirming }) {
         <h2>{c.title}</h2>
         {c.lead && <p><strong>{c.lead}</strong></p>}
         <p>{c.body}</p>
-        {c.quote && <p className="trust-key"><code>{c.quote}</code></p>}
+        {c.quote && <p className="trust-key"><code style={{ whiteSpace: "pre-wrap" }}>{c.quote}</code></p>}
         <div className="grant-actions">
           <button ref={cancel} type="button" className="quiet-button" onClick={() => c.done(false)}>Cancel</button>
           <button type="button" className="primary" {...press.bind} onClick={(e) => { if (press.counts(e)) c.done(true); }}>{c.act}</button>
