@@ -86,7 +86,7 @@ export default function InboxSheet({ onClose }: { onClose: () => void }) {
         {said && <p className="small" role="status">{said}</p>}
         <div className="grant-actions">
           {unread.length > 1 && <button type="button" className="quiet-button" disabled={busy} onClick={all}>Mark all read</button>}
-          <Link className="quiet-button" to="/settings/device" onClick={onClose}>Settings</Link>
+          <Link className="quiet-button" to="/settings/notifications" onClick={onClose}>Settings</Link>
           <button type="button" className="quiet-button" onClick={onClose}>Close</button>
         </div>
       </section>

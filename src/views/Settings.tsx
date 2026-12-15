@@ -317,10 +317,10 @@ const said = (p: ParachuteLine, all: readonly ParachuteLine[] = []) => (p.home ?
 
 /** Settings' pages (T-476 coherence, call 2; docs/NAVIGATION.md, "Where Settings lives"): a short list, each row a page
  *  with its own address, saying what is set there now. Back from a page is Settings, a reload and a link land on it. */
-export const SETTINGS_PAGES = ["you", "look", "vaults", "ai", "applets", "storage", "account", "device", "about"] as const;
+export const SETTINGS_PAGES = ["you", "look", "vaults", "ai", "applets", "notifications", "storage", "account", "device", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 const TITLE: Record<SettingsPage, string> = {
-  you: "You", look: "Look", vaults: "Vaults", ai: "Your AI", applets: "Applets", storage: "Storage", account: "Your account", device: "This device", about: "About and updates",
+  you: "You", look: "Look", vaults: "Vaults", ai: "Your AI", applets: "Applets", notifications: "Notifications", storage: "Storage", account: "Your account", device: "This device", about: "About and updates",
 };
 /** Where an older address's part of Settings is now (`/settings#account`, the update line's `#s-updates`). */
 const OLD_PARTS: Record<string, SettingsPage> = { "#account": "account", "#g-account": "account", "#s-updates": "about", "#g-updates": "about", "#s-look": "look" };
@@ -352,9 +352,11 @@ export default function Settings() {
       { p: "vaults", aside: vaults.length ? vaults.slice(0, 2).map((v) => v.vault).join(", ") + (vaults.length > 2 ? ` +${vaults.length - 2}` : "") : undefined },
       { p: "ai" },
       { p: "applets" },
+      // one screen on every platform (T-668 1.5): this device, the person's other devices, mutes
+      { p: "notifications" },
       { p: "storage", aside: keptBytes > 0 ? formatBytes(keptBytes) : undefined },
       { p: "account", show: cloud },
-      { p: "device", show: shown.security || inShell() },
+      { p: "device", show: shown.security },
       { p: "about", aside: `Parachute ${__APP_VERSION__}` },
     ];
     return (
@@ -445,11 +447,11 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
       {/* (what shows when the page has nothing of its own here: a line, never a blank page; read again as Cloud or the
           device's levels answer) */}
       {page === "account" && !onCloud(homeVault(vaults)) && <p className="quiet settings-none">Your account is kept by Parachute Cloud. Your vaults here are on a Parachute of your own, which has no account page.</p>}
-      {page === "device" && !shown.security && !inShell() && <p className="quiet settings-none">Nothing to set on this device in a browser. The installed app has its unlock and notifications here.</p>}
-      {page === "device" && <Group id="g-device" title="This device">
-        {shown.security && <SecuritySettings join={shown.join} />}
-        <NotifySettings />
+      {page === "device" && !shown.security && <p className="quiet settings-none">Nothing to set on this device yet. Its notifications are in Settings › Notifications.</p>}
+      {page === "device" && shown.security && <Group id="g-device" title="This device">
+        <SecuritySettings join={shown.join} />
       </Group>}
+      {page === "notifications" && <Group id="g-notify" title="Notifications"><NotifySettings /></Group>}
       {page === "about" && <Group id="g-updates" title="Updates">
         <UpdateSettings />
         <p className="screen-foot quiet">Parachute {__APP_VERSION__}{OWN.commit && <> · {OWN.commit}</>}{" · "}

@@ -55,7 +55,11 @@ const tauri: Invoke = async (cmd, args) => (await import("@tauri-apps/api/core")
 
 /** Is there a desktop notification service to show toasts on (Rust: Linux with a session bus)? Asked once. */
 let available: Promise<boolean> | null = null;
-export const toastsAvailable = (invoke: Invoke = tauri) => (available ??= inShell() ? invoke<boolean>("toast_available").catch(() => false) : Promise.resolve(false));
+export function toastsAvailable(invoke: Invoke = tauri): Promise<boolean> {
+  if (!inShell()) return Promise.resolve(false);
+  // an ask that failed (an older shell without the command) is asked again next time
+  return (available ??= invoke<boolean>("toast_available").then((x) => x === true, () => { available = null; return false; }));
+}
 
 /** What a Send test on this device came to (the same three words a sender's test says). */
 export type LocalTest = { status: "sent" | "refused" | "unreachable"; reason?: string };
