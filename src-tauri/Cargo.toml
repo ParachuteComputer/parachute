@@ -81,6 +81,8 @@ tauri-plugin-single-instance = "=2.4.5"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Same major as the webkit2gtk wry links; used only to switch WebRTC off and take the bridge away for sealed applets.
 webkit2gtk = "2"
+# Desktop toasts over the session D-Bus (toast.rs): the zbus the single-instance plugin already brings.
+zbus = "5"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # The Mac and a Linux AppImage update themselves in place (updates.rs): Tauri's updater fetches the build the feed

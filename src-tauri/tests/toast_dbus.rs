@@ -1,0 +1,99 @@
+//! Desktop toasts over a real D-Bus (T-668 1.5): a private session bus (`dbus-daemon`) and a stand-in notification
+//! service on it, so the app's own calls (toast.rs `bus`) are exercised as on Omarchy: Notify with the shaped words and
+//! the Open action, CloseNotification, and a click (ActionInvoked) heard back. Linux only; skipped when this machine
+//! has no dbus-daemon.
+#![cfg(target_os = "linux")]
+
+use parachute_lib::toast::{bus, shape, Toast};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+use zbus::zvariant::OwnedValue;
+
+#[derive(Default, Clone)]
+struct Seen {
+    shown: Arc<Mutex<Vec<(String, u32, String, String, Vec<String>, Option<u8>)>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
+}
+
+struct Service(Seen);
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Service {
+    #[allow(clippy::too_many_arguments)]
+    fn notify(&self, app: String, replaces: u32, _icon: String, summary: String, body: String, actions: Vec<String>, hints: HashMap<String, OwnedValue>, _timeout: i32) -> u32 {
+        let urgency = hints.get("urgency").and_then(|v| u8::try_from(v).ok());
+        self.0.shown.lock().unwrap().push((app, replaces, summary, body, actions, urgency));
+        42
+    }
+    fn close_notification(&self, id: u32) {
+        self.0.closed.lock().unwrap().push(id);
+    }
+    fn get_capabilities(&self) -> Vec<String> {
+        vec!["actions".into(), "body".into()]
+    }
+}
+
+#[test]
+fn a_toast_is_shown_closed_and_clicked_over_the_session_bus() {
+    let Ok(mut daemon) = Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).stdout(Stdio::piped()).spawn() else {
+        eprintln!("no dbus-daemon here: skipped");
+        return;
+    };
+    let mut addr = String::new();
+    BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut addr).unwrap();
+    let addr = addr.trim().to_string();
+    // the app's side finds the bus the way it does on a desktop
+    std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &addr);
+
+    let seen = Seen::default();
+    let service = zbus::blocking::connection::Builder::address(addr.as_str())
+        .unwrap()
+        .name("org.freedesktop.Notifications")
+        .unwrap()
+        .serve_at("/org/freedesktop/Notifications", Service(seen.clone()))
+        .unwrap()
+        .build()
+        .unwrap();
+
+    assert!(bus::available(), "the service answers GetCapabilities");
+    let toast = Toast {
+        id: "t1".into(),
+        source: "nightly-backup".into(),
+        vault: "home".into(),
+        title: "Backup failed".into(),
+        body: "<b>disk</b> full".into(),
+        detail: "preview".into(),
+    };
+    let server = bus::notify(0, &shape(&toast).unwrap()).unwrap();
+    assert_eq!(server, 42);
+    {
+        let shown = seen.shown.lock().unwrap();
+        assert_eq!(shown.len(), 1);
+        let (app, replaces, summary, body, actions, urgency) = &shown[0];
+        assert_eq!(app, "Parachute");
+        assert_eq!(*replaces, 0);
+        assert_eq!(summary, "nightly-backup · home");
+        assert_eq!(body, "Backup failed\n&lt;b&gt;disk&lt;/b&gt; full");
+        assert_eq!(actions, &vec!["default".to_string(), "Open".to_string()]);
+        assert_eq!(*urgency, Some(1));
+    }
+
+    // a click on it, and the service closing it, are heard
+    let (clicks, clicked) = mpsc::channel();
+    let (closes, closed) = mpsc::channel();
+    bus::listen(move |id| clicks.send(id).unwrap(), move |id| closes.send(id).unwrap());
+    std::thread::sleep(Duration::from_millis(200));
+    service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", &(42u32, "default")).unwrap();
+    assert_eq!(clicked.recv_timeout(Duration::from_secs(5)).unwrap(), 42);
+    // read on another device: the app closes it
+    bus::close(42);
+    assert_eq!(*seen.closed.lock().unwrap(), vec![42]);
+    service.emit_signal(None::<&str>, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", &(42u32, 3u32)).unwrap();
+    assert_eq!(closed.recv_timeout(Duration::from_secs(5)).unwrap(), 42);
+
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+}

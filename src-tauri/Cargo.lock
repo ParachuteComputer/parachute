@@ -3534,6 +3534,7 @@ dependencies = [
  "url",
  "webkit2gtk",
  "webpki-roots 1.0.12",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

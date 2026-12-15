@@ -22,6 +22,7 @@ pub mod pairing;
 pub mod saved;
 pub mod outbox;
 pub mod services;
+pub mod toast;
 
 use tauri::{Runtime, Url};
 
@@ -155,13 +156,9 @@ pub fn run() {
     // session bus each copy runs on its own, as before.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-        use tauri::Manager;
         use tauri_plugin_deep_link::DeepLinkExt;
         app.deep_link().handle_cli_arguments(argv.iter());
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-        }
+        toast::focus_main(app);
     }));
     let builder = builder
         .plugin(tauri_plugin_opener::init())
@@ -195,6 +192,7 @@ pub fn run() {
         .manage(notify::NotifyState::default())
         .manage(notify::SignalState::default())
         .manage(notify::SenderState::default())
+        .manage(toast::ToastState::default())
         .invoke_handler(commands())
         .setup(|app| {
             #[cfg(any(desktop, target_os = "ios"))]
@@ -319,7 +317,10 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         notify::push_door,
         notify::push_sender_endpoint,
         notify::notify_senders,
-        notify::push_signals
+        notify::push_signals,
+        toast::toast_available,
+        toast::toast_show,
+        toast::toast_close
     ]
 }
 
