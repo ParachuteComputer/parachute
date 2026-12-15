@@ -10,6 +10,7 @@ import { listVaults } from "./store";
 import { subjectOf } from "../applet/grants";
 import { deviceSaved } from "../shell/saved";
 import { firstWords } from "./notes";
+import { registerVaultForgetter } from "./forget";
 
 export const EDITOR_DRAFT_PREFIX = "parachute.editor-draft.v1:";
 export const RETURN_DRAFT_PREFIX = "parachute.draft.v1:";
@@ -83,8 +84,8 @@ export async function draftsFor(key: string, { known = false }: { known?: boolea
  *  with the rest of its store: signOut.ts; and what Vault, run in any other vault, kept of this one). Resolves when the
  *  saved stores are written. */
 export async function forgetDrafts(key: string): Promise<void> {
-  for (const k of keysIn(local(), EDITOR_DRAFT_PREFIX, key)) { try { local()!.removeItem(k); } catch { /* no storage */ } }
-  for (const k of keysIn(session(), RETURN_DRAFT_PREFIX, key)) { try { session()!.removeItem(k); } catch { /* no storage */ } }
+  for (const k of keysIn(local(), EDITOR_DRAFT_PREFIX, key)) local()!.removeItem(k);
+  for (const k of keysIn(session(), RETURN_DRAFT_PREFIX, key)) session()!.removeItem(k);
   const saved = deviceSaved();
   await Promise.all(listVaults().filter((v) => v.key !== key).map(async (v) => {
     const s = subjectOf(v.key, "parachute:vault");
@@ -93,8 +94,10 @@ export async function forgetDrafts(key: string): Promise<void> {
     const drop: Record<string, null> = Object.fromEntries(Object.keys(all).filter(vaultsOwn(key)).map((k) => [k, null]));
     if (at && typeof at === "object" && at.vault === key) drop.at = null;
     if (Object.keys(drop).length) await saved.put(s, drop);
-  }).map((p) => p.catch(() => {})));
+  }));
 }
+
+registerVaultForgetter("drafts", (scope) => forgetDrafts(scope.vaultKey));
 
 /** Leaving `vault` refused while drafts kept with it aren't saved, in the person's words. `words`: each draft's first
  *  words too, for the shell's own screens only; an applet asking to leave is told how many and of what, never what

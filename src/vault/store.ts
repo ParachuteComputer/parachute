@@ -23,7 +23,7 @@ export type VaultRecord = {
 };
 
 export const VAULTS_KEY = "parachute.vaults.v1";
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 const listeners = new Set<() => void>();
 let cache: { raw: string | null; list: VaultRecord[] } | null = null;
@@ -47,7 +47,11 @@ export function listVaults(s: StorageLike | null = storage()): VaultRecord[] {
 }
 
 function write(list: VaultRecord[], s: StorageLike | null = storage()) {
-  try { s?.setItem(VAULTS_KEY, JSON.stringify(list)); } catch { /* storage full or gone: the change lasts this session only */ }
+  try {
+    if (list.length) s?.setItem(VAULTS_KEY, JSON.stringify(list));
+    else if (s?.removeItem) s.removeItem(VAULTS_KEY);
+    else s?.setItem(VAULTS_KEY, "[]");
+  } catch { /* storage full or gone: the change lasts this session only */ }
   cache = null;
   listeners.forEach((f) => f());
 }

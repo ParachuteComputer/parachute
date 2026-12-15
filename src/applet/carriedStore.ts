@@ -3,11 +3,12 @@
 import { hostedNow, servedBy } from "../vault/hosted";
 import { clientFor } from "../vault/client";
 import { originOf, type VaultRecord } from "../vault/store";
+import { registerVaultForgetter } from "../vault/forget";
 import { userOf } from "../services/signals";
 import { homeVault } from "../shell/frameSource";
 import { isMine } from "../vault/whose";
 import { stripExt } from "./contract";
-import { CARRIED_DAYS, CARRIED_TAG, carriedPath, trustedRow, carriedOf, carriedBody, appsShape, type Carried, type CarriedSubject, type Row, type Trusted, type Writer } from "./carried";
+import { CARRIED_DAYS, CARRIED_FOLDER, CARRIED_TAG, carriedPath, trustedRow, carriedOf, carriedBody, appsShape, type Carried, type CarriedSubject, type Row, type Trusted, type Writer } from "./carried";
 
 const inShell = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** Whether a vault is on Parachute Cloud, as this page knows it: the page is served by Cloud itself (vault/hosted.ts says
@@ -145,5 +146,29 @@ export const withdrawnAt = (s: CarriedSubject): string | null => { const v = rea
 export function markWithdrawn(s: CarriedSubject, on: boolean): void {
   const m = readWithdrawn();
   if (on) m[carriedPath(s)] = new Date().toISOString(); else delete m[carriedPath(s)];
-  try { store()?.setItem(WITHDRAWN_KEY, JSON.stringify(m)); } catch { /* this session */ }
+  try {
+    if (Object.keys(m).length) store()?.setItem(WITHDRAWN_KEY, JSON.stringify(m));
+    else store()?.removeItem(WITHDRAWN_KEY);
+  } catch { /* this session */ }
 }
+
+const hostOfOrigin = (origin: string) => { try { return new URL(origin).host; } catch { return origin; } };
+
+registerVaultForgetter("carried-store", (scope) => {
+  const s = store();
+  if (!s) return;
+  if (s.getItem(HELD_KEY) !== null) {
+    const held = readHeld();
+    const prefix = `${scope.vaultKey}\u0000`;
+    for (const k of Object.keys(held)) if (k.startsWith(prefix)) delete held[k];
+    if (Object.keys(held).length) s.setItem(HELD_KEY, JSON.stringify(held));
+    else s.removeItem(HELD_KEY);
+  }
+  if (s.getItem(WITHDRAWN_KEY) !== null) {
+    const withdrawn = readWithdrawn();
+    const prefix = `${CARRIED_FOLDER}${hostOfOrigin(scope.origin)}/${scope.vaultName}/`;
+    for (const k of Object.keys(withdrawn)) if (k.startsWith(prefix)) delete withdrawn[k];
+    if (Object.keys(withdrawn).length) s.setItem(WITHDRAWN_KEY, JSON.stringify(withdrawn));
+    else s.removeItem(WITHDRAWN_KEY);
+  }
+});

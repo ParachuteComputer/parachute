@@ -4,6 +4,8 @@
 //   react-router sees the applet's one entry throughout (docs/NAVIGATION.md, rule 3);
 // - names: what each entry was called, so the bar's ‹ says where it goes ("‹ Settings").
 
+import { registerVaultForgetter } from "../vault/forget";
+
 type State = { idx?: number; key?: string; step?: number } | null;
 const state = () => history.state as State;
 
@@ -90,3 +92,28 @@ export function nameBehind(home: string): string | null {
   const n = names[byIdx[idx - 1] ?? ""];
   return n?.t ?? (n ? placeName(n.p, home) : null);
 }
+
+const vaultInPath = (pathname: string): string | null => {
+  const m = /^\/v\/([^/]+)(?:\/|$)/.exec(pathname);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+};
+
+registerVaultForgetter("history-names", (scope) => {
+  let changed = false;
+  for (const [k, v] of Object.entries(names)) {
+    if (vaultInPath(v.p) === scope.vaultKey || (scope.isLastVaultOnDevice && v.p.startsWith("/v/"))) {
+      delete names[k];
+      changed = true;
+    }
+  }
+  byIdx = byIdx.map((k) => (k && k in names ? k : ""));
+  while (byIdx.length && !byIdx[byIdx.length - 1]) byIdx.pop();
+  if (typeof sessionStorage !== "undefined") {
+    if (Object.keys(names).length) {
+      if (changed) sessionStorage.setItem(NAMES, JSON.stringify({ names, byIdx }));
+    } else {
+      sessionStorage.removeItem(NAMES);
+    }
+  }
+});

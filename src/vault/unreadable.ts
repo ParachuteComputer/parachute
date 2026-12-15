@@ -2,6 +2,8 @@
 // vault's files are there but can't be read). Known from any answer to a request through the vault's clients
 // (client.ts), this session, until the vault answers a request again. Settings › Vaults says so on its line.
 
+import { registerVaultForgetter } from "./forget";
+
 export const UNREADABLE = "vault_data_unreadable";
 
 const known = new Set<string>();
@@ -33,3 +35,7 @@ export const marksUnreadable = (key: string, f: typeof fetch): typeof fetch => a
 
 /** For tests: forget what was noted. */
 export function forgetUnreadable(): void { known.clear(); listeners.forEach((f) => f()); }
+
+registerVaultForgetter("unreadable", (scope) => {
+  set(scope.vaultKey, false);
+});

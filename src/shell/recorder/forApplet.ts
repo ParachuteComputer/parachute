@@ -7,8 +7,10 @@ import { deviceRecorder, liveNow, sheetOf, pauseRecording, recordsInBackground, 
 import type { Live, Rec, Sent } from "./types";
 import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
-import { subjectOf } from "../../applet/grants";
+import { deviceGrants, subjectOf } from "../../applet/grants";
+import { appletsNow } from "../../applet/useApplets";
 import { discardRecordingAttaches } from "../../vault/outbox";
+import { deviceSaved } from "../saved";
 
 /** Where Parachute's Capture keeps its long recordings on the device: one subject of its own, no vault's, so its list is
  *  the same whichever vault it works in (its pick, its "to" line) and whichever vault is home (T-582). */
@@ -143,4 +145,73 @@ export function tellLive(subject: string, emit: (going: Going | null) => void, i
     told = { id: l.id, seq: l.seq };
     emit(toGoing(l, background, fresh ? l.levels.slice(-fresh) : []));
   });
+}
+
+/** A long recording kept on this device that belongs to (or was sent to) a vault being signed out of. */
+export type KeptRecording = { subject: string; rec: Rec };
+
+/** Long recordings kept on this device associated with `vaultKeys` (legacy Recorder, applet-owned recordings,
+ *  quick-sheet leftovers, Capture recordings sent to those vaults, and all Capture recordings when signing out of the
+ *  last vault on this device). Returns `[]` if the device recorder is unavailable. */
+export async function keptRecordingsFor(vaultKeys: readonly string[], removingAllVaults: boolean, appletIds: readonly string[] = []): Promise<KeptRecording[]> {
+  let r;
+  try { r = await deviceRecorder(); } catch { return []; }
+  const keySet = new Set(vaultKeys);
+  const subjects = new Set<string>();
+  for (const key of vaultKeys) {
+    subjects.add(subjectOf(key, "parachute:recorder"));
+    subjects.add(sheetOf(subjectOf(key, "parachute:capture")));
+    subjects.add(sheetOf(subjectOf(key, "parachute:recorder")));
+    // the applets known when the sign-out began (ForgetScope.appletIds): the wipe drops grants and the applet list as it runs
+    for (const id of appletIds) { const s = subjectOf(key, id); subjects.add(s); subjects.add(sheetOf(s)); }
+    const prefix = `${key}\u0000`;
+    for (const s of deviceGrants().subjects()) {
+      if (s.startsWith(prefix)) { subjects.add(s); subjects.add(sheetOf(s)); }
+    }
+    const read = appletsNow(key);
+    if (read?.state === "ok") {
+      for (const e of read.found.entries) {
+        const s = subjectOf(key, e.noteId);
+        subjects.add(s);
+        subjects.add(sheetOf(s));
+      }
+    }
+  }
+  const found = new Map<string, KeptRecording>();
+  for (const subject of subjects) {
+    const list = await r.list(subject).catch(() => [] as Rec[]);
+    for (const rec of list) found.set(`${subject}\u0000${rec.id}`, { subject, rec });
+  }
+  const captureList = await r.list(CAPTURE_RECORDINGS).catch(() => [] as Rec[]);
+  for (const rec of captureList) {
+    if (removingAllVaults || (rec.sent && keySet.has(rec.sent.vault))) {
+      found.set(`${CAPTURE_RECORDINGS}\u0000${rec.id}`, { subject: CAPTURE_RECORDINGS, rec });
+    }
+  }
+  return [...found.values()];
+}
+
+/** Remove the given kept recordings from this device (and any unsent outbox attachments pointing to them). */
+export async function removeKeptRecordings(items: readonly KeptRecording[], clearCaptureMeta = false): Promise<void> {
+  if (!items.length) return;
+  const r = await deviceRecorder();
+  const removedCaptureIds: string[] = [];
+  for (const { subject, rec } of items) {
+    await r.remove(subject, rec.id);
+    await discardRecordingAttaches(rec.id).catch(() => {});
+    if (subject === CAPTURE_RECORDINGS) removedCaptureIds.push(rec.id);
+  }
+  if (removedCaptureIds.length) {
+    const remaining = await r.list(CAPTURE_RECORDINGS).catch(() => [] as Rec[]);
+    if (clearCaptureMeta || remaining.length === 0) {
+      await deviceSaved().clear(CAPTURE_RECORDINGS);
+    } else {
+      const saved = await deviceSaved().read(CAPTURE_RECORDINGS).catch(() => ({}) as Record<string, unknown>);
+      const names = saved.names && typeof saved.names === "object" && !Array.isArray(saved.names) ? { ...(saved.names as Record<string, unknown>) } : null;
+      if (names) {
+        for (const id of removedCaptureIds) delete names[id];
+        await deviceSaved().put(CAPTURE_RECORDINGS, { names: Object.keys(names).length ? names : null });
+      }
+    }
+  }
 }

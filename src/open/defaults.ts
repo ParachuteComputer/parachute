@@ -3,9 +3,10 @@
 // plain vault view.
 export const DEFAULTS_KEY = "parachute.openwith.v1";
 import type { Choice } from "./resolve";
+import { registerVaultForgetter } from "../vault/forget";
 export { VAULT, type Choice } from "./resolve";
 type Store = Record<string, Record<string, Choice>>;
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 const listeners = new Set<() => void>();
 const storage = (): StorageLike | null => (typeof localStorage === "undefined" ? null : localStorage);
@@ -30,7 +31,11 @@ function read(): Store {
   return cache;
 }
 function write(next: Store) {
-  try { storage()?.setItem(DEFAULTS_KEY, JSON.stringify(next)); } catch { /* this session only */ }
+  try {
+    if (Object.keys(next).length) storage()?.setItem(DEFAULTS_KEY, JSON.stringify(next));
+    else if (storage()?.removeItem) storage()!.removeItem!(DEFAULTS_KEY);
+    else storage()?.setItem(DEFAULTS_KEY, "{}");
+  } catch { /* this session only */ }
   raw = undefined;
   listeners.forEach((f) => f());
 }
@@ -42,3 +47,7 @@ export const allDefaults = (): Store => read();
 /** Signing out of a vault forgets its choices on this device too. */
 export function clearDefaults(vault: string) { const s = { ...read() }; delete s[vault]; write(s); }
 export function subscribeDefaults(cb: () => void) { listeners.add(cb); return () => listeners.delete(cb); }
+
+registerVaultForgetter("open-defaults", (scope) => {
+  clearDefaults(scope.vaultKey);
+});

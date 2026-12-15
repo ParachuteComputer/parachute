@@ -7,12 +7,13 @@ import { Link } from "react-router";
 import { deviceOutbox } from "../vault/outbox/store";
 import { discard, discardVault, fileOf, outboxSender, saveAsPlainNote, unsentFor } from "../vault/outbox";
 import { going, needsYou, type OutboxItem } from "../vault/outbox/types";
-import { findVault, type VaultRecord } from "../vault/store";
+import { findVault, listVaults, type VaultRecord } from "../vault/store";
 import { firstWords, folderOf, noteHref } from "../vault/notes";
 import { askVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
 import { saveFileOut } from "./device";
 import { draftsFor, type Draft } from "../vault/drafts";
+import { keptRecordingsFor, type KeptRecording } from "./recorder/forApplet";
 import { when } from "../kit/when";
 
 /** Every item on this device, as it changes. */
@@ -175,13 +176,18 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
 }
 
 /** Before signing out of vaults (one, or all of one Parachute's): when this device holds work for them that hasn't
- *  reached them (what waits in the outbox, and unsaved drafts: vault/drafts.ts), ask first, naming it (Send now, Save
- *  as files, Sign out anyway, Cancel); otherwise sign out at once. Nothing is discarded unasked. `signOut` signs one
- *  out (and clears its drafts); `name` is what is being signed out of, for the ask. */
+ *  reached them (what waits in the outbox, and unsaved drafts: vault/drafts.ts) or kept long recordings, ask first,
+ *  naming it; otherwise sign out at once. Long recordings stay on this device by default unless the person taps the
+ *  button to remove them too. */
 let signOutHeld = false;
-export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
-  const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
-  const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
+export function useSignOutGuard(signOut: (v: VaultRecord, opts?: { removeRecordings?: boolean }) => void | Promise<unknown>) {
+  const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[]; recordings: KeptRecording[] } | null>(null);
+  const out = async (vs: VaultRecord[], removeRecordings = false) => {
+    for (const v of vs) {
+      await discardVault(v.key).catch(() => {});
+      await signOut(v, removeRecordings ? { removeRecordings: true } : undefined);
+    }
+  };
   // (a tap while an ask looks, or is open, anywhere on the screen, is not a second sign-out: one ask at a time, held
   // until it closes or its screen goes)
   const mine = useRef(false);
@@ -196,18 +202,39 @@ export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
       await deviceOutbox().ready().catch(() => {});
       // one draft once, though it may be another of these vaults' too (Vault, in one, kept it of the other)
       const drafts = [...new Map((await Promise.all(list.map((v) => draftsFor(v.key)))).flat().map((d) => [d.at, d])).values()];
-      if (drafts.length || list.some((v) => unsentFor(v.key).length)) { setAsking({ vs: list, name: name ?? list[0]!.vault, drafts }); shown = true; }
-      else out(list);
+      const keySet = new Set(list.map((v) => v.key));
+      const allVaults = listVaults();
+      const removingAll = allVaults.length > 0 && allVaults.every((v) => keySet.has(v.key));
+      const recordings = await keptRecordingsFor(list.map((v) => v.key), removingAll).catch(() => [] as KeptRecording[]);
+      if (drafts.length || list.some((v) => unsentFor(v.key).length) || recordings.length) {
+        setAsking({ vs: list, name: name ?? list[0]!.vault, drafts, recordings });
+        shown = true;
+      } else {
+        await out(list);
+      }
     } finally { if (!shown && mine.current) { mine.current = false; signOutHeld = false; } }
   };
-  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={close} signOut={() => { close(); out(asking.vs); }} /> : null;
+  const sheet = asking ? (
+    <SignOutAsk
+      vs={asking.vs}
+      name={asking.name}
+      drafts={asking.drafts}
+      recordings={asking.recordings}
+      onClose={close}
+      signOut={(removeRecordings = false) => {
+        // held until the sign-out is done, not only the sheet: a second tap mustn't start a second wipe of the same vault
+        const list = asking.vs; setAsking(null);
+        void out(list, removeRecordings).finally(() => { if (mine.current) { mine.current = false; signOutHeld = false; } });
+      }}
+    />
+  ) : null;
   return { ask, sheet };
 }
 
 /** A draft as a file to keep: its first words as the name. */
 const draftFile = (d: Draft) => ({ name: `${(d.words || d.what).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Draft"}.md`, bytes: new TextEncoder().encode(d.text).buffer as ArrayBuffer, type: "text/markdown" });
 
-function SignOutAsk({ vs, name, drafts, onClose, signOut }: { vs: VaultRecord[]; name: string; drafts: Draft[]; onClose: () => void; signOut: () => void }) {
+function SignOutAsk({ vs, name, drafts, recordings, onClose, signOut }: { vs: VaultRecord[]; name: string; drafts: Draft[]; recordings: KeptRecording[]; onClose: () => void; signOut: (removeRecordings?: boolean) => void }) {
   const items = vs.flatMap((v) => unsentFor(v.key));
   const [said, setSaid] = useState("");
   const asFiles = async () => {
@@ -215,23 +242,34 @@ function SignOutAsk({ vs, name, drafts, onClose, signOut }: { vs: VaultRecord[];
       for (const i of items) { const f = fileOf(i); await saveFileOut(f.name, f.bytes, f.type); }
       for (const d of drafts) { const f = draftFile(d); await saveFileOut(f.name, f.bytes, f.type); }
     } catch (e) { setSaid(e instanceof Error ? e.message : "They couldn't be saved."); return; }
-    signOut();
+    signOut(false);
   };
   const n = items.length + drafts.length;
+  const rCount = recordings.length;
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation">
       <section className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${name}`}>
-        <h2>{count(n, "thing hasn't", "things haven't")} reached {name} yet</h2>
-        <ul className="outbox-list">
-          {items.map((i) => <li key={i.id}><strong>{nameOf(i)}</strong><span className="quiet"> · waiting to send</span></li>)}
-          {drafts.map((d) => <li key={d.at}><strong>{d.what}</strong><span className="quiet">{d.words ? ` · “${d.words}”` : ""} · not saved</span></li>)}
-        </ul>
-        <p>Signing out removes {n === 1 ? "it" : "them"} from this device.</p>
+        {n > 0 ? (
+          <>
+            <h2>{count(n, "thing hasn't", "things haven't")} reached {name} yet</h2>
+            <ul className="outbox-list">
+              {items.map((i) => <li key={i.id}><strong>{nameOf(i)}</strong><span className="quiet"> · waiting to send</span></li>)}
+              {drafts.map((d) => <li key={d.at}><strong>{d.what}</strong><span className="quiet">{d.words ? ` · “${d.words}”` : ""} · not saved</span></li>)}
+            </ul>
+            <p>Signing out removes {n === 1 ? "it" : "them"} from this device.</p>
+          </>
+        ) : (
+          <h2>Sign out of {name}</h2>
+        )}
+        {rCount > 0 && (
+          <p>{rCount === 1 ? "1 long recording stays" : `${rCount} long recordings stay`} on this device unless you remove {rCount === 1 ? "it" : "them"} too.</p>
+        )}
         {said && <p className="error" role="alert">{said}</p>}
         <div className="grant-actions outbox-signout">
           {items.length > 0 && <button type="button" className="primary" onClick={() => { for (const v of vs) void outboxSender().sendNow(v.key); onClose(); }}>Send now</button>}
-          <button type="button" className="quiet-button" onClick={() => void asFiles()}>Save as files, then sign out</button>
-          <button type="button" className="quiet-button" onClick={signOut}>Sign out anyway</button>
+          {n > 0 && <button type="button" className="quiet-button" onClick={() => void asFiles()}>Save as files, then sign out</button>}
+          <button type="button" className={n === 0 ? "primary" : "quiet-button"} onClick={() => signOut(false)}>{n > 0 ? "Sign out anyway" : "Sign out"}</button>
+          {rCount > 0 && <button type="button" className="quiet-button" onClick={() => signOut(true)}>Sign out and remove recordings</button>}
           <button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
         </div>
       </section>

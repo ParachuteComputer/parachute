@@ -17,6 +17,8 @@ export type FilesBackend = {
   get(subject: string, key: string): Promise<Uint8Array | null>;
   /** One file gone; with no key, all of this subject's. */
   drop(subject: string, key?: string): Promise<void>;
+  /** Every file kept by any applet in `vaultKey` (sign-out / device wipe). */
+  clearVault?(vaultKey: string): Promise<void>;
   keys(subject: string): Promise<string[]>;
 };
 
@@ -82,6 +84,11 @@ export const browserFiles = (idb: IDBFactory | null = typeof indexedDB === "unde
       return row ? new Uint8Array(row.bytes) : null;
     },
     async drop(subject, key) { await run("readwrite", (s) => { s.delete(key === undefined ? range(subject) : [subject, key]); }); },
+    async clearVault(vaultKey) {
+      if (!idb) return;
+      const prefix = `${vaultKey}\u0000`;
+      await run("readwrite", (s) => { s.delete(IDBKeyRange.bound([prefix, ""], [`${vaultKey}\u0001`, ""], false, true)); });
+    },
     async keys(subject) { return ((await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys(range(subject)))) ?? []).map((k) => (k as string[])[1]).sort(); },
   };
 };
@@ -95,6 +102,7 @@ export function createKeptFiles(backend: FilesBackend) {
     drop: (subject: string, key: string) => backend.drop(subject, key),
     keys: (subject: string) => backend.keys(subject),
     clear: (subject: string) => backend.drop(subject),
+    clearVault: (vaultKey: string) => (backend.clearVault ? backend.clearVault(vaultKey) : Promise.resolve()),
   };
 }
 export type KeptFiles = ReturnType<typeof createKeptFiles>;

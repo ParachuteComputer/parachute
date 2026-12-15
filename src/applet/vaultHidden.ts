@@ -7,6 +7,7 @@ import { homeVault } from "../shell/frameSource";
 import { SETTINGS_PATH, SETTINGS_TAG, setHiddenVaults } from "../shell/homeSettings";
 import { clientFor } from "../vault/client";
 import { listVaults, originOf, type VaultRecord } from "../vault/store";
+import { registerVaultForgetter } from "../vault/forget";
 import { signedPick, subjectOf } from "./approvalStore";
 import { dOf, type PickRead, type Subject } from "./approvals";
 import { plain, stripExt } from "./contract";
@@ -171,3 +172,42 @@ export function _resetHiddenForTest() {
   reading = null;
   shownWith = null;
 }
+
+registerVaultForgetter("vault-hidden", (scope) => {
+  const s = store();
+  if (now?.home === scope.vaultKey) { now = null; shownWith = null; }
+  else if (now) {
+    const filtered = now.refs.filter((r) => !(r.hub === scope.origin && r.vault === scope.vaultName));
+    if (filtered.length !== now.refs.length) now = { ...now, refs: filtered };
+  }
+  if (s) {
+    if (s.getItem(SEEN_KEY) !== null) {
+      let k: { home?: unknown; refs?: unknown } | null = null;
+      try { k = JSON.parse(s.getItem(SEEN_KEY) ?? "null") as { home?: unknown; refs?: unknown } | null; } catch { k = null; }
+      if (!k || k.home === scope.vaultKey) {
+        s.removeItem(SEEN_KEY);
+      } else {
+        const refs = parsePick(k.refs);
+        if (refs && refs.some((r) => r.hub === scope.origin && r.vault === scope.vaultName)) {
+          const next = refs.filter((r) => !(r.hub === scope.origin && r.vault === scope.vaultName));
+          s.setItem(SEEN_KEY, JSON.stringify({ home: k.home, refs: next }));
+        }
+      }
+    }
+    if (s.getItem(FROM_PICK_KEY) !== null) {
+      let all: Record<string, unknown> = {};
+      try { const v = JSON.parse(s.getItem(FROM_PICK_KEY) ?? "{}") as unknown; if (v && typeof v === "object" && !Array.isArray(v)) all = v as Record<string, unknown>; } catch { all = {}; }
+      const prefix = `${scope.origin}|${scope.vaultName}|`;
+      for (const [d, raw] of Object.entries(all)) {
+        if (d.startsWith(prefix)) { delete all[d]; continue; }
+        const refs = parsePick(raw);
+        if (refs && refs.some((r) => r.hub === scope.origin && r.vault === scope.vaultName)) {
+          all[d] = sortPick(refs.filter((r) => !(r.hub === scope.origin && r.vault === scope.vaultName)));
+        }
+      }
+      if (Object.keys(all).length) s.setItem(FROM_PICK_KEY, JSON.stringify(all));
+      else s.removeItem(FROM_PICK_KEY);
+    }
+  }
+  listeners.forEach((f) => f());
+});

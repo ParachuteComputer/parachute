@@ -38,7 +38,14 @@ export function createGrantStore(storage: StorageLike | null = typeof localStora
     return (memory = parsed);
   };
   const listeners = new Set<() => void>();
-  const write = () => { try { storage?.setItem(GRANTS_KEY, JSON.stringify(Object.fromEntries(read()))); } catch { /* session only */ } listeners.forEach((f) => { try { f(); } catch { /* one listener's failure is its own */ } }); };
+  const write = () => {
+    try {
+      const entries = Object.fromEntries(read());
+      if (Object.keys(entries).length) storage?.setItem(GRANTS_KEY, JSON.stringify(entries));
+      else storage?.removeItem(GRANTS_KEY);
+    } catch { /* session only */ }
+    listeners.forEach((f) => { try { f(); } catch { /* one listener's failure is its own */ } });
+  };
   return {
     status(subject: string, scope: string, html: string): GrantStatus {
       const r = read().get(subject);

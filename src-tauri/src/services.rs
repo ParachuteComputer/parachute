@@ -141,10 +141,10 @@ const RELAY_AUTH_KIND: u16 = 22242;
 const HTTP_AUTH_KIND: u16 = 27235;
 const BLOSSOM_KIND: u16 = 24242;
 const TOKEN_SALT: &[u8] = b"parachute-service-tokens-v1";
-const TOKENS_FILE: &str = "service-tokens.json";
-const LOG_DIR: &str = "service-log";
+pub(crate) const TOKENS_FILE: &str = "service-tokens.json";
+pub(crate) const LOG_DIR: &str = "service-log";
 /// The posts each applet made on Techne (program.rs `CREATE_POST`), the only ones it may delete.
-const POSTS_DIR: &str = "techne-posts";
+pub(crate) const POSTS_DIR: &str = "techne-posts";
 const MAX_POSTS: usize = 1000;
 
 /// The same `{ code, message }` the key door answers with.
@@ -1008,8 +1008,68 @@ pub fn open_token(keys: &Keys, subject: &str, id: &str, url: &str, sealed: &str)
     String::from_utf8(plain).ok().map(Zeroizing::new)
 }
 
-fn token_slot(subject: &str, id: &str, url: &str) -> String {
+pub(crate) fn token_slot(subject: &str, id: &str, url: &str) -> String {
     sha256_hex(format!("{subject}\0{id}\0{url}").as_bytes())
+}
+
+/// Remove sealed service tokens, service logs, and Techne post indexes for forgotten subjects / tokens.
+/// When `last_on_device` is true, removes `service-tokens.json`, `service-log/`, and `techne-posts/` wholly.
+pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], subjects: &[String], last_on_device: bool) -> std::io::Result<()> {
+    let tokens_path = dir.join(TOKENS_FILE);
+    if tokens_path.exists() {
+        if last_on_device {
+            match std::fs::remove_file(&tokens_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        } else if !tokens.is_empty() {
+            let mut all: BTreeMap<String, String> = read_json(&tokens_path);
+            let mut changed = false;
+            for (subject, id, url) in tokens {
+                if all.remove(&token_slot(subject, id, url)).is_some() {
+                    changed = true;
+                }
+            }
+            if all.is_empty() {
+                match std::fs::remove_file(&tokens_path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            } else if changed {
+                write_json(&tokens_path, &all)?;
+            }
+        }
+    }
+    let log_dir = dir.join(LOG_DIR);
+    if log_dir.exists() {
+        if last_on_device {
+            match std::fs::remove_dir_all(&log_dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        } else {
+            for subject in subjects {
+                let p = log_dir.join(format!("{}.json", sha256_hex(subject.as_bytes())));
+                match std::fs::remove_file(&p) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+    let posts_dir = dir.join(POSTS_DIR);
+    if last_on_device && posts_dir.exists() {
+        match std::fs::remove_dir_all(&posts_dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// A grant subject or applet name: short, no NUL (the derivation's separator) and nothing hidden.

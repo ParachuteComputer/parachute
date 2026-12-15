@@ -18,6 +18,7 @@ import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 import { refreshOnce, withCurrentToken } from "./client";
 import { titleOf } from "./notes";
 import { rulesTypeOf, shapeSure } from "./shape";
+import { registerVaultForgetter } from "./forget";
 
 const KEY = "parachute.manage";
 
@@ -30,7 +31,7 @@ const all = (): Held[] => {
 const save = (list: Held[]) => {
   try { if (list.length) sessionStorage.setItem(KEY, JSON.stringify(list)); else sessionStorage.removeItem(KEY); } catch { /* storage off: nothing held */ }
 };
-const same = (h: Held, rec: Where) => h.issuer === rec.issuer && h.vault === rec.vault;
+const same = (h: Held, rec: Where) => originOf(h.issuer) === originOf(rec.issuer) && h.vault === rec.vault;
 
 /** End one at the hub: its refresh token and its access token (a hub may keep the access token alive past a refresh
  *  token's revoke). keepalive, so it reaches the hub as the page goes. */
@@ -106,6 +107,11 @@ export function endAllManage(): void {
   for (const h of all()) end(h);
   save([]);
 }
+
+registerVaultForgetter("manage", (scope) => {
+  endManage({ issuer: scope.origin, vault: scope.vaultName });
+  if (scope.isLastVaultOnHub) lists.delete(scope.origin);
+});
 
 const lists = new Map<string, Promise<boolean>>();
 /** Does this hub list who reaches a vault (core T-476)? Asked once a session, with no credential: a hub that has the

@@ -480,6 +480,27 @@ pub fn remember_hub(dir: &std::path::Path, origin: &url::Url) -> std::io::Result
     crate::services::write_json(&dir.join(HUBS_FILE), &hubs)
 }
 
+/// Remove a hub from `signed-in-hubs.json` when signing out of its last vault on this device.
+pub fn forget_hub_record(dir: &std::path::Path, origin: &url::Url) -> std::io::Result<()> {
+    let _g = HUBS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = dir.join(HUBS_FILE);
+    if !path.exists() {
+        return Ok(());
+    }
+    let key = crate::services::origin_key(origin);
+    let mut hubs = read_hubs(dir);
+    hubs.retain(|h| h != &key);
+    if hubs.is_empty() {
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    } else {
+        crate::services::write_json(&path, &hubs)
+    }
+}
+
 /// Note a hub the key signed in to (a failure is logged: the broker's probe still finds a hub).
 fn note_hub<R: Runtime>(app: &AppHandle<R>, origin: &url::Url) {
     use tauri::Manager;

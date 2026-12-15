@@ -4,6 +4,8 @@
 // back, the app goes to the address they came for, if this device
 // now holds its vault, instead of the start. Kept in this tab only (sessionStorage), for half an hour, used once.
 // Only the app's own record and applet addresses are kept: nothing else is ever navigated to from here.
+import { registerVaultForgetter } from "../vault/forget";
+
 const KEY = "parachute.wanted.v1";
 const MAX_AGE_MS = 30 * 60 * 1000;
 const ADDRESS = /^\/v\/([^/]+)\/(?:n|a)\/[^/]+$/;
@@ -38,3 +40,15 @@ export function takeWanted(holds: (vaultKey: string) => boolean, s: Store | null
   s.removeItem(KEY);
   return kept.to;
 }
+
+registerVaultForgetter("wanted", (scope) => {
+  const s = store();
+  if (!s) return;
+  const raw = s.getItem(KEY);
+  if (!raw) return;
+  try {
+    const kept = JSON.parse(raw) as { to?: unknown } | null;
+    const path = typeof kept?.to === "string" ? kept.to.split("?")[0] : "";
+    if (!path || wantedVault(path) === scope.vaultKey) s.removeItem(KEY);
+  } catch { s.removeItem(KEY); }
+});

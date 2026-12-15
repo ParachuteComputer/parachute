@@ -837,7 +837,9 @@ export function createKeptStore(
       for (const [k, f] of [...folders.entries()]) {
         if (f.vault === vault) folders.delete(k);
       }
-      // Also clear disabled toggles for subjects in this vault
+      // Also clear per-vault storage cap and disabled toggles for subjects in this vault
+      caps.delete(vault);
+      await backend.dropMeta(`${CAP_PREFIX}${vault}`);
       for (const id of [...disabled]) {
         if (id.startsWith(`${vault}\u0000`)) {
           disabled.delete(id);

@@ -18,7 +18,7 @@ export type NoteSeen = { createdAt: string; createdBy: string | null };
 export type SetItem = { subject: string; signal: string; count: number };
 export type GatewayCount = { subject: string; signal: string; count: number; at: number };
 export type GatewayCall = (gateway: string, set: SetItem[]) => Promise<{ counts?: GatewayCount[] }>;
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 type Stored = { seen: Record<string, string>; counts: Record<string, number> };
 
 export const STORE = "parachute.signals.v1";
@@ -65,7 +65,13 @@ export class SignalBook {
 
   subscribe(f: () => void): () => void { this.listeners.add(f); return () => { this.listeners.delete(f); }; }
   private changed() { this.version++; this.listeners.forEach((f) => f()); }
-  private save() { try { this.storage?.setItem(STORE, JSON.stringify(this.st)); } catch { /* this session only */ } }
+  private save() {
+    try {
+      if (Object.keys(this.st.seen).length || Object.keys(this.st.counts).length) this.storage?.setItem(STORE, JSON.stringify(this.st));
+      else if (this.storage?.removeItem) this.storage.removeItem(STORE);
+      else this.storage?.setItem(STORE, JSON.stringify(this.st));
+    } catch { /* this session only */ }
+  }
   private iso = () => new Date(this.now()).toISOString();
   private atFront = (l: BookLit) => this.visible && !!this.front && this.front.vaultKey === l.vaultKey && this.front.noteId === l.noteId;
 
@@ -206,6 +212,40 @@ export class SignalBook {
         }
       }
     }
+  }
+
+  /** Forget every signal count, seen timestamp, and queued gateway update for one vault. */
+  forgetVault(vaultKey: string) {
+    const prefix = `${vaultKey}\u0000`;
+    // Sync from storage first so another tab's entries for remaining vaults aren't clobbered,
+    // and any persisted entries for `vaultKey` are always cleaned.
+    try {
+      const raw = this.storage?.getItem(STORE);
+      if (raw) {
+        const x = JSON.parse(raw) as Partial<Stored>;
+        if (x.seen && typeof x.seen === "object") this.st.seen = { ...x.seen, ...this.st.seen };
+        if (x.counts && typeof x.counts === "object") this.st.counts = { ...x.counts, ...this.st.counts };
+      }
+    } catch { /* ignore malformed */ }
+    for (const k of Object.keys(this.st.seen)) if (k.startsWith(prefix)) delete this.st.seen[k];
+    for (const k of Object.keys(this.st.counts)) if (k.startsWith(prefix)) delete this.st.counts[k];
+    for (const k of [...this.early.keys()]) if (k.startsWith(prefix)) this.early.delete(k);
+    for (const k of [...this.heard.keys()]) if (k.startsWith(prefix)) this.heard.delete(k);
+    for (const k of [...this.watched.keys()]) if (k.startsWith(prefix)) this.watched.delete(k);
+    for (const [gw, m] of [...this.toTell]) {
+      for (const k of [...m.keys()]) if (k.startsWith(prefix)) m.delete(k);
+      if (!m.size) this.toTell.delete(gw);
+    }
+    this.lit = this.lit.filter((l) => l.vaultKey !== vaultKey);
+    if (this.front?.vaultKey === vaultKey) this.front = null;
+    if (Object.keys(this.st.seen).length || Object.keys(this.st.counts).length) {
+      this.storage?.setItem(STORE, JSON.stringify(this.st));
+    } else if (this.storage?.removeItem) {
+      this.storage.removeItem(STORE);
+    } else {
+      this.storage?.setItem(STORE, JSON.stringify(this.st));
+    }
+    this.changed();
   }
 
   /** Stop the timers (tests; the app closing). */

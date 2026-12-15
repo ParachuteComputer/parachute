@@ -76,6 +76,7 @@
     "allow-hub-home-records",
     "allow-hub-sharing-tool",
     "allow-hub-accept-invite",
+    "allow-forget-hub",
     "allow-hub-window-open",
     "allow-hub-window-show",
     "allow-hub-window-close",

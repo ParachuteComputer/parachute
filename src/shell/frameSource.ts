@@ -20,6 +20,7 @@ import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { isMine, HOME_KEY } from "../vault/whose";
 import { listVaults, subscribeVaults, type VaultRecord } from "../vault/store";
+import { registerVaultForgetter } from "../vault/forget";
 import { choose, type Approved, type Choice, type Kept, type Mode, type Read } from "./frameChoice";
 export type { Choice, Kept, Read };
 
@@ -174,9 +175,25 @@ export function useBuiltIn() {
 /** Signing out of a vault forgets the frame this device kept from it. */
 export function forgetVaultFrame(vault: string) {
   const k = kept();
-  keep({ ...k, ...(k.approved?.vault === vault ? { approved: undefined } : {}), ...(k.declined?.vault === vault ? { declined: undefined } : {}) });
-  void readFrameRecord();
+  const next: Kept = {
+    ...k,
+    ...(k.approved?.vault === vault ? { approved: undefined } : {}),
+    ...(k.declined?.vault === vault ? { declined: undefined } : {}),
+  };
+  const empty = !next.approved && !next.declined && !next.failed && !next.starting && !next.suspect;
+  if (empty) {
+    storage()?.removeItem(FRAMES_KEY);
+    set(state.read?.vault === vault ? { read: null } : {});
+  } else {
+    keep(next);
+  }
+  const home = homeVault();
+  if (home && home.key !== vault) void readFrameRecord();
 }
+
+registerVaultForgetter("frame-source", (scope) => {
+  forgetVaultFrame(scope.vaultKey);
+});
 /** The frame said it stopped (its own words, shown quoted in Settings): the built-in one runs, now and on later starts,
  *  until its code changes or the person asks for it again. */
 export function frameFailed(hash: string, why: string, persist = true) {

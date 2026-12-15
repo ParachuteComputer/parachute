@@ -12,6 +12,7 @@ import { subjectOf, type GrantStatus } from "../applet/grants";
 import type { Read } from "../applet/useApplets";
 import { originOf, type VaultRecord } from "../vault/store";
 import { gidOf } from "./signals";
+import { registerVaultForgetter } from "../vault/forget";
 
 /** How much a notification on this phone may say: nothing but the app, who it's from, or that and the first words. */
 export const DETAILS = ["none", "sender", "preview"] as const;
@@ -116,7 +117,7 @@ export type HubKept = { origin: string; id: string; endpoint: string; hash: stri
  *  asked for a moment stays a sender). */
 export type HubKey = { key_id: string; vapid: string; account_id?: string };
 const HUBS_KEY = "parachute.push.hubs.v1";
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 const store = (): Store | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
 
 /** The kept list; a row that doesn't read is dropped (never fatal). */
@@ -127,7 +128,28 @@ export function hubsKept(s: Store | null = store()): HubKept[] {
   return raw.filter((k): k is HubKept => !!k && typeof k === "object" && typeof k.origin === "string" && typeof k.id === "string" && TOKEN.test(k.id)
     && typeof k.endpoint === "string" && typeof k.hash === "string" && typeof k.at === "number" && (k.key === undefined || hubKeyOf(k.key) !== null));
 }
-export function keepHubs(list: HubKept[], s: Store | null = store()) { try { s?.setItem(HUBS_KEY, JSON.stringify(list)); } catch { /* this session only */ } }
+export function keepHubs(list: HubKept[], s: Store | null = store()) {
+  try {
+    if (list.length) s?.setItem(HUBS_KEY, JSON.stringify(list));
+    else if (s?.removeItem) s.removeItem(HUBS_KEY);
+    else s?.setItem(HUBS_KEY, "[]");
+  } catch { /* this session only */ }
+}
+
+/** Forget push-hub registration metadata for a hub when its last owned vault (or last vault) leaves this device. */
+export function forgetPushHub(origin: string, s: Store | null = store()) {
+  if (!s || s.getItem(HUBS_KEY) === null) return;
+  const next = hubsKept(s).filter((k) => k.origin !== origin);
+  if (next.length) s.setItem(HUBS_KEY, JSON.stringify(next));
+  else if (s.removeItem) s.removeItem(HUBS_KEY);
+  else s.setItem(HUBS_KEY, "[]");
+}
+
+registerVaultForgetter("push-hubs", (scope) => {
+  if (scope.isLastOwnedVaultOnHub || scope.isLastVaultOnHub) {
+    forgetPushHub(scope.origin);
+  }
+});
 
 const RENEW_MS = 7 * 24 * 3600 * 1000;
 /** Is a kept registration still good for this body: the same endpoint and request, sent less than a week ago? */

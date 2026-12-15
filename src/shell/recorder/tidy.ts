@@ -7,6 +7,7 @@ import type { VaultClient } from "@openparachute/surface-client";
 import { clientFor } from "../../vault/client";
 import { findVault } from "../../vault/store";
 import { tidyRecording, type TidyIo } from "./send";
+import { registerVaultForgetter } from "../../vault/forget";
 
 const KEY = "parachute.recordings.tidy.v1";
 export type Tidy = { vault: string; note: string; parts: string[]; whole: string };
@@ -67,3 +68,10 @@ export function resumeTidies() {
     if (rec) void tidyAfter(t, tidyIo(clientFor(rec), t.note));
   }
 }
+
+registerVaultForgetter("recorder-tidy", (scope) => {
+  if (typeof localStorage === "undefined" || localStorage.getItem(KEY) === null) return;
+  const next = read().filter((t) => t.vault !== scope.vaultKey);
+  if (next.length) localStorage.setItem(KEY, JSON.stringify(next));
+  else localStorage.removeItem(KEY);
+});

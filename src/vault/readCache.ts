@@ -24,6 +24,8 @@
 // - A read asked with `cache: "reload"` (what a change is judged on) is the hub's: waited for, never the copy, and
 //   kept as the copy (the readers told when it differs).
 
+import { registerVaultForgetter } from "./forget";
+
 type Entry = { vault: string; who: string; body: string; status: number; type: string; at: number };
 
 /** How long after asking the hub behind a copy (or its answer) the same read is answered from the copy alone: a burst
@@ -148,12 +150,14 @@ async function diskPut(key: string, e: Entry): Promise<void> {
 async function diskDropVault(vault: string): Promise<void> {
   const d = await db();
   if (!d) return;
-  try {
-    const tx = d.transaction(STORE, "readwrite");
-    const cur = tx.objectStore(STORE).index("vault").openCursor(IDBKeyRange.only(vault));
-    cur.onsuccess = () => { const c = cur.result; if (c) { c.delete(); c.continue(); } };
-    await new Promise<void>((res) => { tx.oncomplete = () => res(); tx.onerror = () => res(); tx.onabort = () => res(); });
-  } catch { /* nothing kept */ }
+  const tx = d.transaction(STORE, "readwrite");
+  const cur = tx.objectStore(STORE).index("vault").openCursor(IDBKeyRange.only(vault));
+  cur.onsuccess = () => { const c = cur.result; if (c) { c.delete(); c.continue(); } };
+  await new Promise<void>((res, rej) => {
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error ?? new Error("read cache could not be cleared"));
+    tx.onabort = () => rej(tx.error ?? new Error("read cache clear aborted"));
+  });
 }
 
 /** Forget every copy of a vault's reads (sign-out, its sign-in refused); a read on its way now isn't kept. */
@@ -164,8 +168,11 @@ export async function dropKept(vault: string): Promise<void> {
   for (const k of [...answered.keys()]) if (k.startsWith(`${vault} `)) answered.delete(k);
   for (const k of [...forced]) if (k.startsWith(`${vault} `)) forced.delete(k);
   changedNotes.delete(vault);
+  away.delete(vault);
   await diskDropVault(vault);
 }
+
+registerVaultForgetter("read-cache", (scope) => dropKept(scope.vaultKey));
 /** Forget every copy (tests). */
 export function dropAllKept(): void { mem.clear(); asked.clear(); answered.clear(); inflight.clear(); writes.clear(); landedAt.clear(); sending.clear(); forced.clear(); away.clear(); changedNotes.clear(); }
 

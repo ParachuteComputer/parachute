@@ -213,3 +213,11 @@ export function forgetTranscriptions(): void {
   known.clear();
   notify();
 }
+
+/** Forget one vault's (or its hub's) transcription readiness. */
+export function forgetVaultTranscription(vaultApi: string, origin: string, isLastVaultOnHub: boolean): void {
+  const match = (k: string) => k === vaultApi || (isLastVaultOnHub && (k === origin || k.startsWith(`${origin}/`)));
+  let changed = false;
+  for (const k of [...known.keys()]) if (match(k)) { known.delete(k); changed = true; }
+  if (changed) notify();
+}

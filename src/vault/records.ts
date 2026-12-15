@@ -30,6 +30,7 @@
 import { isBuiltinType } from "./builtins";
 import { answerFrom34, forgetShapes, hiddenTypesOf, holdsBuiltin, knownRecord, linksShapeNow, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
 import type { LinksShape } from "./links";
+import { registerVaultForgetter } from "./forget";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -43,6 +44,26 @@ const asking = new Map<string, Promise<Door | null>>();
 /** What this session found out about each vault (for tests). */
 export const doorsKnown = () => new Map(doors);
 export const forgetDoors = () => { doors.clear(); asking.clear(); typeNames.clear(); forgetShapes(); try { localStorage.removeItem(DOORS_KEY); } catch { /* none kept */ } };
+
+/** Forget remembered record-door entries for one vault (or its whole hub when last vault on hub). */
+export function forgetVaultDoor(vaultApi: string, origin: string, isLastVaultOnHub: boolean) {
+  const match = (k: string) => k === vaultApi || (isLastVaultOnHub && (k === origin || k.startsWith(`${origin}/`)));
+  for (const k of [...doors.keys()]) if (match(k)) doors.delete(k);
+  for (const k of [...asking.keys()]) if (match(k)) asking.delete(k);
+  for (const k of [...typeNames.keys()]) if (match(k)) typeNames.delete(k);
+  if (typeof localStorage === "undefined") return;
+  const m = remembered();
+  let changed = false;
+  for (const k of Object.keys(m)) if (match(k)) { delete m[k]; changed = true; }
+  if (changed || localStorage.getItem(DOORS_KEY) !== null) {
+    if (Object.keys(m).length) localStorage.setItem(DOORS_KEY, JSON.stringify(m));
+    else localStorage.removeItem(DOORS_KEY);
+  }
+}
+
+registerVaultForgetter("doors", (scope) => {
+  forgetVaultDoor(scope.vaultApi, scope.origin, scope.isLastVaultOnHub);
+});
 
 /** Each vault's type names, as last read from its `/api/types`. */
 const typeNames = new Map<string, Promise<Set<string>>>();

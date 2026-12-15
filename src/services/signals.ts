@@ -17,6 +17,7 @@ import { isMine } from "../vault/whose";
 import { inShell } from "../vault/oauth";
 import { knownHubs } from "./hubs";
 import { SignalBook, keyOf, type BookLit, type GatewayCall, type NoteSeen } from "./signalBook";
+import { registerVaultForgetter } from "../vault/forget";
 
 /** The applet's opaque id at a gateway: base64url of SHA-256 over its hub, vault name and record id, 22 characters. The
  *  same on every device. */
@@ -130,3 +131,9 @@ export function startSignals(): () => void {
   soon();
   return () => { running = false; offs.forEach((f) => f()); document.removeEventListener("visibilitychange", sight); for (const stop of watches.values()) stop(); watches.clear(); book.stop(); };
 }
+
+registerVaultForgetter("signals", (scope) => {
+  const prefix = `${scope.vaultKey}\u0000`;
+  for (const [k, stop] of [...watches]) if (k.startsWith(prefix)) { stop(); watches.delete(k); }
+  book.forgetVault(scope.vaultKey);
+});
