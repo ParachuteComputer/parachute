@@ -477,6 +477,11 @@ fn the_confirm_names_exactly_what_is_approved() {
             format!("Uni: dns-zone · dns.edit, 10 min, 1 use. Add an A record for demo.example.org. Exact job {} {}.", &d[..4], &d[4..8])
         )
     );
+    // a deny's own sheet (the shell's, before a second answer in one tap's seconds) says Deny, and the same checked words
+    let (deny_title, deny_why) = answer_summary(&v, std::slice::from_ref(&rid), Decision::Deny).unwrap();
+    assert_eq!(deny_title, "Deny a powerful credential");
+    assert_eq!(deny_why, approval_summary(&v, std::slice::from_ref(&rid)).unwrap().1);
+    assert!(answer_summary(&v, &["9".repeat(32)], Decision::Deny).is_err());
     assert!(approval_summary(&v, &["9".repeat(32)]).is_err(), "a request id that isn't on the card");
     assert!(approval_summary(&v, &[]).is_err());
     // one request named twice is not "2 of Uni's morning grants"

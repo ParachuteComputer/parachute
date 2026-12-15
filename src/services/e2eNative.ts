@@ -221,6 +221,18 @@ export function e2eNative(secretHex: string): Native {
       for (const w of wraps) log(session, service, `answer ${decision} (approval key)`, w.wrap.id);
       return { wraps, graced: false, summary: "" };
     },
+    // cards.rs `svc_card_summary` (card.rs `answer_summary`): the checked card's own words, nothing answered
+    async cardSummary(session, service, ev, decision, rids) {
+      const c = checkCard(ev, trusted(session, service), sk);
+      if (answered.has(ev.id)) throw { code: "refused", message: "this card was already answered" };
+      const rows = c.rows.filter((r) => rids.includes(r.f.rid as string));
+      if (!rows.length || rows.length !== rids.length) throw { code: "refused", message: "that request isn't on this card" };
+      const verb = decision === "approve" ? "Approve" : "Deny";
+      const one = (r: (typeof rows)[number]) => `${r.f.credential} · ${r.f.action}`;
+      return rows.length === 1
+        ? { title: `${verb} a ${rows[0].f.class === "powerful" ? "powerful " : ""}credential`, reason: `Uni: ${one(rows[0])}. ${reachLine(rows[0].f.action as string, rows[0].f.scope as string) ?? rows[0].f.scope}. Exact job ${rows[0].digest.slice(0, 4)} ${rows[0].digest.slice(4, 8)}.` }
+        : { title: `${verb} ${rows.length} of Uni's morning grants`, reason: `${rows.map(one).join("; ")}.` };
+    },
     async cardSent(_s, _v, card, rid) { const a = answered.get(card)?.find((x) => x.rid === rid); if (a) a.sent = true; },
     async secretView(session, service, ev) {
       if (!trusted(session, service).includes(ev.pubkey) || !verifyEvent(ev as Parameters<typeof verifyEvent>[0])) throw { code: "not_granted", message: "this requester is not trusted for secrets" };

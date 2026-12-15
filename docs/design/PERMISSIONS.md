@@ -92,8 +92,9 @@ Now that row's Approve is the same button as a routine row's.
   and Hermes's typed `/approve`). There the
   applet draws the card and its Approve, and a tap anywhere in its frame pays for the call, so an applet holding the
   `approvals` grant could answer what the person didn't read. The sheet would say, in Rust's view of the card (never the
-  applet's words), the credential, action and window, with Approve and Cancel, settled as above. Not built: it needs
-  the card's view handed to a new shell sheet and its own tests (`services.answer`, `e2eNative.ts`, `cards.rs`).
+  applet's words), the credential, action and window, with Approve and Cancel, settled as above. Built for the second
+  approval inside one tap's few seconds (T-765 Phase 0, KEYRING.md "Approving inside an applet": the sheet, Rust's
+  `svc_card_summary`, their tests); still a proposal for the first approval on a fresh tap.
 
 ## The hub's step
 

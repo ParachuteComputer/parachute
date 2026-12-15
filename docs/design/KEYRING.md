@@ -127,14 +127,38 @@ this device for itself (drafts, what it last showed), and files it holds until t
 
 ## Approving inside an applet
 
-Every approve, and every secret sheet, needs **a tap in that applet** (the shell's `useTapOnce` check, as `app.open`:
-live user activation with the focus in its own frame, while its screen is in front), and **a tap pays for one call**: a
-second `answer` or `secret` within the activation's few seconds is refused (one call may answer several rows of one
-morning card). This check is the web side's, as SERVICES.md accepts. So an applet can't approve on its
-own, and can't raise unlock prompts out of nowhere; after a cancelled unlock the same card can't ask again for 5
-seconds. A second tap within the activation's few seconds reads "Tap again in a moment: one tap pays for one approval."
-(also right after a cancelled unlock: nothing was approved, but the tap was used), not "needs your tap"; a retry after
-that but still inside the cancel's cooldown reads Rust's "That was just cancelled. Try again in a moment."
+Every approve, and every secret sheet, needs **a tap in that applet** (the shell's `useTaps` check, as `app.open`:
+live user activation with the focus in its own frame, while its screen is in front). This check is the web side's, as
+SERVICES.md accepts. So an applet can't approve on its own, and can't raise unlock prompts out of nowhere. No tap at
+all is refused at once ("needs your tap").
+
+**One tap pays for one approval, and the next one is one more press, not a wait** (T-765). A browser's activation lasts
+about 5 seconds, so within them a second call can't be told from the first tap. It is not refused: the shell asks on
+its own sheet, over the applet, and the person's press there pays for it.
+
+- **The sheet**: "Another approval from «Applet»" (a card's deny: "Another denial from «Applet»"), what it is, and
+  **Cancel** and **Approve** (or **Deny**). What it is never comes from the applet: for a sealed card, Rust's summary
+  of the checked card and exactly the rows named (`svc_card_summary`, the same words as the device unlock's prompt,
+  read before `answer` runs and changing nothing); for a held send or a join, the op as the applet named it and the
+  host; for a bot's `/approve` or `/deny`, the message itself and the relay's host; for forgetting a secret, the
+  shell's own line. The focus starts on Cancel, and Approve counts only for a press begun 0.7 s after the sheet showed
+  (a tap on its way, or a stray key, doesn't answer it). The normal gate follows: the passcode and the device unlock,
+  as this device's level says.
+- **Trusting a key and giving a secret** open a shell sheet of their own already, so a spent tap goes straight to it.
+- **A card's deny has its own allowance.** One tap pays for one approve and one deny: a deny neither uses up the
+  tap's approve nor waits behind one. A second deny inside the 5 seconds asks on the sheet, as a second approve does.
+  A bot's `/deny` message and a held send's ops use the approve allowance (the shell can't tell what an op means).
+- **Every press on a shell sheet starts the 5 seconds again** (the approval, trust, secret and passcode sheets,
+  Approve and Cancel alike), and so does a cancelled unlock: the press is a new activation of the page, which must
+  not pass as a fresh tap in the applet.
+- **After a no, nothing asks again for 5 seconds.** A Cancel on a shell sheet, or a cancelled unlock, shuts the sheet
+  for that window: a call inside it reads "Tap again in a moment: one tap pays for one approval." (not "needs your
+  tap"), and asks nothing. So an applet can't nag right after a no. Rust keeps its own cooldown beside it: after a
+  cancelled unlock the same card can't ask again for 5 seconds ("That was just cancelled. Try again in a moment.").
+- **One sheet at a time**: a call that arrives while a sheet is open is refused ("Answer the question on screen
+  first: one approval at a time."), and no sheet shows for an applet whose screen is hidden.
+
+One call may still answer several rows of one morning card.
 
 1. The applet finds a card in a room (a kind 9 with a `uni-sealed-approval`, `uni-sealed-morning` or
    `uni-secret-request` block) and hands the **signed event** to the shell: `services.card(id, event)`.

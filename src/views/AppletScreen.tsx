@@ -84,7 +84,7 @@ import { storageFor } from "../shell/device";
 import { deviceSaved, forgetSaved } from "../shell/saved";
 import { revokeAppletKept } from "../vault/kept/lifecycle";
 import { dOf } from "../applet/approvals";
-import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signPick, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
+import { ALLOW_NOT_KEPT, allowSigned, approvalFor, floorOf, ownKey, passcodeHere, signApproval, signPick, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
 import { askedOf } from "../applet/face";
 import { carriedFor, useCarried } from "../applet/useCarried";
@@ -640,6 +640,9 @@ export default function AppletScreen() {
   const signedFor = entry && rec && keys && loaded.state === "ok" && !loaded.official ? `${keys.html}|${loaded.asks}` : null;
   const [signed, setSigned] = useState<{ for: string; d: Decision | null } | null>(null);
   const [signing, setSigning] = useState<string | null>(null);
+  // Allow is being signed (the device unlock is up): the card's button says so, and a second press does nothing
+  const [allowing, setAllowing] = useState(false);
+  const allowingNow = useRef(false);
   // the sheet that changes what it reaches (and the vault it opens with ticked: Home's link to one it wasn't given)
   const [picking, setPicking] = useState<{ add: VaultRef | null; done?: (changed: boolean) => void } | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
@@ -1460,7 +1463,7 @@ export default function AppletScreen() {
         broughtChanged={pinMoved} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())} settle={LINK_OUT_HOLD_MS}
         hubAsk={covers(heldLevel(rec), appletLevel(entry.manifest)) ? null : { host: hostOf(rec.issuer), level: appletLevel(entry.manifest) }}
         approvedElsewhere={approvedElsewhere ? signedNow && signedNow.run ? signedNow.content.device ?? "another device" : null : null}
-        signing={signing} history={{ changed: changeNow, other: otherApproved }} review={changeReview}
+        signing={signing} busy={allowing} history={{ changed: changeNow, other: otherApproved }} review={changeReview}
         pick={(pickNow.asks || entry.techne?.circles) && !approvedElsewhere ? <>
           {pickNow.asks && (pickNow.canPick ? <PickTicks choices={pickChoices()} ticked={ticked ?? cardTicks()} onChange={setTicked} one={pickNow.one} legend={pickNow.one ? "Which vault may it work in?" : undefined} />
             : <p className="grant-hub" role="note">It reaches the vaults you picked for it on a device that holds your key; change them there.</p>)}
@@ -1484,14 +1487,19 @@ export default function AppletScreen() {
           if (cardCircles && !cardCircles.length) { setSigning("Tick at least one circle it may use."); return; }
           // kept on this device only where approvals aren't checked: a device with an anchor alone reads signed picks only
           if (pickNow.asks && !approvedElsewhere && !signsNow && pickNow.canPick && approvalAt) setDevicePick(dOf(approvalAt), cardPick);
+          // signed: the Allow holds here from then on; its record goes to the main vault behind it (T-765)
+          let keptInHome: Promise<boolean> | null = null;
           if (signsNow) {
+            if (allowingNow.current) return;
+            allowingNow.current = true; setAllowing(true);
             setSigning(null);
             try {
-              mine = JSON.parse((await signApproval({ subject: approvalSubject(rec, entry.noteId, entry.manifest.id), name, approved: true, code: keys.html, scope: loaded.state === "ok" ? await loaded.asksFor(cardPick, cardCircles) : "", face: asked.face, passcode: needsPasscode && passcode ? passcode : null, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: cardPick, circles: cardCircles })).ev.content) as Content;
+              const r = await allowSigned({ subject: approvalSubject(rec, entry.noteId, entry.manifest.id), name, approved: true, code: keys.html, scope: loaded.state === "ok" ? await loaded.asksFor(cardPick, cardCircles) : "", face: asked.face, passcode: needsPasscode && passcode ? passcode : null, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: cardPick, circles: cardCircles });
+              mine = r.content; keptInHome = r.written;
             } catch (e) {
               setSigning(`Not approved: ${(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "it couldn't be signed").replace(/\.$/, "")}.`);
               return;
-            }
+            } finally { allowingNow.current = false; setAllowing(false); }
           }
           // what its manifest needs at the hub, when this device doesn't hold it yet: asked there first (one vault, one
           // consent), and the Allow recorded only when the hub says yes (vault/signInFlow.ts finishStep)
@@ -1502,9 +1510,12 @@ export default function AppletScreen() {
               // tapped on the screen a start led to: their choice of it as home, recorded with the grant when the hub says
               // yes (the page goes to the hub and comes back as another)
               ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
-              .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
+              // (the page leaves for the hub: the approval's record is let finish first)
+              .then(async (url) => { await keptInHome; goTo(url); }, (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
             return;
           }
+          // said over the applet, which is running by then: nothing waits on it
+          void keptInHome?.then((ok) => { if (!ok) sheetsRef.current.shell.say(ALLOW_NOT_KEPT); });
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
           // the bytes shown, kept after the grant (never awaited: a tap that leaves at once keeps its Allow). A version
           // written before this lands finds no release and asks with its card, which is the safe side

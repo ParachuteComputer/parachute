@@ -1,23 +1,28 @@
-# The Inbox, desktop toasts and Settings → Notifications (T-668 Phase 1.5)
+# No more 5-second wait between approvals (T-765 Phase 0)
 
-**What is judged:** that a notification written to your vault (by your AI, a script, a reminder) shows up at once on
-the bell, reads in the Inbox under a line the shell draws (who sent it · which vault), opens what it points at and
-counts as read everywhere; and that Settings → Notifications is one plain screen on every device. Look at: the bell's
-count, the grey frame line over each notification, and the three sections of Settings → Notifications.
+**What is judged:** that a second approval right after the first is one more press on the app's own sheet, not a
+refusal and a wait; that the sheet says what is being approved in the app's words (never the applet's); and that a
+Cancel still stops an applet from asking again straight away. Look at: the sheet's title and its one line, Cancel in
+focus, and the refusal line after a Cancel.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core with T-668 1.4/2.3> E2E_PORT=4391 SHOTS=walkthrough/t668-1.5 npx playwright
-test e2e/inbox.spec.ts --project=phone`. It starts a throwaway hub, makes a key `reminders-…` and writes notifications
-with it over REST, as a script would.
+**Run it:** `PARACHUTE_CORE=<parachute-core> E2E_PORT=4765 SHOTS=walkthrough/t765 npx playwright test
+e2e/service-http.spec.ts --project=phone`. It starts a throwaway hub and a small applet, "Approve probe", whose one
+button signs an approval request to a test server. (Uni's sealed cards walk the same path in `e2e/approvals.spec.ts`,
+which needs the Buzz relay: the Services workflow runs it.)
 
-1. **The bell** (`01-bell-phone.png`). *"A key of mine just wrote three notifications into my kitchen vault. The bell
-   counts them, live, with no reload. On a phone it only appears while something is new, so a full bar keeps its room."*
-2. **The Inbox** (`02-inbox-phone.png`). *"Each one sits under a grey line the app draws itself: the key that wrote it,
-   and the vault. A sender can't change that line, so nothing can pass for Parachute. Mark read, or mute that source."*
-3. **Read anywhere, gone here.** *"When I read one on another device, it leaves this list at once. Tapping one opens the
-   note it points at and marks it read at the vault."* (In the e2e: the PATCH from "another device", then the tap.)
-4. **On a computer** (`03-bell-desktop.png`, `04-inbox-desktop.png`). *"The sidebar has the Inbox first. In the desktop
-   app a new one also pops up as a system notification, says only what this device allows, and closes itself when it's
-   read anywhere."* (The toast itself: `src-tauri/tests/toast_dbus.rs` drives it over a real D-Bus.)
-5. **Settings → Notifications** (`05-settings-notifications-phone.png`, `06-settings-notifications-desktop.png`).
-   *"One screen everywhere: this device, my other devices with Sign out that device, and what I've muted. On Android
-   the push service settings stay here as before."*
+1. **The first approval, as before.** *"I tap Approve in the applet. The device unlock comes up, I pass it, and the
+   request is signed and sent. Nothing changed here."*
+2. **A second one at once** (`t765/01-another-approval.png`). *"I tap Approve again right away. This used to say 'Tap
+   again in a moment' and make me wait five seconds. Now the app asks on its own sheet: Another approval from Approve
+   probe, with what it is: the request and the server. Cancel has the focus, and Approve only wakes up after a moment,
+   so a stray tap can't answer it."*
+3. **Approve on the sheet.** *"One press, and it goes through the same unlock as any approval. Each approval still
+   gets its own deliberate press."*
+4. **Cancel, and no nagging** (`t765/02-after-cancel.png`). *"If I press Cancel, nothing is sent. And if the applet
+   asks again straight away, it's refused for five seconds: an applet can't keep putting the sheet in front of me
+   after I said no."*
+5. **Deny is its own thing** (no picture: `src/services/broker.test.ts`). *"Denying one of Uni's cards no longer uses
+   up the tap for approving, and isn't held up by an approval a moment ago."*
+6. **Allow doesn't hang** (no picture: the state lasts as long as the unlock). *"When an applet's code changed and I
+   press Allow, the button says Signing… while the device signs, and the applet opens as soon as it has. Saving the
+   approval to my main vault happens behind it; if that fails, a line over the applet says so."*

@@ -13,7 +13,7 @@
 // A notification's tap (room, message) reaches an applet already running at its own address, shown or kept, as a
 // `launch` event without a new tap: it was started by one, and a launch carries only a room id and a message id. A grant
 // that expires while hidden is seen when shown.
-// While hidden an applet gets no tap (shell/appDeps.ts `tappingIn` and views/ShellSheets.tsx `useTapOnce` need its frame
+// While hidden an applet gets no tap (shell/appDeps.ts `tappingIn` and views/ShellSheets.tsx `useTaps` need its frame
 // on screen), its picker is closed (a recorder stops and waits, with what was recorded, for the way back: views/DeviceSheets.tsx), and it is told (`shown` event, kit `onShown`) so it can hold what
 // only a person looking may do (a room marks nothing read). Shown again, its record is read again: changed code or a
 // changed grant shows the card, as on any open.

@@ -2,7 +2,7 @@
 // tested in e2e/services.spec.ts and src-tauri/tests). What is held here: a subscription made before the sign-in goes
 // out once; a live subscription stays open however many events pass through it; nothing connects after close.
 import { describe, expect, it, vi } from "vitest";
-import { APPROVAL_GOES_AT_ONCE, createBroker, TAP_AGAIN } from "./broker";
+import { APPROVAL_GOES_AT_ONCE, createBroker, NOT_APPROVED, ONE_AT_A_TIME, TAP_AGAIN, type Allowance, type Another, type Shell } from "./broker";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Native, SignedEvent } from "./native";
 import type { Service } from "../applet/services";
@@ -30,6 +30,7 @@ const native = (): Native => ({
   http: async () => ({ status: 200, headers: {}, body: "" }), upload: async () => ({}), cleanImage: async (b) => b, media: async () => ({ type: "", body: "" }),
   privateOpen: async () => "", privateSave: async () => ev("p"), tokenSet: async () => {}, tokenHas: async () => false, log: async () => [],
   cardView: async (_s, _v, e) => ({ kind: null, event_id: e.id, refused: "no", rows: [] }), cardAnswer: async () => ({ wraps: [], graced: false, summary: "" }), cardSent: async () => {},
+  cardSummary: async () => ({ title: "Approve a credential", reason: "Uni: x." }),
   secretView: async () => { throw new Error("no"); }, secretSend: async () => ev("w"), secretForget: async () => ev("w"), cardTrust: async () => {},
   keyring: async () => ({ everyday: "", approval: "", same: true, seal_pub: "", approvers: [] }),
   approvalSign: async () => { throw new Error("no"); }, passcodeSet: async () => {},
@@ -127,7 +128,7 @@ describe("a post signed before, sent as it is (a retry keeps its id: T-476)", ()
   it("a bot's /approve is never signed to keep (it could go later, untapped); one handed back signed needs a tap every time", async () => {
     const svc: Service = { ...relay, approvals: { from: ["c".repeat(64)] } } as Service;
     let taps = 0;
-    const shell = { tap: () => (taps-- > 0 ? true as const : false), secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null };
+    const shell: Shell = { tap: () => (taps-- > 0 ? true as const : false), secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null, another: async () => "busy", cancelled: () => {} };
     FakeSocket.all = []; FakeSocket.refuse = false;
     const b = createBroker({ native: real(), session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, socket: (u) => new FakeSocket(u) as unknown as WebSocket, shell });
     made.push(b);
@@ -506,24 +507,178 @@ describe("the broker's relay connection", () => {
   });
 });
 
-describe("a tap that already paid", () => {
-  // the shell's tap (views/ShellSheets.tsx useTapOnce): true once, then "again" for its few seconds
-  const oneTap = () => { let left = 1; return { tap: () => (left-- > 0 ? true : "again" as const), secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null }; };
+describe("a tap that already paid (T-765)", () => {
+  // The shell's taps, as views/ShellSheets.tsx `useTaps` keeps them, on a clock the test moves: one live tap, good for
+  // one approve and one deny; spent, the shell's own sheet asks (`answers`: what the person presses on it, in turn);
+  // a press on a sheet or a cancelled unlock restarts the tap's 5 seconds, and a no shuts the sheet for them.
+  const shellOf = (answers: ("yes" | "no")[] = []) => {
+    let now = 0;
+    const spent: Record<Allowance, number> = { approve: -Infinity, deny: -Infinity };
+    let shut = -Infinity, open = false;
+    const asked: Another[] = [];
+    const pressed = (no: boolean) => { spent.approve = spent.deny = now; if (no) shut = now; };
+    const shell: Shell = {
+      tap: (a = "approve") => { if (now - spent[a] >= 5000) { spent[a] = now; return true; } return now - shut < 5000 ? "again" : "spent"; },
+      another: async (v) => {
+        if (open) return "busy";
+        open = true; asked.push(v);
+        await new Promise((r) => setTimeout(r, 0));
+        open = false;
+        const x = answers.shift() ?? "no";
+        pressed(x === "no");
+        return x;
+      },
+      cancelled: () => pressed(true),
+      secret: async () => null, say: () => {}, trust: async () => null, passcode: async () => null,
+    };
+    return { shell, asked, wait: (ms: number) => { now += ms; } };
+  };
   const mail: Service = { id: "mail", kind: "http", url: "https://mail.example/mail/", auth: "nip98", approve: { field: "op", ops: ["send.approve"] } };
   const approve = { service: "mail", path: "op", method: "POST", body: JSON.stringify({ op: "send.approve", opId: "x" }) };
+  const mailBroker = (n: Native, shell: Shell) => createBroker({ native: n, session: "s", applet: { name: "Mail", subject: "v\u0000m" }, services: [mail], hubs: [], emit: () => {}, shell });
 
-  it("pays for one approve: a retry at once after a cancelled unlock says to tap again in a moment, and asks nothing", async () => {
+  it("a second approve inside the tap's 5 seconds asks on the shell's own sheet, and its Approve pays: no wait", async () => {
     let calls = 0;
+    const s = shellOf(["yes", "yes"]);
+    const b = mailBroker({ ...native(), http: async () => { calls++; return { status: 200, headers: {}, body: "" }; } }, s.shell);
+    await b.fetch(approve);
+    expect(s.asked).toEqual([]);
+    await b.fetch(approve);
+    // the shell's words: the applet's name, the op as it named it and the host; never anything else the applet sent
+    expect(s.asked).toEqual([{ applet: "Mail", act: "Approve", what: "Approve send.approve at mail.example, signed with your approval key." }]);
+    // and the one after that asks again: every approval has its own press
+    await b.fetch(approve);
+    expect(s.asked).toHaveLength(2);
+    expect(calls).toBe(3);
+  });
+
+  it("Cancel on that sheet sends nothing, and nothing asks again for 5 seconds (the old refusal)", async () => {
+    let calls = 0;
+    const s = shellOf(["no", "yes"]);
+    const b = mailBroker({ ...native(), http: async () => { calls++; return { status: 200, headers: {}, body: "" }; } }, s.shell);
+    await b.fetch(approve);
+    await expect(b.fetch(approve)).rejects.toThrow(NOT_APPROVED);
+    await expect(b.fetch(approve)).rejects.toThrow(TAP_AGAIN);
+    s.wait(4900);
+    await expect(b.fetch(approve)).rejects.toThrow(TAP_AGAIN);
+    expect(s.asked).toHaveLength(1);
+    expect(calls).toBe(1);
+    // the 5 seconds over, a tap is a tap again
+    s.wait(200);
+    await b.fetch(approve);
+    expect(calls).toBe(2);
+  });
+
+  it("a retry at once after a cancelled unlock says to tap again in a moment, and asks nothing", async () => {
+    let calls = 0;
+    const s = shellOf(["yes"]);
     const http: Native["http"] = async () => { calls++; throw { code: "unlock", message: "The device unlock was cancelled or failed." }; };
-    const b = createBroker({ native: { ...native(), http }, session: "s", applet: { name: "Mail", subject: "v\u0000m" }, services: [mail], hubs: [], emit: () => {}, shell: oneTap() });
+    const b = mailBroker({ ...native(), http }, s.shell);
     await expect(b.fetch(approve)).rejects.toMatchObject({ code: "unlock" });
     await expect(b.fetch(approve)).rejects.toThrow(TAP_AGAIN);
+    expect(s.asked).toEqual([]);
     expect(calls).toBe(1);
   });
 
+  it("a second call while the sheet is open is refused: one sheet at a time", async () => {
+    let calls = 0;
+    const s = shellOf(["yes"]);
+    const b = mailBroker({ ...native(), http: async () => { calls++; return { status: 200, headers: {}, body: "" }; } }, s.shell);
+    await b.fetch(approve);
+    const [one, two] = await Promise.allSettled([b.fetch(approve), b.fetch(approve)]);
+    expect(one.status).toBe("fulfilled");
+    expect(two).toMatchObject({ status: "rejected", reason: { code: "not_granted", message: ONE_AT_A_TIME } });
+    expect(s.asked).toHaveLength(1);
+    expect(calls).toBe(2);
+  });
+
   it("no tap at all still says it needs one", async () => {
-    const b = createBroker({ native: native(), session: "s", applet: { name: "Mail", subject: "v\u0000m" }, services: [mail], hubs: [], emit: () => {}, shell: { ...oneTap(), tap: () => false } });
+    const s = shellOf(["yes"]);
+    const b = mailBroker(native(), { ...s.shell, tap: () => false });
     await expect(b.fetch(approve)).rejects.toThrow("an approval needs your tap in the applet");
+    expect(s.asked).toEqual([]);
+  });
+
+  describe("a card's answers", () => {
+    const uni = generateSecretKey();
+    const svc: Service = { ...relay, approvals: { from: [getPublicKey(uni)] } } as Service;
+    const cardOf = (n: number) => finalizeEvent({ kind: 9, created_at: 1_700_000_000 + n, tags: [["h", "r"]], content: `card ${n}` }, uni) as SignedEvent;
+    const rids = ["a".repeat(32)];
+    const cards = (shell: Shell) => {
+      const answers: string[] = [], summaries: string[] = [];
+      const n: Native = { ...native(),
+        cardAnswer: async (_s, _v, e, decision) => { answers.push(`${decision} ${e.content}`); return { wraps: [], graced: false, summary: "" }; },
+        // Rust's words for the checked card (cards.rs svc_card_summary): the test's stand-in says which card and answer
+        cardSummary: async (_s, _v, e, decision) => { summaries.push(`${decision} ${e.content}`); return { title: `${decision === "deny" ? "Deny" : "Approve"} a powerful credential`, reason: `Uni: ${e.content}.` }; } };
+      const b = createBroker({ native: n, session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, socket: (u) => new FakeSocket(u) as unknown as WebSocket, shell });
+      made.push(b);
+      return { b, answers, summaries };
+    };
+    const answer = (b: ReturnType<typeof cards>["b"], n: number, decision: "approve" | "deny") => b.answer({ service: "rooms", event: cardOf(n), decision, rids });
+
+    it("a deny has its own allowance: it neither waits on an approve a moment ago nor uses the tap's approve up", async () => {
+      const s = shellOf();
+      const { b, answers } = cards(s.shell);
+      await answer(b, 1, "approve");
+      await answer(b, 2, "deny");
+      expect(s.asked).toEqual([]);
+      // and the other way round, on a later tap
+      s.wait(5000);
+      await answer(b, 3, "deny");
+      await answer(b, 4, "approve");
+      expect(s.asked).toEqual([]);
+      expect(answers).toEqual(["approve card 1", "deny card 2", "deny card 3", "approve card 4"]);
+    });
+
+    it("a second approve, or a second deny, asks on the shell's sheet with Rust's summary of that card", async () => {
+      const s = shellOf(["yes", "yes"]);
+      const { b, answers, summaries } = cards(s.shell);
+      await answer(b, 1, "approve");
+      expect(summaries).toEqual([]); // a fresh tap reads no summary: the unlock prompt says it
+      await answer(b, 2, "approve");
+      expect(s.asked).toEqual([{ applet: "Rooms", act: "Approve", lead: "Approve a powerful credential", what: "Uni: card 2." }]);
+      s.wait(5000);
+      await answer(b, 3, "deny");
+      await answer(b, 4, "deny");
+      expect(s.asked[1]).toEqual({ applet: "Rooms", act: "Deny", lead: "Deny a powerful credential", what: "Uni: card 4." });
+      expect(answers).toEqual(["approve card 1", "approve card 2", "deny card 3", "deny card 4"]);
+    });
+
+    it("a card Rust refuses to sum up is not asked about, and not answered", async () => {
+      const s = shellOf(["yes"]);
+      const b = createBroker({ native: { ...native(), cardSummary: async () => { throw { code: "refused", message: "Not signed by Uni." }; }, cardAnswer: async () => { throw new Error("must not answer"); } }, session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, shell: { ...s.shell, tap: () => "spent" } });
+      made.push(b);
+      await expect(answer(b, 1, "approve")).rejects.toMatchObject({ code: "refused" });
+      expect(s.asked).toEqual([]);
+    });
+
+    it("a spent tap goes straight to the shell's own sheet for trusting a key and for a secret", async () => {
+      const s = shellOf();
+      let trusts = 0, secrets = 0;
+      const key = cardOf(9);
+      const n: Native = { ...native(), cardView: async (_s, _v, e) => ({ kind: null, event_id: e.id, refused: "not trusted here", trust: e.pubkey, rows: [] }),
+        secretView: async () => ({ requester: "Uni", rid: "r", name: "n", label: "l", purpose: "", store: "s", keep_days: 1, expires: 0 }) };
+      const shell: Shell = { ...s.shell, trust: async () => { trusts++; return null; }, secret: async () => { secrets++; return null; } };
+      const b = createBroker({ native: n, session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, shell });
+      made.push(b);
+      await b.trust({ service: "rooms", event: key });
+      await b.trust({ service: "rooms", event: key });
+      await b.secret({ service: "rooms", event: key });
+      expect([trusts, secrets]).toEqual([2, 1]);
+      expect(s.asked).toEqual([]);
+    });
+  });
+
+  it("a bot's second /approve asks on the shell's sheet, showing the message itself", async () => {
+    const svc: Service = { ...relay, approvals: { from: ["c".repeat(64)] } } as Service;
+    const s = shellOf(["no"]);
+    FakeSocket.all = []; FakeSocket.refuse = false;
+    const b = createBroker({ native: native(), session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, socket: (u) => new FakeSocket(u) as unknown as WebSocket, shell: s.shell });
+    made.push(b);
+    void b.publish({ service: "rooms", event: { kind: 9, content: "/approve 1", tags: [["h", "r"]] } }).catch(() => {});
+    await tick(5);
+    await expect(b.publish({ service: "rooms", event: { kind: 9, content: "@Uni /deny 2", tags: [["h", "r"]] } })).rejects.toThrow(NOT_APPROVED);
+    expect(s.asked).toEqual([{ applet: "Rooms", act: "Approve", what: "Send this message to relay.example, where a bot may take it as your approval:", quote: "@Uni /deny 2" }]);
   });
 });
 

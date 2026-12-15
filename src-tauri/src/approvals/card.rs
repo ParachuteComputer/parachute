@@ -547,6 +547,13 @@ pub fn span(ttl: u64) -> String {
 /// view and exactly the requests `rids` names, never from words the applet sends. Errors when a request isn't on the card
 /// or the card can't be approved.
 pub fn approval_summary(view: &CardView, rids: &[String]) -> Result<(String, String)> {
+    answer_summary(view, rids, Decision::Approve)
+}
+
+/// The same (title, reason) for either answer: what the shell's own sheet shows before a second answer inside one
+/// tap's few seconds (cards.rs `svc_card_summary`). A deny reads "Deny …"; the rest is the checked card's, as above.
+pub fn answer_summary(view: &CardView, rids: &[String], decision: Decision) -> Result<(String, String)> {
+    let verb = if decision == Decision::Approve { "Approve" } else { "Deny" };
     if let Some(why) = &view.refused {
         return Err(invalid(why.clone()));
     }
@@ -576,12 +583,12 @@ pub fn approval_summary(view: &CardView, rids: &[String]) -> Result<(String, Str
             let what = r.reach.as_deref().unwrap_or(&r.scope);
             let riding = r.read_key.as_deref().map(|k| format!(" {k}")).unwrap_or_default();
             Ok((
-                format!("Approve a {power}credential"),
+                format!("{verb} a {power}credential"),
                 format!("Uni: {}. {}.{riding}{} Exact {}.", one(r), what.trim_end_matches(['.', '!', '?']), permanent(r), job(r)),
             ))
         }
         rs => Ok((
-            format!("Approve {} of Uni's morning grants", rs.len()),
+            format!("{verb} {} of Uni's morning grants", rs.len()),
             rs.iter().map(|r| format!("{} ({})", one(r), job(r))).collect::<Vec<_>>().join("; ") + ".",
         )),
     }
