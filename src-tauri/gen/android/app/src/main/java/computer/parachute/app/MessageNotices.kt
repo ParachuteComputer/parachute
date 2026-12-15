@@ -53,12 +53,12 @@ object MessageNotices {
     })
   }
 
-  fun link(subject: String, room: String?, event: String?, thread: String? = null, record: String? = null): String = Uri.Builder().scheme("parachute").authority("notify")
+  fun link(subject: String, room: String?, event: String?, thread: String? = null, at: String? = null): String = Uri.Builder().scheme("parachute").authority("notify")
     .appendQueryParameter("subject", subject)
     .apply { if (room != null) appendQueryParameter("room", room) }
     .apply { if (event != null) appendQueryParameter("event", event) }
     .apply { if (thread != null) appendQueryParameter("thread", thread) }
-    .apply { if (record != null) appendQueryParameter("record", record) }
+    .apply { if (at != null) appendQueryParameter("at", at) }
     .build().toString()
 
   private const val SIGNAL_ID = 4 // one per applet's signal, tagged "<applet's opaque id>/<signal>"

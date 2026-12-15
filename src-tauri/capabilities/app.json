@@ -100,6 +100,9 @@
     "allow-push-door",
     "allow-push-sender-endpoint",
     "allow-notify-senders",
-    "allow-push-signals"
+    "allow-push-signals",
+    "allow-toast-available",
+    "allow-toast-show",
+    "allow-toast-close"
   ]
 }

@@ -150,7 +150,7 @@ test.describe("a desk's width (1280 × 800)", () => {
     const side = bar(page);
     await expect(side.locator(".home-bar-grouphead")).toHaveText("Kitchen");
     await expect(side.getByRole("button", { name: /^Kitchen/ })).toHaveCount(0);
-    await expect(side.locator(".home-bar-place")).toHaveText([/Vault/, /Recipe box/, /Cook mode/, /Post/, /Applets/, /Settings/]);
+    await expect(side.locator(".home-bar-place")).toHaveText([/Vault/, /Recipe box/, /Cook mode/, /Post/, /Applets/, /Inbox/, /Settings/]);
     // (it asks first, unless an earlier visit allowed it)
     await side.getByRole("link", { name: /Cook mode/ }).click();
     await expect(side.getByRole("link", { name: /Cook mode/ })).toHaveAttribute("aria-current", "page");

@@ -84,6 +84,21 @@ export class SignalBook {
   litNow(): readonly BookLit[] { return this.lit; }
 
   count(key: string): number | undefined { return this.st.counts[key]; }
+  /** What doors count (a relay's gateway, an http feed: not notes in a vault), per applet with any: the inbox's one
+   *  "Elsewhere" line (T-668 1.5). The applet in front counts none. */
+  elsewhere(): { vaultKey: string; noteId: string; count: number }[] {
+    const out = new Map<string, { vaultKey: string; noteId: string; count: number }>();
+    for (const l of this.lit) {
+      if (l.signal.from.kind === "vault") continue;
+      const n = this.st.counts[l.key] ?? 0;
+      if (n <= 0 || this.atFront(l)) continue;
+      const k = `${l.vaultKey}\u0000${l.noteId}`;
+      const e = out.get(k) ?? { vaultKey: l.vaultKey, noteId: l.noteId, count: 0 };
+      e.count += n;
+      out.set(k, e);
+    }
+    return [...out.values()].sort((a, b) => b.count - a.count);
+  }
   badge(vaultKey: string, noteId: string): number {
     return this.lit.filter((l) => l.vaultKey === vaultKey && l.noteId === noteId).reduce((n, l) => n + (this.st.counts[l.key] ?? 0), 0);
   }

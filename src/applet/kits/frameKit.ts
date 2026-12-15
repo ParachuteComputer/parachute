@@ -37,7 +37,7 @@
 //   uni.theme.get() / .on(cb)        → the app's look (src/theme): every token is also a CSS var --<key> on <html>
 //   uni.signal(id, count)            → its own number for a signal its record declares: the bar's count (modules/signals.ts)
 //   uni.app.recent/pins/open         → what it may ask of the app (modules/app.ts), new here: the Uni app has none
-//   uni.app.open(href, launch?)      → (open) during a tap; `launch` {room?, event?, record?, thread?} opens an applet
+//   uni.app.open(href, launch?)      → (open) during a tap; `launch` {room?, event?, record?, thread?, at?} opens an applet
 //                                      there: it hears them as its launch (an app before 12-09 refuses a launch)
 //   uni.app.links(links, from)       → (open) what each note link leads to: "note", "away" or null (links/resolve.ts);
 //                                      the React kit's Link, Linked, Note and `link` use it: an applet needn't

@@ -26,6 +26,8 @@ const DRAWN = new Map<string, ReactNode>(Object.entries({
   "✉": <><rect x="3.5" y="5" width="15" height="12" rx="2.5" /><path d="M4.2 6.6L11 12l6.8-5.4" /></>,
   // talk: Rooms
   "◎": <><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h9A2.5 2.5 0 0 1 18 6.5v6a2.5 2.5 0 0 1-2.5 2.5H10l-4 3.2V15A2.5 2.5 0 0 1 4 12.5z" /></>,
+  // a bell: the inbox (shell/InboxSheet.tsx)
+  "🔔": <><path d="M6.2 15.2V10a4.8 4.8 0 0 1 9.6 0v5.2l1.4 1.6H4.8z" /><path d="M9.4 18.6a1.8 1.8 0 0 0 3.2 0" /></>,
   // a person: People
   "☺": <><circle cx="11" cy="7.6" r="3.2" /><path d="M4.6 18a6.4 6.4 0 0 1 12.8 0" /></>,
   // an open book: Library

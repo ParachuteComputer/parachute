@@ -244,8 +244,8 @@ const HIDDEN_WAIT_MS = 4000;
 /** What makes a list one the hub answers as asked, hidden types and all (core's routes.ts `isUnnamed`), and the one-record reads. */
 const UNNAMING = ["tag", "type", "path", "path_prefix", "near[note_id]", "include_hidden", "id"];
 const unnamed = (q: URLSearchParams) => !UNNAMING.some((k) => q.has(k));
-/** The hidden types an unnamed list still leaves out. */
-const UNLISTED = [...BUILTINS.map((b) => b.type).filter((t) => !LISTED_TYPES.has(t)), "guide", "template"];
+/** The hidden types an unnamed list still leaves out (a notification too: the shell's Inbox is where it is read, T-668 1.5). */
+const UNLISTED = [...BUILTINS.map((b) => b.type).filter((t) => !LISTED_TYPES.has(t)), "guide", "template", "parachute/notification"];
 
 /** A `{add, remove}` change of names: the old `parachute-…` names moved to the same change of types. */
 function namesChangeTo34(tags: Record<string, unknown>, types: unknown): { tags: Record<string, unknown>; types?: Record<string, unknown> } {

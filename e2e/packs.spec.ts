@@ -148,8 +148,9 @@ test.describe.serial("Packs", () => {
     await shot(page, "03-new-meeting");
 
     // Make this a template: the record's headings, for meeting, not the default (Meeting is)
+    // (15s: after addPack's burst, opening the new template can wait out the applet bridge's 10s rate window)
     await app.getByRole("button", { name: "Make this a template" }).click();
-    await expect(app.getByRole("article", { name: "Kickoff with Sam" }).last()).toBeVisible();
+    await expect(app.getByRole("article", { name: "Kickoff with Sam" }).last()).toBeVisible({ timeout: 15_000 });
     await expect.poll(async () => ((await api(hub(), "GET", `records?path_prefix=${encodeURIComponent("Templates/meeting/")}&include_fields=true`)) as { path: string }[]).map((r) => r.path).sort())
       .toEqual(["Templates/meeting/Kickoff with Sam", "Templates/meeting/Meeting"]);
     const made = (await api(hub(), "GET", `records/${encodeURIComponent("Templates/meeting/Kickoff with Sam")}`)) as { types: string[]; fields: Record<string, unknown>; body: string };
