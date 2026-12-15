@@ -37,15 +37,18 @@ async function readAt(id: string): Promise<string | undefined> {
 
 /** Does this hub's core carry the notification type (core 462ff004)? Older cores refuse the write as reserved. */
 let carried = false;
+/** Set when the probe got an answer it can't read: the notification tests fail with it. */
+let odd: string | null = null;
 const NO_TYPE = "this hub's core has no parachute/notification (before core 462ff004)";
 test.beforeAll(async () => {
   const h = hubState();
   const res = await fetch(`${h.origin}/vault/${VAULT}/api/types/${encodeURIComponent("parachute/notification")}`, { headers: { authorization: `Bearer ${h.token}` } });
-  // a hub that has the type answers it; one before 462ff004 has no such type (404) or no types door at all
+  // a hub that has the type answers it; one before 462ff004 has no such type (404) or no types door at all. A 200
+  // that isn't the type fails the notification tests (not a quiet skip), and leaves the Settings test to run
   carried = res.status === 200;
   if (!carried) return;
   const named = ((await res.json().catch(() => null)) as { name?: unknown } | null)?.name;
-  if (named !== "parachute/notification") throw new Error(`the types door answered 200 but not the type: ${JSON.stringify(named)}`);
+  if (named !== "parachute/notification") { odd = `the types door answered 200 but not the type: ${JSON.stringify(named)}`; return; }
   const k = cli(hubState(), ["keys", "new", KEY, "--vault", VAULT, "--can", "write", "--json"]) as { token?: string };
   if (!k.token) throw new Error(`keys new: ${JSON.stringify(k).slice(0, 200)}`);
   writer = k.token;
@@ -53,6 +56,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { for (const id of made) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {}); });
 
 test("the bell counts this person's notifications live; the sheet lists them under the shell's frame; a tap opens and reads", async ({ page }) => {
+  expect(odd).toBeNull();
   test.skip(!carried, NO_TYPE);
   const welcome = (await api(hubState(), "GET", `notes?id=${encodeURIComponent("Welcome")}`)).id as string;
   const soup = await notify("The soup recipe changed", { target: welcome }, "Two new steps, and less salt.");
@@ -97,6 +101,7 @@ test("the bell counts this person's notifications live; the sheet lists them und
 });
 
 test("Mute this source and Mark all read, at a phone's and a computer's width", async ({ page }) => {
+  expect(odd).toBeNull();
   test.skip(!carried, NO_TYPE);
   await notify("Backup failed again", {}, "Still full.");
   await notify("Backup failed a third time", {}, "Still full.");
