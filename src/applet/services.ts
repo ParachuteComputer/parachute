@@ -51,7 +51,13 @@ export type HttpNotify = { gateway: string; detail: (typeof NOTIFY_DETAILS)[numb
 
 /** The words a card uses for the kinds it knows. Any other kind a service declares is "kind N events". Every kind the
  *  deny list's ranges let through has words here (services.test.ts holds it). */
-export const NAMED_KINDS: Record<number, string> = { 9: "messages", 7: "reactions", 40003: "edits of your messages", 5: "deletions", 20002: "typing", 30023: "articles (it can replace yours)" };
+export const NAMED_KINDS: Record<number, string> = { 9: "messages", 7: "reactions", 40003: "edits of your messages", 5: "deletions", 20002: "typing", 30023: "articles (it can replace yours)",
+  9007: "make rooms", 9000: "add people and set or take away their roles, admin included", 9002: "change a room's name, who can see and join it, or whether it is archived" };
+/** NIP-29's room admin an applet may declare (services.rs `ROOM_ADMIN_KINDS`): add a member or set their roles (9000,
+ *  which may also take a role away, admin included) and change a room (9002), each in the room its `h` tag names, and
+ *  make a room (9007), whose new id can't be one of `rooms`. They are said on a line of their own ("manage rooms"),
+ *  never as posts; the broker (src/services/broker.ts) refuses a deletion of one. In the order the card says them. */
+export const ROOM_ADMIN_KINDS = [9007, 9000, 9002];
 /** Kinds a room relay files by their `h` tag: with `rooms`, these stay in them. Any other kind goes anywhere on the
  *  relay, whatever its tags (Buzz keeps a note or an article as global; a relay without rooms scopes nothing). */
 export const ROOM_KINDS = [9, 7, 40003, 5, 20002];
@@ -154,6 +160,8 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     }
     const rooms = parseRooms(x.rooms);
     if (!rooms.ok) return fail(`${id}: ${rooms.error}`);
+    // a new room's id isn't one of its rooms: making one is for a service not limited to them (services.rs the same)
+    if (rooms.value.length && publish.includes(9007)) return fail(`${id}: a service limited to rooms can't make rooms (kind 9007): a new room isn't one of them`);
     let approvals: Approvals | undefined;
     if (x.approvals !== undefined) {
       if (!plain(x.approvals) || !hasOnly(x.approvals, ["from"])) return fail(`${id}: approvals is {from: [keys]}`);
@@ -286,6 +294,14 @@ export const postsSplit = (s: RelayService, words: Record<number, string>) => ({
   rooms: kindWords(s.publish.filter((k) => ROOM_KINDS.includes(k)), words),
   anywhere: kindWords(s.publish.filter((k) => !ROOM_KINDS.includes(k)), words),
 });
+/** The room admin it may do there, in the card's order (NAMED_KINDS's words; the face says them in the third person).
+ *  Never among its posts: named, they are none of `kindWords`'s. */
+export const adminWords = (s: RelayService, words: Record<number, string> = NAMED_KINDS) => {
+  const xs = ROOM_ADMIN_KINDS.filter((k) => s.publish.includes(k)).map((k) => words[k]);
+  // each has commas of its own, so they part by semicolons: "add people …, admin included; change …", and of three,
+  // "make rooms; add people …, admin included; and change …"
+  return xs.length > 2 ? `${xs.slice(0, -1).join("; ")}; and ${xs[xs.length - 1]}` : xs.join("; ");
+};
 
 export type LineOptions = {
   /** The trusted list's name for a key ("Uni"), or null when it isn't on the list (docs/design/KEYRING.md). */
@@ -318,6 +334,8 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
       const posts = postsSplit(s, NAMED_KINDS);
       if (posts.rooms.length) out.push({ text: `${EVERYDAY}post as you ${roomsWords(s)} there: ${joinWords(posts.rooms)}`, stress: true });
       if (posts.anywhere.length) out.push({ text: `${EVERYDAY}post as you anywhere there: ${joinWords(posts.anywhere)}`, stress: true });
+      const admin = adminWords(s);
+      if (admin) out.push({ text: `${EVERYDAY}manage rooms as you there${s.rooms?.length ? `, ${roomsWords(s)}` : ""}: ${admin}`, stress: true });
       // a deletion is of the person's own events of a kind it posts (broker.ts reads each first)
       const deletes = kindWords(s.publish, { 9: "messages", 7: "reactions", 40003: "edits", 30023: "articles" });
       if (s.publish.includes(5)) out.push({ text: `${EVERYDAY}delete your ${joinWords(deletes.length ? deletes : ["messages"])} there${s.rooms?.length ? `, ${roomsWords(s)}` : ""}`, stress: true });

@@ -63,7 +63,7 @@ applet still opens, and reaches no service; its settings page says why):
 - **Never a Parachute hub** (see "Hubs are not services" below), and never Techne: its AppView is reached only through
   `fields.techne`, one capability at a time ([TECHNE.md](TECHNE.md)).
 - `publish`: the kinds the applet may have signed there, at most 16, each once. The manifest is the declaration: the
-  shell signs any kind its service lists and no other, and the card names each one. Six have words, and some rules of
+  shell signs any kind its service lists and no other, and the card names each one. Nine have words, and some rules of
   their own:
 
   | Kind | The card says | Extra rule |
@@ -71,9 +71,22 @@ applet still opens, and reaches no service; its settings page says why):
   | 9 | messages | |
   | 7 | reactions | with `rooms`: the event it reacts to is in one of them |
   | 40003 | edits of your messages there | with `rooms`: the event it edits is in one of them |
-  | 5 | deleting your own events of the kinds it posts there | only `e` (and `h`) tags; each target must be an event of the person's, of a kind this applet may publish, read from this relay before the shell signs |
+  | 5 | deleting your own events of the kinds it posts there | only `e` (and `h`) tags; each target must be an event of the person's, of a kind this applet may publish and not room admin (9000, 9002, 9007), read from this relay before the shell signs |
   | 20002 | typing | |
   | 30023 | articles (it can replace yours) | the one addressable kind an applet may declare (below); a new one with the `d` of an article the person wrote elsewhere replaces it |
+  | 9007 | make rooms | NIP-29: the relay makes the room, with the person as its admin. Not with `rooms` (a new room's id isn't one of them): such a declaration is refused whole |
+  | 9000 | add people and set or take away their roles, admin included | NIP-29: in the room its one `h` tag names (with `rooms`, one of them); the relay takes it only from that room's admins |
+  | 9002 | change a room's name, who can see and join it, or whether it is archived | NIP-29: as 9000 |
+
+  Room admin (9007, 9000, 9002) is said on a line of its own, never as posts, and stressed: "manage rooms as you there:
+  make rooms; add people and set or take away their roles, admin included; and change a room's name, who can see and join it, or whether it is archived" (with `rooms`,
+  "there, only in «Garden» (garden), named by the applet"); the card's face says "Manages rooms as you on <host> (your
+  everyday key): …". None removes a person, a post or a room, and the relay takes each only from someone allowed to.
+  "Admin included" is said because 9000 sets a person's roles whole: it can take admin away from another admin, and an
+  admin it makes (any key) may then do what the applet can't: remove people, delete posts or the room. The
+  rest of running a room stays denied (below): removing someone (9001), deleting others' posts (9005), deleting a room
+  (9008), invite codes (9009). An app before level 20 refuses these kinds, and with them every service the applet
+  declares, so an applet that declares one says `needs: 20` (VERSIONS.md; `scripts/check-applet.ts` asks for it).
 
   Any other kind is said by its number: "kind 1 and 1111 events".
 
@@ -102,7 +115,7 @@ applet still opens, and reaches no service; its settings page says why):
   | 1021, 1022, 5000–7000 | bids and paid jobs (NIP-90): money owed |
   | 1630–1633 | a git maintainer's status on a patch or issue |
   | 4550 | a community moderator's approval |
-  | 9000–9099 | running a room or a relay: NIP-29 members, admin deletions and rooms; Buzz's relay membership, archiving and moderation |
+  | 9000–9099, except 9000, 9002, 9007 (above) | running a room or a relay: NIP-29 removing members (9001), deleting others' posts (9005), deleting rooms (9008), invite codes (9009) and the rest of the range; Buzz's relay membership (9030–9033), archiving of an identity (9035, 9036) and moderation (9040–9044: ban, timeout) |
   | 10000–19999 | replaceable settings every Nostr app reads, replaced whole: relays (10002), mutes, DM relays, file servers, wallet connect (13194), Buzz agent profiles |
   | 20000–29999, except typing (20002) | sign-ins and acting for the person: relay AUTH (22242), NIP-98 HTTP auth (27235), Blossom auth (24242), remote signing (24133), wallet connect (23194–23197), Buzz pairing (24134) and identity binding (24243), NIP-43 joins (28934–28936) |
   | 30000–39999, except articles (30023) | addressable events: each replaces the person's own of that kind and `d`, whichever app made it, and other apps read many as settings or authority: follow and bookmark sets (Buzz's shared compute reads 30003 as where a member serves its model), private notes (30078, signed only sealed through `private`), Buzz's agents, workflows and push leases, markets and listings, git repositories (30617, 30618), MLS key packages (30443), sites, communities, wallets, trade orders. Opened one kind at a time, with words for the card |

@@ -8,7 +8,7 @@ import type { Grant } from "./grant";
 import { grantLines } from "./grant";
 import { sectionFace } from "./settingsSection";
 import { signalLines } from "./signals";
-import { NAMED_KINDS, approveWords, hostLine, hostWords, httpWords, npubOf, postsSplit, roomsWords, type LineOptions } from "./services";
+import { NAMED_KINDS, adminWords, approveWords, hostLine, hostWords, httpWords, npubOf, postsSplit, roomsWords, type LineOptions } from "./services";
 import { techneFace } from "./techne";
 import { offlineLines } from "./offline";
 import type { Imported } from "./resolveImports";
@@ -42,6 +42,9 @@ export function faceOf(g: Grant, ownFolder: string | null, opts: LineOptions = {
       const said = [...(posts.rooms.length ? [`posts ${joinWords(posts.rooms)} ${roomsWords(s)}`] : []), ...(posts.anywhere.length ? [`posts ${joinWords(posts.anywhere)} anywhere`] : [])];
       const does = [...(said.length ? said : ["signs in"]), ...(s.publish.includes(5) ? [`deletes what you posted${s.rooms?.length && !said.length ? ` ${roomsWords(s)}` : ""}`] : []), ...(s.media ? ["uploads and opens files"] : [])];
       lines.push({ lead: `As you on ${at}`, rest: ` (your everyday key): ${does.length > 1 ? `${does.slice(0, -1).join(", ")}, and ${does[does.length - 1]}` : does[0]}. What it reads can go there.`, risky: true });
+      // room admin (NIP-29), on a line of its own: it changes who is in a room and what the room is, not what's said in it
+      const admin = adminWords(s, { 9007: "makes rooms", 9000: "adds people and sets or takes away their roles, admin included", 9002: "changes a room's name, who can see and join it, or whether it is archived" });
+      if (admin) lines.push({ lead: `Manages rooms as you on ${at}`, rest: ` (your everyday key)${s.rooms?.length ? `, ${roomsWords(s)}` : ""}: ${admin}.`, risky: true });
       if (s.approvals) lines.push({ lead: "High risk, with your key:", rest: ` answers approval cards and secret requests from ${joinWords(s.approvals.from.map(who))} ${there}. Powerful ones ask for your device unlock.`, risky: true });
       if (s.notify) {
         const what = [s.notify.mentions ? "messages that name you" : "", s.notify.from.length ? `every message from ${joinWords(s.notify.from.map(who))}` : ""].filter(Boolean).join(" and ");

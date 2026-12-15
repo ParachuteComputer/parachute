@@ -1,7 +1,7 @@
 // The broker for one applet's session (docs/design/SERVICES.md): what the frame's `services` calls do. It holds the
 // policy (which service, which call; the checks in applet/services.ts), the relay connections and the queue of events
 // back to the frame; every signature and every signed request is the native side's (native.ts), which checks again.
-import { checkFilters, checkPublish, isCommandApproval, METHODS, REQUEST_HEADERS, requestUrl, LIMITS, originOf, type HttpService, type RelayService, type Service } from "../applet/services";
+import { checkFilters, checkPublish, isCommandApproval, METHODS, ROOM_ADMIN_KINDS, REQUEST_HEADERS, requestUrl, LIMITS, originOf, type HttpService, type RelayService, type Service } from "../applet/services";
 import type { Native, SecretView, SignedEvent } from "./native";
 import { RelayConn, type Status } from "./relay";
 import { verifyEvent } from "nostr-tools/pure";
@@ -156,7 +156,8 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       for (const id of ids) {
         const e = found.find((x) => x.id === id);
         // checked as signed (a relay could hand back anything), the person's, of a kind this applet may publish
-        if (!e || !verifyEvent(e as Parameters<typeof verifyEvent>[0]) || e.pubkey !== me || !s.publish.includes(e.kind) || e.kind === 5) throw new BrokerError("out_of_scope", "it may delete only your own posts of its kinds");
+        // never room admin (NIP-29): a room, its members and settings are undone by another admin event, not deleted
+        if (!e || !verifyEvent(e as Parameters<typeof verifyEvent>[0]) || e.pubkey !== me || !s.publish.includes(e.kind) || e.kind === 5 || ROOM_ADMIN_KINDS.includes(e.kind)) throw new BrokerError("out_of_scope", "it may delete only your own posts of its kinds");
       }
     }
     return t.value;

@@ -76,9 +76,11 @@ pub const DENIED_KINDS: [u16; 25] = [
 /// - 1630 to 1633, a git maintainer's status on a patch or issue (NIP-34): open, merged, closed, draft.
 /// - 5000 to 7000, data vending (NIP-90): job requests carry a bid the person then owes; results and feedback ask for
 ///   payment.
-/// - 9000 to 9099, running a room or a relay: NIP-29 (9000 and 9001 add and remove members, 9005 deletes other
-///   people's posts, which kind 5 may not, 9008 deletes a room), Buzz's relay membership (9030 to 9033), its archiving
-///   of an identity (9035, 9036) and its moderation (9040 to 9044: ban, timeout).
+/// - 9000 to 9099, running a room or a relay, except making a room (9007), adding a member or setting their role
+///   (9000, which may also take a role away, admin included) and changing a room's name, settings or archive state
+///   (9002), which remove no one and nothing, and which the relay takes only from someone allowed to: NIP-29 (9001 removes members, 9005 deletes other people's posts, which kind 5
+///   may not, 9008 deletes a room, 9009 makes invite codes), Buzz's relay membership (9030 to 9033), its archiving of
+///   an identity (9035, 9036) and its moderation (9040 to 9044: ban, timeout).
 /// - 10000 to 19999, replaceable events (NIP-01): the one copy of a setting every Nostr app of the person's reads, and
 ///   a new one replaces it whole: their relays (10002), mutes (10000), DM relays (10050), file servers (10063), nutzap
 ///   details (10019), wallet connect (13194), Cashu wallet (17375) and Buzz agent profile (10100).
@@ -98,9 +100,16 @@ pub const DENIED_KINDS: [u16; 25] = [
 ///   (46001 to 46031), the shell's own approval desk (46040 to 46042: a secret delivered, a secret forgotten, an
 ///   approval card's answer, approvals/) and admin (48000 to 48999).
 pub const DENIED_RANGES: [(u16, u16); 7] = [(1630, 1633), (5000, 7000), (9000, 9099), (10000, 19999), (20000, 29999), (30000, 39999), (40000, 49999)];
-/// Kinds a denied range lets through, each with words on the card (src/applet/services.ts `NAMED_KINDS`): typing,
-/// articles (NIP-23) and edits.
-pub const RANGE_EXCEPTIONS: [u16; 3] = [TYPING_KIND, 30023, 40003];
+/// Kinds a denied range lets through, each with words on the card (src/applet/services.ts `NAMED_KINDS`): adding a
+/// member or setting their role, changing a room, making a room (NIP-29, [`ROOM_ADMIN_KINDS`]), typing, articles
+/// (NIP-23) and edits. In the order denied-kinds.json holds them.
+pub const RANGE_EXCEPTIONS: [u16; 6] = [9000, 9002, CREATE_ROOM_KIND, TYPING_KIND, 30023, 40003];
+/// NIP-29's room admin a declared applet may have signed: add a member or set their role (9000) and change a room
+/// (9002), each in the room its `h` tag names (with `rooms`, one of them), and make a room (9007), whose new id can't be
+/// one of `rooms`, so a service limited to rooms can't declare it. The broker (src/services/broker.ts) refuses a
+/// deletion of one; this side doesn't read a deletion's targets.
+pub const ROOM_ADMIN_KINDS: [u16; 3] = [9000, 9002, CREATE_ROOM_KIND];
+const CREATE_ROOM_KIND: u16 = 9007;
 
 /// Is this kind one no applet may have signed, declared or not.
 pub fn denied_kind(kind: u16) -> bool {
@@ -390,6 +399,10 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                 _ => return Err(bad(format!("{id}: private is a short list"))),
             }
             let rooms = parse_rooms(o.get("rooms")).map_err(|e| bad(format!("{id}: {e}")))?;
+            // a new room's id isn't one of its rooms: making one is for a service not limited to them (services.ts the same)
+            if !rooms.is_empty() && publish.contains(&CREATE_ROOM_KIND) {
+                return Err(bad(format!("{id}: a service limited to rooms can't make rooms (kind 9007): a new room isn't one of them")));
+            }
             let approvals = match o.get("approvals") {
                 None => Vec::new(),
                 Some(Value::Object(a)) if only_keys(a, &["from"]) => hex_keys(a.get("from"), 1).ok_or_else(|| bad(format!("{id}: approvals.from is a list of 1 to 4 public keys (hex)")))?,
@@ -1974,7 +1987,7 @@ mod tests {
             443, 30443, 1776, 1777, 2022, 34128, 35128, 4, 41, 1985, 3063, 30001, 30003, 30024, 39999,
             0, 3, 8, 13, 62, 1021, 1022, 1059, 4550, 7374, 7375, 7376, 9321, 9734, 9735, 30078, 30350, 30402, 30403, 30479,
             30480, 34550, 37375, 38383, 1630, 1631, 1633, 5000, 5999, 6000, 7000, 30017, 30020, 30617, 30618,
-            9000, 9001, 9005, 9008, 9021, 9030, 9035, 9040, 9044, 9099, 10000, 10002, 10019, 10050, 10063, 10100, 13194, 17375, 19999,
+            9001, 9003, 9004, 9005, 9006, 9008, 9009, 9010, 9021, 9029, 9030, 9031, 9032, 9033, 9035, 9036, 9040, 9041, 9042, 9043, 9044, 9099, 10000, 10002, 10019, 10050, 10063, 10100, 13194, 17375, 19999,
             20000, 22242, 23194, 23195, 23196, 24133, 24134, 24242, 24243, 27235, 28934, 29999, 30174, 30177, 30179, 30620, 30622,
             40000, 40004, 41010, 43001, 46011, 46020, 46030, 46031, 46040, 46041, 46042, 48001, 49999,
         ];
@@ -1993,7 +2006,7 @@ mod tests {
         assert_eq!(web["ranges"], json!(DENIED_RANGES.iter().map(|(a, b)| [*a, *b]).collect::<Vec<_>>()));
         assert_eq!(web["except"], json!(RANGE_EXCEPTIONS));
         // the kinds around the ranges, and typing inside one, are an applet's to declare
-        for kind in [1, 5, 6, 7, 9, 16, 1111, 1617, 1621, 1629, 1634, 1984, 4999, 7001, 8999, 9100, 20002, 30023, 40003, 50000, 65535] {
+        for kind in [1, 5, 6, 7, 9, 16, 1111, 1617, 1621, 1629, 1634, 1984, 4999, 7001, 8999, 9000, 9002, 9007, 9100, 20002, 30023, 40003, 50000, 65535] {
             assert!(!denied_kind(kind), "kind {kind}");
             let declared = json!({ "id": "x", "kind": "nostr-relay", "url": "wss://relay.example", "publish": [kind] });
             assert!(parse_service(&declared).is_ok(), "kind {kind}");
@@ -2424,6 +2437,34 @@ mod tests {
             assert!(parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "approve": approve })).is_err());
         }
         assert!(parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "none", "approve": { "field": "op", "ops": ["x"] } })).is_err(), "approve needs nip98");
+    }
+
+    #[test]
+    fn room_admin_stays_in_its_rooms_and_a_service_limited_to_rooms_makes_none() {
+        let relay = |publish: Value, rooms: Option<Value>| {
+            let mut x = json!({ "id": "buzz", "kind": "nostr-relay", "url": "wss://relay.example", "publish": publish });
+            if let Some(r) = rooms { x["rooms"] = r; }
+            parse_service(&x)
+        };
+        let garden = json!([{ "id": "garden", "name": "Garden" }]);
+        assert!(relay(json!([9, 7, 5, 40003, 20002, 9007, 9000, 9002]), None).is_ok());
+        assert!(relay(json!([9, 9000, 9002]), Some(garden.clone())).is_ok());
+        let e = relay(json!([9, 9007]), Some(garden)).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("bad_service", "buzz: a service limited to rooms can't make rooms (kind 9007): a new room isn't one of them"));
+        // adding a member and changing a room: only in its rooms, by one h tag
+        let rooms = vec!["garden".to_string()];
+        for kind in [9000, 9002] {
+            let ev = |tags: Value| json!({ "kind": kind, "content": "", "tags": tags });
+            assert!(check_template(&ROOM_ADMIN_KINDS, &rooms, false, &ev(json!([["h", "garden"], ["p", "ab".repeat(32), "member"]]))).is_ok(), "kind {kind}");
+            for tags in [json!([]), json!([["h", "finance"]]), json!([["h", "garden"], ["h", "finance"]])] {
+                assert_eq!(code(check_template(&ROOM_ADMIN_KINDS, &rooms, false, &ev(tags.clone()))), "out_of_scope", "kind {kind} {tags}");
+            }
+        }
+        // and none of the rest of running a room, declared or not
+        for kind in [9001, 9003, 9004, 9005, 9006, 9008, 9009, 9010, 9029, 9030, 9033, 9035, 9036, 9040, 9044, 9099] {
+            assert_eq!(code(relay(json!([kind]), None)), "bad_service", "kind {kind}");
+            assert_eq!(code(check_template(&[kind], &[], true, &json!({ "kind": kind, "tags": [["h", "garden"]] }))), "out_of_scope", "kind {kind}");
+        }
     }
 
     #[test]
