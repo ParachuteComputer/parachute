@@ -6,7 +6,7 @@
 // device unlock passes only when the test says so (window.__parachuteE2EUnlock = "pass").
 import { devices, expect, test, type Browser, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
-import { reviewUpdate, ui } from "./helpers";
+import { reviewUpdate, setupBody, setupField, setupRecord, SETUP_TAGS, ui } from "./helpers";
 import { newKey } from "./keys";
 import { appletRecord } from "./applets.ts";
 
@@ -18,12 +18,11 @@ async function device(browser: Browser, key: string): Promise<Page> {
 }
 type Row = { id: string; path: string; updatedAt: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
-// a vault with no record under the newer names gets a new one under the older (Parachute/Apps, parachute-app, fields.app),
-// which builds from before 11-20 read: a raise made here reaches a device still on one (shell/homeSettings.ts changeBundle)
-const appRecord = async () => (await tagged("parachute-app")).find((n) => n.path.replace(/\.md$/, "") === "Parachute/Apps/start");
-// its blob: `fields.app` before schema 34; on 34 the one name, read back under `fields.bundle`
-const keyOf = (r: { metadata: Record<string, any> }) => ("app" in r.metadata ? "app" : "bundle");
-const bodyOf = (r: { metadata: Record<string, any> } | undefined) => r && r.metadata[keyOf(r)];
+// the open setup's record, under whichever name it has (Parachute/Setups, or Parachute/Bundles on a core that doesn't
+// declare parachute/setup yet; Parachute/Apps from older builds): shell/homeSettings.ts changeBundle
+const appRecord = async () => (await setupRecord("start")) as Row | undefined;
+const keyOf = (r: { path: string; metadata: Record<string, any> }) => setupField(r);
+const bodyOf = (r: { metadata: Record<string, any> } | undefined) => r && setupBody(r);
 const security = (p: Page) => p.locator("section", { has: p.getByRole("heading", { name: "Security" }) });
 const group = (p: Page, name: string) => security(p).getByRole("group", { name });
 const locked = (p: Page) => p.getByRole("dialog", { name: "Parachute is locked" });
@@ -31,7 +30,7 @@ const unlockPasses = (p: Page, yes: boolean) => p.evaluate((y) => { (window as u
 
 test.describe.configure({ mode: "serial" });
 test.afterEach(async () => {
-  for (const n of await tagged("parachute-app")) await api(hubState(), "DELETE", `notes/${n.id}`);
+  for (const t of SETUP_TAGS) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
   for (const n of await tagged("parachute-approval")) if (n.path.includes("/security-")) await api(hubState(), "DELETE", `notes/${n.id}`);
 });
 

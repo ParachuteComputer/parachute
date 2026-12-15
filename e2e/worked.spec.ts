@@ -35,12 +35,13 @@ async function world(made: Made) {
   // one settings note: a sign-in in an earlier test may have left one (it lists the person's Parachutes)
   for (const n of await home("GET", "notes?tag=parachute-settings")) await home("DELETE", `notes/${n.id}`);
   made.home.push((await home("POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { start: { vault: VAULT, applet: "Applets/Home" }, bar: [] } } })).id);
-  // a schema-34 settings note carries no start: there the home is the open bundle's record's
-  // (one this spec made is taken out after; one there before is left, as the other specs leave it)
+  // a schema-34 settings note carries no start: there the home is the open setup's record's
+  // (delete any auto-written setup first so tearDown restores a clean vault without leaving bar: [])
   if (await onV34(hubState())) {
     const had = await bundleOf();
+    if (had) await home("DELETE", `notes/${had.id}`);
     await writeBundle({ start: { vault: VAULT, applet: "Applets/Home" }, bar: [] });
-    if (!had) made.home.push((await bundleOf())!.id);
+    made.home.push((await bundleOf())!.id);
   }
   return { events: events.id as string, home: h.id as string };
 }

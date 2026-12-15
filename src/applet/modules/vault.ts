@@ -337,11 +337,11 @@ const safeRef = (ref: string) => ref.length > 0 && ref.length <= 300 && !/[\u000
 const writablePath = (p: unknown): p is string => typeof p === "string" && p.length <= 300 && !hasHidden(p) && !/%(?:2e|2f|5c|25)/i.test(p)
   && !CODE_PATH.test(p) && p.trim() === p && !p.split("/").some((s) => s.trim() !== s);
 /** A note no applet may change: a code note (HTML, TSX, JSX: an applet's or a component's code), or one tagged `applet`,
- *  `component` or `parachute-pointer` (docs/design/EMBED.md), or a bundle record (and one under its older tag), an
+ *  `component` or `parachute-pointer` (docs/design/EMBED.md), or a setup record (and one under its older tags), an
  *  approval or the key list (docs/design/APP-RECORD.md). */
 /** An applet's own settings record on a schema-34 vault (tiers.ts canSealedAppletWriteRecord keeps it to its own path). */
 const APPLET_SETTINGS_TYPE = "parachute/applet-settings";
-const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys", "parachute-allowed"];
+const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-setup", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys", "parachute-allowed"];
 /** Runtime read/write gates backed by the canonical 4-tier policy (tiers.ts). */
 /** A path, or a record: a record is judged by its type's tier too (tiers.ts, DESIGN-TYPE-SYSTEM §6.1), so one of the app's
  *  own (a `parachute/*` type) is out of reach wherever it lives, but the applet's own settings record. */
@@ -419,7 +419,11 @@ const sharedFetchFailed = (e: unknown) => e instanceof ContractError && e.code =
 
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress); `recordings`: this applet's long recordings by id (voice.recordings), for attachRecording. */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads; view?: (session: MediaViewerSession) => void } = {}): UniModule & { stop(): void } {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; vaultKey?: string; mediaCache?: MediaCache; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads; view?: (session: MediaViewerSession) => void;
+  /** Whether this applet's vault takes its settings record now with no ask (T-734): the person's own, and this device
+   *  holds write of it. Asked by the kit's useSettings before it writes the record the first time; never raises the
+   *  write-ask sheet. Absent: no. */
+  quietWrite?: () => boolean } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
   const vaultKey = opts.vaultKey ?? opts.name ?? "vault";
@@ -1677,6 +1681,14 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           }, { create, update });
           return { id: row.id, record: note.id, path: row.path, waiting: true };
         },
+      },
+      // vault.mayKeepSettings(): {ok} whether its settings record may be written now without asking anyone (T-734: the
+      // kit writes an applet's settings the first time it runs in a vault of the person's own that this device may
+      // write; in a vault that is someone else's, or one it may only read, it writes nothing and asks nothing)
+      mayKeepSettings: {
+        cap: null,
+        validate: (p: unknown) => (plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }),
+        async run() { try { return { ok: !!opts.quietWrite?.() }; } catch { return { ok: false }; } },
       },
       // vault.queued(): its writes kept for later, waiting, needing the person, or sent this week
       queued: {

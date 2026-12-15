@@ -59,7 +59,7 @@ test("an address of a retired one of Parachute's own lands where its work is now
 
 test("a saved bar that names retired ones opens: Connect is the app's screen, Recorder is Capture, the rest are left out or are Vault, once", async ({ page }) => {
   const tagged = async (tag: string) => (await api(hubState(), "GET", `notes?tag=${tag}&limit=50`)) as { id: string }[];
-  for (const t of ["parachute-settings", "parachute-bundle"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
+  for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
   const settings = await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "old-bar" } } }) as { id: string };
   const bundle = await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/old-bar", content: "a bar saved before T-582", tags: ["parachute-bundle"], metadata: { bundle: {
     contract: 1, id: "old-bar", name: "Old bar", look: "notes", publishers: [{ url: "https://parachute.computer/applets/", applets: ["notes", "journal", "recorder", "vault", "connect", "home"] }],

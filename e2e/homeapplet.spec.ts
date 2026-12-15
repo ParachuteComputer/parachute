@@ -124,7 +124,7 @@ test("Back to the home while the bundle is read again still finds it running", a
     await page.getByRole("button", { name: "Allow" }).click();
     const lately = applet(page).getByRole("region", { name: "Lately" });
     // a slow hub: the bundle record's read, made again as the note's screen shows, is still on its way at the Back
-    await page.route((u) => ["parachute-app", "parachute-bundle"].includes(u.searchParams.get("tag") ?? ""), async (r) => { await new Promise((res) => setTimeout(res, 4000)); await r.continue().catch(() => {}); });
+    await page.route((u) => ["parachute-setup", "parachute-app", "parachute-bundle"].includes(u.searchParams.get("tag") ?? ""), async (r) => { await new Promise((res) => setTimeout(res, 4000)); await r.continue().catch(() => {}); });
     await lately.getByRole("button", { name: /^A note to come back from kitchen/ }).click();
     await expect(page).toHaveURL(/\/a\/parachute%3Avault\?/);
     await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("article", { name: "A note to come back from" })).toBeVisible();

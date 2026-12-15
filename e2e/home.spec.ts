@@ -36,13 +36,14 @@ test("with no home set, the app opens on Vault; Applets, one tap away, lists eve
   await expect(bar(page).getByRole("link", { name: /Applets/ })).toHaveAttribute("aria-current", "page");
 });
 
-test("the settings note's bar is still read while the bundle has no record; the first change goes to a record, not the note", async ({ page }) => {
+test("the settings note's bar is still read while the setup has no record: the record written by itself starts from it; a change goes to the record, not the note", async ({ page }) => {
   test.skip(await onV34(hubState()), "a schema-34 settings note carries no pins (bar)");
   const note = { vault: VAULT, applet: "Applets/Cook mode" };
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [note] } } });
   await start(page);
   await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Cook mode/, /Applets/, /Settings/]);
-  expect(await bundleOf()).toBeUndefined();
+  // (written by itself as the main vault is the person's and takes it, T-734)
+  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ screen: "home" }, note]);
   await bar(page).getByRole("link", { name: /Cook mode/ }).click({ button: "right" });
   await page.getByRole("button", { name: "Unpin" }).click();
   await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
@@ -160,7 +161,10 @@ test("hostile: a frame can't pin or set a home without a tap", async ({ page }) 
   }, id);
   expect(said).toEqual(["not_allowed", "not_allowed"]);
   expect(await settingsNotes()).toEqual([]);
-  expect(await bundleOf()).toBeUndefined();
+  // the setup record (written by itself on the first open, T-734) has neither the pin nor the home
+  const b = (await bundleOf())?.body;
+  expect(JSON.stringify(b?.bar ?? [])).not.toMatch(new RegExp(`Recipes|${id}`));
+  expect(b?.start ?? null).toBeNull();
 });
 
 test("hostile: a frame of the person's can set a home only in the bundle record; this device still waits for their own tap", async ({ page }) => {

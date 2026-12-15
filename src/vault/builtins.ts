@@ -18,7 +18,7 @@
 // old-shape record planted on a migrated vault (a plain `applet` tag and a `fields.applet`) is never honoured (§6.3).
 
 export type BuiltinType =
-  | "parachute/applet" | "parachute/component" | "parachute/bundle" | "parachute/theme" | "parachute/frame" | "parachute/view"
+  | "parachute/applet" | "parachute/component" | "parachute/setup" | "parachute/bundle" | "parachute/theme" | "parachute/frame" | "parachute/view"
   | "parachute/skill" | "parachute/settings" | "parachute/applet-settings" | "parachute/pointer" | "parachute/receipt"
   | "parachute/approval" | "parachute/keys" | "parachute/allowed" | "parachute/held";
 
@@ -57,6 +57,9 @@ export const ALLOWED_BLOB_KEYS = ["v", "subject", "allowed", "code", "src", "ask
 export const BUILTINS: readonly Builtin[] = [
   { type: "parachute/applet", legacy: ["applet"], blob: { name: "applet", keys: APPLET_BLOB_KEYS, slug: true }, audience: "builder", cls: "builder" },
   { type: "parachute/component", legacy: ["component"], blob: { name: "component", keys: COMPONENT_BLOB_KEYS, slug: true }, audience: "builder", cls: "builder" },
+  // the setup record (T-734; shell/bundles.ts): its type from a core that declares it. On one that doesn't, the app
+  // writes a new record as `parachute/bundle` (homeSettings.ts changeBundle), and reads both
+  { type: "parachute/setup", legacy: ["parachute-setup"], blob: { name: "setup", keys: "all", slug: true }, audience: "builder", cls: "builder" },
   { type: "parachute/bundle", legacy: ["parachute-bundle", "parachute-app"], blob: { name: "bundle", older: "app", keys: "all", slug: true }, audience: "builder", cls: "builder" },
   { type: "parachute/theme", legacy: ["parachute-theme"], blob: { name: "theme", keys: "all", slug: false }, audience: "builder", cls: "builder" },
   { type: "parachute/frame", legacy: ["parachute-frame"], blob: { name: "frame", keys: "all", slug: false }, audience: "builder", cls: "builder" },

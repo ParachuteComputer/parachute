@@ -86,7 +86,7 @@ export default function NotifySettings() {
       </div>
       <SenderTests senders={senders} heard={s.heard} detail={detail} after={read} />
       {outcomeLines(outcome, host).map((l) => <p key={l} className="small" role="status">{l}</p>)}
-      <label className="line"><span><input type="checkbox" checked={!!s.fallback} onChange={(e) => run(() => invoke("push_setup", { fallback: e.target.checked }))} /> Parachute's own connection, for what no push service delivers (uses more battery)</span></label>
+      <label className="line"><span className="check"><input type="checkbox" checked={!!s.fallback} onChange={(e) => run(() => invoke("push_setup", { fallback: e.target.checked }))} /> Parachute's own connection, for what no push service delivers (uses more battery)</span></label>
       {error ? <p className="error" role="alert">{error}</p> : null}
     </section>
   );

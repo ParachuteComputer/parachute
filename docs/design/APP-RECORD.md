@@ -1,31 +1,30 @@
-# The bundle record, signed approvals and saved state
+# The setup record, signed approvals and saved state
 
 Built from the design in draft PR #50, with Aaron's answers of 11-18, which change it in three places: **one personal
 key** (no separate approval key), **a level per action** (nothing, the device unlock, or a typed passcode), and **an
-org's bundle is live** (its changes show; its code still waits for his approval). The root key is recovery only: written
+org's setup is live** (its changes show; its code still waits for his approval). The root key is recovery only: written
 down, it signs the key list and nothing else. Made-up names in examples.
 
 ```
  YOUR HOME VAULT                                         EACH DEVICE WITH YOUR KEY
- Parachute/Bundles/<id>    what a bundle offers ──────▶  shows it (listing never runs anything)
+ Parachute/Setups/<id>     what a setup offers ───────▶  shows it (listing never runs anything)
  Parachute/Approvals/…     this exact code,     ──────▶  checks the signature, hashes the code itself, runs it
                            signed by your key
  Parachute/Keys            which keys count,    ──────▶  only with a root key's public half on the device
                            signed by your root key
 ```
 
-## Bundles (docs/NAVIGATION.md "Bundles")
+## Setups (docs/NAVIGATION.md "Setups")
 
-On a schema-34 vault these records are typed (`parachute/bundle`, `parachute/approval`, …) with their fields flat; the
+On a schema-34 vault these records are typed (`parachute/setup`, `parachute/approval`, …) with their fields flat; the
 app reads either shape, one per vault (docs/design/SHAPES.md).
 
-A bundle is `Parachute/Bundles/<id>` (tagged `parachute-bundle`, under `fields.bundle`; an "app record" at
-`Parachute/Apps/<id>` until 11-20, read until 2026-12-20; builds from before 11-20 read only those names, so until then the app writes the names the
-vault already uses, and `scripts/migrate-bundles.ts` moves them once no device runs such a build): where applets come from (one applet, a vault, every vault on a hub), the bar, the
+A setup (called a bundle until T-734) is `Parachute/Setups/<id>` (typed `parachute/setup` with flat fields on schema 34; else tagged `parachute-setup`, under `fields.setup`). Still read until 2026-12-20: `Parachute/Bundles/<id>` (`parachute-bundle`, `fields.bundle`, or the type `parachute/bundle`) and the "app record" at
+`Parachute/Apps/<id>` (`parachute-app`, `fields.app`); the newest name wins. A core that doesn't declare `parachute/setup` yet refuses it (422 `reserved_namespace`), and then the app writes `parachute/bundle` at `Parachute/Bundles/<id>`; a record already there is changed in place under its own names. `scripts/migrate-bundles.ts` still writes the older names. It holds: where applets come from (one applet, a vault, every vault on a hub), the bar, the
 home, what opens which kind of note, how many applets stay running, how careful it is (`security`). The
-starting layout (id `start`) is a record the app ships, read like any other, and so are `simple` and `everything`, read until 2027-01-31 for people already on them. Each device opens one (Settings → **Your bar**, a chooser only when there are two or more); a new device opens the one the settings
-note names, else the starting layout: no bundle is written at sign-in. An org's bundle is followed live (`live`): read from their vault each time. A record made for a newer
-Parachute says so with `needs`, and an older one then opens the next bundle it can and says to update; a key it doesn't
+starting layout (id `start`) is a record the app ships, read like any other, and so are `simple` and `everything`, read until 2027-01-31 for people already on them. Each device opens one (Settings → **Your setup**, a chooser only when there are two or more); a new device opens the one the settings
+note names, else the starting layout: no setup is written at sign-in. An org's setup is followed live (`live`): read from their vault each time. A record made for a newer
+Parachute says so with `needs`, and an older one then opens the next setup it can and says to update; a key it doesn't
 know in a place is left out (docs/design/VERSIONS.md).
 
 ## Running needs a signed approval
@@ -97,8 +96,9 @@ the rotation step (#systems, T-487).
 
 ## What an unsigned record can change
 
-Anyone who can write the home vault (the person's agent, a token, the hub) can change a bundle record without a
-signature. So the app reads it for three things only: **the home** (`start`), **the pins** (`bar`) and **the list**
+Anyone who can write the home vault (the person's agent, a token, the hub) can change a setup record without a
+signature. So the app reads it for three things only: **the home** (`start`), **the pins** (`bar`, and `groups`, which
+only says how they are drawn together) and **the list**
 (`sources`, `hide`, `opens`, `keep`, `look`). Everything else in it is read as nothing (`src/shell/bundles.ts` `bundleOf`
 keeps only those fields), and none of the three runs code:
 
@@ -106,14 +106,14 @@ keeps only those fields), and none of the three runs code:
   device (`start.ts`); a pin or an applet in the list asks on its card the first time, and again when its code changes;
 - a record can't grant: a word like `grants`, `approved` or `code` in it is not read;
 - a record can raise the security levels, never lower them ("Security levels" below): each device keeps its own
-  natively and takes from the open bundle's record only what is stricter, so a record that later says less, breaks, goes,
-  or is replaced by another bundle that says less (named in the settings note) leaves them as they are; a bundle someone
+  natively and takes from the open setup's record only what is stricter, so a record that later says less, breaks, goes,
+  or is replaced by another setup that says less (named in the settings note) leaves them as they are; a setup someone
   else offers, followed live, asks each level as the stricter of theirs and the person's own record for it. Lowering is
   the person's signed approval from an unlocked device.
 
 Tests: `src/shell/bundleTrust.test.ts` (each field, raised never lowered, the live merge) and `e2e/thinshell.spec.ts` (a hostile
 record opens the home on its card, its pin asks, nothing is granted). A record that doesn't load leaves the plain list
-with *Your bundle didn't load* and Settings ([NAVIGATION.md](../NAVIGATION.md#a-way-back)).
+with *Your setup didn't load* and Settings ([NAVIGATION.md](../NAVIGATION.md#a-way-back)).
 
 ## Security levels
 
@@ -147,14 +147,14 @@ a touch never does, every unlock-gated call refuses meanwhile, and any grace end
 a restart past the minutes starts locked. No polling: one timer to the moment it would lock, and a check when the app
 comes back to the front. A browser tab has no idle lock (it has no key and no unlock to ask).
 
-**In the bundle record**, `security` names any of them:
+**In the setup record**, `security` names any of them:
 
 ```json
 "security": { "approvals": "passcode", "code": "unlock", "join": "passcode", "idle": 10 }
 ```
 
 **A record only raises.** Each device keeps its own levels (`levels.json` in the app's data folder). Reading the open
-bundle's record, it takes what is stricter (a shorter idle lock is stricter; off is the loosest) and nothing else. An
+setup's record, it takes what is stricter (a shorter idle lock is stricter; off is the loosest) and nothing else. An
 unknown word is left out, never read as "none"; the record's older `approve` means `code`.
 
 **Lowering takes the person's signed approval from an unlocked device**, the same as approving code. Settings →
@@ -166,7 +166,7 @@ and the record's `security` is written. Another device whose levels are stricter
 only when that approval checks (`decide`, then Rust again: signed with the key this device holds, newer than its own
 last change, levels exactly the record's). So someone who can write the vault can raise a device, never lower it
 (`levels.rs` and `levels.test.ts`: an unsigned edit, an edited or foreign signature, an older approval put back,
-another bundle's moved over).
+another setup's moved over).
 
 | Who | Tries | Result (test) |
 |---|---|---|
@@ -240,13 +240,14 @@ lists); the gateway then adds one per event. A mail server reporting its own cou
 | "The launcher is for everything" | the open app | now |
 | The launcher's vault chapters, masthead (the week's line, its tally, the hills) and "Lately in" | the list of the app's applets; the home applet for the first page; Settings for vaults | now (11-19, T-476 thin shell) |
 | The launcher and the home placed on the bar by the app | the record's pins, then Applets and Settings | now (11-19; Settings on every screen 11-22) |
-| `bar` and `start` in `Parachute/Settings` | the bundle record only: never written to the note (11-20); the note's are read while the open bundle has no record | read until 2026-12-20; `scripts/migrate-bundles.ts` copies them into the chosen bundle (the note keeps them for a device on another bundle) |
+| `bar` and `start` in `Parachute/Settings` | the setup record only: never written to the note (11-20); the note's are read while the open setup has no record | read until 2026-12-20; `scripts/migrate-bundles.ts` copies them into the chosen setup (the note keeps them for a device on another bundle) |
 | Simple and Everything as shell code (`BUILT_IN_APPS`, `builtInApp`, the bar's `SimplePlaces`, the `everything`-only `everywhere`, `look: notes` offering every applet) | two records the app ships (`src/shell/default-bundles.json`), read like any other | now (11-20) |
 | `simple` set at a new Cloud person's sign-in, `simple-here`, `more=1`; Simplified and Everything offered to everyone | one starting layout (`start`), nothing written at sign-in; the old ids read, offered to nobody new | now (11-30); the old ids are read until 2027-01-31 |
 | Draft PR #50 | this note | closed 11-19, when #66 merged |
 | `security.approve` in a record, and "a passcode set here means approving code asks it" | `security.code` and the levels (a device that kept a passcode before keeps `code: passcode`) | now: `approve` is still read as `code` until no record says it (Uni to check Aaron's, then drop the alias) |
 | The passcode under Settings → Approving code | Settings → Security | now |
 | The grace ending when the app leaves the screen | ending when the screen goes off (Aaron, 11-18) | now |
-| `src/shell/appFloor.ts` (#73: a web-side, per-home floor for `security.approve`, raised by every bundle record in the home) | the native levels (device-wide, raise-only, lowered only by a signed approval), raised by the app a device opens: a record of an app this device doesn't open raises nothing here | now (its `parachute.app.floor.v2` key is no longer read; #73 was in no release) |
+| `src/shell/appFloor.ts` (#73: a web-side, per-home floor for `security.approve`, raised by every setup record in the home) | the native levels (device-wide, raise-only, lowered only by a signed approval), raised by the app a device opens: a record of an app this device doesn't open raises nothing here | now (its `parachute.app.floor.v2` key is no longer read; #73 was in no release) |
 | The app record (`Parachute/Apps/<id>`, `parachute-app`, `fields.app`) and the settings note's `app` | the bundle record (`Parachute/Bundles/<id>`, `parachute-bundle`, `fields.bundle`) and `bundle` (Aaron, 11-20: the Parachute app is the app) | read until 2026-12-20; the app writes the names the vault already uses (an older record stays older; a new one is older until a record is under the newer), and the settings note says both `bundle` and `app` (`app` read first), so builds from before 11-20 keep working; `scripts/migrate-bundles.ts` moves them all once none runs |
+| The bundle record (`Parachute/Bundles/<id>`, `Parachute/Apps/<id>`, `fields.bundle` / `fields.app`, and the settings note's `bundle` / `app`) | the setup record (`Parachute/Setups/<id>`, `parachute/setup` or `parachute-setup`, `fields.setup`) and `setup` (T-734: on screen the word is setup) | read until 2026-12-20; the app writes `parachute/setup`, and where the core refuses it (422 `reserved_namespace`) the older `parachute/bundle`, changing an existing record under its own names; the settings note says `setup`, `app` and `bundle`, read in that order; `scripts/migrate-bundles.ts` and `scripts/install-applets.ts` still write the older names |
 | Rooms' message notifications as the only thing heard while closed | signals (the message push stays: it opens the room) | nothing removed; `notify` stays the relay's declaration a signal points at |

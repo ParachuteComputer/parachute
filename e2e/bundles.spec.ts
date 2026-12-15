@@ -14,11 +14,12 @@ test.use({ storageState: "e2e/.signed-in.json" });
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 type Row = { id: string; path: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
-test.afterEach(async () => { for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); });
+test.afterEach(async () => { for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); });
 // On a schema-34 vault (core #247) the settings note's `bar`, `start` and `app` aren't carried (docs/design/SHAPES.md) and
 // both older bundle names are one type, `parachute/bundle`, read back as `parachute-bundle` under `fields.bundle`
 const v34 = () => onV34(hubState());
-/** Where a new bundle record goes: under the older names before 34 while the vault has none under the newer; on 34 the one name. */
+/** Where scripts/install-applets.ts puts a new bundle record: under the older names before 34 while the vault has none
+ *  under the newer; on 34 the one name. (The app's own new records go to Parachute/Setups, T-734.) */
 const fresh = async () => ((await v34()) ? { tag: "parachute-bundle", key: "bundle", folder: "Bundles" } : { tag: "parachute-app", key: "app", folder: "Apps" });
 async function start(page: Page) { await page.goto("about:blank"); await page.goto("/"); }
 
@@ -39,7 +40,8 @@ test("a bundle record offers only its sources; its bar is its own; a pin in it g
   await start(page);
   await entries.getByRole("button", { name: "Pin Recipe box to the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toHaveCount(0);
-  const [app] = await tagged("parachute-bundle");
+  // (the person's own setup record, written by itself on the first open (T-734), stays as it was)
+  const app = (await tagged("parachute-bundle")).find((n) => n.metadata.bundle?.id === "kitchen-table")!;
   expect(app.metadata.bundle.bar).toEqual([]);
   expect((await tagged("parachute-settings"))[0].metadata.parachute.bar).toEqual((await v34()) ? undefined : []);
 
@@ -65,12 +67,12 @@ test("hostile: a record can't widen its sources with every hub or a star inside 
   await expect(ui(page).getByRole("link", { name: /Cook mode/ })).toHaveCount(0);
 });
 
-test("Settings → Your bar: choose between Parachute's own and a bundle record; this device opens it, and a new one does too", async ({ page }) => {
+test("Settings → Your setup: choose between Parachute's own and a bundle record; this device opens it, and a new one does too", async ({ page }) => {
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/kitchen-table", content: "an app", tags: ["parachute-bundle"], metadata: { bundle: {
     contract: 1, id: "kitchen-table", name: "Kitchen table", note: "just the recipes", sources: [{ vault: VAULT, applet: "Applets/Recipes" }] } } });
   await start(page);
   await page.goto("/settings/you");
-  const choice = page.getByRole("group", { name: "Which bar opens" });
+  const choice = page.getByRole("group", { name: "Which setup opens" });
   // Parachute's own and the record: the old ones are offered to nobody new
   await expect(choice.getByRole("radio")).toHaveCount(2);
   await expect(choice.getByRole("radio", { name: /Parachute's own/ })).toBeChecked();
@@ -145,8 +147,9 @@ test("bar and home live in the bundle only: with no record, a pin makes the open
   await bar(page).getByRole("link", { name: "Applets" }).click();
   await ui(page).getByRole("button", { name: "Pin Recipe box to the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
-  // the starting layout's record, under the older names while the vault has none under the newer; only what changed and its name
-  await expect.poll(async () => (await tagged("parachute-app")).map((n) => [n.path.replace(/\.md$/, ""), n.metadata.app])).toEqual([["Parachute/Apps/start",
+  // the starting layout's record, under the newest names (T-734: written by itself at the first open, from the settings
+  // note's pins); only what changed and its name
+  await expect.poll(async () => (await tagged("parachute-setup")).map((n) => [n.path.replace(/\.md$/, ""), n.metadata.setup])).toEqual([["Parachute/Setups/start",
     { contract: 1, id: "start", name: "Parachute's own", bar: [{ screen: "home" }, { vault: VAULT, applet: "Applets/Cook mode" }, { vault: VAULT, applet: "Applets/Recipes" }], start: null }]]);
   expect((await tagged("parachute-settings"))[0].metadata.parachute.bar).toEqual([{ vault: VAULT, applet: "Applets/Cook mode" }]);
   await start(page);
@@ -185,7 +188,7 @@ test("an older record (Parachute/Apps, parachute-app, fields.app) still opens, a
   await expect(entries.getByRole("link", { name: /Cook mode/ })).toHaveCount(0);
   // the choice is written under both names: `bundle`, and `app` for builds from before 11-20
   await page.goto("/settings/you");
-  await page.locator("section", { has: page.getByRole("heading", { name: "Your bar" }) }).getByRole("radio", { name: /Parachute's own/ }).check();
+  await page.getByRole("group", { name: "Which setup opens" }).getByRole("radio", { name: /Parachute's own/ }).check();
   await expect.poll(async () => (await tagged("parachute-settings"))[0]?.metadata.parachute.bundle).toBe("start");
   // and under its older name, for the builds before 11-20
   expect((await tagged("parachute-settings"))[0].metadata.parachute.app).toBe("start");

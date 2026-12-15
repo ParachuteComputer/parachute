@@ -176,7 +176,7 @@ export default function ThemeSettings() {
           <h3 id="s-look" className="sr-only">Look</h3>
           <p role="status" className="look-status">
             {t.from === "bundle"
-              ? <>Styled by your active bundle <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to bundles without a theme.</>
+              ? <>Styled by your active setup <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to setups without a theme.</>
               : t.from === "vault"
                 ? <>Your own theme, kept in <strong>{home?.vault}</strong>. Change it here or in your vault.</>
                 : "The built-in theme."}

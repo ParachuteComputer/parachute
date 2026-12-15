@@ -1,14 +1,18 @@
-// Your bar (docs/NAVIGATION.md "Bundles"; T-476, 11-30): what is on the bar, what opens first and, only when the person
-// has two or more bundles, which one opens. Most people have none of their own, then one (their first pin writes it), so
-// most never see a chooser. "See what a new person sees" shows Parachute's own starting layout on this device with
-// their data, and writes nothing. The home vault holds the records. The choice is this device's, and the settings note's `bundle` follows it, so a new device
-// of theirs opens the same one; their agent can change that note too (`bundle` and `app` alike until 2026-12-20).
-// Under it, what the open bundle opens on (its `start`): the list, or one of the applets on its bar. A tap here is the
-// person's choice on this device, as the bar's long-press "Open on start" is (shell/start.ts).
+// Your setup (docs/NAVIGATION.md "Your setup"; T-734, before it Your bar, T-476): first, the main vault it lives in, with
+// a way to choose another when the person has two or more of their own (their setup, look, frame and applet settings
+// all live there, across their devices). Then which setup opens, only when there are two or more (most people have
+// one, written by itself as soon as their main vault can take it), what opens first, the bar and its groups, the look,
+// and every applet's settings record in the main vault, each a link into Vault. "See what a new person sees" shows
+// Parachute's own starting layout on this device with their data, and writes nothing. The choice of setup is this
+// device's, and the settings note's `setup` follows it, so a new device of theirs opens the same one; their agent can
+// change that note too. What opens first is the person's choice on this device, as the bar's long-press "Open on
+// start" is (shell/start.ts).
 import BarSettings from "./BarSettings";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState, type ChangeEvent } from "react";
-import { bundlesIn, chooseBundle, chooseBundleIn, effective, find, newPersonView, readSettings, setNewPersonView, setStart, useSettings, type Pin, type Settings, MAX_PLACES } from "../shell/homeSettings";
+import { appletSettingsIn, bundlesIn, chooseBundle, chooseBundleIn, effective, find, newPersonView, openSetupPath, readSettings, setNewPersonView, setStart, useSettings, type Pin, type Settings, MAX_PLACES } from "../shell/homeSettings";
+import { Link } from "react-router";
+import { noteHref } from "../vault/notes";
 import { chooseStart, forgetStart } from "../shell/start";
 import { barNames, DEFAULT_BUNDLES, homeFace, isAppPlace, offeredBundles, type Bundle } from "../shell/bundles";
 import { homeVault } from "../shell/frameSource";
@@ -33,6 +37,8 @@ export default function BundleChoice() {
   const [there, setThere] = useState<string | null>(null);
   // the bundles kept in the person's other vaults here (an older install's home, say): choosing one makes its vault home
   const others = useOtherBundles(mine.filter((v) => v.key !== home?.key));
+  const appletSettings = useAppletSettings(home);
+  const [changingMain, setChangingMain] = useState(false);
   if (!home) return null;
   // (the choice shows at once, while it is read there and saved)
   const pickThere = (v: VaultRecord, id: string) => {
@@ -70,41 +76,56 @@ export default function BundleChoice() {
   // a chooser only with two or more to choose between
   const choose = order.length + others_.length >= 2;
   const fresh = newPersonView();
+  const path = openSetupPath();
   return (
     <section className="card" aria-labelledby="s-bundle">
-      <h3 id="s-bundle">Your bar</h3>
+      <h3 id="s-bundle">Your setup</h3>
+      {/* the main vault, first and plainly: everything below lives there */}
+      <div className="setup-main" role="group" aria-label="Main vault">
+        <p>Stored in <strong>{home.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(home.issuer)}</span>}
+          {mine.length > 1 && !changingMain && <> · <button type="button" className="link-button" aria-expanded={false} onClick={() => setChangingMain(true)}>Change</button></>}</p>
+        <p className="setup-main-says">Your setup, look, and applet settings live in your main vault across your devices.</p>
+        {mine.length > 1 && changingMain && <fieldset className="plain">
+          <legend className="settings-sub">Choose your main vault</legend>
+          {mine.map((v) => (
+            <label key={v.key} className="line"><span className="check"><input type="radio" name="home" checked={home.key === v.key} onChange={() => { void chooseMain(v).then((said) => { if (said) setError(said); else setChangingMain(false); }); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
+          ))}
+          <button type="button" className="quiet-button" onClick={() => setChangingMain(false)}>Done</button>
+        </fieldset>}
+      </div>
       {fresh
         ? <p className="small" role="status">This device shows what a new person sees: Parachute's own, with your notes and applets. Nothing is changed from here. <button type="button" className="link-button" onClick={() => setNewPersonView(false)}>Back to yours</button></p>
         : <p className="small quiet"><button type="button" className="link-button" onClick={() => setNewPersonView(true)}>See what a new person sees</button> on this device. It writes nothing.</p>}
       {choose && !fresh && <fieldset className="plain" disabled={busy}>
-        <legend className="settings-sub">Which bar opens</legend>
+        <legend className="settings-sub">Which setup opens</legend>
         {order.map((a) => (
-          <label key={a.id} className="line"><span><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
+          <label key={a.id} className="line"><span className="check"><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
         ))}
         {others_.map(({ v, b }) => (
-          <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
+          <label key={`${v.key} ${b.id}`} className="line"><span className="check"><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
         ))}
       </fieldset>}
-      {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bar kept in another vault makes that vault your main vault." : ""}</p>}
-      {/* someone else's bundle: its first screen is theirs, as its bar is */}
+      {choose && !fresh && others_.length > 0 && <p className="quiet small">Choosing a setup kept in another vault makes that vault your main vault.</p>}
+      {/* someone else's setup: its first screen is theirs, as its bar is */}
       {!bundle.live && !fresh && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Opens on</legend>
-        <label className="line"><span><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true"><Glyph g={homeFace(bundle).glyph} /></span> <b>{homeFace(bundle).name}</b></span></label>
+        <label className="line"><span className="check"><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true"><Glyph g={homeFace(bundle).glyph} /></span> <b>{homeFace(bundle).name}</b></span></label>
         {firsts.map((p) => (
-          <label key={`${p.vault}/${p.noteId}`} className="line"><span><input type="radio" name="opens-on" checked={now === keyOf(p)} onChange={(e) => opensOn(e, p)} /> <span aria-hidden="true"><Glyph g={p.glyph} /></span> <b>{p.name}</b></span></label>
+          <label key={`${p.vault}/${p.noteId}`} className="line"><span className="check"><input type="radio" name="opens-on" checked={now === keyOf(p)} onChange={(e) => opensOn(e, p)} /> <span aria-hidden="true"><Glyph g={p.glyph} /></span> <b>{p.name}</b></span></label>
         ))}
       </fieldset>}
-      {/* what is on the open bundle's bar: move, unpin, pin another (BarSettings.tsx) */}
+      {/* what is on the open setup's bar, and its groups: move, group, unpin, pin another (BarSettings.tsx) */}
       {!fresh && <BarSettings />}
-      {/* where each is, only when they are on more than one Parachute */}
-      {mine.length > 1 && (
-        <fieldset className="plain">
-          <legend className="settings-sub">Main vault</legend>
-          {mine.map((v) => (
-            <label key={v.key} className="line"><span><input type="radio" name="home" checked={home.key === v.key} onChange={() => { void chooseMain(v).then((said) => { if (said) setError(said); }); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
-          ))}
-        </fieldset>
-      )}
+      {!fresh && <>
+        <h4 className="settings-sub">Look</h4>
+        <p className="small"><Link to="/settings/look">{bundle.theme ? "This setup's own look" : "Yours"}</Link><span className="quiet">, in </span><Link to={noteHref(home.key, "Parachute/Theme")}>Parachute/Theme</Link></p>
+        <h4 className="settings-sub">Applet settings</h4>
+        {appletSettings === null ? <p className="quiet small">Reading…</p>
+          : appletSettings.length ? <ul className="plain setup-links" aria-label="Applet settings">{appletSettings.map((a) => (
+              <li key={a.id}><Link to={noteHref(home.key, a.id)}>{a.name}</Link> <span className="quiet small">{a.path}</span></li>))}</ul>
+          : <p className="quiet small">None yet. Each applet writes its own the first time it runs.</p>}
+        <p className="quiet small">{path ? <>This setup is the note <Link to={noteHref(home.key, path)}>{path}</Link> in {home.vault}: you or your AI can change it there.</> : <>This setup is written to {home.vault} as soon as it can be.</>}</p>
+      </>}
       {error && <p className="error" role="alert">{error}</p>}
     </section>
   );
@@ -120,5 +141,18 @@ function useOtherBundles(vaults: readonly VaultRecord[]): { v: VaultRecord; b: B
     void Promise.all(vaults.map((v) => bundlesIn(v).then((bs) => bs.map((b) => ({ v, b })), () => []))).then((all) => { if (on) setFound(all.flat()); });
     return () => { on = false; };
   }, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
+  return found;
+}
+
+/** The applet settings records in the main vault (`Parachute/Settings/<Name>`), read when Your setup shows; null while
+ *  they are read (none listed when they can't be). */
+function useAppletSettings(home: VaultRecord | null): { name: string; path: string; id: string }[] | null {
+  const [found, setFound] = useState<{ name: string; path: string; id: string }[] | null>(null);
+  useEffect(() => {
+    let on = true;
+    setFound(null);
+    if (home) void appletSettingsIn(home).then((l) => { if (on) setFound(l); }, () => { if (on) setFound([]); });
+    return () => { on = false; };
+  }, [home?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   return found;
 }

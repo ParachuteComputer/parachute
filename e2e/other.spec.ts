@@ -39,7 +39,10 @@ test("the org's vault, added with the person's key as someone else's, is marked 
   await vaultRow(page, VAULT);
   await expect(page.getByRole("combobox", { name: `Whose ${VAULT} is` })).toHaveValue("mine");
   await page.goto("/settings/you");
-  // (the home choice names each vault, and where it is only when the person's own span more than one Parachute)
+  // (the main vault's choice, behind Change, names each of the person's own vaults, and where it is only when they
+  // span more than one Parachute; someone else's is never offered)
+  await expect(page.getByRole("group", { name: "Main vault" })).toContainText(`Stored in ${VAULT}`);
+  await page.getByRole("group", { name: "Main vault" }).getByRole("button", { name: "Change" }).click();
   await expect(page.getByRole("radio", { name: new RegExp(`^${VAULT}\\b`) })).toBeChecked();
   await expect(page.getByRole("radio", { name: new RegExp(`^${ORG_VAULT}\\b`) })).toHaveCount(0);
 });

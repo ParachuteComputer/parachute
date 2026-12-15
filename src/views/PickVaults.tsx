@@ -24,14 +24,14 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
       {pick.askMine && <fieldset className="plain">
         <legend>Which vaults on {hostOf(pick.hub)} are yours?</legend>
         {pick.vaults.map((v) => (
-          <label key={v} className="line"><span><input type="checkbox" checked={mine.includes(v)} onChange={() => flip(v)} /> {v}</span></label>
+          <label key={v} className="line"><span className="check"><input type="checkbox" checked={mine.includes(v)} onChange={() => flip(v)} /> {v}</span></label>
         ))}
-        <p className="small quiet">Yours can hold your bar and applets as your main vault. The others are someone else's: their applets are kept apart, and can't ask the app for anything or show things from elsewhere.</p>
+        <p className="small quiet">Yours can hold your setup and applets as your main vault. The others are someone else's: their applets are kept apart, and can't ask the app for anything or show things from elsewhere.</p>
       </fieldset>}
       {choices.length > 1 && <fieldset className="plain">
         <legend>{pick.home ? "Which one is your main vault?" : "Which vault do you want to open?"}</legend>
         {choices.map((v) => (
-          <label key={v} className="line"><span><input type="radio" name="first" checked={chosen === v} onChange={() => setFirst(v)} /> {v}</span></label>
+          <label key={v} className="line"><span className="check"><input type="radio" name="first" checked={chosen === v} onChange={() => setFirst(v)} /> {v}</span></label>
         ))}
       </fieldset>}
       <p className="small quiet">{pick.home ? "Parachute reads and writes your main vault now. Your other vaults are asked for one at a time, when you open one or allow an applet in it. You can change your main vault in Settings." : "Parachute reads this one now. The others are asked for one at a time, when you open them."}</p>

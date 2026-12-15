@@ -71,7 +71,7 @@ The app follows the note live over WebSocket and keeps the last copy locally so 
 
 ## Bundle themes
 
-A bundle record (`Parachute/Bundles/<id>`, [NAVIGATION.md](NAVIGATION.md#bundles)) may optionally include a `theme`
+A bundle record (`Parachute/Bundles/<id>`, [NAVIGATION.md](NAVIGATION.md#setups)) may optionally include a `theme`
 object under `fields.bundle.theme` to style that bundle as its own world. It is validated through the exact same strict
 parser and sanitizer (`src/theme/theme.ts`) as `Parachute/Theme` — malformed values or CSS injection attempts are dropped.
 

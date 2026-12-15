@@ -1,25 +1,30 @@
-// A bundle is a record (docs/design/APP-RECORD.md): `Parachute/Bundles/<id>` in the person's home vault, tagged
-// `parachute-bundle`, everything under `fields.bundle`. It says where applets come from (one applet, every applet in a
-// vault, every vault on a hub), the bar, the home applet, which applet opens which kind of note, and how many applets
-// stay running. Being listed never runs anything: what runs is decided by the applet's card (and, once there, a signed
-// approval). The person can have several; each device opens one. (Called an "app" record before 11-20: the Parachute
-// app is the app, so the record that picks what it shows is a bundle.)
+// A setup (called a bundle until T-734, 12-14; an "app" record before 11-20) is a record (docs/design/APP-RECORD.md):
+// `Parachute/Setups/<id>` in the person's main vault, typed `parachute/setup` (tagged `parachute-setup` on a vault before
+// schema 34), everything under `fields.setup`. It says where applets come from (one applet, every applet in a vault,
+// every vault on a hub), the bar and its groups, the home applet, which applet opens which kind of note, and how many
+// applets stay running. Being listed never runs anything: what runs is decided by the applet's card (and, once there, a
+// signed approval). The person can have several; each device opens one. (The code still calls it a Bundle: the word on
+// screen and in the vault is Setup.)
 //
 // The app ships one starting layout as a record (DEFAULT_BUNDLES, id `start`; T-476, Aaron 11-30): Vault on the bar, and
 // beside it the app's own two places, Applets and Settings (BottomBar.tsx). It has no name on screen. Every other
-// applet is one tap away in Applets. A person's device opens it when nothing else is chosen; their first pin writes
-// their record of it (`Parachute/Bundles/start`). Other bundles are records someone writes: their AI, Uni, an
-// organisation's. Two older ids are still read for the people already on them, until OLD_UNTIL, and offered to nobody
-// new (`offeredBundles`):
+// applet is one tap away in Applets. A person's device opens it when nothing else is chosen; their record of it is
+// written as soon as their main vault can take it (homeSettings.ts `materializeSetup`), so they and their AI can read it.
+// Other setups are records someone writes: their AI, Uni, an organisation's. Two older ids are still read for the people
+// already on them, until OLD_UNTIL, and offered to nobody new (`offeredBundles`):
 //   simple      Vault, Capture and Connect on the bar (new Cloud people's, 11-18 to 11-30; Journal until T-582)
 //   everything  opens on the list of every applet
 // The person's record of the same id is read over a default: what it doesn't say, the default says. Nothing here or in
-// the shell asks which id a bundle has; what a bundle does is what its record says. A bundle someone else offers is a record of theirs that the
+// the shell asks which id a setup has; what a setup does is what its record says. A setup someone else offers is a record of theirs that the
 // person's own record follows (`live`): read from their vault each time, so their changes show; their code still asks.
 //
-// Older records (`Parachute/Apps/<id>`, tagged `parachute-app`, under `fields.app`) are read the same, for one release
-// (until 2026-12-20): a bundle of the same id wins. A change to an older record is written under its older names, which builds from
-// before 11-20 read; scripts/migrate-bundles.ts moves it once none runs (homeSettings.ts).
+// Three names are read, newest first, so a setup of the same id under a newer name wins:
+//   `Parachute/Setups/<id>`   `parachute-setup` / `parachute/setup`, `fields.setup`  (from T-734)
+//   `Parachute/Bundles/<id>`  `parachute-bundle` / `parachute/bundle`, `fields.bundle` (11-20 to T-734; read on)
+//   `Parachute/Apps/<id>`     `parachute-app`, `fields.app`                            (before 11-20; until 2026-12-20)
+// A change to a record is written in place, under the names it has (homeSettings.ts changeBundle): never moved, so no
+// device ever sees two records of one setup. A new record takes the newest names, and the names before them on a hub
+// that refuses `parachute/setup` (a core from before it declared the type).
 // Pure, but for nothing: every reader here takes what it needs.
 import { plain, stripExt } from "../applet/contract";
 import { APP_LEVEL, tooNew } from "../applet/level";
@@ -28,12 +33,25 @@ import defaults from "./default-bundles.json";
 import { OFFICIAL_NAMES, officialFace, PARACHUTE_PUBLISHER, retiredOf, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 import { bundleThemeOf, type BundleTheme } from "../theme/theme";
 
+/** The setup record's names (T-734): its tag (its type on a schema-34 vault is `parachute/setup`), folder and field. */
+export const SETUP_TAG = "parachute-setup";
+export const SETUP_FOLDER = "Parachute/Setups/";
+/** The names it had from 11-20 until T-734: read on, written in place, and for a new record on a hub that refuses the
+ *  newer type. */
 export const BUNDLE_TAG = "parachute-bundle";
 export const BUNDLE_FOLDER = "Parachute/Bundles/";
-/** The older names, read until 2026-12-20, and written while the vault holds no record under the newer ones (builds
- *  from before 11-20 read only these). */
+/** The names before 11-20, read until 2026-12-20, and written in place (builds from before 11-20 read only these). */
 export const OLD_BUNDLE_TAG = "parachute-app";
 export const OLD_BUNDLE_FOLDER = "Parachute/Apps/";
+/** Every folder a setup record may be in, newest first. */
+export const SETUP_FOLDERS = [SETUP_FOLDER, BUNDLE_FOLDER, OLD_BUNDLE_FOLDER] as const;
+/** Which of the three names a record has: its field (`fields.setup`, `fields.bundle`, `fields.app`), tag and folder. */
+export type SetupNames = "setup" | "bundle" | "app";
+export const NAMES: Readonly<Record<SetupNames, { tag: string; folder: string; field: SetupNames }>> = {
+  setup: { tag: SETUP_TAG, folder: SETUP_FOLDER, field: "setup" },
+  bundle: { tag: BUNDLE_TAG, folder: BUNDLE_FOLDER, field: "bundle" },
+  app: { tag: OLD_BUNDLE_TAG, folder: OLD_BUNDLE_FOLDER, field: "app" },
+};
 export type Look = "launcher" | "notes";
 
 /** One applet, as the bar names it today: its vault's name (and hub's origin, when not the home's) and its note's path or id. */
@@ -59,6 +77,9 @@ export type Bundle = {
   bar: BarEntry[] | null; start: Place | null | undefined;
   /** The bar a default of the same id starts with, when the record says none. */
   base: BarEntry[];
+  /** Which places on the bar share a spot (T-734, Option A): an overlay on `bar`, which stays the flat ordered list of
+   *  everything pinned. Read strictly (`groupsOf`); never runs or allows anything. */
+  groups: BarGroup[];
   opens: OpensChoice[]; keep: Keep;
   /** How careful the app is (docs/design/APP-RECORD.md "Security levels"; shell/levels.ts): per action (approvals,
    *  code, join) none, unlock or passcode, and the idle lock's minutes. It only raises a device's levels: lowering one
@@ -82,6 +103,16 @@ export type Bundle = {
   /** The hub its places mean when they name none: the home's, or the offering Parachute's for a live app. */
   hubOf?: string;
 };
+
+/** A group on the bar (T-734): a name, maybe a glyph, and the bar's places that share its spot. A place in `places` that
+ *  isn't on the bar (or this device can't find) is left out where it is drawn; a group with none left isn't drawn, and
+ *  one with one draws as that place. */
+export type BarGroup = { name: string; glyph?: string; places: BarEntry[] };
+/** The most places a bar holds (the bar's own limit, homeSettings MAX_PLACES), and so the most a group holds. */
+export const MAX_PLACES = 12;
+/** The most groups a setup's record holds; the most characters of a group's name. */
+export const MAX_GROUPS = 8;
+export const GROUP_NAME_MAX = 24;
 
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const VAULT = /^[a-z0-9][a-z0-9_-]{0,79}$/;
@@ -126,6 +157,78 @@ function opensOf(x: unknown): OpensChoice | null {
 }
 const list = <T>(x: unknown, max: number, f: (y: unknown) => T | null): T[] => (Array.isArray(x) ? x.slice(0, max).map(f).filter((y): y is T => !!y) : []);
 
+/** A group's name as it is shown: one line (control and direction-override characters out, runs of space one space),
+ *  trimmed, at most GROUP_NAME_MAX characters; null when nothing is left. It is only ever drawn as text. */
+export function groupNameOf(x: unknown): string | null {
+  if (typeof x !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const one = x.slice(0, 400).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, " ").replace(/\s+/g, " ").trim();
+  const cut = Array.from(one).slice(0, GROUP_NAME_MAX).join("").trim();
+  return cut ? cut : null;
+}
+/** One place on a bar as a key: the same place written twice is one key (an app place by what it names, an applet's
+ *  place by its vault, hub and note). Where a device can find places, homeSettings keys them by what they open. */
+export const entryKey = (e: BarEntry): string => (isAppPlace(e) ? ("shipped" in e ? `shipped:${e.shipped}` : `screen:${e.screen}`) : `place:${e.hub ?? ""}|${e.vault}|${e.applet}`);
+/** A record's groups, read strictly (T-734): at most MAX_GROUPS, each with a name (groupNameOf), a glyph only as the
+ *  setup's own glyph is read, and at most MAX_PLACES places, each a bar entry as `bar` reads them. A group with no place
+ *  left is none; a place in two groups is the first's. Keys it doesn't know are left out. Nothing here is code. */
+export function groupsOf(x: unknown): BarGroup[] {
+  if (!Array.isArray(x)) return [];
+  const taken = new Set<string>();
+  const out: BarGroup[] = [];
+  for (const g of x.slice(0, 50)) {
+    if (out.length >= MAX_GROUPS) break;
+    if (!plain(g)) continue;
+    const name = groupNameOf(g.name);
+    if (!name) continue;
+    const places = list(g.places, MAX_PLACES, barEntryOf).filter((e) => { const k = entryKey(e); if (taken.has(k)) return false; taken.add(k); return true; });
+    if (!places.length) continue;
+    out.push({ name, ...(line(g.glyph, 4) ? { glyph: g.glyph as string } : {}), places });
+  }
+  return out;
+}
+
+/** One spot on the bar as drawn: one place, or a group of them (its members in the bar's order). */
+export type Spot<E> = { kind: "one"; entry: E } | { kind: "group"; group: BarGroup; index: number; members: E[] };
+/** The bar's spots (T-734): `entries` are the places drawn, in the bar's order; `keyOf` names each as `groupKeys` do
+ *  (the same applet, however its place is written). A group is drawn where its first member is, with its members in
+ *  the bar's order; one with a single member drawn is that place alone, and one with none isn't drawn. */
+export function spotsOf<E>(entries: readonly E[], groups: readonly BarGroup[], keyOf: (e: E) => string, groupKey: (p: BarEntry) => string | null = entryKey): Spot<E>[] {
+  const of = new Map<string, number>();
+  groups.forEach((g, i) => { for (const p of g.places) { const k = groupKey(p); if (k !== null && !of.has(k)) of.set(k, i); } });
+  const members = new Map<number, E[]>();
+  for (const e of entries) { const i = of.get(keyOf(e)); if (i !== undefined) members.set(i, [...(members.get(i) ?? []), e]); }
+  const out: Spot<E>[] = [];
+  const drawn = new Set<number>();
+  for (const e of entries) {
+    const i = of.get(keyOf(e));
+    const m = i === undefined ? [] : members.get(i)!;
+    if (i === undefined || m.length < 2) { out.push({ kind: "one", entry: e }); continue; }
+    if (drawn.has(i)) continue;
+    drawn.add(i);
+    out.push({ kind: "group", group: groups[i], index: i, members: m });
+  }
+  return out;
+}
+
+/** A bar written so that each group's members follow its first member (T-734): the bar's order otherwise kept. `keyOf`
+ *  names an entry of the bar (null: one no group names, left where it is). */
+export function adjacent<T>(bar: readonly T[], groups: readonly BarGroup[], keyOf: (x: T) => string | null, groupKey: (p: BarEntry) => string | null = entryKey): T[] {
+  const of = new Map<string, number>();
+  groups.forEach((g, i) => { for (const p of g.places) { const k = groupKey(p); if (k !== null && !of.has(k)) of.set(k, i); } });
+  const gi = (x: T) => { const k = keyOf(x); return k === null ? undefined : of.get(k); };
+  const out: T[] = [];
+  const placed = new Set<number>();
+  bar.forEach((x, j) => {
+    if (placed.has(j)) return;
+    const i = gi(x);
+    out.push(x); placed.add(j);
+    if (i === undefined) return;
+    bar.forEach((y, k) => { if (!placed.has(k) && gi(y) === i) { out.push(y); placed.add(k); } });
+  });
+  return out;
+}
+
 /** Was this bundle record made for a newer Parachute (`needs` above this build's level, or a later contract: level.ts)?
  *  Then it isn't read here at all: the device opens the next app it can and says to update (homeSettings bundleNewer). */
 export const newerBundle = (raw: unknown, level = APP_LEVEL): boolean => plain(raw) && (tooNew(raw.needs, level) || (typeof raw.contract === "number" && raw.contract > 1));
@@ -135,7 +238,7 @@ export const newerBundle = (raw: unknown, level = APP_LEVEL): boolean => plain(r
 export function bundleOf(raw: unknown, path: string | null, noteId: string | null, level = APP_LEVEL): Bundle | null {
   if (!plain(raw) || raw.contract !== 1 || newerBundle(raw, level) || typeof raw.id !== "string" || !ID.test(raw.id) || raw.id.length > 40) return null;
   // the id is the last part of its path, so two records can't both claim one bundle (an older record's path, alike)
-  if (path !== null && stripExt(path) !== `${BUNDLE_FOLDER}${raw.id}` && stripExt(path) !== `${OLD_BUNDLE_FOLDER}${raw.id}`) return null;
+  if (path !== null && !SETUP_FOLDERS.some((f) => stripExt(path) === `${f}${raw.id}`)) return null;
   const live = plain(raw.live) && hubOk(raw.live.hub) && typeof raw.live.vault === "string" && VAULT.test(raw.live.vault) && line(raw.live.path, 300)
     ? { hub: raw.live.hub as string, vault: raw.live.vault, path: raw.live.path as string } : undefined;
   // what the record doesn't say, a default of its id says (none for any other id)
@@ -156,6 +259,7 @@ export function bundleOf(raw: unknown, path: string | null, noteId: string | nul
     sources,
     hide: list(raw.hide, 200, placeOf),
     bar: Array.isArray(raw.bar) ? list(raw.bar, 200, barEntryOf) : null,
+    groups: groupsOf(raw.groups),
     base: d ? [...(d.bar ?? []), ...d.base] : [],
     start: raw.start === null ? null : raw.start === undefined ? undefined : placeOf(raw.start) ?? undefined,
     opens: list(raw.opens, 200, opensOf),
@@ -271,7 +375,7 @@ export function recordOf(app: Bundle): Record<string, unknown> {
   return {
     contract: 1, id: app.id, name: app.name, glyph: app.glyph, ...(app.note ? { note: app.note } : {}), look: app.look,
     sources: app.sources.filter((s) => s.hub !== ANY_HUB), ...(app.sources.some((s) => s.hub === ANY_HUB) ? { everywhere: true } : {}),
-    ...(app.hide.length ? { hide: app.hide } : {}), ...(app.bar ? { bar: app.bar } : {}), ...(app.start !== undefined ? { start: app.start } : {}),
+    ...(app.hide.length ? { hide: app.hide } : {}), ...(app.bar ? { bar: app.bar } : {}), ...(app.groups.length ? { groups: app.groups } : {}), ...(app.start !== undefined ? { start: app.start } : {}),
     ...(app.opens.length ? { opens: app.opens } : {}), ...(app.keep !== "auto" ? { keep: app.keep } : {}),
     ...(Object.keys(app.security).length ? { security: app.security } : {}),
     ...(app.theme ? { theme: app.theme } : {}),
@@ -288,15 +392,19 @@ export function followed(own: Bundle, raw: unknown, theirs: Record<string, unkno
     ...(Object.keys(own.security).length || theirs.security !== undefined ? { security: stricterAsked(own.security, askedOf(theirs.security)) } : {}) };
 }
 
-/** What a bundle puts on the bar, by name, in its order (Settings → Your bundle says it in a line), as the bar draws it
- *  (homeSettings `effective`, BottomBar.tsx): its own bar, or where it has none its default's places and then the
- *  person's pins (`pins`, the settings note's); each applet by `nameOf` (its name as listed) or its note's path; and
- *  its home screen (Notes or Applets) where it names none. Settings, always last on every bar, isn't said. */
+/** What a setup puts on the bar, by name, in its order (Settings → Your setup says it in a line, and the record's own
+ *  body), as the bar draws it (homeSettings `effective`, BottomBar.tsx): its own bar, or where it has none its default's
+ *  places and then the person's pins (`pins`, the settings note's); each applet by `nameOf` (its name as listed) or its
+ *  note's path; a group as its name and then its members' (`People (People, Mail)`); and its home screen (Notes or
+ *  Applets) where it names none. Settings, always last on every bar, isn't said. */
 export function barNames(b: Bundle, pins: readonly BarEntry[] = [], nameOf: (p: Place) => string | null = () => null): string[] {
   const home = homeFace(b).name;
   const entries = b.bar ?? [...b.base, ...pins];
-  const names = entries.map((e) => (!isAppPlace(e) ? nameOf(e) ?? stripExt(e.applet.split("/").pop() ?? e.applet)
-    : "shipped" in e ? officialFace(e.shipped).name : e.screen === "connect" ? CONNECT_FACE.name : home));
+  const name = (e: BarEntry) => (!isAppPlace(e) ? nameOf(e) ?? stripExt(e.applet.split("/").pop() ?? e.applet)
+    : "shipped" in e ? officialFace(e.shipped).name : e.screen === "connect" ? CONNECT_FACE.name : home);
+  const spots = spotsOf(entries, b.groups ?? [], entryKey);
+  const names = spots.map((sp) => (sp.kind === "one" ? name(sp.entry) : `${sp.group.name} (${[...new Set(sp.members.map(name))].join(", ")})`));
   // the home is on every bar, named there or added last (a name said twice is one place: Vault beside a home that is Vault)
-  return [...new Set([...names, home])];
+  const said = new Set(spots.flatMap((sp) => (sp.kind === "one" ? [name(sp.entry)] : sp.members.map(name))));
+  return [...new Set(names), ...(said.has(home) ? [] : [home])];
 }

@@ -11,7 +11,7 @@ describe("plain-words explanation wherever ownership is asked (T-617)", () => {
   it("AddParachute explains what Mine vs Someone else's means under Whose Parachute is this?", () => {
     render(<MemoryRouter><AddParachute /></MemoryRouter>);
     expect(screen.getByText("Whose Parachute is this?")).toBeTruthy();
-    expect(screen.getByText(/bar and applets as your main vault/i)).toBeTruthy();
+    expect(screen.getByText(/setup and applets as your main vault/i)).toBeTruthy();
     expect(screen.getByText(/keeps its applets apart/i)).toBeTruthy();
   });
 
@@ -27,7 +27,7 @@ describe("plain-words explanation wherever ownership is asked (T-617)", () => {
     };
     render(<PickVaults pick={pick} onCancel={() => {}} onError={() => {}} />);
     expect(screen.getByText("Which vaults on self.example are yours?")).toBeTruthy();
-    expect(screen.getByText(/bar and applets as your main vault/i)).toBeTruthy();
+    expect(screen.getByText(/setup and applets as your main vault/i)).toBeTruthy();
     expect(screen.getByText(/applets are kept apart/i)).toBeTruthy();
   });
 });

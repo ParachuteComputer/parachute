@@ -989,6 +989,8 @@ export default function AppletScreen() {
         // Tier-2 kept folders & local offline query/file reads strictly under this applet's read scope
         kept: appletKept(h, subjectOf(rec.key, entry.noteId)),
         local: localVaultReads(h),
+        // its settings record is written the first time it runs only in a vault of the person's own this device may write
+        quietWrite: () => isMine(h) && canWrite(h.key),
         view: (s) => { if (shownRef.current) openMediaViewer(s); },
         // its own long recordings (voice.recordings), for attachRecording
         ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
@@ -1347,7 +1349,7 @@ export default function AppletScreen() {
   const shownName = entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : undefined;
   const shownGlyph = entry ? entry.manifest.glyph : loaded.state === "newer" ? loaded.entry.manifest.glyph : "·";
   // `full`: the running applet's own menu, drawn by that screen; any other screen's menu is Pin and Settings
-  const shell = (body: React.ReactNode, full = false) => <main className="screen applet-screen"><Bar title={shownName ? `${shownGlyph} ${shownName}${theirsLabel}` : "Applet"}
+  const shell = (body: React.ReactNode, full = false) => <main className={`screen applet-screen${full && device.docked ? " applet-docked" : ""}`}><Bar title={shownName ? `${shownGlyph} ${shownName}${theirsLabel}` : "Applet"}
     named={shownName} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={full || pinChoice ? () => setMenu(true) : undefined} />
     {pinError && <p className="error" role="alert">{pinError}</p>}
     {/* one the person's AI just made, on the bar as New: one quiet line answers it, Pin or Not now */}
@@ -1587,7 +1589,7 @@ export default function AppletScreen() {
     {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
-    {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bar didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
+    {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your setup didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
     {/* connecting an AI comes before the line that only says what Vault reaches; a line that asks something stays */}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}

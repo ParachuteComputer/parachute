@@ -1027,6 +1027,9 @@ export const FRAME_KIT = String.raw`(function () {
       return call("vault", "queueAttachRecording", p);
     };
     vc.queued = function () { return call("vault", "queued", {}); };
+    // whether its settings record may be written now without asking (the person's own vault, writable here): the
+    // kit's useSettings asks before it writes that record the first time; an older app has no such call (false)
+    vc.mayKeepSettings = function () { return call("vault", "mayKeepSettings", {}).then(function (r) { return !!(r && r.ok); }, function () { return false; }); };
     // Tier-2 kept folders: keep/unkeep/list folders within this applet's own read grants for offline queries & files
     vc.keep = function (o) {
       var p = { pathPrefix: o && o.pathPrefix };

@@ -220,31 +220,45 @@ type Rec = { id: string; path: string; updatedAt: string; metadata: Record<strin
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Rec[]; };
 const at = (n: Rec) => n.path.replace(/\.md$/, "");
 
-/** The open bundle's record as the app keeps it (docs/design/APP-RECORD.md): Parachute/Apps/everything (parachute-app,
- *  `metadata.app`) or Parachute/Bundles/everything (parachute-bundle, `metadata.bundle`). The bar and the home live here
- *  and nowhere else; the settings note's are only read, as an alias until 2026-12-20, while there is no record. */
+/** A setup's record under its three names (docs/design/APP-RECORD.md): Parachute/Setups (parachute-setup,
+ *  `metadata.setup`), Parachute/Bundles (parachute-bundle) and Parachute/Apps (parachute-app), the last two read until
+ *  2026-12-20. On schema 34 the older two are one type, read back under `fields.bundle`; a core that doesn't declare
+ *  `parachute/setup` yet gets the app's new records as `parachute/bundle` at Parachute/Bundles. */
+export const SETUP_TAGS = ["parachute-setup", "parachute-bundle", "parachute-app"] as const;
+const FIELDS = ["setup", "bundle", "app"] as const;
+export const setupBody = (n: { metadata: Record<string, any> }) => FIELDS.map((f) => n.metadata?.[f]).find((x) => x && typeof x === "object") as Record<string, any> | undefined;
+export const setupField = (n: { path: string; metadata: Record<string, any> }) => FIELDS.find((f) => n.metadata?.[f] && typeof n.metadata[f] === "object") ?? "bundle";
+/** Every setup record in the home vault (each once), whichever name it has. */
+export async function setupRecords(): Promise<Rec[]> {
+  const seen = new Map<string, Rec>();
+  for (const t of SETUP_TAGS) for (const n of await tagged(t).catch(() => [] as Rec[])) seen.set(n.id, n);
+  return [...seen.values()].filter((n) => /^Parachute\/(Setups|Bundles|Apps)\//.test(at(n)));
+}
+/** The setup record with this id (its path's last part), under whichever name it has. */
+export async function setupRecord(id = "start"): Promise<Rec | undefined> {
+  return (await setupRecords()).find((n) => at(n).split("/").pop() === id);
+}
+
+/** The open setup's record as the app keeps it: the bar and the home live here and nowhere else; the settings note's
+ *  are only read, as an alias until 2026-12-20, while there is no record. */
 export async function bundleOf(): Promise<{ id: string; body: Record<string, any> } | undefined> {
-  const app = (await tagged("parachute-app")).find((n) => at(n) === "Parachute/Apps/start");
-  // (on schema 34 both names are one type, read back under `fields.bundle`)
-  if (app) return { id: app.id, body: app.metadata.app ?? app.metadata.bundle };
-  const b = (await tagged("parachute-bundle")).find((n) => at(n) === "Parachute/Bundles/start");
-  return b && { id: b.id, body: b.metadata.bundle };
+  const n = await setupRecord("start");
+  return n && { id: n.id, body: setupBody(n)! };
 }
 
-/** What a chat AI with the Parachute MCP would write to change the bar or the home: the open bundle's record (the
+/** What a chat AI with the Parachute MCP would write to change the bar or the home: the open setup's record (the
  *  person's record of Parachute's own starting layout, `start`), made or replaced. */
-export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[] }) {
+export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[]; groups?: unknown[] }) {
   const app = { contract: 1, id: "start", name: "Parachute's own", ...parts };
-  // (the app's own record of it may be under the newer names: on schema 34 its id is unique among bundles, so that one
-  // is changed, never a second made beside it)
-  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/start") ?? (await tagged("parachute-bundle")).find((r) => at(r) === "Parachute/Bundles/start");
-  if (n) await api(hubState(), "PATCH", `notes/${n.id}`, { metadata: { [at(n).startsWith("Parachute/Bundles/") ? "bundle" : "app"]: app }, if_updated_at: (await api(hubState(), "GET", `notes/${n.id}`)).updatedAt });
-  else await api(hubState(), "POST", "notes", { path: "Parachute/Apps/start", content: "an app", tags: ["parachute-app"], metadata: { app } });
+  // (the app's own record of it, under whichever name: changed, never a second made beside it)
+  const n = await setupRecord("start");
+  if (n) await api(hubState(), "PATCH", `notes/${n.id}`, { metadata: { [setupField(n)]: app }, if_updated_at: (await api(hubState(), "GET", `notes/${n.id}`)).updatedAt });
+  else await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/start", content: "a setup", tags: ["parachute-bundle"], metadata: { bundle: app } });
 }
 
-/** Everything a test may have left of the bar and home: the bundle's record (both tags) and the settings note. */
+/** Everything a test may have left of the bar and home: the setup's record (all its names) and the settings note. */
 export async function clearBarAndHome() {
-  for (const t of ["parachute-settings", "parachute-app", "parachute-bundle"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {});
+  for (const t of ["parachute-settings", ...SETUP_TAGS]) for (const n of await tagged(t).catch(() => [] as Rec[])) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {});
 }
 
 /** A note no applet claims opens in Parachute's own Vault applet (no card): its address and its article. */

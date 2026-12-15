@@ -17,7 +17,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
   const hub = hubState();
   // a person with no bundle chosen and no record of their own (the start of the starting layout)
   const keep: Row[] = [];
-  for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
+  for (const tag of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
   const before = new Set((await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]).map((n) => n.id));
   // nor a main vault the hub names: a spec before this one signed in to another vault, which tells a hub that keeps one
   // (core after 0.9.0-pre.2) that it is the main (e2e/parachutes.spec.ts tidy does the same)
@@ -43,9 +43,9 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await list.getByRole("button", { name: /Pin Capture/ }).click();
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
     await shot(page, "03-capture-pinned");
-    // (under the older names while the vault holds no record under the newer: builds from before 11-20 read only those)
-    const records = async () => [...await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-app&include_metadata=true") as Row[]];
-    await expect.poll(async () => (await records()).map((n) => n.path)).toContainEqual(expect.stringMatching(/^Parachute\/(Bundles|Apps)\/start$/));
+    // (under whichever name this core accepts: Parachute/Setups on newer or untyped cores, Parachute/Bundles or Apps on cores without parachute/setup yet)
+    const records = async () => [...await api(hub, "GET", "notes?tag=parachute-setup&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-app&include_metadata=true") as Row[]];
+    await expect.poll(async () => (await records()).map((n) => n.path)).toContainEqual(expect.stringMatching(/^Parachute\/(Setups|Bundles|Apps)\/start$/));
 
     // Make it mine, from the list: the shell's sheet, one tap
     await list.getByRole("link", { name: "Make Vault mine" }).click();
@@ -77,8 +77,8 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     // it took Vault's place on the bar, and is the home now
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
     await expect(bar.getByRole("link", { name: "Vault" })).toHaveAttribute("href", new RegExp(encodeURIComponent(copy.id)));
-    const rec = (await records()).find((n) => /^Parachute\/(Bundles|Apps)\/start$/.test(n.path))!;
-    const body = (rec.metadata!.bundle ?? rec.metadata!.app) as { bar: unknown[]; start: unknown };
+    const rec = (await records()).find((n) => /^Parachute\/(Setups|Bundles|Apps)\/start$/.test(n.path))!;
+    const body = (rec.metadata!.setup ?? rec.metadata!.bundle ?? rec.metadata!.app) as { bar: unknown[]; start: unknown };
     expect(body.bar[0]).toMatchObject({ applet: copy.path });
     expect(body.start).toMatchObject({ applet: copy.path });
 
@@ -99,7 +99,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await shot(page, "07-first-change-asks");
   } finally {
     for (const n of await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]) if (!before.has(n.id)) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
-    for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
+    for (const tag of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
     for (const n of keep) await api(hub, "POST", "notes", { path: n.path, content: n.content ?? "", tags: n.tags, metadata: n.metadata }).catch(() => undefined);
   }
 });
@@ -107,7 +107,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
 test("See what a new person sees: Vault, Applets and Settings with the person's data, and nothing written", async ({ page }) => {
   const hub = hubState();
   const keep: Row[] = [];
-  for (const n of await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true&include_content=true") as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
+  for (const tag of ["parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
   const rec = await api(hub, "POST", "notes", { path: "Parachute/Bundles/start", tags: ["parachute-bundle"], content: "bundle", metadata: { bundle: { contract: 1, id: "start", name: "Mine", bar: [{ screen: "home" }, { shipped: "capture" }] } } }) as Row;
   try {
     await signIn(page);

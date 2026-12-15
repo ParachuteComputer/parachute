@@ -449,5 +449,6 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     : asking?.kind === "pick" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={asking.max} note={asking.note} camera={asking.camera} done={asking.done} />
     : asking?.kind === "choose" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={UPLOAD_MAX} camera={asking.camera} done={() => asking.done([])} chosen={asking.done} />
     : keptHere.length ? <HeldSheet key={`${keptHere[0].id}|${keptHere.length}`} name={name} held={keptHere[0]} more={keptHere.length - 1} resend={resend} onGone={() => release1(key)} /> : null;
-  return { record: api.current.record, pick: api.current.pick, choose: api.current.choose, cancel: api.current.cancel, leave: api.current.leave, ui };
+  // `docked`: the recorder (or a recording kept here, HeldSheet) rests at the screen's foot, so the frame above gives up its least height (styles.css: no :has(), for the Daylight's WebView)
+  return { record: api.current.record, pick: api.current.pick, choose: api.current.choose, cancel: api.current.cancel, leave: api.current.leave, ui, docked: asking?.kind === "record" || (!asking && keptHere.length > 0) };
 }

@@ -296,7 +296,7 @@ export function writeTo34(b: unknown, target: Known | null, patch: boolean, targ
 
 /** Does a change to a record name fields an old-shape write of a built-in would carry (so the record's type matters)? */
 export const mayCarryBlob = (b: unknown): boolean => plain(b) && plain(b.fields)
-  && ["applet", "component", "bundle", "app", "theme", "frame", "view", "parachute", "pointer", "receipt", "approval", "keys", "allowed"].some((k) => plain((b.fields as Record<string, unknown>)[k]));
+  && ["applet", "component", "setup", "bundle", "app", "theme", "frame", "view", "parachute", "pointer", "receipt", "approval", "keys", "allowed"].some((k) => plain((b.fields as Record<string, unknown>)[k]));
 
 /** The shape this session knows a vault keeps, without asking: found already, or remembered on 34; else the old one. */
 /** What this device knows of the vault's shape without asking: null when it hasn't been told. */

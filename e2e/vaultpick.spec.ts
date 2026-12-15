@@ -62,7 +62,13 @@ test.afterEach(async () => {
 const taggedIn = async (vault: string, tag: string) => { const r = await api({ origin: hubState().origin, token: mintToken(`vault:${vault}:read`) }, "GET", `notes?tag=${tag}&include_metadata=true`, undefined, vault); return (Array.isArray(r) ? r : r.notes ?? []) as { id: string; path: string; metadata?: Record<string, unknown> }[]; };
 /** The main vault's choice, on Settings › You (T-476: Settings is a list of pages). */
 const mainRadio = (page: Page, vault: string) => page.getByRole("group", { name: "Main vault" }).getByRole("radio", { name: vault });
-const toYou = async (page: Page) => { await page.goto("/settings/you"); await expect(page.getByRole("group", { name: "Main vault" })).toBeVisible({ timeout: 20_000 }); };
+const toYou = async (page: Page) => {
+  await page.goto("/settings/you");
+  const main = page.getByRole("group", { name: "Main vault" });
+  await expect(main).toBeVisible({ timeout: 20_000 });
+  const change = main.getByRole("button", { name: "Change" });
+  if (await change.isVisible()) await change.click();
+};
 
 test("with the person's key: the main vault chosen on one device is signed into every vault of theirs, a second device follows it, and a choice no key signed counts for nothing", async ({ browser }) => {
   test.setTimeout(150_000);

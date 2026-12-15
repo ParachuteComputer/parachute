@@ -108,7 +108,7 @@ async function capture(page: Page, text: string) {
   await expect(app.getByRole("textbox", { name: "Write it down" })).toHaveValue("");
 }
 
-test("1. default capture lands in Inbox/ as one markdown note, and writes no settings note", async ({ page }) => {
+test("1. default capture lands in Inbox/ as one markdown note; its settings note is written on the first run, with the four starter modes (T-734)", async ({ page }) => {
   const app = await open(page);
   await expect(app.getByRole("button", { name: "Capture mode: Inbox" })).toBeVisible();
   await shot(page, "01-inbox-default");
@@ -117,7 +117,15 @@ test("1. default capture lands in Inbox/ as one markdown note, and writes no set
   const r = await byPath(`Inbox/Ask about rye flour ${stamp}`);
   expect(textOf(r)).toBe(`Ask about rye flour ${stamp}`);
   expect(names(r).filter((n) => n !== "capture")).toEqual([]);
-  expect((await under("Parachute/Settings/")).filter((x) => x.path === "Parachute/Settings/Capture")).toEqual([]);
+  // written by itself on the first run, in the person's own vault this device writes without asking, so they and their
+  // AI can read and change it: the four starter modes, Inbox the default (never the legacy place)
+  // (written in the background after the first read finds none: waited for)
+  const capture_ = async () => (await under("Parachute/Settings/")).filter((x) => x.path === "Parachute/Settings/Capture");
+  await expect.poll(async () => (await capture_()).length).toBe(1);
+  const kept = await capture_();
+  const f = (kept[0].fields ?? kept[0].metadata ?? {}) as { defaultMode?: string; modes?: string[] };
+  // (each mode is kept as one line, its id first: applets/capture/modes.tsx encodeMode)
+  expect([f.defaultMode, f.modes?.map((m) => String(m).split(/\s*[|·]\s*|\s+/)[0])]).toEqual(["inbox", ["inbox", "journal", "work-log", "brainstorming"]]);
   expect((await under("Settings/")).filter((x) => x.path === "Settings/Capture")).toEqual([]);
 });
 

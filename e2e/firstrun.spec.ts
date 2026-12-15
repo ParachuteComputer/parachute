@@ -21,7 +21,7 @@ async function homeIn(t: { origin: string; token: string }, vault: string, start
   const made = [await api(t, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings",
     metadata: { parachute: { start, ...(bar ? { bar } : {}) } } }, vault) as Row];
   if (await onV34(t, vault)) {
-    for (const tag of ["parachute-app", "parachute-bundle"]) for (const n of await api(t, "GET", `notes?tag=${tag}`, undefined, vault) as Row[]) {
+    for (const tag of ["parachute-setup", "parachute-app", "parachute-bundle"]) for (const n of await api(t, "GET", `notes?tag=${tag}`, undefined, vault) as Row[]) {
       const whole = await api(t, "GET", `notes/${n.id}`, undefined, vault) as { path: string; tags?: string[]; content?: string; metadata?: unknown };
       await api(t, "DELETE", `notes/${n.id}`, undefined, vault);
       putBack.push(() => api(t, "POST", "notes", { path: whole.path, tags: whole.tags, content: whole.content, metadata: whole.metadata }, vault).then(() => {}));

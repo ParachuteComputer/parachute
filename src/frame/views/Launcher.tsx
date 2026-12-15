@@ -70,8 +70,8 @@ export default function Launcher() {
   return (
     <main className="screen launcher">
       <h1 className="launcher-title">Applets</h1>
-      {home.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bar didn't load, so here is every applet. <Link to="/settings/you">Settings</Link></p>}
-      {home.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(home.noticeName ?? "your bar")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
+      {home.notice === "bundle-record" && <p className="launcher-notice" role="status">Your setup didn't load, so here is every applet. <Link to="/settings/you">Settings</Link></p>}
+      {home.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(home.noticeName ?? "your setup")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       {fresh === undefined ? <Loading /> : <>
       {/* what the person's AI just made (shell/newApplets.ts): first, under New, until Pin or Not now */}
       {(home.newApplets ?? []).length > 0 && <>

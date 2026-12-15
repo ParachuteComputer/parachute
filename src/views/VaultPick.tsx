@@ -52,7 +52,7 @@ export function PickTicks({ choices, ticked, onChange, legend = "Which vaults ma
     <fieldset className="plain pick-ticks">
       <legend className={legendHidden ? "sr-only" : undefined}>{legend}</legend>
       {choices.map((c) => (
-        <label key={refKey(c.ref)} className="line"><span>
+        <label key={refKey(c.ref)} className="line"><span className="check">
           <input type={one ? "radio" : "checkbox"} name={one ? "pick-one" : undefined} checked={on(c.ref)} onChange={() => flip(c.ref)} /> {c.name}
           {(c.home || c.theirs || !c.held) && <span className="quiet"> · {[c.home ? "main" : null, c.theirs ? "someone else's" : null, c.held ? null : "not on this device yet"].filter(Boolean).join(" · ")}</span>}
         </span></label>
