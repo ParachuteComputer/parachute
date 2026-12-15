@@ -14,11 +14,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // Table, Fields and the vaults calls are level 3, Changes' calls (vaults.changes, compare, restore, remove) level 5, and
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
-import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
+import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
 import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
+import { Attached, ReadingExtras } from "./reading";
 import { StructuredView, formatJsonText, isCodeRec, structuredBadge, structuredFormatOf, validateStructured } from "./structured";
 import "./styles.css";
 
@@ -1553,6 +1554,18 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [editing === null, canEdit, !!r, deleted]);
+  // the files attached to it (a Parachute before vaults.attachments has none to list): its pictures' sizes, and the files
+  // its words don't show, read again when it changes
+  const [files, setFiles] = useState<Attachment[] | null>(null);
+  // (a file attached while offline and sent since changes neither its words nor when it changed: the outbox says so)
+  const sending = queued.filter((q) => q.kind === "attach" && q.record === id).map((q) => `${q.id}:${q.state}`).join(" ");
+  useEffect(() => {
+    const list = (vaults as { attachments?: (vault: string, id: string) => Promise<Attachment[]> }).attachments;
+    if (!id || typeof list !== "function") return;
+    let live = true;
+    list(v.key, id).then((a) => { if (live) setFiles(Array.isArray(a) ? a : null); }, () => { if (live) setFiles(null); });
+    return () => { live = false; };
+  }, [v.key, id, r?.updatedAt, sending]);
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
@@ -1697,7 +1710,10 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
                   // a [[name]] of no note here yet: said, not a tap that does nothing
                   toast(`No note named “${target}” yet.`);
                 }} /> : canEdit && !deleted ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
+              {!deleted && !fmt && <ReadingExtras root={words} body={pendingChange?.body ?? r.body ?? ""} files={files}
+                copy={canCopy ? (text) => (app as { copy(t: string): Promise<boolean> }).copy(text).then((ok) => toast(ok ? "Copied." : "Couldn't copy it."), () => toast("Couldn't copy it.")) : undefined} />}
             </div>
+            {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
             {deleted ? null : promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />

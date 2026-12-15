@@ -4,6 +4,7 @@
 import vaultChanges from "../../applets/vault/changes.tsx?raw";
 import vaultHelpers from "../../applets/vault/helpers.tsx?raw";
 import vaultPacks from "../../applets/vault/packs.tsx?raw";
+import vaultReading from "../../applets/vault/reading.tsx?raw";
 import vaultSharing from "../../applets/vault/sharing.tsx?raw";
 import vaultStructured from "../../applets/vault/structured.tsx?raw";
 import vaultStyles from "../../applets/vault/styles.css?raw";
@@ -20,6 +21,7 @@ export const OFFICIAL_FILES: Partial<Record<string, OfficialFile[]>> = {
     { name: "changes", extension: "tsx", body: vaultChanges },
     { name: "helpers", extension: "tsx", body: vaultHelpers },
     { name: "packs", extension: "tsx", body: vaultPacks },
+    { name: "reading", extension: "tsx", body: vaultReading },
     { name: "sharing", extension: "tsx", body: vaultSharing },
     { name: "structured", extension: "tsx", body: vaultStructured },
     { name: "styles", extension: "css", body: vaultStyles },

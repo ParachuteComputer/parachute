@@ -3,11 +3,13 @@
 // its own file, `./styles.css` a stylesheet (nothing to run here), and anything else (react, parachute) from `outside`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import * as ReactDOM from "react-dom";
 import * as yaml from "yaml";
 import { transpile } from "./code";
 
 /** `file`: one of its files (`structured` for applets/vault/structured.tsx) to have the exports of, not the applet's own.
- *  `yaml` is the package itself, as the frame of an applet that imports it has it (kits/kitFor.ts). `edit`: each file's
+ *  `yaml` and `react-dom` are the packages themselves, as the frame of an applet that imports them has them (kits/kitFor.ts,
+ *  code.ts PROVIDED_IMPORTS). `edit`: each file's
  *  source before it compiles (`helpers` for applets/vault/helpers.tsx, "" the applet's own), as a switch turned on. */
 export async function loadFolderApplet(name: string, outside: (id: string) => unknown, file = "", edit?: (key: string, src: string) => string): Promise<Record<string, unknown>> {
   const dir = join(process.cwd(), "applets");
@@ -29,6 +31,7 @@ export async function loadFolderApplet(name: string, outside: (id: string) => un
     made.set(key, exports);
     new Function("require", "exports", compiled.get(key) ?? (() => { throw new Error(`no file ${key}`); })())((id: string) => {
       if (id === "yaml") return yaml;
+      if (id === "react-dom") return ReactDOM;
       const m = /^\.\/([a-z0-9-]+)(\.css)?$/.exec(id);
       return m ? (m[2] ? {} : run(m[1])) : outside(id);
     }, exports);
