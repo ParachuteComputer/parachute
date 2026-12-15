@@ -12,6 +12,7 @@ import { barNow, readSettings } from "./homeSettings";
 import { listVaults, originOf } from "../vault/store";
 import { holdReleases, releaseWhere } from "../applet/approvedStore";
 import { isMine } from "../vault/whose";
+import { registerVaultForgetter } from "../vault/forget";
 
 export const START_KEY = "parachute.start.v1";
 /** How long the app waits for the settings note before it decides from the copy it kept. */
@@ -27,6 +28,11 @@ export function chooseStart(vault: string, noteId: string) { try { storage()?.se
 /** Signing out of a vault forgets a home chosen in it. */
 export function forgetVaultStart(vault: string) { const c = chosen(); if (c?.vault === vault) forgetStart(); }
 export function forgetStart() { try { storage()?.removeItem(START_KEY); } catch { /* nothing kept */ } }
+
+registerVaultForgetter("start", (scope) => {
+  const c = chosen();
+  if (c?.vault === scope.vaultKey) storage()?.removeItem(START_KEY);
+});
 export const startChosenHere = (vault: string, noteId: string) => { const c = chosen(); return !!c && c.vault === vault && c.noteId === noteId; };
 
 /** The home and the bar's applets (and a home chosen here) open offline from what this device allowed of them

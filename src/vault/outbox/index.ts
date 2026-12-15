@@ -9,6 +9,7 @@ import { inShell } from "../oauth";
 import { bodyRev } from "../bodyRev";
 import { onHubAnswered } from "../client";
 import { findVault, listVaults, originOf, subscribeVaults, type VaultRecord } from "../store";
+import { registerVaultForgetter } from "../forget";
 import { createFlusher, pathWith, type Flusher } from "./flusher";
 import { accountOf, hubFor } from "./hub";
 import { deviceOutbox, type OutboxStore } from "./store";
@@ -176,9 +177,14 @@ export const unsentFor = (key: string, store: OutboxStore = deviceOutbox()) => s
 
 /** Signing out and discarding: what waited for that vault goes from this device. */
 export async function discardVault(key: string, store: OutboxStore = deviceOutbox()): Promise<void> {
-  await store.ready().catch(() => {});
-  for (const i of store.all()) if (i.vault.key === key) await store.drop(i.id).catch(() => {});
+  await store.ready();
+  for (const i of store.all()) if (i.vault.key === key) await store.drop(i.id);
 }
+
+registerVaultForgetter("outbox", async (scope) => {
+  seenTokens.delete(scope.vaultKey);
+  await discardVault(scope.vaultKey);
+});
 
 /** Unsent outbox attach items still referencing a local device recording (delete guard, §3.6). */
 export const unsentForRecording = (recordingId: string, store: OutboxStore = deviceOutbox()): OutboxItem[] =>

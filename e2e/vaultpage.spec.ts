@@ -1,6 +1,9 @@
 // Reading a long note in Vault (T-738), its frames (e2e/vaultreading.spec.ts is reading itself, T-593): a design note with headings, long prose, a wide table, a wide code block, a
 // wikilink and an attached picture reads at a calm measure; the table and the code scroll inside their own frame, so a
 // 390px phone never scrolls sideways; a code block has a Copy button; the picture is framed with its name under it.
+// T-762: a picture attached that the words don't show is drawn under them in the same frame; a tap on any picture opens
+// the app's viewer (Close, Escape or a tap outside closes it; Save keeps it); on a computer the list beside the note
+// can be put away to read across the page, and brought back.
 // Against the real hub (e2e/hub.ts): the note and its picture are made there, as the app would.
 // WALKTHROUGH_DIR: where its screenshots go (walkthrough/t738), when set; WALK_PREFIX: a prefix for their names.
 import { deflateSync } from "node:zlib";
@@ -93,13 +96,18 @@ ${CODE}
 That is the whole idea: the words first, and everything else framed so it never pushes the page sideways.
 `;
 
-async function makeNote(): Promise<{ id: string; title: string }> {
+let theNote: Promise<{ id: string; title: string }> | null = null;
+/** The design note, made once for both tests. */
+const makeNote = () => (theNote ??= writeNote());
+async function writeNote(): Promise<{ id: string; title: string }> {
   const h = hubState();
   const picture = await upload(mockupPng(), "reading-room-mockup.png", "image/png");
   const rec = await api(h, "POST", "notes", { path: "Design/Reading room design notes", content: body(picture), tags: ["design"] }) as { id: string };
   made.push(rec.id);
   await api(h, "POST", `notes/${rec.id}/attachments`, { path: picture, mimeType: "image/png", original_name: "reading-room-mockup.png", metadata: { name: "reading-room-mockup.png" } });
-  // and a file its words don't show
+  // a picture attached that its words don't show (wider than a phone), and a file
+  const wide = await upload(mockupPng(960, 420), "reading-room-wide.png", "image/png");
+  await api(h, "POST", `notes/${rec.id}/attachments`, { path: wide, mimeType: "image/png", original_name: "reading-room-wide.png", metadata: { name: "reading-room-wide.png" } });
   const list = await upload(new TextEncoder().encode("1. Measure\n2. Tables\n3. Pictures\n"), "reading-checklist.txt", "text/plain");
   await api(h, "POST", `notes/${rec.id}/attachments`, { path: list, mimeType: "text/plain", original_name: "reading-checklist.txt", metadata: { name: "reading-checklist.txt" } });
   return { id: rec.id, title: "Reading room design notes" };
@@ -212,4 +220,115 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
   await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
   await expect(vaultUi(page).locator(".pa-row").first()).toBeVisible({ timeout: 20_000 });
   await shot(page, "phone-list");
+});
+
+test("a picture attached but not in the words is drawn under them; a tap opens the viewer; the list beside the note can be put away", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { id, title } = await makeNote();
+  const viewer = page.getByRole("dialog", { name: /^Viewing / });
+  const seen = async () => {
+    await expect(viewer).toBeVisible({ timeout: 15_000 });
+    await expect(viewer.locator(".mv-stage img")).toBeVisible({ timeout: 15_000 });
+  };
+
+  // a phone: the attached picture under the words, once, in its frame, no wider than the note
+  await page.setViewportSize({ width: 390, height: 844 });
+  let a = await openNote(page, id, title);
+  const fig = () => a.locator(".note-figs .note-fig");
+  await expect(fig()).toHaveCount(1);
+  await fig().scrollIntoViewIfNeeded();
+  await expect.poll(() => fig().locator("img").evaluate((i) => (i as HTMLImageElement).naturalWidth).catch(() => 0), { timeout: 15_000 }).toBe(960);
+  // (by the name it came with on a hub that keeps one, T-700; else by its stored path)
+  await expect(fig().locator(".note-cap-name")).toHaveText(/(reading-room-wide|[0-9a-f-]{36})\.png/);
+  expect(await a.evaluate((art) => { const f = art.querySelector(".note-fig")!.getBoundingClientRect(); return f.right <= art.getBoundingClientRect().right + 0.5 && f.width > 200; })).toBe(true);
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
+  // drawn, so not listed as a file; the picture in the words is not drawn a second time
+  await expect(a.locator(".attached")).not.toContainText(".png");
+  await expect(a.locator(".pa-note .pa-note-img")).toHaveCount(1);
+  // a phone has the note alone: nothing to put away
+  await expect(a.getByRole("button", { name: /sidebar/ })).toHaveCount(0);
+  await shot(page, "phone-attached-picture");
+
+  // a tap opens it in the app's viewer, the second of the note's two pictures; Escape closes it
+  await fig().click();
+  await seen();
+  await expect(viewer.locator(".mv-meta")).toContainText("2 / 2");
+  await expect(viewer.getByRole("button", { name: "Save" })).toBeVisible();
+  await shot(page, "phone-viewer");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  // the picture in the words opens the same viewer, the first of the two; Close closes it
+  await a.getByRole("button", { name: "View Reading room mockup" }).click();
+  await seen();
+  await expect(viewer.locator(".mv-meta")).toContainText("1 / 2");
+  await viewer.getByRole("button", { name: "Close viewer" }).click();
+  await expect(viewer).toBeHidden();
+  // and a tap outside the picture
+  await fig().click();
+  await seen();
+  await viewer.locator(".mv-stage").click({ position: { x: 8, y: 8 } });
+  await expect(viewer).toBeHidden();
+
+  // a computer: the list beside the note, and a button at the note's head that puts it away
+  await page.setViewportSize({ width: 1280, height: 800 });
+  a = await openNote(page, id, title);
+  const list = vaultUi(page).locator(".np > div").first();
+  const width = () => a.evaluate((art) => art.getBoundingClientRect().width);
+  await expect(list).toBeVisible();
+  const hide = a.getByRole("button", { name: "Hide sidebar" });
+  await expect(hide).toHaveAttribute("aria-expanded", "true");
+  const beside = await width();
+  await shot(page, "desktop-sidebar");
+  const inWords = await a.locator(".pa-note img").first().elementHandle();
+  await hide.click();
+  const show = a.getByRole("button", { name: "Show sidebar" });
+  // the picture in the words is the one that was there: not drawn again, its bytes not read again
+  expect(await inWords!.evaluate((el) => el.isConnected)).toBe(true);
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await expect(list).toBeHidden();
+  // the note has the page: wider than beside the list, and in the middle of it
+  expect(await width()).toBeGreaterThan(beside + 100);
+  const gaps = await a.evaluate((art) => { const r = art.getBoundingClientRect(), p = art.parentElement!.getBoundingClientRect(); return { left: r.left - p.left, right: p.right - r.right }; });
+  expect(Math.abs(gaps.left - gaps.right)).toBeLessThan(24);
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
+  await shot(page, "desktop-collapsed");
+  await bringUp(page, ".note-figs");
+  await expect.poll(() => fig().locator("img").evaluate((i) => (i as HTMLImageElement).naturalWidth).catch(() => 0), { timeout: 15_000 }).toBe(960);
+  await shot(page, "desktop-collapsed-pictures");
+  await fig().click();
+  await seen();
+  await shot(page, "desktop-viewer");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+
+  // opened again, it is still away; in dark and on the Daylight too
+  a = await openNote(page, id, title);
+  await expect(a.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+  await expect(list).toBeHidden();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await bringUp(page, ".pa-note table");
+  await shot(page, "desktop-collapsed-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.evaluate(() => localStorage.setItem("parachute.screen.v1", "daylight"));
+  a = await openNote(page, id, title);
+  await bringUp(page, ".note-figs");
+  await shot(page, "daylight-collapsed-pictures");
+  await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
+
+  // a phone, with the list put away on a computer: its list is its list, and a note opens alone as before
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
+  await expect(vaultUi(page).locator(".pa-row").first()).toBeVisible({ timeout: 20_000 });
+  a = await openNote(page, id, title);
+  await expect(a.getByRole("button", { name: /sidebar/ })).toHaveCount(0);
+  expect(await sideways(page)).toEqual({ frame: 0, app: 0 });
+
+  // S brings the list back (and this device is left as it was found)
+  await page.setViewportSize({ width: 1280, height: 800 });
+  a = await openNote(page, id, title);
+  await expect(list).toBeHidden();
+  await a.getByRole("button", { name: "Show sidebar" }).focus();
+  await page.keyboard.press("s");
+  await expect(list).toBeVisible();
+  await expect(a.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
 });

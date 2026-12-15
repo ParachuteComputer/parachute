@@ -7,6 +7,7 @@ import { homeVault, setHome } from "../shell/frameSource";
 import { floorOf, MAIN_SUBJECT, signedMain, signMain, signsHere } from "../applet/approvalStore";
 import { listVaults, originOf, type VaultRecord } from "./store";
 import { isMine } from "./whose";
+import { registerVaultForgetter } from "./forget";
 
 /** A choice made on this device that isn't signed (the unlock cancelled, no vault took it): the signed choice it set
  *  aside, by number, so following never undoes it; a newer signed choice (made on another device since) still wins. */
@@ -52,3 +53,9 @@ export function followMain(): Promise<void> {
     if (rec && homeVault()?.key !== rec.key) setHome(rec.key);
   })().finally(() => { following = null; });
 }
+
+registerVaultForgetter("main-choice", (scope) => {
+  if ((scope.wasHome || scope.isLastVaultOnDevice) && typeof localStorage !== "undefined") {
+    localStorage.removeItem(LOCAL_KEY);
+  }
+});

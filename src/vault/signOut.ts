@@ -1,56 +1,386 @@
-// Signing out of one vault on this device (Settings), and leaving one shared with you (Sharing, T-476): what the vault
-// leaves here goes with it, one routine for both.
-import { removeVault, type VaultRecord } from "./store";
-import { forgetDrafts } from "./drafts";
-import { dropClient } from "./client";
-import { revoke } from "./oauth";
-import { forgetOwnWrite } from "./reach";
-import { forgetVaultFrame } from "../shell/frameSource";
-import { clearDefaults } from "../open/defaults";
-import { forgetVaultStart } from "../shell/start";
-import { forgetVaultSettings } from "../shell/homeSettings";
-import { forgetVaultTheme } from "../theme/store";
-import { forgetApplets } from "../applet/useApplets";
+// Signing out of one vault on this device (Settings), leaving one shared with you (Sharing), and hub-reported deletion
+// (T-751 Step 2): one awaited, verified registry runner `eraseVaultHere(key, why)` so nothing of a vault is left behind
+// on the device. If any wipe fails, the vault stays listed as "Signed out, not fully cleared" with a "Clear again" retry.
+import { useSyncExternalStore } from "react";
+import { findVault, listVaults, originOf, removeVault, vaultUrlOf, type VaultRecord } from "./store";
+import { inShell, revoke } from "./oauth";
+import { dropClientMemory } from "./client";
+import { isMine } from "./whose";
+import { homeVault } from "../shell/frameSource";
 import { deviceGrants, subjectOf } from "../applet/grants";
-import { grantInVault, isEmbedSubject } from "../applet/embeds";
-import { forgetSaved } from "../shell/saved";
+import { grantInVault } from "../applet/embeds";
 import { OFFICIAL_NAMES, RETIRED } from "../applet/parachuteSource";
-import { appletsNow } from "../applet/useApplets";
-import { discardVault } from "./outbox";
-import { wipeVaultKept } from "./kept/lifecycle";
-import { forgetVaultMedia } from "./mediaCache";
+import { appletsNow, forgetApplets } from "../applet/useApplets";
 import { closeMediaViewerForVault } from "../shell/mediaViewerState";
 import { shellAudio } from "../shell/audioPlayer";
+import { syncNotify, unregisterVaultNotifications } from "../services/notify";
+import { keptRecordingsFor, removeKeptRecordings } from "../shell/recorder/forApplet";
+import { registerVaultDeletedHandler, type DeletedReason } from "./kept/lifecycle";
+import {
+  registerVaultForgetter,
+  runVaultForgetters,
+  type EraseResult,
+  type ForgetScope,
+  type ForgetWhy,
+} from "./forget";
 
-/** Signing out of a vault ends what its applets were allowed on this device too, and the embeds on its pages or from it;
- *  what those applets saved here (drafts) goes with them. */
-const revokeVaultGrants = (key: string) => { const g = deviceGrants(); for (const s of g.subjects()) if (grantInVault(s, subjectOf(key, ""), key)) { g.revoke(s); if (!isEmbedSubject(s)) forgetSaved(s); } };
+// Side-effect imports so every module that keeps per-vault, per-hub, or per-applet state registers its forgetter
+// whenever sign-out / device wipe runs, even if that view or module has not been opened yet in this session.
+import "./records";
+import "./shape";
+import "./newVaults";
+import "./sharing";
+import "./manage";
+import "./writeAsk";
+import "./drafts";
+import "./words";
+import "./mainChoice";
+import "./unreadable";
+import "./readCache";
+import "./outbox";
+import "./mediaCache";
+import "../applet/carriedStore";
+import "../applet/techneGrants";
+import "../applet/approvedStore";
+import "../applet/pickStore";
+import "../applet/pageMark";
+import "../applet/vaultHidden";
+import "../applet/approvalStore";
+import "../applet/code";
+import "../services/signals";
+import "../services/senders";
+import "../shell/homeSettings";
+import "../shell/start";
+import "../theme/store";
+import "../open/defaults";
+import "../shell/parachutes";
+import "../shell/recorder/tidy";
+import "../shell/saved";
+import "../links/wanted";
+import "../links/LinksIn";
+import "../ui/history";
+import "../views/VaultPick";
+import "../views/OAuthCallback";
+import "../views/AcceptInvite";
 
-/** Parachute's own applets run with no card, so no grant names what they saved (T-679 0.5): each one's (and each
- *  retired one's, and a Make it mine copy's still as shipped) in this vault goes too (Capture's draft with it), and
- *  every draft of this vault kept anywhere else on this device (vault/drafts.ts: the editor's, and what Vault, running
- *  in another vault, kept of this one). Never the long recordings: the device keeps them (shell/recorder) until the
- *  person removes them, whatever vault is signed out of. */
-function forgetOwnSaved(key: string) {
+export type { EraseError, EraseResult, ForgetScope, ForgetWhy, VaultForgetter } from "./forget";
+export { registerVaultForgetter, registeredVaultForgetters } from "./forget";
+
+/** Collect every known applet ID for `key` (official, retired, shipped copies, cached applets, and granted subjects). */
+function appletIdsFor(key: string): string[] {
+  const ids = new Set<string>([...OFFICIAL_NAMES, ...Object.keys(RETIRED)].map((n) => `parachute:${n}`));
   const known = appletsNow(key);
-  const copies = known?.state === "ok" ? known.found.entries.filter((e) => e.shipped).map((e) => e.noteId) : [];
-  for (const id of [...[...OFFICIAL_NAMES, ...Object.keys(RETIRED)].map((n) => `parachute:${n}`), ...copies]) forgetSaved(subjectOf(key, id));
-  void forgetDrafts(key);
+  if (known?.state === "ok") {
+    for (const e of known.found.entries) ids.add(e.noteId);
+  }
+  const prefix = subjectOf(key, "");
+  for (const s of deviceGrants().subjects()) {
+    if (s.startsWith(prefix)) ids.add(s.slice(prefix.length));
+  }
+  return [...ids];
 }
 
-/** What a vault leaves on this device, gone with it: its client, its applets' grants and the embeds from it, what its
- *  applets and Parachute's own saved for it (its drafts, wherever kept), its "Always" choices, its frame, its home
- *  applet, its settings and theme. */
-export const forgetVault = (key: string) => { closeMediaViewerForVault(key); shellAudio.stopForVault(key); forgetVaultMedia(key); void wipeVaultKept(key).catch(() => {}); forgetOwnSaved(key); dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
+/** Collect service token references `{ subject, id, url }` for applets of `key` so native `forget_hub` can drop their sealed slots. */
+function tokenRefsFor(key: string): { subject: string; id: string; url: string }[] {
+  const known = appletsNow(key);
+  if (known?.state !== "ok") return [];
+  const out: { subject: string; id: string; url: string }[] = [];
+  for (const e of known.found.entries) {
+    const subject = subjectOf(key, e.noteId);
+    for (const s of e.services) {
+      if (s.kind === "http" && s.auth === "token") out.push({ subject, id: s.id, url: s.url });
+    }
+  }
+  return out;
+}
 
-/** Sign out of one vault: off this device, and its sign-in ended at the hub. What waited on this device to go there goes
- *  too (vault/outbox), and its unsaved drafts (vault/drafts.ts): the person was asked first when any of either was there
- *  (shell/Outbox.tsx useSignOutGuard). A sign-in the hub refused is not a sign-out: nothing of the outbox goes then, and
- *  it is sent once they sign in again. */
-export function signOutVault(v: VaultRecord) {
-  void discardVault(v.key);
-  forgetOwnWrite(v);
+/** Build the ForgetScope for a vault before its record is removed. */
+export function buildForgetScope(
+  recOrKey: VaultRecord | string,
+  why: ForgetWhy = "sign_out",
+  opts?: { removeRecordings?: boolean },
+): ForgetScope {
+  const rec = typeof recOrKey === "string" ? findVault(recOrKey) : recOrKey;
+  const vaultKey = typeof recOrKey === "string" ? recOrKey : recOrKey.key;
+  const origin = rec ? originOf(rec.issuer) : "";
+  const vaultName = rec ? rec.vault : vaultKey;
+  const vaultApi = rec ? `${vaultUrlOf(rec).replace(/\/+$/, "")}/api` : "";
+  const all = listVaults();
+  const others = all.filter((v) => v.key !== vaultKey);
+  const isLastVaultOnHub = origin ? !others.some((v) => originOf(v.issuer) === origin) : false;
+  const isLastOwnedVaultOnHub = !!rec && isMine(rec) && !others.some((v) => originOf(v.issuer) === origin && isMine(v));
+  const isLastVaultOnDevice = others.length === 0;
+  const wasHome = homeVault(all)?.key === vaultKey;
+  return {
+    vaultKey,
+    origin,
+    vaultName,
+    vaultApi,
+    isLastVaultOnHub,
+    isLastOwnedVaultOnHub,
+    isLastVaultOnDevice,
+    wasHome,
+    appletIds: appletIdsFor(vaultKey),
+    tokens: tokenRefsFor(vaultKey),
+    ...(opts?.removeRecordings ? { removeRecordings: true } : {}),
+    why,
+  };
+}
+
+// Shell-level forgetters that coordinate across modules
+registerVaultForgetter("media-playback", (scope) => {
+  closeMediaViewerForVault(scope.vaultKey);
+  shellAudio.stopForVault(scope.vaultKey);
+});
+
+registerVaultForgetter("vault-client", (scope) => {
+  dropClientMemory(scope.vaultKey);
+});
+
+registerVaultForgetter("applet-grants", (scope) => {
+  const g = deviceGrants();
+  const prefix = subjectOf(scope.vaultKey, "");
+  for (const s of g.subjects()) {
+    if (grantInVault(s, prefix, scope.vaultKey)) g.revoke(s);
+  }
+});
+
+registerVaultForgetter("applets-cache", (scope) => {
+  forgetApplets(scope.vaultKey);
+});
+
+registerVaultForgetter("recordings", async (scope) => {
+  if (!scope.removeRecordings) return;
+  const recs = await keptRecordingsFor([scope.vaultKey], scope.isLastVaultOnDevice, scope.appletIds);
+  if (recs.length) await removeKeptRecordings(recs, scope.isLastVaultOnDevice);
+});
+
+registerVaultForgetter("native-hub", async (scope) => {
+  if (!inShell() || !scope.origin) return;
+  const subjects = scope.appletIds.map((id) => subjectOf(scope.vaultKey, id));
+  const { invoke } = await import("@tauri-apps/api/core");
+  // this vault's applets' own files (sealed tokens, service logs, saved) always; the hub's own (its sign-in, push,
+  // outbox) only when no other vault on it stays signed in here
+  await invoke("forget_hub", {
+    origin: scope.origin,
+    subjects,
+    tokens: scope.tokens ?? [],
+    lastOnDevice: scope.isLastVaultOnDevice,
+    wholeHub: scope.isLastVaultOnHub,
+  });
+});
+
+// ── Pending partial clears ("Signed out, not fully cleared" + "Clear again") ──
+
+const PENDING_CLEARS_KEY = "parachute.wipe.pending.v1";
+
+export type PendingClear = {
+  key: string;
+  vault: string;
+  origin: string;
+  scope: ForgetScope;
+  failed: string[];
+  errors: string[];
+  at: string;
+};
+
+let pendingList: PendingClear[] | null = null;
+let pendingRev = 0;
+const pendingListeners = new Set<() => void>();
+
+function loadPending(): PendingClear[] {
+  if (pendingList !== null) return pendingList;
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(PENDING_CLEARS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    pendingList = Array.isArray(parsed)
+      ? parsed.filter((x): x is PendingClear => !!x && typeof x === "object" && typeof (x as PendingClear).key === "string" && Array.isArray((x as PendingClear).failed))
+      : [];
+  } catch {
+    pendingList = [];
+  }
+  return pendingList;
+}
+
+function savePending(next: PendingClear[]) {
+  pendingList = next;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (next.length) localStorage.setItem(PENDING_CLEARS_KEY, JSON.stringify(next));
+      else localStorage.removeItem(PENDING_CLEARS_KEY);
+    }
+  } catch { /* keep in memory even when localStorage itself failed */ }
+  pendingRev++;
+  pendingListeners.forEach((f) => f());
+}
+
+function recordPendingClear(result: EraseResult) {
+  const cur = loadPending().filter((p) => p.key !== result.scope.vaultKey);
+  if (result.ok) {
+    if (cur.length !== loadPending().length) savePending(cur);
+    return;
+  }
+  const entry: PendingClear = {
+    key: result.scope.vaultKey,
+    vault: result.scope.vaultName,
+    origin: result.scope.origin,
+    scope: result.scope,
+    failed: result.errors.map((e) => e.name),
+    errors: result.errors.map((e) => e.message), // in plain words; `failed` names the stores
+    at: new Date().toISOString(),
+  };
+  savePending([...cur, entry]);
+}
+
+/** What is still listed as not fully cleared: a vault signed in again is its new sign-in's, not a leftover. */
+const stillPending = (): PendingClear[] => { const all = loadPending(); return all.some((p) => findVault(p.key)) ? all.filter((p) => !findVault(p.key)) : all; };
+export const pendingClears = (): PendingClear[] => stillPending();
+export function subscribePendingClears(cb: () => void): () => void {
+  pendingListeners.add(cb);
+  return () => { pendingListeners.delete(cb); };
+}
+export function usePendingClears(): PendingClear[] {
+  useSyncExternalStore(subscribePendingClears, () => pendingRev, () => pendingRev);
+  return stillPending();
+}
+/** For tests: reset pending clear state. */
+export function _resetPendingClearsForTest() {
+  pendingList = [];
+  try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_CLEARS_KEY); } catch { /* ignore */ }
+  pendingRev++;
+  pendingListeners.forEach((f) => f());
+}
+
+/** Retry only the remaining failed forgetters for a vault listed as "Signed out, not fully cleared". */
+export async function retryClearVault(key: string): Promise<EraseResult | null> {
+  const entry = loadPending().find((p) => p.key === key);
+  if (!entry) return null;
+  // signed in to again since: what is kept now is that sign-in's, so nothing is cleared and the leftover is dropped
+  if (findVault(key)) { savePending(loadPending().filter((p) => p.key !== key)); return null; }
+  // the other vaults held now, not when the sign-out ran: a vault signed in on that hub since keeps the hub's files
+  const others = listVaults();
+  const onHub = others.filter((v) => originOf(v.issuer) === entry.scope.origin);
+  const scope: ForgetScope = {
+    ...entry.scope,
+    isLastVaultOnHub: entry.scope.isLastVaultOnHub && onHub.length === 0,
+    isLastOwnedVaultOnHub: entry.scope.isLastOwnedVaultOnHub && !onHub.some((v) => isMine(v)),
+    isLastVaultOnDevice: entry.scope.isLastVaultOnDevice && others.length === 0,
+    why: "retry",
+  };
+  const result = await runVaultForgetters(scope, entry.failed);
+  recordPendingClear(result);
+  return result;
+}
+
+// ── Plain notices for hub-reported account / vault deletion ──
+
+export type DeletionNoticeItem = {
+  id: string;
+  vaultKey: string;
+  vaultName: string;
+  reason: DeletedReason;
+  message: string;
+};
+
+let notices: DeletionNoticeItem[] = [];
+let noticesRev = 0;
+const noticeListeners = new Set<() => void>();
+
+function pushDeletionNotice(vaultKey: string, vaultName: string, reason: DeletedReason, clearedCleanly: boolean) {
+  const what = reason === "account_deleted" ? "This account was deleted." : "This vault was deleted.";
+  const detail = clearedCleanly
+    ? "What was kept on this device has been cleared."
+    : "Some data on this device couldn't be cleared yet. Open Settings › Vaults to clear again.";
+  const item: DeletionNoticeItem = {
+    id: `${vaultKey}:${reason}:${Date.now()}`,
+    vaultKey,
+    vaultName,
+    reason,
+    message: `${what} ${detail}`,
+  };
+  notices = [...notices.filter((n) => n.vaultKey !== vaultKey), item];
+  noticesRev++;
+  noticeListeners.forEach((f) => f());
+}
+
+export const deletionNotices = (): DeletionNoticeItem[] => notices;
+export function subscribeDeletionNotices(cb: () => void): () => void {
+  noticeListeners.add(cb);
+  return () => { noticeListeners.delete(cb); };
+}
+export function useDeletionNotices(): DeletionNoticeItem[] {
+  useSyncExternalStore(subscribeDeletionNotices, () => noticesRev, () => noticesRev);
+  return notices;
+}
+export function dismissDeletionNotice(id: string) {
+  const next = notices.filter((n) => n.id !== id);
+  if (next.length === notices.length) return;
+  notices = next;
+  noticesRev++;
+  noticeListeners.forEach((f) => f());
+}
+/** For tests: clear active deletion notices. */
+export function _resetDeletionNoticesForTest() {
+  notices = [];
+  noticesRev++;
+  noticeListeners.forEach((f) => f());
+}
+
+// ── Main entry points ──
+
+/** Run every registered local forgetter for `key`, awaiting all of them and collecting any errors. */
+export async function eraseVaultHere(
+  key: string,
+  why: ForgetWhy = "sign_out",
+  opts?: { rec?: VaultRecord; removeRecordings?: boolean; scope?: ForgetScope; only?: readonly string[] },
+): Promise<EraseResult> {
+  const scope = opts?.scope ?? buildForgetScope(opts?.rec ?? key, why, { removeRecordings: opts?.removeRecordings });
+  return runVaultForgetters(scope, opts?.only);
+}
+
+/** Backwards-compatible helper: runs the full awaited local wipe for `key`. */
+export const forgetVault = (key: string): Promise<EraseResult> => eraseVaultHere(key, "sign_out");
+
+/** Sign out of one vault in verified order:
+ *  1. Unregister push device / doors while the bearer token is still valid.
+ *  2. Run every registered local wipe (`eraseVaultHere`), awaiting all and collecting any errors.
+ *  3. Revoke the token at the hub (best effort).
+ *  4. Remove the vault record (dropping tokens from this device).
+ *  5. If any local wipe failed, keep the vault listed as "Signed out, not fully cleared" with a "Clear again" retry. */
+export async function signOutVault(
+  v: VaultRecord,
+  opts?: {
+    why?: ForgetWhy;
+    removeRecordings?: boolean;
+    fetch?: typeof fetch;
+    notifyOpts?: Parameters<typeof unregisterVaultNotifications>[2];
+  },
+): Promise<EraseResult> {
+  const scope = buildForgetScope(v, opts?.why ?? "sign_out", { removeRecordings: opts?.removeRecordings });
+  await unregisterVaultNotifications(v, scope, opts?.notifyOpts).catch(() => {});
+  const result = await eraseVaultHere(v.key, scope.why, { rec: v, scope });
+  await revoke(v, opts?.fetch);
   removeVault(v.key);
-  forgetVault(v.key);
-  void revoke(v);
+  recordPendingClear(result);
+  if (inShell()) void syncNotify();
+  return result;
 }
+
+// Wire hub-reported permanent deletion (HTTP 410 `vault_deleted` or OAuth `account_deleted`) into lifecycle.ts.
+// One at a time: an account deleted on a hub refuses each of its vaults at once, and only the one erased last may see
+// itself as the hub's last vault here (and take the hub's own files with it).
+const deletingNow = new Map<string, Promise<void>>();
+let deletions: Promise<unknown> = Promise.resolve();
+registerVaultDeletedHandler((vaultKey, reason) => {
+  const running = deletingNow.get(vaultKey);
+  if (running) return running;
+  const p = deletions.catch(() => {}).then(async () => {
+    const rec = findVault(vaultKey);
+    if (!rec) return;
+    const result = await signOutVault(rec, { why: reason });
+    pushDeletionNotice(rec.key, rec.vault, reason, result.ok);
+  }).finally(() => deletingNow.delete(vaultKey));
+  deletions = p;
+  deletingNow.set(vaultKey, p);
+  return p;
+});

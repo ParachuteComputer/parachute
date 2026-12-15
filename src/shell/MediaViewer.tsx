@@ -369,7 +369,8 @@ export default function MediaViewer() {
         onClick={(e) => {
           const dragged = draggedRef.current;
           draggedRef.current = false;
-          if (!dragged && e.target === e.currentTarget) closeMediaViewer();
+          // (the space around what is shown is the stage's body, which fills it: a tap there is a tap outside)
+          if (!dragged && (e.target === e.currentTarget || (e.target as Element).classList?.contains("mv-body"))) closeMediaViewer();
         }}
       >
         {total > 1 && (

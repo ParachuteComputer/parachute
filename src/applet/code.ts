@@ -12,6 +12,7 @@ import { withoutComments } from "../kit/conformance.ts";
 import { updateLine } from "./level.ts";
 import { PART_LEVEL } from "./kits/partLevel.ts";
 import { inlineScript } from "./srcdoc.ts";
+import { registerVaultForgetter } from "../vault/forget.ts";
 
 export const CODE_KINDS = ["html", "tsx", "jsx"] as const;
 export type CodeKind = (typeof CODE_KINDS)[number];
@@ -71,7 +72,7 @@ const KEEP = 24;
 const KEEP_CHARS = 1_000_000;
 /** The biggest one module kept compiled on the device; a bigger one is transpiled again on each open. */
 export const KEEP_ONE_CHARS = KEEP_CHARS / 4;
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 type Cached = { t: string; js: string; at: number };
 
 export function createCompileCache(storage: StorageLike | null = typeof localStorage === "undefined" ? null : localStorage) {
@@ -95,11 +96,20 @@ export function createCompileCache(storage: StorageLike | null = typeof localSto
       const kept = Object.fromEntries(all.slice(0, KEEP).filter(([, v]) => (size += v.js.length) <= KEEP_CHARS));
       try { storage?.setItem(COMPILED_KEY, JSON.stringify(kept)); } catch { try { storage?.setItem(COMPILED_KEY, "{}"); } catch { /* this session only */ } }
     },
+    clear() {
+      memory.clear();
+      if (storage?.removeItem) storage.removeItem(COMPILED_KEY);
+      else storage?.setItem(COMPILED_KEY, "{}");
+    },
   };
 }
 export type CompileCache = ReturnType<typeof createCompileCache>;
 let device: CompileCache | null = null;
 export const deviceCompileCache = () => (device ??= createCompileCache());
+
+registerVaultForgetter("compile-cache", (scope) => {
+  if (scope.isLastVaultOnDevice) deviceCompileCache().clear();
+});
 
 /** The code hash, and for TSX/JSX the runnable JavaScript (from the cache, or transpiled now and cached). */
 export async function prepare(source: string, kind: CodeKind, cache: CompileCache = deviceCompileCache()): Promise<{ hash: string; compiled: Compiled | null }> {

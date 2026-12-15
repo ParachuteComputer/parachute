@@ -9,6 +9,7 @@ import { hostOf, listVaults, originOf } from "../vault/store";
 import { isMine, whoseSaid } from "../vault/whose";
 import { homeVault } from "../shell/frameSource";
 import { namesLine, refKey, sameRef, sortPick, type VaultRef } from "../applet/vaultPick";
+import { registerVaultForgetter } from "../vault/forget";
 
 /** One vault to tick: every vault this device holds, and every other the person reaches on those hubs. */
 export type Choice = { ref: VaultRef; name: string; host: string; held: boolean; theirs: boolean; home: boolean };
@@ -128,3 +129,11 @@ const HIDDEN_KEY = "parachute.pickline.hidden.v1";
 const hiddenNow = (): string[] => { try { const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]") as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(-100) : []; } catch { return []; } };
 export const lineHidden = (d: string) => hiddenNow().includes(d);
 export const hideLine = (d: string) => { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hiddenNow().filter((x) => x !== d), d])); } catch { /* this session */ } };
+
+registerVaultForgetter("pickline-hidden", (scope) => {
+  if (typeof localStorage === "undefined" || localStorage.getItem(HIDDEN_KEY) === null) return;
+  const prefix = `${scope.origin}|${scope.vaultName}|`;
+  const next = hiddenNow().filter((d) => !d.startsWith(prefix));
+  if (next.length) localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
+  else localStorage.removeItem(HIDDEN_KEY);
+});

@@ -2,6 +2,8 @@
 // and size under it, and the files a note's words don't show listed under it. Loads applets/vault.tsx and its files
 // through the app's real transpiler; the kit's Note is a stand-in that draws the blocks the real one draws (a `pre >
 // code`, a picture as `.pa-note-img`), and draws them again when asked, as the real one does when its links' answers come.
+// T-762: a picture attached that the words don't show is drawn under them, once, and a tap opens the app's viewer among
+// all the note's pictures; beside the list (a computer's page) the list can be put away and brought back.
 // The table and code frames are CSS: e2e/vaultreading.spec.ts measures them in a real browser.
 // @vitest-environment jsdom
 import React, { useState } from "react";
@@ -25,6 +27,8 @@ const viewFn = vi.fn(async () => null);
 const attachmentsFn = vi.fn(async () => [
   { id: "a1", path: "2026/mockup.png", name: "mockup.png", type: "image/png", kind: "image", size: 48_200, embed: "" },
   { id: "a2", path: "2026/brief.pdf", name: "brief.pdf", type: "application/pdf", kind: "pdf", size: 1_400_000, embed: "" },
+  { id: "a4", path: "2026/sketch.png", name: "sketch.png", type: "image/png", kind: "image", size: 212_000, embed: "", width: 800, height: 500 },
+  { id: "a5", path: "2026/logo.svg", name: "logo.svg", type: "image/svg+xml", kind: "file", size: 900, embed: "" },
   { id: "a3", path: "2026/report.docx", name: "report.docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", kind: "file", size: 1, embed: "" },
 ]);
 let queue: unknown[] = [];
@@ -86,10 +90,14 @@ const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id
 const Vault = out.default as React.ComponentType;
 const reading = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()), "reading");
 const { sizeWords, picturesIn } = reading as { sizeWords: (n: number | null) => string; picturesIn: (b: string) => { alt: string; path: string }[] };
+URL.createObjectURL ??= () => "blob:made";
+URL.revokeObjectURL ??= () => {};
+/** A computer's page (the list beside the note) or a phone's, as the applet asks the window. */
+const page = (wide: boolean) => { (window as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: wide, media: q, addEventListener() {}, removeEventListener() {} }); };
 
 describe("Vault: reading a note", () => {
   beforeEach(() => { saved.clear(); copyFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY }; });
-  afterEach(() => { cleanup(); });
+  afterEach(() => { cleanup(); delete (window as { matchMedia?: unknown }).matchMedia; });
 
   it("puts Copy on a code block, which copies only the code; drawn again, the block has it again", async () => {
     render(<Vault />);
@@ -122,6 +130,57 @@ describe("Vault: reading a note", () => {
     expect(within(list).getByText("DOCX · 1 byte")).toBeTruthy();
     fireEvent.click(within(list).getByText("brief.pdf"));
     await waitFor(() => expect(viewFn).toHaveBeenCalledWith("home", "r-1", "2026/brief.pdf", undefined));
+  });
+
+  it("draws a picture attached but not in the words under them, once; a tap opens it among all the note's pictures", async () => {
+    render(<Vault />);
+    const fig = await screen.findByRole("button", { name: "View sketch.png" });
+    expect(fig.closest(".pa-note")).toBeNull();
+    await waitFor(() => expect(within(fig).getByRole("img", { name: "sketch.png" })).toBeTruthy());
+    expect(within(fig).getByText("sketch.png")).toBeTruthy();
+    expect(within(fig).getByText("212 KB")).toBeTruthy();
+    expect(kit.vaults.file).toHaveBeenCalledWith("home", "r-1", expect.objectContaining({ path: "2026/sketch.png" }));
+    // the picture the words show is not drawn a second time, and neither is listed as a file
+    expect(screen.queryByRole("button", { name: "View mockup.png" })).toBeNull();
+    const list = (await screen.findByText("brief.pdf")).closest(".attached") as HTMLElement;
+    expect(within(list).queryByText("sketch.png")).toBeNull();
+    // an SVG is a document to the app: listed, opened from there
+    expect(within(list).getByText("logo.svg")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "View logo.svg" })).toBeNull();
+
+    fireEvent.click(fig);
+    await waitFor(() => expect(viewFn).toHaveBeenCalled());
+    const [vault, rec, file, opts] = viewFn.mock.calls[0] as unknown as [string, string, { path: string }, { among: { path: string }[] }];
+    expect([vault, rec, file.path]).toEqual(["home", "r-1", "2026/sketch.png"]);
+    expect(opts.among.map((f) => f.path)).toEqual(["2026/mockup.png", "2026/sketch.png"]);
+  });
+
+  it("beside the list, puts the list away and brings it back, and keeps that; a phone has no such button", async () => {
+    render(<Vault />);
+    await screen.findByRole("button", { name: "View Mockup" });
+    expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
+    cleanup();
+
+    page(true);
+    const { container } = render(<Vault />);
+    const hide = await screen.findByRole("button", { name: "Hide sidebar" });
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".np.pair.solo")).toBeNull();
+    fireEvent.click(hide);
+    const show = await screen.findByRole("button", { name: "Show sidebar" });
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(".np.pair.solo")).toBeTruthy();
+    // S brings it back (not with Ctrl held: that is the browser's)
+    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "s" });
+    await screen.findByRole("button", { name: "Hide sidebar" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    await screen.findByRole("button", { name: "Show sidebar" });
+    // opened again, it is still away
+    cleanup();
+    render(<Vault />);
+    expect(await screen.findByRole("button", { name: "Show sidebar" })).toBeTruthy();
   });
 
   it("draws no Copy where the app has no copy", async () => {

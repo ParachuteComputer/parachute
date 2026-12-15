@@ -88,6 +88,15 @@ describe("Shared shell MediaViewer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saveFileOut).toHaveBeenCalledWith("one.png", PNG_BYTES, "image/png"));
 
+    // a tap on the picture keeps it open; a tap on the space around it closes the viewer (T-762)
+    const shown = screen.getByRole("img", { name: "one.png" });
+    fireEvent.click(shown);
+    expect(screen.queryByRole("dialog")).toBeTruthy();
+    fireEvent.click(shown.closest(".mv-body")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => { openMediaViewer({ vault: "home", items: [makeItem(makeAtt({ path: "2026-12-11/one.png", name: "one.png" }), PNG_BYTES)], index: 0 }); });
+    await screen.findByRole("dialog");
+
     // Escape closes viewer
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();

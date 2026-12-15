@@ -363,7 +363,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       if (ds.length) throw new Error(leaveRefusal(v.vault, ds));
       const left = await leaveVault(v);
       // the vault's sign-in ended at Cloud with the membership: it is off this device too, with all it left here
-      if (left) signOutVault(v);
+      if (left) await signOutVault(v);
       return left;
     },
     copy: async (key) => { const v = rec(key); await downloadVault(v, "copy", `${v.vault}.tar`); },

@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 /// The most one applet keeps (the web side's limit, with room for JSON's own quoting).
 pub const SAVED_MAX: usize = 300 * 1024;
-const DIR: &str = "saved";
+pub(crate) const DIR: &str = "saved";
 
 #[derive(Serialize, Debug)]
 pub struct Refusal {
@@ -224,6 +224,47 @@ pub fn clear_files(dir: &Path, subject: &str) -> Result<(), Refusal> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(no("storage", "The files it kept can't be removed.")),
     }
+}
+
+/// Remove saved state JSON and kept files directories for every subject in `subjects`.
+/// When `last_on_device` is true, cleans all remaining entries in `saved/` except Capture's device-level long
+/// recordings metadata (`parachute\0parachute:capture`).
+pub fn forget_hub_saved(dir: &Path, subjects: &[String], last_on_device: bool) -> Result<(), Refusal> {
+    let _one = files_lock();
+    for subject in subjects {
+        match std::fs::remove_file(file_for(dir, subject)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(no("storage", "What this applet saved can't be cleared.")),
+        }
+        match std::fs::remove_dir_all(files_dir(dir, subject)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(no("storage", "The files it kept can't be removed.")),
+        }
+    }
+    if last_on_device && dir.exists() {
+        let keep_json = file_for(dir, "parachute\0parachute:capture");
+        let keep_files = files_dir(dir, "parachute\0parachute:capture");
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(no("storage", "What applets saved can't be read.")),
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p == keep_json || p == keep_files {
+                continue;
+            }
+            let res = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            match res {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(no("storage", "What applets saved can't be cleared.")),
+            }
+        }
+    }
+    Ok(())
 }
 
 use nostr::base64::{engine::general_purpose::STANDARD as B64, Engine};

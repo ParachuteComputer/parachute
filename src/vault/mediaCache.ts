@@ -3,6 +3,7 @@
 // LRU + byte-size eviction. Callers ALWAYS verify record scope & attachment membership before reading
 // from or writing to this cache. Cleared cleanly per vault on sign-out (`forgetVaultMedia`).
 import { imageDimensions, imageMagicType } from "../applet/files";
+import { registerVaultForgetter } from "./forget";
 
 export type CachedMedia = { type: string; bytes: ArrayBuffer };
 export type ImageResizer = (bytes: ArrayBuffer, mimeType: string, targetWidth: number) => Promise<CachedMedia>;
@@ -253,3 +254,7 @@ export function deviceMediaCache(): MediaCache {
 export function forgetVaultMedia(vault: string): void {
   shared?.forgetVault(vault);
 }
+
+registerVaultForgetter("media-cache", (scope) => {
+  forgetVaultMedia(scope.vaultKey);
+});

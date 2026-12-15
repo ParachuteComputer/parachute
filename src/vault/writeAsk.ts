@@ -1,7 +1,8 @@
 // A change the app can't make yet (docs/design/SCOPES.md): this device holds only read of the vault. Refused before it
 // is sent, and whoever shows the ask (shell/WriteAsk.tsx) is told. A leaf: the vault client imports it.
 import { covers, levelIn } from "./parachute";
-import { findVault, originOf, type VaultRecord } from "./store";
+import { findVault, listVaults, originOf, type VaultRecord } from "./store";
+import { registerVaultForgetter } from "./forget";
 
 /** A change refused before it was sent: this device holds only read of the vault. */
 export class NeedsWriteError extends Error {
@@ -35,7 +36,7 @@ export const canWrite = (key: string) => { const r = findVault(key); return !!r 
 const OWN_KEY = "parachute.reach.own-writes.v1";
 const ownKey = (r: Pick<VaultRecord, "issuer" | "vault">) => `${originOf(r.issuer)} ${r.vault}`;
 const ownWrites = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OWN_KEY) ?? "[]") as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(-500) : []; } catch { return []; } };
-const setOwn = (l: string[]) => { try { localStorage.setItem(OWN_KEY, JSON.stringify(l)); } catch { /* this session */ } };
+const setOwn = (l: string[]) => { try { if (l.length) localStorage.setItem(OWN_KEY, JSON.stringify(l)); else localStorage.removeItem(OWN_KEY); } catch { /* this session */ } };
 /** The person let Parachute change notes in this vault themselves (a note, their settings). */
 export function noteOwnWrite(r: Pick<VaultRecord, "issuer" | "vault">) { const k = ownKey(r); if (!ownWrites().includes(k)) setOwn([...ownWrites(), k]); }
 /** They took that back (Settings: read only). */
@@ -51,3 +52,20 @@ export const DRAFT_RETURN = "parachute.draft.return.v1";
 export function markDraftReturn(onEditor: boolean) {
   try { const k = sessionStorage.getItem(DRAFT_LATEST); if (onEditor && k) sessionStorage.setItem(DRAFT_RETURN, k); else sessionStorage.removeItem(DRAFT_RETURN); } catch { /* the words are typed again */ }
 }
+
+const isDraftKeyFor = (raw: string | null, vaultKey: string): boolean => {
+  if (!raw) return false;
+  const prefix = `parachute.draft.v1:${vaultKey}:`;
+  if (!raw.startsWith(prefix)) return false;
+  const others = listVaults().map((v) => v.key);
+  return !others.some((o) => o !== vaultKey && o.startsWith(`${vaultKey}:`) && raw.startsWith(`parachute.draft.v1:${o}:`));
+};
+
+registerVaultForgetter("write-ask", (scope) => {
+  if (lastAsk === scope.vaultKey) lastAsk = null;
+  forgetOwnWrite({ issuer: scope.origin, vault: scope.vaultName });
+  if (typeof sessionStorage !== "undefined") {
+    if (isDraftKeyFor(sessionStorage.getItem(DRAFT_LATEST), scope.vaultKey)) sessionStorage.removeItem(DRAFT_LATEST);
+    if (isDraftKeyFor(sessionStorage.getItem(DRAFT_RETURN), scope.vaultKey)) sessionStorage.removeItem(DRAFT_RETURN);
+  }
+});

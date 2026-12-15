@@ -8,6 +8,7 @@ pub mod approve;
 mod cards;
 pub mod door;
 mod files;
+pub mod forget;
 mod hubwindow;
 mod recorder;
 pub mod pictures;
@@ -296,6 +297,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         door::hub_home_records,
         door::hub_sharing_tool,
         door::hub_accept_invite,
+        forget::forget_hub,
         hubwindow::hub_window_open,
         hubwindow::hub_window_show,
         hubwindow::hub_window_close,

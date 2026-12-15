@@ -35,7 +35,7 @@ import { listHub } from "../shell/homeSettings";
 import { askVault, vaultsOn } from "../vault/signInFlow";
 import { outboxSender } from "../vault/outbox";
 import { unsent as isUnsent } from "../vault/outbox/types";
-import { signOutVault } from "../vault/signOut";
+import { retryClearVault, signOutVault, usePendingClears, type PendingClear } from "../vault/signOut";
 import { draftsFor, leaveRefusal } from "../vault/drafts";
 import { downloadVault, exportName, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { subscribeUnreadable, unreadableNow } from "../vault/unreadable";
@@ -192,7 +192,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
       setBusy(null); setAsking(false);
       return;
     }
-    await leaveVault(v).then((left) => { if (left) { signOutVault(v); return; } setSaid("You weren't on it any more."); setBusy(null); setAsking(false); },
+    await leaveVault(v).then(async (left) => { if (left) { await signOutVault(v); return; } setSaid("You weren't on it any more."); setBusy(null); setAsking(false); },
       (e: unknown) => { setSaid((e as { status?: number })?.status === 404 ? `You aren't on ${v.vault} any more.` : e instanceof Error ? e.message : "Not left."); setBusy(null); setAsking(false); });
   };
   if (!guest) return null;
@@ -371,10 +371,38 @@ export default function Settings() {
   return <SettingsPageView page={page as SettingsPage} />;
 }
 
+function PendingClearRow({ entry }: { entry: PendingClear }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const retry = async () => {
+    setBusy(true);
+    setSaid("");
+    try {
+      const res = await retryClearVault(entry.key);
+      if (res && !res.ok) setSaid(`Still couldn't clear: ${res.errors.map((e) => e.message).join("; ")}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="vault-row vault-row-pending" role="status">
+      <div>
+        <strong>{entry.vault}</strong>
+        <span className="quiet"> · Signed out, not fully cleared</span>
+        {entry.origin && <span className="quiet small"> ({siteOf(entry.origin)})</span>}
+        {entry.errors.length > 0 && <p className="small quiet">{entry.errors.join("; ")}</p>}
+        {said && <p className="error small" role="alert">{said}</p>}
+      </div>
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => void retry()}>{busy ? "Clearing…" : "Clear again"}</button>
+    </li>
+  );
+}
+
 function SettingsPageView({ page }: { page: SettingsPage }) {
   const goTo = useNavigate();
   const vaults = useVaults();
   const parachutes = useParachutes();
+  const pending = usePendingClears();
   const shown = useShown(vaults);
   // one vault of their own and nothing shared: no talk of a main vault or of what reaches which (vault/several.ts)
   const several = useSeveral();
@@ -410,7 +438,14 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
               </> : <p className="small">On your list, not signed in on this device. <Link to={`/add?hub=${encodeURIComponent(p.hub)}`} aria-label={`Sign in to ${said(p, parachutes)}`}>Sign in</Link>{" · "}
                 <button type="button" className="quiet-button" onClick={() => void listHub(p.hub, false).catch(() => undefined)}>Take off the list</button></p>}
             </section>
-          )) : <p className="quiet">None yet.</p>}
+          )) : !pending.length && <p className="quiet">None yet.</p>}
+          {pending.length > 0 && (
+            <section className="settings-parachute" aria-label="Signed out, not fully cleared">
+              <ul className="plain vault-rows">
+                {pending.map((entry) => <PendingClearRow key={entry.key} entry={entry} />)}
+              </ul>
+            </section>
+          )}
           {guard.sheet}
         </section>
         {/* the other ways in, as rows: each opens a page of its own */}

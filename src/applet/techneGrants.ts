@@ -8,12 +8,13 @@
 // last saw held, for Settings to list.
 import type { TechneCap } from "./techne.ts";
 import { deviceGrants } from "./grants.ts";
+import { registerVaultForgetter } from "../vault/forget.ts";
 
 /** The signed side, on a device with the person's key: does the capability's approval run, and sign one (or a taking
  *  back). Built over approvalStore.ts by the shell (shell/techneDeps.ts). */
 export type Signed = { holds(cap: TechneCap): Promise<boolean>; /** whether it reached the home vault */ sign(cap: TechneCap, approved: boolean): Promise<boolean> };
 
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 export const TECHNE_KEY = "parachute.techne.v1";
 /** subject → capability → the grant key it was held under, and when. */
 /** `local`: signed here but not written to the home vault (it may be read only), so held on this device alone. */
@@ -38,7 +39,15 @@ export function createTechneGrants(storage: StorageLike | null = typeof localSto
     return (memory = out);
   };
   const listeners = new Set<() => void>();
-  const write = () => { try { storage?.setItem(TECHNE_KEY, JSON.stringify(read())); } catch { /* this session */ } listeners.forEach((f) => { try { f(); } catch { /* its own */ } }); };
+  const write = () => {
+    try {
+      const m = read();
+      if (Object.keys(m).length) storage?.setItem(TECHNE_KEY, JSON.stringify(m));
+      else if (storage?.removeItem) storage.removeItem(TECHNE_KEY);
+      else storage?.setItem(TECHNE_KEY, "{}");
+    } catch { /* this session */ }
+    listeners.forEach((f) => { try { f(); } catch { /* its own */ } });
+  };
   const keep = (subject: string, cap: TechneCap, key: string, local = false) => {
     const m = read(), was = m[subject]?.[cap];
     if (was?.key === key && !!was.local === local) return;
@@ -76,6 +85,14 @@ export function createTechneGrants(storage: StorageLike | null = typeof localSto
     listed(subject: string): [TechneCap, string][] { return Object.entries(read()[subject] ?? {}).map(([c, r]) => [c as TechneCap, r.at]); },
     /** The applet was revoked: nothing of it is kept here (its signed capabilities end with its own approval). */
     forget(subject: string): void { const m = read(); if (!m[subject]) return; delete m[subject]; write(); },
+    /** Forget every applet of a vault when it is signed out / wiped. */
+    forgetVault(vaultKey: string): void {
+      const m = read();
+      const prefix = `${vaultKey}\u0000`;
+      let changed = false;
+      for (const s of Object.keys(m)) if (s.startsWith(prefix)) { delete m[s]; changed = true; }
+      if (changed || (storage?.getItem(TECHNE_KEY) !== null && !Object.keys(m).length)) write();
+    },
     /** Forget every applet no longer allowed here, however it was revoked (its menu, Settings, a vault signed out of). */
     keepOnly(allowed: ReadonlySet<string>): void { const m = read(); const gone = Object.keys(m).filter((s) => !allowed.has(s)); if (!gone.length) return; for (const s of gone) delete m[s]; write(); },
     onChange(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; },
@@ -92,3 +109,7 @@ export const deviceTechne = (): TechneGrants => {
   grants.onChange(() => t.keepOnly(new Set(grants.subjects())));
   return (device = t);
 };
+
+registerVaultForgetter("techne-grants", (scope) => {
+  deviceTechne().forgetVault(scope.vaultKey);
+});

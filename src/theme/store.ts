@@ -14,6 +14,7 @@ import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
 import { openBundleNow, subscribeSettings } from "../shell/homeSettings";
+import { registerVaultForgetter } from "../vault/forget";
 import {
   DEFAULT_THEME,
   MOTION_CSS,
@@ -300,8 +301,12 @@ export const setDaylight = (daylight: boolean) => changeTheme((r) => ({ ...r, da
 
 /** Signing out of a vault: the copy kept from it goes. */
 export function forgetVaultTheme(vault: string) {
-  if (kept()?.vault === vault) { memory = null; try { storage()?.removeItem(THEME_KEY); } catch { /* nothing kept */ } bump(); }
+  if (kept()?.vault === vault) { memory = null; storage()?.removeItem(THEME_KEY); bump(); }
 }
+
+registerVaultForgetter("theme", (scope) => {
+  forgetVaultTheme(scope.vaultKey);
+});
 
 /** Test-only helper to clear cached memory state when simulating fresh app loads from localStorage. */
 export function _resetThemeStoreForTest() {

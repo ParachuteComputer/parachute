@@ -23,7 +23,8 @@
 import { BUILTINS, blobFieldsOf, builtinOf, LISTED_TYPES, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
 
 import { linksShapeOfVersion, type LinksShape } from "./links";
-import { forgetTranscriptions, noteVaultTranscription } from "./transcription";
+import { forgetTranscriptions, forgetVaultTranscription, noteVaultTranscription } from "./transcription";
+import { registerVaultForgetter } from "./forget";
 
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
@@ -52,6 +53,27 @@ const versions = new Map<string, number>();
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
 export const forgetShapes = () => { versions.clear(); hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); forgetTranscriptions(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+
+/** Forget remembered schema shape entries for one vault (or its whole hub when last vault on hub). */
+export function forgetVaultShape(vaultApi: string, origin: string, isLastVaultOnHub: boolean) {
+  const match = (k: string) => k === vaultApi || (isLastVaultOnHub && (k === origin || k.startsWith(`${origin}/`)));
+  for (const map of [versions, hiddenTypes, hiddenAsking, shapes, asking, quietUntil, askedAt, ownSeen, known] as Map<string, unknown>[]) {
+    for (const k of [...map.keys()]) if (match(k)) map.delete(k);
+  }
+  forgetVaultTranscription(vaultApi, origin, isLastVaultOnHub);
+  if (typeof localStorage === "undefined") return;
+  const m = rememberedV34();
+  let changed = false;
+  for (const k of Object.keys(m)) if (match(k)) { delete m[k]; changed = true; }
+  if (changed || localStorage.getItem(SHAPES_KEY) !== null) {
+    if (Object.keys(m).length) localStorage.setItem(SHAPES_KEY, JSON.stringify(m));
+    else localStorage.removeItem(SHAPES_KEY);
+  }
+}
+
+registerVaultForgetter("shapes", (scope) => {
+  forgetVaultShape(scope.vaultApi, scope.origin, scope.isLastVaultOnHub);
+});
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);

@@ -5,6 +5,7 @@
 // browser to localStorage. Never synced, never in a vault. The applet's `saved` and `storage` calls are one store.
 import { inShell } from "../vault/oauth";
 import { deviceFiles } from "./keptFiles";
+import { registerVaultForgetter } from "../vault/forget";
 
 /** The most one applet keeps, as JSON. */
 export const SAVED_MAX = 256 * 1024;
@@ -127,3 +128,28 @@ export const deviceSaved = (): SavedStore => (device ??= createSavedStore(inShel
 /** The person's Revoke of an applet, or signing out of its vault: what it saved goes from this device, and the files it
  *  kept (shell/keptFiles.ts), so a draft isn't left behind for whatever is allowed there next. */
 export const forgetSaved = (subject: string): void => { void deviceSaved().clear(subject).catch(() => {}); void deviceFiles().clear(subject).catch(() => {}); };
+
+/** Awaited version of `forgetSaved` that propagates errors (for `eraseVaultHere`). */
+export async function forgetSavedAsync(subject: string): Promise<void> {
+  await deviceSaved().clear(subject);
+  if (typeof indexedDB !== "undefined" || inShell()) await deviceFiles().clear(subject);
+}
+
+/** Forget every applet saved store and kept file for `vaultKey` (known applet IDs plus any matching key in localStorage). */
+export async function forgetVaultSaved(vaultKey: string, appletIds: readonly string[]): Promise<void> {
+  const subjects = new Set<string>(appletIds.map((id) => `${vaultKey}\u0000${id}`));
+  if (typeof localStorage !== "undefined") {
+    const prefix = `${vaultKey}\u0000`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(SAVED_PREFIX)) continue;
+      let decoded = "";
+      try { decoded = decodeURIComponent(k.slice(SAVED_PREFIX.length)); } catch { continue; }
+      if (decoded.startsWith(prefix)) subjects.add(decoded);
+    }
+  }
+  for (const s of subjects) await forgetSavedAsync(s);
+  if (typeof indexedDB !== "undefined" || inShell()) await deviceFiles().clearVault(vaultKey);
+}
+
+registerVaultForgetter("applet-saved", (scope) => forgetVaultSaved(scope.vaultKey, scope.appletIds));

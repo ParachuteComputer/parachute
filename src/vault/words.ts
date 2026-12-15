@@ -9,6 +9,7 @@
 // door calls a vault main only while nobody else is in it, whatever it was told.
 import { withCurrentToken } from "./client";
 import { findVault, originOf, type VaultRecord } from "./store";
+import { registerVaultForgetter } from "./forget";
 
 export type WordsSkills = {
   state: "not_followed" | "followed" | "changed";
@@ -77,3 +78,10 @@ export function tellMain(rec: VaultRecord | null | undefined, chosen = false): v
     if (status === 403 || status === 409) keep(rec.key);
   });
 }
+
+registerVaultForgetter("words", (scope) => {
+  tried.delete(scope.vaultKey);
+  if (typeof localStorage !== "undefined" && localStorage.getItem(TOLD_KEY) === scope.vaultKey) {
+    localStorage.removeItem(TOLD_KEY);
+  }
+});
