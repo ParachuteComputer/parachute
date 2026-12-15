@@ -136,6 +136,31 @@ describe("writing a setup record", () => {
     expect((v.records.get(now.id)!.fields.bar as { applet?: string }[]).map((p) => p.applet)).toEqual([undefined, "Applets/Capture"]);
   });
 
+  it("the record this device read is gone and none is there of its id: written again from the setup on screen, all of it", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34));
+    const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+    const app = v.plant({ path: "Applets/Capture", body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags, fields: { ...r.fields, slug: "capture" } });
+    const was = v.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], fields: { contract: 1, slug: "start", name: "Start", look: "notes", bar: [{ screen: "home" }] } });
+    await readSettings();
+    v.records.delete(was.id);
+    await pinApplet(rec.key, app.id, true);
+    const now = setups(v);
+    expect(now).toHaveLength(1);
+    expect(now[0].fields.look).toBe("notes");
+  });
+
+  it("a record of its id made for a newer Parachute (written again there): refused, never merged into", async () => {
+    const v = on(fakeV34(ORIGIN, "home", 34));
+    const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+    const app = v.plant({ path: "Applets/Capture", body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags, fields: { ...r.fields, slug: "capture" } });
+    const was = v.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }] } });
+    await readSettings();
+    v.records.delete(was.id);
+    const newer = v.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], fields: { contract: 2, slug: "start", name: "Start", bar: [{ screen: "home" }] } });
+    await expect(pinApplet(rec.key, app.id, true)).rejects.toThrow(/Update Parachute/);
+    expect(v.records.get(newer.id)!.fields.bar).toEqual([{ screen: "home" }]);
+  });
+
   it("a record written meanwhile (by itself on this device, or by another device): the change goes into it, not a refusal", async () => {
     const v = on(fakeV34(ORIGIN, "home", 34, { unknown: ["parachute/setup"] }));
     const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });

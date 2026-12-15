@@ -788,10 +788,16 @@ async function changeBundle(change: (was: Record<string, unknown>) => Record<str
   const rows = await bundleRows(c);
   // the record this device read, else the one of its id there now (the one read may since be gone, deleted on another
   // device and written again, or by itself here): a change goes to the record that is there, or makes one
-  const found = (app.noteId ? rows.find((r) => r.row.id === app.noteId) : undefined) ?? rows.find((r) => atFolder(r.row.path, app.id)) ?? null;
+  // (of its id: at a setup folder, or, on schema 34, a typed record in any folder, as the read finds it)
+  const read = app.noteId ? rows.find((r) => r.row.id === app.noteId) : undefined;
+  const ofId = (r: { row: Row; body: unknown }) => atFolder(r.row.path, app.id) || (fromV34(r.row) && plain(r.body) && (r.body.id ?? r.body.slug) === app.id);
+  const found = read ?? rows.find(ofId) ?? null;
+  // one made for a newer Parachute is that build's to change, never merged into here
+  if (found && newerBundle(found.body)) throw new Error(`Update Parachute to change ${app.name}.`);
   // a default's record says only what changes, and its name (a build from before 11-20 reads no record without one):
-  // the rest stays the default's (shell/bundles.ts)
-  const body = change(found && plain(found.body) ? found.body : { contract: 1, id: app.id, name: app.name });
+  // the rest stays the default's (shell/bundles.ts). A record read here and gone since is written again from the setup
+  // on screen, all of it, so its sources and look aren't lost
+  const body = change(found && plain(found.body) ? found.body : app.noteId ? recordOf(app) : { contract: 1, id: app.id, name: app.name });
   // its body says what it does in plain words (the person's or their AI's own words there are kept)
   const parsed = bundleRecordOf(body, null, "body");
   const names = await appletSettingsIn(home).then((l) => l.map((x) => x.name), () => [] as string[]);
