@@ -2,6 +2,7 @@
 // notifications over REST, as a script or their AI does; the bell counts them live, the sheet lists them under the
 // shell's frame line, a tap opens the target and sets read_at at the hub, a read on another device takes one off at
 // once, Mark all read, Mute this source; and Settings → Notifications at a phone's and a computer's width.
+// A hub whose core has no `parachute/notification` (before core 462ff004) runs only the Settings page.
 // SHOTS: a folder for the walkthrough's pictures.
 import { expect, test, type Page } from "./test";
 import { api, cli, hubState, VAULT } from "./hub";
@@ -34,7 +35,14 @@ async function readAt(id: string): Promise<string | undefined> {
   return (await api(hubState(), "GET", `notes/${id}`)).metadata?.read_at;
 }
 
-test.beforeAll(() => {
+/** Does this hub's core carry the notification type (core 462ff004)? Older cores refuse the write as reserved. */
+let carried = false;
+const NO_TYPE = "this hub's core has no parachute/notification (before core 462ff004)";
+test.beforeAll(async () => {
+  const h = hubState();
+  const res = await fetch(`${h.origin}/vault/${VAULT}/api/types/${encodeURIComponent("parachute/notification")}`, { headers: { authorization: `Bearer ${h.token}` } });
+  carried = res.status === 200 && ((await res.json().catch(() => null)) as { name?: unknown } | null)?.name === "parachute/notification";
+  if (!carried) return;
   const k = cli(hubState(), ["keys", "new", KEY, "--vault", VAULT, "--can", "write", "--json"]) as { token?: string };
   if (!k.token) throw new Error(`keys new: ${JSON.stringify(k).slice(0, 200)}`);
   writer = k.token;
@@ -42,6 +50,7 @@ test.beforeAll(() => {
 test.afterAll(async () => { for (const id of made) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {}); });
 
 test("the bell counts this person's notifications live; the sheet lists them under the shell's frame; a tap opens and reads", async ({ page }) => {
+  test.skip(!carried, NO_TYPE);
   const welcome = (await api(hubState(), "GET", `notes?id=${encodeURIComponent("Welcome")}`)).id as string;
   const soup = await notify("The soup recipe changed", { target: welcome }, "Two new steps, and less salt.");
   await notify("Backup failed", { priority: "high" }, "The disk is full. Free 2 GB and run it again.");
@@ -84,7 +93,8 @@ test("the bell counts this person's notifications live; the sheet lists them und
   await expect(bell(page).locator(".home-bar-badge")).toHaveText("1");
 });
 
-test("Mute this source and Mark all read; Settings → Notifications on a phone and a computer", async ({ page }) => {
+test("Mute this source and Mark all read, at a phone's and a computer's width", async ({ page }) => {
+  test.skip(!carried, NO_TYPE);
   await notify("Backup failed again", {}, "Still full.");
   await notify("Backup failed a third time", {}, "Still full.");
   for (const size of [{ width: 1280, height: 800, tag: "desktop" }, { width: 390, height: 844, tag: "phone" }]) {
@@ -114,7 +124,15 @@ test("Mute this source and Mark all read; Settings → Notifications on a phone 
   await sheet(page).getByRole("button", { name: "Mark all read" }).click();
   await expect(sheet(page).getByText("Nothing new.")).toBeVisible({ timeout: 15_000 });
   for (const id of made) await expect.poll(() => readAt(id), { timeout: 10_000 }).toBeTruthy();
+  // the sheet's way to the settings
   await sheet(page).getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/notifications$/);
+});
+
+test("Settings → Notifications, on every hub: this device, my devices, muted; Settings' list names it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: /^Notifications/ }).click();
   await expect(page).toHaveURL(/\/settings\/notifications$/);
   await expect(page.getByRole("heading", { name: "This device" })).toBeVisible();
   await expect(page.getByText(/In a browser, new notifications show in the Inbox/)).toBeVisible();
@@ -123,7 +141,4 @@ test("Mute this source and Mark all read; Settings → Notifications on a phone 
   await shot(page, "05-settings-notifications-phone");
   await page.setViewportSize({ width: 1280, height: 800 });
   await shot(page, "06-settings-notifications-desktop");
-  // Settings' list names it, on every platform
-  await page.goto("/settings");
-  await expect(page.getByRole("button", { name: /Notifications/ }).or(page.getByRole("link", { name: /Notifications/ })).first()).toBeVisible();
 });
