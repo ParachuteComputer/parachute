@@ -40,8 +40,8 @@ export function ApprovalSheet({ a, over }: { a: Approving; over: Over }) {
         <p>{a.body}</p>
         {a.quote && <figure className="approval-said"><figcaption className="quiet">{over.name} says:</figcaption><blockquote>{a.quote}</blockquote></figure>}
         {all.length > 1 && <div className="approval-all">
-          <p className="quiet">Approve all {all.length} approves these routine requests, with one unlock:</p>
-          <ol>{all.map((x, i) => <li key={i}><strong>{x.title}</strong> {x.reason}</li>)}</ol>
+          <p className="quiet">Approve all {all.length} takes this one and {all.length === 2 ? "this routine request" : `these ${all.length - 1} routine requests`}, with one unlock:</p>
+          <ol>{all.slice(1).map((x, i) => <li key={i}>{x.reason}</li>)}</ol>
         </div>}
         <div className="grant-actions approval-actions">
           <button ref={cancel} type="button" className="quiet-button" onClick={() => a.done("no")}>Cancel</button>

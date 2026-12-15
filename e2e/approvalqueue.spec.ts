@@ -56,8 +56,10 @@ test("approving one of Uni's cards shows the others: Approve all takes the routi
     const sheet = page.getByRole("dialog", { name: "Rooms asks" });
     await expect(sheet).toContainText("1 of 4");
     await expect(sheet).toContainText(`Uni: mail-test · job.mail, 10 min, 1 use. Read the test inbox ${stamp}.`);
-    await expect(sheet).toContainText("Approve all 3 approves these routine requests, with one unlock:");
-    await expect(sheet.getByRole("listitem")).toHaveCount(3);
+    await expect(sheet).toContainText("Approve all 3 takes this one and these 2 routine requests, with one unlock:");
+    await expect(sheet.getByRole("listitem")).toHaveCount(2);
+    await expect(sheet.getByRole("listitem").filter({ hasText: `Deploy the site ${stamp}` })).toHaveCount(1);
+    await expect(sheet.getByRole("listitem").filter({ hasText: `Read the backups ${stamp}` })).toHaveCount(1);
     await expect(sheet).not.toContainText("cloudflare-dns");
     await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
     const all = sheet.getByRole("button", { name: "Approve all 3" });

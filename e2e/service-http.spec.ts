@@ -153,6 +153,8 @@ export default function ApproveProbe() {
     // SHOTS: a folder for the walkthrough's pictures
     // over the whole app, its bar too (the scrim, not the bar, is at the foot of the screen)
     expect(await page.evaluate(() => !!document.elementFromPoint(innerWidth / 2, innerHeight - 4)?.closest(".approval-scrim"))).toBe(true);
+    // Approve held for its 0.7 s, then it counts
+    await expect(another.getByRole("button", { name: "Approve", exact: true })).toHaveAttribute("aria-disabled", "false");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/01-approval-sheet.png` });
     expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(1);
     await another.getByRole("button", { name: "Approve" }).click();

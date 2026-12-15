@@ -166,8 +166,9 @@ describe("the shell's approval sheet", () => {
     act(() => { void s().shell.approve({ ...ask, queue: { of: 3, all } }); });
     const sheet = screen.getByRole("dialog", { name: "Rooms asks" });
     expect(sheet.textContent).toContain("1 of 3");
-    expect(sheet.textContent).toContain("Uni: pages-deploy.");
-    expect(sheet.textContent).toContain("Uni: r2-read.");
+    // the others it takes, under this card: this card's words aren't said twice
+    expect(sheet.textContent).toContain("Approve all 2 takes this one and this routine request, with one unlock:");
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Uni: r2-read."]);
     const both = screen.getByRole("button", { name: "Approve all 2" });
     expect(both.getAttribute("aria-disabled")).toBe("true");
     expect(both.className).toContain("settling");

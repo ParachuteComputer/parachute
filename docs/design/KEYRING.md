@@ -136,19 +136,42 @@ all is refused at once ("needs your tap").
 about 5 seconds, so within them a second call can't be told from the first tap. It is not refused: the shell asks on
 its own sheet, over the applet, and the person's press there pays for it.
 
-- **The sheet**: "Another approval from «Applet»" (a card's deny: "Another denial from «Applet»"), what it is, and
-  **Cancel** and **Approve** (or **Deny**). What it is never comes from the applet: for a sealed card, Rust's summary
-  of the checked card and exactly the rows named (`svc_card_summary`, the same words as the device unlock's prompt,
-  read before `answer` runs and changing nothing); for a held send or a join, the op as the applet named it and the
-  host; for a bot's `/approve` or `/deny`, the message itself and the relay's host (only a message the sheet can show
-  whole: up to 280 characters with nothing unseen in it; another is refused until a tap of its own); for forgetting a
-  secret, the shell's own line. The focus starts on Cancel, and Approve counts only for a press begun 0.7 s after the sheet showed
-  (a tap on its way, or a stray key, doesn't answer it). The normal gate follows: the passcode and the device unlock,
-  as this device's level says.
+- **Parachute's approval sheet** (T-765 Phase 1, `views/ShellSheets.tsx` `ApprovalSheet`): one sheet for every
+  per-action approval (a sealed card, a held send, a join, a bot's `/approve` or `/deny`) and for the Vault applet's own
+  asks (publish, revoke, read only). It says "«Applet» asks" with the applet's glyph, as the shell's record names it.
+  What it is never comes from the applet: for a sealed card, Rust's summary of the checked card and exactly the rows
+  named (`svc_card_summary`, the same words as the device unlock's prompt, read before `answer` runs and changing
+  nothing); for a held send or a join, the op as the applet named it and the host; for a Vault ask, the shell's own
+  words with the names cleaned (`sheetText`). The applet's own words (a bot's message) are quoted and labelled
+  "«Applet» says:", and only a message the sheet can show whole: up to 280 characters with nothing unseen in it;
+  another is refused until a tap of its own. The scrim covers the whole app, its bars too, so neither the frame nor the
+  app's own chrome reads as part of the sheet. The focus starts on Cancel; Approve (and Approve all) count only for a
+  press begun 0.7 s after the sheet showed, and look held until then (a line fills under them). Its buttons are one
+  height. The normal gate follows: the passcode and the device unlock, as this device's level says.
+- **When it shows**: on a spent tap (above); when Rust refuses a silent pass (below); when other cards from the same
+  applet wait (the queue, below). A single approval on a fresh tap at the unlock level stays "tap in the applet, then
+  the device unlock": no sheet in between.
+- **No silent pass without a press** (T-765 Phase 1, closes T3): where an approval would go through with nothing on
+  screen (this device's level `none`, or inside a grace), Rust refuses it with the code `needs_press` unless the call
+  says the sheet's Approve was pressed (`pressed`, `levels.rs` `gate`). The shell then opens the sheet and asks again
+  once with the press. Rust decides at the two silent points themselves (`levels.rs` `pass` at `none`, `keyring.rs`
+  `ask` in a grace), so a grace can't start or end between a web-side check and the gate. A passcode typed on the
+  shell's sheet counts as the press. A sheet already pressed (a spent tap, the queue) is told to Rust at once: never
+  two sheets.
+- **The card queue and Approve all** (T-765 Phase 1): the shell keeps the cards an applet hands it this session
+  (`services.card`, the newest 50 with rows still open; one answered or refused is let go). On an approve while others
+  are open, Rust says which still are, with their words and whether each is routine (`svc_card_queue`, read only), and
+  the sheet shows "1 of N". When this card and at least one other are routine, it offers **Approve all M**, listing
+  each other card in Rust's words; it answers them under one gate (`svc_card_answer_all`: every card checked again, the
+  whole batch refused before anything is asked if one is refused, not open, named twice, or **powerful**; then this
+  device's level once, then each card's answer). A powerful card is never in it: it goes by itself, with its own fresh
+  unlock, and on a spent tap one more press, never a wait. The other cards answered come back to the applet in
+  `answer`'s `also` (`applets/parachute.d.ts`), so it can draw them answered.
 - **Trusting a key and giving a secret** open a shell sheet of their own already, so a spent tap goes straight to it.
 - **A card's deny has its own allowance.** One tap pays for one approve and one deny: a deny neither uses up the
   tap's approve nor waits behind one. A second deny inside the 5 seconds asks on the sheet, as a second approve does.
-  A bot's `/deny` message and a held send's ops use the approve allowance (the shell can't tell what an op means).
+  A deny asks no unlock. A bot's `/deny` message and a held send's ops use the approve allowance (the shell can't tell
+  what an op means).
 - **Every press on a shell sheet starts the 5 seconds again** (the approval, trust, secret and passcode sheets,
   Approve and Cancel alike), and so does a cancelled unlock: the press is a new activation of the page, which must
   not pass as a fresh tap in the applet.
@@ -156,7 +179,7 @@ its own sheet, over the applet, and the person's press there pays for it.
   for that window: a call inside it reads "Tap again in a moment: one tap pays for one approval." (not "needs your
   tap"), and asks nothing. So an applet can't nag right after a no. Rust keeps its own cooldown beside it: after a
   cancelled unlock the same card can't ask again for 5 seconds ("That was just cancelled. Try again in a moment.").
-  (The Vault applet's own yes/no sheet, for publish and revoke, keeps its rule: any live tap opens it.)
+  (A Vault ask keeps its rule: any live tap opens it.)
 - **One sheet at a time**: a call that arrives while a sheet is open is refused ("Answer the question on screen
   first: one approval at a time."), and no sheet shows for an applet whose screen is hidden.
 
@@ -172,7 +195,7 @@ One call may still answer several rows of one morning card.
 3. The applet draws it and its buttons: Approve is a plain tap on every row (no hold since 12-01, PERMISSIONS.md "Allow
    is a tap"); a powerful row (`always_unlock`) is confirmed by the device unlock that follows, outside the frame.
 4. `services.answer(id, event, decision, rids)`: Rust checks the card again; for an approve, **the device unlock**
-   unless a grace covers it (routine only); records each answer in the ledger (on disk before anything goes out), builds
+   unless a grace covers it (routine only, and only after a press on the shell's sheet: above); records each answer in the ledger (on disk before anything goes out), builds
    the gift wrap (rumor 46042 `[["e", card]]` `{dek?, v, rid, request_digest, decision}`, seal signed by the approval
    key, both layers NIP-44 v2 to the request's `rpk`, wrap `p` = the card's author, `expiration` = the card's), and
    hands back only the wrap. The wrap never enters the frame: the shell's web side publishes it on the applet's relay
@@ -190,13 +213,14 @@ One call may still answer several rows of one morning card.
 card that needs the unlock, and the card says to set one); macOS LocalAuthentication `DeviceOwnerAuthentication`;
 Linux and Windows a native OK/Cancel dialog (as the Uni app: a click, not a biometric). **What an approval asks** is
 this device's level for approvals ([APP-RECORD.md](APP-RECORD.md) "Security levels", `src-tauri/src/levels.rs`): the
-tap alone, the unlock (the default), or this device's passcode then the unlock; the passcode is typed on the shell's
+tap and a press on the shell's approval sheet, the unlock (the default), or this device's passcode then the unlock; the passcode is typed on the shell's
 own sheet over the applet, never in its frame. A powerful row asks at least the unlock, fresh. **Grace**: 300 seconds
 after a passing unlock, for routine approvals only, **for the applet that earned it** (its grant), ended when the
 screen goes off (Android's screen-off broadcast; Aaron, 11-18: "ends on screen lock"), by the idle lock, and when the
 app is swiped away; it never stands in for a passcode. (Android 14 may hold the screen-off broadcast back from an app
 frozen in the background; the app also counts a stop with the screen off, and getting back into a locked phone takes
-its unlock anyway.) Never granted on desktop (the Uni app watches the screen lock
+its unlock anyway.) A grace covers an approval only once the person pressed Approve on the shell's sheet (Rust refuses
+`needs_press` until then, above). Never granted on desktop (the Uni app watches the screen lock
 there; this step asks every time instead, said in PARITY.md). Each approval that a grace let through shows the shell's
 own line over the applet ("Approved: cloudflare-dns · 1 h") and is written to the signing log. `always_unlock` (the Uni
 app's rule: a powerful key unless a small one; any `mint.` or long-lived child) always asks. Deny never asks. While the
