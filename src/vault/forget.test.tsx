@@ -424,6 +424,25 @@ describe("hub-reported deletion vs plain auth failure (T-751 Step 2)", () => {
     expect(localStorage.getItem("parachute.doors.v1")).toBeNull();
   });
 
+  it("an account deleted with two of its vaults here: erased one at a time, the hub's own state goes with the last", async () => {
+    setDeviceKept(createKeptStore(memoryKeptBackend()));
+    const a = makeRec(HUB_A, "personal"), b = makeRec(HUB_A, "family");
+    setWhose(a, "mine"); setWhose(b, "mine");
+    const lastOnHub: boolean[] = [];
+    const unregister = registerVaultForgetter("watch-hub", (scope) => { lastOnHub.push(scope.isLastVaultOnHub); });
+    try {
+      const deleted: typeof fetch = async () =>
+        new Response(JSON.stringify({ error: "account_deleted" }), { status: 400, headers: { "content-type": "application/json" } });
+      await Promise.all([refreshOnce(a.key, deleted), refreshOnce(b.key, deleted)]);
+      await waitFor(() => expect(listVaults()).toEqual([]));
+      await waitFor(() => expect(lastOnHub).toHaveLength(2));
+      expect(lastOnHub).toEqual([false, true]);
+      expect(localStorage.getItem("parachute.whose.v1")).toBeNull();
+    } finally {
+      unregister();
+    }
+  });
+
   it("HTTP 410 vault_deleted on an owned vault WIPES local data, removes vault, and posts plain notice", async () => {
     const store = createKeptStore(memoryKeptBackend());
     setDeviceKept(store);

@@ -8,9 +8,7 @@ import type { Live, Rec, Sent } from "./types";
 import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
 import { deviceGrants, subjectOf } from "../../applet/grants";
-import { appletsNow } from "../../applet/useApplets";
 import { discardRecordingAttaches } from "../../vault/outbox";
-import { deviceSaved } from "../saved";
 
 /** Where Parachute's Capture keeps its long recordings on the device: one subject of its own, no vault's, so its list is
  *  the same whichever vault it works in (its pick, its "to" line) and whichever vault is home (T-582). */
@@ -150,7 +148,7 @@ export function tellLive(subject: string, emit: (going: Going | null) => void, i
 /** A long recording kept on this device that belongs to (or was sent to) a vault being signed out of. */
 export type KeptRecording = { subject: string; rec: Rec };
 
-/** Long recordings kept on this device associated with `vaultKeys` (legacy Recorder, applet-owned recordings,
+/** Long recordings kept on this device associated with `vaultKeys` (legacy Recorder, the recordings of `appletIds`,
  *  quick-sheet leftovers, Capture recordings sent to those vaults, and all Capture recordings when signing out of the
  *  last vault on this device). Returns `[]` if the device recorder is unavailable. */
 export async function keptRecordingsFor(vaultKeys: readonly string[], removingAllVaults: boolean, appletIds: readonly string[] = []): Promise<KeptRecording[]> {
@@ -162,19 +160,11 @@ export async function keptRecordingsFor(vaultKeys: readonly string[], removingAl
     subjects.add(subjectOf(key, "parachute:recorder"));
     subjects.add(sheetOf(subjectOf(key, "parachute:capture")));
     subjects.add(sheetOf(subjectOf(key, "parachute:recorder")));
-    // the applets known when the sign-out began (ForgetScope.appletIds): the wipe drops grants and the applet list as it runs
+    // the vault's applets, as the caller knew them (ForgetScope.appletIds: the wipe drops grants and the applet list as it runs)
     for (const id of appletIds) { const s = subjectOf(key, id); subjects.add(s); subjects.add(sheetOf(s)); }
     const prefix = `${key}\u0000`;
     for (const s of deviceGrants().subjects()) {
       if (s.startsWith(prefix)) { subjects.add(s); subjects.add(sheetOf(s)); }
-    }
-    const read = appletsNow(key);
-    if (read?.state === "ok") {
-      for (const e of read.found.entries) {
-        const s = subjectOf(key, e.noteId);
-        subjects.add(s);
-        subjects.add(sheetOf(s));
-      }
     }
   }
   const found = new Map<string, KeptRecording>();
@@ -196,6 +186,8 @@ export async function removeKeptRecordings(items: readonly KeptRecording[], clea
   if (!items.length) return;
   const r = await deviceRecorder();
   const removedCaptureIds: string[] = [];
+  // (loaded here: this module is on the outbox's import path, and the saved store's is not light)
+  const { deviceSaved } = await import("../saved");
   for (const { subject, rec } of items) {
     await r.remove(subject, rec.id);
     await discardRecordingAttaches(rec.id).catch(() => {});

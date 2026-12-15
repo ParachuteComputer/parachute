@@ -387,8 +387,8 @@ function PendingClearRow({ entry }: { entry: PendingClear }) {
   return (
     <li className="vault-row vault-row-pending" role="status">
       <div>
-        <strong className="vault-name">{entry.vault}</strong>
-        <span className="vault-reach"> · Signed out, not fully cleared</span>
+        <strong>{entry.vault}</strong>
+        <span className="quiet"> · Signed out, not fully cleared</span>
         {entry.origin && <span className="quiet small"> ({siteOf(entry.origin)})</span>}
         {entry.errors.length > 0 && <p className="small quiet">{entry.errors.join("; ")}</p>}
         {said && <p className="error small" role="alert">{said}</p>}

@@ -226,7 +226,7 @@ function recordPendingClear(result: EraseResult) {
     origin: result.scope.origin,
     scope: result.scope,
     failed: result.errors.map((e) => e.name),
-    errors: result.errors.map((e) => `${e.name}: ${e.message}`),
+    errors: result.errors.map((e) => e.message), // in plain words; `failed` names the stores
     at: new Date().toISOString(),
   };
   savePending([...cur, entry]);
@@ -367,16 +367,20 @@ export async function signOutVault(
 }
 
 // Wire hub-reported permanent deletion (HTTP 410 `vault_deleted` or OAuth `account_deleted`) into lifecycle.ts.
+// One at a time: an account deleted on a hub refuses each of its vaults at once, and only the one erased last may see
+// itself as the hub's last vault here (and take the hub's own files with it).
 const deletingNow = new Map<string, Promise<void>>();
+let deletions: Promise<unknown> = Promise.resolve();
 registerVaultDeletedHandler((vaultKey, reason) => {
   const running = deletingNow.get(vaultKey);
   if (running) return running;
-  const p = (async () => {
+  const p = deletions.catch(() => {}).then(async () => {
     const rec = findVault(vaultKey);
     if (!rec) return;
     const result = await signOutVault(rec, { why: reason });
     pushDeletionNotice(rec.key, rec.vault, reason, result.ok);
-  })().finally(() => deletingNow.delete(vaultKey));
+  }).finally(() => deletingNow.delete(vaultKey));
+  deletions = p;
   deletingNow.set(vaultKey, p);
   return p;
 });

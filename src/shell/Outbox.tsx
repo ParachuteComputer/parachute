@@ -14,6 +14,7 @@ import { goTo } from "../vault/hubPage";
 import { saveFileOut } from "./device";
 import { draftsFor, type Draft } from "../vault/drafts";
 import { keptRecordingsFor, type KeptRecording } from "./recorder/forApplet";
+import { appletsNow } from "../applet/useApplets";
 import { when } from "../kit/when";
 
 /** Every item on this device, as it changes. */
@@ -205,7 +206,9 @@ export function useSignOutGuard(signOut: (v: VaultRecord, opts?: { removeRecordi
       const keySet = new Set(list.map((v) => v.key));
       const allVaults = listVaults();
       const removingAll = allVaults.length > 0 && allVaults.every((v) => keySet.has(v.key));
-      const recordings = await keptRecordingsFor(list.map((v) => v.key), removingAll).catch(() => [] as KeptRecording[]);
+      const ids = (key: string) => { const r = appletsNow(key); return r?.state === "ok" ? r.found.entries.map((e) => e.noteId) : []; };
+      const recordings = (await Promise.all(list.map((v) => keptRecordingsFor([v.key], removingAll, ids(v.key)).catch(() => [] as KeptRecording[])))).flat()
+        .filter((r, i, all) => all.findIndex((o) => o.subject === r.subject && o.rec.id === r.rec.id) === i);
       if (drafts.length || list.some((v) => unsentFor(v.key).length) || recordings.length) {
         setAsking({ vs: list, name: name ?? list[0]!.vault, drafts, recordings });
         shown = true;

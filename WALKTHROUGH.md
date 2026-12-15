@@ -1,23 +1,24 @@
-# The Inbox, desktop toasts and Settings → Notifications (T-668 Phase 1.5)
+# Walkthrough: signing out leaves nothing of the vault on the device (T-751 step 2)
 
-**What is judged:** that a notification written to your vault (by your AI, a script, a reminder) shows up at once on
-the bell, reads in the Inbox under a line the shell draws (who sent it · which vault), opens what it points at and
-counts as read everywhere; and that Settings → Notifications is one plain screen on every device. Look at: the bell's
-count, the grey frame line over each notification, and the three sections of Settings → Notifications.
+What's judged: after a sign-out, is anything of the vault still on the phone, and does the app say so honestly when a
+wipe fails?
 
-**Run it:** `PARACHUTE_CORE=<parachute-core with T-668 1.4/2.3> E2E_PORT=4391 SHOTS=walkthrough/t668-1.5 npx playwright
-test e2e/inbox.spec.ts --project=phone`. It starts a throwaway hub, makes a key `reminders-…` and writes notifications
-with it over REST, as a script would.
+## Run it
 
-1. **The bell** (`01-bell-phone.png`). *"A key of mine just wrote three notifications into my kitchen vault. The bell
-   counts them, live, with no reload. On a phone it only appears while something is new, so a full bar keeps its room."*
-2. **The Inbox** (`02-inbox-phone.png`). *"Each one sits under a grey line the app draws itself: the key that wrote it,
-   and the vault. A sender can't change that line, so nothing can pass for Parachute. Mark read, or mute that source."*
-3. **Read anywhere, gone here.** *"When I read one on another device, it leaves this list at once. Tapping one opens the
-   note it points at and marks it read at the vault."* (In the e2e: the PATCH from "another device", then the tap.)
-4. **On a computer** (`03-bell-desktop.png`, `04-inbox-desktop.png`). *"The sidebar has the Inbox first. In the desktop
-   app a new one also pops up as a system notification, says only what this device allows, and closes itself when it's
-   read anywhere."* (The toast itself: `src-tauri/tests/toast_dbus.rs` drives it over a real D-Bus.)
-5. **Settings → Notifications** (`05-settings-notifications-phone.png`, `06-settings-notifications-desktop.png`).
-   *"One screen everywhere: this device, my other devices with Sign out that device, and what I've muted. On Android
-   the push service settings stay here as before."*
+- The real check: `PARACHUTE_CORE=<parachute-core binary> npx playwright test auth.setup devicewipe.spec --project=setup --project=signs-in --no-deps`
+  (starts a local test hub; the spec signs in, opens a note, allows an applet that keeps a folder offline, writes a
+  draft, signs out, then reads every localStorage, sessionStorage and IndexedDB entry).
+- The screens: `npm run build && npx vite preview`, then Settings › Vaults.
+
+## Steps
+
+1. **Settings › Vaults, Sign out of kitchen.** "Signing out now clears everything this device kept for the vault:
+   cached notes, offline folders, drafts, applet permissions and settings."
+2. **The sign-out sheet with long recordings kept.** "If you have long recordings for this vault, the sheet says they
+   stay on this device, with a button to remove them too." (Before, the sheet only showed for unsent changes.)
+3. **The storage walk.** "The test reads every stored entry after the sign-out: none names the vault, its hub or the
+   note's text. Empty one cleanup step and the same test fails, listing the leftovers."
+4. **When a wipe fails** (`walkthrough/t751-01-not-fully-cleared.png`). "If part of it can't be cleared, the vault stays
+   listed as Signed out, not fully cleared, with Clear again. It doesn't pretend."
+5. **Account deleted on the hub.** "If the hub says the account or vault was deleted, the app clears what it kept and
+   says so in one line. An expired or revoked sign-in still only locks."
