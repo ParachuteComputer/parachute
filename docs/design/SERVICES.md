@@ -433,13 +433,18 @@ shows nothing: it clears that thread's notification (the whole subject's without
 read-up-to mark (the newest 200 kept). A `signal` is "Mail · 3 new" under the sender's tag, gone at 0. A `test` always
 shows ("Mail · Test notification"). Each verified push notes when its sender was last heard.
 
-**Settings → Notifications** has the device's detail (None, Sender only, Sender & preview), says a locked screen shows
+**Settings → Notifications** (one screen on every platform since T-668 1.5: This device, My devices with **Sign out
+that device**, Muted with **Unmute**; on Android This device is the section below) has the device's detail (None, Sender only, Sender & preview), says a locked screen shows
 only the app's name, counts every sender (so a door or a home alone never reads as "No applet asks…"), and lists each
 door and home with **Send test**: Sent (and when this phone last heard from it), Refused (with the status or reason),
 or Unreachable. A relay gateway has no test route (services/push-gateway), so it has none.
 
-**Desktop.** No system notifications yet, closed or running: `notify_set` answers that it is Android only. While the app
-runs, the bar shows each applet's count (a signal, APP-RECORD.md "Signals"); nothing else tells.
+**Desktop.** Nothing while the app is closed yet (door pings through ntfy and a background unit are T-668 2.4). While
+it runs (T-668 1.5): the shell's live feed of the person's `parachute/notification` records (src/services/inbox.ts)
+raises a native toast for each new one (src-tauri/src/toast.rs: `org.freedesktop.Notifications` over D-Bus on Linux;
+none yet on a Mac or Windows), shaped by this device's detail, closed when `read_at` lands from any device; a click
+brings the window forward and opens the target. The desktop registers with no hub for these. Doors' counts still show
+on the bar and in the Inbox's *Elsewhere* line; `notify_set` stays Android only.
 
 **Order (Aaron, 11-17: GrapheneOS first).** Built and proven now: UnifiedPush through ntfy against our own ntfy, and
 the app's own connection. Later, each one more sender in the gateway (`services/push-gateway/src/push.ts` sends to a

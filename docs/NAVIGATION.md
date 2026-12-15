@@ -47,7 +47,9 @@ installed app from outside it (`STORES.md`); `parachute://open?url=<the link>` d
 Three layers, from what no record can touch to what is most yours.
 
 1. **What every Parachute has.** The app draws these itself, under any setup or frame: **Settings**, the bar's last
-   place wherever the bar shows; the way home, **Applets** (every applet), last on the bar before Settings, whatever the setup's bar says; the top bar's **⋯** on the app's own screens (Settings, or a running
+   place wherever the bar shows; the way home, **Applets** (every applet), last on the bar before Settings, whatever the setup's bar says;
+   the **Inbox** (a bell: your unread notifications across your vaults, and one *Elsewhere* line for what doors count;
+   first in a computer's sidebar, and on a phone's bar between Applets and Settings while something is new; T-668 1.5); the top bar's **⋯** on the app's own screens (Settings, or a running
    applet's menu, which ends with Settings); the line that says a newer Parachute is ready; and every card and approval
    (an applet's access, a frame, the self-test). No record removes them (a setup's bar may place its home, Vault, itself).
 2. **The bar.** The rest of the bar is the open setup's `bar`: its places in its order, or none (`"bar": []` leaves
@@ -130,7 +132,8 @@ A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen
 | Applets | `/settings/applets` | What each applet reaches, Revoke, services, the folders it keeps offline (a toggle each), the sections your applets draw |
 | Storage | `/settings/storage` | Folders kept offline on this device, per vault: size, items, when synced, files skipped, the vault's limit, **Remove from this device** |
 | Your account | `/settings/account` | On Parachute Cloud only: your name, where Download is, and what opens Cloud's own page |
-| This device | `/settings/device` | Unlock and notifications, where the device has them |
+| Notifications | `/settings/notifications` | One screen on every platform (T-668 1.5): **This device** (on or off where the app shows them itself, what a notification says, **Send test**, and why nothing arrives where it can't; on Android its push service), **My devices** (each one your Parachutes push to, **Sign out that device**), **Muted** (each mute, **Unmute**) |
+| This device | `/settings/device` | Unlock and security, where the device has them |
 | About and updates | `/settings/about` | Updates, the build, Privacy |
 
 **Your setup** is first on the You page, top to bottom: a **Main vault** banner (*Stored in <vault>*, plus *on <site>* when there are several Parachutes, and *Your setup, look, and applet settings live in your main vault across your devices.*; a **Change** button when you have more than one vault of your own, which lists them); **Which setup opens** (only with two or more); **Opens on**; **On the bar** (the bar editor, with groups); **Look** (a link to Settings → Look and to the note `Parachute/Theme`); **Applet settings** (a link to each `Parachute/Settings/<Name>` note); and one quiet line naming the note the setup lives in (*This setup is the note Parachute/Setups/start in <vault>: you or your AI can change it there.*).
