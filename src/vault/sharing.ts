@@ -11,6 +11,7 @@ import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 import { inShell } from "./oauth";
 import { downloadOut, saveBlobOut, type Progress } from "../shell/device";
+import { registerVaultForgetter } from "./forget";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
 export const sharingHub = (rec: VaultRecord): string | null => (rec.url ? null : originOf(rec.issuer));
@@ -118,6 +119,14 @@ export async function vaultPeople(rec: VaultRecord): Promise<PeopleRow> {
 const FROM = "parachute.sharing.from";
 export const savedFrom = (): string | null => { try { return localStorage.getItem(FROM); } catch { return null; } };
 const keepFrom = (name: string) => { try { localStorage.setItem(FROM, name); } catch { /* asked again next time */ } };
+
+registerVaultForgetter("sharing", (scope) => {
+  if (scope.isLastVaultOnHub) {
+    accountNames.delete(scope.origin);
+    nameless.delete(scope.origin);
+  }
+  if (typeof localStorage !== "undefined") localStorage.removeItem(FROM);
+});
 
 /** A name as Cloud keeps it (validation.ts cleanName): trimmed, runs of spaces made one. */
 const folded = (x: string) => x.trim().replace(/ +/g, " ");

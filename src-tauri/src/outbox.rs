@@ -15,7 +15,7 @@ use crate::saved::{hex, synced_write};
 pub const ITEM_MAX: usize = 8 * 1024 * 1024;
 /** One file an item stages (a recording, a picture). */
 pub const BLOB_MAX: usize = 200 * 1024 * 1024;
-const DIR: &str = "outbox";
+pub(crate) const DIR: &str = "outbox";
 
 #[derive(serde::Serialize, Debug)]
 pub struct Refusal {
@@ -140,6 +140,43 @@ pub fn blob_get(dir: &Path, id: &str, key: &str) -> Result<Option<Vec<u8>>, Refu
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(no("storage", "The file it kept can't be read.")),
     }
+}
+
+/** Remove every outbox item (and its staged blobs) whose `vault.origin` matches `origin`. */
+pub fn forget_hub_outbox(dir: &Path, origin: &url::Url) -> Result<(), Refusal> {
+    let _one = one();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(no("storage", "What waits to be sent can't be read.")),
+    };
+    let hub_key = crate::services::origin_key(origin);
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().into_string().ok() else { continue };
+        let Some(id) = name.strip_suffix(".json") else { continue };
+        if !id_ok(id) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(dir.join(&name)) else { continue };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
+        let item_origin = v.pointer("/vault/origin").and_then(|x| x.as_str()).unwrap_or("");
+        let matches = item_origin == hub_key
+            || url::Url::parse(item_origin).ok().is_some_and(|u| crate::services::origin_key(&u) == hub_key);
+        if !matches {
+            continue;
+        }
+        match std::fs::remove_dir_all(blobs_dir(dir, id)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(no("storage", "What it staged can't be removed.")),
+        }
+        match std::fs::remove_file(item_file(dir, id)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(no("storage", "It can't be removed.")),
+        }
+    }
+    Ok(())
 }
 
 fn dir_of<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, Refusal> {

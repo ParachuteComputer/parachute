@@ -11,6 +11,7 @@ import { isMine } from "../vault/whose";
 import { readWords } from "../vault/words";
 import { sharedOn } from "../vault/newVaults";
 import { listVaults, originOf, type VaultRecord } from "../vault/store";
+import { registerVaultForgetter } from "../vault/forget";
 import { stripExt } from "./contract";
 import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approvalPath, checkApproval, checkKeyList, decide, dOf, newestOf, circlesIn, pickIn, pickRead, revokeFloor, trustedKeys, type Content, type Decision, type PickRead, type KeyList, type SignedEvent, type Subject } from "./approvals";
 import type { VaultRef } from "./vaultPick";
@@ -26,7 +27,38 @@ const LIST_SEEN_KEY = "parachute.keys.seen.v1";
 const MINE_KEY = "parachute.approvals.mine.v1";
 const store = () => (typeof localStorage === "undefined" ? null : localStorage);
 const readMap = (k: string): Record<string, unknown> => { try { const v = JSON.parse(store()?.getItem(k) ?? "{}") as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch { return {}; } };
-const writeMap = (k: string, m: Record<string, unknown>) => { try { store()?.setItem(k, JSON.stringify(m)); } catch { /* this session */ } };
+const writeMap = (k: string, m: Record<string, unknown>) => {
+  try {
+    if (Object.keys(m).length) store()?.setItem(k, JSON.stringify(m));
+    else store()?.removeItem(k);
+  } catch { /* this session */ }
+};
+
+registerVaultForgetter("approvals", (scope) => {
+  const s = store();
+  if (!s) return;
+  const prefix = `${scope.origin}|${scope.vaultName}|`;
+  for (const key of [SEEN_KEY, MINE_KEY]) {
+    if (s.getItem(key) === null) continue;
+    const m = { ...readMap(key) };
+    for (const d of Object.keys(m)) if (d.startsWith(prefix)) delete m[d];
+    if (Object.keys(m).length) s.setItem(key, JSON.stringify(m));
+    else s.removeItem(key);
+  }
+  if (s.getItem(ANCHOR_KEY) !== null) {
+    const anchors = { ...readMap(ANCHOR_KEY) };
+    const removedAnchor = typeof anchors[scope.vaultKey] === "string" ? (anchors[scope.vaultKey] as string) : null;
+    delete anchors[scope.vaultKey];
+    if (Object.keys(anchors).length) s.setItem(ANCHOR_KEY, JSON.stringify(anchors));
+    else s.removeItem(ANCHOR_KEY);
+    if (removedAnchor && !Object.values(anchors).includes(removedAnchor) && s.getItem(LIST_SEEN_KEY) !== null) {
+      const seen = { ...readMap(LIST_SEEN_KEY) };
+      delete seen[removedAnchor];
+      if (Object.keys(seen).length) s.setItem(LIST_SEEN_KEY, JSON.stringify(seen));
+      else s.removeItem(LIST_SEEN_KEY);
+    }
+  }
+});
 
 /** The highest approval number this device has seen for an applet. */
 export const floorOf = (s: Subject): number | null => { const v = readMap(SEEN_KEY)[dOf(s)]; return typeof v === "number" ? v : null; };

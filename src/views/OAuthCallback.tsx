@@ -13,6 +13,7 @@ import { hostedNow } from "../vault/hosted";
 import { CLOUD } from "../vault/parachute";
 import { markTap } from "../open/mark";
 import { goTo } from "../vault/hubPage";
+import { registerVaultForgetter } from "../vault/forget";
 
 /** The sign-ins whose return this tab took (their `state`), this session: a return page reached again (Back, after the
  *  app moved on from it) goes into the app, never to "This sign-in has expired or was already used" (T-476 walk: Back
@@ -20,6 +21,10 @@ import { goTo } from "../vault/hubPage";
 const USED_KEY = "parachute.oauth.used.v1";
 const usedHere = (state: string) => { try { return (JSON.parse(sessionStorage.getItem(USED_KEY) ?? "[]") as unknown[]).includes(state); } catch { return false; } };
 const markUsed = (state: string) => { try { const was = JSON.parse(sessionStorage.getItem(USED_KEY) ?? "[]") as unknown; sessionStorage.setItem(USED_KEY, JSON.stringify([...(Array.isArray(was) ? was : []), state].slice(-10))); } catch { /* this page only */ } };
+
+registerVaultForgetter("oauth-used", (scope) => {
+  if (scope.isLastVaultOnDevice && typeof sessionStorage !== "undefined") sessionStorage.removeItem(USED_KEY);
+});
 
 /** Where the hub sends the person back: after a sign-in's listing, on to the consent for one vault (or a pick first);
  *  after a vault's consent, to the launcher, or back where the ask came from (an applet's Allow, a change that needed

@@ -1,6 +1,6 @@
 # Parachute app: privacy policy
 
-Last updated 2026-11-23. This covers the Parachute app for Android, Mac and the web, made by Open Parachute, PBC.
+Last updated 2026-12-15. This covers the Parachute app for Android, Mac and the web, made by Open Parachute, PBC.
 Questions: hello@parachute.computer.
 
 ## The short version
@@ -37,7 +37,7 @@ Your Nostr key is kept by the device's own key store (Android Keystore, or the M
 anywhere; it only signs with it. It shows it to you, as your recovery key, only when you ask (Back up your key, after
 your device's unlock), so you can keep a copy somewhere private. On Android, while it shows, the screen can't be
 captured: no screenshot, recording or app-switcher picture. The app also keeps, on this device only: which Parachutes you signed in to and
-their sign-in tokens, drafts, your passcode's hash, the approvals you gave, and settings. None of it goes into Android's
+their sign-in tokens, cached reads and offline-kept folders, unsent outbox items, drafts, long recordings, your passcode's hash, the approvals you gave, and settings. None of it goes into Android's
 backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac, moving the app to the Bin
 leaves it behind: also delete the folder `~/Library/Application Support/computer.parachute.app` and, in Keychain
 Access, the item `computer.parachute.app`.
@@ -53,8 +53,24 @@ Access, the item `computer.parachute.app`.
 ## Deleting your data
 
 Your vaults are yours to delete on your Parachute. On Parachute Cloud, deleting a vault or your account deletes what it
-held (https://parachute.computer/privacy/, "Deleting your data"); or email hello@parachute.computer. Data on this device
-goes when you sign out or uninstall the app.
+held (https://parachute.computer/privacy/, "Deleting your data"); or email hello@parachute.computer.
+
+When you sign out of a vault, the app unregisters this device's push registration for that Parachute (when it was your
+last vault there), revokes the sign-in token, and clears everything kept on this device for that vault: tokens, cached
+reads, offline-kept folders and files, unsent outbox items, drafts, applet grants and saved state, approved applet
+releases, and per-vault or per-hub preferences and registrations. If any part of that wipe fails, the app does not
+pretend it succeeded: it lists the vault in Settings › Vaults as "Signed out, not fully cleared" with a "Clear again"
+button.
+
+Two things stay on this device after signing out of a vault:
+- **Long recordings** stay on this device by default so you don't lose them. Whenever recordings are kept for a vault
+  you are signing out of, the sign-out sheet tells you and offers a button to remove them too.
+- **Your Nostr signing key** stays in the device's key store (it belongs to you, not to a single vault) until you
+  forget it in Settings or uninstall the app.
+
+If a Parachute tells the app that your account or vault was permanently deleted, the app clears what was kept on this
+device for it and shows a plain notice. Uninstalling the app (or, on a Mac, removing its data folder and Keychain item
+as described above) removes everything.
 
 ## Children
 

@@ -27,6 +27,21 @@ const refreshing = new Map<string, Promise<string | null>>();
 /** A refresh the hub answered no to: a 4xx, but not 429 (too many asks is not a no). */
 export const refusedRefresh = (e: unknown) => e instanceof Error && /^refresh failed \(4(?!29)\d\d\)$/.test(e.message);
 
+/** Whether a refused refresh says the account or vault was permanently deleted (HTTP 410 `vault_deleted`, or OAuth
+ *  token error `account_deleted`). Plain auth errors (`invalid_grant`, expired, revoked) and network errors return null. */
+export function deletedReasonOf(e: unknown): "account_deleted" | "vault_deleted" | null {
+  if (!e || typeof e !== "object") return null;
+  const status = typeof (e as { status?: unknown }).status === "number" ? (e as { status: number }).status : undefined;
+  const code = typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : undefined;
+  if (code === "account_deleted" && (refusedRefresh(e) || status === 400 || status === 401 || status === 403 || status === 410)) {
+    return "account_deleted";
+  }
+  if (status === 410 && code === "vault_deleted") {
+    return "vault_deleted";
+  }
+  return null;
+}
+
 /** How the last refresh of each vault's sign-in ended, when it failed: the hub said no, or it didn't answer. */
 const refreshFailed = new Map<string, "refused" | "unreachable">();
 
@@ -56,6 +71,13 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
       // hub's no is for the one that is gone, not for the sign-in the record holds now.
       const now = findVault(key);
       if (now && now.refreshToken !== cur.refreshToken) { refreshFailed.delete(key); return now.accessToken; }
+      // a hub reporting permanent account or vault deletion wipes local device state even for an owned vault
+      const deleted = deletedReasonOf(e);
+      if (deleted) {
+        refreshFailed.set(key, "refused");
+        void handleVaultAuthRefused(key, { deleted }).catch(() => {});
+        return null;
+      }
       // the hub answering no (a 4xx to the refresh) is a refusal; anything else (no answer, its own trouble) is not
       const refused = refusedRefresh(e);
       refreshFailed.set(key, refused ? "refused" : "unreachable");
@@ -209,8 +231,11 @@ export function keptReaderFor(rec: VaultRecord, kept?: () => void): { client: Va
   return { client, reads };
 }
 
+/** Drop in-memory clients and writer caches for a vault (read-cache has its own awaited forgetter). */
+export const dropClientMemory = (key: string) => { clients.delete(key); keptClients.delete(key); refreshFailed.delete(key); forgetWriters(key); };
+
 /** Sign-out: the vault's clients, and what was kept of its reads. */
-export const dropClient = (key: string) => { clients.delete(key); keptClients.delete(key); void dropKept(key); forgetWriters(key); };
+export const dropClient = (key: string) => { dropClientMemory(key); void dropKept(key).catch(() => {}); };
 
 /**
  * Is this vault's sign-in still good, when a call to its hub failed with no answer the app could read? A hub may refuse a

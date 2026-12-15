@@ -7,6 +7,7 @@ import { originOf, listVaults, subscribeVaults, hostOf, type VaultRecord } from 
 import { homeVault } from "./frameSource";
 import { levelIn } from "../vault/parachute";
 import { listHub, readSettings, settingsNow, subscribeSettings } from "./homeSettings";
+import { registerVaultForgetter } from "../vault/forget";
 
 export type ParachuteLine = {
   /** the Parachute's address (its issuer origin) */
@@ -70,9 +71,22 @@ async function listThisHub(hub: string) {
 const WAITING_KEY = "parachute.hubs.waiting.v1";
 type Waiting = { hub: string }[];
 const waiting = (): Waiting => { try { const v = JSON.parse(localStorage.getItem(WAITING_KEY) ?? "[]") as unknown; return Array.isArray(v) ? v.filter((w): w is Waiting[number] => !!w && typeof (w as Waiting[number]).hub === "string").slice(0, 20) : []; } catch { return []; } };
-const setWaiting = (w: Waiting) => { try { localStorage.setItem(WAITING_KEY, JSON.stringify(w)); } catch { /* this session */ } };
+const setWaiting = (w: Waiting) => {
+  try {
+    if (w.length) localStorage.setItem(WAITING_KEY, JSON.stringify(w));
+    else localStorage.removeItem(WAITING_KEY);
+  } catch { /* this session */ }
+};
 function wait(hub: string) { setWaiting([...waiting().filter((w) => w.hub !== hub), { hub }]); }
 function unwait(hub: string) { setWaiting(waiting().filter((w) => w.hub !== hub)); }
+
+registerVaultForgetter("parachutes-waiting", (scope) => {
+  if (!scope.isLastVaultOnHub || typeof localStorage === "undefined") return;
+  if (localStorage.getItem(WAITING_KEY) === null) return;
+  const next = waiting().filter((w) => originOf(w.hub) !== scope.origin);
+  if (next.length) localStorage.setItem(WAITING_KEY, JSON.stringify(next));
+  else localStorage.removeItem(WAITING_KEY);
+});
 
 /** The home may be written now: the Parachutes that waited go on the list. */
 export async function listWaiting(): Promise<void> {

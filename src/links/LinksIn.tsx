@@ -14,8 +14,18 @@ import { listVaults } from "../vault/store";
 import { parseLinkIn } from "./parse";
 import { holds, hrefIn } from "./resolve";
 import { Bar } from "../ui/Bar";
+import { registerVaultForgetter } from "../vault/forget";
 
 export const HANDLED_KEY = "parachute.links.handled";
+
+registerVaultForgetter("links-handled", (scope) => {
+  if (typeof sessionStorage === "undefined") return;
+  const raw = sessionStorage.getItem(HANDLED_KEY);
+  if (!raw) return;
+  if (scope.isLastVaultOnDevice || raw.includes(scope.origin) || raw.includes(scope.vaultName) || raw.includes(scope.vaultKey)) {
+    sessionStorage.removeItem(HANDLED_KEY);
+  }
+});
 /** Where a link goes: a notification's tap (parachute://notify, services/notify.ts) to the applet at that message;
  *  anything else to /open-link, which says what it is or why not. */
 export const openLinkPath = (raw: string) => notifyPath(raw) ?? `/open-link?url=${encodeURIComponent(raw)}`;

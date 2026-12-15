@@ -12,6 +12,7 @@ import { openLinkOut } from "../shell/device";
 import { listVaults, originOf } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { CLOUD } from "../vault/parachute";
+import { registerVaultForgetter } from "../vault/forget";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
 const placeName = (hub: string, byEmail: boolean) =>
@@ -30,6 +31,10 @@ function writeMailed(code: string, email: string | null) {
     else sessionStorage.removeItem(MAILED_KEY);
   } catch { /* this page only */ }
 }
+
+registerVaultForgetter("invite-mailed", (scope) => {
+  if (scope.isLastVaultOnDevice && typeof sessionStorage !== "undefined") sessionStorage.removeItem(MAILED_KEY);
+});
 /** Does this browser already hold the invited vault as the person's own? */
 function ownsInviteVault(inviteHub: string, vault: string, hostedHub: string | null, pageOrigin: string): boolean {
   const hub = signInHubFor(inviteHub, hostedHub, pageOrigin);

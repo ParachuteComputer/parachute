@@ -30,6 +30,7 @@ import type { Imported } from "./resolveImports";
 import type { VaultRef } from "./vaultPick";
 import { deviceGrants } from "./grants";
 import { typedOf, unshape } from "../vault/builtins";
+import { registerVaultForgetter } from "../vault/forget";
 
 /** The applet's record as the hub gave it: what readApplet reads, and who made and wrote it (the card's history). */
 export type ReleaseRecord = {
@@ -207,6 +208,17 @@ export function createReleaseStore(backend: ReleaseBackend, held: (m: ReleaseMet
       const kept = (m: ReleaseMeta) => allows(m.subject, m.code, m.scope);
       for (const m of await backend.list().catch(() => [] as ReleaseMeta[])) if (!kept(m)) await backend.dropUnless(m.id, kept).catch(() => {});
     },
+    /** Signing out / wiping a vault: remove every approved release for its origin+vault or vaultKey, propagating errors. */
+    async forgetVault(origin: string, vaultName: string, vaultKey: string): Promise<void> {
+      const all = await backend.list();
+      const prefix = `${vaultKey}\u0000`;
+      for (const m of all) {
+        const w = releaseWhere(m);
+        if ((w.origin === origin && w.vault === vaultName) || m.subject.startsWith(prefix)) {
+          await backend.drop(m.id);
+        }
+      }
+    },
   };
 }
 export type ReleaseStore = ReturnType<typeof createReleaseStore>;
@@ -248,3 +260,11 @@ export const updateWaits = (vaultKey: string, noteId: string): boolean => waitin
 export function onUpdates(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
 /** Whether a newer version of this applet waits for review: the bar's dot follows it. */
 export const useUpdateWaits = (vaultKey: string, noteId: string): boolean => useSyncExternalStore(onUpdates, () => updateWaits(vaultKey, noteId));
+
+registerVaultForgetter("approved-releases", async (scope) => {
+  const prefix = `${scope.vaultKey}\u0000`;
+  let changed = false;
+  for (const k of [...waiting]) if (k.startsWith(prefix)) { waiting.delete(k); changed = true; }
+  if (changed) listeners.forEach((f) => f());
+  await approvedReleases().forgetVault(scope.origin, scope.vaultName, scope.vaultKey);
+});

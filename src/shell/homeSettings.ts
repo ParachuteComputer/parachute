@@ -33,6 +33,7 @@ import { plain, stripExt } from "../applet/contract";
 import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { originOf, listVaults, subscribeVaults, type VaultRecord } from "../vault/store";
+import { registerVaultForgetter } from "../vault/forget";
 import { isMine } from "../vault/whose";
 import { homeVault, setHome } from "./frameSource";
 import { parseHub } from "../vault/parachute";
@@ -183,7 +184,30 @@ function parseKept(raw: string | null): Kept | null {
 }
 const keepNow = (k: Kept) => { try { storage()?.setItem(SETTINGS_KEY, JSON.stringify(k)); } catch { /* this session only */ } };
 /** Signing out of a vault: the copy kept from it goes (another vault could later take its key). */
-export function forgetVaultSettings(vault: string) { if (keptNow()?.vault === vault) { try { storage()?.removeItem(SETTINGS_KEY); } catch { /* nothing kept */ } bump(); } }
+export function forgetVaultSettings(vault: string) {
+  let changed = false;
+  if (keptNow()?.vault === vault) { storage()?.removeItem(SETTINGS_KEY); changed = true; }
+  const s = storage();
+  if (s && s.getItem(DEVICE_BUNDLE_KEY) !== null) {
+    let v: Record<string, unknown> = {};
+    try { const raw = JSON.parse(s.getItem(DEVICE_BUNDLE_KEY) ?? "{}") as unknown; if (raw && typeof raw === "object" && !Array.isArray(raw)) v = raw as Record<string, unknown>; } catch { v = {}; }
+    if (vault in v || !Object.keys(v).length) {
+      delete v[vault];
+      if (Object.keys(v).length) s.setItem(DEVICE_BUNDLE_KEY, JSON.stringify(v));
+      else s.removeItem(DEVICE_BUNDLE_KEY);
+      changed = true;
+    }
+  }
+  if (changed) bump();
+}
+
+registerVaultForgetter("home-settings", (scope) => {
+  forgetVaultSettings(scope.vaultKey);
+  if (scope.isLastVaultOnDevice && typeof localStorage !== "undefined") {
+    localStorage.removeItem(SIMPLE_HERE_KEY);
+    localStorage.removeItem(NEW_PERSON_KEY);
+  }
+});
 
 /** The applet a place names: as this device last read that vault's applets, else as it found it when it last could
  *  (so the bar stays while the vault can't be reached). */

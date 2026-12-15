@@ -5,17 +5,26 @@
 import { findVault, type VaultRecord } from "../store";
 import { isMine } from "../whose";
 import { deviceKept, type KeptStore } from "./store";
+import { registerVaultForgetter } from "../forget";
 
+export type DeletedReason = "account_deleted" | "vault_deleted";
 type StopVaultFn = (vaultKey: string) => void;
 type StopFolderFn = (vaultKey: string, pathPrefix: string) => void;
+type DeletedVaultFn = (vaultKey: string, reason: DeletedReason) => Promise<void>;
 
 let onStopVault: StopVaultFn | null = null;
 let onStopFolder: StopFolderFn | null = null;
+let onVaultDeleted: DeletedVaultFn | null = null;
 
 /** Registered by `kept/index.ts` when sync starts so lifecycle actions also stop live watches. */
 export function registerKeptWatchStoppers(stopVault: StopVaultFn | null, stopFolder: StopFolderFn | null): void {
   onStopVault = stopVault;
   onStopFolder = stopFolder;
+}
+
+/** Registered by `signOut.ts` so hub-reported account/vault deletion runs the full device wipe + notice. */
+export function registerVaultDeletedHandler(fn: DeletedVaultFn | null): void {
+  onVaultDeleted = fn;
 }
 
 /**
@@ -26,12 +35,22 @@ export function registerKeptWatchStoppers(stopVault: StopVaultFn | null, stopFol
  */
 export async function handleVaultAuthRefused(
   vaultKey: string,
-  opts?: { store?: KeptStore; isOwn?: boolean; rec?: VaultRecord | null },
+  opts?: { store?: KeptStore; isOwn?: boolean; rec?: VaultRecord | null; deleted?: DeletedReason; onDeleted?: DeletedVaultFn },
 ): Promise<"wiped" | "locked"> {
   const store = opts?.store ?? deviceKept();
+  onStopVault?.(vaultKey);
+  if (opts?.deleted) {
+    const handler = opts.onDeleted ?? onVaultDeleted;
+    if (handler) {
+      await handler(vaultKey, opts.deleted);
+      if (opts.store) await store.wipeVault(vaultKey);
+    } else {
+      await store.wipeVault(vaultKey);
+    }
+    return "wiped";
+  }
   const rec = opts?.rec !== undefined ? opts.rec : findVault(vaultKey);
   const own = opts?.isOwn !== undefined ? opts.isOwn : rec ? isMine(rec) : false;
-  onStopVault?.(vaultKey);
   if (!own) {
     await store.wipeVault(vaultKey);
     return "wiped";
@@ -53,6 +72,8 @@ export async function wipeVaultKept(vaultKey: string, store: KeptStore = deviceK
   onStopVault?.(vaultKey);
   await store.wipeVault(vaultKey);
 }
+
+registerVaultForgetter("kept", (scope) => wipeVaultKept(scope.vaultKey));
 
 /**
  * Security & lifecycle boundary (§4.1):

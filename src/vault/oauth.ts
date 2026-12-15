@@ -17,6 +17,7 @@ import {
 import { isLoopback } from "./address";
 import { canList, levelIn, LIST_SCOPE, scopeFor, type Level, type Parachute } from "./parachute";
 import { servedBy } from "./hosted";
+import { registerVaultForgetter } from "./forget";
 
 export const CLIENT_NAME = "Parachute";
 /** Parachute Cloud refuses a name like "Parachute" from an app whose return address isn't one of Cloud's own (its guard
@@ -115,6 +116,14 @@ const reservedRefused = (issuer: string) => { try { return (JSON.parse(localStor
 function refuseReserved(issuer: string) {
   try { const l = JSON.parse(localStorage.getItem(RESERVED_REFUSED_KEY) ?? "[]") as string[]; if (!l.includes(issuer)) localStorage.setItem(RESERVED_REFUSED_KEY, JSON.stringify([...l, issuer].slice(-20))); } catch { /* this session only */ }
 }
+/** Forget a hub's reserved-id refusal when signing out of its last vault on this device. */
+export function forgetReservedRefused(origin: string) {
+  let l: string[] = [];
+  try { const v = JSON.parse(localStorage.getItem(RESERVED_REFUSED_KEY) ?? "[]") as unknown; if (Array.isArray(v)) l = v.filter((x): x is string => typeof x === "string"); } catch { l = []; }
+  const next = l.filter((x) => { try { return new URL(x).origin !== origin; } catch { return x !== origin; } });
+  if (next.length) localStorage.setItem(RESERVED_REFUSED_KEY, JSON.stringify(next));
+  else localStorage.removeItem(RESERVED_REFUSED_KEY);
+}
 
 /** In the shell, the loopback address the shell catches (src-tauri/src/lib.rs SIGNIN_RETURN): a core hub keeps the
  *  name "Parachute" for redirects only this device can receive (Parachute Cloud doesn't: cloudClientName()). In a
@@ -157,12 +166,29 @@ function dropClient(issuer: string, redirect: string) {
   delete all[clientKey(issuer, redirect)];
   try { localStorage.setItem(CLIENTS_KEY, JSON.stringify(all)); } catch { /* nothing to do */ }
 }
-/** Forget this app's registration on a hub (the hub refused it as unknown). */
+/** Forget this app's registration on a hub (the hub refused it as unknown, or the last vault on it signed out). */
 export function forgetClient(issuer: string) {
   const all = readJson<Record<string, string>>(CLIENTS_KEY) ?? {};
   for (const k of Object.keys(all)) if (k.startsWith(`${issuer} `)) delete all[k];
-  try { localStorage.setItem(CLIENTS_KEY, JSON.stringify(all)); } catch { /* nothing to do */ }
+  if (Object.keys(all).length) localStorage.setItem(CLIENTS_KEY, JSON.stringify(all));
+  else localStorage.removeItem(CLIENTS_KEY);
 }
+
+registerVaultForgetter("oauth", (scope) => {
+  if (typeof localStorage === "undefined") return;
+  if (scope.isLastVaultOnHub) {
+    forgetClient(scope.origin);
+    forgetReservedRefused(scope.origin);
+  }
+  const p = readJson<Pending>(PENDING_KEY);
+  if (p) {
+    let pOrigin = p.issuer;
+    try { pOrigin = new URL(p.issuer).origin; } catch { /* as-is */ }
+    if (pOrigin === scope.origin && (scope.isLastVaultOnHub || p.vault === scope.vaultName)) {
+      localStorage.removeItem(PENDING_KEY);
+    }
+  }
+});
 
 export type Begin = { parachute: Parachute; step: "list" | "open" | "manage"; vault?: string; level?: Level; why?: Why; back?: string; allow?: AllowAfter; home?: boolean; marks?: Pending["marks"]; whose?: "mine" | "theirs"; how: "key" | "page"; applet?: string;
   /** New vault: make this vault with the listing's token (step "list"); then say its line once it is open (step "open") */
@@ -335,6 +361,18 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
  *  long as the person is managing it (vault/manage.ts). */
 export const manageScope = (vault: string) => `vault:${vault}:admin`;
 
+/** Error thrown when a token refresh fails; preserves `status` and any hub `code` (`error` / `error_type`). */
+export class RefreshError extends Error {
+  status: number;
+  code?: string;
+  constructor(status: number, code?: string) {
+    super(`refresh failed (${status})`);
+    this.name = "RefreshError";
+    this.status = status;
+    if (code) this.code = code;
+  }
+}
+
 /** A fresh access token (and the rotated refresh token) for a record. */
 export async function refresh(tokenEndpoint: string, clientId: string, refreshToken: string, fetchImpl: typeof fetch = fetch.bind(globalThis)): Promise<TokenResponse> {
   const res = await fetchImpl(tokenEndpoint, {
@@ -342,7 +380,17 @@ export async function refresh(tokenEndpoint: string, clientId: string, refreshTo
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId }).toString(),
   });
-  if (!res.ok) throw new Error(`refresh failed (${res.status})`);
+  if (!res.ok) {
+    let code: string | undefined;
+    try {
+      const b = (await res.json()) as { error?: unknown; error_type?: unknown; code?: unknown } | null;
+      if (b && typeof b === "object") {
+        const raw = typeof b.error === "string" ? b.error : typeof b.error_type === "string" ? b.error_type : typeof b.code === "string" ? b.code : undefined;
+        if (raw) code = raw;
+      }
+    } catch { /* not JSON */ }
+    throw new RefreshError(res.status, code);
+  }
   const token = (await res.json()) as TokenResponse;
   if (!token.access_token) throw new Error("refresh gave no token");
   return token;

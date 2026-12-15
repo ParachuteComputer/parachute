@@ -1,28 +1,24 @@
-# No more 5-second wait between approvals (T-765 Phase 0)
+# Walkthrough: signing out leaves nothing of the vault on the device (T-751 step 2)
 
-**What is judged:** that a second approval right after the first is one more press on the app's own sheet, not a
-refusal and a wait; that the sheet says what is being approved in the app's words (never the applet's); and that a
-Cancel still stops an applet from asking again straight away. Look at: the sheet's title and its one line, Cancel in
-focus, and the refusal line after a Cancel.
+What's judged: after a sign-out, is anything of the vault still on the phone, and does the app say so honestly when a
+wipe fails?
 
-**Run it:** `PARACHUTE_CORE=<parachute-core> E2E_PORT=4765 SHOTS=walkthrough/t765 npx playwright test
-e2e/service-http.spec.ts --project=phone`. It starts a throwaway hub and a small applet, "Approve probe", whose one
-button signs an approval request to a test server. (Uni's sealed cards walk the same path in `e2e/approvals.spec.ts`,
-which needs the Buzz relay: the Services workflow runs it.)
+## Run it
 
-1. **The first approval, as before.** *"I tap Approve in the applet. The device unlock comes up, I pass it, and the
-   request is signed and sent. Nothing changed here."*
-2. **A second one at once** (`t765/01-another-approval.png`). *"I tap Approve again right away. This used to say 'Tap
-   again in a moment' and make me wait five seconds. Now the app asks on its own sheet: Another approval from Approve
-   probe, with what it is: the request and the server. Cancel has the focus, and Approve only wakes up after a moment,
-   so a stray tap can't answer it."*
-3. **Approve on the sheet.** *"One press, and it goes through the same unlock as any approval. Each approval still
-   gets its own deliberate press."*
-4. **Cancel, and no nagging** (`t765/02-after-cancel.png`). *"If I press Cancel, nothing is sent. And if the applet
-   asks again straight away, it's refused for five seconds: an applet can't keep putting the sheet in front of me
-   after I said no."*
-5. **Deny is its own thing** (no picture: `src/services/broker.test.ts`). *"Denying one of Uni's cards no longer uses
-   up the tap for approving, and isn't held up by an approval a moment ago."*
-6. **Allow doesn't hang** (no picture: the state lasts as long as the unlock). *"When an applet's code changed and I
-   press Allow, the button says Signing… while the device signs, and the applet opens as soon as it has. Saving the
-   approval to my main vault happens behind it; if that fails, a line over the applet says so."*
+- The real check: `PARACHUTE_CORE=<parachute-core binary> npx playwright test auth.setup devicewipe.spec --project=setup --project=signs-in --no-deps`
+  (starts a local test hub; the spec signs in, opens a note, allows an applet that keeps a folder offline, writes a
+  draft, signs out, then reads every localStorage, sessionStorage and IndexedDB entry).
+- The screens: `npm run build && npx vite preview`, then Settings › Vaults.
+
+## Steps
+
+1. **Settings › Vaults, Sign out of kitchen.** "Signing out now clears everything this device kept for the vault:
+   cached notes, offline folders, drafts, applet permissions and settings."
+2. **The sign-out sheet with long recordings kept.** "If you have long recordings for this vault, the sheet says they
+   stay on this device, with a button to remove them too." (Before, the sheet only showed for unsent changes.)
+3. **The storage walk.** "The test reads every stored entry after the sign-out: none names the vault, its hub or the
+   note's text. Empty one cleanup step and the same test fails, listing the leftovers."
+4. **When a wipe fails** (`walkthrough/t751-01-not-fully-cleared.png`). "If part of it can't be cleared, the vault stays
+   listed as Signed out, not fully cleared, with Clear again. It doesn't pretend."
+5. **Account deleted on the hub.** "If the hub says the account or vault was deleted, the app clears what it kept and
+   says so in one line. An expired or revoked sign-in still only locks."

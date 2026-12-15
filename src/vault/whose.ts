@@ -10,6 +10,7 @@
 // is mine; the others are someone else's until the person answers Settings' "Are these yours?".
 import { useSyncExternalStore } from "react";
 import { originOf, listVaults, subscribeVaults, touchVaults, type VaultRecord } from "./store";
+import { registerVaultForgetter } from "./forget";
 
 export type Whose = "mine" | "theirs" | "trusted";
 export const WHOSE_KEY = "parachute.whose.v1";
@@ -100,3 +101,41 @@ export function useWhose(): (r: Pick<VaultRecord, "issuer" | "vault">) => Whose 
 }
 /** For tests: forget what was read. */
 export const forgetWhoseCache = () => { cache = null; };
+
+/** Forget a vault's whose entry and home choice on sign-out / device wipe; signing out of the hub's last vault here
+ *  forgets what was said of every vault that hub listed (sign-in marks them all, signInFlow.ts sayWhose). */
+export function forgetVaultWhose(origin: string, vaultName: string, vaultKey: string, wasHome: boolean, wholeHub = false) {
+  const s = typeof localStorage === "undefined" ? null : localStorage;
+  if (s) {
+    const raw = s.getItem(WHOSE_KEY);
+    if (raw !== null) {
+      const cur = read(s);
+      const k = `${origin} ${vaultName}`;
+      const gone = (x: string) => x === k || (wholeHub && x.startsWith(`${origin} `));
+      const whose = Object.fromEntries(Object.entries(cur.whose).filter(([x]) => !gone(x)));
+      const ask = cur.ask.filter((x) => !gone(x));
+      if (Object.keys(whose).length || ask.length) {
+        const nextRaw = JSON.stringify({ whose, ask });
+        s.setItem(WHOSE_KEY, nextRaw);
+        cache = { raw: nextRaw, stored: { whose, ask } };
+      } else {
+        s.removeItem(WHOSE_KEY);
+        // Keep empty state cached for `raw: null` so a reader before `removeVault` doesn't re-run legacy `migrate()`.
+        cache = { raw: null, stored: { whose: {}, ask: [] } };
+      }
+      listeners.forEach((f) => f());
+      touchVaults();
+    } else {
+      cache = { raw: null, stored: { whose: {}, ask: [] } };
+    }
+    if (wasHome || s.getItem(HOME_KEY) === vaultKey) {
+      s.removeItem(HOME_KEY);
+    }
+  } else {
+    cache = { raw: null, stored: { whose: {}, ask: [] } };
+  }
+}
+
+registerVaultForgetter("whose", (scope) => {
+  forgetVaultWhose(scope.origin, scope.vaultName, scope.vaultKey, scope.wasHome, scope.isLastVaultOnHub);
+});

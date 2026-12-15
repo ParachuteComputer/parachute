@@ -204,7 +204,8 @@ test("signing out of a vault ends its applets' grants on this device", async ({ 
   await page.goto("/settings/vaults");
   await vaultRow(page, "kitchen");
   await page.getByRole("button", { name: "Sign out of kitchen" }).click();
-  expect(await page.evaluate(() => localStorage.getItem("parachute.applets.grants.v1"))).toBe("{}");
+  // nothing of them left: the sign-out is awaited, and an empty store leaves no key behind (T-751)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("parachute.applets.grants.v1"))).toBeNull();
   await expect.poll(() => revoked).toBe(true);
 });
 

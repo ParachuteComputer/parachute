@@ -17,6 +17,7 @@ import { findVault, listVaults, originOf } from "./store";
 import { withCurrentToken } from "./client";
 import { isMine, whoseSaid } from "./whose";
 import { keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
+import { registerVaultForgetter } from "./forget";
 
 export const NEW_VAULTS_KEY = "parachute.newvaults.v1";
 /** At most this often per hub. */
@@ -261,3 +262,46 @@ export async function startAddVault(hub: string, vault: string): Promise<string>
 
 /** For tests: forget what was found and when. */
 export function resetNewVaults() { found.clear(); askedAt.clear(); told(); }
+
+/** Forget stored new-vault listing / hub metadata for a vault (or its entire hub when last vault on hub). */
+export function forgetNewVaults(origin: string, vaultName: string, isLastVaultOnHub: boolean) {
+  const h = originOf(origin);
+  if (isLastVaultOnHub) {
+    found.delete(h);
+    askedAt.delete(h);
+  } else {
+    const cur = found.get(h);
+    if (cur) found.set(h, cur.filter((v) => v !== vaultName));
+  }
+  if (typeof localStorage !== "undefined" && localStorage.getItem(NEW_VAULTS_KEY) !== null) {
+    const k = read();
+    const next: Kept = isLastVaultOnHub
+      ? {
+          every: k.every.filter((x) => x !== h),
+          admin: k.admin.filter((x) => x !== h),
+          ran: k.ran.filter((x) => x !== h),
+          dismissed: k.dismissed.filter((x) => !x.startsWith(`${h} `)),
+          listed: Object.fromEntries(Object.entries(k.listed).filter(([x]) => x !== h)),
+          shared: Object.fromEntries(Object.entries(k.shared).filter(([x]) => x !== h)),
+          elsewhere: Object.fromEntries(Object.entries(k.elsewhere).filter(([x]) => x !== h)),
+          front: Object.fromEntries(Object.entries(k.front).filter(([x]) => x !== h)),
+        }
+      : {
+          ...k,
+          dismissed: k.dismissed.filter((x) => x !== keyOf(h, vaultName)),
+          listed: h in k.listed ? { ...k.listed, [h]: k.listed[h].filter((v) => v !== vaultName) } : k.listed,
+          shared: h in k.shared ? { ...k.shared, [h]: k.shared[h].filter((r) => r.name !== vaultName) } : k.shared,
+          elsewhere: h in k.elsewhere ? { ...k.elsewhere, [h]: k.elsewhere[h].filter((r) => r.name !== vaultName) } : k.elsewhere,
+        };
+    const empty = !next.every.length && !next.admin.length && !next.ran.length && !next.dismissed.length
+      && !Object.keys(next.listed).length && !Object.keys(next.shared).length
+      && !Object.keys(next.elsewhere).length && !Object.keys(next.front).length;
+    if (empty) localStorage.removeItem(NEW_VAULTS_KEY);
+    else localStorage.setItem(NEW_VAULTS_KEY, JSON.stringify(next));
+  }
+  told();
+}
+
+registerVaultForgetter("new-vaults", (scope) => {
+  forgetNewVaults(scope.origin, scope.vaultName, scope.isLastVaultOnHub);
+});

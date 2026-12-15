@@ -281,3 +281,55 @@ export function syncNotify(): Promise<void> {
   running = (running ?? Promise.resolve()).then(go, go).catch(() => {});
   return running;
 }
+
+/** Before dropping a vault's bearer token on sign-out: unregister this device at the hub's push endpoint when this was
+ *  the person's last owned vault on that hub, and unregister any push doors belonging to this vault in the shell.
+ *  Best-effort on network failure (offline sign-out still wipes locally). */
+export async function unregisterVaultNotifications(
+  rec: VaultRecord,
+  scope: { origin: string; vaultKey: string; isLastOwnedVaultOnHub: boolean },
+  opts?: { fetch?: HubFetch; invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> },
+): Promise<void> {
+  const f = opts?.fetch ?? hubFetch;
+  if (scope.isLastOwnedVaultOnHub) {
+    const kept = hubsKept();
+    const hit = kept.find((k) => k.origin === scope.origin);
+    if (hit) {
+      await f(rec, `/account/push/devices/${encodeURIComponent(hit.id)}`, { method: "DELETE" }).catch(() => null);
+      keepHubs(kept.filter((k) => k.origin !== scope.origin));
+    }
+  }
+  const call = opts?.invoke ?? (inShell()
+    ? (async <T>(cmd: string, args?: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args))
+    : null);
+  if (!call) return;
+  try {
+    const status = await call<PushStatus>("push_status");
+    const detail: Detail = isDetail(status?.detail) ? status.detail : "sender";
+    const hubs = knownHubs();
+    const prefix = `/v/${encodeURIComponent(scope.vaultKey)}/`;
+    const otherGateways = new Set(
+      (status?.senders ?? [])
+        .filter((s): s is DoorSender => s.kind === "door" && (!s.open || !s.open.startsWith(prefix)))
+        .map((s) => s.gateway),
+    );
+    const toUnregister = new Set<string>();
+    for (const s of status?.senders ?? []) {
+      if (s.kind === "door" && s.open?.startsWith(prefix) && !otherGateways.has(s.gateway)) {
+        toUnregister.add(s.gateway);
+      }
+    }
+    if (scope.isLastOwnedVaultOnHub) {
+      for (const d of status?.doors ?? []) {
+        try {
+          if (new URL(d.gateway).origin === scope.origin && !otherGateways.has(d.gateway)) {
+            toUnregister.add(d.gateway);
+          }
+        } catch { /* ignore invalid gateway */ }
+      }
+    }
+    for (const gateway of toUnregister) {
+      await call("push_door", { gateway, op: "unregister", detail, hubs }).catch(() => {});
+    }
+  } catch { /* shell push unavailable */ }
+}

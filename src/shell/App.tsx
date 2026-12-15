@@ -52,6 +52,7 @@ import MediaViewer from "./MediaViewer";
 import { closeMediaViewer } from "./mediaViewerState";
 import { setAudioFront } from "./audioPlayer";
 import { subjectOf } from "../applet/grants";
+import { dismissDeletionNotice, useDeletionNotices } from "../vault/signOut";
 
 // what "/" is called, for a ‹ that goes there (ui/Bar.tsx): the list, or the starting layout's home (Vault)
 setHomeNamer(() => { const b = openBundleNow(); return b.look !== "notes" ? "Applets" : homeFaceOf(b).name; });
@@ -368,6 +369,23 @@ function ShellRoutes() {
   );
 }
 
+/** Plain notice shown when a hub reports that an account or vault was permanently deleted and local state was cleared. */
+function DeletionNotice() {
+  const items = useDeletionNotices();
+  if (!items.length) return null;
+  const current = items[0]!;
+  return (
+    <div className="sheet-scrim sheet-over-frames" role="presentation">
+      <section className="sheet" role="alertdialog" aria-modal="true" aria-label={current.reason === "account_deleted" ? "Account deleted" : "Vault deleted"}>
+        <p>{current.message}</p>
+        <div className="grant-actions">
+          <button type="button" className="primary" onClick={() => dismissDeletionNotice(current.id)}>OK</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function AppRoutes() {
   return (
     <>
@@ -381,6 +399,7 @@ export function AppRoutes() {
       <MediaViewer />
       <WriteAsk />
       <Security />
+      <DeletionNotice />
     </>
   );
 }

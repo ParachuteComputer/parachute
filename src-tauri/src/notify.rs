@@ -698,6 +698,74 @@ fn doors_path<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, Stri
     Ok(app.path().app_data_dir().map_err(|_| "The app's data folder isn't available.")?.join(DOORS_FILE))
 }
 
+fn relay_matches_origin(relay: &str, hub_key: &str) -> bool {
+    let Ok(u) = Url::parse(relay) else { return false };
+    let scheme = match u.scheme() {
+        "wss" => "https",
+        "ws" => "http",
+        other => other,
+    };
+    let host = u.host_str().unwrap_or("").trim_end_matches('.');
+    let twin = match u.port() {
+        Some(p) => format!("{scheme}://{host}:{p}"),
+        None => format!("{scheme}://{host}"),
+    };
+    twin == hub_key
+}
+
+fn url_matches_origin(raw: &str, hub_key: &str) -> bool {
+    Url::parse(raw).ok().is_some_and(|u| crate::services::origin_key(&u) == hub_key)
+}
+
+/// Remove entries belonging to `origin` from `push-registered.json` and `push-doors.json`.
+pub fn forget_hub_push(dir: &std::path::Path, origin: &Url) -> std::io::Result<()> {
+    let hub_key = crate::services::origin_key(origin);
+    let kept_file = dir.join(KEPT_FILE);
+    if kept_file.exists() {
+        let mut kept: Vec<Kept> = crate::services::read_json(&kept_file);
+        kept.retain(|k| !url_matches_origin(&k.gateway, &hub_key) && !relay_matches_origin(&k.relay, &hub_key));
+        if kept.is_empty() {
+            match std::fs::remove_file(&kept_file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        } else {
+            crate::services::write_json(&kept_file, &kept)?;
+        }
+    }
+    let doors_file = dir.join(DOORS_FILE);
+    if doors_file.exists() {
+        let mut doors: Vec<DoorKept> = crate::services::read_json(&doors_file);
+        doors.retain(|d| !url_matches_origin(&d.gateway, &hub_key));
+        if doors.is_empty() {
+            match std::fs::remove_file(&doors_file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        } else {
+            crate::services::write_json(&doors_file, &doors)?;
+        }
+    }
+    Ok(())
+}
+
+/// Drop in-memory notification, signal, and sender state for a forgotten hub origin.
+pub fn drop_state_for_hub(notify: &NotifyState, signals: &SignalState, senders: &SenderState, origin: &Url) {
+    let hub_key = crate::services::origin_key(origin);
+    notify.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|e| {
+        !e.gateway.as_deref().is_some_and(|g| url_matches_origin(g, &hub_key)) && !relay_matches_origin(&e.relay, &hub_key)
+    });
+    signals.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| {
+        !url_matches_origin(&s.gateway, &hub_key) && !s.relay.as_deref().is_some_and(|r| relay_matches_origin(r, &hub_key))
+    });
+    senders.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| match s {
+        SenderEntry::Door(d) => !url_matches_origin(&d.gateway, &hub_key) && d.origin != hub_key,
+        SenderEntry::Hub(h) => !url_matches_origin(&h.gateway, &hub_key) && h.origin != hub_key,
+    });
+}
+
 /// The phone's push state: the distributors installed (ntfy, …), the one in use, whether it gave an endpoint, the
 /// fallback listener's switch, the gateways registered with, and the senders the last `notify_senders` kept (Settings
 /// lists them, with Send test). Desktop: `{ available: false }`.
