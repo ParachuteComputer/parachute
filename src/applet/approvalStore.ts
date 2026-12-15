@@ -156,7 +156,8 @@ export async function approvalFor(s: Subject, code: string, scope: string | ((pi
 
 /** Sign (on this device, after its unlock) and write an approval of this exact code, or with `approved: false` the
  *  taking back of one. Throws when it can't be signed (no key, the unlock cancelled, a wrong passcode); `written`
- *  says whether it reached the home vault. */
+ *  says whether it reached the home vault. `signed` is told between the two: once it is, this never throws, so a
+ *  caller that only needs the signature goes on from there and lets the write finish behind it (`allowSigned`). */
 export async function signApproval(o: { subject: Subject; name: string; approved: boolean; code: string; scope: string; face?: string[]; passcode?: string | null; runs?: "sealed" | "approved-code"; vaults?: readonly VaultRef[] | null; circles?: readonly string[] | null;
   /** Told as soon as it is signed, before it is written to the home vault (a pick holds here at once). */ signed?: (c: Content) => void }): Promise<{ ev: SignedEvent; written: boolean }> {
   const home = homeVault();
@@ -172,6 +173,18 @@ export async function signApproval(o: { subject: Subject; name: string; approved
   const written = await writeApproval(home, o.subject, o.name, ev).then(() => true, () => false);
   return { ev, written };
 }
+
+/** Allow on a card: over as soon as the approval is signed (it holds on this device from then), with the write to the
+ *  home vault going on behind it. `written` settles when that write does: false when the home couldn't take it (this
+ *  device keeps its Allow; the others ask for themselves). Throws as `signApproval` does, when it wasn't signed. */
+export function allowSigned(o: Omit<Parameters<typeof signApproval>[0], "signed">): Promise<{ content: Content; written: Promise<boolean> }> {
+  return new Promise((done, fail) => {
+    const all = signApproval({ ...o, signed: (content) => done({ content, written: all.then((r) => r.written, () => false) }) });
+    all.catch(fail);
+  });
+}
+/** What the person reads when an Allow held here but its record didn't reach the home vault. */
+export const ALLOW_NOT_KEPT = "Allowed on this device. Your other devices will ask for themselves: the approval couldn't be saved to your main vault.";
 
 /** Revoke, wherever the person taps it (the applet's menu, Settings): whatever happens next, this device doesn't allow
  *  the applet again from an approval made before now; and on a device with the person's key the approval is taken back

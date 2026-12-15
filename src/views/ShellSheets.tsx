@@ -4,13 +4,15 @@
 import { useSheetBack } from "../shell/nativeBack";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SecretView } from "../services/native";
-import type { Shell } from "../services/broker";
+import type { Allowance, Shell } from "../services/broker";
 import { onScreen } from "../shell/appDeps";
 import { useSettledPress } from "../ui/press";
 
 /** A question the shell asks over an applet, in its own words, before something the applet can't take back for the
  *  person (Vault's publish, revoke, read only: applet/modules/vaults.ts). The applet can't draw it or answer it. */
-export type Confirm = { title: string; body: string; act: string };
+export type Confirm = { title: string; body: string; act: string;
+  /** What it is, said first (Rust's own title of a checked card). */ lead?: string;
+  /** Text shown as it is, in its own box (a bot's message, about to be sent). */ quote?: string };
 type Confirming = Confirm & { done: (yes: boolean | null) => void };
 
 function ConfirmSheet({ c }: { c: Confirming }) {
@@ -23,7 +25,9 @@ function ConfirmSheet({ c }: { c: Confirming }) {
     <div className="sheet-scrim sheet-over-frames" role="presentation">
       <section className="sheet" role="dialog" aria-modal="true" aria-label={c.title}>
         <h2>{c.title}</h2>
+        {c.lead && <p><strong>{c.lead}</strong></p>}
         <p>{c.body}</p>
+        {c.quote && <p className="trust-key"><code style={{ whiteSpace: "pre-wrap" }}>{c.quote}</code></p>}
         <div className="grant-actions">
           <button ref={cancel} type="button" className="quiet-button" onClick={() => c.done(false)}>Cancel</button>
           <button type="button" className="primary" {...press.bind} onClick={(e) => { if (press.counts(e)) c.done(true); }}>{c.act}</button>
@@ -121,20 +125,32 @@ function TrustSheet({ t }: { t: Trusting }) {
   );
 }
 
-/** A tap in this applet now, each tap good for one call: live user activation with the focus in its own frame, and none
- *  spent in the last few seconds (an activation lasts that long, and one tap must not pay for several approvals): "again"
- *  when that is all that's missing, so the person reads "tap again in a moment", not "needs your tap". */
-export function useTapOnce(frame: () => HTMLIFrameElement | null) {
-  const spent = useRef(-Infinity);
-  return useCallback((): boolean | "again" => {
+/** How long a tap lasts: the browser's user activation, and so one tap's allowance. */
+const TAP_MS = 5000;
+
+/** The taps in this applet, each good for one approve and one card deny (docs/design/KEYRING.md "Approving inside an
+ *  applet"). `tap`: live user activation with the focus in its own frame, while its screen is in front. `true`: a fresh
+ *  tap, used up now. "spent": that tap paid for a call a moment ago, so the shell's own sheet asks (the person's press
+ *  on it pays). "again": the same, just after the person said no (a Cancel on a shell sheet, a cancelled unlock), when
+ *  nothing may ask again for the tap's few seconds. `pressed`: a press on a shell sheet, or a cancelled unlock
+ *  (`no`): it is a new activation of the page, which must not pass as a fresh tap in the applet. */
+export function useTaps(frame: () => HTMLIFrameElement | null) {
+  const spent = useRef<Record<Allowance, number>>({ approve: -Infinity, deny: -Infinity });
+  const shut = useRef(-Infinity);
+  const tap = useCallback((allowance: Allowance = "approve"): boolean | "spent" | "again" => {
     const active = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
     const f = frame();
     if (!active || !f || !onScreen(f) || document.activeElement !== f) return false;
     const t = performance.now();
-    if (t - spent.current < 5000) return "again";
-    spent.current = t;
-    return true;
+    if (t - spent.current[allowance] >= TAP_MS) { spent.current[allowance] = t; return true; }
+    return t - shut.current < TAP_MS ? "again" : "spent";
   }, [frame]);
+  const pressed = useCallback((no: boolean) => {
+    const t = performance.now();
+    spent.current = { approve: t, deny: t };
+    if (no) shut.current = t;
+  }, []);
+  return { tap, pressed };
 }
 
 const until = (s: number) => new Date(s * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -167,9 +183,10 @@ function SecretSheet({ asking, onDone }: { asking: Asking; onDone: (v: string | 
   );
 }
 
-/** The shell's half of an applet's approvals: its tap, its secret sheet, its line. `ui` goes over the frame. */
+/** The shell's half of an applet's approvals: its tap, its sheets, its line. `ui` goes over the frame. Every press on
+ *  one of these sheets restarts the tap's few seconds (`pressed`), and a Cancel shuts the sheets for them. */
 export function useShellSheets(frame: () => HTMLIFrameElement | null) {
-  const tap = useTapOnce(frame);
+  const { tap, pressed } = useTaps(frame);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [trusting, setTrusting] = useState<Trusting | null>(null);
   const [coding, setCoding] = useState<Coding | null>(null);
@@ -188,7 +205,7 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null) {
       // one at a time, and never for a screen that is hidden (kept running, shell/kept.tsx): it would wait there unseen
       const f = frame();
       if (open.current || !f || !onScreen(f)) { done(null); return; }
-      const a = { view, done: (x: string | null) => { open.current = null; setAsking(null); done(x); } };
+      const a = { view, done: (x: string | null) => { open.current = null; setAsking(null); pressed(x === null); done(x); } };
       open.current = a;
       setAsking(a);
     }),
@@ -196,17 +213,27 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null) {
     trust: ({ applet, key }) => new Promise((done) => {
       const f = frame();
       if (open.current || !f || !onScreen(f)) { done(null); return; }
-      const t = { applet, key, done: (x: string | null) => { open.current = null; setTrusting(null); done(x); } };
+      const t = { applet, key, done: (x: string | null) => { open.current = null; setTrusting(null); pressed(x === null); done(x); } };
       open.current = t;
       setTrusting(t);
     }),
     passcode: ({ what, wrong }) => new Promise((done) => {
       const f = frame();
       if (open.current || !f || !onScreen(f)) { done(null); return; }
-      const c = { what, wrong, done: (x: string | null) => { open.current = null; setCoding(null); done(x); } };
+      const c = { what, wrong, done: (x: string | null) => { open.current = null; setCoding(null); pressed(x === null); done(x); } };
       open.current = c;
       setCoding(c);
     }),
+    // a second approval (or denial) inside one tap's few seconds: the shell's own question, in its words and Rust's
+    another: ({ applet, act, lead, what, quote }) => new Promise((done) => {
+      const f = frame();
+      if (open.current || !f || !onScreen(f)) { done("busy"); return; }
+      const c: Confirming = { title: `Another ${act === "Deny" ? "denial" : "approval"} from ${applet}`, lead, body: what, quote, act,
+        done: (x) => { open.current = null; setConfirming(null); pressed(x !== true); done(x === true ? "yes" : "no"); } };
+      open.current = c;
+      setConfirming(c);
+    }),
+    cancelled: () => pressed(true),
   };
   /** The shell's own yes or no, over a screen the person is looking at, after their tap in it (one tap, one question). */
   const confirm = (q: Confirm): Promise<"yes" | "no" | "untapped"> => new Promise((done) => {
@@ -214,14 +241,14 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null) {
     if (open.current || !f || !onScreen(f)) { done("no"); return; }
     // a live tap is enough: the sheet itself is the one answer (a tap spent on an earlier one doesn't make it wait)
     if (tap() === false) { done("untapped"); return; }
-    const c: Confirming = { ...q, done: (x) => { open.current = null; setConfirming(null); done(x === true ? "yes" : "no"); } };
+    const c: Confirming = { ...q, done: (x) => { open.current = null; setConfirming(null); pressed(x !== true); done(x === true ? "yes" : "no"); } };
     open.current = c;
     setConfirming(c);
   });
   /** Show a key's secret once, over the screen; resolves when the person is done with it. */
   const reveal = (r: Reveal): Promise<void> => new Promise((done) => {
     revealRef.current?.done();
-    const x: Revealing = { ...r, done: () => { if (revealRef.current === x) { revealRef.current = null; setRevealing(null); } done(); } };
+    const x: Revealing = { ...r, done: () => { if (revealRef.current === x) { revealRef.current = null; setRevealing(null); } pressed(false); done(); } };
     revealRef.current = x;
     setRevealing(x);
   });

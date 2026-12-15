@@ -142,6 +142,7 @@ export default function ApprovalsProbe() {
             return (
               <div key={e.id} role="group" aria-label="Uni asks for a secret">
                 <p>{e.content}</p>
+                {errs[e.id] && <p role="alert">{errs[e.id]}</p>}
                 {done[e.id] ? <p>{done[e.id]}</p> : <Button onClick={() => void giveSecret(e)}>Give it…</Button>}
               </div>
             );

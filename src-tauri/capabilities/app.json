@@ -49,6 +49,7 @@
     "allow-svc-card-view",
     "allow-svc-card-trust",
     "allow-svc-card-answer",
+    "allow-svc-card-summary",
     "allow-svc-card-sent",
     "allow-svc-secret-view",
     "allow-svc-secret-send",

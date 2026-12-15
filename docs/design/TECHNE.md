@@ -168,7 +168,7 @@ file can't list each person's circles. So:
   says: read, in the circles ticked. When the applet also declares a server, a stressed line says *What it reads on
   Techne, the circles you tick too, could reach mail.example*. The declaration is part of the grant's key (`grantKey`) and the asks' hash, only when declared,
   so every grant and approval made before holds.
-- **The first write** of a capability needs a **tap in the applet** (as an approval does, `useTapOnce`), then the
+- **The first write** of a capability needs a **tap in the applet** (as an approval does, `useTaps`), then the
   shell's own sheet: *«Techne» wants to post as you on Techne. In the circles you ticked at techne.computer, using your
   Techne account. It can delete only what it posted. Once you allow it, it does this without asking again. Take it back any time in Settings → Applets.*
   **Cancel** / **Allow from now on**. Without a tap the call is refused, so an applet can't raise the sheet on its own.
