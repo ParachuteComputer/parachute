@@ -92,6 +92,25 @@ function Taps() {
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it
   // is in front of the person is seen)
   useEffect(() => { let off = () => {}; void import("../services/signals").then((s) => { off = s.startSignals(); }); return () => off(); }, []);
+  // the inbox (services/inbox.ts): this person's notifications across their vaults, live from the start; on the desktop
+  // app a toast for a new one (services/toasts.ts), and its click opens the target. One that arrives for what is on
+  // screen, with the window in front, is seen: marked read, no toast
+  const navigate = useNavigate();
+  const navRef = useRef(navigate);
+  navRef.current = navigate;
+  useEffect(() => {
+    let off = () => {}, gone = false;
+    void Promise.all([import("../services/inbox"), import("../services/toasts")]).then(([inbox, toasts]) => {
+      if (gone) return;
+      const stopInbox = inbox.startInbox();
+      const seen = inbox.book.onEvent((e) => {
+        if (e.kind === "new" && toasts.inFront(e.notice, { href: `${window.location.pathname}${window.location.search}`, focused: document.hasFocus(), visible: document.visibilityState === "visible" })) void inbox.markRead(e.notice);
+      });
+      const stopToasts = inShell() ? toasts.startToasts((href, n) => { void inbox.markRead(n); if (href) navRef.current(href); }) : () => {};
+      off = () => { stopInbox(); seen(); stopToasts(); };
+    });
+    return () => { gone = true; off(); };
+  }, []);
   const inApplet = /^\/v\/([^/]+)\/a\/([^/]+)$/.exec(location.pathname);
   // an address that doesn't decode is no applet's (a link from outside can say anything): never a throw here, which
   // would take every screen down with it, Settings too

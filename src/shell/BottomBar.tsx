@@ -25,6 +25,7 @@ import { fromTab } from "./placeMotion";
 import { Glyph } from "../ui/Glyph";
 import { madeLine, notNow, pinNew, useNewPlaces, type NewPlace } from "./newApplets";
 import { stepNow } from "../ui/history";
+import InboxSheet, { BELL, useInboxCount } from "./InboxSheet";
 
 /** A tap on the place you are in: its top, with no step added (docs/NAVIGATION.md, rule 1). An applet's own screens
  *  close (they are steps of its entry: Back goes through them, so the person's way back is the same), and the screen
@@ -55,8 +56,11 @@ export default function BottomBar() {
   const [askedMember, setAskedMember] = useState<{ entry: Entry; index: number; group: string; first: boolean; last: boolean } | null>(null);
   // the group whose panel is open (a phone's), and its spot, which takes focus back when it closes
   const [opened, setOpened] = useState<{ index: number; anchor: HTMLElement } | null>(null);
+  // the inbox's sheet (InboxSheet.tsx), opened by the bell
+  const [inbox, setInbox] = useState(false);
+  const bell = useRef<HTMLButtonElement>(null);
   const wide = useWide();
-  useEffect(() => { setAsked(null); setAskedNew(null); setAskedApp(null); setAskedGroup(null); setAskedMember(null); setOpened(null); }, [pathname]);
+  useEffect(() => { setInbox(false); setAsked(null); setAskedNew(null); setAskedApp(null); setAskedGroup(null); setAskedMember(null); setOpened(null); }, [pathname]);
   useEffect(() => { if (wide) setOpened(null); }, [wide]);
   // a phone's bar scrolls sideways when full: the place you are in is brought into view, clear of the held Applets and
   // Settings (a start, or the hub's page coming back, opens it scrolled to its left end)
@@ -106,8 +110,8 @@ export default function BottomBar() {
     <>
       <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => {
         const tab = (e.target as Element).closest(".home-bar-place");
-        // a group's spot opens its panel: no place of its own to be at the top of
-        if (!tab || tab.classList.contains("home-bar-groupspot")) return;
+        // a group's spot opens its panel, the bell its sheet: no place of their own to be at the top of
+        if (!tab || tab.classList.contains("home-bar-groupspot") || tab.classList.contains("home-bar-inbox")) return;
         // the place you are in: its top, not another step (a plain tap; a modifier opens a new tab, as any link)
         const m = e as React.MouseEvent;
         // (the shell's own places, Applets and Settings, are at their top only at their own address: lit for an applet
@@ -139,6 +143,7 @@ export default function BottomBar() {
           <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined} data-for-applet={inApplet || undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
+          <Bell ref={bell} open={inbox} onOpen={() => setInbox((o) => !o)} />
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" || pathname.startsWith("/settings/") ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
@@ -160,8 +165,22 @@ export default function BottomBar() {
       {askedGroup && opened === null && (() => { const sp = bar.spots.find((x) => x.kind === "group" && x.index === askedGroup.index); return sp && sp.kind === "group"
         ? <GroupSheet group={sp.group} index={sp.index} first={movable[0] === `g${sp.index}`} last={movable.at(-1) === `g${sp.index}`} onClose={() => setAskedGroup(null)} /> : null; })()}
       {askedMember && <MemberSheet entry={askedMember.entry} face={faceOf(askedMember.entry)} index={askedMember.index} group={askedMember.group} first={askedMember.first} last={askedMember.last} onClose={() => { setAskedMember(null); setOpened(null); }} />}
+      {inbox && <InboxSheet onClose={() => { setInbox(false); bell.current?.focus(); }} />}
       {askedNew && <NewSheet place={askedNew} canPin={!bundle.live} onClose={() => setAskedNew(null)} />}
     </>
+  );
+}
+
+/** The inbox's bell: the shell's own, held with Applets and Settings. Its count is what is unread across the person's
+ *  vaults and what doors count; nothing else. A phone shows the mark alone (its name is read out). */
+function Bell({ ref, open, onOpen }: { ref: React.Ref<HTMLButtonElement>; open: boolean; onOpen: () => void }) {
+  const count = useInboxCount();
+  return (
+    <button ref={ref} type="button" className="home-bar-place home-bar-inbox" aria-haspopup="dialog" aria-expanded={open} onClick={onOpen}>
+      <span className="home-bar-glyph" aria-hidden="true"><Glyph g={BELL} /></span>
+      {count > 0 && <span className="home-bar-badge" aria-hidden="true">{count > 99 ? "99+" : count}</span>}
+      <span className="home-bar-name">Inbox</span>{count > 0 && <span className="sr-only">, {count} new</span>}
+    </button>
   );
 }
 
