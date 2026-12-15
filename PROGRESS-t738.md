@@ -17,5 +17,13 @@ own files so the PR merges cleanly: this file and walkthrough/t738/WALKTHROUGH.m
 4. vitest vaultReading.test.tsx (red with vault.tsx reverted; the redraw case red with the watcher off); e2e
    vaultpage.spec.ts (red on next: columns 36px, no Copy, no caption); after shots; walkthrough/t738/WALKTHROUGH.md.
 
-## Next
-- Independent review, fix, final checks, PR.
+5. Review rounds 1–3 (cap reached): T-593's e2e/vaultreading.spec.ts restored (it had been overwritten; the new spec
+   is e2e/vaultpage.spec.ts); embeds matched as the Note draws them; re-read on outbox sends; no article cap; plain
+   file words; failed open said. PR #408 opened against next.
+
+## Open
+- vaults.attachments answers from a 10 s cache (src/applet/files.ts attachmentLists): a re-read just after an outbox
+  send can return the old list until the note changes or reopens.
+- The kit's own .pa-note table (other applets, the frame's NoteView) still squeezes wide tables; Vault alone is fixed.
+- Both wikilinks in the fixture lead nowhere, so the shots don't compare a live link with a missing one.
+- A tiny sliver of scrolled content shows above the sticky bar in scrolled shots (also how the bar sat before).
