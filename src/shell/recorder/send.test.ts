@@ -493,4 +493,31 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
     expect(h.log).toEqual(["put Bee course.ogg", "write", "attach one"]);
     expect(sent).toMatchObject({ single: true, of: 3, done: true });
   });
+
+  it("going on from a stored stitched file whose place was written but not noted: no second place", async () => {
+    const h = hub("# Bee course\n\n_Transcript pending._");
+    const before: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, single: true, of: 3, stored: "2026/Bee course.ogg", done: false };
+    const sent = await sendRecording(rec(3, { sent: before }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { wholeOnly: true });
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(h.log).toEqual(["attach one"]);
+    expect(sent).toMatchObject({ done: true, marked: 1 });
+  });
+
+  it("a hub that refused the stitched file for its size is remembered: a send cut off after it doesn't send it again", async () => {
+    const h = hub();
+    const put = h.io.put;
+    let n = 0;
+    h.io.put = async (b, name, type) => {
+      if (name === "Bee course.ogg") { h.log.push("413"); throw Object.assign(new Error("too large"), { status: 413 }); }
+      if (++n === 2) throw Object.assign(new Error("can't be read"), { status: 400 });
+      return put(b, name, type);
+    };
+    let last: Sent | null = null;
+    const opts = { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true };
+    await expect(sendRecording(rec(3), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { last = s; }, opts)).rejects.toThrow();
+    expect(last!.stitch).toBe(false);
+    const sent = await sendRecording(rec(3, { sent: last! }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, opts);
+    expect(h.log.filter((l) => l === "413")).toHaveLength(1);
+    expect(sent).toMatchObject({ done: true, stitch: false });
+  });
 });

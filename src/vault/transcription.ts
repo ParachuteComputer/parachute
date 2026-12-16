@@ -208,7 +208,7 @@ export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | n
  *  A hub that answers without the flag, refuses the read or answers something else says no. One out of reach
  *  (offline, no answer in time, a sign-in to renew, a hub restarting) throws: the send tries again (send.ts asks in
  *  its stepper), not sending part by part to a hub that would take it whole. */
-export async function vaultLongAudio(vaultApi: string, read: () => Promise<unknown>, ms = 5000): Promise<boolean> {
+export async function vaultLongAudio(vaultApi: string, read: () => Promise<unknown>, ms = 15000): Promise<boolean> {
   const hit = known.get(vaultApi);
   if (hit) return hit.longAudio;
   if (typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("offline");

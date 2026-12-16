@@ -91,7 +91,8 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   const was = prior?.of !== undefined && rec.parts > prior.of ? null : prior;
   const diarize = to.diarize !== undefined ? to.diarize : prior?.diarize;
   const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, ...(diarize !== undefined ? { diarize } : {}), done: false,
-    ...(was?.marked ? { marked: was.marked } : {}), ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}) };
+    ...(was?.marked ? { marked: was.marked } : {}), ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}),
+    ...(was?.stitch === false ? { stitch: false } : {}) };
   // to a hub that transcribes long audio itself (`long_audio`), a recording of more than one part goes as one stitched
   // file on Stop (`whole()`), its words asked as one file's (`of`: how many parts it held); nothing while it records.
   // A stitched send goes on as it began; one stitched and on the record that has more parts since (recovered late) is
@@ -99,7 +100,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   const stitching = !!was && rec.parts > 1 && (was.of !== undefined || was.stitch === true);
   const begun = !!was && !stitching && (was.parts.length > 0 || !!was.stored || !!was.marked);
   // (asked only when it decides something, with the send's own patience: a hub out of reach is asked again)
-  const longAudio = !stitching && !begun && (upTo !== undefined ? until > 0 : rec.parts > 1)
+  const longAudio = !stitching && !begun && sent.stitch !== false && (upTo !== undefined ? until > 0 : rec.parts > 1)
     ? await step("asking the vault", typeof wholeOnly === "function" ? wholeOnly : async () => wholeOnly) : false;
   if (upTo !== undefined && (stitching || longAudio)) {
     // (the record it goes to noted, as one file: the note keeps the place it was made with until Stop)
@@ -107,7 +108,6 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
     await keep(planned);
     return planned;
   }
-  let refused = false;
   if (rec.state === "done" && (stitching || longAudio)) {
     const one = await sendStitched();
     if (one) return one;
@@ -127,7 +127,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
           if (!f) return null;
           type = f.type;
           at = await step("the recording", () => io.put(f.bytes, `${base}.${EXT[f.type] ?? "ogg"}`, f.type).then((u) => u.path, tooBig));
-          if (!at) { refused = true; return null; }
+          if (!at) { sent.stitch = false; return null; }
         }
         const path = at;
         await note({ stored: path });
@@ -135,6 +135,8 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
           await step("writing the record", async () => {
             for (let k = 0; ; k++) {
               const now = await io.read();
+              // (going on from a stored file: a place written then, cut off before it was noted, is this file's)
+              if (was?.of !== undefined && now.content.includes(PENDING_ONE)) return;
               const body = now.content.includes(pendingMark(0)) ? now.content.replace(pendingMark(0), PENDING_ONE)
                 : now.content.trim() ? `${now.content.replace(/\s+$/, "")}\n\n${PENDING_ONE}` : PENDING_ONE;
               try { await io.write(body, now.updatedAt); return; } catch (e) { if (!conflict(e) || k >= 3) throw e; }
@@ -225,7 +227,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   }
   if (rec.state !== "done") return sent;
   // the one file the vault keeps: stored (noted), then onto the record with no words asked (they came by the parts)
-  if (whole && !refused && rec.parts > 1 && !sent.wholeOn) {
+  if (whole && sent.stitch !== false && rec.parts > 1 && !sent.wholeOn) {
     const on = sent.whole;
     if (on && await step("reading the record", () => io.attached(on))) sent.wholeOn = true;
     else {

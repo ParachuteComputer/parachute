@@ -5,7 +5,7 @@ import { clientFor, hubFetchFor, refreshOnce, versionsOf } from "../client";
 import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
 import { bareName, extensionFor, mediaType } from "../../applet/files";
-import { statusOf } from "../../applet/upload";
+import { statusOf, UploadError } from "../../applet/upload";
 import { diarizeHint, vaultLongAudio } from "../transcription";
 import { CAPTURE_RECORDINGS, recordingSource } from "../../shell/recorder/forApplet";
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../../shell/recorder/send";
@@ -137,7 +137,9 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
         return { status: 201, body: { parts: sent.parts.length } };
       } catch (e) {
-        const cause = lastErr ?? e;
+        // (the hub's own answer when a step to it gave up; else what failed here, such as a part read on the device:
+        // an answer passed over before, like a 413 for the stitched file, isn't its cause)
+        const cause = e instanceof UploadError ? lastErr ?? e : e;
         const status = statusOf(cause) || ((cause as { name?: string })?.name === "VaultNotFoundError" ? 404 : 0);
         return { status, body: { message: cause instanceof Error ? cause.message : String(cause) } };
       } finally {

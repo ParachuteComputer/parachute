@@ -173,4 +173,25 @@ describe("outbox hub attachRecording with long_audio (T-701)", () => {
     expect(ans.status).toBe(502);
     expect(work).toEqual([]);
   });
+
+  it("a stitched file refused for its size, then a part that can't be read on the device: not taken as the hub refusing it", async () => {
+    const { hubFor } = await import("./hub");
+    mockClient.mockReturnValue({
+      vaultBaseUrl: "https://hub.example/vault/cap",
+      vaultInfo: async () => ({ name: "cap", transcription: { enabled: true, long_audio: true } }),
+      getNote: async (id: string) => ({ id, path: "x", content: "", updatedAt: "v1" }),
+      updateNote: async () => ({ id: "n1", updatedAt: "v2" }),
+      uploadStorageFile: async (f: File) => { if (f.name === "Long talk.ogg") throw Object.assign(new Error("Upload failed (413)"), { status: 413 }); return { path: f.name }; },
+      addAttachment: async () => ({}),
+      listAttachments: async () => [],
+    } as unknown as VaultClient);
+    const rec: Rec = { id: "r1longrec", name: "Long talk", started: 1, seconds: 1200, parts: 2, bytes: 2000, type: "audio/ogg", state: "done" };
+    const backend = fakeRecorder(rec, () => {});
+    backend.part = async (_s, _id, n) => { if (n === 1) throw new Error("the part can't be read"); return { bytes: new Uint8Array([1]).buffer, type: "audio/ogg" }; };
+    setRecorderBackend(backend);
+    const item = makeItem("cap", "n1");
+    const ans = await hubFor(vaultRec("cap")).attachRecording!("n1", item.blobs![0] as never, item);
+    expect(ans.status).not.toBe(413);
+    expect(ans.body).toMatchObject({ message: "the part can't be read" });
+  });
 });
