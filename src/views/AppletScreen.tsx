@@ -68,7 +68,7 @@ import { createAudioModule, SHELL_AUDIO_MAX } from "../applet/modules/audio";
 import { deviceMediaCache } from "../vault/mediaCache";
 import { openMediaViewer } from "../shell/mediaViewerState";
 import { audioSegmentPaths, playableAudioMagicType, shellAudio } from "../shell/audioPlayer";
-import { bareName, displayNameOfPath, fileKind, mediaType } from "../applet/files";
+import { bareName, displayNameOfPath, fileKind, mediaType, pickMaxBytes } from "../applet/files";
 import { canVaultsReadRecord } from "../applet/tiers";
 import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
@@ -1053,7 +1053,7 @@ export default function AppletScreen() {
     })))(rec),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
-      { pick: (accept, multiple, camera) => device.pick(accept, multiple, undefined, undefined, camera), choose: async (accept, multiple, camera) => (await device.choose(accept, multiple, camera)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
+      { pick: (accept, multiple, camera) => device.pick(accept, multiple, pickMaxBytes(accept, entry.services.some((s) => s.kind === "nostr-relay" && s.media)), undefined, camera), choose: async (accept, multiple, camera) => (await device.choose(accept, multiple, camera)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
     createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)

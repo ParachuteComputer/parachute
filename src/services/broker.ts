@@ -8,17 +8,26 @@ import { verifyEvent } from "nostr-tools/pure";
 import * as nip19 from "nostr-tools/nip19";
 
 export class BrokerError extends Error {
-  constructor(public code: "not_granted" | "out_of_scope" | "bad_params" | "failed", message?: string) { super(message ?? code); }
+  constructor(public code: "not_granted" | "out_of_scope" | "bad_params" | "too_large" | "failed", message?: string) { super(message ?? code); }
 }
 
-export const toB64 = (b: Uint8Array): string => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
-export const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export const toB64 = (b: Uint8Array): string => {
+  const parts: string[] = [];
+  for (let i = 0; i < b.length; i += 0x8000) parts.push(String.fromCharCode(...b.subarray(i, i + 0x8000)));
+  return btoa(parts.join(""));
+};
+export const fromB64 = (s: string): Uint8Array => {
+  const raw = atob(s);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+};
 
 /** What goes back to the frame on its own: relay events (batched) and connection status. */
 export type Emit = (event: "services.events" | "services.status", data: unknown) => void;
 type Pending = { events: SignedEvent[]; eose: boolean };
 
-const BATCH_MS = 50, BATCH_MAX = 200, IN_FLIGHT_MAX = 50 * 1024 * 1024;
+const BATCH_MS = 50, BATCH_MAX = 200, IN_FLIGHT_MAX = 250 * 1024 * 1024;
 
 /** Which of a tap's two allowances a call takes: an approve (a card, a held send, a join, a bot's message, trust, a
  *  secret), or a card's deny. One tap pays for one of each, so a deny is never held up by an approve a moment ago. */
@@ -274,8 +283,8 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
     return ev;
   }
 
-  const bytesIn = (n: number) => {
-    if (n > LIMITS.bytes) throw new BrokerError("bad_params", "at most 25 MB");
+  const bytesIn = (n: number, max = LIMITS.bytes) => {
+    if (n > max) throw new BrokerError("too_large", `at most ${Math.round(max / (1024 * 1024))} MB`);
     if (inFlight + n > IN_FLIGHT_MAX) throw new BrokerError("failed", "too much is on its way");
     inFlight += n;
     return () => { inFlight -= n; };
@@ -415,13 +424,13 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       const s = relayOf(p.service);
       if (!s.media) throw new BrokerError("not_granted", "it didn't declare media there");
       if (typeof p.type !== "string" || !/^[a-z]+\/[a-z0-9.+-]{1,80}$/i.test(p.type)) throw new BrokerError("bad_params", "a type is like image/png");
-      const release = bytesIn(p.bytes.byteLength);
+      const release = bytesIn(p.bytes.byteLength, LIMITS.mediaBytes);
       try { await opened; return await native.upload(session, s.id, toB64(new Uint8Array(p.bytes)), p.type, p.fit === true); } finally { release(); }
     },
 
     /** A picture or recording without its hidden metadata, for an applet about to share it: its own choice (media.rs). */
     async cleanImage(p: { bytes: ArrayBuffer }) {
-      const release = bytesIn(p.bytes.byteLength);
+      const release = bytesIn(p.bytes.byteLength, LIMITS.mediaBytes);
       try {
         const b = fromB64(await native.cleanImage(toB64(new Uint8Array(p.bytes))));
         return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);

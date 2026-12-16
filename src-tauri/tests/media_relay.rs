@@ -955,3 +955,54 @@ fn a_last_fragment_pointing_far_past_an_open_ended_mdat_is_damage() {
     raw[last + 12..last + 16].copy_from_slice(&0x7fff_0000u32.to_be_bytes());
     assert_eq!(clean(raw).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
 }
+
+/// Patch v0 `mvhd`, `tkhd`, and `mdhd` durations inside `voice_memo.m4a` to simulate a `secs`-long recording.
+fn m4a_with_duration(secs: u32) -> Vec<u8> {
+    let mut raw = fixture("voice_memo.m4a");
+    let mvhd = raw.windows(4).position(|w| w == b"mvhd").unwrap();
+    assert_eq!(raw[mvhd + 4], 0, "v0 mvhd");
+    let movie_ts = u32::from_be_bytes(raw[mvhd + 16..mvhd + 20].try_into().unwrap());
+    let movie_dur = secs * movie_ts;
+    raw[mvhd + 20..mvhd + 24].copy_from_slice(&movie_dur.to_be_bytes());
+    let tkhd = raw.windows(4).position(|w| w == b"tkhd").unwrap();
+    assert_eq!(raw[tkhd + 4], 0, "v0 tkhd");
+    raw[tkhd + 24..tkhd + 28].copy_from_slice(&movie_dur.to_be_bytes());
+    let mdhd = raw.windows(4).position(|w| w == b"mdhd").unwrap();
+    assert_eq!(raw[mdhd + 4], 0, "v0 mdhd");
+    let audio_ts = u32::from_be_bytes(raw[mdhd + 16..mdhd + 20].try_into().unwrap());
+    let audio_dur = secs * audio_ts;
+    raw[mdhd + 20..mdhd + 24].copy_from_slice(&audio_dur.to_be_bytes());
+    raw
+}
+
+#[test]
+fn long_m4a_voice_notes_up_to_3_hours_pass_clean_and_relay_structure_checks() {
+    // At 600 s (pinned buzz-media 5669fdcb's default cap), full relay validation succeeds end-to-end.
+    let at_600 = clean(m4a_with_duration(600)).unwrap();
+    let meta = relay_takes_mp4(&at_600).unwrap();
+    assert!(meta.has_audio);
+    assert!((meta.duration_secs - 600.0).abs() < 0.01, "600s: got {}", meta.duration_secs);
+
+    // At 35 min (2100 s) and 2h59m59s (10799 s), clean succeeds, strips metadata, preserves AAC bytes,
+    // and passes every structural/codec/metadata check in pinned buzz-media (which only stops at its
+    // hardcoded 600 s cap; live/staged Buzz runs BUZZ_MAX_VIDEO_DURATION_SECS=10800).
+    for secs in [2_100u32, 10_799] {
+        let raw = m4a_with_duration(secs);
+        let cleaned = clean(raw.clone()).unwrap_or_else(|e| panic!("{secs}s refused: {e}"));
+        assert_eq!(&cleaned[4..8], b"ftyp", "{secs}s starts with ftyp");
+        for gone in [&b"+40.0150"[..], b"Voice note", b"New Recording", b"2026-12-08", b"Lavf", b"udta", b"meta"] {
+            assert!(!cleaned.windows(gone.len()).any(|w| w == gone), "{secs}s: {:?} survived", String::from_utf8_lossy(gone));
+        }
+        let (before, after) = (mdat_bytes(&raw), mdat_bytes(&cleaned));
+        assert!(after.len() > before.len() && after.ends_with(&before), "{secs}s: AAC bytes preserved");
+        let relay_err = relay_takes_mp4(&cleaned).unwrap_err();
+        assert!(
+            relay_err.contains("duration exceeds 600 seconds"),
+            "{secs}s: expected only pinned 600s cap, got: {relay_err}"
+        );
+    }
+
+    // Over 3 hours (10801 s) is refused client-side naming "3 hours".
+    let err = clean(m4a_with_duration(10_801)).unwrap_err();
+    assert!(err.contains("3 hours"), "expected '3 hours' in refusal: {err}");
+}

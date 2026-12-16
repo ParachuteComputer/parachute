@@ -127,13 +127,19 @@ pub const DOOR_HEADER: &str = "x-parachute-door";
 /// Paths nothing is signed for, on any origin: a hub's account, its sign-in door and its vaults.
 pub const HUB_PATHS: [&str; 3] = ["/account", "/api/auth", "/vault"];
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
+/// A media file carried through `services.cleanImage`, `services.upload`, or `services.media` (200 MB: covers
+/// 3 hours of 128 kbps stereo AAC at ~173 MB while staying within WebView IPC/base64 limits).
+pub const MAX_MEDIA_BYTES: usize = 200 * 1024 * 1024;
 pub const MAX_CONTENT: usize = 64 * 1024;
 pub const MAX_PRIVATE_TEXT: usize = 32 * 1024;
 pub const MAX_TOKEN: usize = 4096;
 pub const LOG_LINES: usize = 500;
 const MAX_SERVICES: usize = 6;
-/// A file of up to 25 MB on a phone's connection takes longer than a request's 30 seconds.
-const MEDIA_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a media transfer may take, start to end: two minutes, then eight seconds a MB (about 1 Mbit/s), so a
+/// 3-hour recording (~173 MB) on a phone's slow uplink isn't cut off; a request's own 30 seconds would.
+fn media_timeout(bytes: usize) -> Duration {
+    Duration::from_secs(120 + 8 * (bytes as u64).div_ceil(1024 * 1024))
+}
 const MAX_SESSIONS: usize = 256;
 const PRIVATE_KIND: u16 = 30078;
 const TYPING_KIND: u16 = 20002;
@@ -887,15 +893,20 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn decode_body(b64: &str) -> Result<Vec<u8>, Refusal> {
-    if b64.len() > MAX_BYTES.div_ceil(3) * 4 + 4 {
-        return Err(no("too_large", "at most 25 MB"));
+fn decode_body_capped(b64: &str, max: usize) -> Result<Vec<u8>, Refusal> {
+    let too_large = || no("too_large", format!("at most {} MB", max / (1024 * 1024)));
+    if b64.len() > max.div_ceil(3) * 4 + 4 {
+        return Err(too_large());
     }
     let bytes = B64.decode(b64).map_err(|_| scope("a body is base64"))?;
-    if bytes.len() > MAX_BYTES {
-        return Err(no("too_large", "at most 25 MB"));
+    if bytes.len() > max {
+        return Err(too_large());
     }
     Ok(bytes)
+}
+
+fn decode_body(b64: &str) -> Result<Vec<u8>, Refusal> {
+    decode_body_capped(b64, MAX_BYTES)
 }
 
 /// What a media server's refusal means, in words, with the server's own reason when it gave one (BUD-06's `X-Reason`,
@@ -959,7 +970,7 @@ pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
     // one file at a time: a JPEG of a few hundred KB can decode to hundreds of MB, and a recording is held whole twice, so
     // an applet that loops can't make many at once
     static CLEANING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let bytes = decode_body(body_b64)?;
+    let bytes = decode_body_capped(body_b64, MAX_MEDIA_BYTES)?;
     let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this file on this device. Attach it again."))?;
     Ok(B64.encode(prepare(move || crate::media::clean(bytes)).await?))
 }
@@ -1666,11 +1677,12 @@ impl Broker {
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        let given = std::sync::Arc::new(decode_body(body_b64)?);
+        let mut bytes = decode_body_capped(body_b64, MAX_MEDIA_BYTES)?;
+        // the bytes given, kept for a picture made smaller; only with `fit`, so a long recording is held once, not twice
+        let given = fit.then(|| std::sync::Arc::new(bytes.clone()));
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
         let server = Self::server_tag(&call.service.origin);
-        let mut bytes = given.to_vec();
         let mut side = 1.0;
         let mut steps = 0u32;
         let (hash, auth) = loop {
@@ -1690,7 +1702,7 @@ impl Broker {
                     while smaller.is_none() && steps < SCALE_STEPS {
                         steps += 1;
                         side *= SCALE_STEP;
-                        let given = given.clone();
+                        let Some(given) = given.clone() else { break };
                         match prepare(move || crate::media::scaled(&given, side)).await? {
                             Some(b) if b.len() < bytes.len() => smaller = Some(b),
                             Some(_) => {}
@@ -1715,7 +1727,7 @@ impl Broker {
                 .header("x-sha-256", &hash)
                 .header("content-type", media_type)
                 .body(bytes.clone())
-                .timeout(MEDIA_TIMEOUT)
+                .timeout(media_timeout(bytes.len()))
                 .send()
                 .await
                 .map_err(|_| no("unreachable", "The media server didn't answer."))?;
@@ -1747,13 +1759,13 @@ impl Broker {
         self.guard(&call.hubs, &url).await?;
         let ev = blossom_event(keys, Blossom::Get, sha256, &Self::server_tag(&call.service.origin))?;
         self.log(&call, "media".into(), Some(ev.id.to_hex()), false)?;
-        let res = self.http.get(url).header("authorization", authorization(&ev)).timeout(MEDIA_TIMEOUT).send().await.map_err(|_| no("unreachable", "The media server didn't answer."))?;
+        let res = self.http.get(url).header("authorization", authorization(&ev)).timeout(media_timeout(MAX_MEDIA_BYTES)).send().await.map_err(|_| no("unreachable", "The media server didn't answer."))?;
         let status = res.status().as_u16();
         if status != 200 {
             return Err(no("failed", format!("The media server didn't give the file ({status}).")));
         }
         let media_type = res.headers().get("content-type").and_then(|v| v.to_str().ok()).filter(|t| media_type_ok(t)).unwrap_or("application/octet-stream").to_string();
-        let body = read_capped(res, MAX_BYTES).await?;
+        let body = read_capped(res, MAX_MEDIA_BYTES).await?;
         Ok(Media { media_type, body: B64.encode(body) })
     }
 
@@ -2327,6 +2339,16 @@ mod tests {
         let mut big = req("POST", "x");
         big.body = Some("A".repeat(MAX_BYTES / 3 * 4 + 100));
         assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "mail", &big).await), "too_large");
+        // media paths (clean_image, upload) allow > 25 MB (up to 200 MB) and refuse past 200 MB
+        let over_25 = vec![0u8; MAX_BYTES + 1];
+        assert!(decode_body(&B64.encode(&over_25)).is_err(), "http body still caps at 25 MB");
+        let cleaned = clean_image(&B64.encode(&over_25)).await.expect("clean_image accepts 26 MB");
+        assert_eq!(B64.decode(cleaned).unwrap().len(), MAX_BYTES + 1);
+        let over_200_b64 = "A".repeat((200 * 1024 * 1024) / 3 * 4 + 100);
+        let err = clean_image(&over_200_b64).await.unwrap_err();
+        assert_eq!((err.code, err.message.as_str()), ("too_large", "at most 200 MB"));
+        let err = b.upload(&k, "s1", "rooms", &over_200_b64, "audio/mp4", false).await.unwrap_err();
+        assert_eq!((err.code, err.message.as_str()), ("too_large", "at most 200 MB"));
         // a token service with no token sends nothing
         assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "matrix", &req("GET", "x")).await), "no_token");
         assert_eq!(code(b.media(&k, "s1", "rooms", "AB", "png").await), "out_of_scope");

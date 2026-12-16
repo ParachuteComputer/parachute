@@ -67,9 +67,12 @@ export const LIMITS = {
   /** A frame-fetch body sent as bytes beside the request (a long note's write or a batch of up to 500 records, T-476),
    *  as a `vaults.create` carries one: under the 2 MB a read answers (modules/vault.ts), so what is written can be read back. */
   maxWriteBytes: 2 * 1024 * 1024,
-  /** Bytes a `services`, `app.save` or `vault.attach` call may carry beside its 8 KB (an upload, a request's body, a
+  /** Bytes a `services.fetch`, `app.save` or `vault.attach` call may carry beside its 8 KB (a request's body, a
    *  file): docs/design/SERVICES.md, KEYRING.md. */
   maxBytes: 25 * 1024 * 1024,
+  /** Bytes a relay-media call (`services.upload`, `services.cleanImage`) may carry beside its 8 KB: up to 200 MB
+   *  (covers 3 hours of 128 kbps AAC at ~173 MB while staying within WebView IPC limits). */
+  maxMediaBytes: 200 * 1024 * 1024,
 };
 
 export type UniRequest = { uni: 1; id: string; ns: string; method: string; params: Record<string, unknown> };
@@ -129,7 +132,8 @@ export function parseEnvelope(raw: unknown): Envelope {
   // budget and capped on their own
   const params = "uni" in raw && (raw.ns === "services" || raw.ns === "app" || raw.ns === "vault" || raw.ns === "storage" || raw.ns === "saved" || raw.ns === "vaults") && plain(raw.params) ? raw.params : null;
   const bytes = params && params.bytes instanceof ArrayBuffer ? params.bytes : null;
-  if (bytes && bytes.byteLength > LIMITS.maxBytes) return bad(ERROR_CODES.tooLarge);
+  const isServiceMedia = "uni" in raw && raw.ns === "services" && (raw.method === "upload" || raw.method === "cleanImage");
+  if (bytes && bytes.byteLength > (isServiceMedia ? LIMITS.maxMediaBytes : LIMITS.maxBytes)) return bad(ERROR_CODES.tooLarge);
   // a frame fetch's body may come as bytes (UTF-8 text) instead, outside the budget and capped on its own
   // (an ArrayBuffer by its tag, as vaults.ts reads one: one made in the frame's realm is still one)
   const pfrBytes = "pfr" in raw && raw.bytes !== undefined ? raw.bytes : undefined;

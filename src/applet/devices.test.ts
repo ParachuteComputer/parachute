@@ -19,7 +19,7 @@ import { createKeptFiles, KEPT_FILES_MAX, type FilesBackend } from "../shell/kep
 import { createSavedStore } from "../shell/saved";
 import { storageFor } from "../shell/device";
 import { createVaultModule, type VaultNote } from "./modules/vault";
-import { bareName, FILE_MAX, linkOk, mediaType, parseAccept, STORAGE_MAX } from "./files";
+import { bareName, FILE_MAX, linkOk, MEDIA_FILE_MAX, mediaType, parseAccept, pickMaxBytes, STORAGE_MAX } from "./files";
 
 const m = (() => { const r = parseManifest(RECIPES); if (!r.ok) throw new Error(r.error); return r.manifest; })();
 const voiced = (() => { const r = parseManifest({ ...RECIPES, reach: ["voice"] }); if (!r.ok) throw new Error(r.error); return r.manifest; })();
@@ -103,6 +103,20 @@ describe("what the calls accept", () => {
     expect(parseEnvelope({ uni: 1, id: "a", ns: "app", method: "save", params: { name: "x", bytes: new ArrayBuffer(10), type: "text/plain" } }).kind).toBe("uni");
     expect(parseEnvelope({ uni: 1, id: "b", ns: "vault", method: "attach", params: { noteId: "x", bytes: new ArrayBuffer(10 * 1024), type: "audio/webm" } }).kind).toBe("uni");
     expect(parseEnvelope({ uni: 1, id: "c", ns: "app", method: "save", params: { name: "x", bytes: new ArrayBuffer(26 * 1024 * 1024), type: "text/plain" } })).toMatchObject({ kind: "bad", error: "too_large" });
+  });
+  it("pickMaxBytes allows up to 200 MB for audio/video or open picks by an applet with relay media, 25 MB otherwise", () => {
+    expect(FILE_MAX).toBe(25 * 1024 * 1024);
+    expect(MEDIA_FILE_MAX).toBe(200 * 1024 * 1024);
+    expect(pickMaxBytes(["audio/*"], true)).toBe(MEDIA_FILE_MAX);
+    expect(pickMaxBytes([".m4a", ".mp3"], true)).toBe(MEDIA_FILE_MAX);
+    expect(pickMaxBytes(["video/*"], true)).toBe(MEDIA_FILE_MAX);
+    expect(pickMaxBytes(["image/*", "audio/*"], true)).toBe(MEDIA_FILE_MAX);
+    expect(pickMaxBytes([], true)).toBe(MEDIA_FILE_MAX);
+    // without relay media nothing takes more than 25 MB, so a pick of sound stays at 25 MB
+    expect(pickMaxBytes(["audio/*"], false)).toBe(FILE_MAX);
+    expect(pickMaxBytes([], false)).toBe(FILE_MAX);
+    expect(pickMaxBytes(["image/*"], true)).toBe(FILE_MAX);
+    expect(pickMaxBytes([".pdf"], false)).toBe(FILE_MAX);
   });
 });
 

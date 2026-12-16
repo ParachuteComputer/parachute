@@ -249,8 +249,8 @@ bytes given (a remade picture keeps no metadata), asking again after each, so it
 needs (at most ten steps, skipping any that comes out no smaller; an animation, a GIF or a WebP isn't shrunk, and the
 server's reason is shown); any other answer, or none, and the file goes as it is. A refusal reads as words with the
 server's own reason (`X-Reason`, or the `error` in its JSON), never a bare code. NIP-11 publishes no media limits, so there is nothing to read there. Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
-kind 24242 `t=get` for that hash (with `server` and `expiration`). It never signs `t=delete` or `t=list`. At most 25 MB
-each way.
+kind 24242 `t=get` for that hash (with `server` and `expiration`). It never signs `t=delete` or `t=list`. At most 200 MB
+each way (`MAX_MEDIA_BYTES`, covering 3 hours of 128 kbps AAC while staying within WebView IPC/base64 limits).
 
 **HTTP.** Rust sends the request (`svc_http`). The URL is the declared url followed by the path as a string, never
 resolved against it (`//evil.example` stays a path); the path must not hold `\`, control characters, `#`, a raw `.` or
@@ -280,9 +280,9 @@ NIP-44 to self, so nothing a relay holds opens it), per applet and service, and 
 on this device. Rust opens it only to add the header to a request it is sending for that applet to that origin. A
 second applet declaring the same server asks for its own token.
 
-**The frame transport.** Requests stay at 8 KB, but `services.fetch` and `services.upload` may carry bytes (an
-`ArrayBuffer`, at most 25 MB, at most 50 MB in flight per frame) outside that budget; replies carry bytes the same way
-(transferred). Vault frame-fetch writes (`POST`/`PATCH` `/api/notes`, single or batch) may carry up to 2 MB of UTF-8 JSON
+**The frame transport.** Requests stay at 8 KB, but `services.fetch` may carry bytes (an `ArrayBuffer`, at most 25 MB)
+and `services.upload` / `services.cleanImage` may carry media bytes (at most 200 MB, at most 250 MB in flight per frame)
+outside that budget; replies carry bytes the same way (transferred). Vault frame-fetch writes (`POST`/`PATCH` `/api/notes`, single or batch) may carry up to 2 MB of UTF-8 JSON
 bytes beside the envelope (matching the 2 MB vault reply cap), and batch writes (`vault.createRecords` / `vault.updateRecords`)
 accept up to 500 records per call (matching core's `MAX_BATCH_SIZE`). A batch create counts **once** against the 60-reads/10 s budget (it is one hub call); a batch update counts once per 50 records (each is read and saved on its own).
 Field- or path-only vault listings (`includeBody` and `includeLinks` off) may page at up to 500 records per call; listings with
@@ -314,7 +314,7 @@ record), a server an applet talks to, a page an applet shows, other applets.
 | Code changes after the person allowed it | The code's hash is in the grant: changed code shows the card again before it runs. A changed declaration changes the grant's key. |
 | An applet posts in the person's name things they didn't write | Bounded by the card: only the kinds it declared, each named on the card, and where each goes (its rooms, or anywhere on that relay). The log shows each one. The applet gets each signed event back, so it can send it on through another service it declared: the card's "What it reads here could reach …" covers that, and a signed event says only what the card already allowed. |
 | An applet approves a credential request or answers a sealed card | Gift wraps, seals and the approval desk's kinds are on the deny list; the `t` tag of the approval key's enrollment with Uni (`uni-sealed-enroll`) is refused on any applet event. Answering Uni's cards is its own grant line, with the approval key, keys the device trusts and the device unlock: [KEYRING.md](KEYRING.md). |
-| A server redirects, sets a cookie, or floods | No redirects followed; no cookies; plain headers only; bodies capped at 25 MB; relay batches capped, a subscription that overflows is closed. |
+| A server redirects, sets a cookie, or floods | No redirects followed; no cookies; plain headers only; HTTP bodies capped at 25 MB and media at 200 MB; relay batches capped, a subscription that overflows is closed. |
 | An applet floods the shell | The frame's request and pending limits; bytes capped per call and in flight. |
 | Replay of a signed request | NIP-98 carries URL, method, body hash, nonce and time; the server checks the window (the mail gateway keeps a replay cache). |
 | A page from elsewhere in the app (a hub's sign-in, an invite's hub, a page either links to) calls the shell's commands: `key_sign_in`, `svc_sign_event`, `saved_get`… | Tauri's ACL: every command is in the app manifest (`src-tauri/build.rs`, read from `generate_handler!`) and granted only to the main window's own origin (`capabilities/app.json`, `"local": true`); the build fails when a command isn't listed. On desktop the app opens a hub's pages in a window of their own that no capability names, titled with its address (`hubwindow.rs`). Tests: `lib.rs` `only_the_apps_own_pages_reach_its_commands`, every command from a hub's origin and from a hub window; `scripts/desktop-ipc.mjs` in the real Linux webview, a hub page in each window (T-576). |

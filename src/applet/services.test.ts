@@ -216,9 +216,13 @@ describe("the frame's envelope for services", () => {
     const subs = Array.from({ length: 25 }, (_, i) => ({ sub: `s${i}`, filters: [{ kinds: [9, 5, 7, 40003, 9005], "#h": [crypto.randomUUID()], since: 1794937000 }, { kinds: [20002], "#h": [crypto.randomUUID()], since: 1794937000 }] }));
     expect(parseEnvelope({ uni: 1, id: "k1", ns: "services", method: "subscribe", params: { service: "rooms", subs } }).kind).toBe("uni");
   });
-  it("lets bytes past the request's budget, within their own", () => {
+  it("lets bytes past the request's budget, within their own (200 MB for media upload/cleanImage, 25 MB for fetch)", () => {
     expect(parseEnvelope({ uni: 1, id: "k2", ns: "services", method: "upload", params: { service: "rooms", bytes: new ArrayBuffer(1024 * 1024), type: "image/png" } }).kind).toBe("uni");
-    expect(parseEnvelope({ uni: 1, id: "k3", ns: "services", method: "upload", params: { service: "rooms", bytes: new ArrayBuffer(26 * 1024 * 1024), type: "image/png" } })).toMatchObject({ kind: "bad", error: "too_large" });
+    expect(parseEnvelope({ uni: 1, id: "k2b", ns: "services", method: "upload", params: { service: "rooms", bytes: new ArrayBuffer(30 * 1024 * 1024), type: "audio/mp4" } }).kind).toBe("uni");
+    expect(parseEnvelope({ uni: 1, id: "k2c", ns: "services", method: "cleanImage", params: { bytes: new ArrayBuffer(30 * 1024 * 1024) } }).kind).toBe("uni");
+    expect(parseEnvelope({ uni: 1, id: "k3", ns: "services", method: "upload", params: { service: "rooms", bytes: new ArrayBuffer(201 * 1024 * 1024), type: "audio/mp4" } })).toMatchObject({ kind: "bad", error: "too_large" });
+    expect(parseEnvelope({ uni: 1, id: "k3b", ns: "services", method: "cleanImage", params: { bytes: new ArrayBuffer(201 * 1024 * 1024) } })).toMatchObject({ kind: "bad", error: "too_large" });
+    expect(parseEnvelope({ uni: 1, id: "k3c", ns: "services", method: "fetch", params: { service: "mail", path: "send", method: "POST", bytes: new ArrayBuffer(26 * 1024 * 1024) } })).toMatchObject({ kind: "bad", error: "too_large" });
     // bytes ride only where a call takes them: services, app (save) and vault (attach)
     expect(parseEnvelope({ uni: 1, id: "k4", ns: "theme", method: "x", params: { bytes: new ArrayBuffer(10) } })).toMatchObject({ kind: "bad" });
   });

@@ -1003,9 +1003,18 @@ fn mvhd(source: &[u8], timescale: u32, duration: u64, next_track: u32) -> Vec<u8
     let matrix = source
         .get(tail + 16..tail + 52)
         .map_or(IDENTITY.to_vec(), <[u8]>::to_vec);
-    let mut b = vec![0u8; 12];
-    b.extend_from_slice(&timescale.to_be_bytes());
-    b.extend_from_slice(&u32::try_from(duration).unwrap_or(u32::MAX).to_be_bytes());
+    let mut b = if let Ok(d) = u32::try_from(duration) {
+        let mut v = vec![0u8; 12];
+        v.extend_from_slice(&timescale.to_be_bytes());
+        v.extend_from_slice(&d.to_be_bytes());
+        v
+    } else {
+        let mut v = vec![1, 0, 0, 0];
+        v.extend_from_slice(&[0; 16]);
+        v.extend_from_slice(&timescale.to_be_bytes());
+        v.extend_from_slice(&duration.to_be_bytes());
+        v
+    };
     b.extend_from_slice(&rate.to_be_bytes());
     b.extend_from_slice(&volume.to_be_bytes());
     b.extend_from_slice(&[0; 10]);
@@ -1019,10 +1028,20 @@ fn mvhd(source: &[u8], timescale: u32, duration: u64, next_track: u32) -> Vec<u8
 fn tkhd(source: &[u8], id: u32, duration: u64) -> Result<Vec<u8>> {
     let from = if source.first() == Some(&1) { 36 } else { 24 };
     let rest = source.get(from..from + 60).ok_or_else(damaged)?;
-    let mut b = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
-    b.extend_from_slice(&id.to_be_bytes());
-    b.extend_from_slice(&[0; 4]);
-    b.extend_from_slice(&u32::try_from(duration).unwrap_or(u32::MAX).to_be_bytes());
+    let mut b = if let Ok(d) = u32::try_from(duration) {
+        let mut v = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        v.extend_from_slice(&id.to_be_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&d.to_be_bytes());
+        v
+    } else {
+        let mut v = vec![1, 0, 0, 3];
+        v.extend_from_slice(&[0; 16]);
+        v.extend_from_slice(&id.to_be_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&duration.to_be_bytes());
+        v
+    };
     b.extend_from_slice(&rest[..10]); // reserved, layer
     b.extend_from_slice(&[0; 2]); // alternate group: there are no alternates now
     b.extend_from_slice(&rest[12..]);
@@ -1237,27 +1256,40 @@ fn still_frame_track(id: u32, movie_timescale: u32, movie_duration: u64) -> Plan
     entry[74..76].copy_from_slice(&24u16.to_be_bytes());
     entry[76..78].copy_from_slice(&0xffffu16.to_be_bytes());
     entry.extend_from_slice(&bx(b"avcC", &[STILL_AVCC]));
-    let mut head = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
-    head.extend_from_slice(&id.to_be_bytes());
-    head.extend_from_slice(&[0; 4]);
-    head.extend_from_slice(
-        &u32::try_from(movie_duration)
-            .unwrap_or(u32::MAX)
-            .to_be_bytes(),
-    );
+    let mut head = if let Ok(d) = u32::try_from(movie_duration) {
+        let mut h = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        h.extend_from_slice(&id.to_be_bytes());
+        h.extend_from_slice(&[0; 4]);
+        h.extend_from_slice(&d.to_be_bytes());
+        h
+    } else {
+        let mut h = vec![1, 0, 0, 3];
+        h.extend_from_slice(&[0; 16]);
+        h.extend_from_slice(&id.to_be_bytes());
+        h.extend_from_slice(&[0; 4]);
+        h.extend_from_slice(&movie_duration.to_be_bytes());
+        h
+    };
     head.extend_from_slice(&[0; 16]);
     head.extend_from_slice(&IDENTITY);
     head.extend_from_slice(&(u32::from(STILL_WIDTH) << 16).to_be_bytes());
     head.extend_from_slice(&(u32::from(STILL_HEIGHT) << 16).to_be_bytes());
+    // `stts` sample delta is u32: when a high movie_timescale (e.g. 1 MHz) puts a 3-hour movie_duration past u32::MAX,
+    // express the single still frame in milliseconds (1000 Hz; 3 h = 10_800_000 << u32::MAX) so stts never truncates it.
+    let (media_timescale, media_duration) = if u32::try_from(movie_duration).is_ok() {
+        (movie_timescale, movie_duration)
+    } else {
+        (1000u32, scale(movie_duration, 1000, movie_timescale).max(1))
+    };
     Planned {
         stsd_entry: bx(b"avc1", &[&entry]),
         handler: *b"vide",
         tkhd: bx(b"tkhd", &[&head]),
         edts: None,
-        timescale: movie_timescale,
-        media_duration: movie_duration,
+        timescale: media_timescale,
+        media_duration,
         head: vmhd(),
-        stts: table32(&[[1, u32::try_from(movie_duration).unwrap_or(u32::MAX)]]),
+        stts: table32(&[[1, u32::try_from(media_duration).unwrap_or(u32::MAX)]]),
         ctts: None,
         stss: None,
         stsc: {
@@ -1667,5 +1699,246 @@ fn still_image_brand(ftyp_body: &[u8]) -> Option<&'static str> {
         b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"hevm" | b"hevs" | b"mif1"
         | b"msf1" | b"avif" | b"avis" => Some(STILL_IMAGE_LINE),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Minimal valid esds body for 48 kHz stereo AAC-LC.
+    const SAMPLE_ESDS: &[u8] = &[
+        0, 0, 0, 0, // version/flags
+        0x03, 0x19, 0x00, 0x01, 0x00, // ES_Descriptor
+        0x04, 0x11, 0x40, 0x15, 0x00, 0x00, 0x00, 0x00, 0x01, 0xf4, 0x00, 0x00, 0x01, 0xf4, 0x00,
+        0x05, 0x02, 0x11, 0x90, // AudioSpecificConfig: AAC-LC 48 kHz stereo
+        0x06, 0x01, 0x02,
+    ];
+
+    /// Build a minimal valid M4A (one AAC track, one sample) with the given timescales and durations.
+    fn synthetic_m4a(movie_timescale: u32, movie_duration: u64, audio_timescale: u32, audio_duration: u64) -> Vec<u8> {
+        let sample = b"\x21\x10\x04\x60\x8c\x1c";
+        let ftyp_box = ftyp();
+        let mvhd_src = {
+            let mut b = if let Ok(d) = u32::try_from(movie_duration) {
+                let mut v = vec![0u8; 12];
+                v.extend_from_slice(&movie_timescale.to_be_bytes());
+                v.extend_from_slice(&d.to_be_bytes());
+                v
+            } else {
+                let mut v = vec![1, 0, 0, 0];
+                v.extend_from_slice(&[0; 16]);
+                v.extend_from_slice(&movie_timescale.to_be_bytes());
+                v.extend_from_slice(&movie_duration.to_be_bytes());
+                v
+            };
+            b.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            b.extend_from_slice(&0x0100u16.to_be_bytes());
+            b.extend_from_slice(&[0; 10]);
+            b.extend_from_slice(&IDENTITY);
+            b.extend_from_slice(&[0; 24]);
+            b.extend_from_slice(&2u32.to_be_bytes());
+            bx(b"mvhd", &[&b])
+        };
+        let tkhd_box = {
+            let mut b = if let Ok(d) = u32::try_from(movie_duration) {
+                let mut v = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+                v.extend_from_slice(&1u32.to_be_bytes());
+                v.extend_from_slice(&[0; 4]);
+                v.extend_from_slice(&d.to_be_bytes());
+                v
+            } else {
+                let mut v = vec![1, 0, 0, 3];
+                v.extend_from_slice(&[0; 16]);
+                v.extend_from_slice(&1u32.to_be_bytes());
+                v.extend_from_slice(&[0; 4]);
+                v.extend_from_slice(&movie_duration.to_be_bytes());
+                v
+            };
+            b.extend_from_slice(&[0; 12]);
+            b.extend_from_slice(&0x0100u16.to_be_bytes());
+            b.extend_from_slice(&[0; 2]);
+            b.extend_from_slice(&IDENTITY);
+            b.extend_from_slice(&[0; 8]);
+            bx(b"tkhd", &[&b])
+        };
+        let mut mp4a_body = vec![0u8; 8];
+        mp4a_body[7] = 1;
+        mp4a_body.extend_from_slice(&[0; 8]);
+        mp4a_body.extend_from_slice(&2u16.to_be_bytes());
+        mp4a_body.extend_from_slice(&[0, 16, 0, 0, 0, 0]);
+        mp4a_body.extend_from_slice(&(audio_timescale.min(0xffff) << 16).to_be_bytes());
+        mp4a_body.extend_from_slice(&bx(b"esds", &[SAMPLE_ESDS]));
+        let stsd = bx(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1], &bx(b"mp4a", &[&mp4a_body])]);
+        let stts = bx(b"stts", &[&table32(&[[1, u32::try_from(audio_duration).unwrap_or(1024)]])]);
+        let mut stsc_body = vec![0u8; 4];
+        stsc_body.extend_from_slice(&1u32.to_be_bytes());
+        for v in [1u32, 1, 1] {
+            stsc_body.extend_from_slice(&v.to_be_bytes());
+        }
+        let stsc = bx(b"stsc", &[&stsc_body]);
+        let stsz = bx(b"stsz", &[&stsz_body(&[sample.len() as u32])]);
+        let build = |offset: u32| {
+            let mut stco_body = vec![0u8; 4];
+            stco_body.extend_from_slice(&1u32.to_be_bytes());
+            stco_body.extend_from_slice(&offset.to_be_bytes());
+            let stbl = bx(b"stbl", &[&stsd, &stts, &stsc, &stsz, &bx(b"stco", &[&stco_body])]);
+            let minf = bx(b"minf", &[&smhd(), &dinf(), &stbl]);
+            let mdia = bx(b"mdia", &[&mdhd(audio_timescale, audio_duration), &hdlr(b"soun"), &minf]);
+            let trak_box = bx(b"trak", &[&tkhd_box, &mdia]);
+            bx(b"moov", &[&mvhd_src, &trak_box])
+        };
+        let moov_len = build(0).len();
+        let offset = (ftyp_box.len() + moov_len + 8) as u32;
+        let moov = build(offset);
+        let mut out = Vec::new();
+        out.extend_from_slice(&ftyp_box);
+        out.extend_from_slice(&moov);
+        out.extend_from_slice(&bx(b"mdat", &[sample]));
+        out
+    }
+
+    /// Build a minimal valid 2-frame H.264 MP4 with the given duration.
+    fn synthetic_video_mp4(movie_timescale: u32, video_timescale: u32, duration_secs: u64) -> Vec<u8> {
+        let movie_duration = duration_secs * u64::from(movie_timescale);
+        let video_duration = duration_secs * u64::from(video_timescale);
+        let ftyp_box = ftyp();
+        let mvhd_box = {
+            let mut b = vec![0u8; 12];
+            b.extend_from_slice(&movie_timescale.to_be_bytes());
+            b.extend_from_slice(&u32::try_from(movie_duration).unwrap_or(u32::MAX).to_be_bytes());
+            b.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            b.extend_from_slice(&0x0100u16.to_be_bytes());
+            b.extend_from_slice(&[0; 10]);
+            b.extend_from_slice(&IDENTITY);
+            b.extend_from_slice(&[0; 24]);
+            b.extend_from_slice(&2u32.to_be_bytes());
+            bx(b"mvhd", &[&b])
+        };
+        let mut entry = vec![0u8; 78];
+        entry[7] = 1;
+        entry[24..26].copy_from_slice(&STILL_WIDTH.to_be_bytes());
+        entry[26..28].copy_from_slice(&STILL_HEIGHT.to_be_bytes());
+        entry[28..32].copy_from_slice(&0x0048_0000u32.to_be_bytes());
+        entry[32..36].copy_from_slice(&0x0048_0000u32.to_be_bytes());
+        entry[40..42].copy_from_slice(&1u16.to_be_bytes());
+        entry[74..76].copy_from_slice(&24u16.to_be_bytes());
+        entry[76..78].copy_from_slice(&0xffffu16.to_be_bytes());
+        entry.extend_from_slice(&bx(b"avcC", &[STILL_AVCC]));
+        let mut tkhd_body = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        tkhd_body.extend_from_slice(&1u32.to_be_bytes());
+        tkhd_body.extend_from_slice(&[0; 4]);
+        tkhd_body.extend_from_slice(&u32::try_from(movie_duration).unwrap_or(u32::MAX).to_be_bytes());
+        tkhd_body.extend_from_slice(&[0; 16]);
+        tkhd_body.extend_from_slice(&IDENTITY);
+        tkhd_body.extend_from_slice(&(u32::from(STILL_WIDTH) << 16).to_be_bytes());
+        tkhd_body.extend_from_slice(&(u32::from(STILL_HEIGHT) << 16).to_be_bytes());
+        let tkhd_box = bx(b"tkhd", &[&tkhd_body]);
+        let stsd = bx(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1], &bx(b"avc1", &[&entry])]);
+        let half = (video_duration / 2) as u32;
+        let stts = bx(b"stts", &[&table32(&[[2, half]])]);
+        let mut stsc_body = vec![0u8; 4];
+        stsc_body.extend_from_slice(&1u32.to_be_bytes());
+        for v in [1u32, 2, 1] {
+            stsc_body.extend_from_slice(&v.to_be_bytes());
+        }
+        let stsc = bx(b"stsc", &[&stsc_body]);
+        let stsz = bx(b"stsz", &[&stsz_body(&[STILL_SAMPLE.len() as u32, STILL_SAMPLE.len() as u32])]);
+        let build = |offset: u32| {
+            let mut stco_body = vec![0u8; 4];
+            stco_body.extend_from_slice(&1u32.to_be_bytes());
+            stco_body.extend_from_slice(&offset.to_be_bytes());
+            let stbl = bx(b"stbl", &[&stsd, &stts, &stsc, &stsz, &bx(b"stco", &[&stco_body])]);
+            let minf = bx(b"minf", &[&vmhd(), &dinf(), &stbl]);
+            let mdia = bx(b"mdia", &[&mdhd(video_timescale, video_duration), &hdlr(b"vide"), &minf]);
+            let trak_box = bx(b"trak", &[&tkhd_box, &mdia]);
+            bx(b"moov", &[&mvhd_box, &trak_box])
+        };
+        let moov_len = build(0).len();
+        let offset = (ftyp_box.len() + moov_len + 8) as u32;
+        let moov = build(offset);
+        let mut out = Vec::new();
+        out.extend_from_slice(&ftyp_box);
+        out.extend_from_slice(&moov);
+        out.extend_from_slice(&bx(b"mdat", &[STILL_SAMPLE, STILL_SAMPLE]));
+        out
+    }
+
+    fn mvhd_fields(b: &[u8]) -> (u32, u64) {
+        if b.first() == Some(&1) {
+            (be32(b, 20).unwrap(), be64(b, 24).unwrap())
+        } else {
+            (be32(b, 12).unwrap(), u64::from(be32(b, 16).unwrap()))
+        }
+    }
+
+    #[test]
+    fn long_m4a_up_to_3_hours_succeeds_and_over_3_hours_refuses() {
+        // 35 minutes (2100 s) and 2h59m59s (10799 s) and 3h exact (10800 s) at 48 kHz and 90 kHz
+        for (movie_ts, audio_ts, secs) in [
+            (1_000u32, 48_000u32, 2_100u64),
+            (1_000, 48_000, 10_799),
+            (1_000, 48_000, 10_800),
+            (90_000, 90_000, 10_799),
+        ] {
+            let raw = synthetic_m4a(movie_ts, secs * u64::from(movie_ts), audio_ts, secs * u64::from(audio_ts));
+            let rewritten = rewrite(&raw).unwrap_or_else(|e| panic!("{secs}s @ {movie_ts}/{audio_ts}: {e}")).unwrap();
+            let top: Vec<&[u8]> = children(&rewritten.bytes).into_iter().map(|(k, _)| k).collect();
+            assert_eq!(top, vec![&b"ftyp"[..], b"moov", b"mdat"], "{secs}s box order");
+            let moov = child(&rewritten.bytes, b"moov").unwrap();
+            let (out_ts, out_dur) = mvhd_fields(child(moov, b"mvhd").unwrap());
+            assert_eq!((out_ts, out_dur), (movie_ts, secs * u64::from(movie_ts)), "{secs}s mvhd");
+            let traks: Vec<&[u8]> = children(moov).into_iter().filter(|(k, _)| *k == b"trak").map(|(_, b)| b).collect();
+            assert_eq!(traks.len(), 2, "still video track + audio track");
+            // Still-frame video track matches exact duration without truncation
+            let vide_mdia = child(traks[0], b"mdia").unwrap();
+            let (vts, vdur) = mdhd_fields(child(vide_mdia, b"mdhd").unwrap()).unwrap();
+            assert_eq!(vdur / u64::from(vts), secs, "{secs}s video mdhd");
+            let stts = child(child(child(vide_mdia, b"minf").unwrap(), b"stbl").unwrap(), b"stts").unwrap();
+            assert_eq!(stts_total(stts), vdur, "{secs}s video stts");
+        }
+        // 3h00m01s (10801 s) is refused naming "3 hours"
+        let over = synthetic_m4a(1_000, 10_801 * 1_000, 48_000, 10_801 * 48_000);
+        let err = rewrite(&over).err().expect("3h01s must be refused");
+        assert!(err.contains("3 hours"), "expected '3 hours' in refusal: {err}");
+        assert!(err.contains("3:00:01"), "expected '3:00:01' in refusal: {err}");
+    }
+
+    #[test]
+    fn high_timescale_3_hour_m4a_avoids_u32_overflow() {
+        // 1 MHz movie timescale × 10,799 s = 10,799,000,000 ticks (> u32::MAX = 4,294,967,295)
+        let secs = 10_799u64;
+        let movie_ts = 1_000_000u32;
+        let movie_dur = secs * u64::from(movie_ts);
+        assert!(movie_dur > u64::from(u32::MAX));
+        let raw = synthetic_m4a(movie_ts, movie_dur, 48_000, secs * 48_000);
+        let rewritten = rewrite(&raw).unwrap().unwrap();
+        let moov = child(&rewritten.bytes, b"moov").unwrap();
+        let (out_ts, out_dur) = mvhd_fields(child(moov, b"mvhd").unwrap());
+        assert_eq!((out_ts, out_dur), (movie_ts, movie_dur), "mvhd v1 preserves 64-bit duration");
+        let traks: Vec<&[u8]> = children(moov).into_iter().filter(|(k, _)| *k == b"trak").map(|(_, b)| b).collect();
+        assert_eq!(traks.len(), 2);
+        for trak in &traks {
+            assert_eq!(tkhd_duration(child(trak, b"tkhd").unwrap()), Some(movie_dur), "tkhd v1 preserves 64-bit duration");
+        }
+        // Still-frame video track uses a timescale where stts (u32 delta) matches mdhd without truncating to 71.5 min
+        let vide_mdia = child(traks[0], b"mdia").unwrap();
+        let (vts, vdur) = mdhd_fields(child(vide_mdia, b"mdhd").unwrap()).unwrap();
+        let stts = child(child(child(vide_mdia, b"minf").unwrap(), b"stbl").unwrap(), b"stts").unwrap();
+        assert_eq!(stts_total(stts), vdur, "stts delta must not truncate past u32::MAX");
+        assert_eq!(vdur / u64::from(vts), secs, "still video track lasts the full 2h59m59s");
+        // Over 3h at 1 MHz still refuses cleanly
+        let over = synthetic_m4a(movie_ts, 10_801 * u64::from(movie_ts), 48_000, 10_801 * 48_000);
+        let err = rewrite(&over).err().expect("3h01s at 1 MHz must be refused");
+        assert!(err.contains("3 hours"), "expected '3 hours': {err}");
+    }
+
+    #[test]
+    fn video_duration_cap_allows_3_hours_and_refuses_over() {
+        let ok = synthetic_video_mp4(1_000, 1_000, 10_799);
+        assert!(rewrite(&ok).is_ok(), "2h59m59s video succeeds");
+        let over = synthetic_video_mp4(1_000, 1_000, 10_801);
+        let err = rewrite(&over).err().expect("3h01s video must be refused");
+        assert!(err.contains("3 hours"), "expected '3 hours' in video refusal: {err}");
     }
 }

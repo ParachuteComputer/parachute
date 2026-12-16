@@ -5,6 +5,10 @@ import { parseTranscribeProgress, parseTranscribeStatus, type TranscribeProgress
 
 /** A file it saves, attaches or is given: 25 MB at most. */
 export const FILE_MAX = 25 * 1024 * 1024;
+/** A media file picked for or carried through a relay service (`app.pick` of audio/video by an applet with relay media,
+ *  `services.cleanImage`, `services.upload`, `services.media`): 200 MB at most — enough for 3 hours of 128 kbps stereo
+ *  AAC (~173 MB) while staying within WebView IPC/base64 limits. */
+export const MEDIA_FILE_MAX = 200 * 1024 * 1024;
 /** Files one pick may hand it. */
 export const PICK_MAX = 10;
 /** A saved file's name, in characters. */
@@ -245,6 +249,24 @@ const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "heic", "heif"]);
 const AUDIO_EXTS = new Set(["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac", "weba"]);
 const VIDEO_EXTS = new Set(["mp4", "m4v", "mov", "mkv", "avi", "ogv", "webm"]);
+
+/** True when a pick's `accept` list names an audio or video MIME type or extension. */
+const acceptsMedia = (accept: readonly string[]): boolean =>
+  accept.some((a) => {
+    const lower = a.toLowerCase();
+    if (lower.startsWith("audio/") || lower.startsWith("video/")) return true;
+    if (lower.startsWith(".")) {
+      const ext = lower.slice(1);
+      return AUDIO_EXTS.has(ext) || VIDEO_EXTS.has(ext);
+    }
+    return false;
+  });
+
+/** Per-file byte cap for `app.pick` (raw bytes): 200 MB when an applet that declared relay media picks audio/video (or
+ *  anything), since only `services.upload` takes more than 25 MB; 25 MB (`FILE_MAX`) otherwise. */
+export function pickMaxBytes(accept: readonly string[], hasMediaService: boolean): number {
+  return hasMediaService && (accept.length === 0 || acceptsMedia(accept)) ? MEDIA_FILE_MAX : FILE_MAX;
+}
 const SAFE_TEXT_MIMES = new Set([
   "text/plain", "text/markdown", "text/csv", "text/tab-separated-values", "text/yaml", "text/x-yaml",
   "text/css", "text/javascript", "text/calendar", "text/vcard",
