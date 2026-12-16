@@ -30,6 +30,7 @@ export const ACCENT_PRESET_KEYS = Object.keys(ACCENT_PRESETS) as AccentPresetKey
 export const DEFAULT_ACCENT: AccentPresetKey = "terracotta";
 
 export type Rgb = { r: number; g: number; b: number }; // 0..1 sRGB
+export type ParsedColor = { rgb: Rgb; alpha: number };
 export type Oklch = { l: number; c: number; h: number }; // l: 0..1, c: >=0, h: 0..360
 
 export type DeriveInput = {
@@ -170,6 +171,122 @@ export function parseHex(hex: string): Rgb | null {
   return null;
 }
 
+function parseAngle(tok: string): number | null {
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(deg|turn|rad)?$/i.exec(tok);
+  if (!m) return null;
+  const v = Number(m[1]);
+  if (!Number.isFinite(v)) return null;
+  const u = (m[2] ?? "deg").toLowerCase();
+  return u === "turn" ? v * 360 : u === "rad" ? (v * 180) / Math.PI : v;
+}
+
+function parseNum(tok: string): { value: number; pct: boolean } | null {
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(%?)$/.exec(tok);
+  if (!m) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value)) return null;
+  return { value, pct: m[2] === "%" };
+}
+
+function parseAlpha(tok: string): number | null {
+  const n = parseNum(tok);
+  if (!n) return null;
+  return clamp01(n.pct ? n.value / 100 : n.value);
+}
+
+/** Parse any CSS color accepted by `isColor()` (3/4/6/8-digit hex, rgb/rgba, hsl/hsla, oklch, oklab) into sRGB + alpha. */
+export function parseColor(input: string): ParsedColor | null {
+  const s = input.trim();
+  const hex = parseHex(s);
+  if (hex) return { rgb: hex, alpha: 1 };
+
+  const m8 = /^#([0-9a-f]{8})$/i.exec(s);
+  if (m8) {
+    const n = parseInt(m8[1], 16);
+    return {
+      rgb: { r: ((n >>> 24) & 255) / 255, g: ((n >>> 16) & 255) / 255, b: ((n >>> 8) & 255) / 255 },
+      alpha: (n & 255) / 255,
+    };
+  }
+  const m4 = /^#([0-9a-f]{4})$/i.exec(s);
+  if (m4) {
+    const [r, g, b, a] = m4[1].split("").map((ch) => parseInt(ch + ch, 16) / 255);
+    return { rgb: { r, g, b }, alpha: a };
+  }
+
+  const fn = /^(rgba?|hsla?|oklch|oklab)\(([^)]+)\)$/i.exec(s);
+  if (!fn) return null;
+  const name = fn[1].toLowerCase();
+  const body = fn[2].trim();
+  let channels: string[];
+  let alphaTok: string | null = null;
+  const legacy = body.includes(",");
+  if (legacy) {
+    const parts = body.split(",").map((p) => p.trim());
+    if (parts.length !== 3 && parts.length !== 4) return null;
+    channels = parts.slice(0, 3);
+    if (parts.length === 4) alphaTok = parts[3];
+  } else {
+    const slash = body.split("/");
+    if (slash.length > 2) return null;
+    channels = slash[0].trim().split(/[ \t]+/);
+    if (channels.length !== 3) return null;
+    if (slash.length === 2) alphaTok = slash[1].trim();
+  }
+  const alpha = alphaTok !== null ? parseAlpha(alphaTok) : 1;
+  if (alpha === null) return null;
+
+  if (name === "rgb" || name === "rgba") {
+    const nums = channels.map(parseNum);
+    if (nums.some((n) => !n)) return null;
+    // the legacy comma form takes all numbers or all percentages; browsers drop a mix
+    if (legacy && new Set(nums.map((n) => n!.pct)).size > 1) return null;
+    const [r, g, b] = nums.map((n) => clamp01(n!.pct ? n!.value / 100 : n!.value / 255));
+    return { rgb: quantizeRgb({ r, g, b }), alpha };
+  }
+
+  if (name === "hsl" || name === "hsla") {
+    const hRaw = parseAngle(channels[0]);
+    const sNum = parseNum(channels[1]);
+    const lNum = parseNum(channels[2]);
+    if (hRaw === null || !sNum || !lNum) return null;
+    // the legacy comma form needs % on saturation and lightness; browsers drop `hsl(0, 0, 95)`
+    if (legacy && (!sNum.pct || !lNum.pct)) return null;
+    const h = ((hRaw % 360) + 360) % 360;
+    const sat = clamp01(sNum.value / 100);
+    const lig = clamp01(lNum.value / 100);
+    const c = (1 - Math.abs(2 * lig - 1)) * sat;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = lig - c / 2;
+    const [r1, g1, b1] =
+      h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] :
+      h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return { rgb: quantizeRgb({ r: r1 + m, g: g1 + m, b: b1 + m }), alpha };
+  }
+
+  if (name === "oklch") {
+    const lNum = parseNum(channels[0]);
+    const cNum = parseNum(channels[1]);
+    const hRaw = parseAngle(channels[2]);
+    if (!lNum || !cNum || hRaw === null) return null;
+    const l = clamp01(lNum.pct ? lNum.value / 100 : lNum.value);
+    const c = Math.max(0, cNum.pct ? (cNum.value / 100) * 0.4 : cNum.value);
+    return { rgb: oklchToRgb({ l, c, h: hRaw }), alpha };
+  }
+
+  // oklab
+  const lNum = parseNum(channels[0]);
+  const aNum = parseNum(channels[1]);
+  const bNum = parseNum(channels[2]);
+  if (!lNum || !aNum || !bNum) return null;
+  const l = clamp01(lNum.pct ? lNum.value / 100 : lNum.value);
+  const a = aNum.pct ? (aNum.value / 100) * 0.4 : aNum.value;
+  const b = bNum.pct ? (bNum.value / 100) * 0.4 : bNum.value;
+  const c = Math.hypot(a, b);
+  const h = c < 1e-6 ? 0 : (((Math.atan2(b, a) * 180) / Math.PI) + 360) % 360;
+  return { rgb: oklchToRgb({ l, c, h }), alpha };
+}
+
 export function rgbToHex(rgb: Rgb): string {
   const byte = (v: number) => Math.round(clamp01(v) * 255).toString(16).padStart(2, "0");
   return `#${byte(rgb.r)}${byte(rgb.g)}${byte(rgb.b)}`;
@@ -268,11 +385,16 @@ export function contrastRatio(a: Rgb, b: Rgb): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
+export function contrastOver(fg: ParsedColor, bg: Rgb): number {
+  const effectiveFg = fg.alpha < 1 ? compositeOver(fg.rgb, fg.alpha, bg) : fg.rgb;
+  return contrastRatio(effectiveFg, bg);
+}
+
 export function hexContrast(a: string, b: string): number {
-  const ra = parseHex(a);
-  const rb = parseHex(b);
-  if (!ra || !rb) return 0;
-  return contrastRatio(ra, rb);
+  const pa = parseColor(a);
+  const pb = parseColor(b);
+  if (!pa || !pb) return 0;
+  return contrastOver(pa, pb.rgb);
 }
 
 export function compositeOver(fg: Rgb, alpha: number, bg: Rgb): Rgb {
@@ -341,7 +463,8 @@ export function clampOklchContrast(
 
 /** Find the lowest ink alpha >= `baseAlpha` whose composite over every background in `bgs` achieves >= `minRatio`. */
 export function clampInkAlphaContrast(ink: Rgb, baseAlpha: number, bgs: readonly Rgb[], minRatio: number): number {
-  const passes = (a: number) => bgs.every((bg) => contrastRatio(compositeOver(ink, a, bg), bg) >= minRatio);
+  // measured as drawn: the composite quantized to the hex the audit reads
+  const passes = (a: number) => bgs.every((bg) => contrastRatio(quantizeRgb(compositeOver(ink, a, bg)), bg) >= minRatio);
   if (passes(baseAlpha)) return baseAlpha;
   let lo = baseAlpha;
   let hi = 1;
@@ -350,7 +473,10 @@ export function clampInkAlphaContrast(ink: Rgb, baseAlpha: number, bgs: readonly
     if (passes(mid)) hi = mid;
     else lo = mid;
   }
-  return Number(Math.min(1, Math.ceil(hi * 1000) / 1000).toFixed(3));
+  // rounding to three places can land just short again (quantized contrast isn't monotonic in alpha): step up
+  let a = Number(Math.min(1, Math.ceil(hi * 1000) / 1000).toFixed(3));
+  while (a < 1 && !passes(a)) a = Number(Math.min(1, a + 0.001).toFixed(3));
+  return a;
 }
 
 // ── Semantic scales ──

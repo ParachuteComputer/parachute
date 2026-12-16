@@ -691,11 +691,13 @@ main.settings-page.settings-look { max-width: 920px; }
 .connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
 }
 
-/* Inviolable shell safety surfaces (T-625): permission/grant cards, confirmation sheets, and the Settings escape hatch
-   always preserve guaranteed WCAG AA contrast and legibility even when an active bundle specifies a custom theme.
-   Settings → Look too: it is where a person turns an unreadable theme off. */
+/* Inviolable shell safety surfaces (T-625, T-798): permission/grant cards, confirmation sheets, and the Settings escape
+   hatch always preserve guaranteed WCAG AA contrast and legibility under any non-built-in theme (setup or personal
+   vault). Under a setup theme, Settings itself stays on the safe palette too; under a personal vault theme,
+   `main.settings` stays in the personal theme so Settings → Look previews it live (contrast clamping keeps it readable). */
 @layer parachute.app {
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings) {
+:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings),
+:root[data-theme-source="vault"] :is(.grant-card, .sheet, .home-bar-settings) {
   --ground: var(--safe-ground);
   --bg: var(--safe-ground);
   --surface: var(--safe-surface);
@@ -717,23 +719,40 @@ main.settings-page.settings-look { max-width: 920px; }
   --danger: var(--safe-danger);
   --current-bg: var(--safe-current-bg);
   --current-ink: var(--safe-current-ink);
+  --accent-fill: var(--safe-accent-fill);
+  --accent-text: var(--safe-accent-text);
+  --ink-subtle: var(--safe-ink-subtle);
+  --seg-active-bg: var(--safe-seg-active-bg);
+  --seg-active-ink: var(--safe-seg-active-ink);
+  --meter-border: var(--safe-meter-border);
+  --tag-wants-bg: var(--safe-tag-wants-bg);
+  --tag-wants-ink: var(--safe-tag-wants-ink);
+  --bubble-mine: var(--safe-bubble-mine);
+  --bubble-mine-ink: var(--safe-bubble-mine-ink);
+  --bubble-theirs: var(--safe-bubble-theirs);
+  --bubble-theirs-ink: var(--safe-bubble-theirs-ink);
+  --bubble-border: var(--safe-bubble-border);
   --sans: var(--safe-sans);
   --serif: var(--safe-serif);
   --display: var(--safe-display);
   --mono: var(--safe-mono);
   color: var(--safe-ink);
+  color-scheme: var(--safe-scheme); /* native controls in a safe card draw in its light or dark */
 }
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet) {
+:root[data-theme-source="bundle"] :is(.grant-card, .sheet),
+:root[data-theme-source="vault"] :is(.grant-card, .sheet) {
   background: var(--safe-surface);
 }
 :root[data-theme-source="bundle"] main.settings {
   background: var(--safe-ground);
 }
-:root[data-theme-source="bundle"] .home-bar-settings:not([aria-current="page"]) {
+:root[data-theme-source="bundle"] .home-bar-settings:not([aria-current="page"]),
+:root[data-theme-source="vault"] .home-bar-settings:not([aria-current="page"]) {
   background: var(--safe-ground);
   color: var(--safe-ink);
 }
-:root[data-theme-source="bundle"] .home-bar-settings[aria-current="page"] {
+:root[data-theme-source="bundle"] .home-bar-settings[aria-current="page"],
+:root[data-theme-source="vault"] .home-bar-settings[aria-current="page"] {
   background: var(--safe-current-bg);
   color: var(--safe-current-ink);
 }

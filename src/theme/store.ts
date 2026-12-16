@@ -130,8 +130,11 @@ export const effectiveThemeNow = (): Theme => {
   return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
 };
 
-/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, Settings escape hatch). */
-export const safeTokensNow = (): Tokens => safeTokensOf(!!darkQuery()?.matches, screenNow() === "daylight", hourHere);
+/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, sheets, Settings escape hatch), in
+ *  the light or dark of the ground as drawn (`scheme` follows it): a dark theme, or a dark `bg` under a light scheme,
+ *  gets dark safe cards, and a light one light. */
+export const safeTokensNow = (drawn: Tokens = tokensNow()): Tokens =>
+  safeTokensOf(drawn.scheme === "dark", screenNow() === "daylight", hourHere);
 
 /** The full derived OKLCH theme model now (for contrast auditing & Settings → Look live readouts). */
 export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(), !!darkQuery()?.matches);
@@ -156,6 +159,8 @@ const SAFE_TOKEN_KEYS = [
   "ground", "surface", "fill", "tint", "ink", "ink-muted", "line", "line-strong",
   "card-border", "field-border", "accent", "accent-solid", "on-accent", "danger",
   "current-bg", "current-ink", "sans", "serif", "display", "mono",
+  "accent-fill", "accent-text", "ink-subtle", "seg-active-bg", "seg-active-ink", "meter-border",
+  "scheme", "tag-wants-bg", "tag-wants-ink", "bubble-mine", "bubble-mine-ink", "bubble-theirs", "bubble-theirs-ink", "bubble-border",
 ] as const;
 
 let followingBundles = false;
@@ -171,7 +176,7 @@ export function applyToDocument() {
   if (typeof document === "undefined") return;
   const now = themeNow();
   const t = tokensNow();
-  const safe = safeTokensNow();
+  const safe = safeTokensNow(t);
   const css = JSON.stringify([now.from, t, safe]);
   if (css === appliedCss) return;
   appliedCss = css;
