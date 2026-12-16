@@ -320,32 +320,6 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
     expect(kept.some((k) => k.single === true && k.stored === "2026/Bee course.ogg")).toBe(true);
   });
 
-  it("while it records, no part goes: the note's part place becomes the plain one, the record is noted, and Stop sends one file", async () => {
-    const h = hub(`# Bee course\n\n${pendingMark(0)}`);
-    let wholeCalls = 0;
-    let partCalls = 0;
-    let asked = 0;
-    let last: Sent | null = null;
-    const opts = { whole: async () => { wholeCalls++; return { bytes: new Uint8Array([1]).buffer, type: "audio/ogg" }; }, wholeOnly: async () => { asked++; return true; } };
-    const countedPart = async (n: number) => { partCalls++; return part(n); };
-    for (const upTo of [1, 2]) {
-      const sent = await sendRecording(rec(3, { state: "recording", ...(last ? { sent: last } : {}) }), { vault: "v", note: "n1", transcribe: true }, countedPart, h.io,
-        async (s) => { last = s; }, { ...opts, upTo });
-      expect(sent).toMatchObject({ done: false, parts: [], single: true, marked: 1 });
-    }
-    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
-    expect(h.log).toEqual(["write"]);
-    // (asked once: a planned stitched send goes on without asking again)
-    expect(asked).toBe(1);
-    expect(wholeCalls + partCalls).toBe(0);
-    // cut off here, it is still sent to that record whole, into the place already written
-    const done = await sendRecording(rec(3, { sent: last! }), { vault: "v", note: "n1", transcribe: true }, countedPart, h.io, async () => {}, { whole: opts.whole });
-    expect(h.log).toEqual(["write", "put Bee course.ogg", "attach one"]);
-    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
-    expect(done).toMatchObject({ single: true, of: 3, done: true });
-    expect(partCalls).toBe(0);
-  });
-
   it("crash/resume between put() and attach() reuses stored and does not upload or write markers twice", async () => {
     const h = hub("# Bee course\n\n_Transcript pending._");
     const before: Sent = {
@@ -445,16 +419,55 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
     expect(sent.parts).toHaveLength(2);
   });
 
-  it("stitched before but its file can't be read now (nothing stored yet): the plain place becomes the parts' places", async () => {
+  it("while it records, nothing goes and the note is left as made; the record is noted, and Stop sends one file", async () => {
+    const h = hub(`# Bee course\n\n${pendingMark(0)}`);
+    let wholeCalls = 0;
+    let partCalls = 0;
+    let asked = 0;
+    let last: Sent | null = null;
+    const whole = async () => { wholeCalls++; return { bytes: new Uint8Array([1]).buffer, type: "audio/ogg" }; };
+    const countedPart = async (n: number) => { partCalls++; return part(n); };
+    for (const upTo of [1, 2]) {
+      const sent = await sendRecording(rec(3, { state: "recording", ...(last ? { sent: last } : {}) }), { vault: "v", note: "n1", transcribe: true }, countedPart, h.io,
+        async (s) => { last = s; }, { whole, upTo, wholeOnly: async () => { asked++; return true; } });
+      expect(sent).toMatchObject({ vault: "v", note: "n1", done: false, parts: [], single: true });
+    }
+    expect(h.log).toEqual([]);
+    // (asked once: a planned stitched send goes on without asking again)
+    expect(asked).toBe(1);
+    expect(wholeCalls + partCalls).toBe(0);
+    // stopped (and sent with no word of the hub's: the plan holds), the one file goes into the note's first place
+    const done = await sendRecording(rec(3, { sent: last! }), { vault: "v", note: "n1", transcribe: true }, countedPart, h.io, async () => {}, { whole });
+    expect(h.log).toEqual(["put Bee course.ogg", "write", "attach one"]);
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(done).toMatchObject({ single: true, of: 3, done: true, marked: 1 });
+    expect(partCalls).toBe(0);
+  });
+
+  it("planned as one file but none to be had on Stop, or the hub refuses one that size (413): part by part, the note's first place kept", async () => {
+    for (const how of ["none", "too big"] as const) {
+      const h = hub(`# Bee course\n\n${pendingMark(0)}`);
+      const planned: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, single: true, done: false };
+      let puts = 0;
+      const put = h.io.put;
+      h.io.put = async (b, name, type) => { if (how === "too big" && ++puts === 1) throw Object.assign(new Error("too large"), { status: 413 }); return put(b, name, type); };
+      const sent = await sendRecording(rec(3, { sent: planned }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+        { whole: async () => (how === "none" ? null : { bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true });
+      expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)} ${pendingMark(1)} ${pendingMark(2)}`);
+      expect(h.attached.filter((a) => a.transcribe).map((a) => a.index)).toEqual([0, 1, 2]);
+      expect(sent.of).toBeUndefined();
+      expect(sent.done).toBe(true);
+    }
+  });
+
+  it("stitched but not on the record yet when more parts turned up: the longer file takes its place, no second place", async () => {
     const h = hub("# Bee course\n\n_Transcript pending._");
-    const before: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, single: true, of: 3, marked: 1, done: false };
+    const before: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, single: true, of: 2, marked: 1, stored: "2026/Bee course.ogg", done: false };
     const sent = await sendRecording(rec(3, { sent: before }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
-      { whole: async () => null, wholeOnly: true });
-    expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)} ${pendingMark(1)} ${pendingMark(2)}`);
-    expect(h.attached.map((a) => a.index)).toEqual([0, 1, 2]);
-    expect(sent.single).toBeUndefined();
-    expect(sent.of).toBeUndefined();
-    expect(sent.done).toBe(true);
+      { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true });
+    expect(h.log).toEqual(["put Bee course.ogg", "attach one"]);
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(sent).toMatchObject({ of: 3, done: true });
   });
 
   it("stitched and sent, then more parts turned up (recovered late): sent again whole, never marked done short", async () => {
@@ -466,7 +479,7 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
       { whole: async () => { wholeCalls++; return { bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }; }, wholeOnly: true });
     expect(wholeCalls).toBe(1);
     expect(h.content).toBe("# Bee course\n\nFirst words.\n\n_Transcript pending._");
-    expect(h.log).toEqual(["write", "put Bee course.ogg", "attach one"]);
+    expect(h.log).toEqual(["put Bee course.ogg", "write", "attach one"]);
     expect(sent).toMatchObject({ single: true, of: 3, done: true });
   });
 });

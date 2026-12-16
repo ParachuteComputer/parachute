@@ -626,7 +626,7 @@ declare module "parachute" {
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; action?: ReactNode; children?: ReactNode }): ReactNode;
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long
-   *  one is sent while it records (to a vault that transcribes long audio itself, as one file on Send). A note whose sound the vault refused is kept on the device with Send again: once
+   *  one is sent while it records (a vault that transcribes long audio itself takes it as one file on Send instead). A note whose sound the vault refused is kept on the device with Send again: once
    *  that lands, `onRecorded` is called again for it with `again: true`. Without `note`, `onRecorded` gets the sound as
    *  one file (a long one also `parts`, its pieces). */
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;

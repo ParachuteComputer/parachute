@@ -81,7 +81,8 @@ export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | nul
   // (one list in every vault Capture works in: a recording sent from another is that vault's to open or finish)
   if (r.sent?.elsewhere) return r.sent.done ? "In another vault" : "Sent in part to another vault: open Capture there to send the rest";
   if (r.sent?.done) return "In your vault";
-  if (r.sent) return `Sent ${r.sent.parts} of ${r.parts} parts`;
+  // (none sent yet: a long one going to its vault as one file on Send)
+  if (r.sent) return r.sent.parts ? `Sent ${r.sent.parts} of ${r.parts} parts` : "Not sent yet";
   if (r.stopped === "recovered") return "Recovered: it was cut off while recording";
   if (r.stopped === "storage") return "Stopped: the storage was full";
   if (r.stopped === "mic") return "Stopped: the microphone went";
