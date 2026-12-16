@@ -228,15 +228,18 @@ export function opensWithItsName(body: string): boolean {
  *  at a word; a note with no line of words is named by when it was made. Never an id: an id's name reads as noise and
  *  no [[link]] would find it. */
 export function notePath(text: string, at = new Date()): string {
-  const first = (text.split("\n").find((l) => l.trim()) ?? "").trim()
+  // (the first line with words in it: not front matter's ---, a rule, a fence or a comment's marks alone)
+  const first = (text.split("\n").find((l) => /[\p{L}\p{N}]/u.test(l)) ?? "").trim()
     .replace(/^#{1,6}\s+/, "").replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "");
-  let name = first.replace(/[#*_`>\[\]\\/:?"<>|^]/g, " ").replace(/\s+/g, " ").trim();
-  if (name.length > 80) { const cut = name.slice(0, 81); name = (cut.lastIndexOf(" ") > 20 ? cut.slice(0, cut.lastIndexOf(" ")) : cut.slice(0, 80)).trim(); }
-  name = name.replace(/^[.\s]+|[.\s]+$/g, "");
-  return `Notes/${name || `Note ${when.stamp(at)}`}`;
+  // (and what the vault won't take in a name: a % (an escape), or an ending a page's or a component's code has)
+  let name = first.replace(/[#*_`>\[\]\\/:?"<>|^%]/g, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(name);
+  if (chars.length > 80) { const cut = chars.slice(0, 81).join(""), sp = cut.lastIndexOf(" "); name = (sp > 20 ? cut.slice(0, sp) : chars.slice(0, 80).join("")).trim(); }
+  name = name.replace(/^[.\s]+|[.\s]+$/g, "").replace(/\.(html?|tsx|jsx)$/i, " $1");
+  return `Notes/${name && !ID_NAME.test(name) ? name : `Note ${when.stamp(at)}`}`;
 }
-/** The vault refused a new note's name: a note is there already (409, path_taken). */
-const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|exists|path_taken|already taken/i.test(String((e as { message?: string })?.message ?? e));
+/** The vault refused a new note's name: a note is there already (409, the vaults module's path_taken or conflict). */
+const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /^(?:path_taken|conflict)\b|path_conflict|already (?:taken|exists)/i.test(String((e as { message?: string })?.message ?? e));
 /** A new note at `path`, made by `create`; a name already taken gets a number (" 2", " 3", …), as Capture's does. */
 export async function makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T> {
   for (let n = 1; ; n++) {
@@ -256,6 +259,10 @@ export function saysItsName(r: { id: string; path: string; extension?: string; t
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
   if (!first) return false;
   if (first.toLowerCase() === r.title.trim().toLowerCase()) return true;
+  // New note's name is its first line with the marks a name can't hold made spaces, and a number after a name already
+  // taken ("Groceries:" is Notes/Groceries, a second "Architecture Notes" is "Architecture Notes 2")
+  const said = asWords(first), named = asWords(r.title);
+  if (said && (said === named || said === named.replace(/ \d+$/, ""))) return true;
   // a capture is named by its first words (Capture's pathFor: ten at most, its marks made spaces, the time after a name
   // already taken): its words open with its name, so the name isn't drawn over them again
   const name = asWords(r.title.replace(/ \d{4}-\d{2}-\d{2} \d{2}-\d{2}(?:-\d{2})?(?: \d+)?$/, ""));

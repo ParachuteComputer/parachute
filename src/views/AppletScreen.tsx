@@ -923,8 +923,8 @@ export default function AppletScreen() {
   const onReport = (r: FrameReport) => {
     // it stopped as it loaded or drew (its frame says "This applet stopped"): the shell offers Copy error, Reload and
     // Revoke under the bar; a run that drew clears it
-    if (r.status === "ok") setCrash(null);
-    else if (r.phase === "compile" || r.phase === "render") setCrash({ ...r, hash: keys?.html ?? null });
+    if (r.status === "ok") { setCrash(null); setCrashCopied(false); }
+    else if (r.phase === "compile" || r.phase === "render") { setCrash({ ...r, hash: keys?.html ?? null }); setCrashCopied(false); }
     if (rec && entry && keys && !official) deviceReporter.report({ rec, slug: entry.manifest.id, codeHash: keys.html, record: entry.noteId }, r);
   };
   const onSession = (s: Session | null) => {

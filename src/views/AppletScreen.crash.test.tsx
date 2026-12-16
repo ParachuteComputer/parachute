@@ -116,7 +116,13 @@ describe("an applet that stops as it loads or draws", () => {
     const frame = await openRunning();
     await report(frame, STOPPED);
     await screen.findByRole("group", { name: "Counter stopped" });
+    fireEvent.click(within(screen.getByRole("group", { name: "Counter stopped" })).getByRole("button", { name: "Copy error" }));
+    await screen.findByRole("button", { name: "Copied" });
     await report(frame, { status: "ok" });
     await waitFor(() => expect(screen.queryByRole("group", { name: "Counter stopped" })).toBeNull());
+    // stopped again, with another error: not yet copied
+    await report(frame, { ...STOPPED, message: "ReferenceError: total is not defined" });
+    const again = await screen.findByRole("group", { name: "Counter stopped" });
+    expect(within(again).getByRole("button", { name: "Copy error" })).toBeTruthy();
   }, 60000);
 });

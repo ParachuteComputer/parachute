@@ -36,7 +36,7 @@ import { listHub } from "../shell/homeSettings";
 import { askVault, vaultsOn } from "../vault/signInFlow";
 import { outboxSender } from "../vault/outbox";
 import { unsent as isUnsent } from "../vault/outbox/types";
-import { retryClearVault, signOutVault, usePendingClears, type PendingClear } from "../vault/signOut";
+import { pendingClears, retryClearVault, signOutVault, usePendingClears, type PendingClear } from "../vault/signOut";
 import { draftsFor, leaveRefusal } from "../vault/drafts";
 import { downloadVault, exportName, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { subscribeUnreadable, unreadableNow } from "../vault/unreadable";
@@ -61,12 +61,13 @@ import { goTo } from "../vault/hubPage";
 const PRIVACY = "https://parachute.computer/privacy/";
 
 
-/** Sign-out from Settings: when it leaves no vault on this device, Settings has nothing left to show (its vaults page
- *  would say "None yet."): the first screen, to sign in or start, with a word that it is done. */
+/** Sign-out from Settings: when it leaves no vault on this device, and nothing of one not cleared, Settings has nothing
+ *  left to show (its vaults page would say "None yet."): the first screen, to sign in or start, with a word that it is done. */
 function useSignedOut() {
   const navigate = useNavigate();
   return (name: string) => {
-    if (listVaults().length) return;
+    // (a vault not fully cleared from this device stays on Vaults, with Clear again: never a "signed out" over it)
+    if (listVaults().length || pendingClears().length) return;
     toast(`Signed out of ${name}.`);
     navigate("/", { replace: true });
   };

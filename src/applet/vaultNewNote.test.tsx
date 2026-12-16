@@ -113,6 +113,39 @@ describe("New note is named by its first line", () => {
     expect(recs.at(-1)!.path).toBe("Notes/Trip Lisbon Porto");
   }, 20_000);
 
+  it("a pause in the middle of the first line doesn't name it: it is made once a line follows, with the whole line", async () => {
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    const box = await screen.findByLabelText("The note's words");
+    fireEvent.change(box, { target: { value: "Mee" } });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(vaults.create).not.toHaveBeenCalled();
+    // (the words are on this device meanwhile)
+    expect(saved.get("draft:home:new")).toBe("Mee");
+    fireEvent.change(box, { target: { value: "Meeting with Ana about the budget\n" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalled());
+    expect(recs.map((r) => r.path)).toEqual(["Notes/Meeting with Ana about the budget"]);
+  }, 20_000);
+
+  it("one line and then Done: made then, named by it", async () => {
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    const box = await screen.findByLabelText("The note's words");
+    fireEvent.change(box, { target: { value: "Call the plumber" } });
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(vaults.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(recs.map((r) => r.path)).toEqual(["Notes/Call the plumber"]));
+  }, 20_000);
+
+  it("one line kept on this device from a sitting before: made as soon as it is back, named by it", async () => {
+    saved.set("draft:home:new", "Ring the vet");
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    expect(await screen.findByLabelText("The note's words")).toHaveProperty("value", "Ring the vet");
+    await waitFor(() => expect(recs.map((r) => r.path)).toEqual(["Notes/Ring the vet"]));
+  }, 20_000);
+
   it("never an id: no 20-letter hex, no ULID in the path", async () => {
     await writeNew("Groceries\n\n- eggs");
     expect(recs[0].path).toBe("Notes/Groceries");

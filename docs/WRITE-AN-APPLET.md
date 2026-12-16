@@ -1088,8 +1088,9 @@ relay with the person in it; the folder may be empty, and the page says what to 
 If the code doesn't compile, the app says so, with the reason, and runs nothing. If it imports something the app doesn't
 provide, throws while starting or drawing (even after it first drew), or is still starting after 20 seconds with nothing
 drawn, the frame says **This applet stopped**, why in plain words, its error's first line, and "Tell the AI that made it
-what this says, so it can fix it." Over it, under the bar, the app offers **Copy error** (the applet's name, the error and
-its stack, to paste to that AI), **Reload** (a fresh run) and **Revoke**. A call the app or the hub refuses (a 400 or 403, or a missing grant) that the applet doesn't catch shows
+what this says, so it can fix it." When it stops as it loads or draws, the app adds a line under the bar: **Copy error** (the
+applet's name, the error and its stack, to paste to that AI), **Reload** (a fresh run) and **Revoke** (not for
+Parachute's own). A call the app or the hub refuses (a 400 or 403, or a missing grant) that the applet doesn't catch shows
 the same at the foot of what it drew, which stays. Catch what you can say better yourself.
 
 ## Changing one of Parachute's own

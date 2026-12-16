@@ -1432,10 +1432,14 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   useEffect(() => {
     if (editing === null || !auto || stuck.current) return;
     if (idRef.current ? editing === kept.current : !editing.trim()) return;
+    // a new note is named by its first line when it is made (notePath), and keeps that name: not made by a pause in the
+    // middle of that line ("Mee"), only once a line follows it, or when the person leaves it (Done, Back). Until then
+    // its words are kept on this device (the draft below). Words brought back from a sitting before are finished: kept at once
+    if (!idRef.current && !restored && !/\S[^\n]*\n/.test(editing)) return;
     setState((x: string) => (x === "saved" || x === "failed" ? "" : x) as typeof state);
     const t = setTimeout(() => { void saveWords(); }, 800);
     return () => clearTimeout(t);
-  }, [editing, auto]);
+  }, [editing, auto]); // eslint-disable-line react-hooks/exhaustive-deps
   // each change kept on this device as it is written (the app gathers them: one write a second at most)
   useEffect(() => {
     // (a new note: its words as they are, until it is made)

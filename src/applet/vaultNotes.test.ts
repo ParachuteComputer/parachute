@@ -11,13 +11,15 @@ if (start < 0 || end <= start) throw new Error("could not locate the pure helper
 const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
 type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
-const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
+const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${code}; return { notePath, makeNamed, wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
   unstamped(r: { path: string; tags: string[]; types?: string[]; fields?: Record<string, unknown> }, shared: boolean): string;
   madeByChoices(rows: { maker?: Maker; madeBy?: string }[]): { key: string; label: string; by: string; via?: string; notVia?: string[]; you: boolean; ai: boolean }[];
   madeWords(r: Record<string, unknown>, shared: boolean): string;
   byLine(c: { op: string; who: string; unstamped?: boolean }, op: string, shared: boolean): string;
   honestWho(who: string, r: { path: string; tags: string[] } | null, made: boolean, shared: boolean): { who: string; unstamped?: boolean };
   opensWithItsName(body: string): boolean;
+  notePath(text: string): string;
+  makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T>;
   wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
@@ -205,5 +207,48 @@ describe("madeByChoices: Made by's people and their AIs (T-641)", () => {
     expect(api.madeWords({ path: "Old", tags: [], fields: {}, createdBy: null, createdVia: null }, true)).toBe("Before sharing");
     // an older app's list says nothing of who made it
     expect(api.madeWords({ path: "Old", tags: [], fields: {} }, true)).toBe("");
+  });
+});
+
+describe("notePath: where New note keeps its words (T-601)", () => {
+  it("its first line, its marks gone; a heading's # and a list's mark too", () => {
+    expect(api.notePath("Architecture Notes\n\n## Layers")).toBe("Notes/Architecture Notes");
+    expect(api.notePath("# Trip: Lisbon / Porto?\n\nTrains.")).toBe("Notes/Trip Lisbon Porto");
+    expect(api.notePath("- [ ] Call the shop")).toBe("Notes/Call the shop");
+  });
+  it("never a name the vault refuses: a % or a code file's ending", () => {
+    expect(api.notePath("Fix the header in App.tsx")).toBe("Notes/Fix the header in App tsx");
+    expect(api.notePath("Notes on index.html")).toBe("Notes/Notes on index html");
+    expect(api.notePath("100%2e done")).toBe("Notes/100 2e done");
+  });
+  it("the first line with words: not front matter's --- or a rule", () => {
+    expect(api.notePath("---\n\nGroceries\n- eggs")).toBe("Notes/Groceries");
+    expect(api.notePath("<!-- -->\n***\nPlan")).toBe("Notes/Plan");
+  });
+  it("never an id, and nothing named by when it was made unless it has no words", () => {
+    expect(api.notePath("3f9a2c41d07be6a1b2c3d4")).toBe("Notes/Note 2026-12-15 23-30");
+    expect(api.notePath("01KQ8Z3V5X7Y9A2B4C6D8E0F1G")).toBe("Notes/Note 2026-12-15 23-30");
+    expect(api.notePath("---\n***")).toBe("Notes/Note 2026-12-15 23-30");
+  });
+  it("80 letters at most, cut at a word, and never through an emoji", () => {
+    const long = api.notePath(`${"word ".repeat(30)}end`);
+    expect(long.length - "Notes/".length).toBeLessThanOrEqual(80);
+    expect(long.endsWith("word")).toBe(true);
+    const emoji = api.notePath(`${"a".repeat(79)}😀😀`);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji)).toBe(false);
+  });
+  it("makeNamed: a name taken gets a number; another refusal is said at once, not tried under twenty names", async () => {
+    const tried: string[] = [];
+    const taken = (p: string) => { tried.push(p); return p.endsWith(" 3") ? Promise.resolve(p) : Promise.reject(new Error("path_taken: another record is at its place now")); };
+    expect(await api.makeNamed(taken, "Notes/Plan")).toBe("Notes/Plan 3");
+    expect(tried).toEqual(["Notes/Plan", "Notes/Plan 2", "Notes/Plan 3"]);
+    tried.length = 0;
+    await expect(api.makeNamed((p) => { tried.push(p); return Promise.reject(new Error("the vault no longer exists")); }, "Notes/Plan")).rejects.toThrow("no longer exists");
+    expect(tried).toEqual(["Notes/Plan"]);
+  });
+  it("saysItsName: a name made of its first line says it once (its marks gone, a number after a name taken)", () => {
+    expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Groceries:\n\n- eggs" })).toBe(true);
+    expect(api.saysItsName({ id: "01A", path: "Notes/Architecture Notes 2", title: "Architecture Notes 2", body: "Architecture Notes\n\nA second take." })).toBe(true);
+    expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Bread and eggs" })).toBe(false);
   });
 });

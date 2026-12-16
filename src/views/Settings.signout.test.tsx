@@ -9,6 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings from "./Settings";
 import { listVaults, saveVault, type VaultRecord } from "../vault/store";
 import { forgetWhoseCache, setWhose } from "../vault/whose";
+import { _resetPendingClearsForTest, pendingClears, registerVaultForgetter } from "../vault/signOut";
+import { createKeptStore, memoryKeptBackend, setDeviceKept } from "../vault/kept/store";
+import { createOutboxStore, memoryBackend, setDeviceOutbox } from "../vault/outbox/store";
+import { createReleaseStore, memoryReleases, setApprovedReleases } from "../applet/approvedStore";
 
 const ISSUER = "https://box.example";
 
@@ -34,11 +38,13 @@ const rowOf = (name: string) => screen.getByText(name, { selector: ".vault-name"
 const toasts = () => [...document.querySelectorAll(".pa-toast")].map((t) => t.textContent);
 
 beforeEach(() => {
-  localStorage.clear(); forgetWhoseCache(); at = "";
+  localStorage.clear(); forgetWhoseCache(); at = ""; _resetPendingClearsForTest();
+  // the device's stores, in memory (jsdom has no IndexedDB): a sign-out clears them as on a device
+  setDeviceOutbox(createOutboxStore(memoryBackend())); setDeviceKept(createKeptStore(memoryKeptBackend())); setApprovedReleases(createReleaseStore(memoryReleases()));
   // the hub answers a sign-out's revoke; nothing else is asked of it here
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
 });
-afterEach(() => { cleanup(); document.querySelectorAll(".pa-toasts").forEach((t) => t.remove()); localStorage.clear(); forgetWhoseCache(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { setDeviceOutbox(null); setDeviceKept(null); setApprovedReleases(null); _resetPendingClearsForTest(); cleanup(); document.querySelectorAll(".pa-toasts").forEach((t) => t.remove()); localStorage.clear(); forgetWhoseCache(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Settings › Vaults: signing out of the last vault", () => {
   it("goes to the first screen and says it signed out of it", async () => {
@@ -51,6 +57,20 @@ describe("Settings › Vaults: signing out of the last vault", () => {
     // (said a moment after its live region is there, as every toast is)
     await waitFor(() => expect(toasts()).toContain("Signed out of kitchen."));
     expect(screen.queryByText("None yet.")).toBeNull();
+  });
+
+  it("a wipe that didn't finish: stays on Vaults, where Clear again is, and says no \"signed out\" over it", async () => {
+    setWhose(box("kitchen"), "mine");
+    const off = registerVaultForgetter("busy-store", async () => { throw new Error("disk busy"); });
+    try {
+      page("vaults");
+      fireEvent.click(within(rowOf("kitchen")).getByRole("button", { name: "Sign out of kitchen" }));
+      await waitFor(() => expect(pendingClears()).toHaveLength(1));
+      expect(await screen.findByText(/Signed out, not fully cleared/)).toBeTruthy();
+      await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+      expect(at).toBe("/settings/vaults");
+      expect(toasts()).toEqual([]);
+    } finally { off(); }
   });
 
   it("with another vault still here: stays on Vaults, no word", async () => {
