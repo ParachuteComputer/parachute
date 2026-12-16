@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  vaultLongAudio,
   forgetTranscriptions,
   formatTranscribeStatus,
   normalizeTranscriptionProvider,
@@ -153,5 +154,31 @@ describe("kept from the GET /api/vault shape.ts already makes", () => {
       expect(transcriptionKnown(vaultApi)).toMatchObject({ state: "off" });
       expect(heard).toEqual(["off"]);
     } finally { off(); }
+  });
+});
+
+describe("whether a hub takes long audio whole (vaultLongAudio, T-701)", () => {
+  const api = "https://hub.example/vault/la/api";
+  afterEach(() => forgetTranscriptions());
+  const fails = (e: unknown) => () => Promise.reject(e);
+  it("says what the hub says, and keeps it for the session", async () => {
+    let reads = 0;
+    const read = async () => { reads++; return { transcription: { enabled: true, long_audio: true } }; };
+    expect(await vaultLongAudio(api, read)).toBe(true);
+    expect(await vaultLongAudio(api, read)).toBe(true);
+    expect(reads).toBe(1);
+    forgetTranscriptions();
+    expect(await vaultLongAudio(api, async () => ({ transcription: { enabled: true } }))).toBe(false);
+  });
+  it("a hub out of reach is asked again (throws); one that answers otherwise doesn't say (no)", async () => {
+    for (const e of [new TypeError("Failed to fetch"), Object.assign(new Error("x"), { status: 401 }), Object.assign(new Error("x"), { status: 429 }), Object.assign(new Error("x"), { status: 503 }), new Error("vault info failed (502)")]) {
+      await expect(vaultLongAudio(api, fails(e))).rejects.toBe(e);
+    }
+    for (const e of [Object.assign(new Error("x"), { status: 403 }), Object.assign(new Error("x"), { status: 404 }), new SyntaxError("Unexpected token '<'"), new Error("refresh failed"), Object.assign(new Error("x"), { status: 501 })]) {
+      expect(await vaultLongAudio(api, fails(e))).toBe(false);
+    }
+  });
+  it("no answer in time is asked again", async () => {
+    await expect(vaultLongAudio(api, () => new Promise(() => {}), 20)).rejects.toMatchObject({ status: 408 });
   });
 });

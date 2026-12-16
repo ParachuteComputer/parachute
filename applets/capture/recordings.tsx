@@ -71,7 +71,8 @@ export function queuedNotice(items: readonly { state: string }[]): string {
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
-  if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
+  // (a part count once one is there: a long one may go as one file)
+  if (sending) return sending.parts > 1 && sending.sent > 0 ? `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}` : "Sending…";
   if (queued && queued.state !== "done") {
     if (queued.state === "sending") return "Sending…";
     if (queued.state === "needs-sign-in") return "Waiting for sign-in";
@@ -79,9 +80,10 @@ export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | nul
     return "Waiting to send";
   }
   // (one list in every vault Capture works in: a recording sent from another is that vault's to open or finish)
-  if (r.sent?.elsewhere) return r.sent.done ? "In another vault" : "Sent in part to another vault: open Capture there to send the rest";
+  if (r.sent?.elsewhere) return r.sent.done ? "In another vault" : r.sent.parts ? "Sent in part to another vault: open Capture there to send the rest" : "Going to another vault: open Capture there to send it";
   if (r.sent?.done) return "In your vault";
-  if (r.sent) return `Sent ${r.sent.parts} of ${r.parts} parts`;
+  // (none sent yet: a long one going to its vault as one file on Send)
+  if (r.sent) return r.sent.parts ? `Sent ${r.sent.parts} of ${r.parts} parts` : "Not sent yet";
   if (r.stopped === "recovered") return "Recovered: it was cut off while recording";
   if (r.stopped === "storage") return "Stopped: the storage was full";
   if (r.stopped === "mic") return "Stopped: the microphone went";
@@ -218,7 +220,7 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
             await onto(madeNoteId);
           });
         }
-        toast(ask ? "Sent to your vault. Its words follow, part by part." : "Sent to your vault.");
+        toast(ask ? "Sent to your vault. Its words follow." : "Sent to your vault.");
       }
     } catch (e: any) {
       if (isOffline(e) && canQueueRecording()) {
@@ -309,8 +311,8 @@ export function RecordingList({ r }: { r: Recorder }) {
         {opened.state === "done" && <div className="rec-actions">
           {opened.sent?.elsewhere || openedQueued ? null : opened.sent?.done
             ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>
-            : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent ? "Send the rest" : "Send to your vault"}</Button>}
-          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (openedQueued ? "Waiting to send. Remove anyway?" : opened.sent?.done ? "Remove it from this device?" : opened.sent ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
+            : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent?.parts ? "Send the rest" : "Send to your vault"}</Button>}
+          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (openedQueued ? "Waiting to send. Remove anyway?" : opened.sent?.done ? "Remove it from this device?" : opened.sent?.parts ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
           {sure && <Button kind="quiet" onClick={() => setSure(false)}>Keep it</Button>}
         </div>}
       </div>}
@@ -345,7 +347,7 @@ export function OpenedRecording({ id, r, close }: { id: string; r: Recorder; clo
           {audioProgress && <p className="rec-facts">{audioProgress}</p>}
           <Note id={rec.id} path={rec.path} body={rec.body ?? ""} />
         </>}
-      {kept && !kept.sent?.done && <Button kind="primary" onClick={() => { close(); r.setOpenId(kept.id); }}>Send the rest</Button>}
+      {kept && !kept.sent?.done && <Button kind="primary" onClick={() => { close(); r.setOpenId(kept.id); }}>{kept.sent?.parts ? "Send the rest" : "Send to your vault"}</Button>}
     </div>
   </Drawer>;
 }

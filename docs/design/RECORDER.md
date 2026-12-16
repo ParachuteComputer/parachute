@@ -46,9 +46,21 @@ one audio file on its note, and one transcript. The parts are only how its words
   numbers and time running on, each checksum made again). A browser's parts are WebM or MP4, which can't be joined
   after, so the page runs one more `MediaRecorder` on the same microphone for the whole recording (spool part
   `WHOLE`, `web.ts`): twice the storage (about 22 MB an hour), the same crash safety. `RecorderBackend.whole()`.
+- **A hub that transcribes long audio itself gets the one file only** (12-15, T-701; Aaron's 108-minute meeting came
+  out as 12 part files, 12 stubs and the whole). Core 0.9.1+ says `transcription.long_audio: true` on `GET /api/vault`.
+  To such a hub nothing goes while it records (`send.ts` `wholeOnly`): a send with `upTo` only notes the record, as
+  one file to come (`Sent.stitch`), and the note keeps the place it was made with. On Stop the stitched file
+  (`whole()`) is stored, the note's place becomes the plain `_Transcript pending._`, and it is attached with its words
+  asked as one file's: no `segment_index`, no parts to tidy (`Sent.of`: how many parts it held). The device still
+  records in ten-minute parts, for crash safety. The flag is asked only when it decides something, in the send's
+  stepper: a hub out of reach is asked again (the outbox: later), never sent parts meanwhile; one that refuses or
+  answers something else is taken as no. Part by part stays for hubs without the flag (core 0.9.0 and older, Cloud),
+  a recording with no whole file, a hub that refuses one that size (413), and a send begun part by part. A stitched
+  send that finds more parts later (recovered late) is sent whole again, beside the first.
 - **At the end, the one file goes up** (`send.ts`, after the last part) and onto the record with `transcribe: false`,
   said, so no hub guesses and transcribes it again. Its stored path is noted before it is attached, as a part's is,
-  so a send cut off there attaches it without sending it twice.
+  so a send cut off there attaches it without sending it twice. A hub that won't take it (a 4xx but a sign-in, a key
+  that can't write, a timeout or too many) leaves the parts as the recording, and the send is done.
 - **Then the parts come off the record** (`tidy.ts`), once each part's place holds its words (or says they are
   unavailable). Not before: core transcribes from the attachment's row, and a row taken off before its turn is never
   transcribed. The wait is on the record's own changes (the vault's live query), and what is waiting is kept on this

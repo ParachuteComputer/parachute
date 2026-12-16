@@ -7,12 +7,14 @@
 // (`marked`): the hub's words in it, or the person's edit, are never undone by a later send. A recording that stopped
 // at one part goes as one file, its words asked as any file's (no part number, the hub's plain "_Transcript
 // pending._"): a short voice note reads as it always did. A recording still going
-// sends the parts that are whole (`upTo`), and the rest once it is stopped: its words come in while it records.
+// sends the parts that are whole (`upTo`), and the rest once it is stopped: its words come in while it records. A hub
+// that transcribes long audio itself (`long_audio`, `wholeOnly`) gets none of it while it records: on Stop the one
+// stitched file goes, its words asked as one file's.
 // Once stopped, the whole recording goes up as one file (`whole`) and onto the record with no transcription asked: that
 // one file is what the vault keeps. The parts are taken off the record once their words are in (tidyRecording). So it resumes by nature: what landed is noted beside the recording
 // after every part, and sending again goes on from there. A part that fails on the network is tried again, waiting
 // longer each time and for the device to be back online (applet/upload.ts `stepper`).
-import { conflict, stepper, type UploadIo } from "../../applet/upload";
+import { conflict, statusOf, stepper, type UploadIo } from "../../applet/upload";
 import { diarizeHint, type DiarizeOption } from "../../vault/transcription";
 import type { Rec, Sent } from "./types";
 
@@ -39,6 +41,12 @@ export const pendingMark = (n: number) => `_Transcript pending (part ${n + 1})._
 /** What the hub writes there when a part's words couldn't be made (its retry needs the part on the record). */
 export const unavailableMark = (n: number) => `_Transcription unavailable (part ${n + 1})._`;
 const EXT: Record<string, string> = { "audio/ogg": "ogg", "audio/webm": "webm", "audio/mp4": "m4a" };
+/** A file the hub won't take as it is (413 too large; 400 or 415, as a size limit or a door may say it): none stored,
+ *  the parts stay the recording. Anything else fails, to be tried again. */
+const tooBig = (e: unknown): null => { const s = statusOf(e); if (s === 413 || s === 400 || s === 415) return null; throw e; };
+/** The archival whole, after every part is on the record: any refusal but a sign-in or a key that can't write, a
+ *  timeout or too many leaves the parts as the recording; anything else fails, to be tried again. */
+const refused = (e: unknown): null => { const s = statusOf(e); if (s >= 400 && s < 500 && s !== 401 && s !== 403 && s !== 408 && s !== 429) return null; throw e; };
 
 export type SendOpts = {
   /** After each part: how many are on the record, of how many. */
@@ -50,6 +58,10 @@ export type SendOpts = {
   /** false: no long tries on a hub out of reach (applet/upload.ts `stepper`): the send fails soon, for something else to
    *  keep it for later (the outbox). */
   patient?: boolean;
+  /** Whether the hub transcribes long audio itself (`long_audio: true`), or how to ask it (asked only when it decides
+   *  something): then nothing goes while it records, and on Stop the one stitched file (`whole`); part by part when
+   *  there is none, the hub refuses one that size, or a send already began that way. */
+  wholeOnly?: boolean | (() => Promise<boolean>);
 };
 
 /** The attach body for part `index` of a recording, its words asked (with the speakers hint when one was given), or
@@ -71,17 +83,82 @@ export type SendTo = { vault: string; note: string; transcribe: boolean; diarize
  * one file's.
  */
 export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => Promise<{ bytes: ArrayBuffer; type: string }>,
-  io: SendIo, keep: (sent: Sent) => Promise<void>, { progress = () => {}, upTo, whole, patient = true }: SendOpts = {}): Promise<Sent> {
+  io: SendIo, keep: (sent: Sent) => Promise<void>, { progress = () => {}, upTo, whole, patient = true, wholeOnly = false }: SendOpts = {}): Promise<Sent> {
   if (rec.state !== "done" && upTo === undefined) throw new Error("it is still recording");
   const base = (rec.name || "recording").replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "recording";
   const until = rec.state === "done" ? rec.parts : Math.min(upTo ?? 0, rec.parts);
   if (!rec.parts) throw new Error("the recording is empty");
   const step = stepper(io, () => io.read(), patient);
-  // going on with what landed before, when it was sent to this same record
-  const was = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
-  const diarize = to.diarize !== undefined ? to.diarize : was?.diarize;
+  // going on with what landed before, when it was sent to this same record (sent as one stitched file, with more parts
+  // since, recovered late: sent again from the start, beside it)
+  const prior = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
+  const was = prior?.of !== undefined && rec.parts > prior.of ? null : prior;
+  const diarize = to.diarize !== undefined ? to.diarize : prior?.diarize;
   const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, ...(diarize !== undefined ? { diarize } : {}), done: false,
-    ...(was?.marked ? { marked: was.marked } : {}), ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}) };
+    ...(was?.marked ? { marked: was.marked } : {}), ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}),
+    ...(was?.stitch === false ? { stitch: false } : {}) };
+  // to a hub that transcribes long audio itself (`long_audio`), a recording of more than one part goes as one stitched
+  // file on Stop (`whole()`), its words asked as one file's (`of`: how many parts it held); nothing while it records.
+  // A stitched send goes on as it began; one stitched and on the record that has more parts since (recovered late) is
+  // sent again whole, nothing left off
+  const stitching = !!was && rec.parts > 1 && (was.of !== undefined || was.stitch === true);
+  const begun = !!was && !stitching && (was.parts.length > 0 || !!was.stored || !!was.marked);
+  // (asked only when it decides something, with the send's own patience: a hub out of reach is asked again)
+  const longAudio = !stitching && !begun && sent.stitch !== false && (upTo !== undefined ? until > 0 : rec.parts > 1)
+    ? await step("asking the vault", typeof wholeOnly === "function" ? wholeOnly : async () => wholeOnly) : false;
+  if (upTo !== undefined && (stitching || longAudio)) {
+    // (the record it goes to noted, as one file: the note keeps the place it was made with until Stop)
+    const planned: Sent = { ...sent, stitch: true };
+    await keep(planned);
+    return planned;
+  }
+  if (rec.state === "done" && (stitching || longAudio)) {
+    const one = await sendStitched();
+    if (one) return one;
+  }
+  // one file: stored, its place written, then attached (the hub fills the place as it attaches). Null when there is
+  // no stitched file, or the hub refuses one that size: nothing written yet, it goes part by part
+  async function sendStitched(): Promise<Sent | null> {
+    const one: Sent = { ...sent, single: true, of: rec.parts };
+    const note = (more: Partial<Sent> = {}) => keep({ ...one, parts: [...one.parts], ...more });
+    progress(0, 1);
+    if (!one.parts.length) {
+      let at = was?.of !== undefined ? was.stored ?? null : null;
+      let type = rec.type;
+      if (!(at && await step("reading the record", () => io.attached(at!)))) {
+        if (!at) {
+          const f = whole ? await whole() : null;
+          if (!f) return null;
+          type = f.type;
+          at = await step("the recording", () => io.put(f.bytes, `${base}.${EXT[f.type] ?? "ogg"}`, f.type).then((u) => u.path, tooBig));
+          if (!at) { sent.stitch = false; return null; }
+        }
+        const path = at;
+        await note({ stored: path });
+        if (to.transcribe && !one.marked) {
+          await step("writing the record", async () => {
+            for (let k = 0; ; k++) {
+              const now = await io.read();
+              // (going on from a stored file: a place written then, cut off before it was noted, is this file's)
+              if (was?.of !== undefined && now.content.includes(PENDING_ONE)) return;
+              const body = now.content.includes(pendingMark(0)) ? now.content.replace(pendingMark(0), PENDING_ONE)
+                : now.content.trim() ? `${now.content.replace(/\s+$/, "")}\n\n${PENDING_ONE}` : PENDING_ONE;
+              try { await io.write(body, now.updatedAt); return; } catch (e) { if (!conflict(e) || k >= 3) throw e; }
+            }
+          });
+          one.marked = 1;
+          await note({ stored: path });
+        }
+        let tried = false;
+        await step("attaching the recording", async () => { if (tried && await io.attached(path)) return; tried = true; await io.attach(path, type, to.transcribe, "one", diarize); });
+      }
+      one.parts = [at!];
+    }
+    one.done = true;
+    progress(1, 1);
+    await note().catch(() => {});
+    return one;
+  }
   // stopped at one part, none of it sent as a part yet: it goes as one file, its words asked as any file's, with the
   // hub's plain place ("_Transcript pending._", not "(part 1)"): a short voice note reads as it always did
   const single = rec.state === "done" && rec.parts === 1 && (!was || was.single === true || (!was.marked && !was.parts.length && !was.stored));
@@ -154,14 +231,15 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   }
   if (rec.state !== "done") return sent;
   // the one file the vault keeps: stored (noted), then onto the record with no words asked (they came by the parts)
-  if (whole && rec.parts > 1 && !sent.wholeOn) {
+  if (whole && sent.stitch !== false && rec.parts > 1 && !sent.wholeOn) {
     const on = sent.whole;
     if (on && await step("reading the record", () => io.attached(on))) sent.wholeOn = true;
     else {
       // (none kept whole: the parts stay the recording on the record. One that can't be read just now fails the
       // send, and sending again tries it again: the parts are on the record meanwhile, and the sound on the device)
       const w = on ? null : await whole();
-      const path = on ?? (w ? (await step("the whole recording", () => io.put(w.bytes, `${base}.${EXT[w.type] ?? "ogg"}`, w.type))).path : null);
+      // (a hub that won't take it, `refused`: the parts stay the recording)
+      const path = on ?? (w ? await step("the whole recording", () => io.put(w.bytes, `${base}.${EXT[w.type] ?? "ogg"}`, w.type).then((u) => u.path, refused)) : null);
       if (path) {
         sent.whole = path;
         await keep({ ...sent, parts: [...sent.parts] });

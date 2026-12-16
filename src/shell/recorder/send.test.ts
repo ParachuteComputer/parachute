@@ -266,3 +266,291 @@ describe("a recording sent to a vault", () => {
     expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)}\n\n${pendingMark(1)}\n\n${pendingMark(2)}`);
   });
 });
+
+describe("wholeOnly: single stitched file when hub supports long_audio (T-701)", () => {
+  it("multi-part finished recording calls whole() once, uploads 1 file, attaches with no segment_index + transcribe + diarize, writes plain marker, sets single+done", async () => {
+    const h = hub();
+    const attachCalls: { path: string; type: string; transcribe: boolean; index: number | "one" | null; diarize?: boolean | "auto" }[] = [];
+    const baseAttach = h.io.attach;
+    h.io.attach = async (path, type, transcribe, index, diarize) => {
+      attachCalls.push({ path, type, transcribe, index, diarize });
+      await baseAttach(path, type, transcribe, index, diarize);
+    };
+    let wholeCalls = 0;
+    let partCalls = 0;
+    const whole = async () => { wholeCalls++; return { bytes: new Uint8Array([9, 8, 7]).buffer, type: "audio/ogg" }; };
+    const countedPart = async (n: number) => { partCalls++; return part(n); };
+    const kept: Sent[] = [];
+
+    const sent = await sendRecording(
+      rec(12),
+      { vault: "v", note: "n1", transcribe: true, diarize: "auto" },
+      countedPart,
+      h.io,
+      async (s) => { kept.push(s); },
+      { whole, wholeOnly: true },
+    );
+
+    expect(wholeCalls).toBe(1);
+    expect(partCalls).toBe(0);
+    expect(h.puts).toEqual(["Bee course.ogg"]);
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(h.content).not.toMatch(/part \d/);
+    expect(attachCalls).toEqual([
+      { path: "2026/Bee course.ogg", type: "audio/ogg", transcribe: true, index: "one", diarize: "auto" },
+    ]);
+    expect(partAttachment("2026/Bee course.ogg", "audio/ogg", true, "one", "auto")).toEqual({
+      path: "2026/Bee course.ogg",
+      mimeType: "audio/ogg",
+      transcribe: true,
+      transcription: { diarize: "auto" },
+    });
+    expect(sent).toMatchObject({
+      vault: "v",
+      note: "n1",
+      parts: ["2026/Bee course.ogg"],
+      single: true,
+      of: 12,
+      done: true,
+      diarize: "auto",
+    });
+    expect(sent.whole).toBeUndefined();
+    expect(sent.wholeOn).toBeUndefined();
+    // persisted stored path before attach so crash recovery never uploads twice
+    expect(kept.some((k) => k.single === true && k.stored === "2026/Bee course.ogg")).toBe(true);
+  });
+
+  it("crash/resume between put() and attach() reuses stored and does not upload or write markers twice", async () => {
+    const h = hub("# Bee course\n\n_Transcript pending._");
+    const before: Sent = {
+      vault: "v",
+      note: "n1",
+      parts: [],
+      transcribe: true,
+      diarize: true,
+      single: true,
+      of: 12,
+      marked: 1,
+      stored: "2026/Bee course.ogg",
+      done: false,
+    };
+    let wholeCalls = 0;
+    const sent = await sendRecording(
+      rec(12, { sent: before }),
+      { vault: "v", note: "n1", transcribe: true, diarize: true },
+      part,
+      h.io,
+      async () => {},
+      { whole: async () => { wholeCalls++; return { bytes: new Uint8Array([9]).buffer, type: "audio/ogg" }; }, wholeOnly: true },
+    );
+    expect(wholeCalls).toBe(0);
+    expect(h.puts).toEqual([]);
+    expect(h.log).toEqual(["attach one"]);
+    expect(h.attached).toEqual([{ path: "2026/Bee course.ogg", index: "one", transcribe: true }]);
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(sent).toMatchObject({ single: true, done: true, parts: ["2026/Bee course.ogg"] });
+
+    // also idempotent if attach already succeeded on the hub before crash
+    h.log.length = 0;
+    const sent2 = await sendRecording(
+      rec(12, { sent: before }),
+      { vault: "v", note: "n1", transcribe: true, diarize: true },
+      part,
+      h.io,
+      async () => {},
+      { whole: async () => { wholeCalls++; return { bytes: new Uint8Array([9]).buffer, type: "audio/ogg" }; }, wholeOnly: true },
+    );
+    expect(wholeCalls).toBe(0);
+    expect(h.log).toEqual([]);
+    expect(h.attached).toHaveLength(1);
+    expect(sent2).toMatchObject({ single: true, done: true, parts: ["2026/Bee course.ogg"] });
+  });
+
+  it("falls back to part-by-part when whole() returns null or when parts were already uploaded", async () => {
+    // whole() returns null (e.g. older browser recording without WHOLE spool)
+    const h1 = hub();
+    const s1 = await sendRecording(
+      rec(3),
+      { vault: "v", note: "n1", transcribe: true },
+      part,
+      h1.io,
+      async () => {},
+      { whole: async () => null, wholeOnly: true },
+    );
+    expect(h1.content).toBe(`# Bee course\n\n${pendingMark(0)} ${pendingMark(1)} ${pendingMark(2)}`);
+    expect(h1.attached.map((a) => a.index)).toEqual([0, 1, 2]);
+    expect(s1.single).toBeUndefined();
+    expect(s1.done).toBe(true);
+
+    // parts were already uploaded mid-recording (was.parts.length > 0)
+    const h2 = hub(`# Bee course\n\n${pendingMark(0)}`);
+    const was: Sent = { vault: "v", note: "n1", parts: ["2026/Bee course 01.ogg"], marked: 1, transcribe: true, done: false };
+    const whole = async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" });
+    const s2 = await sendRecording(
+      rec(3, { sent: was }),
+      { vault: "v", note: "n1", transcribe: true },
+      part,
+      h2.io,
+      async () => {},
+      { whole, wholeOnly: true },
+    );
+    expect(h2.attached.map((a) => a.index)).toEqual([1, 2, -1]);
+    expect(s2.single).toBeUndefined();
+    expect(s2.wholeOn).toBe(true);
+    expect(s2.done).toBe(true);
+  });
+
+  it("a one-part recording goes as it always did: its own part, whole() not read", async () => {
+    const h = hub();
+    let wholeCalls = 0;
+    const sent = await sendRecording(rec(1), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+      { whole: async () => { wholeCalls++; throw new Error("It is still recording."); }, wholeOnly: true });
+    expect(wholeCalls).toBe(0);
+    expect(h.log).toEqual(["write", "put Bee course 01.ogg", "attach one"]);
+    expect(sent).toMatchObject({ single: true, done: true });
+    expect(sent.of).toBeUndefined();
+  });
+
+  it("a send that began part by part goes on part by part while it records", async () => {
+    const h = hub(`# Bee course\n\n${pendingMark(0)}`);
+    const was: Sent = { vault: "v", note: "n1", parts: ["2026/Bee course 01.ogg"], marked: 1, transcribe: true, done: false };
+    const sent = await sendRecording(rec(3, { state: "recording", sent: was }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { upTo: 2, wholeOnly: true });
+    expect(h.log).toEqual(["write", "put Bee course 02.ogg", "attach 1"]);
+    expect(sent.parts).toHaveLength(2);
+  });
+
+  it("while it records, nothing goes and the note is left as made; the record is noted, and Stop sends one file", async () => {
+    const h = hub(`# Bee course\n\n${pendingMark(0)}`);
+    let wholeCalls = 0;
+    let partCalls = 0;
+    let asked = 0;
+    let last: Sent | null = null;
+    const whole = async () => { wholeCalls++; return { bytes: new Uint8Array([1]).buffer, type: "audio/ogg" }; };
+    const countedPart = async (n: number) => { partCalls++; return part(n); };
+    for (const upTo of [1, 2]) {
+      const sent = await sendRecording(rec(3, { state: "recording", ...(last ? { sent: last } : {}) }), { vault: "v", note: "n1", transcribe: true }, countedPart, h.io,
+        async (s) => { last = s; }, { whole, upTo, wholeOnly: async () => { asked++; return true; } });
+      expect(sent).toMatchObject({ vault: "v", note: "n1", done: false, parts: [], stitch: true });
+    }
+    expect(h.log).toEqual([]);
+    // (asked once: a planned stitched send goes on without asking again)
+    expect(asked).toBe(1);
+    expect(wholeCalls + partCalls).toBe(0);
+    // stopped (and sent with no word of the hub's: the plan holds), the one file goes into the note's first place
+    const done = await sendRecording(rec(3, { sent: last! }), { vault: "v", note: "n1", transcribe: true }, countedPart, h.io, async () => {}, { whole });
+    expect(h.log).toEqual(["put Bee course.ogg", "write", "attach one"]);
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(done).toMatchObject({ single: true, of: 3, done: true, marked: 1 });
+    expect(partCalls).toBe(0);
+  });
+
+  it("planned as one file but none to be had on Stop, or the hub refuses one that size (413): part by part, the note's first place kept", async () => {
+    for (const how of ["none", "too big"] as const) {
+      const h = hub(`# Bee course\n\n${pendingMark(0)}`);
+      const planned: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, stitch: true, done: false };
+      let puts = 0;
+      const put = h.io.put;
+      h.io.put = async (b, name, type) => { if (how === "too big" && ++puts === 1) throw Object.assign(new Error("too large"), { status: 413 }); return put(b, name, type); };
+      const sent = await sendRecording(rec(3, { sent: planned }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+        { whole: async () => (how === "none" ? null : { bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true });
+      expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)} ${pendingMark(1)} ${pendingMark(2)}`);
+      expect(h.attached.filter((a) => a.transcribe).map((a) => a.index)).toEqual([0, 1, 2]);
+      expect(sent.of).toBeUndefined();
+      expect(sent.done).toBe(true);
+    }
+  });
+
+  it("a one-part send cut off before its place is no plan to stitch: grown since, the hub is asked", async () => {
+    const h = hub();
+    const before: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, single: true, done: false };
+    let asked = 0;
+    await sendRecording(rec(3, { sent: before }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+      { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: async () => { asked++; return false; } });
+    expect(asked).toBe(1);
+    expect(h.attached.filter((a) => a.transcribe).map((a) => a.index)).toEqual([0, 1, 2]);
+  });
+
+  it("a hub that refuses the stitched file as too large another way (400, 415): part by part, never stuck", async () => {
+    for (const status of [400, 415]) {
+      const h = hub();
+      const put = h.io.put;
+      h.io.put = async (b, name, type) => { if (name === "Bee course.ogg") throw Object.assign(new Error("file too large"), { status }); return put(b, name, type); };
+      const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+        { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true });
+      expect(h.attached.map((a) => a.index)).toEqual([0, 1]);
+      expect(sent).toMatchObject({ done: true, stitch: false });
+    }
+  });
+
+  it("every part on the record, the archival whole refused (422): done, the parts are the recording", async () => {
+    const h = hub();
+    const put = h.io.put;
+    h.io.put = async (b, name, type) => { if (name === "Bee course.ogg") throw Object.assign(new Error("unprocessable"), { status: 422 }); return put(b, name, type); };
+    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }) });
+    expect(sent).toMatchObject({ done: true });
+    expect(sent.wholeOn).toBeUndefined();
+  });
+
+  it("a stitched file refused other than for its size (401, 403, 404, 409) isn't taken as too big: the send fails, to be tried again", async () => {
+    for (const status of [401, 403, 404, 409]) {
+      const h = hub();
+      h.io.put = async () => { throw Object.assign(new Error("no"), { status }); };
+      let last: Sent | null = null;
+      await expect(sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { last = s; },
+        { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true, patient: false })).rejects.toThrow();
+      expect((last as Sent | null)?.stitch).toBeUndefined();
+      expect(h.attached).toEqual([]);
+    }
+  });
+
+  it("refused for its size (413), the stitched file isn't sent a second time as the archival whole", async () => {
+    const h = hub();
+    const put = h.io.put;
+    h.io.put = async (b, name, type) => { if (name === "Bee course.ogg") { h.log.push("413"); throw Object.assign(new Error("too large"), { status: 413 }); } return put(b, name, type); };
+    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+      { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true });
+    expect(h.log.filter((l) => l === "413")).toHaveLength(1);
+    expect(sent).toMatchObject({ done: true });
+    expect(sent.wholeOn).toBeUndefined();
+  });
+
+  it("stitched and sent, then more parts turned up (recovered late): sent again whole, never marked done short", async () => {
+    const h = hub("# Bee course\n\nFirst words.");
+    h.attached.push({ path: "2026/Bee course.ogg", index: "one", transcribe: true });
+    const before: Sent = { vault: "v", note: "n1", parts: ["2026/Bee course.ogg"], transcribe: true, single: true, of: 2, marked: 1, done: true };
+    let wholeCalls = 0;
+    const sent = await sendRecording(rec(3, { sent: before }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+      { whole: async () => { wholeCalls++; return { bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }; }, wholeOnly: true });
+    expect(wholeCalls).toBe(1);
+    expect(h.content).toBe("# Bee course\n\nFirst words.\n\n_Transcript pending._");
+    expect(h.log).toEqual(["put Bee course.ogg", "write", "attach one"]);
+    expect(sent).toMatchObject({ single: true, of: 3, done: true });
+  });
+
+  it("going on from a stored stitched file whose place was written but not noted: no second place", async () => {
+    const h = hub("# Bee course\n\n_Transcript pending._");
+    const before: Sent = { vault: "v", note: "n1", parts: [], transcribe: true, single: true, of: 3, stored: "2026/Bee course.ogg", done: false };
+    const sent = await sendRecording(rec(3, { sent: before }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { wholeOnly: true });
+    expect(h.content).toBe("# Bee course\n\n_Transcript pending._");
+    expect(h.log).toEqual(["attach one"]);
+    expect(sent).toMatchObject({ done: true, marked: 1 });
+  });
+
+  it("a hub that refused the stitched file for its size is remembered: a send cut off after it doesn't send it again", async () => {
+    const h = hub();
+    const put = h.io.put;
+    let n = 0;
+    h.io.put = async (b, name, type) => {
+      if (name === "Bee course.ogg") { h.log.push("413"); throw Object.assign(new Error("too large"), { status: 413 }); }
+      if (++n === 2) throw Object.assign(new Error("can't be read"), { status: 400 });
+      return put(b, name, type);
+    };
+    let last: Sent | null = null;
+    const opts = { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true };
+    await expect(sendRecording(rec(3), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { last = s; }, opts)).rejects.toThrow();
+    expect(last!.stitch).toBe(false);
+    const sent = await sendRecording(rec(3, { sent: last! }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, opts);
+    expect(h.log.filter((l) => l === "413")).toHaveLength(1);
+    expect(sent).toMatchObject({ done: true, stitch: false });
+  });
+});

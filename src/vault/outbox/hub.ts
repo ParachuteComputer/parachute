@@ -5,8 +5,8 @@ import { clientFor, hubFetchFor, refreshOnce, versionsOf } from "../client";
 import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
 import { bareName, extensionFor, mediaType } from "../../applet/files";
-import { statusOf } from "../../applet/upload";
-import { diarizeHint } from "../transcription";
+import { statusOf, UploadError } from "../../applet/upload";
+import { diarizeHint, vaultLongAudio } from "../transcription";
 import { CAPTURE_RECORDINGS, recordingSource } from "../../shell/recorder/forApplet";
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../../shell/recorder/tidy";
@@ -113,7 +113,8 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         if (Array.isArray(l) && l.some((a) => /^audio\//.test(String((a as { mimeType?: unknown; mime_type?: unknown }).mimeType ?? (a as { mime_type?: unknown }).mime_type ?? "")))) return { status: 200, body: null };
         return { status: 410, body: { message: "recording not on this device" } };
       }
-      if (from.rec.sent?.done && from.rec.sent.note === id && from.rec.sent.vault === rec.key) return { status: 200, body: { parts: from.rec.parts } };
+      // (one sent as a stitched file that has more parts since, recovered late, is sent again)
+      if (from.rec.sent?.done && from.rec.sent.note === id && from.rec.sent.vault === rec.key && (from.rec.sent.of ?? from.rec.parts) >= from.rec.parts) return { status: 200, body: { parts: from.rec.parts } };
       if (sendingNow.has(from.rec.id)) return { status: 429, retryAfter: 5, body: { message: "recording is already sending" } };
       const c = clientFor(rec);
       sendingNow.add(from.rec.id);
@@ -132,11 +133,13 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         closed: () => false,
       };
       try {
-        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole });
-        if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
+        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole, wholeOnly: () => track(vaultLongAudio(base, () => c.vaultInfo(false))) });
+        if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
         return { status: 201, body: { parts: sent.parts.length } };
       } catch (e) {
-        const cause = lastErr ?? e;
+        // (the hub's own answer when a step to it gave up; else what failed here, such as a part read on the device:
+        // an answer passed over before, like a 413 for the stitched file, isn't its cause)
+        const cause = e instanceof UploadError ? lastErr ?? e : e;
         const status = statusOf(cause) || ((cause as { name?: string })?.name === "VaultNotFoundError" ? 404 : 0);
         return { status, body: { message: cause instanceof Error ? cause.message : String(cause) } };
       } finally {

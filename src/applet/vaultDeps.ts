@@ -7,7 +7,7 @@ import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../shell/recorder/tidy";
 import { parachuteNames, type RecordRef } from "./tiers";
-import { diarizeHint, noteVaultTranscription, toVaultTranscriptionInfo, transcriptionKnown, type DiarizeOption, type TranscriptionReadiness } from "../vault/transcription";
+import { diarizeHint, noteVaultTranscription, vaultLongAudio, toVaultTranscriptionInfo, transcriptionKnown, type DiarizeOption, type TranscriptionReadiness } from "../vault/transcription";
 
 /** A piece of an upload that sends nothing for this long is cut off and sent again. */
 const STALL_MS = 60_000;
@@ -256,8 +256,9 @@ async function sendOnce(c: VaultClient, id: string, from: RecordingSource, trans
   // with Send again; the sound stays on the device meanwhile (T-700 P0-1)
   const quick = !going && from.rec.parts === 1 && !!from.failed;
   const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe, ...(diarize !== undefined ? { diarize } : {}) }, from.part, io, from.keep,
-    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole, patient: !quick });
-  // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
-  if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
+    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole, patient: !quick, wholeOnly: () => vaultLongAudio(`${c.vaultBaseUrl}/api`, () => c.vaultInfo(false)) });
+  // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts). Sent as
+  // one file, there are no parts to take off
+  if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
   return { parts: sent.parts.length, ...(going ? { done: false } : {}) };
 }

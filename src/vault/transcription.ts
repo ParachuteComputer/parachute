@@ -203,6 +203,33 @@ export function noteVaultTranscription(vaultApi: string, body: unknown): Transcr
 /** What this session knows of a vault's transcription, without asking it. */
 export const transcriptionKnown = (vaultApi: string): TranscriptionReadiness | null => known.get(vaultApi) ?? null;
 
+/** Whether a vault transcribes long audio itself (`long_audio: true`, core 0.9.1+), so a long recording goes to it as
+ *  one stitched file: what this session knows, else read once (`read`, its `GET /api/vault`), waited for `ms` at most.
+ *  A hub that answers without the flag, refuses the read or answers something else says no. One out of reach
+ *  (offline, no answer in time, a sign-in to renew, a hub restarting) throws: the send tries again (send.ts asks in
+ *  its stepper), not sending part by part to a hub that would take it whole. */
+export async function vaultLongAudio(vaultApi: string, read: () => Promise<unknown>, ms = 15000): Promise<boolean> {
+  const hit = known.get(vaultApi);
+  if (hit) return hit.longAudio;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("offline");
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const body = await Promise.race([read(), new Promise<never>((_, no) => { t = setTimeout(() => no(Object.assign(new Error("the vault timed out"), { status: 408 })), ms); })]);
+    return noteVaultTranscription(vaultApi, body).longAudio;
+  } catch (e) {
+    // (the status as applet/upload.ts statusOf reads it). Out of reach (no answer, a sign-in to renew, too many, a hub
+    // restarting) is tried again; any other answer (refused, not JSON: a door's page) doesn't say, so part by part
+    const st = (e as { status?: unknown } | null)?.status;
+    const s = typeof st === "number" ? st : Number(/\bfailed \((\d{3})\)/.exec(String((e as Error)?.message ?? ""))?.[1] ?? 0);
+    const away = s === 401 || s === 408 || s === 429 || (s >= 500 && s !== 501 && s !== 505)
+      || (s === 0 && /failed to fetch|network|unreachable|offline|timed? ?out|load failed|econn|aborted/i.test(`${(e as Error)?.name ?? ""} ${(e as Error)?.message ?? e}`));
+    if (away) throw e;
+    return false;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 export function subscribeTranscription(cb: () => void): () => void {
   listeners.add(cb);
   return () => { listeners.delete(cb); };
