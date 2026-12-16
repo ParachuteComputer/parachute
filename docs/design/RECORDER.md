@@ -59,7 +59,8 @@ one audio file on its note, and one transcript. The parts are only how its words
   send that finds more parts later (recovered late) is sent whole again, beside the first.
 - **At the end, the one file goes up** (`send.ts`, after the last part) and onto the record with `transcribe: false`,
   said, so no hub guesses and transcribes it again. Its stored path is noted before it is attached, as a part's is,
-  so a send cut off there attaches it without sending it twice.
+  so a send cut off there attaches it without sending it twice. A hub that won't take it (a 4xx but a sign-in, a key
+  that can't write, a timeout or too many) leaves the parts as the recording, and the send is done.
 - **Then the parts come off the record** (`tidy.ts`), once each part's place holds its words (or says they are
   unavailable). Not before: core transcribes from the attachment's row, and a row taken off before its turn is never
   transcribed. The wait is on the record's own changes (the vault's live query), and what is waiting is kept on this

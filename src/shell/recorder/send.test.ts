@@ -482,16 +482,16 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
     }
   });
 
-  it("every part on the record, the archival whole refused (403): done, the parts are the recording", async () => {
+  it("every part on the record, the archival whole refused (422): done, the parts are the recording", async () => {
     const h = hub();
     const put = h.io.put;
-    h.io.put = async (b, name, type) => { if (name === "Bee course.ogg") throw Object.assign(new Error("forbidden"), { status: 403 }); return put(b, name, type); };
+    h.io.put = async (b, name, type) => { if (name === "Bee course.ogg") throw Object.assign(new Error("unprocessable"), { status: 422 }); return put(b, name, type); };
     const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }) });
     expect(sent).toMatchObject({ done: true });
     expect(sent.wholeOn).toBeUndefined();
   });
 
-  it("a stitched file refused for a sign-in or permission (401, 403) isn't taken as too big: the send fails, to be tried again", async () => {
+  it("a stitched file refused other than for its size (401, 403, 404, 409) isn't taken as too big: the send fails, to be tried again", async () => {
     for (const status of [401, 403, 404, 409]) {
       const h = hub();
       h.io.put = async () => { throw Object.assign(new Error("no"), { status }); };
