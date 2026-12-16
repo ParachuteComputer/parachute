@@ -317,10 +317,12 @@ export function e2eNative(secretHex: string): Native {
       gate(pinNow() !== null ? "passcode" : "unlock", old, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "your Parachute PIN", "passcode");
       keep({ ...kept(), passcode: next });
     },
+    // pin.rs pin_confirm_with
     async pinConfirmWith(to, code) {
       if (confirmWith() === to) return;
       const passcode = pinNow();
-      if (to === "pin" && (passcode === null || !PIN_OK.test(passcode))) throw { code: "refused", message: "First set a Parachute PIN of 6 digits or more." };
+      if (to === "pin" && passcode === null) throw { code: "refused", message: "First set a Parachute PIN of 6 digits or more." };
+      if (to === "pin" && !PIN_OK.test(passcode!)) throw { code: "refused", message: "Change your PIN to one of 6 digits or more first." };
       gate("passcode", code, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "confirm with", "confirm-with");
       keep({ ...kept(), confirm: to });
     },
