@@ -185,7 +185,7 @@ export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
-export function wordsOf(r: { title: string; path?: string; preview?: string; types: string[]; shape?: "v34" }): string {
+export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
   // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
   const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[\[[^\]]*$/, " …").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
@@ -196,11 +196,7 @@ export function wordsOf(r: { title: string; path?: string; preview?: string; typ
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
   // its own title, said first, isn't said again: the whole title, ending where a word ends ("Plan" isn't cut out of "Planning")
-  // (a second New note of one name, "Notes/Architecture Notes 2", is said by its words without the number;
-  // elsewhere a number ending a name is part of it: "Room 101" doesn't say "Room booking…")
-  const base = /^notes\/[^/]* \d+$/i.test(r.path ?? "") ? title.replace(/ \d+$/, "") : title;
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
-  else if (base !== title && words.toLowerCase().startsWith(base.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(base.length))) words = words.slice(base.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
   return [...r.types.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
@@ -232,12 +228,12 @@ export function opensWithItsName(body: string): boolean {
 function namingLine(text: string, writing = false): { line: string; end: number } | null {
   const lines = text.split("\n");
   let i = 0, at = 0;
-  while (i < lines.length - 1 && !lines[i].trim()) at += lines[i++].length + 1;
-  if (lines[i]?.trim() === "---") {
-    const close = lines.findIndex((l, k) => k > i && l.trim() === "---");
-    if (close > 0) { for (; i <= close; i++) at += lines[i].length + 1; }
-    // (front matter still being written: its keys aren't the name; left like that, the --- is passed over)
-    else if (writing) return null;
+  if (lines[0]?.trim() === "---") {
+    const close = lines.findIndex((l, k) => k > 0 && l.trim() === "---");
+    // (no closing --- yet: while every line after it is a key, it is front matter still being written, and its keys
+    // aren't the name; a line of words after it makes the --- a rule, passed over like any line without words)
+    const open = close < 0 && lines.slice(1).every((l) => !l.trim() || /^[\w-]+\s*:/.test(l));
+    if (close > 0 || open) { if (writing && open) return null; for (; i <= (close > 0 ? close : lines.length - 1); i++) at += lines[i].length + 1; }
   }
   for (; i < lines.length; i++) { if (/[\p{L}\p{N}]/u.test(lines[i])) return { line: lines[i], end: at + lines[i].length }; at += lines[i].length + 1; }
   return null;
@@ -263,7 +259,7 @@ export function notePath(text: string, at = new Date()): string {
   return `Notes/${lineName(text) || `Note ${when.stamp(at)}`}`;
 }
 /** The vault refused a new note's name: a note is there already (409; the vaults module says path_taken or conflict). */
-const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /^(?:path_taken|conflict)\b|path[_ ]conflict|already (?:taken|exists)/i.test(String((e as { message?: string })?.message ?? e));
+const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /^(?:path_taken|conflict)\b|failed: conflict|\bconflict:|path[_ ]conflict|already (?:taken|exists)/i.test(String((e as { message?: string })?.message ?? e));
 /** A new note at `path`, made by `create`; a name already taken gets a number (" 2", " 3", …), as Capture's does. */
 export async function makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T> {
   for (let n = 1; ; n++) {
@@ -284,10 +280,10 @@ export function saysItsName(r: { id: string; path: string; extension?: string; t
   if (!first) return false;
   if (first.toLowerCase() === r.title.trim().toLowerCase()) return true;
   // named by its first line as New note names it (lineName: "Groceries:" is Notes/Groceries, "- [ ] Call the shop" is
-  // Notes/Call the shop), a number after a name already taken ("Architecture Notes 2")
-  // (in Notes/, where New note writes: elsewhere a "- Groceries" list under its name is a list, and the name is drawn)
-  const said = /^notes\//i.test(r.path) ? asWords(lineName(r.body ?? "")) : "", named = asWords(r.title);
-  if (said && (said === named || said === named.replace(/ \d+$/, ""))) return true;
+  // Notes/Call the shop); in Notes/, where New note writes: elsewhere a "- Groceries" list under its name is a list.
+  // (A second note of one name, "Architecture Notes 2", keeps its title drawn: the number tells it apart.)
+  const said = /^notes\//i.test(r.path) ? asWords(lineName(r.body ?? "")) : "";
+  if (said && said === asWords(r.title)) return true;
   // a capture is named by its first words (Capture's pathFor: ten at most, its marks made spaces, the time after a name
   // already taken): its words open with its name, so the name isn't drawn over them again
   const name = asWords(r.title.replace(/ \d{4}-\d{2}-\d{2} \d{2}-\d{2}(?:-\d{2})?(?: \d+)?$/, ""));

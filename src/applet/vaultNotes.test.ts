@@ -21,7 +21,7 @@ const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${co
   notePath(text: string): string;
   namingLineDone(text: string): boolean;
   makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T>;
-  wordsOf(r: { title: string; path?: string; preview?: string; types: string[]; shape?: "v34" }): string;
+  wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
@@ -240,7 +240,12 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     expect(api.namingLineDone("---\ntype: x\n---\nStandup\n")).toBe(true);
     // (front matter still open: its keys aren't the name yet)
     expect(api.namingLineDone("---\ntype: meeting\n")).toBe(false);
-    expect(api.namingLineDone("\n---\ntype: meeting\n")).toBe(false);
+    expect(api.namingLineDone("---\ntype: meeting\nattendees: Sam\n")).toBe(false);
+    // (a --- with words after it and no closing --- is a rule: the words name it)
+    expect(api.namingLineDone("---\nMeeting with Sam\nAgenda")).toBe(true);
+    expect(api.notePath("---\nMeeting with Sam\nAgenda")).toBe("Notes/Meeting with Sam");
+    // (left with only keys under an open ---, it is named by when it was made, not by its keys)
+    expect(api.notePath("---\ntype: meeting")).toBe("Notes/Note 2026-12-15 23-30");
   });
   it("never an id, and nothing named by when it was made unless it has no words", () => {
     expect(api.notePath("3f9a2c41d07be6a1b2c3d4")).toBe("Notes/Note 2026-12-15 23-30");
@@ -265,14 +270,15 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     tried.length = 0;
     await expect(api.makeNamed((p) => { tried.push(p); return Promise.reject(new Error("sync conflict, retry")); }, "Notes/Plan")).rejects.toThrow("sync conflict");
     expect(tried).toEqual(["Notes/Plan"]);
+    tried.length = 0;
+    await api.makeNamed((p) => { tried.push(p); return p === "Notes/Plan" ? Promise.reject(new Error("failed: conflict: a note is there")) : Promise.resolve(p); }, "Notes/Plan");
+    expect(tried).toEqual(["Notes/Plan", "Notes/Plan 2"]);
   });
-  it("wordsOf: a second New note of one name (\"… 2\") doesn't say its name again; other numbered names keep their words", () => {
-    expect(api.wordsOf({ title: "Architecture Notes 2", path: "Notes/Architecture Notes 2", preview: "Architecture Notes A second take.", types: [] })).toBe("A second take.");
-    expect(api.wordsOf({ title: "Room 101", path: "Rooms/Room 101", preview: "Room booking for Friday", types: [] })).toBe("Room booking for Friday");
-  });
-  it("saysItsName: a name made of its first line says it once (its marks gone, a number after a name taken)", () => {
+  it("saysItsName: a name made of its first line says it once (its marks gone)", () => {
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Groceries:\n\n- eggs" })).toBe(true);
-    expect(api.saysItsName({ id: "01A", path: "Notes/Architecture Notes 2", title: "Architecture Notes 2", body: "Architecture Notes\n\nA second take." })).toBe(true);
+    // (a second note of one name keeps its title drawn: the number tells it apart; so does a hand-named "Chapter 3")
+    expect(api.saysItsName({ id: "01A", path: "Notes/Architecture Notes 2", title: "Architecture Notes 2", body: "Architecture Notes\n\nA second take." })).toBe(false);
+    expect(api.saysItsName({ id: "01A", path: "Notes/Chapter 3", title: "Chapter 3", body: "Chapter\n\ntext" })).toBe(false);
     expect(api.saysItsName({ id: "01A", path: "Notes/Call the shop", title: "Call the shop", body: "- [ ] Call the shop\n- [ ] Pay" })).toBe(true);
     expect(api.saysItsName({ id: "01A", path: "Notes/Fix App tsx", title: "Fix App tsx", body: "Fix App.tsx\n\nThe header." })).toBe(true);
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Bread and eggs" })).toBe(false);
