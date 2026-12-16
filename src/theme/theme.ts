@@ -614,11 +614,11 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     const tonalSeed = groundChanged
       ? { l: Math.max(0, Math.min(1, gLch.l + (groundIsDark ? 0.08 : -0.03))), c: gLch.c, h: gLch.h }
       : rgbToOklch(fillRgb);
-    const candidate = oklchToRgb(tonalSeed);
+    const candidate = quantizeRgb(oklchToRgb(tonalSeed)); // measured as the hex it is drawn as
     if (fillPasses(candidate)) {
       fillRgb = candidate;
     } else {
-      const clampedFill = clampOklchContrast(tonalSeed, [ink.rgb, inkMuted.rgb], 4.5, groundIsDark ? "darker" : "lighter");
+      const clampedFill = quantizeRgb(clampOklchContrast(tonalSeed, [ink.rgb, inkMuted.rgb], 4.5, groundIsDark ? "darker" : "lighter"));
       fillRgb = fillPasses(clampedFill) ? clampedFill : groundRgb;
     }
     fill = rgbToHex(fillRgb);
@@ -755,6 +755,12 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
   };
 }
 
+/** Whether a drawn ground is nearer black than white (null when it doesn't parse). */
+const groundIsDarkHex = (ground: string): boolean | null => {
+  const g = parseColor(ground)?.rgb;
+  return g ? contrastRatio(WHITE_RGB, g) > contrastRatio(BLACK_RGB, g) : null;
+};
+
 /** The theme as applied, for a device in dark mode or not. All color, surface, corner, and Daylight values are
  *  derived by OKLCH `derive()`; a record's explicit colour overrides win over the derived ones. */
 export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday"): Tokens {
@@ -858,7 +864,9 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     ...theme.fonts,
 
     // Metadata
-    scheme: dark ? "dark" : "light",
+    // the ground as drawn decides, as for the clamp: a dark `bg` under a light scheme is a dark page to the
+    // browser's own controls and to an applet's light-dark()
+    scheme: (groundIsDarkHex(ground) ?? dark) ? "dark" : "light",
     density: theme.density,
     corners: theme.corners,
     motion: d.daylight ? "still" : theme.motion,

@@ -157,6 +157,7 @@ test("a hostile personal theme is clamped to read, and the sheet and the way to 
   const r = await read();
   expect(r.source).toBe("vault");
   expect(r.scheme).toBe("dark");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("dark");
   expect(r.sheetRatio).toBeGreaterThanOrEqual(4.5);
   expect(lumOf(r.sheetBg)).toBeLessThan(0.2); // dark safe card under a dark-drawn theme, not a white one
   if (r.settingsBg) expect(lumOf(r.settingsBg)).toBeLessThan(0.2);

@@ -115,7 +115,7 @@ Resolution order (lowest to highest priority):
 **Inviolable safety surfaces:** permission/grant cards (`.grant-card`), confirmation/approval sheets (`.sheet`), and the
 Settings escape hatch (`.home-bar-settings`) always bind to guaranteed-contrast shell tokens (`--safe-*`) under both
 setup themes (`[data-theme-source="bundle"]`) and personal vault themes (`[data-theme-source="vault"]`), following the
-active theme's resolved light or dark scheme. Under a setup theme, `main.settings` stays on `--safe-*` too; under a
+light or dark of the ground as drawn (a dark `bg` under a light scheme gets dark cards). Under a setup theme, `main.settings` stays on `--safe-*` too; under a
 personal theme, `main.settings` stays in the personal theme so Settings → Look previews it live (kept legible by the
 WCAG AA contrast clamp).
 

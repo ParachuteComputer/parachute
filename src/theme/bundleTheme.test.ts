@@ -235,6 +235,7 @@ describe("theme resolution precedence & device overrides", () => {
     seedHome({ personalTheme: { look: "paper", scheme: "light", colors: { bg: "#0f172a" } } });
     applyToDocument();
     expect(safeTokensNow().scheme).toBe("dark");
+    expect(document.documentElement.style.getPropertyValue("color-scheme")).toBe("dark"); // the page's own controls too
 
     // System scheme still follows OS preference
     mockColorScheme(true);

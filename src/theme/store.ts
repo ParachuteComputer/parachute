@@ -15,7 +15,6 @@ import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
 import { openBundleNow, subscribeSettings } from "../shell/homeSettings";
 import { registerVaultForgetter } from "../vault/forget";
-import { contrastRatio, parseColor } from "./derive";
 import {
   DEFAULT_THEME,
   MOTION_CSS,
@@ -131,15 +130,11 @@ export const effectiveThemeNow = (): Theme => {
   return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
 };
 
-/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, sheets, Settings escape hatch).
- *  Follows the active theme's resolved light/dark scheme so a dark personal/setup theme on a light OS gets dark safe
- *  approval cards (and vice versa). */
-export const safeTokensNow = (drawn: Tokens = tokensNow()): Tokens => {
-  // the ground as drawn decides: a record may set a dark `bg` under a light scheme, and the clamp follows the ground
-  const ground = parseColor(drawn.ground)?.rgb;
-  const dark = ground ? contrastRatio(ground, { r: 1, g: 1, b: 1 }) > contrastRatio(ground, { r: 0, g: 0, b: 0 }) : !!darkQuery()?.matches;
-  return safeTokensOf(dark, screenNow() === "daylight", hourHere);
-};
+/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, sheets, Settings escape hatch), in
+ *  the light or dark of the ground as drawn (`scheme` follows it): a dark theme, or a dark `bg` under a light scheme,
+ *  gets dark safe cards, and a light one light. */
+export const safeTokensNow = (drawn: Tokens = tokensNow()): Tokens =>
+  safeTokensOf(drawn.scheme === "dark", screenNow() === "daylight", hourHere);
 
 /** The full derived OKLCH theme model now (for contrast auditing & Settings → Look live readouts). */
 export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(), !!darkQuery()?.matches);
