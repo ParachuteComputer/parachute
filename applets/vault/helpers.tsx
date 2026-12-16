@@ -196,7 +196,10 @@ export function wordsOf(r: { title: string; preview?: string; types: string[]; s
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
   // its own title, said first, isn't said again: the whole title, ending where a word ends ("Plan" isn't cut out of "Planning")
+  // (a name New note gave a number to, when its name was taken, is said by its words without it: "Architecture Notes 2")
+  const base = title.replace(/ \d+$/, "");
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
+  else if (base !== title && words.toLowerCase().startsWith(base.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(base.length))) words = words.slice(base.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
   return [...r.types.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");

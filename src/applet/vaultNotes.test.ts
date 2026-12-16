@@ -212,6 +212,9 @@ describe("madeByChoices: Made by's people and their AIs (T-641)", () => {
 });
 
 describe("notePath: where New note keeps its words (T-601)", () => {
+  it("wordsOf: a second note of one name (\"… 2\") doesn't say its name again in its line", () => {
+    expect(api.wordsOf({ title: "Architecture Notes 2", preview: "Architecture Notes A second take.", types: [] })).toBe("A second take.");
+  });
   it("its first line, its marks gone; a heading's # and a list's mark too", () => {
     expect(api.notePath("Architecture Notes\n\n## Layers")).toBe("Notes/Architecture Notes");
     expect(api.notePath("# Trip: Lisbon / Porto?\n\nTrains.")).toBe("Notes/Trip Lisbon Porto");
