@@ -31,7 +31,9 @@ export type Sent = { vault: string; note: string; parts: string[]; transcribe: b
   marked?: number;
   /** Sent as one file whole, its words asked with no part number (one part, or stitched whole on a `long_audio` hub). */
   single?: boolean;
-  /** Sent as one stitched file (`whole()`, a hub that transcribes long audio itself): how many parts it held. */
+  /** To go as one stitched file (`whole()`, a hub that transcribes long audio itself), decided while it recorded. */
+  stitch?: boolean;
+  /** Sent as one stitched file: how many parts it held. */
   of?: number;
   /** The whole recording as one file, once stored (its path), and whether it is on the record. The parts are only how
    *  its words came while it was recorded: once they are in, the parts are taken off the record (tidy.ts). */
@@ -116,6 +118,7 @@ export function asRec(x: unknown): Rec | null {
     ...(typeof r.sealed === "number" && Number.isInteger(r.sealed) && r.sealed >= 0 ? { sealed: r.sealed } : {}),
     ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, ...(isDiarizeOption(r.sent.diarize) ? { diarize: r.sent.diarize } : {}), done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}),
       ...(r.sent.single === true ? { single: true } : {}),
+      ...(r.sent.stitch === true ? { stitch: true } : {}),
       ...(typeof r.sent.of === "number" && Number.isInteger(r.sent.of) && r.sent.of > 1 ? { of: r.sent.of } : {}),
       ...(typeof r.sent.marked === "number" && Number.isInteger(r.sent.marked) && r.sent.marked >= 0 ? { marked: r.sent.marked } : {}),
       ...(typeof r.sent.whole === "string" ? { whole: r.sent.whole, wholeOn: r.sent.wholeOn === true } : {}) } } : {}),

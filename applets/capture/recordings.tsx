@@ -71,7 +71,7 @@ export function queuedNotice(items: readonly { state: string }[]): string {
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
-  if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
+  if (sending) return sending.parts > 1 ? `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}` : "Sending…";
   if (queued && queued.state !== "done") {
     if (queued.state === "sending") return "Sending…";
     if (queued.state === "needs-sign-in") return "Waiting for sign-in";
@@ -310,8 +310,8 @@ export function RecordingList({ r }: { r: Recorder }) {
         {opened.state === "done" && <div className="rec-actions">
           {opened.sent?.elsewhere || openedQueued ? null : opened.sent?.done
             ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>
-            : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent ? "Send the rest" : "Send to your vault"}</Button>}
-          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (openedQueued ? "Waiting to send. Remove anyway?" : opened.sent?.done ? "Remove it from this device?" : opened.sent ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
+            : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent?.parts ? "Send the rest" : "Send to your vault"}</Button>}
+          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (openedQueued ? "Waiting to send. Remove anyway?" : opened.sent?.done ? "Remove it from this device?" : opened.sent?.parts ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
           {sure && <Button kind="quiet" onClick={() => setSure(false)}>Keep it</Button>}
         </div>}
       </div>}

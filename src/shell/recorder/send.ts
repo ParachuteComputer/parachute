@@ -85,29 +85,29 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   const until = rec.state === "done" ? rec.parts : Math.min(upTo ?? 0, rec.parts);
   if (!rec.parts) throw new Error("the recording is empty");
   const step = stepper(io, () => io.read(), patient);
-  // going on with what landed before, when it was sent to this same record (stitched and on the record, with more parts
-  // since: sent again from the start; stitched but not on it: the longer file goes in its place)
+  // going on with what landed before, when it was sent to this same record (sent as one stitched file, with more parts
+  // since, recovered late: sent again from the start, beside it)
   const prior = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
-  const grew = prior?.of !== undefined && rec.parts > prior.of;
-  const was = !prior || !grew ? prior : prior.parts.length ? null : { ...prior, stored: undefined };
-  const diarize = to.diarize !== undefined ? to.diarize : was?.diarize;
+  const was = prior?.of !== undefined && rec.parts > prior.of ? null : prior;
+  const diarize = to.diarize !== undefined ? to.diarize : prior?.diarize;
   const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, ...(diarize !== undefined ? { diarize } : {}), done: false,
     ...(was?.marked ? { marked: was.marked } : {}), ...(was?.whole ? { whole: was.whole, wholeOn: was.wholeOn === true } : {}) };
   // to a hub that transcribes long audio itself (`long_audio`), a recording of more than one part goes as one stitched
   // file on Stop (`whole()`), its words asked as one file's (`of`: how many parts it held); nothing while it records.
   // A stitched send goes on as it began; one stitched and on the record that has more parts since (recovered late) is
   // sent again whole, nothing left off
-  const stitching = !!was && rec.parts > 1 && (was.of !== undefined || (was.single === true && !was.parts.length && !was.stored && !was.marked));
+  const stitching = !!was && rec.parts > 1 && (was.of !== undefined || was.stitch === true);
   const begun = !!was && !stitching && (was.parts.length > 0 || !!was.stored || !!was.marked);
   // (asked only when it decides something, with the send's own patience: a hub out of reach is asked again)
   const longAudio = !stitching && !begun && (upTo !== undefined ? until > 0 : rec.parts > 1)
     ? await step("asking the vault", typeof wholeOnly === "function" ? wholeOnly : async () => wholeOnly) : false;
   if (upTo !== undefined && (stitching || longAudio)) {
     // (the record it goes to noted, as one file: the note keeps the place it was made with until Stop)
-    const planned: Sent = { ...sent, single: true };
+    const planned: Sent = { ...sent, stitch: true };
     await keep(planned);
     return planned;
   }
+  let refused = false;
   if (rec.state === "done" && (stitching || longAudio)) {
     const one = await sendStitched();
     if (one) return one;
@@ -115,8 +115,9 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   // one file: stored, its place written, then attached (the hub fills the place as it attaches). Null when there is
   // no stitched file, or the hub refuses one that size: nothing written yet, it goes part by part
   async function sendStitched(): Promise<Sent | null> {
-    const one: Sent = { ...sent, single: true, of: rec.parts, ...(was?.of !== undefined && was.marked ? { marked: was.marked } : {}) };
+    const one: Sent = { ...sent, single: true, of: rec.parts };
     const note = (more: Partial<Sent> = {}) => keep({ ...one, parts: [...one.parts], ...more });
+    progress(0, 1);
     if (!one.parts.length) {
       let at = was?.of !== undefined ? was.stored ?? null : null;
       let type = rec.type;
@@ -126,7 +127,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
           if (!f) return null;
           type = f.type;
           at = await step("the recording", () => io.put(f.bytes, `${base}.${EXT[f.type] ?? "ogg"}`, f.type).then((u) => u.path, tooBig));
-          if (!at) return null;
+          if (!at) { refused = true; return null; }
         }
         const path = at;
         await note({ stored: path });
@@ -224,7 +225,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
   }
   if (rec.state !== "done") return sent;
   // the one file the vault keeps: stored (noted), then onto the record with no words asked (they came by the parts)
-  if (whole && rec.parts > 1 && !sent.wholeOn) {
+  if (whole && !refused && rec.parts > 1 && !sent.wholeOn) {
     const on = sent.whole;
     if (on && await step("reading the record", () => io.attached(on))) sent.wholeOn = true;
     else {
