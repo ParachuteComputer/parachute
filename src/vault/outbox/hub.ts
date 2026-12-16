@@ -113,7 +113,8 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         if (Array.isArray(l) && l.some((a) => /^audio\//.test(String((a as { mimeType?: unknown; mime_type?: unknown }).mimeType ?? (a as { mime_type?: unknown }).mime_type ?? "")))) return { status: 200, body: null };
         return { status: 410, body: { message: "recording not on this device" } };
       }
-      if (from.rec.sent?.done && from.rec.sent.note === id && from.rec.sent.vault === rec.key) return { status: 200, body: { parts: from.rec.parts } };
+      // (one sent as a stitched file that has more parts since, recovered late, is sent again)
+      if (from.rec.sent?.done && from.rec.sent.note === id && from.rec.sent.vault === rec.key && (from.rec.sent.of ?? from.rec.parts) >= from.rec.parts) return { status: 200, body: { parts: from.rec.parts } };
       if (sendingNow.has(from.rec.id)) return { status: 429, retryAfter: 5, body: { message: "recording is already sending" } };
       const c = clientFor(rec);
       sendingNow.add(from.rec.id);
@@ -132,9 +133,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         closed: () => false,
       };
       try {
-        // (a hub that transcribes long audio itself takes a long one as one stitched file: send.ts `wholeOnly`)
-        const longAudio = from.rec.parts > 1 && await track(vaultLongAudio(base, () => c.vaultInfo(false)));
-        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole, wholeOnly: longAudio });
+        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole, wholeOnly: () => track(vaultLongAudio(base, () => c.vaultInfo(false))) });
         if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
         return { status: 201, body: { parts: sent.parts.length } };
       } catch (e) {

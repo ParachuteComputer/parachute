@@ -690,18 +690,20 @@ describe("long_audio single-file upload on sendRecordingTo (T-701)", () => {
     }
   });
 
-  it("a hub out of reach for GET /api/vault: the send fails (to be tried again), nothing goes part by part", async () => {
+  it("a hub out of reach for GET /api/vault is asked again with the send's patience, never sent part by part meanwhile", async () => {
     const { forgetTranscriptions } = await import("../vault/transcription");
     forgetTranscriptions();
-    const sentWork: string[] = [];
+    const attached: Record<string, unknown>[] = [];
+    let infoCalls = 0;
+    let content = "";
     const c = {
       vaultBaseUrl: "https://hub.example/vault/away",
-      vaultInfo: async () => { throw Object.assign(new Error("Failed to fetch"), { status: 0 }); },
-      getNote: async (id: string) => { sentWork.push("read"); return { id, path: "x", content: "", updatedAt: "v1" }; },
-      updateNote: async () => { sentWork.push("write"); return { id: "n1", updatedAt: "v2" }; },
-      uploadStorageFile: async (f: File) => { sentWork.push(`put ${f.name}`); return { path: f.name }; },
-      addAttachment: async () => { sentWork.push("attach"); return {}; },
-      listAttachments: async () => [],
+      vaultInfo: async () => { if (++infoCalls === 1) throw new TypeError("Failed to fetch"); return { name: "away", transcription: { enabled: true, long_audio: true } }; },
+      getNote: async (id: string) => ({ id, path: "x", content, updatedAt: "v1" }),
+      updateNote: async (_id: string, p: { content?: string }) => { content = p.content ?? content; return { id: "n1", updatedAt: "v2" }; },
+      uploadStorageFile: async (f: File) => ({ path: f.name }),
+      addAttachment: async (_id: string, body: Record<string, unknown>) => { attached.push(body); return {}; },
+      listAttachments: async () => attached,
     } as unknown as VaultClient;
     const from = {
       vault: "away",
@@ -710,8 +712,37 @@ describe("long_audio single-file upload on sendRecordingTo (T-701)", () => {
       whole: async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" }),
       keep: async () => {},
     };
-    await expect(sendRecordingTo(c, "n1", from as never, true, () => {}, () => false)).rejects.toThrow("Failed to fetch");
-    expect(sentWork).toEqual([]);
+    await sendRecordingTo(c, "n1", from as never, true, () => {}, () => false);
+    expect(infoCalls).toBe(2);
+    expect(attached).toEqual([{ path: "Meeting.ogg", mimeType: "audio/ogg", transcribe: true }]);
+    expect(content).toBe("_Transcript pending._");
     forgetTranscriptions();
+  });
+
+  it("a hub whose GET /api/vault answers something else (a door's page, not JSON) goes part by part, as before", async () => {
+    const { forgetTranscriptions } = await import("../vault/transcription");
+    forgetTranscriptions();
+    const attached: Record<string, unknown>[] = [];
+    const c = {
+      vaultBaseUrl: "https://hub.example/vault/door",
+      vaultInfo: async () => { throw new SyntaxError("Unexpected token '<', \"<!doctype \"... is not valid JSON"); },
+      getNote: async (id: string) => ({ id, path: "x", content: "", updatedAt: "v1" }),
+      updateNote: async () => ({ id: "n1", updatedAt: "v2" }),
+      uploadStorageFile: async (f: File) => ({ path: f.name }),
+      addAttachment: async (_id: string, body: Record<string, unknown>) => { attached.push(body); return {}; },
+      listAttachments: async () => attached,
+      subscribe: () => () => {},
+    } as unknown as VaultClient;
+    const from = {
+      vault: "door",
+      rec: { id: "r1door123", name: "Meeting", started: 1, seconds: 1200, parts: 2, bytes: 20, type: "audio/ogg", state: "done" as const },
+      part: async (n: number) => ({ bytes: new Uint8Array([n + 1]).buffer, type: "audio/ogg" }),
+      whole: async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" }),
+      keep: async () => {},
+    };
+    await sendRecordingTo(c, "n1", from as never, true, () => {}, () => false);
+    expect(attached.map((a) => a.segment_index ?? null)).toEqual([0, 1, null]);
+    forgetTranscriptions();
+    localStorage.removeItem("parachute.recordings.tidy.v1");
   });
 });

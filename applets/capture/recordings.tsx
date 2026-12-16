@@ -218,7 +218,7 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
             await onto(madeNoteId);
           });
         }
-        toast(ask ? "Sent to your vault. Its words follow, part by part." : "Sent to your vault.");
+        toast(ask ? "Sent to your vault. Its words follow." : "Sent to your vault.");
       }
     } catch (e: any) {
       if (isOffline(e) && canQueueRecording()) {

@@ -48,13 +48,15 @@ one audio file on its note, and one transcript. The parts are only how its words
   `WHOLE`, `web.ts`): twice the storage (about 22 MB an hour), the same crash safety. `RecorderBackend.whole()`.
 - **A hub that transcribes long audio itself gets the one file only** (12-15, T-701; Aaron's 108-minute meeting came
   out as 12 part files, 12 stubs and the whole). Core 0.9.1+ says `transcription.long_audio: true` on `GET /api/vault`.
-  To such a hub nothing is sent while it records (`frameKit.ts` makes no note on `voice.part`; `send.ts` `wholeOnly`
-  sends nothing with `upTo`), and on Stop the stitched file (`whole()`) goes once, its words asked as one file's: no
-  `segment_index`, the plain `_Transcript pending._`, no parts to tidy (`Sent.of`: how many parts it held). The device
-  still records in ten-minute parts, for crash safety. The flag is read once a session (`vaultLongAudio`); a hub out of
-  reach for it fails the send, to be tried again, rather than sending parts to a hub that would take it whole. Part by
-  part stays for hubs without the flag (core 0.9.0 and older, Cloud), a recording with no whole file, and a send that
-  had already begun part by part. A stitched send that finds more parts later (recovered late) is sent whole again.
+  To such a hub no part goes while it records: the first send (`send.ts` `wholeOnly`, with `upTo`) only notes the
+  record and turns the note's `(part 1)` place into the plain `_Transcript pending._` (`Sent.single`), so one cut off
+  is still sent there. On Stop the stitched file (`whole()`) goes once, its words asked as one file's: no
+  `segment_index`, no parts to tidy (`Sent.of`: how many parts it held). The device still records in ten-minute parts,
+  for crash safety. The flag is asked only when it decides something, in the send's own stepper: a hub out of reach
+  is asked again (the outbox: tried later), never sent parts meanwhile; one that refuses or answers something else is
+  taken as no. Part by part stays for hubs without the flag (core 0.9.0 and older, Cloud), a recording with no whole
+  file (the plain place becomes the parts' places), and a send that had begun part by part. A stitched send that finds
+  more parts later (recovered late) is sent whole again, beside the first.
 - **At the end, the one file goes up** (`send.ts`, after the last part) and onto the record with `transcribe: false`,
   said, so no hub guesses and transcribes it again. Its stored path is noted before it is attached, as a part's is,
   so a send cut off there attaches it without sending it twice.

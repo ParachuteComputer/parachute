@@ -1184,48 +1184,28 @@ export const FRAME_KIT = String.raw`(function () {
     // a note made of a recording on the shell's sheet (voice.record with note): made the first time a part of it is
     // whole (or on Send), with the hub's place for the first part's words; then each send carries the parts whole by
     // now (vault.attachRecording on one still going), one send at a time. A send that fails is tried with the next
-    // one, and the last (after Send) carries the rest. A vault that transcribes long audio itself (long_audio) takes
-    // it as one stitched file on Send: nothing is made or sent while it records, and the note is made with no place
-    // (the send writes the hub's plain one). Asked once a recording; a vault out of reach just now is asked again
-    var longAudio = function (st) {
-      if (st.longAudio !== undefined) return Promise.resolve(st.longAudio);
-      if (typeof vc.vaultInfo !== "function") return Promise.resolve(false);
-      return new Promise(function (ok) {
-        var t = setTimeout(function () { ok(false); }, 5000);
-        Promise.resolve().then(function () { return vc.vaultInfo(false); }).then(function (info) {
-          clearTimeout(t);
-          st.longAudio = !!(info && info.transcription && info.transcription.long_audio === true);
-          ok(st.longAudio);
-        }, function () { clearTimeout(t); ok(false); });
-      });
-    };
+    // one, and the last (after Send) carries the rest
     noteSend = function (st, final) {
       var ask = st.transcribe !== false;
       st.chain = st.chain.catch(function () {}).then(function () {
-        return longAudio(st).then(function (whole) {
-          if (!final && whole) return null;
-          // the speakers hint is read as the note is made, so it follows what the note is made for (Record passes a
-          // function: Capture's mode may change while it records)
-          if (!st.note) { var dz = typeof st.diarize === "function" ? st.diarize() : st.diarize; st.dz = typeof dz === "boolean" || dz === "auto" ? dz : undefined; }
-          var recOpts = { transcribe: ask };
-          if (st.dz !== undefined) recOpts.diarize = st.dz;
-          if (!st.note) {
-            st.note = Promise.resolve().then(function () { return st.make(ask && !whole ? "_Transcript pending (part 1)._" : "", st.at); });
-            st.note.catch(function () { st.note = null; });
+        // the speakers hint is read as the note is made, so it follows what the note is made for (Record passes a
+        // function: Capture's mode may change while it records)
+        if (!st.note) { var dz = typeof st.diarize === "function" ? st.diarize() : st.diarize; st.dz = typeof dz === "boolean" || dz === "auto" ? dz : undefined; }
+        var recOpts = { transcribe: ask };
+        if (st.dz !== undefined) recOpts.diarize = st.dz;
+        if (!st.note) { st.note = Promise.resolve().then(function () { return st.make(ask ? "_Transcript pending (part 1)._" : "", st.at); }); st.note.catch(function () { st.note = null; }); }
+        return st.note.then(function (rec) {
+          if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
+          if (rec.waiting) {
+            if (!final) return rec;
+            var after = rec.queuedId ? [rec.queuedId] : undefined;
+            return vc.queueAttachRecording(rec.id, st.rec, Object.assign({}, recOpts, after ? { after: after } : {})).then(function () { return rec; });
           }
-          return st.note.then(function (rec) {
-            if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
-            if (rec.waiting) {
-              if (!final) return rec;
-              var after = rec.queuedId ? [rec.queuedId] : undefined;
-              return vc.queueAttachRecording(rec.id, st.rec, Object.assign({}, recOpts, after ? { after: after } : {})).then(function () { return rec; });
+          return vc.attachRecording(rec.id, st.rec, recOpts).then(function () { return rec; }, function (e) {
+            if (final && typeof vc.queueAttachRecording === "function" && ((typeof navigator !== "undefined" && navigator.onLine === false) || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed|couldn't be read/i.test(String(e && e.message || e)))) {
+              return vc.queueAttachRecording(rec.id, st.rec, recOpts).then(function () { return Object.assign({}, rec, { waiting: true }); });
             }
-            return vc.attachRecording(rec.id, st.rec, recOpts).then(function () { return rec; }, function (e) {
-              if (final && typeof vc.queueAttachRecording === "function" && ((typeof navigator !== "undefined" && navigator.onLine === false) || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed|couldn't be read/i.test(String(e && e.message || e)))) {
-                return vc.queueAttachRecording(rec.id, st.rec, recOpts).then(function () { return Object.assign({}, rec, { waiting: true }); });
-              }
-              throw e;
-            });
+            throw e;
           });
         });
       });
