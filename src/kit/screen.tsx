@@ -411,7 +411,8 @@ export function Write({ label, labelled, value, onChange, placeholder, onSend, s
  *
  *  With `note` it is a voice note: `note(body, at)` makes the record your way (its path is yours) with `body` as its
  *  words for now and `at` when the recording began, and the hub writes the words into it. A long one is sent while it records, so its words are mostly there
- *  by Send; `onRecorded` then gets `{ note, type, duration }`. */
+ *  by Send (a vault that transcribes long audio itself takes it as one file on Send, `body` then empty); `onRecorded`
+ *  then gets `{ note, type, duration }`. */
 export function Record<R extends Rec = Rec>(props: {
   note: MakeNote<R>; onRecorded?: (r: Noted<R>) => void | Promise<unknown>; transcribe?: boolean; diarize?: DiarizeOption; children?: ReactNode; max_s?: number; disabled?: boolean;
   kind?: ButtonProps["kind"]; small?: boolean; label?: string;

@@ -37,8 +37,9 @@ async function holder(subjects: readonly string[], id: string): Promise<{ of: st
 export const toKept = (r: Rec, here?: string): Kept => {
   // (`sealed` is the shell's own: how far a send may go while it records)
   const { sent, sealed: _s, ...rest } = r;
-  // (sent only when every part it has now is there: one recovered late may hold more than was sent)
-  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe, ...(sent.diarize !== undefined ? { diarize: sent.diarize } : {}), ...(here && sent.vault !== here ? { elsewhere: true as const } : {}) } } : {}) };
+  // (sent only when every part it has now is there, part by part or in the one stitched file: one recovered late may
+  // hold more than was sent)
+  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && (sent.of ?? sent.parts.length) >= r.parts, transcribe: sent.transcribe, ...(sent.diarize !== undefined ? { diarize: sent.diarize } : {}), ...(here && sent.vault !== here ? { elsewhere: true as const } : {}) } } : {}) };
 };
 const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ id: l.id, name: l.name, state: l.state, held: l.held, seconds: l.seconds, levels, background });
 

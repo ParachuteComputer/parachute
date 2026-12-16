@@ -508,6 +508,7 @@ describe("diarize upload hint on vaultDeps.attach and sendRecordingTo (T-701 A2)
     let bodyText = "# Meeting";
     const c = {
       vaultBaseUrl: "https://hub.example/vault/kitchen",
+      vaultInfo: async () => ({ name: "kitchen" }),
       getNote: async (id: string) => ({ id, path: "Recordings/Meeting", content: bodyText, updatedAt: "v1" }),
       updateNote: async (_id: string, p: { content?: string }) => { if (p.content !== undefined) bodyText = p.content; return { id: "n1", updatedAt: "v2" }; },
       uploadStorageFile: async (f: File) => ({ path: `2026-12-12/${f.name}` }),
@@ -582,5 +583,135 @@ describe("diarize upload hint on vaultDeps.attach and sendRecordingTo (T-701 A2)
     // With diarize: true: sends transcription: { diarize: true } on wire
     await router.call("vault", "attach", { noteId: "n1", bytes: bytes.slice(0), type: "audio/ogg", transcribe: true, diarize: true }, grant, ctx);
     expect(wireBodies[1]).toEqual({ path: "2026-12-12/voice.ogg", mimeType: "audio/ogg", transcribe: true, transcription: { diarize: true } });
+  });
+});
+
+describe("long_audio single-file upload on sendRecordingTo (T-701)", () => {
+  it("uploads one stitched file, writes plain marker, preserves diarize, and skips tidyAfter when vault advertises long_audio: true", async () => {
+    const { forgetTranscriptions, noteVaultTranscription } = await import("../vault/transcription");
+    const tidyKey = "parachute.recordings.tidy.v1";
+    localStorage.removeItem(tidyKey);
+    forgetTranscriptions();
+    try {
+      const attached: Record<string, unknown>[] = [];
+      const uploaded: string[] = [];
+      let bodyText = "# Long talk";
+      let subscribed = false;
+      const c = {
+        vaultBaseUrl: "https://hub.example/vault/longaudio",
+        vaultInfo: async () => ({ name: "longaudio", transcription: { enabled: true, provider: "http", long_audio: true } }),
+        getNote: async (id: string) => ({ id, path: "Recordings/Long talk", content: bodyText, updatedAt: "v1" }),
+        updateNote: async (_id: string, p: { content?: string }) => { if (p.content !== undefined) bodyText = p.content; return { id: "n1", updatedAt: "v2" }; },
+        uploadStorageFile: async (f: File) => { uploaded.push(f.name); return { path: `2026-12-15/${f.name}` }; },
+        addAttachment: async (_id: string, body: Record<string, unknown>) => { attached.push(body); return { id: `a${attached.length}`, ...body }; },
+        listAttachments: async () => attached,
+        subscribe: () => { subscribed = true; return () => {}; },
+      } as unknown as VaultClient;
+      let partCalls = 0;
+      const from = {
+        vault: "longaudio",
+        rec: { id: "r1long123", name: "Long talk", started: 1, seconds: 6480, parts: 12, bytes: 12000, type: "audio/ogg", state: "done" as const },
+        part: async (n: number) => { partCalls++; return { bytes: new Uint8Array([n + 1]).buffer, type: "audio/ogg" }; },
+        whole: async () => ({ bytes: new Uint8Array([9, 8, 7]).buffer, type: "audio/ogg" }),
+        keep: async () => {},
+      };
+
+      const res = await sendRecordingTo(c, "n1", from as never, true, () => {}, () => false, "auto");
+      expect(res).toEqual({ parts: 1 });
+      expect(partCalls).toBe(0);
+      expect(uploaded).toEqual(["Long talk.ogg"]);
+      expect(bodyText).toBe("# Long talk\n\n_Transcript pending._");
+      expect(attached).toEqual([
+        { path: "2026-12-15/Long talk.ogg", mimeType: "audio/ogg", transcribe: true, transcription: { diarize: "auto" } },
+      ]);
+      expect("segment_index" in attached[0]).toBe(false);
+      // tidyAfter must NOT run or persist a tidy entry for single-file sends
+      expect(subscribed).toBe(false);
+      expect(localStorage.getItem(tidyKey)).toBeNull();
+
+      // the note frameKit makes on such a vault has no place in it: the send writes the plain one
+      attached.length = 0;
+      uploaded.length = 0;
+      bodyText = "";
+      noteVaultTranscription("https://hub.example/vault/longaudio/api", { name: "longaudio", transcription: { enabled: true, provider: "local", long_audio: true } });
+      await sendRecordingTo(c, "n2", { ...from, rec: { ...from.rec, id: "r2long123" } } as never, true, () => {}, () => false);
+      expect(bodyText).toBe("_Transcript pending._");
+      expect(attached).toEqual([{ path: "2026-12-15/Long talk.ogg", mimeType: "audio/ogg", transcribe: true }]);
+    } finally {
+      localStorage.removeItem(tidyKey);
+      forgetTranscriptions();
+    }
+  });
+
+  it("keeps segmented upload + archival whole + tidyAfter when long_audio is false, absent, or the read is refused", async () => {
+    const { forgetTranscriptions } = await import("../vault/transcription");
+    const tidyKey = "parachute.recordings.tidy.v1";
+    localStorage.removeItem(tidyKey);
+    forgetTranscriptions();
+    try {
+      for (const mode of ["false", "absent", "refused"] as const) {
+        localStorage.removeItem(tidyKey);
+        forgetTranscriptions();
+        const attached: Record<string, unknown>[] = [];
+        let bodyText = "# Meeting";
+        let subscribed = false;
+        const c = {
+          vaultBaseUrl: `https://hub.example/vault/old-${mode}`,
+          vaultInfo: async () => {
+            if (mode === "refused") throw Object.assign(new Error("forbidden"), { status: 403 });
+            return { name: `old-${mode}`, transcription: { enabled: true, provider: "local", ...(mode === "false" ? { long_audio: false } : {}) } };
+          },
+          getNote: async (id: string) => ({ id, path: "Recordings/Meeting", content: bodyText, updatedAt: "v1" }),
+          updateNote: async (_id: string, p: { content?: string }) => { if (p.content !== undefined) bodyText = p.content; return { id: "n1", updatedAt: "v2" }; },
+          uploadStorageFile: async (f: File) => ({ path: `2026-12-15/${f.name}` }),
+          addAttachment: async (_id: string, body: Record<string, unknown>) => { attached.push(body); return { id: `a${attached.length}`, ...body }; },
+          listAttachments: async () => attached,
+          subscribe: () => { subscribed = true; return () => {}; },
+        } as unknown as VaultClient;
+        const from = {
+          vault: `old-${mode}`,
+          rec: { id: `r1old${mode}`, name: "Meeting", started: 1, seconds: 1200, parts: 2, bytes: 20, type: "audio/ogg", state: "done" as const },
+          part: async (n: number) => ({ bytes: new Uint8Array([n + 1]).buffer, type: "audio/ogg" }),
+          whole: async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" }),
+          keep: async () => {},
+        };
+        await sendRecordingTo(c, "n1", from as never, true, () => {}, () => false);
+        expect(attached).toEqual([
+          { path: "2026-12-15/Meeting 01.ogg", mimeType: "audio/ogg", transcribe: true, segment_index: 0 },
+          { path: "2026-12-15/Meeting 02.ogg", mimeType: "audio/ogg", transcribe: true, segment_index: 1 },
+          { path: "2026-12-15/Meeting.ogg", mimeType: "audio/ogg", transcribe: false },
+        ]);
+        await vi.waitFor(() => expect(subscribed).toBe(true));
+        expect(localStorage.getItem(tidyKey)).not.toBeNull();
+      }
+    } finally {
+      localStorage.removeItem(tidyKey);
+      forgetTranscriptions();
+    }
+  });
+
+  it("a hub out of reach for GET /api/vault: the send fails (to be tried again), nothing goes part by part", async () => {
+    const { forgetTranscriptions } = await import("../vault/transcription");
+    forgetTranscriptions();
+    const sentWork: string[] = [];
+    const c = {
+      vaultBaseUrl: "https://hub.example/vault/away",
+      vaultInfo: async () => { throw Object.assign(new Error("Failed to fetch"), { status: 0 }); },
+      getNote: async (id: string) => { sentWork.push("read"); return { id, path: "x", content: "", updatedAt: "v1" }; },
+      updateNote: async () => { sentWork.push("write"); return { id: "n1", updatedAt: "v2" }; },
+      uploadStorageFile: async (f: File) => { sentWork.push(`put ${f.name}`); return { path: f.name }; },
+      addAttachment: async () => { sentWork.push("attach"); return {}; },
+      listAttachments: async () => [],
+    } as unknown as VaultClient;
+    const from = {
+      vault: "away",
+      rec: { id: "r1away123", name: "Meeting", started: 1, seconds: 1200, parts: 2, bytes: 20, type: "audio/ogg", state: "done" as const },
+      part: async (n: number) => ({ bytes: new Uint8Array([n + 1]).buffer, type: "audio/ogg" }),
+      whole: async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" }),
+      keep: async () => {},
+    };
+    await expect(sendRecordingTo(c, "n1", from as never, true, () => {}, () => false)).rejects.toThrow("Failed to fetch");
+    expect(sentWork).toEqual([]);
+    forgetTranscriptions();
   });
 });

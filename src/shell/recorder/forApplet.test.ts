@@ -72,6 +72,10 @@ describe("what an applet is told of a kept recording", () => {
     expect(toKept({ ...rec, parts: 1, sent }).sent).toMatchObject({ done: true });
     // never where it was sent in the vault's storage, nor which vault
     expect(JSON.stringify(toKept({ ...rec, sent }))).not.toContain("a 01.webm");
+    // sent as one stitched file (a long_audio hub): done when that file held every part it has now
+    const stitched = { vault: "v", note: "n1", parts: ["whole.webm"], single: true, of: 3, transcribe: true, done: true };
+    expect(toKept({ ...rec, sent: stitched }).sent).toEqual({ note: "n1", parts: 1, done: true, transcribe: true });
+    expect(toKept({ ...rec, parts: 4, sent: stitched }).sent).toMatchObject({ done: false });
   });
 });
 

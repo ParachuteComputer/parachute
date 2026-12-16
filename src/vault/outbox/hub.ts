@@ -6,7 +6,7 @@ import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
 import { bareName, extensionFor, mediaType } from "../../applet/files";
 import { statusOf } from "../../applet/upload";
-import { diarizeHint } from "../transcription";
+import { diarizeHint, vaultLongAudio } from "../transcription";
 import { CAPTURE_RECORDINGS, recordingSource } from "../../shell/recorder/forApplet";
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../../shell/recorder/tidy";
@@ -132,8 +132,10 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         closed: () => false,
       };
       try {
-        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole });
-        if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
+        // (a hub that transcribes long audio itself takes a long one as one stitched file: send.ts `wholeOnly`)
+        const longAudio = from.rec.parts > 1 && await track(vaultLongAudio(base, () => c.vaultInfo(false)));
+        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole, wholeOnly: longAudio });
+        if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
         return { status: 201, body: { parts: sent.parts.length } };
       } catch (e) {
         const cause = lastErr ?? e;

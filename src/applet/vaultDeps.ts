@@ -7,7 +7,7 @@ import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../shell/recorder/tidy";
 import { parachuteNames, type RecordRef } from "./tiers";
-import { diarizeHint, noteVaultTranscription, toVaultTranscriptionInfo, transcriptionKnown, type DiarizeOption, type TranscriptionReadiness } from "../vault/transcription";
+import { diarizeHint, noteVaultTranscription, vaultLongAudio, toVaultTranscriptionInfo, transcriptionKnown, type DiarizeOption, type TranscriptionReadiness } from "../vault/transcription";
 
 /** A piece of an upload that sends nothing for this long is cut off and sent again. */
 const STALL_MS = 60_000;
@@ -251,13 +251,17 @@ async function sendOnce(c: VaultClient, id: string, from: RecordingSource, trans
   };
   // (one still going: the parts that are whole; the rest when it is sent again after it stops)
   const going = from.rec.state !== "done";
+  // a hub that transcribes long audio itself takes a recording of more than one part as one stitched file, on Stop
+  // (send.ts `wholeOnly`); one of a single part goes as one file either way
+  const longAudio = from.rec.parts > 1 && await vaultLongAudio(`${c.vaultBaseUrl}/api`, () => c.vaultInfo(false));
   // a short voice note from the recorder sheet (one part, stopped): as when its bytes went up in one, a hub out of reach
   // isn't waited on for minutes. It fails soon, and the applet keeps it for later (the outbox), or its screen keeps it
   // with Send again; the sound stays on the device meanwhile (T-700 P0-1)
   const quick = !going && from.rec.parts === 1 && !!from.failed;
   const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe, ...(diarize !== undefined ? { diarize } : {}) }, from.part, io, from.keep,
-    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole, patient: !quick });
-  // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
-  if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
+    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole, patient: !quick, wholeOnly: longAudio });
+  // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts). Sent as
+  // one file, there are no parts to take off
+  if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
   return { parts: sent.parts.length, ...(going ? { done: false } : {}) };
 }
