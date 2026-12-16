@@ -201,7 +201,9 @@ export default function Trap() {
   // the double tap on that spot: the first asks (and the frame stalls), the second lands where Open now is
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   const first = page.mouse.click(x, y);
-  await page.waitForTimeout(150);
+  // the gap between the taps on the test's own clock: page.waitForTimeout is an action of the page's, and with tracing on
+  // (retain-on-failure) its snapshot waits out the frame's stall, so the second tap came ~900 ms late (T-798)
+  await new Promise((r) => setTimeout(r, 150));
   await Promise.all([first, page.mouse.click(x, y)]);
   await page.waitForTimeout(1_000);
   expect(hits).toEqual([]);

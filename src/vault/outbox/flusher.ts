@@ -17,13 +17,22 @@
 //   403      the sign-in only reads now → the same. An applet whose card no longer reaches the folder → that item parked.
 //   400/422/413  that item is parked (rejected) with the hub's words, and what waits on it is held; the rest go on.
 //   429      the vault waits for its Retry-After.
-//   5xx      the item backs off; after 8 tries over a day while others to that vault land, parked.
+//   502/503/530  the hub can't answer for now (its gateway or itself): the vault waits as a whole, as for no answer (a
+//            503's Retry-After kept where the answer carries it), and goes again as soon as its hub answers anything.
+//            When the wait ends, items that didn't find it down go first. Down again for the same item after its hub
+//            answered other calls since (or another item landed): that item's own trouble (as any 5xx, waiting at
+//            least a 503's Retry-After) until it lands or the vault waits as a whole again.
+//   5xx      (any other) the item backs off; after 8 tries over a day while others to that vault land, parked.
+//   attach   each file's storage paths are kept on the item before it is put on the record, and each file once it is
+//            there: after an answer that never came, the record's files are looked at first, so none goes on twice;
+//            one in storage but not on the record goes on as it is, its bytes not sent again.
 import { ulid } from "./ulid";
 import { inOrder, type OutboxStore } from "./store";
 import type { DiarizeOption } from "../transcription";
 import type { Names, OutboxBlob, OutboxItem } from "./types";
 
-/** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's Retry-After (s). */
+/** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's or 503's
+ *  Retry-After (s). */
 export type HubAnswer = { status: number; body: unknown; retryAfter?: number | null };
 /** A note as the hub answers it. */
 export type HubNote = { id: string; path?: string | null; content?: string | null; updatedAt?: string | null; tags?: string[] | null; metadata?: Record<string, unknown> | null };
@@ -41,8 +50,11 @@ export type OutboxHub = {
   patch(id: string, b: PatchBody): Promise<HubAnswer>;
   /** Each of its kept versions: the sha-256 (hex) of its body and when it was replaced; null when the hub keeps none. */
   versions(id: string): Promise<{ hash: string; at: string }[] | null>;
-  /** A file onto a record. */
-  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: DiarizeOption, meta?: AttachMeta): Promise<HubAnswer>;
+  /** A file onto a record. `uploaded`: told the file's storage path once it is in the vault, before it goes on the record.
+   *  `stored`: a storage path an earlier try sent it to, put on the record without sending the bytes again. */
+  attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: DiarizeOption, meta?: AttachMeta, uploaded?: (path: string) => Promise<void>, stored?: string): Promise<HubAnswer>;
+  /** The files on a record: a list of `{ path }` (each file's storage path). */
+  attachments?(id: string): Promise<HubAnswer>;
   /** A device recording onto a record, part by part (shell/recorder/send.ts). */
   attachRecording?(id: string, blob: Extract<OutboxBlob, { recording: string }>, item: OutboxItem): Promise<HubAnswer>;
   /** One refresh of the sign-in: whether a fresh token came. */
@@ -73,6 +85,9 @@ const messageOf = (a: HubAnswer, fallback: string) => {
   return fallback;
 };
 const noteOf = (a: HubAnswer): HubNote | null => (plain(a.body) && typeof a.body.id === "string" ? a.body as HubNote : Array.isArray(a.body) && plain(a.body[0]) ? a.body[0] as HubNote : null);
+/** The hub can't answer for now (its gateway can't reach it, or it says it is unavailable): the whole vault's trouble,
+ *  not this item's (as vault/readCache.ts gatewayDown). */
+const hubDown = (status: number) => status === 502 || status === 503 || status === 530;
 const errorType = (a: HubAnswer) => (plain(a.body) ? String(a.body.error_type ?? a.body.error ?? "") : "");
 
 /** A path with words after its name, before its extension: "Notes/Walk.md" + " 14-05" → "Notes/Walk 14-05.md". */
@@ -136,8 +151,17 @@ export function createFlusher(deps: FlusherDeps) {
   const random = deps.random ?? Math.random;
   const setTimer = deps.setTimer ?? ((f, ms) => setTimeout(f, ms));
   const clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
-  /** A vault waiting as a whole: not reached (no answer) or asked to wait (429), until when, how many times. */
+  /** A vault waiting as a whole: not reached (no answer), its hub down for now (502/503/530) or asked to wait (429),
+   *  until when, how many times. */
   const lanes = new Map<string, { until: number; tries: number }>();
+  /** How many times each vault's hub answered something (`reached`, or an item landing). For an item that found its
+   *  hub down: that count then, and whether its trouble is its own. The hub answered others between that try and this
+   *  one and it is down again for this item: its own, until it lands or the vault waits as a whole. */
+  const heard = new Map<string, number>();
+  const down = new Map<string, { at: number; own: boolean }>();
+  /** The vaults an item's turn is going to now: what their hubs answer then is that turn's own calls (its read before
+   *  its write, an upload), never the hub answering the rest of the app, so it neither wakes nor counts. */
+  const turning = new Set<string>();
   /** When something to each vault last landed (for parking an item that alone fails). */
   const landed = new Map<string, number>();
   let timer: unknown = null;
@@ -147,30 +171,42 @@ export function createFlusher(deps: FlusherDeps) {
 
   const backoff = (tries: number) => Math.min(BACKOFF_MAX, BACKOFF_FIRST * 2 ** Math.max(0, tries - 1)) * (0.75 + random() * 0.5);
   const put = (item: OutboxItem) => store.put(item);
-  const finish = (item: OutboxItem, extra: Partial<OutboxItem>) => put({ ...item, ...extra, state: "done", doneAt: new Date(now()).toISOString(), nextAttemptAt: undefined, last: extra.last });
-  const park = (item: OutboxItem, state: "rejected" | "conflict" | "needs-sign-in", last: string, extra: Partial<OutboxItem> = {}) => put({ ...item, ...extra, state, last, nextAttemptAt: undefined });
+  // (an item landing is its hub answering, as `reached` hears it)
+  const finish = (item: OutboxItem, extra: Partial<OutboxItem>) => (down.delete(item.id), heard.set(item.vault.key, (heard.get(item.vault.key) ?? 0) + 1), put({ ...item, ...extra, state: "done", doneAt: new Date(now()).toISOString(), nextAttemptAt: undefined, last: extra.last }));
+  const park = (item: OutboxItem, state: "rejected" | "conflict" | "needs-sign-in", last: string, extra: Partial<OutboxItem> = {}) => (down.delete(item.id), put({ ...item, ...extra, state, last, nextAttemptAt: undefined }));
 
   /** The vault's items wait for its sign-in: kept, every one, until it is renewed. */
   async function needsSignIn(item: OutboxItem, last: string) {
-    for (const i of store.all()) if (i.vault.key === item.vault.key && (i.state === "waiting" || i.state === "sending")) await put({ ...i, state: "needs-sign-in", last });
+    for (const i of store.all()) if (i.vault.key === item.vault.key && (i.state === "waiting" || i.state === "sending")) { down.delete(i.id); await put({ ...i, state: "needs-sign-in", last }); }
   }
-  /** No answer from the vault: it waits as a whole, the item as it was (sent, maybe). */
+  /** No answer from the vault (or its hub can't answer for now, or asked to wait): it waits as a whole, the item as it
+   *  was (sent, maybe), until its Retry-After or a backoff, or until its hub answers anything (`reached`). */
   async function unreached(item: OutboxItem, a: HubAnswer, sentOnce: boolean) {
+    // as it is on disk now: a step may have kept more on it since this call set off (an attach's storage path)
+    item = store.get(item.id) ?? item;
+    // the whole vault waits: no item's trouble is its own any more (one found so before isn't kept from waiting with
+    // the rest, nor parked for an outage that is everyone's)
+    const count = heard.get(item.vault.key) ?? 0;
+    for (const i of store.all()) { const d = down.get(i.id); if (d?.own && i.vault.key === item.vault.key) down.set(i.id, { at: count, own: false }); }
     const l = lanes.get(item.vault.key) ?? { until: 0, tries: 0 };
     l.tries++;
-    l.until = now() + (a.status === 429 && a.retryAfter ? a.retryAfter * 1000 : backoff(l.tries));
+    const asked = (a.status === 429 || a.status === 503) && !!a.retryAfter;
+    l.until = now() + (asked ? a.retryAfter! * 1000 : backoff(l.tries));
     lanes.set(item.vault.key, l);
-    await put({ ...item, state: "waiting", tries: item.tries + 1, sentOnce: item.sentOnce || sentOnce, last: a.status === 429 ? "Your vault asked to wait a moment." : "Your vault couldn't be reached." });
+    await put({ ...item, state: "waiting", tries: item.tries + 1, sentOnce: item.sentOnce || sentOnce, last: a.status === 429 || asked ? "Your vault asked to wait a moment." : "Your vault couldn't be reached." });
   }
   /** The hub had trouble with this one item (5xx). */
   async function serverTrouble(item: OutboxItem, a: HubAnswer, sentOnce: boolean) {
+    item = store.get(item.id) ?? item;
     const first = item.firstServerFailAt ?? now();
     const serverTries = (item.serverTries ?? 0) + 1;
     const others = (landed.get(item.vault.key) ?? -1) >= first;
     if (serverTries >= SERVER_TRIES && now() - first >= SERVER_SPAN && others) {
       return park(item, "rejected", `Your vault kept failing on this one (${a.status}): ${messageOf(a, "its own trouble")}.`, { serverTries, firstServerFailAt: first, sentOnce: item.sentOnce || sentOnce });
     }
-    await put({ ...item, state: "waiting", tries: item.tries + 1, serverTries, firstServerFailAt: first, sentOnce: item.sentOnce || sentOnce, nextAttemptAt: now() + backoff(serverTries), last: `Your vault had trouble (${a.status}); trying again.` });
+    // (a 503's Retry-After is the least it waits)
+    const wait = Math.max(backoff(serverTries), a.status === 503 && a.retryAfter ? a.retryAfter * 1000 : 0);
+    await put({ ...item, state: "waiting", tries: item.tries + 1, serverTries, firstServerFailAt: first, sentOnce: item.sentOnce || sentOnce, nextAttemptAt: now() + wait, last: `Your vault had trouble (${a.status}); trying again.` });
   }
 
   /** An answer that isn't the step's own: what every step does with it. `true`: handled (the item's turn is over). */
@@ -185,9 +221,20 @@ export function createFlusher(deps: FlusherDeps) {
       return true;
     }
     if (a.status === 403) { await needsSignIn(item, "This device may only read this vault now: sign in again with write to send it."); return true; }
-    if (a.status === 0 || a.status === 429 || a.status === 408) { await unreached(item, a, sentOnce); return true; }
+    if (hubDown(a.status)) {
+      const key = item.vault.key, was = down.get(item.id), count = heard.get(key) ?? 0;
+      // its hub answered others since this item last found it down: down for this item alone (it backs off, the rest
+      // go on, and it is parked as any 5xx would be); else the vault waits as a whole
+      const own = !!was && (was.own || count > was.at);
+      down.set(item.id, { at: count, own });
+      if (own) await serverTrouble(item, a, sentOnce);
+      else await unreached(item, a, sentOnce);
+      return true;
+    }
+    // (no answer, or asked to wait: another outage, and what it found before is no longer the latest word)
+    if (a.status === 0 || a.status === 429 || a.status === 408) { down.delete(item.id); await unreached(item, a, sentOnce); return true; }
     if (a.status >= 500) { await serverTrouble(item, a, sentOnce); return true; }
-    if (a.status === 400 || a.status === 413 || a.status === 422) { await park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`); return true; }
+    if (a.status === 400 || a.status === 413 || a.status === 422) { await park(store.get(item.id) ?? item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`); return true; }
     return a;
   }
   /** One call, with the common answers taken care of. */
@@ -357,20 +404,41 @@ export function createFlusher(deps: FlusherDeps) {
   async function sendAttach(item: OutboxItem, hub: OutboxHub) {
     const refused = deps.allowed?.(item, item.payload.path ?? null);
     if (refused) return park(item, "rejected", refused);
-    for (const b of item.blobs ?? []) {
+    let it = item;
+    /** One of its files, changed (on disk before the next step: an answer that never comes is then looked for first). */
+    const mark = async (k: number, change: { uploaded?: string[]; done?: true }) => {
+      it = { ...it, blobs: (it.blobs ?? []).map((x, j) => (j === k ? { ...x, ...change } : x)) as OutboxItem["blobs"] };
+      await put(it);
+    };
+    const blobs = it.blobs ?? [];
+    for (let k = 0; k < blobs.length; k++) {
+      const b = blobs[k];
+      // on the record already, on an earlier try
+      if (b.done) continue;
       if (!("key" in b)) {
-        if (!hub.attachRecording) return park(item, "rejected", "This build can't send a recording from here yet.");
-        await put({ ...item, state: "sending", sentOnce: true });
-        const a = await ask(item, hub, () => hub.attachRecording!(item.record, b, item), true);
+        if (!hub.attachRecording) return park(it, "rejected", "This build can't send a recording from here yet.");
+        it = { ...it, state: "sending", sentOnce: true };
+        await put(it);
+        const a = await ask(it, hub, () => hub.attachRecording!(it.record, b, it), true);
         if (a === true) return;
-        if (a.status === 410) return park(item, "rejected", "The recording it was to send isn't on this device any more.");
-        if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
-        if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+        if (a.status === 410) return park(it, "rejected", "The recording it was to send isn't on this device any more.");
+        if (a.status === 404) return park(it, "rejected", "The note it goes on isn't in your vault any more.");
+        if (a.status < 200 || a.status >= 300) return park(it, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+        await mark(k, { done: true });
         continue;
       }
-      const bytes = await store.backend.blobGet(item.id, b.key).catch(() => null);
-      if (!bytes) return park(item, "rejected", "The file it was to send isn't on this device any more.");
-      await put({ ...item, state: "sending", sentOnce: true });
+      // uploaded on a try whose answer never came: it may be on the record already. Asked as any call is (no answer,
+      // or the hub's trouble: it waits, so it is never put there again unasked); a hub that has no list of a
+      // record's files to give is the only one it goes to again unasked (and the attach says if the note is gone)
+      if (it.sentOnce && b.uploaded?.length && hub.attachments) {
+        const l = await ask(it, hub, () => hub.attachments!(it.record), true);
+        if (l === true) return;
+        if (l.status >= 200 && l.status < 300 && Array.isArray(l.body) && l.body.some((x) => plain(x) && b.uploaded!.includes(String(x.path)))) { await mark(k, { done: true }); continue; }
+      }
+      const bytes = await store.backend.blobGet(it.id, b.key).catch(() => null);
+      if (!bytes) return park(it, "rejected", "The file it was to send isn't on this device any more.");
+      it = { ...it, state: "sending", sentOnce: true };
+      await put(it);
       const meta: AttachMeta | undefined = (b.name !== undefined || b.width !== undefined || b.height !== undefined || b.seconds !== undefined || b.diarize !== undefined)
         ? {
             ...(b.name !== undefined ? { name: b.name } : {}),
@@ -380,16 +448,27 @@ export function createFlusher(deps: FlusherDeps) {
             ...(b.diarize !== undefined ? { diarize: b.diarize } : {}),
           }
         : undefined;
-      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type, b.transcribe === true, b.diarize, meta), true);
+      // (every path it went to: an earlier try's link may land late)
+      const pathsNow = () => { const x = it.blobs?.[k]; return x && "key" in x ? x.uploaded ?? [] : []; };
+      // (in the vault's storage already, not on the record: put there as it is, the bytes not sent again)
+      const send = () => hub.attach(it.record, bytes, b.type, b.transcribe === true, b.diarize, meta, (path) => mark(k, { uploaded: [...pathsNow(), path] }), pathsNow().at(-1));
+      // (the item read after the send: its file's storage path is on it by then)
+      const sent = await send();
+      const a = await common(it, hub, sent, true, send);
       if (a === true) return;
-      if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
-      if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+      if (a.status === 404) return park(it, "rejected", "The note it goes on isn't in your vault any more.");
+      if (a.status < 200 || a.status >= 300) return park(it, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+      await mark(k, { done: true });
     }
-    landed.set(item.vault.key, now());
-    return finish(item, { result: { id: item.record, path: item.payload.path ?? null } });
+    landed.set(it.vault.key, now());
+    return finish(it, { result: { id: it.record, path: it.payload.path ?? null } });
   }
 
   async function sendOne(item: OutboxItem) {
+    turning.add(item.vault.key);
+    try { await sendTurn(item); } finally { turning.delete(item.vault.key); }
+  }
+  async function sendTurn(item: OutboxItem) {
     const hub = deps.hubFor(item);
     if (!hub) return needsSignIn(item, "Sign in to this vault again to send it.");
     if (item.kind === "create") return sendCreate(item, hub);
@@ -411,7 +490,9 @@ export function createFlusher(deps: FlusherDeps) {
   function next(key: string): OutboxItem | null {
     const lane = lanes.get(key);
     if (lane && lane.until > now()) return null;
-    return free(key).find((i) => (i.nextAttemptAt ?? 0) <= now()) ?? null;
+    // (one that found the hub down goes after those that didn't: one item the hub alone refuses can't hold the rest)
+    const ready = free(key).filter((i) => (i.nextAttemptAt ?? 0) <= now());
+    return ready.find((i) => !down.has(i.id)) ?? ready[0] ?? null;
   }
 
   async function lane(key: string) {
@@ -428,6 +509,7 @@ export function createFlusher(deps: FlusherDeps) {
   const resumed = new Map<string, string | null>();
   async function pass() {
     await store.reload();
+    for (const id of [...down.keys()]) if (!store.get(id)) down.delete(id);
     for (const [key, account] of [...resumed]) {
       resumed.delete(key);
       for (const i of store.all()) if (i.vault.key === key && i.state === "needs-sign-in" && (i.vault.account === null || account === null || i.vault.account === account)) await put({ ...i, state: "waiting", last: undefined, nextAttemptAt: undefined });
@@ -444,6 +526,7 @@ export function createFlusher(deps: FlusherDeps) {
     for (const [id, into] of gone) {
       for (const i of store.all()) if (i.after?.includes(id)) await put({ ...i, after: [...new Set(i.after.map((a) => (a === id ? into : a)))] });
       await store.drop(id);
+      down.delete(id);
     }
     // a vault waiting for its sign-in: what was queued for it since waits with the rest
     for (const i of store.all()) {
@@ -502,7 +585,7 @@ export function createFlusher(deps: FlusherDeps) {
       return kick();
     },
     /** A vault answered something: if it was waiting as a whole, it waits no more. */
-    reached(key: string) { if (lanes.has(key)) { lanes.delete(key); void kick(); } },
+    reached(key: string) { if (turning.has(key)) return; heard.set(key, (heard.get(key) ?? 0) + 1); if (lanes.has(key)) { lanes.delete(key); void kick(); } },
     stop() { stopped = true; if (timer !== null) clearTimer(timer); timer = null; },
     /** Tests: wait for the pass going now. */
     settled: async () => { while (running) await running; },

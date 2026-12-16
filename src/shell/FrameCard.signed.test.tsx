@@ -34,7 +34,7 @@ const fakeClient = {
   createNote: async (n: { path?: string }) => { hub.wrote.push(n); return { id: "a1", ...n }; },
   updateNote: async () => ({}),
 };
-vi.mock("../vault/client", () => ({ clientFor: () => fakeClient, keptClientFor: () => fakeClient }));
+vi.mock("../vault/client", () => ({ clientFor: () => fakeClient, keptClientFor: () => fakeClient, onHubAnswered: () => () => {} }));
 
 const { default: FrameCard, approveFrame, FRAME_SCOPE, READS_ALL_LINE } = await import("./FrameCard");
 const { readFrameRecord, currentChoice } = await import("./frameSource");

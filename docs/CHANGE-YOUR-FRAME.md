@@ -62,7 +62,8 @@ and every card: a frame replaces the list, a vault, a note and Open with, and no
    one question at a time.
    The app keeps its own way to Settings, under a frame of yours too: **Settings**, always the bar's last place.
 4. The last version they allowed is kept on the device, so it also runs when the vault can't be reached. It is
-   dropped when the frame note is gone from the vault, when there are two, and on signing out of that vault.
+   dropped when the vault itself answers that the frame note is gone, or that there are two (the frame record is always
+   read from the vault, never from a copy of an earlier read), and on signing out of that vault.
 5. If the frame stops with an error, the built-in one takes its place (also at the next start) until its code changes,
    and Settings says what it said. If the app stopped while it showed (it hung the app, say), its card asks again at the
    next start. One that is only slow to start gives way until the app starts again.
