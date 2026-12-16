@@ -705,23 +705,34 @@ fn long_ogg(seconds: u64) -> Vec<u8> {
     let n = tone[26] as usize;
     let head = tone[27 + n..27 + n + tone[27..27 + n].iter().map(|v| *v as usize).sum::<usize>()].to_vec();
     let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
+    // A set bit rate keeps the packet small and the same on every platform's libopus (at its default, macOS's made a
+    // 60 ms packet past 255 bytes); the lacing below takes any length all the same.
     let mut enc = opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    enc.set_bitrate(opus::Bitrate::Bits(16_000)).unwrap();
     let hum: Vec<f32> = (0..2880).map(|i| 0.001 * (i as f32 * 0.05).sin()).collect();
-    let packet = enc.encode_vec_float(&hum, 400).unwrap();
-    assert!(packet.len() < 255);
+    let packet = enc.encode_vec_float(&hum, 4000).unwrap();
+    // Ogg lacing: a packet is runs of 255 and the rest (a 0 when it is a whole number of 255s)
+    let lacing = |len: usize| {
+        let mut l = vec![255u8; len / 255];
+        l.push((len % 255) as u8);
+        l
+    };
     let page = |flags: u8, granule: u64, packets: &[&[u8]]| {
+        let table: Vec<u8> = packets.iter().flat_map(|x| lacing(x.len())).collect();
+        assert!(table.len() <= 255, "a page holds at most 255 lacing values");
         let mut p = b"OggS\0".to_vec();
         p.push(flags);
         p.extend_from_slice(&granule.to_le_bytes());
         p.extend_from_slice(&7u32.to_le_bytes());
         p.extend_from_slice(&[0; 8]);
-        p.push(packets.len() as u8);
-        p.extend(packets.iter().map(|x| x.len() as u8));
+        p.push(table.len() as u8);
+        p.extend(table);
         for x in packets {
             p.extend_from_slice(x);
         }
         p
     };
+    let per_page = (255 / lacing(packet.len()).len()).min(200) as u64;
     let mut out = resealed(page(2, 0, &[&head]), 0);
     let tags = b"OpusTags\x07\0\0\0libopus\0\0\0\0";
     out.extend(resealed(page(0, 0, &[tags]), 1));
@@ -729,7 +740,7 @@ fn long_ogg(seconds: u64) -> Vec<u8> {
     let packets = total.div_ceil(2880);
     let (mut written, mut seq) = (0u64, 2u32);
     while written < packets {
-        let k = (packets - written).min(200);
+        let k = (packets - written).min(per_page);
         written += k;
         let last = written == packets;
         let granule = if last { total } else { written * 2880 };
