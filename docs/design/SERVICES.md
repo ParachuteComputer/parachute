@@ -236,11 +236,13 @@ it (`svc_private_save`). An applet can't hand the shell ciphertext to open.
 applet's call, since only it knows where the file goes: most of what Parachute keeps is personal, and a photo in your
 own vault keeps where and when it was taken. An applet that shares with other people calls
 `services.cleanImage` first (`svc_clean_image`, `media.rs`, from the Uni app): PNG, WebP and GIF stripped of their
-metadata chunks (place, device, time, software, colour profile), a JPEG turned upright and re-encoded; a voice note or
-video rebuilt from an allowlist with its samples copied byte for byte (Opus in WebM or Ogg stays as it is, tags and
-the recorder's name gone; MP4, MOV and M4A become `ftyp moov mdat` with one H.264 and at most one AAC track, and sound
-alone gains a one-frame H.264 picture, since Buzz takes no audio-only MP4); what can't be cleaned, or what Buzz can't
-take, is refused in words (`unsendable`). Rooms cleans every file it sends; a vault attach keeps every byte. The
+metadata chunks (place, device, time, software, colour profile), a JPEG turned upright and re-encoded; a video or an
+M4A rebuilt from an allowlist with its samples copied byte for byte (`ftyp moov mdat` with one H.264 and at most one AAC
+track; sound alone gains a one-frame H.264 picture, since Buzz takes no audio-only MP4); a voice note in Opus (WebM or
+Ogg), which stock Buzz takes neither as it is nor inside an MP4, checked and rebuilt, then decoded and encoded as AAC-LC
+(64 kbit/s a channel) beside the same still frame, so it comes back as an MP4 exactly as long, its tags and the
+recorder's name gone (`media/aac.rs`; a vault recording stays the Opus it was made as). MP3, WAV and other sound Buzz
+refuses, what can't be cleaned, and what Buzz can't take are refused in words (`unsendable`). Rooms cleans every file it sends; a vault attach keeps every byte. The
 upload hashes the bytes, signs kind 24242 (`t=upload`, `x` = that hash, `server` = the relay's host, `expiration` in
 five minutes) and PUTs them to `<relay origin>/upload` (falling back to `/media/upload`). The app knows no server's
 limits. With `fitToServer` it asks the server first (Blossom BUD-06: `HEAD <relay origin>/upload` with `X-SHA-256`,

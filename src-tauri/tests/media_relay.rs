@@ -1,15 +1,13 @@
 //! Images and voice notes you share lose their hidden metadata (media.rs). Each picture here is built the way a device makes it, with
-//! its metadata, and held to the strictest media server we know, one that refuses any metadata at all (buzz-media
-//! `validation::validate_content`, at the rev the app's other relay crates pin; upstream's rules are the same):
-//! refused as made, taken once cleaned. The broker tests send pictures through `Broker::upload` to a fake Blossom server
+//! its metadata, and held to the strictest media server we know, one that refuses any metadata at all (stock Buzz's
+//! `buzz_media::validation`, block/buzz b396029f): refused as made, taken once cleaned. Voice notes in Opus are
+//! converted to AAC beside a still frame and held to its video path. The broker tests send pictures through `Broker::upload` to a fake Blossom server
 //! on loopback: the bytes go as given (cleaning is the applet's call, `clean_image`); only when the applet asks to fit
 //! the server is it asked first (BUD-06), and then a picture shrinks only when the server says it is too large.
 #[path = "support/http_server.rs"]
 mod http_server;
 #[path = "support/images.rs"]
 mod images;
-#[path = "support/relay_audio.rs"]
-mod relay_audio;
 
 use std::io::Cursor;
 
@@ -522,36 +520,21 @@ fn an_animated_webp_that_names_no_canvas_is_refused_here() {
 
 // ── Voice notes ─────────────────────────────────────────────────────────
 // A voice note is Opus in WebM (Chrome, WebKit on Linux, Android's WebView) or Ogg (Android's own recorder), or AAC in an
-// M4A (a Mac or an iPhone). Each is held to the relay's own checks: Opus to its audio path (support/relay_audio.rs, the
-// Opus patch our relay runs, as its generic file path calls it), M4A to `buzz_media::validate_video_file`, where the
-// relay sends anything starting with `ftyp`.
+// M4A (a Mac or an iPhone). Stock Buzz takes sound only as an MP4 beside a picture, so every one is held to its video
+// path, `buzz_media::validate_video_file` (block/buzz b396029f), where it sends anything starting with `ftyp`: Opus is
+// converted to AAC beside a still frame, an M4A rebuilt with its own AAC.
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/fixtures/audio/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
-/// The relay's file path for Opus (validation.rs `validate_file_content` on `uni/upload-cap`): the container check,
-/// then its 3-hour audio limit. Ok: the type it stores it as, and the length it measured.
-fn relay_takes_voice(bytes: &[u8]) -> Result<(&'static str, f64), String> {
-    let (kind, secs) = if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        ("audio/webm", relay_audio::validate_webm(bytes))
-    } else if bytes.starts_with(b"OggS") {
-        ("audio/ogg", relay_audio::validate_ogg(bytes))
-    } else {
-        return Err("not WebM or Ogg".into());
-    };
-    let secs = secs.map_err(|e| e.to_string())?;
-    if secs > 10_800.0 {
-        return Err("audio too long".into());
-    }
-    Ok((kind, secs))
-}
-
-/// The relay's video path, on a file as it would stream one to disk.
+/// Stock Buzz's video path, with the 3 hours our relay sets (`BUZZ_MAX_VIDEO_DURATION_SECS=10800`), on a file as it
+/// would stream one to disk.
 fn relay_takes_mp4(bytes: &[u8]) -> Result<buzz_media::VideoMeta, String> {
     let config: buzz_media::MediaConfig = serde_json::from_value(json!({
         "s3_endpoint": "", "s3_access_key": "", "s3_secret_key": "", "s3_bucket": "",
         "max_image_bytes": 50u64 * 1024 * 1024, "max_gif_bytes": 10u64 * 1024 * 1024, "public_base_url": "",
+        "max_video_duration_secs": 10_800,
     }))
     .unwrap();
     // one file per call: tests run side by side and may check the same bytes
@@ -566,108 +549,210 @@ fn relay_takes_mp4(bytes: &[u8]) -> Result<buzz_media::VideoMeta, String> {
 
 const METADATA: &str = "media contains metadata or a non-canonical metadata channel";
 
-/// Every Opus packet the cleaned WebM carries (its blocks, past the 4-byte block header), in order, found in order in the
-/// recording: the sound is copied, not re-encoded. The cleaned file is ours, so its sizes are all known.
-fn webm_packets(clean: &[u8]) -> Vec<Vec<u8>> {
-    fn el(b: &[u8], at: usize) -> Option<(u32, usize, usize)> {
-        let n = b.get(at)?.leading_zeros() as usize + 1;
-        let id = b.get(at..at + n)?.iter().fold(0u32, |v, x| (v << 8) | u32::from(*x));
-        let s = b.get(at + n)?.leading_zeros() as usize + 1;
-        let mut size = u64::from(b[at + n]) & (0xff >> s);
-        for x in b.get(at + n + 1..at + n + s)? {
-            size = (size << 8) | u64::from(*x);
-        }
-        let start = at + n + s;
-        Some((id, start, start + size as usize))
-    }
-    fn walk(b: &[u8], out: &mut Vec<Vec<u8>>) {
-        let mut at = 0;
-        while let Some((id, start, end)) = el(b, at) {
-            match id {
-                0x1853_8067 | 0x1f43_b675 | 0xa0 => walk(&b[start..end], out),
-                0xa3 | 0xa1 => out.push(b[start + 4..end].to_vec()),
-                _ => {}
-            }
-            at = end;
-        }
-    }
-    let mut out = Vec::new();
-    walk(clean, &mut out);
-    out
-}
+/// Every Opus recording a browser or Android makes, with its channels and how many samples it plays for, counted by
+/// another decoder (ffmpeg, which drops the lead-in and the end trim): `ffmpeg -i F -f s16le - | wc -c`.
+const OPUS_FIXTURES: [(&str, u16, u64); 6] = [
+    ("voice_chrome_mediarecorder.webm", 2, 129_600),
+    ("voice_webkit_mediarecorder.webm", 1, 48_648),
+    ("voice_tagged.webm", 1, 48_000),
+    ("voice_webkit_tagged.webm", 1, 48_648),
+    ("voice_tagged.ogg", 1, 48_000),
+    ("voice_encoder.ogg", 1, 48_000),
+];
 
-fn found_in_order(packets: &[Vec<u8>], raw: &[u8]) -> bool {
-    let mut from = 0;
-    packets.iter().all(|p| match raw[from..].windows(p.len()).position(|w| w == p.as_slice()) {
-        Some(i) => {
-            from += i + p.len();
-            true
-        }
-        None => false,
-    })
+/// A box's body, at the first place its name appears.
+fn find<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let at = b.windows(4).position(|w| w == kind)?;
+    let size = u32::from_be_bytes(b[at - 4..at].try_into().unwrap()) as usize;
+    b.get(at + 4..at - 4 + size)
 }
 
 #[test]
-fn webm_voice_notes_are_taken_once_cleaned_and_keep_every_packet() {
-    // tagged by a muxer with a place name, and by WebKit with coordinates: the relay refuses both as made
-    for name in ["voice_tagged.webm", "voice_webkit_tagged.webm"] {
+fn every_opus_voice_note_goes_to_stock_buzz_as_aac_beside_a_still_frame() {
+    for (name, channels, samples) in OPUS_FIXTURES {
         let raw = fixture(name);
-        assert_eq!(relay_takes_voice(&raw).map(|t| t.0), Err(METADATA.into()), "{name}: refused as made");
-        let clean = clean(raw.clone()).unwrap();
-        let (kind, secs) = relay_takes_voice(&clean).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(kind, "audio/webm");
-        assert!(secs > 0.9, "{name}: {secs}");
-        for gone in [&b"40.0"[..], b"LOCATION", b"Home", b"Lavf", b"WebKit"] {
-            assert!(!clean.windows(gone.len()).any(|w| w == gone), "{name}: {:?} survived", String::from_utf8_lossy(gone));
+        let mp4 = clean(raw.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(&mp4[4..12], b"ftypisom", "{name}: an MP4");
+        let meta = relay_takes_mp4(&mp4).unwrap_or_else(|e| panic!("{name}: stock Buzz refuses it: {e}"));
+        assert!(meta.has_audio, "{name}: the sound is there");
+        assert_eq!((meta.width, meta.height), (640, 360), "{name}: the still frame");
+        // as long as the recording, to the millisecond Buzz counts in
+        let secs = samples as f64 / 48_000.0;
+        assert!((meta.duration_secs - secs).abs() < 0.001, "{name}: {} s, not {secs} s", meta.duration_secs);
+        // AAC-LC at 48 kHz, the recording's channels
+        let mp4a = find(&mp4, b"mp4a").expect("an mp4a entry");
+        assert_eq!(u16::from_be_bytes([mp4a[16], mp4a[17]]), channels, "{name}: channels");
+        // esds: version and flags, the ES descriptor (no optional fields), the decoder config naming MPEG-4 audio, then
+        // the two-byte AudioSpecificConfig: AAC-LC, 48 kHz, the recording's channels
+        let esds = find(&mp4, b"esds").expect("an esds");
+        assert_eq!((esds[4], esds[9], esds[11], esds[12]), (0x03, 0x04, 0x40, 0x15), "{name}: esds as mp4 0.14 reads it");
+        assert_eq!((esds[24], esds[25]), (0x05, 2), "{name}: a two-byte AudioSpecificConfig");
+        let asc = &esds[26..28];
+        assert_eq!(asc[0] >> 3, 2, "{name}: AAC-LC");
+        assert_eq!((asc[0] & 7) << 1 | asc[1] >> 7, 3, "{name}: 48 kHz");
+        assert_eq!(u16::from(asc[1] >> 3 & 0x0f), channels, "{name}: channel configuration");
+        for gone in [&b"40.0"[..], b"LOCATION", b"Home", b"Lavf", b"WebKit", b"OpusHead", b"OpusTags", b"udta", b"meta"] {
+            assert!(!mp4.windows(gone.len()).any(|w| w == gone), "{name}: {:?} survived", String::from_utf8_lossy(gone));
         }
-        let packets = webm_packets(&clean);
-        assert!(packets.len() > 10, "{name}: {} packets", packets.len());
-        assert!(found_in_order(&packets, &raw), "{name}: the Opus packets are the recording's own");
-    }
-    // Chrome's and WebKit's own recordings, which the relay takes as made, are taken after too, every packet the same
-    for name in ["voice_chrome_mediarecorder.webm", "voice_webkit_mediarecorder.webm"] {
-        let raw = fixture(name);
-        let (_, raw_secs) = relay_takes_voice(&raw).unwrap();
-        let clean = clean(raw.clone()).unwrap();
-        let (kind, secs) = relay_takes_voice(&clean).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(kind, "audio/webm");
-        assert!((secs - raw_secs).abs() < 0.001, "{name}: as long as it was ({raw_secs} → {secs})");
-        let packets = webm_packets(&clean);
-        assert!(packets.len() > 10 && found_in_order(&packets, &raw), "{name}");
-        assert_eq!(parachute_lib::media::clean(clean.clone()).unwrap(), clean, "{name}: cleaning twice changes nothing");
+        // what goes to Buzz cleans again to something it still takes
+        assert!(relay_takes_mp4(&clean(mp4.clone()).unwrap()).is_ok(), "{name}: cleaned twice");
     }
 }
 
-/// The audio pages' bodies, after the head and the tags: Ogg Opus packets, which cleaning must not touch.
-fn ogg_audio(b: &[u8]) -> Vec<u8> {
-    let (mut at, mut i, mut out) = (0, 0, Vec::new());
+/// Mono PCM from a mono MP4's AAC track, decoded by symphonia (not the code under test), with the edit list's priming
+/// left in: symphonia hands back every decoded frame.
+fn symphonia_decode(mp4: &[u8]) -> Vec<f32> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_AAC};
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(mp4.to_vec())), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default())
+        .expect("symphonia reads the MP4");
+    let mut format = probed.format;
+    let track = format.tracks().iter().find(|t| t.codec_params.codec == CODEC_TYPE_AAC).expect("an AAC track").clone();
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).expect("an AAC decoder");
+    let mut out = Vec::new();
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != track.id {
+            continue;
+        }
+        let decoded = decoder.decode(&packet).expect("each frame decodes");
+        let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+        buf.copy_interleaved_ref(decoded);
+        out.extend_from_slice(buf.samples());
+    }
+    out
+}
+
+/// An Ogg Opus file's packets, joined across pages, with its pre-skip and its last position.
+fn ogg_opus_packets(b: &[u8]) -> (Vec<Vec<u8>>, usize, u64) {
+    let (mut at, mut packets, mut open, mut granule) = (0, Vec::new(), Vec::new(), 0);
     while at + 27 <= b.len() {
         let n = b[at + 26] as usize;
-        let len: usize = b[at + 27..at + 27 + n].iter().map(|v| *v as usize).sum();
-        if i >= 2 {
-            out.extend_from_slice(&b[at + 27 + n..at + 27 + n + len]);
+        let lacing = &b[at + 27..at + 27 + n];
+        let mut from = at + 27 + n;
+        for len in lacing {
+            open.extend_from_slice(&b[from..from + *len as usize]);
+            from += *len as usize;
+            if *len < 255 {
+                packets.push(std::mem::take(&mut open));
+            }
         }
-        at += 27 + n + len;
-        i += 1;
+        granule = u64::from_le_bytes(b[at + 6..at + 14].try_into().unwrap());
+        at = from;
+    }
+    let pre_skip = u16::from_le_bytes([packets[0][10], packets[0][11]]) as usize;
+    (packets.split_off(2), pre_skip, granule)
+}
+
+#[test]
+fn a_tone_sounds_the_same_after_conversion() {
+    // the Opus as libopus plays it: lead-in dropped, cut at its last position
+    let raw = fixture("tone.ogg");
+    let (packets, pre_skip, end) = ogg_opus_packets(&raw);
+    let mut dec = opus::Decoder::new(48_000, opus::Channels::Mono).unwrap();
+    let mut reference = Vec::new();
+    let mut buf = vec![0f32; 5760];
+    for p in &packets {
+        let n = dec.decode_float(p, &mut buf, false).unwrap();
+        reference.extend_from_slice(&buf[..n]);
+    }
+    reference.drain(..pre_skip);
+    reference.truncate(end as usize - pre_skip);
+    assert_eq!(reference.len(), 144_000, "three seconds");
+
+    let mp4 = clean(raw).unwrap();
+    let meta = relay_takes_mp4(&mp4).unwrap();
+    assert!((meta.duration_secs - 3.0).abs() < 0.001, "{}", meta.duration_secs);
+    let decoded = symphonia_decode(&mp4);
+    // one frame of priming, then the sound, then the rest of the last frame and the flush
+    assert_eq!(decoded.len(), (144_000usize.div_ceil(1024) + 1) * 1024);
+    let snr = |lag: usize| {
+        let (mut signal, mut noise) = (0f64, 0f64);
+        // the edges are where a codec's windows start and stop: measure the sound between
+        for (i, r) in reference.iter().enumerate().skip(2048).take(reference.len() - 4096) {
+            let d = decoded[i + lag];
+            signal += f64::from(*r).powi(2);
+            noise += f64::from(*r - d).powi(2);
+        }
+        10.0 * (signal / noise).log10()
+    };
+    let (best, db) = (0..=2048).map(|lag| (lag, snr(lag))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    assert_eq!(best, 1024, "the sound starts after exactly one frame of priming, which the edit list skips");
+    assert!(db >= 30.0, "SNR {db:.1} dB");
+    eprintln!("tone.ogg → AAC: SNR {db:.1} dB at the edit list's 1024-sample offset");
+}
+
+/// A page with its sequence number set and its checksum redone (Ogg's CRC-32, polynomial 0x04c11db7, no reflection).
+fn resealed(mut page: Vec<u8>, seq: u32) -> Vec<u8> {
+    page[18..22].copy_from_slice(&seq.to_le_bytes());
+    page[22..26].copy_from_slice(&[0; 4]);
+    let crc = page.iter().fold(0u32, |crc, byte| {
+        (0..8).fold(crc ^ (u32::from(*byte) << 24), |c, _| if c & 0x8000_0000 != 0 { (c << 1) ^ 0x04c1_1db7 } else { c << 1 })
+    });
+    page[22..26].copy_from_slice(&crc.to_le_bytes());
+    page
+}
+
+/// An Ogg Opus recording `seconds` long: tone.ogg's head, then 60 ms packets of near-silence, as a long recording
+/// left running in a quiet room.
+fn long_ogg(seconds: u64) -> Vec<u8> {
+    let tone = fixture("tone.ogg");
+    let n = tone[26] as usize;
+    let head = tone[27 + n..27 + n + tone[27..27 + n].iter().map(|v| *v as usize).sum::<usize>()].to_vec();
+    let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
+    let mut enc = opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let hum: Vec<f32> = (0..2880).map(|i| 0.001 * (i as f32 * 0.05).sin()).collect();
+    let packet = enc.encode_vec_float(&hum, 400).unwrap();
+    assert!(packet.len() < 255);
+    let page = |flags: u8, granule: u64, packets: &[&[u8]]| {
+        let mut p = b"OggS\0".to_vec();
+        p.push(flags);
+        p.extend_from_slice(&granule.to_le_bytes());
+        p.extend_from_slice(&7u32.to_le_bytes());
+        p.extend_from_slice(&[0; 8]);
+        p.push(packets.len() as u8);
+        p.extend(packets.iter().map(|x| x.len() as u8));
+        for x in packets {
+            p.extend_from_slice(x);
+        }
+        p
+    };
+    let mut out = resealed(page(2, 0, &[&head]), 0);
+    let tags = b"OpusTags\x07\0\0\0libopus\0\0\0\0";
+    out.extend(resealed(page(0, 0, &[tags]), 1));
+    let total = seconds * 48_000 + pre_skip;
+    let packets = total.div_ceil(2880);
+    let (mut written, mut seq) = (0u64, 2u32);
+    while written < packets {
+        let k = (packets - written).min(200);
+        written += k;
+        let last = written == packets;
+        let granule = if last { total } else { written * 2880 };
+        out.extend(resealed(page(if last { 4 } else { 0 }, granule, &vec![packet.as_slice(); k as usize]), seq));
+        seq += 1;
     }
     out
 }
 
 #[test]
-fn ogg_voice_notes_are_taken_once_cleaned_and_keep_every_packet() {
-    let raw = fixture("voice_tagged.ogg");
-    assert_eq!(relay_takes_voice(&raw).map(|t| t.0), Err(METADATA.into()), "refused as made");
-    let clean = clean(raw.clone()).unwrap();
-    let (kind, secs) = relay_takes_voice(&clean).unwrap();
-    assert_eq!(kind, "audio/ogg");
-    assert_eq!(secs, relay_audio::validate_ogg(&fixture("voice_encoder.ogg")).unwrap(), "as long as it was");
-    assert_eq!(ogg_audio(&clean), ogg_audio(&raw), "every Opus packet as it was");
-    // the same sound with only its encoder named is taken as made, and after
-    let plain = fixture("voice_encoder.ogg");
-    assert!(relay_takes_voice(&plain).is_ok());
-    let again = parachute_lib::media::clean(plain.clone()).unwrap();
-    assert!(relay_takes_voice(&again).is_ok());
-    assert_eq!(ogg_audio(&again), ogg_audio(&plain));
+fn an_opus_recording_up_to_3_hours_goes_and_past_3_hours_is_refused_before_encoding() {
+    // 2 h 59 m: converted, and taken
+    let started = std::time::Instant::now();
+    let mp4 = clean(long_ogg(10_740)).unwrap();
+    let took = started.elapsed();
+    let meta = relay_takes_mp4(&mp4).unwrap();
+    assert!((meta.duration_secs - 10_740.0).abs() < 0.001, "{}", meta.duration_secs);
+    eprintln!("2 h 59 m of Opus → {} MB of MP4 in {took:.1?}", mp4.len() / 1_000_000);
+    // 3 h 0 m 1 s: refused from the packets alone, before any of it is decoded
+    let started = std::time::Instant::now();
+    let err = clean(long_ogg(10_801)).unwrap_err();
+    assert_eq!(err, "This audio is 3:00:01 long; Buzz takes audio up to 3 hours. Trim it, then attach it again.");
+    assert!(started.elapsed() < took / 4, "refused without encoding: {:?}", started.elapsed());
 }
 
 /// The bytes of every top-level `mdat`, in order.
@@ -712,7 +797,7 @@ async fn a_voice_note_goes_through_clean_image_as_the_room_sends_it() {
     let raw = fixture("voice_webkit_tagged.webm");
     let clean = cleaned(&raw).await.unwrap();
     assert_eq!(clean, parachute_lib::media::clean(raw).unwrap());
-    assert!(relay_takes_voice(&clean).is_ok());
+    assert!(relay_takes_mp4(&clean).is_ok());
     let raw = fixture("voice_webkit_fragmented.m4a");
     assert!(relay_takes_mp4(&cleaned(&raw).await.unwrap()).is_ok());
 }
@@ -731,10 +816,43 @@ fn a_recording_buzz_cant_take_is_refused_in_words() {
     let at = vorbis.windows(8).position(|w| w == b"OpusHead").unwrap();
     vorbis[at..at + 8].copy_from_slice(b"\x01vorbis\0");
     assert!(clean(vorbis).unwrap_err().contains("isn't Opus"));
-    // past the relay's 100 MB for a file, said before anything is read
-    let mut huge = vec![0u8; 100 * 1024 * 1024 + 1];
-    huge[..4].copy_from_slice(&[0x1a, 0x45, 0xdf, 0xa3]);
-    assert_eq!(clean(huge).unwrap_err(), "This recording is 101 MB; Buzz takes WebM or Ogg audio up to 100 MB.");
+    // Opus packets that don't decode: said plainly, not as a codec's error
+    // (the first packet says it holds two frames, the first longer than the whole packet)
+    let mut garbled = fixture("voice_encoder.ogg");
+    let pages = ogg_pages(&garbled);
+    let (a, _) = pages[2];
+    let body = a + 27 + garbled[a + 26] as usize;
+    assert!(garbled[a + 27] < 250);
+    garbled[body] = (garbled[body] & 0xfc) | 2;
+    garbled[body + 1] = 251;
+    let mut out = Vec::new();
+    for (i, (a, z)) in pages.iter().enumerate() {
+        out.extend(resealed(garbled[*a..*z].to_vec(), i as u32));
+    }
+    assert_eq!(
+        clean(out).unwrap_err(),
+        "The sound in this recording can't be read, so it can't be sent. Record it again, or convert it to M4A."
+    );
+}
+
+#[test]
+fn mp3_and_wav_are_refused_in_plain_words() {
+    // what Buzz sniffs as MP3 (an ID3 tag, or a frame's sync), and a WAV's RIFF header
+    let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
+    wav.extend_from_slice(&[0; 64]);
+    for (bytes, kind) in [
+        (b"ID3\x04\0\0\0\0\0\0\xff\xfb\x90\x64".to_vec(), "MP3"),
+        (b"\xff\xfb\x90\x64\0\0\0\0".to_vec(), "MP3"),
+        (wav, "WAV"),
+        (b"fLaC\0\0\0\x22".to_vec(), "FLAC"),
+    ] {
+        assert_eq!(
+            clean(bytes).unwrap_err(),
+            format!("This audio is {kind}, which Buzz doesn't take. Convert it to M4A (AAC), then attach it again.")
+        );
+    }
+    // a JPEG's first bytes look a little like a frame's sync, and aren't one
+    assert!(clean(exif_jpeg()).is_ok());
 }
 
 #[test]
@@ -748,7 +866,7 @@ fn damaged_recordings_never_panic() {
             if let Ok(c) = clean(raw[..len].to_vec()) {
                 // a recording cut short keeps what came before the cut, and the relay still takes it
                 if len > 8 && c != raw[..len] {
-                    let taken = if name.ends_with(".m4a") { relay_takes_mp4(&c).map(|_| ()) } else { relay_takes_voice(&c).map(|_| ()) };
+                    let taken = relay_takes_mp4(&c).map(|_| ());
                     assert!(taken.is_ok(), "{name} cut at {len}: {taken:?}");
                 }
             }
@@ -777,16 +895,9 @@ fn ogg_pages(b: &[u8]) -> Vec<(usize, usize)> {
     out
 }
 
-/// A page with its sequence number set and its checksum redone.
-fn resealed(mut page: Vec<u8>, seq: u32) -> Vec<u8> {
-    page[18..22].copy_from_slice(&seq.to_le_bytes());
-    let crc = relay_audio::ogg_crc(&page);
-    page[22..26].copy_from_slice(&crc.to_le_bytes());
-    page
-}
 
 #[test]
-fn an_ogg_with_an_empty_packet_or_a_wrong_continuation_bit_is_rebuilt_so_the_relay_takes_it() {
+fn an_ogg_with_an_empty_packet_or_a_wrong_continuation_bit_converts_as_the_recording_it_should_be() {
     let raw = fixture("voice_encoder.ogg");
     let pages = ogg_pages(&raw);
     let mut out = Vec::new();
@@ -803,10 +914,9 @@ fn an_ogg_with_an_empty_packet_or_a_wrong_continuation_bit_is_rebuilt_so_the_rel
         }
         out.extend(resealed(page, i as u32));
     }
-    assert!(relay_takes_voice(&out).is_err(), "the relay refuses it as made");
-    let clean = clean(out.clone()).unwrap();
-    assert!(relay_takes_voice(&clean).is_ok(), "{:?}", relay_takes_voice(&clean));
-    assert_eq!(ogg_audio(&clean), ogg_audio(&raw));
+    let clean = clean(out).unwrap();
+    assert!(relay_takes_mp4(&clean).is_ok(), "{:?}", relay_takes_mp4(&clean).map(|_| ()));
+    assert_eq!(clean, parachute_lib::media::clean(raw).unwrap(), "the same sound as the recording without the flaws");
 }
 
 #[test]
@@ -870,22 +980,26 @@ fn an_ogg_page_with_no_segments_inside_a_packet_is_left_out() {
         p
     };
     let audio = &raw[pages[2].0..pages[2].1];
-    let parts = [
-        raw[pages[0].0..pages[0].1].to_vec(),
-        raw[pages[1].0..pages[1].1].to_vec(),
-        page(audio, 0, &[255], &[0xfc; 255]), // a packet that runs on
-        page(audio, 1, &[], &[]),             // a page with nothing in it
-        page(audio, 1, &[10], &[0xfc; 10]),   // the packet's end
-        raw[pages[3].0..pages[3].1].to_vec(),
-    ];
-    let mut out = Vec::new();
-    for (i, p) in parts.into_iter().enumerate() {
-        out.extend(resealed(p, i as u32));
-    }
-    assert!(relay_takes_voice(&out).is_err(), "the relay refuses it as made");
-    let clean = clean(out.clone()).unwrap();
-    assert!(relay_takes_voice(&clean).is_ok(), "{:?}", relay_takes_voice(&clean));
-    assert_eq!(ogg_audio(&clean), ogg_audio(&out), "the packet that ran on is whole");
+    let ogg = |with_empty_page: bool| {
+        let mut parts = vec![
+            raw[pages[0].0..pages[0].1].to_vec(),
+            raw[pages[1].0..pages[1].1].to_vec(),
+            page(audio, 0, &[255], &[0xfc; 255]), // a packet that runs on
+        ];
+        if with_empty_page {
+            parts.push(page(audio, 1, &[], &[])); // a page with nothing in it
+        }
+        parts.push(page(audio, 1, &[10], &[0xfc; 10])); // the packet's end
+        parts.push(raw[pages[3].0..pages[3].1].to_vec());
+        let mut out = Vec::new();
+        for (i, p) in parts.into_iter().enumerate() {
+            out.extend(resealed(p, i as u32));
+        }
+        out
+    };
+    let clean = clean(ogg(true)).unwrap();
+    assert!(relay_takes_mp4(&clean).is_ok(), "{:?}", relay_takes_mp4(&clean).map(|_| ()));
+    assert_eq!(clean, parachute_lib::media::clean(ogg(false)).unwrap(), "the packet that ran on is whole");
 }
 
 #[test]
@@ -937,11 +1051,9 @@ fn an_ogg_end_trim_on_an_empty_last_page_moves_to_the_page_before() {
     trim[6..14].copy_from_slice(&end.to_le_bytes());
     trim.push(0);
     out.extend(resealed(trim, pages.len() as u32));
-    let (_, before) = relay_takes_voice(&out).unwrap();
-    let clean = clean(out.clone()).unwrap();
-    let (_, after) = relay_takes_voice(&clean).unwrap();
-    assert!((before - after - 0.005).abs() < 1e-9, "trimmed by 5 ms: {before} → {after}");
-    assert_eq!(ogg_audio(&clean), ogg_audio(&out));
+    let before = relay_takes_mp4(&clean(raw).unwrap()).unwrap().duration_secs;
+    let after = relay_takes_mp4(&clean(out).unwrap()).unwrap().duration_secs;
+    assert_eq!((before, after), (1.0, 0.995), "trimmed by 5 ms");
 }
 
 #[test]
@@ -976,16 +1088,9 @@ fn m4a_with_duration(secs: u32) -> Vec<u8> {
 }
 
 #[test]
-fn long_m4a_voice_notes_up_to_3_hours_pass_clean_and_relay_structure_checks() {
-    // At 600 s (pinned buzz-media 5669fdcb's default cap), full relay validation succeeds end-to-end.
-    let at_600 = clean(m4a_with_duration(600)).unwrap();
-    let meta = relay_takes_mp4(&at_600).unwrap();
-    assert!(meta.has_audio);
-    assert!((meta.duration_secs - 600.0).abs() < 0.01, "600s: got {}", meta.duration_secs);
-
-    // At 35 min (2100 s) and 2h59m59s (10799 s), clean succeeds, strips metadata, preserves AAC bytes,
-    // and passes every structural/codec/metadata check in pinned buzz-media (which only stops at its
-    // hardcoded 600 s cap; live/staged Buzz runs BUZZ_MAX_VIDEO_DURATION_SECS=10800).
+fn long_m4a_voice_notes_up_to_3_hours() {
+    // 35 minutes and 2 h 59 m 59 s: cleaned, the metadata gone, every AAC byte kept, and stock Buzz (at the 3 hours our
+    // relay sets) takes them, the still frame as long as the sound
     for secs in [2_100u32, 10_799] {
         let raw = m4a_with_duration(secs);
         let cleaned = clean(raw.clone()).unwrap_or_else(|e| panic!("{secs}s refused: {e}"));
@@ -995,14 +1100,11 @@ fn long_m4a_voice_notes_up_to_3_hours_pass_clean_and_relay_structure_checks() {
         }
         let (before, after) = (mdat_bytes(&raw), mdat_bytes(&cleaned));
         assert!(after.len() > before.len() && after.ends_with(&before), "{secs}s: AAC bytes preserved");
-        let relay_err = relay_takes_mp4(&cleaned).unwrap_err();
-        assert!(
-            relay_err.contains("duration exceeds 600 seconds"),
-            "{secs}s: expected only pinned 600s cap, got: {relay_err}"
-        );
+        let meta = relay_takes_mp4(&cleaned).unwrap_or_else(|e| panic!("{secs}s: {e}"));
+        assert!(meta.has_audio);
+        assert!((meta.duration_secs - f64::from(secs)).abs() < 0.01, "{secs}s: got {}", meta.duration_secs);
     }
-
-    // Over 3 hours (10801 s) is refused client-side naming "3 hours".
+    // over 3 hours (10801 s) is refused here, in words, before the upload
     let err = clean(m4a_with_duration(10_801)).unwrap_err();
-    assert!(err.contains("3 hours"), "expected '3 hours' in refusal: {err}");
+    assert_eq!(err, "This audio is 3:00:01 long; Buzz takes audio up to 3 hours. Trim it, then attach it again.");
 }

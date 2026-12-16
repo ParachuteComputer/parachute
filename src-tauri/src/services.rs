@@ -964,11 +964,14 @@ async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Se
 }
 
 /// A picture or recording (base64) without its hidden metadata, a picture upright and at its own size (media.rs
-/// [`crate::media::clean`]); anything that isn't a PNG, JPEG, GIF, WebP, WebM, Ogg or MP4/MOV/M4A comes back as it is.
-/// The applet's choice, before it shares a file.
+/// [`crate::media::clean`]); a voice note in Opus (WebM or Ogg) comes back as AAC in an MP4, the form stock Buzz takes;
+/// MP3, WAV and other sound Buzz refuses are refused; anything that isn't a PNG, JPEG, GIF, WebP, WebM, Ogg or
+/// MP4/MOV/M4A comes back as it is. The applet's choice, before it shares a file. This is the only caller of
+/// `media::clean`: a recording kept in a vault is never converted.
 pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
-    // one file at a time: a JPEG of a few hundred KB can decode to hundreds of MB, and a recording is held whole twice, so
-    // an applet that loops can't make many at once
+    // one file at a time: a JPEG of a few hundred KB can decode to hundreds of MB, a recording is held whole a few times
+    // (as given, rebuilt, and as AAC), and converting an hour of Opus takes a while, so an applet that loops can't make
+    // many at once
     static CLEANING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let bytes = decode_body_capped(body_b64, MAX_MEDIA_BYTES)?;
     let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this file on this device. Attach it again."))?;
@@ -1961,8 +1964,9 @@ pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>
     state.broker(&app)?.upload(&k, &session, &service, &body, &r#type, fit.unwrap_or(false)).await
 }
 
-/// `services.cleanImage`: a picture or recording without its hidden metadata, for an applet about to share it (media.rs). No key and
-/// no server: the bytes come back cleaned, or the reason they can't be.
+/// `services.cleanImage`: a picture or recording without its hidden metadata, for an applet about to share it (media.rs;
+/// a voice note in Opus comes back as AAC in an MP4). No key and no server: the bytes come back cleaned, or the reason
+/// they can't be.
 #[tauri::command]
 pub async fn svc_clean_image(body: String) -> Result<String, Refusal> {
     clean_image(&body).await

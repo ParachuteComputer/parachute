@@ -551,10 +551,12 @@ declare module "parachute" {
      *  (a remade picture keeps no metadata). Without it a refusal comes back in the server's own words. */
     upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>;
     /** A picture without its hidden metadata (place, time, camera or phone, colour profile), upright, at its own size;
-     *  a voice note or video (Opus in WebM or Ogg; MP4, MOV or M4A) rebuilt without its tags, the sound and picture
-     *  copied as they are. Anything else comes back as it is. For a file about to go to other people: the shell never
-     *  cleans on its own, since a file that stays the person's own keeps every byte. Absent before 12-01; sound and
-     *  video pass through untouched before 12-09. */
+     *  a video or an M4A (MP4, MOV) rebuilt without its tags, the sound and picture copied as they are. A voice note in
+     *  Opus (WebM or Ogg) comes back as an MP4 (`video/mp4`: AAC beside a still frame, exactly as long), since stock
+     *  Buzz takes no WebM or Ogg; MP3, WAV and other sound Buzz refuses are refused in words. Anything else comes back
+     *  as it is. For a file about to go to other people: the shell never cleans on its own, since a file that stays the
+     *  person's own keeps every byte. Absent before 12-01; sound and video pass through untouched before 12-09; Opus
+     *  stays Opus before 12-15. */
     cleanImage?(bytes: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
     media(id: string, sha256: string, ext: string): Promise<{ bytes: ArrayBuffer; type: string }>;
     /** Uni's card in a room message, as Parachute checks it. Hand over every card you draw: one still open is kept for

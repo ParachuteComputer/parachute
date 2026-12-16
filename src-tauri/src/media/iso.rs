@@ -1305,6 +1305,147 @@ fn still_frame_track(id: u32, movie_timescale: u32, movie_duration: u64) -> Plan
     }
 }
 
+/// AAC frames per chunk: about two-thirds of a second at 48 kHz, as an encoder would lay them out.
+const AAC_FRAMES_PER_CHUNK: u32 = 32;
+
+/// An `esds` carrying the `AudioSpecificConfig`, in the one shape the relay's parser (`mp4` 0.14) reads: an ES
+/// descriptor without its optional fields, a decoder config naming MPEG-4 audio, then the sync-layer descriptor.
+fn esds(asc: &[u8], max_frame: u32, bitrate: u32) -> Vec<u8> {
+    let mut dsi = vec![0x05, asc.len() as u8];
+    dsi.extend_from_slice(asc);
+    let mut dcd = vec![0x40, 0x15]; // MPEG-4 audio; an audio stream
+    dcd.extend_from_slice(&max_frame.to_be_bytes()[1..]);
+    dcd.extend_from_slice(&bitrate.to_be_bytes());
+    dcd.extend_from_slice(&bitrate.to_be_bytes());
+    dcd.extend_from_slice(&dsi);
+    let mut es = vec![0, 2, 0]; // ES_ID, no flags
+    es.push(0x04);
+    es.push(dcd.len() as u8);
+    es.extend_from_slice(&dcd);
+    es.extend_from_slice(&[0x06, 0x01, 0x02]);
+    let mut body = vec![0u8; 4];
+    body.push(0x03);
+    body.push(es.len() as u8);
+    body.extend_from_slice(&es);
+    bx(b"esds", &[&body])
+}
+
+/// A sound track's `tkhd`: enabled, full volume, no picture size.
+fn sound_tkhd(id: u32, duration: u64) -> Vec<u8> {
+    let mut b = if let Ok(d) = u32::try_from(duration) {
+        let mut v = vec![0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        v.extend_from_slice(&id.to_be_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&d.to_be_bytes());
+        v
+    } else {
+        let mut v = vec![1, 0, 0, 3];
+        v.extend_from_slice(&[0; 16]);
+        v.extend_from_slice(&id.to_be_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&duration.to_be_bytes());
+        v
+    };
+    b.extend_from_slice(&[0; 12]); // reserved, layer, alternate group
+    b.extend_from_slice(&0x0100u16.to_be_bytes());
+    b.extend_from_slice(&[0; 2]);
+    b.extend_from_slice(&IDENTITY);
+    b.extend_from_slice(&[0; 8]);
+    bx(b"tkhd", &[&b])
+}
+
+/// An edit list that skips the encoder's priming and plays `duration` (in the movie's timescale) from there.
+fn priming_edit(duration: u64, priming: u64) -> Vec<u8> {
+    let mut elst = Vec::new();
+    match (u32::try_from(duration), i32::try_from(priming)) {
+        (Ok(d), Ok(p)) => {
+            elst.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+            elst.extend_from_slice(&d.to_be_bytes());
+            elst.extend_from_slice(&p.to_be_bytes());
+        }
+        _ => {
+            elst.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 1]);
+            elst.extend_from_slice(&duration.to_be_bytes());
+            elst.extend_from_slice(&(priming as i64).to_be_bytes());
+        }
+    }
+    elst.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+    bx(b"edts", &[&bx(b"elst", &[&elst])])
+}
+
+/// AAC frames from [`super::aac`] as `ftyp moov mdat`: the still frame the relay needs as a picture, shown for exactly as
+/// long as the sound plays, then one AAC-LC track whose edit list skips the encoder's priming and stops where the
+/// recording did. Both tracks and the movie count in samples at the sound's rate, so the length the relay reads (the
+/// picture's) is the sound's to the sample.
+pub(super) fn wrap_aac(aac: &super::aac::Aac, rate: u32) -> Vec<u8> {
+    let length = aac.samples;
+    let frames = aac.sizes.len() as u32;
+    let media_duration = u64::from(frames) * super::aac::FRAME as u64;
+    let still = still_frame_track(1, rate, length);
+    let seconds = (media_duration as f64 / f64::from(rate)).max(1.0 / f64::from(rate));
+    let bitrate = (aac.data.len() as f64 * 8.0 / seconds) as u32;
+    let max_frame = aac.sizes.iter().copied().max().unwrap_or(0);
+    let mut entry = vec![0u8; 8];
+    entry[7] = 1; // data reference 1
+    entry.extend_from_slice(&[0; 8]);
+    entry.extend_from_slice(&u16::from(aac.channels).to_be_bytes());
+    entry.extend_from_slice(&[0, 16, 0, 0, 0, 0]);
+    entry.extend_from_slice(&(rate.min(0xffff) << 16).to_be_bytes());
+    entry.extend_from_slice(&esds(&aac.asc, max_frame, bitrate));
+    let chunks = frames.div_ceil(AAC_FRAMES_PER_CHUNK);
+    let mut stsc_rows = vec![[1, AAC_FRAMES_PER_CHUNK.min(frames), 1]];
+    let last = frames - (chunks.saturating_sub(1)) * AAC_FRAMES_PER_CHUNK;
+    if chunks > 1 && last != AAC_FRAMES_PER_CHUNK {
+        stsc_rows.push([chunks, last, 1]);
+    }
+    let mut stsc = vec![0u8; 4];
+    stsc.extend_from_slice(&(stsc_rows.len() as u32).to_be_bytes());
+    for row in stsc_rows {
+        for v in row {
+            stsc.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+    let sound = Planned {
+        stsd_entry: bx(b"mp4a", &[&entry]),
+        handler: *b"soun",
+        tkhd: sound_tkhd(2, length),
+        edts: Some(priming_edit(length, aac.priming)),
+        timescale: rate,
+        media_duration,
+        head: smhd(),
+        stts: table32(&[[frames, super::aac::FRAME as u32]]),
+        ctts: None,
+        stss: None,
+        stsc,
+        stsz: stsz_body(&aac.sizes),
+        groups: vec![],
+    };
+    let build_moov = |base: u64| -> Vec<u8> {
+        let mut offsets = Vec::with_capacity(chunks as usize);
+        let mut at = base + STILL_SAMPLE.len() as u64;
+        for chunk in aac.sizes.chunks(AAC_FRAMES_PER_CHUNK as usize) {
+            offsets.push(at as u32);
+            at += chunk.iter().map(|s| u64::from(*s)).sum::<u64>();
+        }
+        bx(
+            b"moov",
+            &[&mvhd(&[], rate, length, 3), &trak(&still, &[base as u32]), &trak(&sound, &offsets)],
+        )
+    };
+    let type_box = ftyp();
+    let base = (type_box.len() + build_moov(0).len() + 8) as u64;
+    let moov = build_moov(base);
+    let media_len = STILL_SAMPLE.len() + aac.data.len();
+    let mut w = Vec::with_capacity(base as usize + media_len);
+    w.extend_from_slice(&type_box);
+    w.extend_from_slice(&moov);
+    w.extend_from_slice(&((media_len + 8) as u32).to_be_bytes());
+    w.extend_from_slice(b"mdat");
+    w.extend_from_slice(STILL_SAMPLE);
+    w.extend_from_slice(&aac.data);
+    w
+}
+
 fn scale(value: u64, to: u32, from: u32) -> u64 {
     if from == 0 {
         return 0;

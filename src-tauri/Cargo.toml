@@ -54,6 +54,11 @@ sha2 = "0.10"
 ring = "0.17"
 # Images you share lose their hidden metadata before upload (media.rs, from the Uni app, which pins the same).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Stock Buzz takes no WebM or Ogg, and no Opus in MP4: a voice note goes to it as AAC beside a still frame (media/aac.rs).
+# Opus decoded by libopus (built in from source, BSD), AAC-LC encoded in pure Rust (MIT).
+opus = "0.4"
+oxideav-aac = "=0.2.0"
+oxideav-core = "0.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # Desktop keeps the key in the OS keyring; Android in the Keystore (gen/android/.../KeyPlugin.kt). Linux's Secret Service
@@ -103,6 +108,15 @@ block2 = "0.6"
 # (objc2-web-kit has WKWebView for macOS only; the iPhone's seal sends its two messages by name: lib.rs)
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKPreferences"] }
 
+# The voice-note encoder (media/aac.rs) runs every frame through a rate loop, so it is built for speed even where the
+# rest is built for size: at "s", ten minutes of mono Opus took 8.8 s to convert on the Spark, at 3 it takes 6 s.
+# Unoptimised (dev), a test converting a few hundred recordings took many minutes.
+[profile.dev.package.oxideav-aac]
+opt-level = 3
+
+[profile.dev.package.opusic-sys]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = true
@@ -110,11 +124,19 @@ opt-level = "s"
 panic = "abort"
 strip = true
 
+[profile.release.package.oxideav-aac]
+opt-level = 3
+
+[profile.release.package.opusic-sys]
+opt-level = 3
+
 [dev-dependencies]
 # a mock app for the updater's dry run (updates.rs)
 tauri = { version = "=2.11.6", features = ["test"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 # The Buzz pairing relay itself, run in-process for the pairing test (tests/pairing.rs).
 buzz-pair-relay = { git = "https://github.com/unforcedagi/buzz.git", rev = "5669fdcbc13aa85b0edede555478ae11b6771e0a" }
-# The relay's own upload checks, so the media tests hold the cleaner to them and not to a copy (tests/media_relay.rs).
-buzz-media = { git = "https://github.com/unforcedagi/buzz.git", rev = "5669fdcbc13aa85b0edede555478ae11b6771e0a" }
+# Stock Buzz's own upload checks, so the media tests hold the cleaner to them and not to a copy (tests/media_relay.rs).
+buzz-media = { git = "https://github.com/block/buzz.git", rev = "b396029f6fa824f315979078b14361af408257ed" }
+# An independent AAC decoder, so a converted voice note is checked by a decoder that isn't ours (tests/media_relay.rs).
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }

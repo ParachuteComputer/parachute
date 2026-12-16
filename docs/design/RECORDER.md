@@ -33,7 +33,8 @@ Now the sheet records on this recorder (below), so the constant is gone: no leng
   transcript rewritten after core writes it (a race with the person editing the note) and a guess at which words
   repeat, while a pause needs neither, and speech has one every few seconds. When nobody pauses for 30 s the part
   ends at ten minutes and a word may still be cut there.
-- **Rooms** sends a long voice message as several, a part each: each is under Buzz's 600 s.
+- **Rooms** sends a long voice message as several, a part each. Buzz no longer needs that: `services.cleanImage` makes
+  the Opus AAC in an MP4, which stock Buzz takes up to 3 hours long (T-815). Sending one file is Rooms' change to make.
 - **Once its words are going** (a part went to the note), the sheet offers Send only: there is nothing to take back.
 
 ## One file (12-01)
@@ -76,7 +77,8 @@ one audio file on its note, and one transcript. The parts are only how its words
   applet not using `Record`'s `note` does): one call, which a remote transcriber may not finish ("Transcription
   unavailable", the sound kept). Scaling them with length is core's (owner: Uni with core); Cloud's 25 MiB input is
   about 2.5 hours at 24 kbit/s.
-- **Rooms** still sends a long voice message a part at a time: Buzz takes a sound of 600 s at most.
+- **Rooms** still sends a long voice message a part at a time, though Buzz now takes one sound up to 3 hours long (as AAC
+  in an MP4, which `services.cleanImage` makes of the Opus).
 - **Existing notes** with several part attachments (sent before this) keep working: nothing reads them differently.
 
 ## What loses audio
