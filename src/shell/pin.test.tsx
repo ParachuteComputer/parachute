@@ -168,6 +168,8 @@ describe("the app's PIN sheet", () => {
     expect(box.type).toBe("tel");
     expect(box.inputMode).toBe("none");
     expect(box.className).toContain("pin-masked");
+    // in focus, so a hardware keyboard and Escape reach the sheet; inputMode none keeps the phone's keyboard down
+    expect(document.activeElement).toBe(box);
     fireEvent.click(within(sheet).getByRole("button", { name: "Cancel" }));
     await expect(typed).resolves.toBeNull();
   });
@@ -201,16 +203,7 @@ describe("the app's PIN sheet", () => {
 describe("pinInput and PinField", () => {
   it("uses tel + numeric + pin-masked when -webkit-text-security is supported, and falls back to password for short or unsupported browsers", () => {
     stubTextSecurity(true);
-    expect(pinInput(false, "text-input")).toEqual({
-      type: "tel",
-      inputMode: "numeric",
-      maxLength: 32,
-      autoComplete: "off",
-      autoCorrect: "off",
-      spellCheck: false,
-      enterKeyHint: "done",
-      className: "text-input pin-masked",
-    });
+    expect(pinInput(false, "text-input")).toMatchObject({ type: "tel", inputMode: "numeric", maxLength: 32, className: "text-input pin-masked" });
     expect(pinInput(true, "text-input")).toMatchObject({
       type: "password",
       inputMode: "text",

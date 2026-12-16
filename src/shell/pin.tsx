@@ -143,10 +143,12 @@ export function PinSheet({ c }: { c: Asking }) {
             <input
               key={c.wrong ?? ""}
               {...inputProps}
-              inputMode={keypad && coarse ? "none" : inputProps.inputMode}
+              // in focus always (Escape and a hardware keyboard reach the sheet); on a touch screen the phone's keyboard
+              // stays down while the keypad is, or may be, the way in
+              inputMode={coarse && !short ? "none" : inputProps.inputMode}
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              autoFocus={!coarse}
+              autoFocus
               aria-label="Your Parachute PIN"
             />
           </label>

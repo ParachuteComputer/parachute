@@ -126,7 +126,7 @@ function IdleLock({ native }: { native: Native }) {
               value={code}
               onChange={(e) => setCode(e.target.value)}
               readOnly={asking}
-              autoFocus={!(keypad && coarse)}
+              autoFocus
             />
             {keypad && <PinKeypad value={code} onChange={setCode} disabled={asking} />}
             <button type="submit" className="primary" disabled={asking || !code}>Unlock</button>
