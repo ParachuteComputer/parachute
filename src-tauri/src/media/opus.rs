@@ -1,6 +1,7 @@
-//! Opus in WebM or Ogg, the only audio the relay takes as itself (`audio.rs`). It fails closed on any element it doesn't
-//! know, so these are rebuilt rather than filtered: only what's listed here reaches the file, and the audio blocks are
-//! copied byte for byte. Rewriting a browser recording that was already fine costs nothing and can't make it worse.
+//! Opus in WebM or Ogg, a browser's or Android's voice note. Stock Buzz takes neither, so the recording is checked and
+//! rebuilt here first, failing closed on any element it doesn't know (only what's listed here reaches the rebuilt file,
+//! the audio blocks copied byte for byte), then its packets ([`packets`]) go to the AAC encoder (`aac.rs`). A file that
+//! wouldn't rebuild is refused before anything is decoded.
 //!
 //! Ported from the Uni app (unforcedagi/uni-app, crates/uni-core/src/media/normalize/opus.rs, Apache-2.0).
 use super::{damaged, refuse, Error, Result};
@@ -103,7 +104,7 @@ fn opus_head_ok(b: &[u8]) -> bool {
 }
 
 fn not_opus_audio() -> Error {
-    refuse("This recording isn't Opus audio; Buzz takes M4A (AAC), MP4 (H.264), or Opus in WebM or Ogg. Convert it, then attach it again.")
+    refuse("This recording isn't Opus audio, the only sound in WebM or Ogg this device can send to Buzz. Convert it to M4A (AAC), then attach it again.")
 }
 
 fn too_many_channels() -> Error {
@@ -336,70 +337,6 @@ fn number(b: &[u8]) -> u64 {
     b.iter().fold(0u64, |v, x| (v << 8) | u64::from(*x))
 }
 
-/// How long a WebM from [`normalize_webm`] runs, as the relay measures it (`audio.rs`): the later of the declared length
-/// and the last block's start, in seconds.
-pub(super) fn webm_seconds(clean: &[u8]) -> f64 {
-    let Some((segment, _)) = element(clean, element(clean, 0).map_or(0, |(_, end)| end)) else {
-        return 0.0;
-    };
-    let mut scale = 1_000_000u64; // one tick is a millisecond unless Info says otherwise
-    let mut end = 0.0f64;
-    for e in elements(segment.body) {
-        match e.id {
-            INFO => {
-                for f in elements(e.body) {
-                    match (f.id, f.body.len()) {
-                        (TIMECODE_SCALE, _) => scale = number(f.body),
-                        (DURATION, 4) => end = end.max(f64::from(f32::from_be_bytes(f.body.try_into().unwrap_or_default()))),
-                        (DURATION, 8) => end = end.max(f64::from_be_bytes(f.body.try_into().unwrap_or_default())),
-                        _ => {}
-                    }
-                }
-            }
-            CLUSTER => {
-                let mut timecode = 0u64;
-                let mut latest: Option<i16> = None;
-                let mut seen = |block: &[u8]| {
-                    if let Some(rel) = block.get(1..3) {
-                        let rel = i16::from_be_bytes([rel[0], rel[1]]);
-                        latest = Some(latest.map_or(rel, |l| l.max(rel)));
-                    }
-                };
-                for f in elements(e.body) {
-                    match f.id {
-                        TIMECODE => timecode = number(f.body),
-                        SIMPLE_BLOCK => seen(f.body),
-                        BLOCK_GROUP => elements(f.body).iter().filter(|g| g.id == BLOCK).for_each(|g| seen(g.body)),
-                        _ => {}
-                    }
-                }
-                if let Some(rel) = latest {
-                    end = end.max((timecode as f64 + f64::from(rel)).max(0.0));
-                }
-            }
-            _ => {}
-        }
-    }
-    end * scale as f64 / 1e9
-}
-
-/// How long an Ogg Opus from [`normalize_ogg`] runs, as the relay measures it: the furthest granule, less the pre-skip,
-/// in 48 kHz samples.
-pub(super) fn ogg_seconds(clean: &[u8]) -> f64 {
-    let (pages, _) = pages(clean);
-    let pre_skip = pages
-        .first()
-        .and_then(|p| p.body.get(10..12))
-        .map_or(0, |b| u64::from(u16::from_le_bytes([b[0], b[1]])));
-    let end = pages
-        .iter()
-        .map(|p| u64::from_le_bytes(p.granule))
-        .filter(|g| *g != u64::MAX)
-        .max()
-        .unwrap_or(0);
-    end.saturating_sub(pre_skip) as f64 / 48_000.0
-}
-
 // ── Ogg ─────────────────────────────────────────────────────────────────
 const OGG_CRC_TABLE: [u32; 256] = {
     let mut table = [0u32; 256];
@@ -612,4 +549,182 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
         open = lacing.last() == Some(&255);
     }
     Ok(out)
+}
+
+// ── The sound itself, for a converter (aac.rs) ──────────────────────────
+/// The Opus packets of a recording [`normalize_ogg`] or [`normalize_webm`] has already passed, in the order they play,
+/// with what a player needs to play them as the recording meant: how many to drop at the start (the encoder's lead-in)
+/// and at the end (the last packet's padding).
+pub(super) struct OpusStream<'a> {
+    /// 1 or 2.
+    pub channels: u8,
+    /// Samples (per channel, at 48 kHz) to drop from the start of the decoded sound.
+    pub pre_skip: u64,
+    /// Samples to drop from the end, past what the recording says it lasts.
+    pub end_trim: u64,
+    /// The head's output gain, in 1/256 dB, as the decoder takes it.
+    pub gain: i16,
+    /// Each packet whole. A packet split across Ogg pages is joined; the rest borrow the file's bytes.
+    pub packets: Vec<std::borrow::Cow<'a, [u8]>>,
+}
+
+impl OpusStream<'_> {
+    /// How many samples (per channel, at 48 kHz) the sound plays for, from the packets' own headers: decoded, less the
+    /// lead-in and the end trim. Errs on a packet that doesn't read as Opus.
+    pub(super) fn samples(&self) -> Result<u64> {
+        let mut total = 0u64;
+        for p in &self.packets {
+            total += samples_in(p)?;
+        }
+        Ok(total.saturating_sub(self.pre_skip).saturating_sub(self.end_trim))
+    }
+}
+
+/// Samples (per channel, at 48 kHz) one packet decodes to.
+pub(super) fn samples_in(packet: &[u8]) -> Result<u64> {
+    match ::opus::packet::get_nb_samples(packet, 48_000) {
+        Ok(n) if n > 0 => Ok(n as u64),
+        _ => Err(damaged()),
+    }
+}
+
+fn head_fields(head: &[u8]) -> Result<(u8, u64, i16)> {
+    if !opus_head_ok(head) {
+        return Err(damaged());
+    }
+    Ok((head[9], u64::from(u16::from_le_bytes([head[10], head[11]])), i16::from_le_bytes([head[16], head[17]])))
+}
+
+/// The packets of a cleaned recording, Ogg or WebM by its first bytes.
+pub(super) fn packets(clean: &[u8]) -> Result<OpusStream<'_>> {
+    if clean.starts_with(b"OggS") {
+        ogg_packets(clean)
+    } else {
+        webm_packets(clean)
+    }
+}
+
+/// Ogg: the head on the first page, the tags on the second, then the sound; the last page's position says where the
+/// sound ends, so whatever the last packet decodes past it is padding.
+fn ogg_packets(clean: &[u8]) -> Result<OpusStream<'_>> {
+    use std::borrow::Cow;
+    let (pages, _) = pages(clean);
+    let (channels, pre_skip, gain) = head_fields(pages.first().ok_or_else(damaged)?.body)?;
+    let mut packets: Vec<Cow<'_, [u8]>> = Vec::new();
+    let mut open: Option<Vec<u8>> = None;
+    // Samples decoded so far; where the sound starts as positions count (zero, unless the recording was picked up
+    // partway), and the last position given.
+    let (mut decoded, mut start, mut end) = (0u64, None::<u64>, None::<u64>);
+    for p in pages.iter().skip(2) {
+        let (mut at, mut from, mut ended) = (0, 0, false);
+        for len in p.lacing {
+            at += *len as usize;
+            if *len == 255 {
+                continue;
+            }
+            let piece = &p.body[from..at];
+            let packet = match open.take() {
+                Some(mut joined) => {
+                    joined.extend_from_slice(piece);
+                    Cow::Owned(joined)
+                }
+                None => Cow::Borrowed(piece),
+            };
+            decoded += samples_in(&packet)?;
+            packets.push(packet);
+            from = at;
+            ended = true;
+        }
+        if from < at {
+            open.get_or_insert_with(Vec::new).extend_from_slice(&p.body[from..at]);
+        }
+        let granule = u64::from_le_bytes(p.granule);
+        // Only a page that ends a packet places the sound. An empty last page's end trim was moved to the page before
+        // by [`normalize_ogg`] wherever it trims within that page; one it left would trim more than the page holds,
+        // which RFC 7845 calls invalid, so it is not followed.
+        if granule != u64::MAX && ended {
+            start.get_or_insert(granule.saturating_sub(decoded));
+            end = Some(granule);
+        }
+    }
+    if packets.is_empty() {
+        return Err(damaged());
+    }
+    let length = match (start, end) {
+        (Some(start), Some(end)) => end.saturating_sub(start),
+        _ => decoded,
+    };
+    Ok(OpusStream { channels, pre_skip, end_trim: decoded.saturating_sub(length), gain, packets })
+}
+
+/// WebM: the head in the track's private data, the lead-in as its codec delay (in nanoseconds), and the last block's
+/// discard padding as the end trim.
+fn webm_packets(clean: &[u8]) -> Result<OpusStream<'_>> {
+    use std::borrow::Cow;
+    let (_, after_header) = element(clean, 0).ok_or_else(damaged)?;
+    let (segment, _) = element(clean, after_header).ok_or_else(damaged)?;
+    let ns_to_samples = |ns: u64| ((u128::from(ns) * 48_000 + 500_000_000) / 1_000_000_000) as u64;
+    let mut head = None;
+    let mut codec_delay = None;
+    let mut packets: Vec<Cow<'_, [u8]>> = Vec::new();
+    let mut last_padding = 0u64;
+    for e in elements(segment.body) {
+        match e.id {
+            TRACKS => {
+                for entry in elements(e.body).into_iter().filter(|t| t.id == 0xae) {
+                    for f in elements(entry.body) {
+                        match f.id {
+                            0x63a2 => head = Some(f.body),
+                            0x56aa => codec_delay = Some(number(f.body)),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            CLUSTER => {
+                for f in elements(e.body) {
+                    match f.id {
+                        SIMPLE_BLOCK => {
+                            packets.push(Cow::Borrowed(f.body.get(4..).ok_or_else(damaged)?));
+                            last_padding = 0;
+                        }
+                        BLOCK_GROUP => {
+                            let mut padding = 0u64;
+                            let mut block = None;
+                            for g in elements(f.body) {
+                                match g.id {
+                                    BLOCK => block = Some(g.body.get(4..).ok_or_else(damaged)?),
+                                    // Signed; a negative padding means nothing to trim.
+                                    0x75a2 => {
+                                        let bits = (g.body.len() * 8) as u32;
+                                        let raw = number(g.body);
+                                        let signed = if bits < 64 && raw >> (bits - 1) & 1 == 1 {
+                                            raw as i64 - (1i64 << bits)
+                                        } else {
+                                            raw as i64
+                                        };
+                                        padding = ns_to_samples(signed.max(0) as u64);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(b) = block {
+                                packets.push(Cow::Borrowed(b));
+                                last_padding = padding;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let (channels, head_skip, gain) = head_fields(head.ok_or_else(damaged)?)?;
+    if packets.is_empty() {
+        return Err(damaged());
+    }
+    // The codec delay is what a Matroska player trusts for the lead-in; a file without one leaves it to the head.
+    let pre_skip = codec_delay.map_or(head_skip, ns_to_samples);
+    Ok(OpusStream { channels, pre_skip, end_trim: last_padding, gain, packets })
 }

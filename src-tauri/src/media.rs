@@ -9,13 +9,16 @@
 //! an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter: that is the
 //! price of sending no profile.
 //!
-//! Sound and video are rebuilt, never re-encoded: the audio and video samples are copied byte for byte into a new
-//! container written from an allowlist, so tags, the recorder's name, chapters, a phone's GPS or timecode track can't
-//! come along. Opus in WebM or Ogg (a browser's or Android's voice note) stays WebM or Ogg ([`opus`]); MP4, MOV and M4A
-//! (a Mac's or iPhone's) become `ftyp moov mdat` with one H.264 track and at most one AAC track, and sound alone gains a
-//! one-frame picture beside it, since Buzz takes no audio-only MP4 ([`iso`]). These follow Buzz's rules (its relay's
-//! `buzz-media` validation, with the Opus patch it runs), since Buzz is where Rooms shares: what Buzz can't take (other
-//! codecs, video in WebM, more than one track, longer than it allows) is refused here in words, before the upload.
+//! Sound and video are rebuilt into a new container written from an allowlist, so tags, the recorder's name, chapters, a
+//! phone's GPS or timecode track can't come along. MP4, MOV and M4A (a Mac's or iPhone's) keep their samples byte for
+//! byte and become `ftyp moov mdat` with one H.264 track and at most one AAC track; sound alone gains a one-frame picture
+//! beside it, since Buzz takes no audio-only MP4 ([`iso`]). Opus in WebM or Ogg (a browser's or Android's voice note)
+//! is the one thing re-encoded: stock Buzz takes neither container, nor Opus in an MP4, so it is checked and rebuilt
+//! ([`opus`]), decoded and encoded as AAC-LC a frame at a time ([`aac`]), and wrapped the same way, a still frame beside
+//! the sound ([`iso::wrap_aac`]). Only an upload does this (`services.cleanImage`, which Rooms calls before it sends): a
+//! recording kept in a vault stays the Opus it was made as. These follow Buzz's rules (stock `buzz-media` validation),
+//! since Buzz is where Rooms shares: what Buzz can't take (other codecs, MP3 or WAV, video in WebM, more than one track,
+//! longer than it allows) is refused here in words, before the upload.
 //!
 //! Nothing here knows any server's size limits for pictures. An upload asked to fit the server (services.rs, `fitToServer`) asks it first
 //! and, only if it says the file is too large, has [`scaled`] make it smaller, a step at a time, until it says it will
@@ -25,6 +28,7 @@
 //! sound and video from the same crate's `normalize.rs`, `opus.rs` and `iso.rs`.
 //! A refusal is one plain line, ready to show as it is.
 
+mod aac;
 mod iso;
 mod opus;
 
@@ -40,18 +44,15 @@ fn damaged() -> Error {
     refuse("This file is damaged or incomplete, so it can't be sent.")
 }
 
-// Buzz's limits for sound and video (`buzz-media` validation.rs, the relay's defaults, and the patch our relay runs:
-// unforcedagi/buzz `uni/upload-cap`). The same as the Uni app's.
-/// Video, as MP4 (the relay's `max_video_bytes`).
+// Buzz's limits for sound and video (stock `buzz-media` validation.rs and config.rs; our relay sets
+// `BUZZ_MAX_VIDEO_DURATION_SECS=10800`). Everything sound or video goes to Buzz as MP4, so these are all there are.
+/// Video, as MP4 (the relay's `max_video_bytes`), a converted voice note included.
 const MAX_VIDEO_BYTES: u64 = 500 * 1024 * 1024;
-/// Opus in WebM or Ogg goes the relay's file path (its `max_file_bytes`).
-const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
-/// Moving pictures (matches `BUZZ_MAX_VIDEO_DURATION_SECS=10800`; stock Buzz default is 600 s).
+/// Moving pictures (`BUZZ_MAX_VIDEO_DURATION_SECS=10800`; stock Buzz's default is 1800 s).
 const MAX_VIDEO_SECONDS: f64 = 10_800.0;
-/// Sound beside a still frame: measured by the still frame's length against the relay's video duration limit (3 hours).
+/// Sound beside a still frame, an M4A's or a converted voice note's: the relay measures the still frame's length, which
+/// is the sound's, against the same 3 hours.
 const MAX_AUDIO_SECONDS: f64 = 10_800.0;
-/// Opus in WebM or Ogg (the Opus patch's limit).
-const MAX_OPUS_SECONDS: f64 = 10_800.0;
 const MAX_VIDEO_WIDTH: u32 = 3840;
 const MAX_VIDEO_HEIGHT: u32 = 2160;
 
@@ -101,19 +102,51 @@ fn megabytes(bytes: u64) -> String {
     format!("{} MB", bytes.div_ceil(1024 * 1024))
 }
 
-/// Opus in WebM or Ogg, past what Buzz takes once rebuilt (a rebuilt WebM states its sizes, so it can grow a little).
-fn opus_within_limits(clean: &[u8], seconds: f64) -> Result<()> {
-    if clean.len() as u64 > MAX_FILE_BYTES {
+/// A voice note in Opus (WebM or Ogg) as Buzz takes it: checked and rebuilt, measured from its packets and refused past
+/// 3 hours before anything is encoded, then AAC-LC beside a still frame in an MP4.
+fn voice_note(bytes: &[u8]) -> Result<Vec<u8>> {
+    let clean = if is_webm(bytes) {
+        opus::normalize_webm(bytes)?
+    } else {
+        opus::normalize_ogg(bytes)?
+    };
+    let stream = opus::packets(&clean)?;
+    let samples = stream.samples()?;
+    if samples == 0 {
+        return Err(damaged());
+    }
+    if samples > MAX_AUDIO_SECONDS as u64 * u64::from(aac::RATE) {
+        return Err(audio_too_long(samples as f64 / f64::from(aac::RATE), MAX_AUDIO_SECONDS));
+    }
+    let mp4 = iso::wrap_aac(&aac::encode(&stream, samples)?, aac::RATE);
+    // Buzz's limit, or what the shell carries back to the applet and up to the server, whichever is less.
+    let limit = MAX_VIDEO_BYTES.min(crate::services::MAX_MEDIA_BYTES as u64);
+    if mp4.len() as u64 > limit {
         return Err(refuse(format!(
-            "This recording is {}; Buzz takes WebM or Ogg audio up to {}.",
-            megabytes(clean.len() as u64),
-            megabytes(MAX_FILE_BYTES)
+            "This recording is {} once converted, and up to {} can be sent. Trim it, then attach it again.",
+            megabytes(mp4.len() as u64),
+            megabytes(limit)
         )));
     }
-    if seconds > MAX_OPUS_SECONDS {
-        return Err(audio_too_long(seconds, MAX_OPUS_SECONDS));
+    Ok(mp4)
+}
+
+/// Sound Buzz refuses outright, by its first bytes exactly as Buzz sniffs them (`infer` 0.19's audio matchers; its
+/// file path turns away anything they name): the format's name, for the refusal. M4A and Ogg aren't here: those are made
+/// into what Buzz takes.
+fn other_audio(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [b'I', b'D', b'3', ..] | [0xff, 0xfb, ..] => Some("MP3"),
+        [0xff, 0xf1 | 0xf9, ..] => Some("AAC without a container"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => Some("WAV"),
+        [b'f', b'L', b'a', b'C', ..] => Some("FLAC"),
+        [b'F', b'O', b'R', b'M', _, _, _, _, b'A', b'I', b'F', b'F', ..] => Some("AIFF"),
+        [b'#', b'!', b'A', b'M', b'R', b'\n', _, _, _, _, _, _, ..] => Some("AMR"),
+        [b'M', b'T', b'h', b'd', ..] => Some("MIDI"),
+        [b'D', b'S', b'D', b' ', _, ..] => Some("DSD"),
+        [b'M', b'A', b'C', b' ', _, ..] => Some("Monkey's Audio"),
+        _ => None,
     }
-    Ok(())
 }
 
 /// PNG ancillary chunks that affect only rendering or animation. Everything else ancillary (eXIf, iCCP, iTXt/tEXt/zTXt,
@@ -387,28 +420,17 @@ fn is_ogg(bytes: &[u8]) -> bool {
 }
 
 /// The picture or recording without its hidden metadata (a picture upright, at its own size); or why it can't be sent.
-/// The bytes decide what it is, never a name or a type. Anything that isn't a PNG, JPEG, GIF, WebP, WebM, Ogg or an
-/// ISO media file (MP4, MOV, M4A) passes through as it is.
+/// The bytes decide what it is, never a name or a type. Opus in WebM or Ogg comes back as an MP4 ([`voice_note`]); MP3,
+/// WAV and the other sound Buzz turns away ([`other_audio`]) are refused in words. Anything that isn't a PNG, JPEG, GIF, WebP, WebM, Ogg or an ISO media file
+/// (MP4, MOV, M4A) passes through as it is.
 pub fn clean(bytes: Vec<u8>) -> Result<Vec<u8>> {
     if is_webm(&bytes) || is_ogg(&bytes) {
-        if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err(refuse(format!(
-                "This recording is {}; Buzz takes WebM or Ogg audio up to {}.",
-                megabytes(bytes.len() as u64),
-                megabytes(MAX_FILE_BYTES)
-            )));
-        }
-        let (clean, seconds) = if is_webm(&bytes) {
-            let clean = opus::normalize_webm(&bytes)?;
-            let seconds = opus::webm_seconds(&clean);
-            (clean, seconds)
-        } else {
-            let clean = opus::normalize_ogg(&bytes)?;
-            let seconds = opus::ogg_seconds(&clean);
-            (clean, seconds)
-        };
-        opus_within_limits(&clean, seconds)?;
-        return Ok(clean);
+        return voice_note(&bytes);
+    }
+    if let Some(kind) = other_audio(&bytes) {
+        return Err(refuse(format!(
+            "This audio is {kind}, which Buzz doesn't take. Convert it to M4A (AAC), then attach it again."
+        )));
     }
     if iso::looks_like(&bytes) {
         if bytes.len() as u64 > MAX_VIDEO_BYTES {

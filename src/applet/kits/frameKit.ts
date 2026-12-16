@@ -225,7 +225,8 @@ export const FRAME_KIT = String.raw`(function () {
       // a server can take a while (an upload, a relay's history): services calls wait longer; so do the person (a
       // recording for as long as the person speaks, a file being chosen) and a file going out
       var longAttach = ns === "vault" && method === "attach" && params && (params.file || params.recording);
-      var ms = ns === "services" ? 120000 : longAttach ? 8 * 3600000 : WAITS[ns + "." + method] || 20000;
+      // (cleanImage longest: a voice note in Opus is converted to AAC there, and three hours of it take minutes on a phone)
+      var ms = ns === "services" ? (method === "cleanImage" ? 3600000 : 120000) : longAttach ? 8 * 3600000 : WAITS[ns + "." + method] || 20000;
       send(pending, id, { uni: 1, id: id, ns: ns, method: method, params: params || {} }, ms, res, rej, FIRST[ns + "." + method] === 1, loose ? null : LANE[ns + "." + method]);
     });
   }

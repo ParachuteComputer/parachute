@@ -312,8 +312,9 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
   while it waits. If the screen itself goes (it isn't kept running, or its frame is made again) the recording is held
   for that applet's screen, with Save a copy and Discard: the frame that asked is gone, so it can't be sent. A second mic or attach tap while one sheet is open changes nothing (no recording, no files). The shell records on the device's recorder (Android's service, Ogg Opus; else the page's
   MediaRecorder, WebM Opus, 24 kbit/s) in its own document, never the frame; Send hands the applet `{bytes, type,
-  duration}` (a long one also `parts`, each of which Rooms sends as a voice note of its own). The applet uploads it
-  with `services.upload` (the production relay takes WebM Opus) and posts a kind 9 with an audio `imeta` and an empty
+  duration}` (a long one also `parts`, each of which Rooms sends as a voice note of its own). The applet cleans it with
+  `services.cleanImage` (the Opus comes back as AAC in an MP4, the form stock Buzz takes), uploads it with
+  `services.upload` and posts a kind 9 with an audio `imeta` and an empty
   body, as the Uni app. Rooms aren't transcribed by the app (Uni transcribes on its side, as now). A voice journal entry
   goes to the vault as an attachment with `transcribe: true` (`vault.attach`), as the Uni app's journal does; the hub
   transcribes.
@@ -349,9 +350,9 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
   second.
 - As built: `voice.record({max_s})` (no length unless `max_s` asks one, up to a day; it records on the device's
   recorder, docs/design/RECORDER.md "No ten minutes"); `app.pick` gives at most 10 files; `storage.keys()` lists
-  the applet's keys. A voice note's `imeta` carries no `duration`: the relay refuses it on audio ("only valid for
-  video/mp4"), as the Uni app found; Chromium's WebM has no length in it either, so a player may show none until it has
-  played. Linux desktop can't record: the shell turns media off for the whole webview there (`seal_webview`), and the
+  the applet's keys. A voice note's `imeta` carries no `duration`: the relay refused it on audio ("only valid for
+  video/mp4"), as the Uni app found. A cleaned voice note is now an MP4 with its length in it, where `duration` is
+  valid; adding it is Rooms' change (T-815). Linux desktop can't record: the shell turns media off for the whole webview there (`seal_webview`), and the
   sheet says so. The microphone goes only to the shell's own page: frames get `allow="microphone 'none'"`, and Android's
   webview grants audio capture to the shell's origin alone.
 
