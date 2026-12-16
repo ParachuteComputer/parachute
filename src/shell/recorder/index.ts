@@ -94,16 +94,56 @@ export function watchLive(f: () => void): () => void { subs.add(f); return () =>
 /** The recording going now, for the shell's own screens. */
 export const useLive = (): Live | null => useSyncExternalStore(watchLive, liveNow, liveNow);
 
-/** The applet whose quick sheet (views/DeviceSheets.tsx) is recording, marked before it starts: the sheet shows its
- *  own time, Send and Cancel, so the shell's line doesn't say it twice (nor offer a Stop behind the sheet). */
-let sheet: string | null = null, token = 0;
+/** The applet whose quick sheet (views/DeviceSheets.tsx) is recording, marked before it starts: while its screen is
+ *  shown, the sheet shows its own time, Pause/Resume, Cancel and Send so the shell's line doesn't say it twice; while
+ *  the person navigates to another screen, the shell's line (RecordingLine.tsx) docks it with Pause/Resume, Return, and Send. */
+export type SheetControl = {
+  subject: string;
+  name: string;
+  /** Its screen's address, for Return. */
+  href: string | null;
+  /** Its screen is the one on screen: the sheet says it all, and the line stays out of the way. */
+  shown: boolean;
+  /** Send may be pressed (SEND_ARM_MS after it opened). */
+  armed: boolean;
+  sending: boolean;
+  /** It stopped by itself (the most it may be, the microphone went) while waiting for Send. */
+  stopped: boolean;
+  /** A Send failed: it is kept, for Send again. */
+  failed: boolean;
+  send: () => void;
+};
+/** Every sheet open now, by its token (one per applet's screen; one stopped waits for Send while another records). */
+const sheets = new Map<number, SheetControl>();
+let token = 0;
+const told = () => { for (const f of [...subs]) f(); };
 /** The subject the quick sheet records under for an applet: its own, apart from the applet's long recordings. */
 export const sheetOf = (subject: string) => `${subject}\u0000sheet`;
-/** Marks `subject`'s sheet as recording; the token clears only that mark (a sheet opened after it keeps its own). */
-export function markSheet(subject: string): number { sheet = subject; for (const f of [...subs]) f(); return ++token; }
-export function unmarkSheet(t: number) { if (t !== token || sheet === null) return; sheet = null; for (const f of [...subs]) f(); }
-export const sheetRecording = () => sheet;
-export const useSheetRecording = (): string | null => useSyncExternalStore(watchLive, sheetRecording, sheetRecording);
+/** Marks a sheet as recording; its token updates or clears only that mark. */
+export function markSheet(info: SheetControl): number { sheets.set(++token, info); told(); return token; }
+export function updateSheet(t: number, patch: Partial<Omit<SheetControl, "subject">>) {
+  const was = sheets.get(t);
+  if (!was || (Object.keys(patch) as (keyof typeof patch)[]).every((k) => was[k] === patch[k])) return;
+  sheets.set(t, { ...was, ...patch });
+  told();
+}
+export function unmarkSheet(t: number) { if (sheets.delete(t)) told(); }
+/** The sheet the shell's line speaks for: the one whose recording is going, else the newest not stopped, else the newest. */
+// (the native recorder says a subject with " | " for its NUL: services/shellNative.ts plainSubject)
+const plain = (s: string) => s.replace(/\u0000/g, " | ");
+const recordingSheet = (newest: SheetControl[]) => {
+  const going = liveNow();
+  return newest.find((x) => going && !x.stopped && plain(x.subject) === plain(going.subject)) ?? newest.find((x) => !x.stopped) ?? null;
+};
+export function sheetControl(): SheetControl | null {
+  const newest = [...sheets.values()].reverse();
+  return recordingSheet(newest) ?? newest[0] ?? null;
+}
+/** The subject of the quick sheet recording now (not one stopped and waiting for Send). */
+export const sheetRecording = (): string | null => recordingSheet([...sheets.values()].reverse())?.subject ?? null;
+/** The screens of every sheet open now (shell/kept.tsx keeps them while they wait for Send). */
+export const sheetScreens = (): string[] => [...sheets.values()].flatMap((x) => (x.href ? [x.href] : []));
+export const useSheetControl = (): SheetControl | null => useSyncExternalStore(watchLive, sheetControl, sheetControl);
 
 /** Whether a recording here goes on with the screen off and the app in the background. */
 export const recordsInBackground = async () => (await deviceRecorder()).background;

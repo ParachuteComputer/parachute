@@ -1,8 +1,9 @@
-// Leaving the screen while recording must never throw the voice note away (T-476). The recorder rests beside the applet now,
-// so the top bar's Back, a tab on the bar and the phone's Back all reach the person while it records. Each way out stops
-// the recording and keeps it: it is where it was on coming back, with Send, and nothing was sent by leaving. Journal on the
-// hub alone, with Chromium's fake microphone. It signs in for itself (the shared sign-in of the specs before is retired well
-// into a long run, and this runs late), so it sits with the other specs that do (playwright.config.ts).
+// Leaving the screen while recording must never throw the voice note away (T-476, T-804). The recorder rests beside
+// the applet, so the top bar's Back, a tab on the bar and the phone's Back all reach the person while it records. Each
+// way out keeps the recording as it was (recording, paused, or stopped and kept) and the shell's line above the bar says
+// it, with Return and Send: on coming back it is where it was, with Send, and nothing was sent by leaving. Journal on the hub alone, with
+// Chromium's fake microphone. It signs in for itself (the shared sign-in of the specs before is retired well into a long
+// run, and this runs late), so it sits with the other specs that do (playwright.config.ts).
 import { devices, expect, test, type BrowserContext, type Page } from "./test";
 import { api, hubState, record } from "./hub";
 import { signIn } from "./helpers";
@@ -17,7 +18,7 @@ const exits: Record<string, { leave: (page: Page) => Promise<unknown>; back: (pa
   "the phone's Back (popstate)": { leave: (page) => page.goBack(), back: (page) => page.goForward() },
 };
 
-test("leaving by Back, a tab or the phone's Back, while it records or after it stopped, keeps the recording: it is there on coming back, and Send sends it", async ({ browser, baseURL, context }, info) => {
+test("leaving by Back, a tab or the phone's Back, while it records, paused or after it stopped, keeps it on the shell's line with Send: it is there on coming back, and Send sends it", async ({ browser, baseURL, context }, info) => {
   test.setTimeout(240_000);
   const made: string[] = [];
   let phone: BrowserContext | null = null;
@@ -37,15 +38,21 @@ test("leaving by Back, a tab or the phone's Back, while it records or after it s
     phone = await browser.newContext({ ...devices["Pixel 7"], baseURL, storageState: signedIn });
     const page = await phone.newPage();
     const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+    const line = page.getByRole("complementary", { name: "Recording" });
     let sent = 0;
     for (const [how, exit] of Object.entries(exits)) {
-      for (const state of ["while it records", "after it stopped by itself"] as const) {
+      for (const state of ["while it records", "while paused", "after it stopped by itself"] as const) {
         await test.step(`${how} ${state}`, async () => {
           const rec = await journal(page);
           await rec.click();
           await expect(sheet.getByRole("timer")).toContainText("0:01", { timeout: 6000 });
+          if (state === "while paused") {
+            await sheet.getByRole("button", { name: "Pause" }).click();
+            await expect(sheet.getByRole("timer")).toContainText("Paused");
+          }
           if (state === "after it stopped by itself") {
-            // the app went to the background: it stopped and kept it; the person is back and leaves without pressing either
+            // the app went to the background (a phone's browser): it stopped and kept it; the person is back and leaves
+            // without pressing either
             await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
             await expect(sheet.getByRole("timer")).toContainText("Recorded");
             await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
@@ -53,18 +60,23 @@ test("leaving by Back, a tab or the phone's Back, while it records or after it s
           await exit.leave(page);
           await expect(page.locator("iframe.applet-frame")).toBeHidden();
           await expect(sheet).toBeHidden();
-          // the microphone is let go at once, and nothing was sent by leaving
-          await expect.poll(() => micOpen(page)).toBe(false);
+          // on the shell's line, with Send (live, or kept), and nothing was sent by leaving
+          await expect(line).toBeVisible();
+          await expect(line).toContainText({ "while it records": "Recording", "while paused": "Paused", "after it stopped by itself": "Your recording is kept" }[state]);
+          await expect(line).toContainText("Journal");
+          await expect(line.getByRole("button", { name: "Send" })).toBeVisible();
+          expect(await micOpen(page)).toBe(state !== "after it stopped by itself");
           await page.waitForTimeout(1200);
           expect(await voiced()).toHaveLength(sent);
           await exit.back(page);
           await expect(sheet).toBeVisible();
-          await expect(sheet.getByRole("timer")).toContainText("Recorded");
-          await expect(sheet).toContainText("Your recording is kept");
+          await expect(line).toBeHidden();
+          await expect(sheet.getByRole("timer")).toContainText({ "while it records": "Recording", "while paused": "Paused", "after it stopped by itself": "Recorded" }[state]);
           await sheet.getByRole("button", { name: "Send" }).click();
           await expect(sheet).toBeHidden();
           sent++;
           await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(sent);
+          await expect.poll(() => micOpen(page), { timeout: 2000 }).toBe(false);
         });
       }
     }

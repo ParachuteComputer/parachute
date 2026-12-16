@@ -14,7 +14,7 @@
 // `launch` event without a new tap: it was started by one, and a launch carries only a room id and a message id. A grant
 // that expires while hidden is seen when shown.
 // While hidden an applet gets no tap (shell/appDeps.ts `tappingIn` and views/ShellSheets.tsx `useTaps` need its frame
-// on screen), its picker is closed (a recorder stops and waits, with what was recorded, for the way back: views/DeviceSheets.tsx), and it is told (`shown` event, kit `onShown`) so it can hold what
+// on screen), its picker is closed (a recorder stays live and docks in RecordingLine with Pause/Resume, Return, and Send: views/DeviceSheets.tsx, shell/RecordingLine.tsx), and it is told (`shown` event, kit `onShown`) so it can hold what
 // only a person looking may do (a room marks nothing read). Shown again, its record is read again: changed code or a
 // changed grant shows the card, as on any open.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -23,12 +23,13 @@ import { LAUNCH_SLOTS } from "../services/notifyLink";
 import AppletScreen from "../views/AppletScreen";
 import { openBundleNow } from "./homeSettings";
 import { keepOf } from "./bundles";
+import { isPhone } from "./device";
+import { sheetScreens } from "./recorder";
 
 /** How many applets may stay running while hidden: 6 on a phone, 12 on a computer. Only speed hangs on it now: an
  *  applet that goes keeps what it saved (shell/saved.ts) and starts again where it was. */
 export const KEEP_PHONE = 6, KEEP_DESKTOP = 12;
-const phone = () => typeof navigator !== "undefined" && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-export const KEEP = phone() ? KEEP_PHONE : KEEP_DESKTOP;
+export const KEEP = isPhone() ? KEEP_PHONE : KEEP_DESKTOP;
 
 const APPLET = /^\/v\/([^/]+)\/a\/([^/]+)$/;
 /** The query words that keep an address the applet's own (a notification's launch); any other makes it a fresh screen. */
@@ -58,9 +59,13 @@ export const useKept = () => useContext(KeptContext);
 /** Which entries stay: the one shown, and up to KEEP others that may be kept, the most recently shown first. */
 /** How many stay here: the open bundle's `keep` (shell/bundles.ts), else this device's default. */
 const keepHere = () => keepOf(openBundleNow(), KEEP);
-export function stays(entries: readonly Entry[], current: string | null, keep = keepHere()): Entry[] {
-  const hidden = entries.filter((e) => e.id !== current && e.keepable).sort((a, b) => b.at - a.at).slice(0, keep);
-  return entries.filter((e) => e.id === current || hidden.includes(e));
+/** The screen whose quick recorder is open (views/DeviceSheets.tsx): kept running (if it may be), it stays while the
+ *  recording waits for its Send. */
+const recordingHere = () => sheetScreens().map(appletOf);
+export function stays(entries: readonly Entry[], current: string | null, keep = keepHere(), pinned: readonly (string | null)[] = recordingHere()): Entry[] {
+  const held = (e: Entry) => pinned.includes(e.id) && e.keepable;
+  const hidden = entries.filter((e) => e.id !== current && !held(e) && e.keepable).sort((a, b) => b.at - a.at).slice(0, keep);
+  return entries.filter((e) => e.id === current || held(e) || hidden.includes(e));
 }
 
 /** Every applet screen at its own address: the one at the address now, shown, and the kept ones, hidden. Rendered only

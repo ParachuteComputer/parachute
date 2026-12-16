@@ -124,6 +124,8 @@ One recorder for the whole app, one recording at a time, behind one interface (`
 - **Everywhere else** (a browser, the Mac app, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
   with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone at a pause near
   the part's end, ten minutes at the most (a few milliseconds of the pause may fall between two parts). It asks the screen to stay on.
+  A microphone the browser mutes (another app took it a while) pauses it, and its unmute goes on, unless the person
+  paused it meanwhile; one that ends (unplugged) stops it and keeps what was heard.
 - **Recovery** is the same on both: a recording nobody ended is measured from what is on disk and listed as
   `stopped: "recovered"`.
 - **No cap but storage.** Time is counted from the sound written, not the clock: a pause, a call or a frozen tab adds
@@ -243,9 +245,9 @@ Parachute in front while it records". Make it mine copies Capture like the other
 - `src/shell/recorder/web.test.ts` also: a part ends at a pause in its last half minute, never before; talking
   without a pause, at its most; `sealed` says when a part is whole. `send.test.ts`: a recording still going sends its
   whole parts, each place after the last on one line.
-- `e2e/voice.spec.ts` "a long entry": the quick sheet with Chromium's fake microphone and six-second parts (the test
-  build's `parachute.e2e.partSeconds`): the note is made and its parts land while it records, no "of" on the time,
-  every part in order after Send, one paragraph, nothing left on the device.
+- `e2e/voice.spec.ts`: the quick sheet's Pause and Resume, Send and Cancel while paused, another tab in front in a
+  computer's browser (it goes on) and in a phone's (it stops and keeps it), the shell's line on another screen (Pause,
+  Return, Send); `e2e/leaving.spec.ts`: each way out while it records, paused, or stopped. And "a long entry" with Chromium's fake microphone and six-second parts (the test build's `parachute.e2e.partSeconds`): the note is made and its parts land while it records, no "of" on the time, every part in order after Send, one paragraph, nothing left on the device.
 - `e2e/recorder.spec.ts` (drives Capture's long recording): the real browser recorder against a real hub: record, the shell's line, send, a reload
   mid-recording, another screen, a second tab while the first records (Web Locks).
 - `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`; drives Capture): the phone: pause and resume (the app; the

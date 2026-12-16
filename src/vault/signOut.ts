@@ -14,7 +14,9 @@ import { appletsNow, forgetApplets } from "../applet/useApplets";
 import { closeMediaViewerForVault } from "../shell/mediaViewerState";
 import { shellAudio } from "../shell/audioPlayer";
 import { syncNotify, unregisterVaultNotifications } from "../services/notify";
-import { keptRecordingsFor, removeKeptRecordings } from "../shell/recorder/forApplet";
+import { plainSubject } from "../services/shellNative";
+import { liveNow, stopRecording } from "../shell/recorder";
+import { CAPTURE_RECORDINGS, keptRecordingsFor, removeKeptRecordings } from "../shell/recorder/forApplet";
 import { registerVaultDeletedHandler, type DeletedReason } from "./kept/lifecycle";
 import {
   registerVaultForgetter,
@@ -150,6 +152,15 @@ registerVaultForgetter("applets-cache", (scope) => {
 });
 
 registerVaultForgetter("recordings", async (scope) => {
+  // stop any active recording belonging to this vault (or Capture on last vault) so sign-out never leaves a live mic
+  // stream open and removeKeptRecordings never fails with "It is still recording."
+  const going = liveNow();
+  if (going) {
+    const subj = plainSubject(going.subject);
+    if (subj.startsWith(`${scope.vaultKey} | `) || (scope.isLastVaultOnDevice && subj === plainSubject(CAPTURE_RECORDINGS))) {
+      await stopRecording(null).catch(() => {});
+    }
+  }
   if (!scope.removeRecordings) return;
   const recs = await keptRecordingsFor([scope.vaultKey], scope.isLastVaultOnDevice, scope.appletIds);
   if (recs.length) await removeKeptRecordings(recs, scope.isLastVaultOnDevice);

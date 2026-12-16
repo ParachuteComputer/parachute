@@ -271,9 +271,14 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .with-bar .update-line { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
+.update-line .primary { min-height: 30px; padding: 4px 12px; }
 :root.keyboard-up .update-line { display: none; }
 :root.keyboard-up .update-line.recording-line { display: flex; }
 .recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
+.recording-line-info { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.recording-line-timer { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.recording-line-timer .rec-dot { flex: none; margin-right: 1px; }
+.recording-line-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .playing-line-info { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
 .playing-line-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .playing-line-time { flex: none; color: var(--ink-muted); font-variant-numeric: tabular-nums; }

@@ -7,28 +7,30 @@ import { describe, expect, it, vi } from "vitest";
 import { memorySpool, webRecorder, type Media } from "./web";
 import { PART_S, QUIET_S } from "./types";
 
-type Fake = { state: "inactive" | "recording" | "paused"; give(bytes?: number): void; stops: number; fail(): void; muted: boolean };
+type Fake = { state: "inactive" | "recording" | "paused"; give(bytes?: number): void; stops: number; fail(): void; pauseExternal(): void; muted: boolean };
 /** A MediaRecorder the test hands pieces through. */
 function media(loud?: () => number) {
   // the parts' recorders; and the whole file's, the first one each start makes (web.ts recordWhole)
   const made: Fake[] = [], wholes: Fake[] = [];
   let whole = false;
   let now = 0, tracks = 0, opened = 0, ended: (() => void) | null = null;
+  // the microphone's track: what it is told when it ends, is muted, and comes back
+  const on = new Map<string, () => void>();
   const held = new Set<string>(), elsewhere = new Set<string>();
   const m: Media = {
     can: () => true,
-    open: async () => (opened++, whole = true, { getTracks: () => [{ stop: () => { tracks++; } }], getAudioTracks: () => [{ addEventListener: (_: string, f: () => void) => { ended = f; } }] }) as unknown as MediaStream,
+    open: async () => (opened++, whole = true, { getTracks: () => [{ stop: () => { tracks++; } }], getAudioTracks: () => [{ addEventListener: (e: string, f: () => void) => { if (e === "ended") ended = f; else on.set(e, f); } }] }) as unknown as MediaStream,
     recorder: () => {
       const listeners: (() => void)[] = [];
       const r = {
-        state: "inactive" as Fake["state"], mimeType: "audio/webm", ondataavailable: null as ((e: { data: Blob }) => void) | null, onerror: null,
+        state: "inactive" as Fake["state"], mimeType: "audio/webm", ondataavailable: null as ((e: { data: Blob }) => void) | null, onerror: null, onpause: null as (() => void) | null,
         start() { r.state = "recording"; }, pause() { r.state = "paused"; }, resume() { r.state = "recording"; },
         // its last piece, then `stop`
         stop() { if (r.state === "inactive") return; r.state = "inactive"; fake.stops++; r.ondataavailable?.({ data: new Blob([new Uint8Array(40)]) }); listeners.splice(0).forEach((f) => f()); },
         addEventListener(_: string, f: () => void) { listeners.push(f); },
       };
       const fake: Fake = { get state() { return r.state; }, give: (bytes = 100) => r.ondataavailable?.({ data: new Blob([new Uint8Array(bytes)]) }), stops: 0,
-        fail: () => (r.onerror as unknown as (() => void) | null)?.(), muted: false };
+        fail: () => (r.onerror as unknown as (() => void) | null)?.(), pauseExternal: () => { r.state = "paused"; r.onpause?.(); }, muted: false };
       if (whole) { whole = false; wholes.push(fake); } else made.push(fake);
       return r as unknown as MediaRecorder;
     },
@@ -41,7 +43,7 @@ function media(loud?: () => number) {
   };
   /** A second passes and the recorder hands over a piece. */
   const second = (n = 1) => { for (let i = 0; i < n; i++) { now += 1000; const w = wholes[wholes.length - 1]; if (w?.state === "recording" && !w.muted) w.give(); made[made.length - 1].give(); } };
-  return { m, made, wholes, second, pass: (ms: number) => { now += ms; }, tracks: () => tracks, opened: () => opened, held, elsewhere, unplug: () => ended?.() };
+  return { m, made, wholes, second, pass: (ms: number) => { now += ms; }, tracks: () => tracks, opened: () => opened, held, elsewhere, unplug: () => ended?.(), mute: () => on.get("mute")?.(), unmute: () => on.get("unmute")?.() };
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -351,5 +353,55 @@ describe("the page's long recorder", () => {
     expect((await r.status(0))!.state).toBe("paused");
     await r.resume("applet-a");
     expect((await r.stop("applet-a"))!.state).toBe("done");
+  });
+
+  it("the microphone muted pauses it and its unmute goes on (never undoing the person's Pause); a recorder paused by the browser pauses it, for Resume", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    const live = await r.start("applet-a", "");
+    a.second(2);
+    // OS/browser mutes the mic track (e.g. background interruption)
+    a.mute();
+    a.pass(15_000);
+    expect(await r.status(0)).toMatchObject({ id: live.id, state: "paused" });
+    expect((await r.status(0))!.seconds).toBeCloseTo(2, 1);
+    expect(a.made[0].state).toBe("paused");
+    expect(a.wholes[0].state).toBe("paused");
+    // the microphone comes back: it goes on by itself
+    a.unmute();
+    expect(await r.status(0)).toMatchObject({ id: live.id, state: "recording" });
+    a.second(1);
+    // paused by the person, then muted and unmuted: it stays paused until they Resume
+    await r.pause("applet-a");
+    a.mute(); a.unmute();
+    expect(await r.status(0)).toMatchObject({ id: live.id, state: "paused" });
+    await r.resume("applet-a");
+    expect(await r.status(0)).toMatchObject({ id: live.id, state: "recording" });
+    a.second(1);
+    // browser externally pauses MediaRecorder
+    a.made[0].pauseExternal();
+    a.pass(10_000);
+    expect(await r.status(0)).toMatchObject({ id: live.id, state: "paused" });
+    expect((await r.status(0))!.seconds).toBeCloseTo(4, 1);
+    expect(a.wholes[0].state).toBe("paused");
+    // stopping directly from paused state keeps all 4 seconds and releases mic
+    const rec = await r.stop("applet-a");
+    expect(rec).toMatchObject({ id: live.id, state: "done", parts: 1 });
+    expect(rec!.seconds).toBeCloseTo(4, 1);
+    expect(a.tracks()).toBe(1);
+    expect((await r.whole("applet-a", live.id))!.bytes.byteLength).toBe(440);
+  });
+
+  it("does not rotate into a new active part recorder if a flush piece arrives while paused", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    await r.start("applet-a", "");
+    a.second(PART_S - 1);
+    await r.pause("applet-a");
+    // a browser flushing its final buffered chunk on pause reaches PART_S pieces while paused
+    a.made[0].give();
+    expect(a.made).toHaveLength(1);
+    expect(a.made[0].state).toBe("paused");
+    await r.stop("applet-a");
   });
 });

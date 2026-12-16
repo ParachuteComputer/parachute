@@ -114,6 +114,8 @@ type Going = {
   /** The writes, one after another; a failed one ends the recording (`failed`). */
   tail: Promise<void>; failed: "storage" | "mic" | null; closed: boolean; sleep: () => void; release: () => void;
   ended: Promise<void>; end: () => void; finishing: Promise<Rec | null> | null;
+  /** Paused by the microphone going quiet (muted), not by the person: its unmute goes on. */
+  bySystem?: boolean;
 };
 
 export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderBackend {
@@ -127,6 +129,25 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
   const seconds = (g: Going) => g.acc + since(g);
   /** The last three tenths of a second were quiet (no meter: never, so a part ends at its most). */
   const quiet = (g: Going) => !!g.meter && g.levels.length >= 3 && g.levels.slice(-3).every((l) => l < QUIET_LEVEL);
+
+  /** Pauses `g` (the person's Pause, or the browser muting the microphone: `bySystem`, which its unmute takes back).
+   *  Never while it is being finished. The row says paused only once the recorder is. */
+  const hold = (g: Going, bySystem: boolean) => {
+    if (cur !== g || g.finishing || g.row.state !== "recording") return null;
+    try { if (g.recorder.state === "recording") g.recorder.pause(); } catch { return null; }
+    try { if (g.whole?.state === "recording") g.whole.pause(); } catch { /* stopped */ }
+    g.acc = seconds(g); g.pieceAt = null;
+    g.row.state = "paused"; g.bySystem = bySystem;
+    return spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
+  };
+  const go = (g: Going) => {
+    if (cur !== g || g.finishing || g.row.state !== "paused") return null;
+    try { if (g.recorder.state === "paused") g.recorder.resume(); } catch { return null; }
+    try { if (g.whole?.state === "paused") g.whole.resume(); } catch { /* stopped */ }
+    g.pieceAt = media.now();
+    g.row.state = "recording"; g.bySystem = false;
+    return spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
+  };
 
   const record = (g: Going, part: number) => {
     const r = media.recorder(g.stream, media.mime());
@@ -148,13 +169,15 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         g.partBytes[part] = (g.partBytes[part] ?? 0) + bytes.byteLength;
       }).catch(() => { if (!g.failed) { g.failed = "storage"; void finish(g); } });
       // the part is long enough and this is a pause (the last few tenths quiet), or it is as long as a part may be: the
-      // next recorder takes over at once, on the same microphone. The part is whole once its last piece is written
-      if (whole && cur === g && g.part === part && !g.finishing && (seq >= g.partS || (seq >= g.quietFrom && quiet(g)))) {
+      // next recorder takes over at once, on the same microphone. The part is whole once its last piece is written.
+      // Never rotate into a fresh active recorder if the recording is paused (a browser may flush a chunk on pause).
+      if (r.state === "recording" && g.row.state === "recording" && cur === g && g.part === part && !g.finishing && (seq >= g.partS || (seq >= g.quietFrom && quiet(g)))) {
         g.part++; g.row.parts = g.part + 1; g.recorder = record(g, g.part);
         r.addEventListener("stop", () => { g.tail = g.tail.then(() => { g.sealed = Math.max(g.sealed, part + 1); }); }, { once: true });
         try { r.stop(); } catch { /* stopped */ }
       }
     };
+    r.onpause = () => { if (g.recorder === r) void hold(g, true); };
     r.onerror = () => { if (!g.failed) g.failed = "mic"; void finish(g); };
     r.start(1000);
     return r;
@@ -252,32 +275,22 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         }
         cur = g;
         g.release = media.hold(row.id);
-        // the microphone taken away (unplugged, another app): what was heard is kept
-        for (const t of stream.getAudioTracks()) t.addEventListener("ended", () => { if (!g.failed) g.failed = "mic"; void finish(g); });
+        // the microphone muted by the browser or the system (another app took it a while, the page in the background):
+        // paused, and going again when it comes back, unless the person paused it meanwhile; taken away for good
+        // (unplugged, ended): what was heard is kept
+        for (const t of stream.getAudioTracks()) {
+          t.addEventListener("mute", () => void hold(g, true));
+          t.addEventListener("unmute", () => { if (g.bySystem) void go(g); });
+          t.addEventListener("ended", () => { if (!g.failed) g.failed = "mic"; void finish(g); });
+        }
         g.meter = media.meter(stream);
         if (g.meter) g.ticker = setInterval(() => { if (g.recorder.state !== "recording") return; g.levels.push(g.meter!.level()); if (g.levels.length > LEVELS) g.levels.shift(); g.levelSeq++; }, 100);
         void media.awake().then((sleep) => { if (cur === g) g.sleep = sleep; else sleep(); });
         return { id: row.id, subject, name: row.name, state: "recording", held: "", seconds: 0, bytes: 0, levels: [], seq: 0 };
       } finally { starting = false; }
     },
-    async pause(subject) {
-      const g = mine(subject);
-      if (!g || g.recorder.state !== "recording") return;
-      g.acc = seconds(g); g.pieceAt = null;
-      g.recorder.pause();
-      try { g.whole?.pause(); } catch { /* stopped */ }
-      g.row.state = "paused";
-      await spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
-    },
-    async resume(subject) {
-      const g = mine(subject);
-      if (!g || g.recorder.state !== "paused") return;
-      g.recorder.resume();
-      try { g.whole?.resume(); } catch { /* stopped */ }
-      g.pieceAt = media.now();
-      g.row.state = "recording";
-      await spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
-    },
+    async pause(subject) { const g = mine(subject); if (g) await hold(g, false); },
+    async resume(subject) { const g = mine(subject); if (g) await go(g); },
     stop: async (subject) => { const g = mine(subject); return g ? finish(g) : null; },
     async status(since) {
       const g = cur;

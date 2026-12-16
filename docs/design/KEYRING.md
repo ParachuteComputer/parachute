@@ -298,11 +298,19 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
 - **Voice, long** (`reach: voice`): `voice.start()` and the calls beside it record for any length, kept on the device
   as it is heard, with the shell's own line saying so on every screen: [RECORDER.md](RECORDER.md).
 - **Voice** (`reach: voice`): `voice.record()`, during the person's tap in the applet, opens the shell's recorder at
-  the foot of its screen, already recording, as the Uni app's microphone button does: a running time, Send and Cancel on
-  one row, the shape of what it hears; nothing pulses. It rests beside the applet, never over it: the frame above gets
+  the foot of its screen, already recording, as the Uni app's microphone button does: a running time, Cancel, Pause and
+  Send on one row, the shape of what it hears; nothing pulses. It rests beside the applet, never over it: the frame above gets
   shorter, so the applet still scrolls under a finger while it records (the message being answered can be read) and its
-  foot stays in sight. Going to the background where the device can't record there (a browser; Android's recorder
-  goes on with the screen off), reaching the applet's own `max_s` if it asked one, or the microphone going stops it and keeps what was recorded, for Send or Cancel. So does leaving the screen while it records (the top bar's Back, a tab on the bar, the phone's Back): the recorder stops and waits where it was, "Your recording is kept", for Send on coming back, and nothing is sent by leaving. If the screen itself goes (it isn't kept running, or its frame is made again) the recording is held for that applet's screen, with Save a copy and Discard: the frame that asked is gone, so it can't be sent. A second mic or attach tap while one sheet is open changes nothing (no recording, no files). The shell records on the device's recorder (Android's service, Ogg Opus; else the page's
+  foot stays in sight. Pause holds it (the time and the shape stop) and Resume goes on in the same recording; Send works
+  paused too. Another tab or window in front, in a computer's browser or the Mac app, doesn't stop it (a microphone the
+  browser mutes meanwhile pauses it, and its unmute goes on). Going to the background where the device can't record
+  there (a phone's browser; Android's recorder goes on with the screen off), closing the page, reaching the applet's own
+  `max_s` if it asked one, or the microphone going stops it and keeps what was recorded, for Send or Cancel. Leaving the
+  screen while it records (the top bar's Back, a tab on the bar, the phone's Back) keeps it going: the screen is kept
+  running, and the shell's line above the bar says it, with the applet's name, Pause, Return and Send (once stopped,
+  "Your recording is kept", with Return and Send); nothing is sent by leaving, and the screen isn't let go for another
+  while it waits. If the screen itself goes (it isn't kept running, or its frame is made again) the recording is held
+  for that applet's screen, with Save a copy and Discard: the frame that asked is gone, so it can't be sent. A second mic or attach tap while one sheet is open changes nothing (no recording, no files). The shell records on the device's recorder (Android's service, Ogg Opus; else the page's
   MediaRecorder, WebM Opus, 24 kbit/s) in its own document, never the frame; Send hands the applet `{bytes, type,
   duration}` (a long one also `parts`, each of which Rooms sends as a voice note of its own). The applet uploads it
   with `services.upload` (the production relay takes WebM Opus) and posts a kind 9 with an audio `imeta` and an empty

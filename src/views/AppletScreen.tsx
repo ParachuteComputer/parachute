@@ -900,7 +900,8 @@ export default function AppletScreen() {
   const resendRef = useRef<Resend | null>(null);
   const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
     (note, id, o) => (resendRef.current ? resendRef.current(note, id, o) : Promise.reject(new Error("not open"))),
-    transcriptionNotice(txReadiness));
+    transcriptionNotice(txReadiness),
+    rec && appletId ? location.pathname : null);
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
   const chosen = useRef(chosenFiles());
@@ -1214,7 +1215,7 @@ export default function AppletScreen() {
   // (no imports from one, no embeds), and no note handed to it
   const keepable = granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
   useEffect(() => { kept.keepable(keepable); }, [keepable]); // eslint-disable-line react-hooks/exhaustive-deps
-  // hidden: it is told, and a picker open for it closes (a recorder stops and keeps what it heard); shown again: told, and its note read again
+  // hidden: it is told, and a picker open for it closes (a recorder stays live, docked in RecordingLine); shown again: told, and its note read again
   const shownBefore = useRef(kept.shown);
   useEffect(() => {
     if (shownBefore.current === kept.shown) return;
