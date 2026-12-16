@@ -21,7 +21,7 @@ const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${co
   notePath(text: string): string;
   namingLineDone(text: string): boolean;
   makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T>;
-  wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
+  wordsOf(r: { title: string; path?: string; preview?: string; types: string[]; shape?: "v34" }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
@@ -212,9 +212,6 @@ describe("madeByChoices: Made by's people and their AIs (T-641)", () => {
 });
 
 describe("notePath: where New note keeps its words (T-601)", () => {
-  it("wordsOf: a second note of one name (\"… 2\") doesn't say its name again in its line", () => {
-    expect(api.wordsOf({ title: "Architecture Notes 2", preview: "Architecture Notes A second take.", types: [] })).toBe("A second take.");
-  });
   it("its first line, its marks gone; a heading's # and a list's mark too", () => {
     expect(api.notePath("Architecture Notes\n\n## Layers")).toBe("Notes/Architecture Notes");
     expect(api.notePath("# Trip: Lisbon / Porto?\n\nTrains.")).toBe("Notes/Trip Lisbon Porto");
@@ -241,6 +238,9 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     expect(api.namingLineDone("🎉\nMee")).toBe(false);
     expect(api.namingLineDone("---\ntype: x\n---\nStand")).toBe(false);
     expect(api.namingLineDone("---\ntype: x\n---\nStandup\n")).toBe(true);
+    // (front matter still open: its keys aren't the name yet)
+    expect(api.namingLineDone("---\ntype: meeting\n")).toBe(false);
+    expect(api.namingLineDone("\n---\ntype: meeting\n")).toBe(false);
   });
   it("never an id, and nothing named by when it was made unless it has no words", () => {
     expect(api.notePath("3f9a2c41d07be6a1b2c3d4")).toBe("Notes/Note 2026-12-15 23-30");
@@ -262,6 +262,13 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     tried.length = 0;
     await expect(api.makeNamed((p) => { tried.push(p); return Promise.reject(new Error("the vault no longer exists")); }, "Notes/Plan")).rejects.toThrow("no longer exists");
     expect(tried).toEqual(["Notes/Plan"]);
+    tried.length = 0;
+    await expect(api.makeNamed((p) => { tried.push(p); return Promise.reject(new Error("sync conflict, retry")); }, "Notes/Plan")).rejects.toThrow("sync conflict");
+    expect(tried).toEqual(["Notes/Plan"]);
+  });
+  it("wordsOf: a second New note of one name (\"… 2\") doesn't say its name again; other numbered names keep their words", () => {
+    expect(api.wordsOf({ title: "Architecture Notes 2", path: "Notes/Architecture Notes 2", preview: "Architecture Notes A second take.", types: [] })).toBe("A second take.");
+    expect(api.wordsOf({ title: "Room 101", path: "Rooms/Room 101", preview: "Room booking for Friday", types: [] })).toBe("Room booking for Friday");
   });
   it("saysItsName: a name made of its first line says it once (its marks gone, a number after a name taken)", () => {
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Groceries:\n\n- eggs" })).toBe(true);
@@ -269,5 +276,7 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     expect(api.saysItsName({ id: "01A", path: "Notes/Call the shop", title: "Call the shop", body: "- [ ] Call the shop\n- [ ] Pay" })).toBe(true);
     expect(api.saysItsName({ id: "01A", path: "Notes/Fix App tsx", title: "Fix App tsx", body: "Fix App.tsx\n\nThe header." })).toBe(true);
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Bread and eggs" })).toBe(false);
+    // (outside Notes/, a list under a note's name is a list: the name is drawn)
+    expect(api.saysItsName({ id: "01A", path: "Lists/Groceries", title: "Groceries", body: "- Groceries\n- eggs" })).toBe(false);
   });
 });

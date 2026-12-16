@@ -185,7 +185,7 @@ export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
-export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string {
+export function wordsOf(r: { title: string; path?: string; preview?: string; types: string[]; shape?: "v34" }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
   // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
   const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[\[[^\]]*$/, " …").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
@@ -196,8 +196,9 @@ export function wordsOf(r: { title: string; preview?: string; types: string[]; s
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
   // its own title, said first, isn't said again: the whole title, ending where a word ends ("Plan" isn't cut out of "Planning")
-  // (a name New note gave a number to, when its name was taken, is said by its words without it: "Architecture Notes 2")
-  const base = title.replace(/ \d+$/, "");
+  // (a second New note of one name, "Notes/Architecture Notes 2", is said by its words without the number;
+  // elsewhere a number ending a name is part of it: "Room 101" doesn't say "Room booking…")
+  const base = /^notes\/[^/]* \d+$/i.test(r.path ?? "") ? title.replace(/ \d+$/, "") : title;
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
   else if (base !== title && words.toLowerCase().startsWith(base.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(base.length))) words = words.slice(base.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
@@ -228,15 +229,21 @@ export function opensWithItsName(body: string): boolean {
 }
 /** The line that names a new note, and where it ends in its words: the first line with a letter or a digit in it, after
  *  any front matter (a --- … --- block at the top): not a rule, a fence or a comment's marks alone. */
-function namingLine(text: string): { line: string; end: number } | null {
+function namingLine(text: string, writing = false): { line: string; end: number } | null {
   const lines = text.split("\n");
   let i = 0, at = 0;
-  if (lines[0]?.trim() === "---") { const close = lines.findIndex((l, k) => k > 0 && l.trim() === "---"); if (close > 0) { for (; i <= close; i++) at += lines[i].length + 1; } }
+  while (i < lines.length - 1 && !lines[i].trim()) at += lines[i++].length + 1;
+  if (lines[i]?.trim() === "---") {
+    const close = lines.findIndex((l, k) => k > i && l.trim() === "---");
+    if (close > 0) { for (; i <= close; i++) at += lines[i].length + 1; }
+    // (front matter still being written: its keys aren't the name; left like that, the --- is passed over)
+    else if (writing) return null;
+  }
   for (; i < lines.length; i++) { if (/[\p{L}\p{N}]/u.test(lines[i])) return { line: lines[i], end: at + lines[i].length }; at += lines[i].length + 1; }
   return null;
 }
 /** Is the line that names a new note written out: a line follows it (its words go on, so it is finished)? */
-export const namingLineDone = (text: string): boolean => { const n = namingLine(text); return !!n && text.indexOf("\n", n.end) === n.end; };
+export const namingLineDone = (text: string): boolean => { const n = namingLine(text, true); return !!n && text.indexOf("\n", n.end) === n.end; };
 /** The name a line gives a new note: a heading's #, a list's mark, and the marks a file's name can't hold (and the vault
  *  won't take: a %, an ending a page's or a component's code has) go; 80 letters at most, cut at a word and never through
  *  an emoji. "" when nothing is left, or what is left reads as an id. */
@@ -256,7 +263,7 @@ export function notePath(text: string, at = new Date()): string {
   return `Notes/${lineName(text) || `Note ${when.stamp(at)}`}`;
 }
 /** The vault refused a new note's name: a note is there already (409; the vaults module says path_taken or conflict). */
-const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /path_taken|conflict|already (?:taken|exists)/i.test(String((e as { message?: string })?.message ?? e));
+const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /^(?:path_taken|conflict)\b|path[_ ]conflict|already (?:taken|exists)/i.test(String((e as { message?: string })?.message ?? e));
 /** A new note at `path`, made by `create`; a name already taken gets a number (" 2", " 3", …), as Capture's does. */
 export async function makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T> {
   for (let n = 1; ; n++) {
@@ -278,7 +285,8 @@ export function saysItsName(r: { id: string; path: string; extension?: string; t
   if (first.toLowerCase() === r.title.trim().toLowerCase()) return true;
   // named by its first line as New note names it (lineName: "Groceries:" is Notes/Groceries, "- [ ] Call the shop" is
   // Notes/Call the shop), a number after a name already taken ("Architecture Notes 2")
-  const said = asWords(lineName(r.body ?? "")), named = asWords(r.title);
+  // (in Notes/, where New note writes: elsewhere a "- Groceries" list under its name is a list, and the name is drawn)
+  const said = /^notes\//i.test(r.path) ? asWords(lineName(r.body ?? "")) : "", named = asWords(r.title);
   if (said && (said === named || said === named.replace(/ \d+$/, ""))) return true;
   // a capture is named by its first words (Capture's pathFor: ten at most, its marks made spaces, the time after a name
   // already taken): its words open with its name, so the name isn't drawn over them again
