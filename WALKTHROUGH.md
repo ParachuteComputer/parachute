@@ -1,28 +1,25 @@
-# Vault's New note named by its first line, a calm empty vault, and cleaner sign-out and Settings (T-601, 0.9.1)
+# The Parachute PIN, and choosing what confirms on this device (T-765 Phase 2)
 
-**What is judged:** that a note written with New note is saved under its first line (`Notes/Architecture Notes`), so a
-`[[Architecture Notes]]` link finds it, and that no note shows a hex or ULID as its title; that an empty vault on a
-computer is one calm column with nothing cut short; and that sign-out, a stopped applet and Settings › Applets each
-leave one clear next step. Look at: the path in the note's bar, the big title, the Start here rows, the wikilink's colour.
+**What is judged:** that Settings → This device → Security has one new choice, **Confirm with**: This device's unlock
+(the default, as before) or Parachute PIN; that with the PIN chosen, every approval asks the PIN on Parachute's own
+sheet and never the phone's screen lock; that a new PIN needs 6 digits or more; and that a forgotten PIN is set again
+only with the recovery key. Look at: the Confirm with row and how the level choices read in each mode, the PIN sheet
+over an agent's card, and the forgot-PIN screen's wording.
 
-**Run it:** `T601_SHOTS=walkthrough PARACHUTE_CORE=<parachute-core 0.9.0> E2E_PORT=4391 npx playwright test
---project=phone e2e/newnote.spec.ts`. It starts a throwaway hub, makes an empty vault `loft`, and writes in `kitchen`.
+**Run it:** `PARACHUTE_CORE=<parachute-core> E2E_PORT=4637 SHOTS=walkthrough/t765-phase2 npx playwright test
+e2e/levels.spec.ts e2e/approvalqueue.spec.ts --project=phone`. It starts a throwaway hub and the web build with a test
+signer that follows the same rules as the app's Rust side. (On a phone, the same screens are in Settings → This device.)
 
-1. **An empty vault on a computer** (`walkthrough/t601-01-empty-desktop.png`). *"A new vault, at 1280 wide. One column
-   in the middle, New note beside the name. Start here says each line whole; before, it sat in a narrow strip on the
-   left with New note a thousand pixels away."*
-2. **The same on a phone** (`walkthrough/t601-02-empty-phone.png`). *"At 390 wide the longer lines wrap to two, with no
-   dots at the end."*
-3. **New note** (`walkthrough/t601-03-new-note.png`). *"I tap New note and write Architecture Notes, two sections and a
-   task. It is kept at Notes/Architecture Notes, and its title is that line, said once. Before, it was kept under twenty
-   random letters, and that was its heading."*
-4. **A link finds it** (`walkthrough/t601-04-wikilink.png`). *"Another note says Read [[Architecture Notes]] first. The
-   link is live and opens it."*
-5. **An older note** (`walkthrough/t601-05-old-hex-note.png`). *"A note New note made before this, still under its
-   hex. Its first line is the title now; the hex is nowhere on screen."*
-
-Not shot here (covered by tests in `src/views/Settings.signout.test.tsx` and `AppletScreen.crash.test.tsx`): signing out
-of the last vault goes to the first screen with "Signed out of kitchen."; a Parachute with one vault shows one Sign in
-again / Sign out pair and "Look for other vaults there"; an applet that stops shows "Counter stopped: …" under the bar
-with Copy error · Reload · Revoke; Settings › Applets says Applets once and its button reads "Check again that applets
-are sealed".
+1. **Set a PIN** (`walkthrough/t765-phase2/02-set-a-pin.png`). *"Under Security, Confirm with says This device's unlock.
+   I tap Parachute PIN: it asks for a PIN of 6 digits or more first. Four digits aren't taken; six are."*
+2. **Confirm with the PIN** (`walkthrough/t765-phase2/01-confirm-with.png`, and at phone width in dark,
+   `01b-confirm-with-390-dark.png`). *"Now I choose Parachute PIN. It asks the PIN once to switch. The levels read Tap
+   only or Parachute PIN, and the idle lock says the PIN opens it. The phone's own screen lock is out of it."*
+3. **An agent's card asks the PIN** (`walkthrough/t765-phase2/03-approval-asks-pin.png`). *"Uni has three cards. Approve
+   all asks my Parachute PIN once, on Parachute's sheet. The powerful one asks it again by itself. The device unlock is
+   never asked."*
+4. **Forgot your PIN?** (`walkthrough/t765-phase2/04-forgot-pin.png`). *"Locked out with the PIN forgotten, I tap Forgot
+   your PIN. Only my recovery key sets a new one; this device's own unlock can't. Another account's recovery key is
+   refused."*
+5. **Wrong tries.** *"Five wrong PINs, then a minute's wait, doubling each time after. Restarting the app or setting the
+   clock back doesn't shorten it."* (Rust tests; no screen.)

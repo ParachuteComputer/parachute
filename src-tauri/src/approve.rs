@@ -51,7 +51,7 @@ pub fn is_security(content: &str) -> bool {
 pub async fn approval_sign<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, crate::levels::LevelsState>, content: String, d: String, name: String, passcode: Option<String>) -> Result<Event, Refusal> {
     check_content(&content, &d)?;
     if is_security(&content) {
-        return Err(no("bad_request", "That is a change of security levels: Settings → Security makes it."));
+        return Err(no("bad_request", "That is a change of security levels: Settings → This device → Security makes it."));
     }
     let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
     let passcode = passcode.map(Zeroizing::new);

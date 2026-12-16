@@ -133,7 +133,7 @@ applet still opens, and reaches no service; its settings page says why):
   `media`, `private` and `publish` only on `nostr-relay`.
 - `methods` only on `http`, and optional (T-676): 1 to 6 of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, in any ASCII
   case, made upper case, each once, sorted. A request by any other method is `out_of_scope` in the broker and again in
-  Rust, before any unlock or passcode is asked and before anything is signed or sent. With `approve` or `join`, it
+  Rust, before any unlock or Parachute PIN is asked and before anything is signed or sent. With `approve` or `join`, it
   names a method besides GET and HEAD (those ops go in a body). Absent, any of the six, as before. A read-only lookup declares
   `methods: [GET]` (or `[GET, HEAD]`), and its card says so. Part of the grant's key only when present (sorted), so a
   grant made before it holds and widening `[GET]` to `[GET, POST]` asks again. An app before 12-09 refuses a

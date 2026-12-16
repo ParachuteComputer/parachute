@@ -10,8 +10,8 @@ closed, links, files, a little storage). It extends SERVICES.md; everything ther
 
 **Decided 11-18 (Aaron): one personal key.** No separate approval key is made any more (Settings no longer offers
 it); a device that made one before can still remove it. Risky actions take a level instead: nothing, the device
-unlock, or a typed passcode ([APP-RECORD.md](APP-RECORD.md) "Security levels"); approving code always takes the
-unlock. The root key is recovery only. The table below is how the roles are kept apart in Rust, which still holds.
+unlock, or a typed Parachute PIN ([APP-RECORD.md](APP-RECORD.md) "Security levels"); approving code always takes the
+unlock, or the PIN on a device that confirms with it ("The Parachute PIN" below). The root key is recovery only. The table below is how the roles are kept apart in Rust, which still holds.
 
 | Key | Where | Signs |
 |---|---|---|
@@ -147,7 +147,7 @@ its own sheet, over the applet, and the person's press there pays for it.
   another is refused until a tap of its own. The scrim covers the whole app, its bars too, so neither the frame nor the
   app's own chrome reads as part of the sheet. The focus starts on Cancel; Approve (and Approve all) count only for a
   press begun 0.7 s after the sheet showed, and look held until then (a line fills under them). Its buttons are one
-  height. The normal gate follows: the passcode and the device unlock, as this device's level says.
+  height. The normal gate follows: the Parachute PIN and the device unlock, as this device's level and Confirm with say.
 - **When it shows**: on a spent tap (above); when Rust refuses a silent pass (below); when other cards from the same
   applet wait (the queue, below). A single approval on a fresh tap at the unlock level stays "tap in the applet, then
   the device unlock": no sheet in between.
@@ -155,8 +155,8 @@ its own sheet, over the applet, and the person's press there pays for it.
   screen (this device's level `none`, or inside a grace), Rust refuses it with the code `needs_press` unless the call
   says the sheet's Approve was pressed (`pressed`, `levels.rs` `gate`). The shell then opens the sheet and asks again
   once with the press. Rust decides at the two silent points themselves (`levels.rs` `pass` at `none`, `keyring.rs`
-  `ask` in a grace), so a grace can't start or end between a web-side check and the gate. A passcode typed on the
-  shell's sheet counts as the press. A sheet already pressed (a spent tap, the queue) is told to Rust at once: never
+  `ask` in a grace), so a grace can't start or end between a web-side check and the gate. A Parachute PIN typed on
+  the shell's sheet counts as the press. A sheet already pressed (a spent tap, the queue) is told to Rust at once: never
   two sheets.
 - **The card queue and Approve all** (T-765 Phase 1): the shell keeps the cards an applet hands it this session
   (`services.card`, the newest 50 with rows still open; one answered or refused is let go). On an approve while others
@@ -172,7 +172,7 @@ its own sheet, over the applet, and the person's press there pays for it.
   tap's approve nor waits behind one. A second deny inside the 5 seconds asks on the sheet, as a second approve does.
   A deny asks no unlock. A bot's `/deny` message and a held send's ops use the approve allowance (the shell can't tell
   what an op means).
-- **Every press on a shell sheet starts the 5 seconds again** (the approval, trust, secret and passcode sheets,
+- **Every press on a shell sheet starts the 5 seconds again** (the approval, trust, secret and PIN sheets,
   Approve and Cancel alike), and so does a cancelled unlock: the press is a new activation of the page, which must
   not pass as a fresh tap in the applet.
 - **After a no, nothing asks again for 5 seconds.** A Cancel on a shell sheet, or a cancelled unlock, shuts the sheet
@@ -213,11 +213,12 @@ One call may still answer several rows of one morning card.
 card that needs the unlock, and the card says to set one); macOS LocalAuthentication `DeviceOwnerAuthentication`;
 Linux and Windows a native OK/Cancel dialog (as the Uni app: a click, not a biometric). **What an approval asks** is
 this device's level for approvals ([APP-RECORD.md](APP-RECORD.md) "Security levels", `src-tauri/src/levels.rs`): the
-tap and a press on the shell's approval sheet, the unlock (the default), or this device's passcode then the unlock; the passcode is typed on the shell's
-own sheet over the applet, never in its frame. A powerful row asks at least the unlock, fresh. **Grace**: 300 seconds
+tap and a press on the shell's approval sheet, the unlock (the default), or this device's Parachute PIN then the unlock; the PIN is typed on the shell's
+own sheet over the applet, never in its frame. A device set to confirm with the Parachute PIN asks the PIN alone
+wherever this paragraph says unlock (below). A powerful row asks at least the unlock, fresh. **Grace**: 300 seconds
 after a passing unlock, for routine approvals only, **for the applet that earned it** (its grant), ended when the
 screen goes off (Android's screen-off broadcast; Aaron, 11-18: "ends on screen lock"), by the idle lock, and when the
-app is swiped away; it never stands in for a passcode. (Android 14 may hold the screen-off broadcast back from an app
+app is swiped away; it never stands in for a PIN, and a device confirming with the PIN gets none. (Android 14 may hold the screen-off broadcast back from an app
 frozen in the background; the app also counts a stop with the screen off, and getting back into a locked phone takes
 its unlock anyway.) A grace covers an approval only once the person pressed Approve on the shell's sheet (Rust refuses
 `needs_press` until then, above). Never granted on desktop (the Uni app watches the screen lock
@@ -241,9 +242,65 @@ request to a server on this device). A server can require the tag, with `op` the
 through that gate rather than as an everyday request; as with join, it is the app's promise, not a proof, while other
 software holds the same key.
 
+## The Parachute PIN and Confirm with
+
+T-765 Phase 2. The passcode is now the **Parachute PIN** on screen, and each device chooses what confirms there.
+
+**Confirm with** (Settings → This device → Security; `src-tauri/src/pin.rs`, kept in `confirm.json` in the app's data
+folder, never in the setup record): **This device's unlock** (the default: everything above, unchanged) or **Parachute
+PIN**. With the PIN, the PIN is typed on Parachute's own sheet every time and the device's screen lock (fingerprint,
+face, its PIN or pattern) is never asked: not for a card, Approve all, a held send, a join, approving or stopping an
+applet's code, showing the recovery key, removing the key from this device, pairing, trusting or untrusting a key,
+removing the approval key, changing or removing the PIN, lowering a level or turning the idle lock off, and not to
+open the idle lock. No grace is given in this mode. Rust enforces it at the two places a device unlock is asked:
+`levels.rs` `pass` (a level of `unlock` or `passcode` is the PIN alone) and `keyring.rs` `ask` (refused with the code
+`passcode` before any grace or platform prompt), and a test reads the source and fails on any device unlock not behind
+a gate that knows Confirm with (`levels.rs` `every_device_unlock_is_behind_a_gate_that_knows_confirm_with`). The web
+side's PIN sheet (`src/shell/pin.tsx`) only collects the PIN when Rust answers `passcode`; it decides nothing.
+Switching to the PIN needs one of 6 digits or more kept here and asks it (from the unlock, the unlock too); switching
+back asks the PIN. No fingerprint shortcut in this phase (a biometric-bound key is later work).
+
+**The PIN itself.** 6 to 32 digits for a new or changed one. Kept in `passcode.json` (the name stays) as **scheme 2**:
+120,000 rounds of salted SHA-256, then HMAC-SHA256 keyed with a 32-byte **pepper** made on first use and kept in the
+platform's secure store, never in the data folder, so the file copied off the device can't be tried offline without
+that secret. Where the pepper lives:
+
+| Platform | Pepper kept in | Said plainly |
+|---|---|---|
+| Android | the app's Keystore-wrapped store (AES-GCM key in Android Keystore, non-exportable), slot `pin_pepper` | the same store as the everyday key; not tested on a device in this change |
+| macOS, iOS | the Keychain, through the `keyring` crate (account `pin-pepper`) | not tested on a device in this change |
+| Linux desktop | the Secret Service (account `pin-pepper`) | a session without a Secret Service can't keep a pepper: setting a PIN refuses with the store's words |
+| Windows | the Credential Manager (account `pin-pepper`) | not tested on a device in this change |
+
+A test seam (`PinState::with_pepper`; and an in-memory key store under `cfg(test)`) keeps unit tests off the real
+store. If the pepper is gone (the store wiped, the app's keys reset), the PIN can't be checked: the gate refuses
+(`pin_lost`) and the person sets a new one with the recovery key. A store that doesn't answer refuses (`storage`);
+nothing ever falls back to an unkeyed check.
+
+**A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. On its first right try
+it is kept again as scheme 2, marked `short` when it isn't 6 digits or more. A short one can't be made what confirms:
+Settings asks for a PIN of 6 or more first. The level's wire word (`passcode` in `levels.json` and the record's
+`levels:v1:`), the command `passcode_set` and the refusal code `passcode` don't change.
+
+**Wrong tries.** 5 free, then a wait of 1 minute that doubles with each wrong one after (2, 4, … up to 24 hours),
+counted until a right one. The count and the wait left are kept on disk beside the PIN and held in memory too (a file
+removed meanwhile changes nothing this run). The wait is measured on the time since the device started, which nothing
+in the app can set (CLOCK_BOOTTIME on Android and Linux, CLOCK_MONOTONIC on Apple's), and only forward: a reading lower
+than the last one (a restart, a clock set back) counts no time, so it never shortens a wait; after a device restart
+the wait left starts again from where it was. A count that can't be written refuses the try. Said plainly: Windows has
+no such clock here, so it uses the wall clock (set back, it still counts nothing; set forward while the app is closed,
+it shortens the wait); and a person who can write the app's data folder (root, a backup restored) can remove the file
+between runs. A wait file from before (wall-clock `until`) is read as at most the first wait.
+
+**Forgot your PIN?** (Settings, and the idle lock's cover in PIN mode; `pin_reset`, `src/key/PinReset.tsx`): the
+**recovery key** sets a new PIN. Rust takes it only when it is the secret of the key this device holds; nothing else
+is asked, and the device unlock can't do this, in either mode. "Another paired device" means reading the recovery key
+there (Settings → Back up, behind that device's own gate) and typing it here; there is no signed reset message yet. A
+device with no key held can't reset a forgotten PIN: sign out and sign in again (said in the PR).
+
 ## Joining a network
 
-"To get onto my personal wireguard, I want a key plus a passcode" (Aaron, 11-18). The WireGuard side is #systems'
+"To get onto my personal wireguard, I want a key plus a passcode" (Aaron, 11-18; on screen now the Parachute PIN). The WireGuard side is #systems'
 (the mesh's signed member list, `~/Code/mesh`); the app builds only the signing. An http service may name **join ops**
 beside (or instead of) approve ops:
 
@@ -257,7 +314,8 @@ services:
 ```
 
 A request whose body is a JSON object with `op` one of the join ops is sent only after **a tap in the applet**, then
-this device's `join` level: by default **the passcode** (typed on the shell's own sheet), **then the device unlock**,
+this device's `join` level: by default **the Parachute PIN** (typed on the shell's own sheet), **then the device unlock**
+(confirming with the PIN: the PIN alone),
 every time, never a grace. It is signed with the person's key as NIP-98: an `Authorization: Nostr <base64 event>`
 header whose event is kind 27235 with `["u", <the full URL>]`, `["method", "POST"]`, `["payload", <sha256 hex of the
 body>]`, a nonce, and **`["parachute", "join", <the op>]`**, `pubkey` the person's key. Only a join op's event carries
@@ -266,8 +324,8 @@ without a `join` line), and those never have it; no applet signs kind 27235 itse
 choice; for example `{"op":"mesh.join","mesh":"home","device":"phone","wg":"<the phone's WireGuard public key>"}`).
 The same field can't name an op as both approve and join, and the split fails closed as held sends do. The card says
 "High risk, joins a network as you: asks enroll.mesh.example to let this device join (mesh.join), each time after your
-passcode and unlock (Settings → Security)."
-That row in Settings → Security shows only once an applet here declares a `join` line, or once the person set it away
+Parachute PIN and unlock (Settings → This device → Security)."
+That row in Settings → This device → Security shows only once an applet here declares a `join` line, or once the person set it away
 from its default (T-616); the shell asks the same level whether or not the row is shown.
 
 **What #systems calls and checks.** An applet of theirs declares the service above and calls
@@ -275,9 +333,9 @@ from its default (T-616); the shell asks the same level whether or not the row i
 from a button. Their enroller checks the NIP-98 event as NIP-98 says (signature, kind 27235, `u` and `method` equal
 to the request, `payload` equal to the body's hash, `created_at` within a minute, the nonce once) and that its
 `pubkey` is the owner's personal key, **and that the event has `["parachute", "join", op]` with `op` the body's op and
-one of its join ops**; a request without the tag is refused (it went out as an everyday request, with no passcode
+one of its join ops**; a request without the tag is refused (it went out as an everyday request, with no PIN
 asked). Then it adds the device to the member list it signs. A passing request means Parachute on one of the person's
-devices sent it after that device's join level (the passcode and the unlock, unless the person lowered it, which is
+devices sent it after that device's join level (the Parachute PIN and the unlock, unless the person lowered it, which is
 itself signed). That is the app's promise, not a proof: other software holding the same key (Uni's tools) could sign
 the same tag; making the key on the phone with no export is the rotation step (#systems, T-487).
 
@@ -412,7 +470,10 @@ denial until Android removed the app). While they are off, Settings → Notifica
 | An applet posts Hermes's `/approve` | Only an applet with the `approvals` grant, during a tap (each time it is sent: `services.sign` won't sign one to hold, and one handed back signed needs a fresh tap), until Hermes takes sealed answers. The text is read as leniently as Hermes reads it (white space, controls, invisible characters and leading mentions such as `@Uni` dropped first). **Not closed:** while Hermes waits on a prompt it also takes bare words ("yes", "ok", "approve", 👍) as an approval, and refusing those would stop ordinary chat; any applet that may post in that room can say them. This ends when Hermes takes only sealed answers from the approval key. |
 | A "tap" that isn't one | A tap is the browser's user activation in the applet's frame: a keystroke counts too, so a hostile applet with the grant can spend the person's typing on an answer (one per activation, and a powerful one still asks for the unlock). |
 | An applet without the grant gets an approval signature | `Role::Approval` signs only through `services.answer`/`secret` and http `approve` ops, each refused without the grant line; tested with a separate key (its pubkey never appears) and with the same key (no kind 13 is ever signed). |
-| An applet asks to join a network on its own | A tap in its frame, then the device's join level (the passcode and the unlock by default) on the shell's own sheet and prompt, every time; the applet never sees the passcode. An applet that only names the enroller's address gets everyday requests, without the join tag the enroller requires. |
+| An applet asks to join a network on its own | A tap in its frame, then the device's join level (the Parachute PIN and the unlock by default) on the shell's own sheet and prompt, every time; the applet never sees the PIN. An applet that only names the enroller's address gets everyday requests, without the join tag the enroller requires. |
+| Someone holding the phone, set to confirm with the Parachute PIN, uses its screen lock | No gate asks it: every device unlock in Rust is behind a gate that knows Confirm with, and in PIN mode each asks the PIN (`levels.rs`, `keyring.rs`, `pin.rs` tests; `levels.spec.ts`, `approvalqueue.spec.ts`). |
+| The same person resets the PIN they don't know | Only the recovery key of this device's key sets a new one; the screen lock can't (`pin.rs`). |
+| Guessing the PIN | 5 free tries, then waits that double up to 24 h, timed on the since-boot clock and kept on disk and in memory; the file copied off the device is useless without the pepper in the OS store (`pin.rs`). |
 | A vault writer lowers the levels | A record only raises; lowering is a signed approval from an unlocked device (APP-RECORD.md "Security levels"). |
 | An applet approves a card the person didn't see | The grant says it may; the card says "high risk". Powerful ones need the device unlock, which shows the shell's own words (credential, action, window, uses, the job's digest), not the applet's. |
 | A forged card (another key, a replayed real box) | Author must be in the grant's `from` and on the device's trusted list; the request digest binds every field; the ledger refuses a replayed `rid` or `rpk`. |
@@ -429,10 +490,13 @@ denial until Android removed the app). While they are off, Settings → Notifica
 - **cargo**: the ported card, secret and seal tests; roles (no seal by the everyday role; no approval signature without
   the grant, with a separate and with the same key); a wrap opened by Uni's own verifier (`uni-ops/sealed`, run from its
   path locally, never copied here); room scope on `svc_sign_event`; http approve ops refused with the everyday key; the
-  approve and join marks, each only on its own op's request (read back from what a server on this device received).
+  approve and join marks, each only on its own op's request (read back from what a server on this device received);
+  the Parachute PIN (`pin.rs`: the 6-digit rule, the legacy upgrade, the pepper binding, the waits across a restart
+  and a clock set back, the recovery reset, every settings gate in PIN mode on a mock app).
 - **Playwright** (web build, test signer): the rooms applet answers a card (the flow and the wire shape), the secret
   sheet, a scoped applet refused elsewhere, voice recorded (Chromium's fake microphone), sent and played back, a link
-  opened, a file saved, a file attached.
+  opened, a file saved, a file attached; Confirm with the Parachute PIN over every gate, the idle lock and the
+  recovery reset (`levels.spec.ts`), and a card, Approve all and a powerful card asking the PIN (`approvalqueue.spec.ts`).
 - **Emulator** (the real app): a powerful card approved with the PIN asked; the answer opened and checked by Uni's
   verifier; with ntfy as the distributor and the push gateway on the host, a mention while the app is swiped away posts
   a notification, and tapping it opens the room.

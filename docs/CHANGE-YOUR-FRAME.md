@@ -55,7 +55,7 @@ and every card: a frame replaces the list, a vault, a note and Open with, and no
 2. The first time, whenever its code changes, and when the device starts running approved code only, a card says
    what a frame can do and asks: **Use it**, or **Use the built-in frame**. It says first, in bold, **Can read all
    your vaults.** On a device that holds the person's key, Use it is a signed approval of that exact code, as an
-   applet's Allow is (after the device unlock, and the passcode when one is set; kept in `Parachute/Approvals/`), and
+   applet's Allow is (after the device unlock, and the Parachute PIN when one is set; kept in `Parachute/Approvals/`), and
    nothing runs when it can't be signed. "Make this mine" and a newer built-in frame run without a card: that code is
    the app's own.
 3. A frame can't open anything outside the app by itself: when it asks to, the app shows the whole address and asks,
