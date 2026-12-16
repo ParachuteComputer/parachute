@@ -181,13 +181,17 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
  *  naming it; otherwise sign out at once. Long recordings stay on this device by default unless the person taps the
  *  button to remove them too. */
 let signOutHeld = false;
-export function useSignOutGuard(signOut: (v: VaultRecord, opts?: { removeRecordings?: boolean }) => void | Promise<unknown>) {
+export function useSignOutGuard(signOut: (v: VaultRecord, opts?: { removeRecordings?: boolean }) => void | Promise<unknown>,
+  /** once the sign-out is done, with what was signed out of, as the ask named it */ after?: (name: string) => void) {
   const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[]; recordings: KeptRecording[] } | null>(null);
-  const out = async (vs: VaultRecord[], removeRecordings = false) => {
+  const afterRef = useRef(after);
+  afterRef.current = after;
+  const out = async (vs: VaultRecord[], name: string, removeRecordings = false) => {
     for (const v of vs) {
       await discardVault(v.key).catch(() => {});
       await signOut(v, removeRecordings ? { removeRecordings: true } : undefined);
     }
+    afterRef.current?.(name);
   };
   // (a tap while an ask looks, or is open, anywhere on the screen, is not a second sign-out: one ask at a time, held
   // until it closes or its screen goes)
@@ -213,7 +217,7 @@ export function useSignOutGuard(signOut: (v: VaultRecord, opts?: { removeRecordi
         setAsking({ vs: list, name: name ?? list[0]!.vault, drafts, recordings });
         shown = true;
       } else {
-        await out(list);
+        await out(list, name ?? list[0]!.vault);
       }
     } finally { if (!shown && mine.current) { mine.current = false; signOutHeld = false; } }
   };
@@ -226,8 +230,8 @@ export function useSignOutGuard(signOut: (v: VaultRecord, opts?: { removeRecordi
       onClose={close}
       signOut={(removeRecordings = false) => {
         // held until the sign-out is done, not only the sheet: a second tap mustn't start a second wipe of the same vault
-        const list = asking.vs; setAsking(null);
-        void out(list, removeRecordings).finally(() => { if (mine.current) { mine.current = false; signOutHeld = false; } });
+        const list = asking.vs, said = asking.name; setAsking(null);
+        void out(list, said, removeRecordings).finally(() => { if (mine.current) { mine.current = false; signOutHeld = false; } });
       }}
     />
   ) : null;

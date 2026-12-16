@@ -1,4 +1,4 @@
-// Settings → Applets: the self-test's result (and Run again), and each applet this device has allowed, with Revoke; and
+// Settings → Applets: the self-test's result (and Check again that applets are sealed), and each applet this device has allowed, with Revoke; and
 // for each that reaches across vaults, the vaults it reaches, with Change (docs/ACCESS.md proposal 5).
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
@@ -231,7 +231,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const several = useSeveral();
   return (
     <section className="card" aria-labelledby="s-applets">
-      <h3 id="s-applets">Applets</h3>
+      <h3 id="s-applets" className="sr-only">Applets on this device</h3>
       <p className="selftest-status" role="status">
         {run.running || (mode === "closed" && selfTestChecking(run)) ? "Checking that applets are sealed on this device…"
           : mode === "sealed" ? "Applets run sealed here."
@@ -241,7 +241,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
-      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Run again</button>}
+      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Check again that applets are sealed</button>}
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
       {several && <><h4 className="settings-sub">Parachute's applets</h4>

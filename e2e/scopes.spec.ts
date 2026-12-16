@@ -133,11 +133,11 @@ test("signing in again keeps what the person let the app do: the home stays writ
   const hub = hubState();
   await signIn(page);
   expect((await held(page))[VAULT]).toBe(`vault:${VAULT}:read vault:${VAULT}:write`);
-  // Settings → Sign in again on the Parachute: the hub's grant covers it, so no page; the home keeps write
+  // Settings → Look for other vaults there (the Parachute holds one vault here): the hub's grant covers it, so no page; the home keeps write
   const asks = asksOf(page);
   await page.goto("/settings/vaults");
   const app = new URL(page.url()).origin;
-  await page.getByRole("region", { name: "Parachute: your Parachute" }).getByRole("link", { name: "Sign in again" }).click();
+  await page.getByRole("region", { name: "Parachute: your Parachute" }).getByRole("link", { name: "Look for other vaults there" }).click();
   await page.getByRole("radio", { name: "Mine" }).check();
   await page.getByRole("button", { name: "Sign in" }).click();
   await approveUntilBack(page, hub.origin, app);

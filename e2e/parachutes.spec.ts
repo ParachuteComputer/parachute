@@ -183,7 +183,8 @@ test("signing in again never changes what the person said of a vault", async ({ 
   await page.getByRole("combobox", { name: `Whose ${ORG_VAULT} is` }).selectOption("mine");
   await page.getByRole("button", { name: `${ORG_VAULT} is mine` }).click();
   // then signs in to Techne again, answering as before
-  await parachute(page, techneState().origin).getByRole("link", { name: "Sign in again" }).click();
+  // (Techne holds one vault here: its Parachute offers "Look for other vaults there", the same sign-in to it)
+  await parachute(page, techneState().origin).getByRole("link", { name: "Look for other vaults there" }).click();
   await expect(page.getByLabel("Your Parachute's address")).toHaveValue(techneState().origin);
   await page.getByRole("radio", { name: /Someone else's/ }).check();
   await page.getByRole("button", { name: "Sign in" }).click();

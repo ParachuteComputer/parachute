@@ -86,7 +86,8 @@ test.describe("several vaults", () => {
     await expect(vaultUi(page).locator(".whosees")).toHaveText("Shared");
     // its door didn't say they may only read: New note, and the first change brings the ask for write
     await vaultUi(page).getByRole("button", { name: "New note" }).click();
-    await vaultUi(page).getByRole("textbox").first().fill("Bring chairs for Friday");
+    // (a new note is made once its first line is finished: a line under it, or Done: T-601)
+    await vaultUi(page).getByRole("textbox").first().fill("Bring chairs for Friday\n");
     const ask = page.getByRole("dialog", { name: `Change notes in ${ORG_VAULT}` });
     await expect(ask).toBeVisible({ timeout: 15_000 });
     await ask.getByRole("button", { name: "Not now" }).click();

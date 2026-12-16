@@ -1,6 +1,6 @@
 // The self-test runs by itself once there is a vault, when no stored result fits this platform, app version, webview
 // and runtime (a first launch, an update, a webview upgrade); not on the sign-in pages before one. It takes a few seconds in hidden frames. Settings shows the result and
-// "Run again". A pass (or a failure of only the WebRTC checks) is stored with its mode; any other result clears it, so
+// "Check again that applets are sealed". A pass (or a failure of only the WebRTC checks) is stored with its mode; any other result clears it, so
 // applets are off and every note opens in the vault view.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRouter } from "../router";
@@ -29,7 +29,7 @@ const PROBE_TAIL_MS = 2000;
 let probeTail: ReturnType<typeof setTimeout> | null = null;
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
 
-/** Ask for a run (Settings' "Run again"). */
+/** Ask for a run (Settings' "Check again that applets are sealed"). */
 export const runSelfTest = () => set({ requested: state.requested + 1, pending: true });
 /** Is the self-test still deciding: its facts not known yet, a run asked for and about to start, or running? The gate
  *  stays closed meanwhile; a screen says "checking", not "off". */

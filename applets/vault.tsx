@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -632,13 +632,16 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   };
   const days = daysOf(rows ?? []);
   const madeDays = daysOf(byMade?.rows ?? []);
+  // nothing in it yet: one calm column at a reading width on a computer too (its welcome, New note beside the name), not
+  // the list's narrow column with an empty page beside it
+  const empty = !note && !found && !pick && !!rows && !rows.length && !folders?.length;
   return (
     // one vault of their own: its notes are "Notes", with no vault words (T-476); else the vault's name, and under it who
     // sees it. A vault they may only read says so where New note would be
-    <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
+    <Page title={alone ? "Notes" : v.name} wide={!empty} className={`vlt${empty ? " vlt-empty" : ""}`} onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
       aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
       {!alone && <WhoSees v={v} />}
-      <div className={`np${wide ? " pair" : ""}${wide && note && listHidden ? " solo" : ""}`}>
+      <div className={`np${wide && !empty ? " pair" : ""}${wide && !empty && note && listHidden ? " solo" : ""}`}>
         <div>
           <Search label={alone ? "Search notes" : `Search ${v.name}`} placeholder={alone ? "Search notes" : `Search ${v.name}`} value={q} onChange={setQ} onSearch={setTerm} live={300} />
           <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
@@ -668,7 +671,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
                 <div ref={end} />
               </section>}
         </div>
-        {wide && (note ? <div className="paper">{note}</div> : <p className="hint">{found ? "Pick a note to read it here." : ""}</p>)}
+        {wide && !empty && (note ? <div className="paper">{note}</div> : <p className="hint">{found ? "Pick a note to read it here." : ""}</p>)}
       </div>
     </Page>
   );
@@ -685,7 +688,7 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
   const own = (name: string) => `/v/${encodeURIComponent(v.key)}/a/${encodeURIComponent(`parachute:${name}`)}`;
   const go = (href: string) => { app.open(href).catch((e: unknown) => quiet(e, "That didn't open")); };
   return (
-    <>
+    <div className="welcome">
       <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>
       <List label="Start here" rows={[
         { key: "write", glyph: "✎", title: "Write a note", meta: "A thought, a list, a page", onPress: write },
@@ -694,7 +697,7 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
         { key: "applets", glyph: "⁂", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => go("/applets") },
       ]} />
       <p><Link to={GUIDE}>Read the five-minute guide</Link></p>
-    </>
+    </div>
   );
 }
 
@@ -1261,17 +1264,18 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       throw e;
     }
   };
-  const hexId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, "0")).join("");
+  /** A new note of these words, named by their first line (notePath), a number after a name already taken. */
+  const makeNote = (text: string): Promise<Rec> => makeNamed((path) => vaults.create(v.key, { path, body: text }), notePath(text));
   /** Words that can't go where they were written (the record changed somewhere else, and the person has left it):
    *  kept as a note of their own. Never written over the other change, never dropped. */
   const keepAside = (text: string) => {
-    void vaults.create(v.key, { path: `Notes/${hexId()}`, body: text }).then(() => toast("It had changed somewhere else, so your words were kept as a new note."),
+    void makeNote(text).then(() => toast("It had changed somewhere else, so your words were kept as a new note."),
       (e: unknown) => toast(`Your words weren't kept: ${said(e)}`, { error: true }));
   };
   /** Words written in a note deleted elsewhere, as a note of their own. */
-  const keepAsNew = (text: string): Promise<Rec> => vaults.create(v.key, { path: `Notes/${hexId()}`, body: text }).then((x: Rec) => { orphanRef.current = null; setDraft(null); return x; });
-  /** One save of the words as they are now. A new note is made with its first words (named by them: its path ends in
-   *  an id); after that each save names the version it changes, so words changed elsewhere meanwhile are never written
+  const keepAsNew = (text: string): Promise<Rec> => makeNote(text).then((x: Rec) => { orphanRef.current = null; setDraft(null); return x; });
+  /** One save of the words as they are now. A new note is made with its first words, named by its first line
+   *  (Notes/<that line>: notePath); after that each save names the version it changes, so words changed elsewhere meanwhile are never written
    *  over unasked. true: the vault has them (or there was nothing to keep). */
   const saveOnce = async (): Promise<boolean> => {
     const text = editingRef.current;
@@ -1288,7 +1292,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     const canQueue = typeof vqQueue === "function" && !(rRef.current && (rRef.current.fields.published === true || [...rRef.current.types, ...rRef.current.tags].some((t) => t === "publish")));
     const queueSave = async (): Promise<boolean> => {
       if (!idRef.current) {
-        const q = await vqQueue!(v.key, { path: `Notes/${hexId()}`, body: text });
+        const q = await vqQueue!(v.key, { path: notePath(text), body: text });
         const n: Rec = { ...NEW_NOTE, id: q.id, path: q.path ?? `Notes/${q.id}`, title: pathTitle(q.path ?? ""), body: text, updatedAt: new Date().toISOString() };
         // (the note it will be: later saves are changes laid on this queued create, never a second note)
         idRef.current = q.id; kept.current = text; queuedRef.current = true; ++seq.current; shownRef.current = n; rRef.current = n;
@@ -1325,7 +1329,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       if (canQueue && typeof navigator !== "undefined" && navigator.onLine === false) return await queueSave();
       queuedRef.current = false;
       if (!idRef.current) {
-        const x: Rec = await vaults.create(v.key, { path: `Notes/${hexId()}`, body: text });
+        const x: Rec = await makeNote(text);
         const n = { ...x, body: text };
         idRef.current = x.id; kept.current = text; ++seq.current; shownRef.current = n; rRef.current = n;
         // left before it was made (Back within a moment of typing): it is in the vault, and the list shows it; nothing
@@ -1428,10 +1432,14 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   useEffect(() => {
     if (editing === null || !auto || stuck.current) return;
     if (idRef.current ? editing === kept.current : !editing.trim()) return;
+    // a new note is named by its first line when it is made (notePath), and keeps that name: not made by a pause in the
+    // middle of that line ("Mee"), only once a line follows it, or when the person leaves it (Done, Back). Until then
+    // its words are kept on this device (the draft below), brought back with the next new note if the app closes
+    if (!idRef.current && !namingLineDone(editing)) return;
     setState((x: string) => (x === "saved" || x === "failed" ? "" : x) as typeof state);
     const t = setTimeout(() => { void saveWords(); }, 800);
     return () => clearTimeout(t);
-  }, [editing, auto]);
+  }, [editing, auto]); // eslint-disable-line react-hooks/exhaustive-deps
   // each change kept on this device as it is written (the app gathers them: one write a second at most)
   useEffect(() => {
     // (a new note: its words as they are, until it is made)

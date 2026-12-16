@@ -108,7 +108,9 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   await expect(box).toHaveValue("");
   await box.click();
   await box.pressSequentially("Written from the console's link");
-  await expect(vaultUi(page).getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
+  // (a new note is made once its first line is finished: a line under it, or Done: T-601)
+  await vaultUi(page).getByRole("button", { name: "Done" }).click();
+  await expect.poll(async () => ((await api(hub, "GET", "notes?path_prefix=Notes%2F&include_content=true")) as { content?: string }[]).filter((n) => n.content === "Written from the console's link").length, { timeout: 10_000 }).toBe(1);
   const made = (await api(hub, "GET", "notes?path_prefix=Notes%2F&include_content=true")) as { id: string; content?: string }[];
   expect(made.filter((n) => n.content === "Written from the console's link")).toHaveLength(1);
   for (const n of made) if (n.content === "Written from the console's link") await api(hub, "DELETE", `notes/${n.id}`);

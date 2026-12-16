@@ -24,3 +24,12 @@ with no new package to release first.
   which re-exports the kit's own types (`Note`, `Doc`, `Host`, `Patch`,
   `Handle` as `RichNote`, `RichDoc`, …) and its `needsRich` rule.
 - Licences: `THIRD_PARTY.md` at the package root.
+
+**Local changes not yet in the kit** (carry them over at the next sync, or
+upstream them first):
+
+- `mount.js`: attachments' pictures say why they don't show (T-684, #391).
+- `parse.js` + `mount.js` (T-601, 0.9.1): a note with no `# ` heading whose path
+  is only an id (a ULID, a UUID, a long hex), or whose name is its first line,
+  takes that short first line as its title, drawn once; a path that is only an
+  id with no such line draws no title, never the id.

@@ -223,7 +223,51 @@ export function dayOf(at: string | null, now = Date.now()): string {
 export function opensWithItsName(body: string): boolean {
   return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
 }
-/** A path's last part that is an id, not a name (a ULID, a UUID, or New note's hex) */
+/** The line that names a new note, and where it ends in its words: the first line with a letter or a digit in it, after
+ *  any front matter (a --- … --- block at the top): not a rule, a fence or a comment's marks alone. */
+function namingLine(text: string, writing = false): { line: string; end: number } | null {
+  const lines = text.split("\n");
+  let i = 0, at = 0;
+  if (lines[0]?.trim() === "---") {
+    const close = lines.findIndex((l, k) => k > 0 && l.trim() === "---");
+    // (no closing --- yet: while every line after it is a key, it is front matter still being written, and its keys
+    // aren't the name; a line of words after it makes the --- a rule, passed over like any line without words)
+    const open = close < 0 && lines.slice(1).every((l) => !l.trim() || /^[\w-]+\s*:/.test(l));
+    if (close > 0 || open) { if (writing && open) return null; for (; i <= (close > 0 ? close : lines.length - 1); i++) at += lines[i].length + 1; }
+  }
+  for (; i < lines.length; i++) { if (/[\p{L}\p{N}]/u.test(lines[i])) return { line: lines[i], end: at + lines[i].length }; at += lines[i].length + 1; }
+  return null;
+}
+/** Is the line that names a new note written out: a line follows it (its words go on, so it is finished)? */
+export const namingLineDone = (text: string): boolean => { const n = namingLine(text, true); return !!n && text.indexOf("\n", n.end) === n.end; };
+/** The name a line gives a new note: a heading's #, a list's mark, and the marks a file's name can't hold (and the vault
+ *  won't take: a %, an ending a page's or a component's code has) go; 80 letters at most, cut at a word and never through
+ *  an emoji. "" when nothing is left, or what is left reads as an id. */
+export function lineName(text: string): string {
+  const first = (namingLine(text)?.line ?? "").trim().replace(/^#{1,6}\s+/, "").replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "");
+  let name = first.replace(/[#*_`>\[\]\\/:?"<>|^%]/g, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(name);
+  if (chars.length > 80) { const cut = chars.slice(0, 81).join(""), sp = cut.lastIndexOf(" "); name = (sp > 20 ? cut.slice(0, sp) : chars.slice(0, 80).join("")).trim(); }
+  name = name.replace(/^[.\s]+|[.\s]+$/g, "").replace(/\.(html?|tsx|jsx)$/i, " $1");
+  // (the shapes an id has: a ULID, a UUID, a long hex with a letter in it; a long number is a name)
+  return ID_NAME.test(name) && /[a-z]/i.test(name) ? "" : name;
+}
+/** Where New note puts its words: Notes/<its first line> (lineName), as Capture names a note by its first words ("Write.
+ *  The first line names it."); a note with no line of words is named by when it was made. Never an id: an id's name
+ *  reads as noise and no [[link]] would find it. */
+export function notePath(text: string, at = new Date()): string {
+  return `Notes/${lineName(text) || `Note ${when.stamp(at)}`}`;
+}
+/** The vault refused a new note's name: a note is there already (409; the vaults module says path_taken or conflict). */
+const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /^(?:path_taken|conflict)\b|failed: conflict|\bconflict:|path[_ ]conflict|already (?:taken|exists)/i.test(String((e as { message?: string })?.message ?? e));
+/** A new note at `path`, made by `create`; a name already taken gets a number (" 2", " 3", …), as Capture's does. */
+export async function makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T> {
+  for (let n = 1; ; n++) {
+    try { return await create(n === 1 ? path : `${path} ${n}`); }
+    catch (e) { if (!nameTaken(e) || n >= 20) throw e; }
+  }
+}
+/** A path's last part that is an id, not a name (a ULID, a UUID, or the hex New note named notes by before 0.9.1) */
 const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
@@ -235,6 +279,11 @@ export function saysItsName(r: { id: string; path: string; extension?: string; t
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
   if (!first) return false;
   if (first.toLowerCase() === r.title.trim().toLowerCase()) return true;
+  // named by its first line as New note names it (lineName: "Groceries:" is Notes/Groceries, "- [ ] Call the shop" is
+  // Notes/Call the shop); in Notes/, where New note writes: elsewhere a "- Groceries" list under its name is a list.
+  // (A second note of one name, "Architecture Notes 2", keeps its title drawn: the number tells it apart.)
+  const said = /^notes\//i.test(r.path) ? asWords(lineName(r.body ?? "")) : "";
+  if (said && said === asWords(r.title)) return true;
   // a capture is named by its first words (Capture's pathFor: ten at most, its marks made spaces, the time after a name
   // already taken): its words open with its name, so the name isn't drawn over them again
   const name = asWords(r.title.replace(/ \d{4}-\d{2}-\d{2} \d{2}-\d{2}(?:-\d{2})?(?: \d+)?$/, ""));
@@ -251,7 +300,7 @@ export function withSaved<T extends { id: string }>(rows: readonly T[], n: T & {
 }
 /** The folders to leave out of the list of the notes outside them ("House" → "House/"). */
 export const outsideOf = (folders: { name: string }[]): string[] => folders.map((f) => `${f.name}/`);
-/** Is a folder one whose notes stay in the newest-first list, not folded away: the one New note writes to ("Notes/<id>"),
+/** Is a folder one whose notes stay in the newest-first list, not folded away: the one New note writes to ("Notes/<first line>"),
  *  and Inbox, where Capture puts what is written down quickly (a capture just saved shows at the top, under Today). */
 export const isNotesFolder = (name: string) => ["notes", "inbox"].includes(name.toLowerCase());
 /** The folder a row in the newest-first list says it is in, when that helps: a capture's Inbox. */

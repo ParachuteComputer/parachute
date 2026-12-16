@@ -207,8 +207,9 @@ describe("A new note's words, offline", () => {
     launch = { vault: "home", show: "new" };
     render(<Vault />);
     const box = await screen.findByLabelText("The note's words");
-    fireEvent.change(box, { target: { value: "Words written on the train" } });
-    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Words written on the train"));
+    // (a new note is made once its first line is finished: T-601)
+    fireEvent.change(box, { target: { value: "Words written on the train\n" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Words written on the train\n"));
     await waitFor(() => expect(vaults.create).toHaveBeenCalled());
     cleanup();
 
@@ -216,9 +217,9 @@ describe("A new note's words, offline", () => {
     vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-new", o.path, o.body, 0); recs.push(r); return r; });
     render(<Vault />);
     const again = await screen.findByLabelText("The note's words");
-    expect(again).toHaveProperty("value", "Words written on the train");
+    expect(again).toHaveProperty("value", "Words written on the train\n");
     expect(screen.getByText("Restored unsaved draft")).toBeTruthy();
-    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Words written on the train" })));
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Words written on the train\n" })));
     await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
   }, 20_000);
 });
@@ -359,7 +360,8 @@ describe("A new note written offline (T-679)", () => {
       launch = { vault: "home", show: "new" };
       render(<Vault />);
       const box = await screen.findByLabelText("The note's words");
-      fireEvent.change(box, { target: { value: "Seed order" } });
+      // (a new note is made once its first line is finished: T-601)
+      fireEvent.change(box, { target: { value: "Seed order\n" } });
       await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
       fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Seed order\n\nBeans, peas" } });
       await waitFor(() => expect(queue).toHaveBeenCalledTimes(2));

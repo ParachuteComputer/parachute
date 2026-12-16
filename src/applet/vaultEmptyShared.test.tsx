@@ -55,4 +55,21 @@ describe("an empty vault in Vault (T-629)", () => {
     render(<Vault />);
     await screen.findByText(/A vault keeps your notes/);
   });
+
+  it("on a computer, empty: one column at a reading width, not the list's narrow column beside an empty page (T-601)", async () => {
+    const was = globalThis.matchMedia;
+    globalThis.matchMedia = ((q: string) => ({ matches: /min-width: 900px/.test(q), addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+    try {
+      held = { key: "mine", name: "mine", host: "cloud.example", mine: true, home: true, level: "write", cloud: true, view: null };
+      render(<Vault />);
+      await screen.findByText(/A vault keeps your notes/);
+      const page = document.querySelector("main.pa-page")!;
+      expect(page.classList.contains("vlt-empty")).toBe(true);
+      expect(page.classList.contains("pa-wide")).toBe(false);
+      expect(document.querySelector(".np.pair")).toBeNull();
+      expect(document.querySelector(".vlt .hint")).toBeNull();
+      // Start here's rows sit in the welcome, where they are said whole (styles.css: no ellipsis)
+      expect(screen.getByText("Write a note").closest(".welcome")).not.toBeNull();
+    } finally { globalThis.matchMedia = was; }
+  });
 });
