@@ -44,6 +44,9 @@ const EXT: Record<string, string> = { "audio/ogg": "ogg", "audio/webm": "webm", 
 /** A file the hub won't take as it is (413 too large; 400 or 415, as a size limit or a door may say it): none stored,
  *  the parts stay the recording. Anything else fails, to be tried again. */
 const tooBig = (e: unknown): null => { const s = statusOf(e); if (s === 413 || s === 400 || s === 415) return null; throw e; };
+/** The archival whole, after every part is on the record: any refusal but a sign-in, a timeout or too many leaves the
+ *  parts as the recording; out of reach fails, to be tried again. */
+const refused = (e: unknown): null => { const s = statusOf(e); if (s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429) return null; throw e; };
 
 export type SendOpts = {
   /** After each part: how many are on the record, of how many. */
@@ -236,7 +239,7 @@ export async function sendRecording(rec: Rec, to: SendTo, part: (n: number) => P
       // send, and sending again tries it again: the parts are on the record meanwhile, and the sound on the device)
       const w = on ? null : await whole();
       // (a hub that refuses a file that size: the parts stay the recording)
-      const path = on ?? (w ? await step("the whole recording", () => io.put(w.bytes, `${base}.${EXT[w.type] ?? "ogg"}`, w.type).then((u) => u.path, tooBig)) : null);
+      const path = on ?? (w ? await step("the whole recording", () => io.put(w.bytes, `${base}.${EXT[w.type] ?? "ogg"}`, w.type).then((u) => u.path, refused)) : null);
       if (path) {
         sent.whole = path;
         await keep({ ...sent, parts: [...sent.parts] });

@@ -221,7 +221,7 @@ export async function vaultLongAudio(vaultApi: string, read: () => Promise<unkno
     // restarting) is tried again; any other answer (refused, not JSON: a door's page) doesn't say, so part by part
     const st = (e as { status?: unknown } | null)?.status;
     const s = typeof st === "number" ? st : Number(/\bfailed \((\d{3})\)/.exec(String((e as Error)?.message ?? ""))?.[1] ?? 0);
-    const away = s === 401 || s === 408 || s === 429 || s >= 500
+    const away = s === 401 || s === 408 || s === 429 || (s >= 500 && s !== 501 && s !== 505)
       || (s === 0 && /failed to fetch|network|unreachable|offline|timed? ?out|load failed|econn|aborted/i.test(`${(e as Error)?.name ?? ""} ${(e as Error)?.message ?? e}`));
     if (away) throw e;
     return false;

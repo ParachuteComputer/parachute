@@ -71,7 +71,8 @@ export function queuedNotice(items: readonly { state: string }[]): string {
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
-  if (sending) return sending.parts > 1 ? `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}` : "Sending…";
+  // (a part count once one is there: a long one may go as one file)
+  if (sending) return sending.parts > 1 && sending.sent > 0 ? `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}` : "Sending…";
   if (queued && queued.state !== "done") {
     if (queued.state === "sending") return "Sending…";
     if (queued.state === "needs-sign-in") return "Waiting for sign-in";

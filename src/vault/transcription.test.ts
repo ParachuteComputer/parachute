@@ -174,7 +174,7 @@ describe("whether a hub takes long audio whole (vaultLongAudio, T-701)", () => {
     for (const e of [new TypeError("Failed to fetch"), Object.assign(new Error("x"), { status: 401 }), Object.assign(new Error("x"), { status: 429 }), Object.assign(new Error("x"), { status: 503 }), new Error("vault info failed (502)")]) {
       await expect(vaultLongAudio(api, fails(e))).rejects.toBe(e);
     }
-    for (const e of [Object.assign(new Error("x"), { status: 403 }), Object.assign(new Error("x"), { status: 404 }), new SyntaxError("Unexpected token '<'"), new Error("refresh failed")]) {
+    for (const e of [Object.assign(new Error("x"), { status: 403 }), Object.assign(new Error("x"), { status: 404 }), new SyntaxError("Unexpected token '<'"), new Error("refresh failed"), Object.assign(new Error("x"), { status: 501 })]) {
       expect(await vaultLongAudio(api, fails(e))).toBe(false);
     }
   });
