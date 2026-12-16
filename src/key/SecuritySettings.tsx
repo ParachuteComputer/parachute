@@ -74,7 +74,8 @@ export default function SecuritySettings({ join }: { join: boolean }) {
   const confirmWith = (c: ConfirmWith) => {
     setPending(null); setError(null); setDone(null);
     if (c === status.confirm) { setSwitching(null); return; }
-    if (c === "pin" && (!status.passcode || status.pin_short)) { setError("First set a Parachute PIN of 6 digits or more."); return; }
+    // one kept from before is Rust's to judge: an old long one is kept again there, a short one refused
+    if (c === "pin" && !status.passcode) { setError("First set a Parachute PIN of 6 digits or more."); return; }
     setCode("");
     setSwitching(c);
   };
@@ -132,7 +133,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
         <PinReset native={native} onDone={() => { setDone("New PIN kept."); void refresh(native); }} />
       </> : <>
       <p className="small">{status.passcode
-        ? status.pin_short ? "Your PIN is from before PINs were 6 digits or more: change it to a longer one." : "Your own PIN, not this device's screen lock. Kept only as a slow hash, tied to this device."
+        ? status.pin_short ? "Your PIN is from before Parachute PINs. If it is shorter than 6 digits, change it to a longer one before it confirms alone." : "Your own PIN, not this device's screen lock. Kept only as a slow hash, tied to this device."
         : "6 digits or more, your own, not this device's screen lock. Kept only as a slow hash, tied to this device."}</p>
       <form className="row-buttons" onSubmit={(e) => { e.preventDefault(); setPin(); }}>
         {status.passcode && <input className="text-input" {...pinInput(status.pin_short)} aria-label="Your PIN now" placeholder="PIN now" value={old} onChange={(e) => setOld(e.target.value)} />}

@@ -120,6 +120,17 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     await waitFor(() => expect(within(security()).getByRole("status").textContent).toBe("New PIN kept."));
   });
 
+  it("a PIN kept from before 6 digits goes to Rust to be judged (an old long one is kept again there), and reads as from before", async () => {
+    status = { ...status, passcode: true, pin_short: true };
+    render(<SecuritySettings join={false} />);
+    await waitFor(() => expect(group("Confirm with")).toBeTruthy());
+    expect(security().textContent).toContain("Your PIN is from before Parachute PINs.");
+    fireEvent.click(within(group("Confirm with")).getByRole("button", { name: "Parachute PIN" }));
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN, to change what confirms"), { target: { value: "135790" } });
+    fireEvent.click(within(security()).getByRole("button", { name: "Change" }));
+    await waitFor(() => expect(calls.at(-1)).toEqual(["confirm", "pin", "135790"]));
+  });
+
   it("confirming with the PIN with none kept here (its file gone) offers only the recovery key", async () => {
     status = { ...status, passcode: false, confirm: "pin" };
     render(<SecuritySettings join={false} />);

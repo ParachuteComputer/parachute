@@ -377,7 +377,8 @@ impl LevelsState {
             return Ok(k);
         }
         let dir = data_dir(app)?;
-        let k = read_kept(&dir.join(LEVELS_FILE), crate::pin::kept(&dir.join(crate::pin::PIN_FILE))?)?;
+        // a PIN file that can't be read counts as kept here (the stricter default); its gates refuse it themselves
+        let k = read_kept(&dir.join(LEVELS_FILE), crate::pin::kept(&dir.join(crate::pin::PIN_FILE)).unwrap_or(true))?;
         inner.kept = Some(k);
         Ok(k)
     }
@@ -433,13 +434,17 @@ impl LevelsState {
         Self::keep_idle(app, &mut g, now, false);
         let dir = data_dir(app)?;
         let pin = dir.join(crate::pin::PIN_FILE);
+        // shown, never trusted: a PIN or a choice that can't be read shows as the PIN with none kept (every gate refuses
+        // meanwhile), so the lock's cover and Settings still draw, offering the recovery key, which mends both
+        let (passcode, confirm, pin_short) = match (crate::pin::kept(&pin), crate::pin::confirm_with_at(&dir), crate::pin::short(&pin)) {
+            (Ok(p), Ok(c), Ok(s)) => (p, c, s),
+            _ => (false, ConfirmWith::Pin, false),
+        };
         Ok(Status {
             levels: self.kept(app, &mut g).await?.levels,
-            // shown, never trusted: what can't be read shows as the stricter (every gate refuses it meanwhile), so the
-            // lock's cover and Settings still draw, with the recovery key's reset there
-            passcode: crate::pin::kept(&pin).unwrap_or(true),
-            confirm: crate::pin::confirm_with_at(&dir).unwrap_or(ConfirmWith::Pin),
-            pin_short: crate::pin::short(&pin).unwrap_or(true),
+            passcode,
+            confirm,
+            pin_short,
             locked,
             left_ms: g.idle.left(min, now),
         })

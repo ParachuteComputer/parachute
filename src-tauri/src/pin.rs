@@ -397,16 +397,22 @@ impl Pin<'_> {
     }
 }
 
+/// `recovery` is the secret of the key this device holds (`held`), or the refusal.
+fn recovered(held: &PublicKey, recovery: &str) -> Result<(), Refusal> {
+    let k = crate::key::parse_secret(recovery).map_err(|()| no("bad_request", crate::key::NOT_RECOVERY))?;
+    if &k.public_key() != held {
+        return Err(no("refused", "That is a recovery key, but not the one for this device's key."));
+    }
+    Ok(())
+}
+
 /// Set a new PIN with the recovery key, for a PIN forgotten: `recovery` must be the secret of the key this device holds
 /// (`held`). Nothing else is asked, and nothing else (the device unlock least of all) can do this.
 pub fn reset(path: &Path, state: &PinState, pepper: &Pepper, held: &PublicKey, recovery: &str, new: &str) -> Result<(), Refusal> {
     if !new_ok(new) {
         return Err(no("bad_request", "A Parachute PIN is 6 to 32 digits."));
     }
-    let k = crate::key::parse_secret(recovery).map_err(|()| no("bad_request", crate::key::NOT_RECOVERY))?;
-    if &k.public_key() != held {
-        return Err(no("refused", "That is a recovery key, but not the one for this device's key."));
-    }
+    recovered(held, recovery)?;
     write(path, pepper, new, false)?;
     state.forget_tries(path);
     Ok(())
@@ -481,8 +487,13 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
         ConfirmWith::Unlock => "Confirm everything on this device with this device's unlock again",
     };
     levels.gate(&app, Level::Passcode, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "passcode", "confirm-with", false, p, "Confirm with", reason)).await?;
-    if with == ConfirmWith::Pin && short(&path)? {
-        return Err(too_short());
+    if with == ConfirmWith::Pin {
+        match read(&path)? {
+            // checked right, but not kept again keyed (the secure store didn't answer): say that, not "too short"
+            Some(k) if k.scheme == 1 => return Err(no("storage", "Your PIN is right, but it couldn't be kept again tied to this device. Try again in a moment.")),
+            Some(k) if k.short => return Err(too_short()),
+            _ => {}
+        }
     }
     keep_confirm_with(&dir, with)?;
     ring.end_grace();
@@ -500,12 +511,13 @@ pub async fn pin_reset<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>,
     let held = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key, so there is no recovery key to check."))?.public_key();
     let pepper = held_pepper(pins.pepper(&app, true).await)?;
     let dir = data_dir(&app)?;
-    reset(&dir.join(PIN_FILE), &pins, &pepper, &held, &recovery, &new)?;
-    // a choice that can't be read is kept again as the stricter one, so the new PIN opens things again
+    // a choice that can't be read is kept again as the stricter one first (so a refusal here changes nothing), and the
+    // new PIN opens things again
     if confirm_with_at(&dir).is_err() {
+        recovered(&held, &recovery)?;
         keep_confirm_with(&dir, ConfirmWith::Pin)?;
     }
-    Ok(())
+    reset(&dir.join(PIN_FILE), &pins, &pepper, &held, &recovery, &new)
 }
 
 #[cfg(test)]
@@ -603,6 +615,10 @@ mod tests {
 
     #[test]
     fn wrong_tries_wait_longer_each_time_and_a_restart_or_a_clock_set_back_never_shortens_it() {
+        // the PIN sheet (src/shell/pin.tsx) knows a wait still running by these first words
+        for ms in [1, 60_000, 3 * 60_000, MAX_WAIT_MS] {
+            assert!(wait_words(ms).starts_with("Too many wrong PINs"), "{ms}");
+        }
         let (p, k) = (tmp(), pepper());
         write(&p, &k, "246810", false).unwrap();
         let fresh = |boot: u64, code: &str| at(&p, &PinState::default(), &k, boot).check(Some(code)).map_err(|e| e.message);
@@ -795,9 +811,9 @@ mod tests {
         let k = with_key(&app).await;
         let (ring, levels, keys, pins) = (app.state::<KeyringState>(), app.state::<LevelsState>(), app.state::<KeyState>(), app.state::<PinState>());
         std::fs::write(dir.join(CONFIRM_FILE), b"{not json").unwrap();
-        // the status still answers (so the lock's cover and Settings draw), saying the stricter: the PIN
+        // the status still answers (so the lock's cover and Settings draw), as the PIN with none kept: the recovery key
         let st = crate::levels::levels_status(app.clone(), levels.clone()).await.unwrap();
-        assert_eq!(st.confirm, ConfirmWith::Pin);
+        assert_eq!((st.confirm, st.passcode), (ConfirmWith::Pin, false));
         // every gate refuses meanwhile, the device unlock too
         assert_eq!(ring.ask(&app, "settings", "x", false, true, "t", "r").await.unwrap_err().code, "storage");
         // the recovery key sets a PIN and keeps the choice readable, as the PIN
@@ -805,6 +821,18 @@ mod tests {
         assert_eq!(confirm_with_at(&dir).unwrap(), ConfirmWith::Pin);
         let key = Keys::generate().public_key().to_hex();
         crate::keyring::approvers_add(app.clone(), ring.clone(), levels.clone(), "Uni".into(), key, Some("135790".into())).await.unwrap();
+        // the PIN's file unreadable from the start (nothing read before this run), confirming with the unlock: the same
+        let b = mock();
+        let (app, dir) = (b.0.handle().clone(), b.1.clone());
+        let k = with_key(&app).await;
+        let (keys, pins) = (app.state::<KeyState>(), app.state::<PinState>());
+        std::fs::write(dir.join(PIN_FILE), b"{bad").unwrap();
+        let fresh = app.state::<LevelsState>();
+        let st = crate::levels::levels_status(app.clone(), fresh.clone()).await.unwrap();
+        assert_eq!((st.confirm, st.passcode), (ConfirmWith::Pin, false));
+        pin_reset(app.clone(), keys.clone(), pins.clone(), k.secret_key().to_bech32().unwrap(), "135790".into()).await.unwrap();
+        let st = crate::levels::levels_status(app.clone(), fresh.clone()).await.unwrap();
+        assert_eq!((st.confirm, st.passcode), (ConfirmWith::Unlock, true));
     }
 
     /// A key kept for the mock app (in the test's own memory store: key.rs `store::memory`).
