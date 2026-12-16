@@ -74,7 +74,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
   const confirmWith = (c: ConfirmWith) => {
     setPending(null); setError(null); setDone(null);
     if (c === status.confirm) { setSwitching(null); return; }
-    if (c === "pin" && (!status.passcode || status.pin_short)) { setError("Set a Parachute PIN of 6 digits or more below first."); return; }
+    if (c === "pin" && (!status.passcode || status.pin_short)) { setError("First set a Parachute PIN of 6 digits or more."); return; }
     setCode("");
     setSwitching(c);
   };
@@ -133,7 +133,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       <form className="row-buttons" onSubmit={(e) => { e.preventDefault(); setPin(); }}>
         {status.passcode && <input className="text-input" {...pinInput(status.pin_short)} aria-label="Your PIN now" placeholder="PIN now" value={old} onChange={(e) => setOld(e.target.value)} />}
         <input className="text-input" {...pinInput(false)} aria-label="New PIN" placeholder={status.passcode && !pin ? "New (empty: none)" : "New PIN, 6+ digits"} value={next} onChange={(e) => setNext(e.target.value)} />
-        <button type="submit" className="quiet-button" disabled={status.passcode ? !old || (next ? !nextOk : pin) : !nextOk}>{status.passcode ? (next || pin ? "Change" : "Remove") : "Set"}</button>
+        <button type="submit" className="quiet-button" disabled={status.passcode ? !old || (next ? !nextOk : pin) : !nextOk}>{status.passcode ? (next || pin ? "Change PIN" : "Remove PIN") : "Set PIN"}</button>
       </form>
       {status.passcode && (forgot
         ? <PinReset native={native} onDone={() => { setForgot(false); setDone("New PIN kept."); void refresh(native); }} onCancel={() => setForgot(false)} />

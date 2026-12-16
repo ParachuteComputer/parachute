@@ -9,7 +9,7 @@ import type { Allowance, ApprovalAsk, Queue, Shell } from "../services/broker";
 import { onScreen } from "../shell/appDeps";
 import { useSettledPress } from "../ui/press";
 import { Glyph } from "../ui/Glyph";
-import { PinSheet } from "../shell/pin";
+import { PinSheet, useLevelsStatus } from "../shell/pin";
 
 /** A question the shell asks over an applet, in its own words, before something the applet can't take back for the
  *  person (Vault's publish, revoke, read only: applet/modules/vaults.ts). The applet can't draw it or answer it. */
@@ -33,6 +33,8 @@ export function ApprovalSheet({ a, over }: { a: Approving; over: Over }) {
   useEffect(() => { cancel.current?.focus(); }, [a]);
   useSheetBack(() => a.done("no"));
   const all = a.queue?.all ?? [];
+  // with Confirm with the PIN, what follows the press is the PIN (src-tauri/src/pin.rs)
+  const levels = useLevelsStatus();
   const settling = press.armed ? "" : " settling";
   return (
     <div className="sheet-scrim sheet-over-frames approval-scrim" role="presentation">
@@ -43,7 +45,7 @@ export function ApprovalSheet({ a, over }: { a: Approving; over: Over }) {
         <p>{a.body}</p>
         {a.quote && <figure className="approval-said"><figcaption className="quiet">{over.name} says:</figcaption><blockquote>{a.quote}</blockquote></figure>}
         {all.length > 1 && <div className="approval-all">
-          <p className="quiet">Approve all {all.length} takes this one and {all.length === 2 ? "this routine request" : `these ${all.length - 1} routine requests`}, with one unlock:</p>
+          <p className="quiet">Approve all {all.length} takes this one and {all.length === 2 ? "this routine request" : `these ${all.length - 1} routine requests`}, with {levels?.confirm === "pin" ? "your PIN once" : "one unlock"}:</p>
           <ol>{all.slice(1).map((x, i) => <li key={i}>{x.reason}</li>)}</ol>
         </div>}
         <div className="grant-actions approval-actions">

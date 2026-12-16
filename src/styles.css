@@ -620,6 +620,9 @@ button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); backgrou
 .levels-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: var(--divider-w) solid var(--line); }
 .levels-row:first-of-type { border-top: 0; }
 .levels-row > span { flex: 1 1 180px; }
+/* the choices keep their own width (wrapping under the label when the row is narrow), never squeezed or clipped */
+.levels-row > .levels-choices { flex: 0 1 auto; max-width: 100%; }
+.levels-choices button { white-space: nowrap; }
 .levels-choices { display: inline-flex; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); overflow: hidden; }
 .levels-choices button { font: inherit; font-size: var(--fs-small); padding: 6px 10px; border: 0; border-left: var(--border-w) solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
 .levels-choices button:first-child { border-left: 0; }

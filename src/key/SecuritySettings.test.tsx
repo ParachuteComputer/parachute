@@ -64,7 +64,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
   it("a new PIN is 6 digits or more", async () => {
     render(<SecuritySettings join={false} />);
     const box = await screen.findByLabelText("New PIN");
-    const set = within(security()).getByRole("button", { name: "Set" }) as HTMLButtonElement;
+    const set = within(security()).getByRole("button", { name: "Set PIN" }) as HTMLButtonElement;
     for (const bad of ["1234", "12345", "garden-gate", "12345a"]) {
       fireEvent.change(box, { target: { value: bad } });
       expect(set.disabled).toBe(true);
@@ -80,7 +80,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     render(<SecuritySettings join={false} />);
     await waitFor(() => expect(group("Confirm with")).toBeTruthy());
     fireEvent.click(within(group("Confirm with")).getByRole("button", { name: "Parachute PIN" }));
-    expect(within(security()).getByRole("alert").textContent).toBe("Set a Parachute PIN of 6 digits or more below first.");
+    expect(within(security()).getByRole("alert").textContent).toBe("First set a Parachute PIN of 6 digits or more.");
     expect(calls).toEqual([]);
     cleanup();
     status = { ...status, passcode: true };
@@ -101,7 +101,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     expect(security().textContent).not.toContain("5 minutes");
     // and it can't be removed while it confirms
     fireEvent.change(screen.getByLabelText("Your PIN now"), { target: { value: "135790" } });
-    expect((within(security()).getByRole("button", { name: "Change" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(security()).getByRole("button", { name: "Change PIN" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("Forgot your PIN? sets a new one with the recovery key, and says the device's unlock can't", async () => {
