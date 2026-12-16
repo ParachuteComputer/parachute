@@ -45,6 +45,8 @@ const FIRST_WAIT_MS: u64 = 60_000;
 const MAX_WAIT_MS: u64 = 24 * 60 * 60_000;
 /// The refusal that asks for the PIN (the shell's PIN sheet opens on it). Its old name on the wire.
 pub const ASKS_PIN: &str = "passcode";
+const CHANGE_SHORT: &str = "Change your PIN to one of 6 digits or more first.";
+const OLD_NOT_DIGITS: &str = "A PIN that confirms alone is 6 to 32 digits: type yours if it is, or change it first.";
 
 fn no(code: &'static str, message: impl Into<String>) -> Refusal {
     Refusal { code, message: message.into() }
@@ -479,14 +481,17 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
     if confirm_with_at(&dir)? == with {
         return Ok(());
     }
-    let too_short = || no("refused", "First set a Parachute PIN of 6 digits or more.");
+    let too_short = || no("refused", CHANGE_SHORT);
     // one kept from before the PIN is known short only once typed (the gate below keeps it again, marked); one typed
     // short is refused before the unlock is spent on it
     let typed_short = passcode.as_ref().is_some_and(|p| !new_ok(p));
     if with == ConfirmWith::Pin && !kept_pin.as_ref().is_some_and(|k| if k.scheme == 1 { !typed_short } else { !k.short }) {
-        // what was typed wasn't checked: say what confirms alone, not that the PIN kept is short
-        let old = kept_pin.is_some_and(|k| k.scheme == 1);
-        return Err(if old { no("refused", "A PIN that confirms alone is 6 digits or more: type yours, or set a longer one first.") } else { too_short() });
+        // none kept: set one; one from before typed not as digits (unchecked): say what confirms alone; one kept short: change it
+        return Err(match kept_pin {
+            None => no("refused", "First set a Parachute PIN of 6 digits or more."),
+            Some(k) if k.scheme == 1 => no("refused", OLD_NOT_DIGITS),
+            Some(_) => too_short(),
+        });
     }
     let reason = match with {
         ConfirmWith::Pin => "Confirm everything on this device with your Parachute PIN, never this device's unlock",
@@ -790,14 +795,16 @@ mod tests {
         // an old 4-character one: until it is seen typed, it counts as short, so it can't confirm alone
         legacy(&path, "4321");
         assert!(short(&path).unwrap());
-        // typed short to make it what confirms: refused before the unlock is spent on it
-        assert_eq!(pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err().code, "refused");
+        // typed short to make it what confirms: refused before the unlock is spent on it, never told to set one
+        let e = pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("refused", OLD_NOT_DIGITS));
         // typed right at another gate (then the unlock, which the mock can't show): kept again keyed, and short
         let e = passcode_set(app.clone(), ring.clone(), levels.clone(), app.state::<PinState>(), Some("4321".into()), Some("135790".into())).await.unwrap_err();
         assert_eq!(e.code, "unlock");
         assert_eq!(scheme(), 2);
         assert!(short(&path).unwrap());
-        assert_eq!(pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err().code, "refused");
+        let e = pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("refused", CHANGE_SHORT));
         // an old one of 6+ digits (another device: the unlock cancelled above holds that one off for 5 seconds)
         let b = mock_with(PinState::default());
         let (app, path) = (b.0.handle().clone(), b.1.join(PIN_FILE));

@@ -281,7 +281,7 @@ the recovery key; its reset mends both (after the recovery key checks: the new P
 with no key held has no recovery key to check: there, a PIN lost while the PIN confirms means signing out and in again.
 
 **A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. Choosing it as what confirms
-refuses one typed shorter than 6 digits before anything is checked. On its first right try at any other gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
+refuses one typed that isn't 6 to 32 digits before anything is checked. On its first right try at any gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
 isn't 6 digits or more; until that try it counts as short. A short one can't be made what confirms: Settings asks for a
 PIN of 6 or more first. The level's wire word (`passcode` in `levels.json` and the record's
 `levels:v1:`), the command `passcode_set` and the refusal code `passcode` don't change.
