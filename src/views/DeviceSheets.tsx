@@ -10,21 +10,22 @@
 // Every word is the app's. Nothing pulses or loops: the recorder says what it is doing in words, a running time, and
 // the shape of what it has heard so far.
 //
-// Leaving the screen while it records never throws the recording away (T-476), however the person leaves (the top bar's
-// Back, a tab on the bar, the phone's Back): the recorder's own screen going out of sight is the one place that says so.
-// A screen kept running (shell/kept.tsx) only hides: the recorder stops there and waits, with Send, for the way back. A
-// screen that goes (or whose frame is made again) leaves the recording in `held`, which this applet's screen shows on
-// coming back: the frame that asked for it is gone, so it can't be sent, but it can be saved or let go.
+// Leaving the screen while it records never throws the recording away (T-476, T-804), however the person leaves (the
+// top bar's Back, a tab on the bar, the phone's Back). A screen kept running (shell/kept.tsx, which keeps this one
+// while its recording waits) only hides: the recording goes on, and the shell's line (RecordingLine.tsx) says it, with
+// Pause, Return and Send (once stopped, kept, with Return and Send). A screen that goes (or whose frame is made again)
+// leaves the recording in `held`, which this applet's screen shows on coming back: the frame that asked for it is gone,
+// so it can't be sent, but it can be saved or let go.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bareName, FILE_MAX, mediaType, PICK_MAX } from "../applet/files";
 import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
-import { saveFileOut } from "../shell/device";
+import { isPhone, saveFileOut } from "../shell/device";
 import { keepSent, onSheetSendFailed } from "../shell/recorder/forApplet";
 import { sendingNow } from "../shell/recorder/send";
 import { clock } from "../shell/RecordingLine";
-import { answerWithin, askedAgain, deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, useLive, type Rec } from "../shell/recorder";
+import { answerWithin, askedAgain, deviceRecorder, markSheet, pauseRecording, recordsInBackground, refreshLive, resumeRecording, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, updateSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
 import { unsentForRecording } from "../vault/outbox";
 import { refusedWords } from "../vault/refused";
@@ -47,14 +48,12 @@ type Phase = "starting" | "recording" | "stopped" | "failed";
 /** Why a recording stopped before Send: the app went to the background where this device can't record there (a
  *  browser, the screen locked), it reached the most the applet asked for, the microphone went (a call took it, say),
  *  or the storage is full. What was recorded is kept. */
-type Stopped = "away" | "max" | "mic" | "storage" | "left";
+type Stopped = "away" | "max" | "mic" | "storage";
 const STOPPED: Record<Stopped, string> = {
   away: "Stopped when Parachute went to the background.",
   max: "Stopped at the most it may be.",
   mic: "The microphone stopped.",
   storage: "Stopped: this device is out of room.",
-  // left for another screen: the recording waits here, as it was
-  left: "Your recording is kept.",
 };
 
 /** A recording whose screen went before it was sent, with no frame left to send it to: kept on this device by the
@@ -97,13 +96,18 @@ const ending = (ext: string) => (/ogg/.test(ext) ? "ogg" : /mp4/.test(ext) ? "m4
 
 /** The applet's quick recorder, on the device's own (shell/recorder: Android's service, else the page's, both keeping
  *  the sound on the device in parts as it is heard, never in memory). No length but the one the applet asks for. */
-function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNotice, keep, done }: { name: string; subject: string; max: number | null; tell?: Tell; away: boolean; transcriptionNotice?: string | null; keep: (h: Held) => void; done: (r: Recording | RecordingKept | null) => void }) {
+function RecorderSheet({ name, subject, max, tell, away: left, href, transcriptionNotice, keep, done }: { name: string; subject: string; max: number | null; tell?: Tell; away: boolean; href?: string | null; transcriptionNotice?: string | null; keep: (h: Held) => void; done: (r: Recording | RecordingKept | null) => void }) {
   const [phase, setPhase] = useState<Phase>("starting");
   const [why, setWhy] = useState("");
   const [stopped, setStopped] = useState<Stopped | null>(null);
   const [secs, setSecs] = useState(0);
   // how many parts the applet was told of (it sends each as it is told): from the first, its words are on their way
   const [told, setTold] = useState(0);
+  const [pausing, setPausing] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [armed, setArmed] = useState(false);
+  // a Send that failed (said on the sheet, and on the shell's line while the sheet is out of sight)
+  const [failedSend, setFailedSend] = useState(false);
   const live = useLive();
   const id = useRef<string | null>(null);
   const background = useRef(false);
@@ -120,6 +124,14 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
   const toldAt = useRef(0);
   const mark = useRef(0);
   const looking = useRef<{ at: number; busy: boolean }>({ at: 0, busy: false });
+  const phaseRef = useRef<Phase>(phase);
+  phaseRef.current = phase;
+  const armedRef = useRef(armed);
+  armedRef.current = armed;
+  const sendingRef = useRef(false);
+  // the stop has answered (end): read on unmount, which may come before a render says "stopped"
+  const stoppedNow = useRef(false);
+  const sendRef = useRef<() => Promise<void>>(async () => {});
 
   /** This recording as the device keeps it (null: nothing was heard, or it is gone). */
   const kept = async (): Promise<Rec | null> => (id.current ? (await (await deviceRecorder()).list(subject)).find((r) => r.id === id.current) ?? null : null);
@@ -129,15 +141,21 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     const r = await askedAgain(() => stopRecording(subject)).catch(() => null);
     // (stopped by itself already: the microphone went, the storage ran out)
     return r && r.id === id.current ? r : (await askedAgain(kept).catch(() => null));
-  })().then((r) => { unmarkSheet(mark.current); if (!gone.current) { setPhase("stopped"); if (r) setSecs(r.seconds); } return r; }));
+  })().then((r) => {
+    stoppedNow.current = true;
+    // kept: marked still, so out of sight the shell's line says it (with Return and Send) until the sheet goes
+    if (gone.current || !r) unmarkSheet(mark.current);
+    if (!gone.current) { setPhase("stopped"); if (r) setSecs(r.seconds); }
+    return r;
+  }));
 
   // it records from the moment the sheet opens: the tap that opened it was the person's, in the applet (tappingIn)
   useEffect(() => {
     let mounted = true;
     begun.current = (async () => {
       try {
-        // (marked before it goes live: the shell's own line never shows it, even for a moment)
-        mark.current = markSheet(subject);
+        // (marked before it goes live: while shown the sheet owns the UI; while away, RecordingLine docks it)
+        mark.current = markSheet({ subject, name, href: href ?? null, shown: !left, armed: armedRef.current, sending: false, stopped: false, failed: false, send: () => void sendRef.current() });
         const l = await startRecording(subject, "");
         id.current = l.id;
         openNow.add(l.id);
@@ -153,6 +171,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     // its screen went (not answered): stop, and keep what was heard for the way back
     return () => {
       mounted = false; gone.current = true;
+      // stopped already (Send, or by itself): nothing of it is going, so the shell's line lets it go
+      if (stoppedNow.current) unmarkSheet(mark.current);
       if (answered.current) return;
       void begun.current?.then(async (rid) => {
         if (!rid || answered.current) return;
@@ -161,7 +181,14 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // keep the shell's docked recording bar in sync with whether this sheet is on screen and ready to send
+  useEffect(() => {
+    if (!mark.current) return;
+    updateSheet(mark.current, { name, href: href ?? null, shown: !left, armed, sending, stopped: phase === "stopped", failed: failedSend });
+  }, [name, href, left, armed, sending, phase, failedSend]);
+
   const mine = live && id.current && live.id === id.current ? live : null;
+  const paused = phase === "recording" && mine?.state === "paused";
   // the running time; the most the applet asked for; a part made whole, told to the applet; and the recording ended
   // by itself (the microphone went, the storage ran out), said with what was kept
   useEffect(() => {
@@ -182,23 +209,21 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     }, () => {}).finally(() => { l.busy = false; });
   }, [mine, phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // away from the app (the screen locked, another app in front) where this device can't record there: stop and keep
-  // it, for Send or Cancel on coming back. (Android's recorder goes on with the screen off)
+  // Another tab or window in front (a computer's browser, the Mac app): it goes on recording, as a browser records
+  // there (one that mutes the microphone meanwhile pauses it, web.ts, and its unmute goes on), and is asked afresh on
+  // coming back. A phone's browser or webview may freeze the page out of sight: there it stops and keeps what was
+  // recorded, for Send or Cancel on coming back (Android's own recorder goes on with the screen off). Closing the page
+  // stops it everywhere, and keeps it.
   useEffect(() => {
     if (phase !== "recording" || background.current) return;
-    const away = () => { if (document.visibilityState === "hidden") void end("away"); };
-    away();
+    const phone = isPhone();
+    const away = () => { if (document.visibilityState === "hidden") { if (phone) void end("away"); } else void refreshLive(); };
+    if (phone) away();
     const hide = () => void end("away");
     document.addEventListener("visibilitychange", away);
     addEventListener("pagehide", hide);
     return () => { document.removeEventListener("visibilitychange", away); removeEventListener("pagehide", hide); };
   }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // its screen out of sight (the person went to another: Back, a tab): stop and keep it, for Send on coming back
-  useEffect(() => {
-    if (!left) return;
-    if (phase === "recording") void end("left"); else if (phase === "stopped") setStopped("left");
-  }, [left, phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Held for the way back; one whose words went to a note already keeps that note, for Send again. */
   const keepHeld = async (r: Rec) => {
@@ -206,15 +231,23 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? sentTo(to) : {}) });
   };
   const drop = async (r: Rec | null) => { if (r) await (await deviceRecorder()).remove(subject, r.id).catch(() => {}); };
+  const togglePause = () => {
+    if (phase !== "recording" || pausing || sending) return;
+    setPausing(true);
+    void askedAgain(() => (paused ? resumeRecording(subject) : pauseRecording(subject)))
+      .catch(() => {})
+      .finally(() => { if (!gone.current) setPausing(false); });
+  };
   const cancel = () => {
     answered.current = true;
     // (still opening the microphone: stopped and let go once it is open). Never held after: it was let go
     void begun.current?.then(async (rid) => { if (rid) { handed.add(rid); openNow.delete(rid); await drop(await end(null)); } else unmarkSheet(mark.current); });
     done(null);
   };
-  const [sending, setSending] = useState(false);
   const send = async () => {
-    setSending(true);
+    if (sendingRef.current || !armedRef.current || phaseRef.current === "starting" || phaseRef.current === "failed") return;
+    sendingRef.current = true;
+    setSending(true); setFailedSend(false);
     // answered from the tap: the screen going while it stops (or its parts are read) doesn't also hold it
     answered.current = true;
     const r = await end(null);
@@ -242,12 +275,13 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
       await drop(r);
       done({ bytes: one.bytes, type: r.type, duration: Math.round(r.seconds * 10) / 10, ...(parts.length > 1 ? { parts } : {}) });
     } catch {
-      answered.current = false; setSending(false);
+      answered.current = false; sendingRef.current = false; setSending(false);
       if (heldNow()) return;
+      setFailedSend(true);
       setWhy("It couldn't be read just now. It is kept on this device: try Send again.");
     }
   };
-  const [armed, setArmed] = useState(false);
+  sendRef.current = send;
   useEffect(() => { const t = setTimeout(() => setArmed(true), SEND_ARM_MS); return () => clearTimeout(t); }, []);
   const going = phase === "recording";
   const levels = (mine?.levels ?? []).slice(-BARS);
@@ -256,19 +290,20 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
     // scrolls under a finger while it records, and the frame above is shortened so its foot stays in sight (T-476)
     <div className="recorder-dock">
       <section className="sheet device-sheet recorder" role="dialog" aria-modal="false" aria-label={`Recording for ${name}`}>
-        {/* one row: what it is doing and its time, then Cancel and Send; the talk above keeps the most of the screen.
+        {/* one row: what it is doing and its time, then Cancel, Pause/Resume and Send; the talk above keeps the most of the screen.
             Its name ("Recording for Rooms") is the dialog's label, not a heading that says "Recording" twice */}
         <div className="record-head">
           {phase === "starting" && <p className="quiet" role="status">Opening the microphone…</p>}
           {(phase === "recording" || phase === "stopped") && (
-            <p className="record-time" role="timer" aria-label={going ? "Recording time" : "Recorded time"}>
-              <strong>{going ? (mine?.state === "paused" || mine?.held ? "Waiting for the microphone" : "Recording") : "Recorded"}</strong> {clock(secs)}{max !== null && <span className="quiet"> of {clock(max)}</span>}
+            <p className="record-time" role="timer" aria-label={going ? (paused ? "Recording paused" : "Recording time") : "Recorded time"}>
+              <strong>{going ? (paused ? "Paused" : mine?.held ? "Waiting for the microphone" : "Recording") : "Recorded"}</strong> {clock(secs)}{max !== null && <span className="quiet"> of {clock(max)}</span>}
             </p>
           )}
           {phase === "failed" && <p role="alert">{why}</p>}
           <div className="grant-actions">
             {/* once its words are going to the applet there is nothing to take back: Send finishes it */}
-            {(told === 0 || phase === "failed") && <button type="button" className="quiet-button" onClick={cancel}>{phase === "failed" ? "Close" : "Cancel"}</button>}
+            {(told === 0 || phase === "failed") && <button type="button" className="quiet-button" disabled={sending} onClick={cancel}>{phase === "failed" ? "Close" : "Cancel"}</button>}
+            {phase === "recording" && <button type="button" className="quiet-button" disabled={pausing || sending} onClick={togglePause}>{paused ? "Resume" : "Pause"}</button>}
             {phase !== "failed" && <button type="button" className="primary" disabled={!armed || phase === "starting" || sending} onClick={() => void send()}>Send</button>}
           </div>
         </div>
@@ -277,7 +312,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, transcriptionNoti
             {levels.map((l, i) => { const h = Math.max(1.5, l * 24); return <rect key={i} x={(BARS - levels.length + i) * 3} y={(24 - h) / 2} width="2" height={h} rx="1" />; })}
           </svg>
         )}
-        {phase === "stopped" && stopped && <p className="quiet small" role="status">{stopped === "left" ? STOPPED.left : `${STOPPED[stopped]} What was recorded is here.`}</p>}
+        {phase === "stopped" && stopped && <p className="quiet small" role="status">{`${STOPPED[stopped]} What was recorded is here.`}</p>}
         {phase !== "failed" && why && <p role="alert">{why}</p>}
         {phase !== "failed" && transcriptionNotice && <p className="quiet small" role="status">{transcriptionNotice}</p>}
         {phase !== "failed" && <p className="quiet small">{told > 0 ? `${transcriptionNotice ? "It's" : "Its words are"} going to ${name} as you speak.` : `${name} gets it only when you press Send.`}</p>}
@@ -392,7 +427,7 @@ const size = (n: number) => (n >= 1024 ** 3 ? `${Math.round(n / 1024 ** 3)} GB` 
 /** The shell's recorder and picker for one applet's screen. `record` and `pick` are stable (the frame's router keeps
  *  them); one sheet at a time, and an open one answers "none" when the screen goes or `cancel` is called (its frame's
  *  session ended). `ui` goes last in the applet's screen: the recorder rests at its foot, the picker over the frame. */
-export function useDeviceSheets(name: string, shown = true, screen: string | null = null, resend?: Resend, transcriptionNotice: string | null = null) {
+export function useDeviceSheets(name: string, shown = true, screen: string | null = null, resend?: Resend, transcriptionNotice: string | null = null, href: string | null = null) {
   const key = screen ?? name;
   const [asking, setAsking] = useState<Asking | null>(null);
   const keptHere = useHeld(key);
@@ -440,12 +475,12 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
       pick: (accept, multiple, max = FILE_MAX, note?: string, camera?: boolean) => ask<PickedFile[]>([], (done) => ({ kind: "pick", id: ++asks, accept, multiple, max, ...(note ? { note } : {}), ...(camera ? { camera: true } : {}), done })),
       choose: (accept, multiple, camera?: boolean) => ask<ChosenFile[]>([], (done) => ({ kind: "choose", id: ++asks, accept, multiple, ...(camera ? { camera: true } : {}), done })),
       cancel: () => { const a = open.current; if (a?.kind === "record") a.done(null); else if (a?.kind === "pick" || a?.kind === "choose") a.done([]); },
-      // its screen is out of sight but kept: an open picker closes (nothing chosen); a recorder stops and waits, for Send
+      // its screen is out of sight but kept: an open picker closes (nothing chosen); a recorder stays live and docks in RecordingLine
       leave: () => { if (open.current?.kind === "pick" || open.current?.kind === "choose") api.current?.cancel(); },
     };
   }
   const keep = (h: Held) => hold(key, h);
-  const ui = asking?.kind === "record" ? <RecorderSheet key={asking.id} name={name} subject={sheetOf(key)} max={asking.max} tell={asking.tell} away={!shown} transcriptionNotice={transcriptionNotice} keep={keep} done={asking.done} />
+  const ui = asking?.kind === "record" ? <RecorderSheet key={asking.id} name={name} subject={sheetOf(key)} max={asking.max} tell={asking.tell} away={!shown} href={href} transcriptionNotice={transcriptionNotice} keep={keep} done={asking.done} />
     : asking?.kind === "pick" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={asking.max} note={asking.note} camera={asking.camera} done={asking.done} />
     : asking?.kind === "choose" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={UPLOAD_MAX} camera={asking.camera} done={() => asking.done([])} chosen={asking.done} />
     : keptHere.length ? <HeldSheet key={`${keptHere[0].id}|${keptHere.length}`} name={name} held={keptHere[0]} more={keptHere.length - 1} resend={resend} onGone={() => release1(key)} /> : null;

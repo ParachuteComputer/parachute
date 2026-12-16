@@ -16,6 +16,11 @@ async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
 
 const b64 = (b: Uint8Array): string => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 
+/** A phone or tablet's browser or webview: one that may freeze a page in the background. (An iPad's Safari says it is a
+ *  Mac: it is told by its touch.) */
+export const isPhone = () => typeof navigator !== "undefined"
+  && (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+
 /** An http, https or mailto address in the system's browser (the app), or a new tab (a browser). */
 export async function openLinkOut(url: string): Promise<void> {
   if (inShell()) { await invoke("open_link", { url }); return; }

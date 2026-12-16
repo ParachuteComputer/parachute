@@ -1,7 +1,10 @@
 // The recorder as a person meets it (Aaron, 11-22: "the voice recording experience was a bit more fluid in the old Uni
-// app"): one tap on an applet's record button and it records, as the Uni app's microphone does; Send sends. Going to
-// the background stops it and keeps what was recorded; Cancel throws it away and lets the microphone go. Journal's
-// voice entry on the hub alone, with Chromium's fake microphone (docs/design/KEYRING.md "Voice, files, links, storage").
+// app"; T-804: Pause/Resume & tab/screen continuity): one tap on an applet's record button and it records, as the Uni
+// app's microphone does; Pause holds the clock and waveform, Resume continues the same recording, and Send sends (even
+// directly from paused). Another tab in front keeps a computer's browser recording; a phone's browser going to the
+// background stops it and keeps it; navigating to another screen inside
+// Parachute docks it in the shell's RecordingLine with Pause/Resume, Return, and Send; Cancel throws it away and lets
+// the microphone go. Journal's voice entry on the hub alone, with Chromium's fake microphone (docs/design/KEYRING.md).
 import { expect, test } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 import { appletRecord } from "./applets.ts";
@@ -31,7 +34,7 @@ test("one tap records at once, with its time and shape; Send sends it", async ({
   expect(await micOpen(page)).toBe(false);
 });
 
-test("the app going to the background stops it and keeps it: Send still sends what was recorded", async ({ page }) => {
+test("on a phone's browser the app going to the background stops it and keeps it: Send still sends what was recorded", async ({ page }) => {
   const rec = await journal(page);
   await rec.click();
   const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
@@ -45,6 +48,107 @@ test("the app going to the background stops it and keeps it: Send still sends wh
   await sheet.getByRole("button", { name: "Send" }).click();
   await expect(sheet).toBeHidden();
   await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
+});
+
+// a computer's browser (T-804: Aaron narrating while he looks at a site in another tab)
+test.describe("in a computer's browser", () => {
+  test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" });
+  test("another tab in front keeps it recording, and Send sends what was recorded", async ({ page }) => {
+    const rec = await journal(page);
+    await rec.click();
+    const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+    await expect(sheet.getByRole("timer")).toContainText("0:01", { timeout: 6000 });
+    // switching to another browser tab on desktop does not kill the recording
+    await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await page.waitForTimeout(1500);
+    await expect(sheet.getByRole("timer")).toContainText("Recording");
+    expect(await micOpen(page)).toBe(true);
+    await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await expect(sheet.getByRole("timer")).toContainText(/Recording 0:0[2-9]/, { timeout: 6000 });
+    await sheet.getByRole("button", { name: "Send" }).click();
+    await expect(sheet).toBeHidden();
+    await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
+    expect(await micOpen(page)).toBe(false);
+  });
+});
+
+test("Pause freezes clock and waveform, Resume continues the same recording, and Send delivers combined audio", async ({ page }) => {
+  const rec = await journal(page);
+  await rec.click();
+  const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+  const timer = sheet.getByRole("timer");
+  await expect(timer).toContainText("0:02", { timeout: 8000 });
+  await sheet.getByRole("button", { name: "Pause" }).click();
+  await expect(timer).toContainText("Paused");
+  await expect(sheet.getByRole("button", { name: "Resume" })).toBeVisible();
+  const pausedClock = (await timer.innerText()).match(/\d+:\d+/)![0];
+  const barsAtPause = await sheet.locator("svg.record-shape rect").count();
+  await page.waitForTimeout(2200);
+  expect((await timer.innerText()).match(/\d+:\d+/)![0]).toBe(pausedClock);
+  expect(await sheet.locator("svg.record-shape rect").count()).toBe(barsAtPause);
+  await sheet.getByRole("button", { name: "Resume" }).click();
+  await expect(timer).toContainText("Recording");
+  await expect(timer).toContainText(/Recording 0:0[4-9]/, { timeout: 8000 });
+  await sheet.getByRole("button", { name: "Send" }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
+  expect(await micOpen(page)).toBe(false);
+});
+
+test("Send directly while paused delivers audio, and Cancel from paused cleans up and releases the mic", async ({ page }) => {
+  const rec = await journal(page);
+  // 1. Send directly from paused
+  await rec.click();
+  const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+  await expect(sheet.getByRole("timer")).toContainText("0:01", { timeout: 6000 });
+  await sheet.getByRole("button", { name: "Pause" }).click();
+  await expect(sheet.getByRole("timer")).toContainText("Paused");
+  await sheet.getByRole("button", { name: "Send" }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
+  expect(await micOpen(page)).toBe(false);
+
+  // 2. Cancel directly from paused
+  await rec.click();
+  await expect(sheet.getByRole("timer")).toContainText("0:01", { timeout: 6000 });
+  await sheet.getByRole("button", { name: "Pause" }).click();
+  await expect(sheet.getByRole("timer")).toContainText("Paused");
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(() => micOpen(page), { timeout: 2000 }).toBe(false);
+  expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
+  expect(await voiced()).toHaveLength(1);
+});
+
+test("navigating to another screen keeps quick recording live in RecordingLine with Pause/Resume, Return, and Send", async ({ page }) => {
+  const rec = await journal(page);
+  await rec.click();
+  const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+  await expect(sheet.getByRole("timer")).toContainText("0:01", { timeout: 6000 });
+  // while on Journal, the shell's RecordingLine does not duplicate the sheet
+  const line = page.getByRole("complementary", { name: "Recording" });
+  await expect(line).toBeHidden();
+  // navigate to Settings via the bar: recording stays live in RecordingLine
+  await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: /Settings/ }).click();
+  await expect(page).toHaveURL(/\/settings/);
+  await expect(line).toBeVisible();
+  await expect(line).toContainText("Recording");
+  await expect(line).toContainText("Journal");
+  expect(await micOpen(page)).toBe(true);
+  // pause & resume right from RecordingLine
+  await line.getByRole("button", { name: "Pause" }).click();
+  await expect(line).toContainText("Paused");
+  await line.getByRole("button", { name: "Resume" }).click();
+  await expect(line).toContainText("Recording");
+  // tap Return to jump back to Journal with RecorderSheet still recording
+  await line.getByRole("button", { name: "Return" }).click();
+  await expect(sheet).toBeVisible();
+  await expect(line).toBeHidden();
+  await expect(sheet.getByRole("timer")).toContainText("Recording");
+  await sheet.getByRole("button", { name: "Send" }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
+  expect(await micOpen(page)).toBe(false);
 });
 
 // Aaron, 12-01: "why are we still doing this ten minute thing?" The sheet has no length of its own; the device keeps

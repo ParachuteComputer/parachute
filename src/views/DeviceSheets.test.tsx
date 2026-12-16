@@ -1,8 +1,10 @@
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, useState } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { heldFor, useDeviceSheets } from "./DeviceSheets";
-import { setRecorderBackend, sheetOf } from "../shell/recorder";
+import FootLine from "../shell/FootLine";
+import { setRecorderBackend, sheetControl, sheetOf } from "../shell/recorder";
 import type { Live, Rec, RecorderBackend } from "../shell/recorder/types";
 import { memorySpool, webRecorder, type Media } from "../shell/recorder/web";
 
@@ -39,7 +41,7 @@ describe("a screen that goes while it records", () => {
       const listeners: (() => void)[] = [];
       const r = {
         state: "inactive", mimeType: "audio/webm", ondataavailable: null as ((e: { data: Blob }) => void) | null, onerror: null,
-        start() { r.state = "recording"; }, pause() {}, resume() {},
+        start() { r.state = "recording"; }, pause() { r.state = "paused"; }, resume() { r.state = "recording"; },
         // its last piece ("words"), then `stop`
         stop() { if (r.state === "inactive") return; r.state = "inactive"; r.ondataavailable?.({ data: new Blob(["words"]) }); listeners.splice(0).forEach((f) => f()); },
         addEventListener(_: string, f: () => void) { listeners.push(f); },
@@ -189,6 +191,8 @@ describe("Send while the recorder answers late", () => {
     screen.getByRole("button", { name: "Send" }).click();
     await waitFor(() => expect(got).toMatchObject({ recording: "r1abcdefg" }), { timeout: 8000 });
     expect(stops).toBeGreaterThan(1);
+    // sent and gone: the shell's line holds nothing of it (nor keeps its screen for it)
+    await waitFor(() => expect(sheetControl()).toBeNull());
   }, 12_000);
 });
 
@@ -239,5 +243,308 @@ describe("PickSheet camera option (T-684 Phase 1)", () => {
     } finally {
       setRecorderBackend(null);
     }
+  });
+});
+
+// T-804: Pause/Resume, Send-while-paused, Cancel-while-paused, desktop tab-switch continuity, and cross-screen continuity.
+describe("quick recorder Pause/Resume & continuity (T-804)", () => {
+  let spool = memorySpool();
+  let clockNow = 0;
+  let stoppedTracks = 0;
+  let loud = 0.6;
+  let partsRecs: { state: string; give: (text?: string) => void }[] = [];
+  let wholeRecs: { state: string; give: (text?: string) => void }[] = [];
+  // the microphone's track: what it is told on mute and unmute
+  let audioTrack: { addEventListener: (e: string, f: () => void) => void; on: Map<string, () => void> } | null = null;
+
+  const makeMedia = (): Media => {
+    let nextWhole = false;
+    return {
+      can: () => true,
+      open: async () => {
+        nextWhole = true;
+        const on = new Map<string, () => void>();
+        audioTrack = { addEventListener(e: string, f: () => void) { on.set(e, f); }, on };
+        return { getTracks: () => [{ stop() { stoppedTracks++; } }], getAudioTracks: () => [audioTrack!] } as unknown as MediaStream;
+      },
+      recorder: () => {
+        const listeners: (() => void)[] = [];
+        const r = {
+          state: "inactive", mimeType: "audio/webm", ondataavailable: null as ((e: { data: Blob }) => void) | null, onerror: null, onpause: null as (() => void) | null,
+          start() { r.state = "recording"; },
+          pause() { r.state = "paused"; },
+          resume() { r.state = "recording"; },
+          stop() {
+            if (r.state === "inactive") return;
+            r.state = "inactive";
+            r.ondataavailable?.({ data: new Blob(["tail"]) });
+            listeners.splice(0).forEach((f) => f());
+          },
+          addEventListener(_: string, f: () => void) { listeners.push(f); },
+        };
+        const ctrl = { get state() { return r.state; }, give: (text = "part") => r.ondataavailable?.({ data: new Blob([text]) }) };
+        if (nextWhole) { nextWhole = false; wholeRecs.push(ctrl); } else partsRecs.push(ctrl);
+        return r as unknown as MediaRecorder;
+      },
+      mime: () => "audio/webm",
+      meter: () => ({ level: () => loud, close: () => {} }),
+      hold: () => () => {},
+      elsewhere: async () => false,
+      awake: async () => () => {},
+      now: () => clockNow,
+    };
+  };
+
+  const tickSecond = (text = "chunk") => {
+    clockNow += 1000;
+    const w = wholeRecs[wholeRecs.length - 1];
+    if (w?.state === "recording") w.give(text);
+    const p = partsRecs[partsRecs.length - 1];
+    if (p?.state === "recording") p.give(text);
+  };
+
+  let origArrayBuffer: typeof Blob.prototype.arrayBuffer;
+
+  beforeEach(() => {
+    // jsdom's Blob lacks arrayBuffer(); FileReader reads real Blob parts (strings & ArrayBuffers) accurately
+    origArrayBuffer = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function () {
+      return new Promise<ArrayBuffer>((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(fr.result as ArrayBuffer);
+        fr.onerror = () => rej(fr.error);
+        fr.readAsArrayBuffer(this);
+      });
+    };
+    spool = memorySpool();
+    clockNow = 0;
+    stoppedTracks = 0;
+    loud = 0.6;
+    partsRecs = [];
+    wholeRecs = [];
+    audioTrack = null;
+    setRecorderBackend(webRecorder(spool, makeMedia()));
+  });
+
+  afterEach(() => {
+    cleanup();
+    setRecorderBackend(null);
+    Blob.prototype.arrayBuffer = origArrayBuffer;
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  });
+
+  it("Pause freezes clock and waveform, Resume continues the same recording, and Send delivers combined audio", async () => {
+    const got: unknown[] = [];
+    function Sheet() {
+      const d = useDeviceSheets("Rooms", true, "v|rooms-1");
+      return createElement("div", null, createElement("button", { onClick: () => void d.record(60).then((r) => got.push(r)) }, "Record"), d.ui);
+    }
+    const { container } = render(createElement(Sheet));
+    screen.getByText("Record").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+
+    await act(async () => { tickSecond("aaa"); tickSecond("bbb"); await new Promise((r) => setTimeout(r, 450)); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("0:02"));
+    const barsBeforePause = container.querySelectorAll("svg.record-shape rect").length;
+    expect(barsBeforePause).toBeGreaterThan(0);
+
+    // Pause
+    await act(async () => { screen.getByRole("button", { name: "Pause" }).click(); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Paused"));
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
+
+    // Time passes while paused: clock and waveform must stay frozen
+    const barsAtPause = container.querySelectorAll("svg.record-shape rect").length;
+    await act(async () => { clockNow += 10_000; await new Promise((r) => setTimeout(r, 350)); });
+    expect(screen.getByRole("timer").textContent).toContain("Paused 0:02");
+    expect(container.querySelectorAll("svg.record-shape rect").length).toBe(barsAtPause);
+
+    // Resume continues same recording
+    await act(async () => { screen.getByRole("button", { name: "Resume" }).click(); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    await act(async () => { tickSecond("ccc"); tickSecond("ddd"); await new Promise((r) => setTimeout(r, 350)); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("0:04"));
+    expect(container.querySelectorAll("svg.record-shape rect").length).toBeGreaterThan(barsAtPause);
+
+    // Send delivers combined audio from before and after pause
+    await act(async () => { screen.getByRole("button", { name: "Send" }).click(); });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(new TextDecoder().decode((got[0] as { bytes: ArrayBuffer }).bytes)).toBe("aaabbbcccdddtail");
+    expect((got[0] as { duration: number }).duration).toBeGreaterThanOrEqual(4);
+    expect(stoppedTracks).toBe(1);
+    expect(spool.rows.size).toBe(0);
+  });
+
+  it("Send directly from paused state delivers audio without needing Resume first", async () => {
+    const got: unknown[] = [];
+    function Sheet() {
+      const d = useDeviceSheets("Capture", true, "v|cap-paused-send");
+      return createElement("div", null, createElement("button", { onClick: () => void d.record(60).then((r) => got.push(r)) }, "Say it"), d.ui);
+    }
+    render(createElement(Sheet));
+    screen.getByText("Say it").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    await act(async () => { tickSecond("hello"); await new Promise((r) => setTimeout(r, 450)); });
+    await act(async () => { screen.getByRole("button", { name: "Pause" }).click(); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Paused"));
+    await act(async () => { clockNow += 8_000; await new Promise((r) => setTimeout(r, 50)); });
+
+    await act(async () => { screen.getByRole("button", { name: "Send" }).click(); });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(new TextDecoder().decode((got[0] as { bytes: ArrayBuffer }).bytes)).toBe("hellotail");
+    expect(stoppedTracks).toBe(1);
+    expect(spool.rows.size).toBe(0);
+  });
+
+  it("Cancel from paused state cleans up the recording and releases the microphone", async () => {
+    const got: unknown[] = [];
+    function Sheet() {
+      const d = useDeviceSheets("Rooms", true, "v|rooms-paused-cancel");
+      return createElement("div", null, createElement("button", { onClick: () => void d.record(60).then((r) => got.push(r)) }, "Record"), d.ui);
+    }
+    render(createElement(Sheet));
+    screen.getByText("Record").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    await act(async () => { tickSecond("discardme"); });
+    await act(async () => { screen.getByRole("button", { name: "Pause" }).click(); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Paused"));
+
+    await act(async () => { screen.getByRole("button", { name: "Cancel" }).click(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(got).toEqual([null]);
+    expect(stoppedTracks).toBe(1);
+    expect(spool.rows.size).toBe(0);
+    expect(heldFor("v|rooms-paused-cancel")).toHaveLength(0);
+  });
+
+  it("visibilitychange (hidden -> visible) keeps recording live on desktop, while track mute pauses resumably and pagehide stops safely", async () => {
+    const got: unknown[] = [];
+    function Sheet() {
+      const d = useDeviceSheets("Rooms", true, "v|rooms-vis");
+      return createElement("div", null, createElement("button", { onClick: () => void d.record(60).then((r) => got.push(r)) }, "Record"), d.ui);
+    }
+    render(createElement(Sheet));
+    screen.getByText("Record").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    await act(async () => { tickSecond("one"); await new Promise((r) => setTimeout(r, 450)); });
+
+    // Switch browser tab away and back: stays Recording (not stopped!)
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      tickSecond("two");
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(screen.getByRole("timer").textContent).toContain("Recording");
+    expect(stoppedTracks).toBe(0);
+
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(screen.getByRole("timer").textContent).toContain("Recording 0:02");
+
+    // the browser mutes the microphone meanwhile: it says Paused, and goes on when the microphone comes back
+    await act(async () => {
+      audioTrack?.on.get("mute")?.();
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Paused"));
+    await act(async () => { audioTrack?.on.get("unmute")?.(); await new Promise((r) => setTimeout(r, 300)); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+
+    // pagehide (closing tab) flushes and stops safely without losing recorded bytes
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); await new Promise((r) => setTimeout(r, 100)); });
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recorded"));
+    expect(stoppedTracks).toBe(1);
+    await act(async () => { screen.getByRole("button", { name: "Send" }).click(); });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(new TextDecoder().decode((got[0] as { bytes: ArrayBuffer }).bytes)).toBe("onetwotail");
+  });
+
+  it("navigating away keeps recording live in FootLine with Pause/Resume, Return, and Send", async () => {
+    const got: unknown[] = [];
+    function Host() {
+      const [shown, setShown] = useState(true);
+      const d = useDeviceSheets("Rooms", shown, "v|rooms-away", undefined, null, "/v/v/a/rooms");
+      return createElement(
+        MemoryRouter,
+        null,
+        createElement("div", null,
+          createElement("button", { onClick: () => setShown((s) => !s) }, shown ? "Leave" : "Back"),
+          createElement("div", { hidden: !shown },
+            createElement("button", { onClick: () => void d.record(60).then((r) => got.push(r)) }, "Record"),
+            d.ui,
+          ),
+          createElement(FootLine),
+        ),
+      );
+    }
+    render(createElement(Host));
+    screen.getByText("Record").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    await act(async () => { tickSecond("first"); await new Promise((r) => setTimeout(r, 450)); });
+    // While on screen, FootLine does not duplicate the recorder bar
+    expect(screen.queryByRole("complementary", { name: "Recording" })).toBeNull();
+
+    // Navigate to another screen inside Parachute: recording stays live and docks in FootLine
+    await act(async () => { screen.getByText("Leave").click(); await new Promise((r) => setTimeout(r, 50)); });
+    const bar = await screen.findByRole("complementary", { name: "Recording" });
+    expect(bar.textContent).toContain("Recording");
+    expect(bar.textContent).toContain("Rooms");
+    expect(stoppedTracks).toBe(0);
+
+    // Pause and Resume directly from FootLine while away
+    await act(async () => { bar.querySelector("button")!.click(); await new Promise((r) => setTimeout(r, 50)); });
+    await waitFor(() => expect(bar.textContent).toContain("Paused"));
+    await act(async () => {
+      const resumeBtn = Array.from(bar.querySelectorAll("button")).find((b) => b.textContent === "Resume")!;
+      resumeBtn.click();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await waitFor(() => expect(bar.textContent).toContain("Recording"));
+    await act(async () => { tickSecond("second"); await new Promise((r) => setTimeout(r, 300)); });
+
+    // Return to applet screen: FootLine hides, RecorderSheet is still Recording
+    await act(async () => { screen.getByText("Back").click(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByRole("complementary", { name: "Recording" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Recording for Rooms" }).textContent).toContain("Recording");
+
+    // Leave again and Send directly from FootLine
+    await act(async () => { screen.getByText("Leave").click(); await new Promise((r) => setTimeout(r, 50)); });
+    const bar2 = await screen.findByRole("complementary", { name: "Recording" });
+    const sendBtn = Array.from(bar2.querySelectorAll("button")).find((b) => b.textContent === "Send")!;
+    await act(async () => { sendBtn.click(); });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(new TextDecoder().decode((got[0] as { bytes: ArrayBuffer }).bytes)).toBe("firstsecondtail");
+    expect(stoppedTracks).toBe(1);
+  });
+
+  it("one that stops by itself while its screen is out of sight stays on the line, kept, with Send", async () => {
+    const got: unknown[] = [];
+    function Host() {
+      const [shown, setShown] = useState(true);
+      const d = useDeviceSheets("Rooms", shown, "v|rooms-max", undefined, null, "/v/v/a/rooms");
+      return createElement(MemoryRouter, null,
+        createElement("div", null,
+          createElement("button", { onClick: () => setShown((s) => !s) }, shown ? "Leave" : "Back"),
+          createElement("div", { hidden: !shown }, createElement("button", { onClick: () => void d.record(2).then((r) => got.push(r)) }, "Record"), d.ui),
+          createElement(FootLine)));
+    }
+    render(createElement(Host));
+    screen.getByText("Record").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    await act(async () => { screen.getByText("Leave").click(); await new Promise((r) => setTimeout(r, 50)); });
+    await screen.findByRole("complementary", { name: "Recording" });
+    // the most the applet asked for is reached out of sight: it stops, and the line says it is kept, still with Send
+    await act(async () => { tickSecond("one"); await new Promise((r) => setTimeout(r, 450)); tickSecond("two"); await new Promise((r) => setTimeout(r, 450)); });
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "Recording" }).textContent).toContain("Your recording is kept"));
+    expect(stoppedTracks).toBe(1);
+    const line = screen.getByRole("complementary", { name: "Recording" });
+    await act(async () => { Array.from(line.querySelectorAll("button")).find((b) => b.textContent === "Send")!.click(); });
+    await waitFor(() => expect(got).toHaveLength(1));
+    expect(new TextDecoder().decode((got[0] as { bytes: ArrayBuffer }).bytes)).toBe("onetwotail");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Recording" })).toBeNull());
   });
 });

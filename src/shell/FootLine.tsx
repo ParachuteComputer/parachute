@@ -10,7 +10,7 @@ import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUp
 import RecordingLine, { useRecordingWatch } from "./RecordingLine";
 import PlayingLine from "./PlayingLine";
 import { useAudioFront, useAudioPlayer } from "./audioPlayer";
-import { useLive, useSheetRecording } from "./recorder";
+import { useLive, useSheetControl } from "./recorder";
 import { plainSubject } from "../services/shellNative";
 import { OutboxLine, useOutbox } from "./Outbox";
 import { going as outboxGoing, needsYou } from "../vault/outbox/types";
@@ -19,10 +19,14 @@ import { going as outboxGoing, needsYou } from "../vault/outbox/types";
  *  build. */
 export default function FootLine() {
   useRecordingWatch();
+  const navigate = useNavigate();
   const going = useLive();
-  // (the quick sheet's own recording: the sheet says it, with its own Send)
-  const sheet = useSheetRecording();
-  const recording = going && !(sheet && plainSubject(going.subject) === plainSubject(sheet)) ? going : null;
+  // the quick sheet's own recording: while its screen is shown the sheet says it, with its own Send; while the person
+  // is on another screen the line says it, with Pause, Return and Send (and once it stopped by itself, kept, for Send)
+  const sheet = useSheetControl();
+  const isSheet = !!(going && sheet && plainSubject(going.subject) === plainSubject(sheet.subject));
+  const recording = going && !(isSheet && sheet.shown) ? going : null;
+  const docked = sheet && !sheet.shown && (isSheet || (!going && sheet.stopped)) ? sheet : null;
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
   // an update said takes the line; else what waits to be sent (Outbox.tsx), when anything does
@@ -35,7 +39,7 @@ export default function FootLine() {
   const u = useUpdate();
   const updating = u.kind === "offer" && laterAt() < u.offer.at;
   const waiting = useOutbox().some((i) => outboxGoing(i) || needsYou(i));
-  if (recording || (kept && !going)) return <RecordingLine live={recording} onKept={() => setKept(true)} />;
+  if (recording || docked || (kept && !going)) return <RecordingLine live={recording} sheet={docked} onReturn={docked?.href ? () => void navigate(docked.href!) : undefined} onKept={() => setKept(true)} />;
   // a sound playing takes the line; a paused one gives it back to an update or what waits to be sent
   if (playing && (playing.status !== "paused" || (!updating && !waiting))) return <PlayingLine active={playing} />;
   return <><UpdateLine />{!updating && <OutboxLine />}</>;
