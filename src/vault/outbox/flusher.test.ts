@@ -78,21 +78,28 @@ class Hub implements OutboxHub {
   /** the storage paths on each record (as core keeps an attachment: a random path of its own for each upload) */
   files = new Map<string, string[]>();
   uploads = 0;
-  async attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: boolean | "auto", _meta?: unknown, uploaded?: (path: string) => Promise<void>): Promise<HubAnswer> {
+  /** answers for the step after the upload (the file in storage, not on the record) */
+  linkQueue: number[] = [];
+  async attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean, diarize?: boolean | "auto", _meta?: unknown, uploaded?: (path: string) => Promise<void>, stored?: string): Promise<HubAnswer> {
     this.calls.push(`attach ${id}`);
     const t = this.take("attach");
     if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
     if (!this.records.has(id)) return { status: 404, body: { error: "not_found" } };
-    const path = `2026-12-10/${++this.uploads}.bin`;
-    await uploaded?.(path);
+    const path = stored ?? `2026-12-10/${++this.uploads}.bin`;
+    if (!stored) await uploaded?.(path);
+    const link = this.linkQueue.shift();
+    if (link !== undefined) return { status: link, body: null };
     this.attached.push({ id, size: bytes.byteLength, type, transcribe, ...(diarize !== undefined ? { diarize } : {}) });
     this.files.set(id, [...(this.files.get(id) ?? []), path]);
     // on the record, and the line dropped before the answer came
     if (t === "lost") return { status: 0, body: null };
     return { status: 201, body: {} };
   }
+  listQueue: number[] = [];
   async attachments(id: string): Promise<HubAnswer> {
     this.calls.push(`attachments ${id}`);
+    const t = this.listQueue.shift();
+    if (t !== undefined) return { status: t, body: { message: `refused ${t}` } };
     if (!this.records.has(id)) return { status: 404, body: { error: "not_found" } };
     return { status: 200, body: (this.files.get(id) ?? []).map((path, k) => ({ id: `att${k}`, path, mimeType: "image/png" })) };
   }
@@ -431,12 +438,87 @@ describe("the outbox's sender", () => {
     await s.f.settled();
     expect(s.state(fine.id)).toBe("done");
     expect(s.store.get(big.id)).toMatchObject({ state: "waiting", serverTries: 1 });
-    // and stays its own while the hub answers the rest: it never holds the vault again
-    s.f.reached("kitchen");
+    // and stays its own: it never holds the vault again
     const later = await s.queue({ kind: "create", payload: { path: "Notes/Later", body: "l" } });
     await s.advance(5 * 60_000);
     expect(s.state(later.id)).toBe("done");
     expect(s.store.get(big.id)).toMatchObject({ state: "waiting", serverTries: 2 });
+  });
+
+  it("an item whose trouble was its own waits with the rest when the whole vault goes down: no outage counts toward parking it", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const real = hub.create.bind(hub);
+    let outage = false;
+    hub.create = async (b) => (outage || b.path === "Notes/Big" ? { status: 502, body: null } : real(b));
+    const big = await s.queue({ kind: "create", payload: { path: "Notes/Big", body: "x" } });
+    await s.queue({ kind: "create", payload: { path: "Notes/Fine", body: "f" } });
+    await s.pass();
+    s.f.reached("kitchen");
+    await s.f.settled();
+    expect(s.store.get(big.id)?.serverTries).toBe(1);
+    // then the hub goes down for every call: the next item finds it so, and the vault waits as a whole
+    outage = true;
+    const c = await s.queue({ kind: "create", payload: { path: "Notes/C", body: "c" } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("waiting");
+    for (let k = 0; k < 4; k++) await s.advance(5 * 60_000);
+    expect(s.store.get(big.id)?.serverTries).toBe(1);
+  });
+
+  it("one item the hub alone keeps refusing (503), with nothing else heard from it: when the wait ends the rest go first", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const real = hub.create.bind(hub);
+    hub.create = async (b) => (b.path === "Notes/Stuck" ? { status: 503, body: null } : real(b));
+    const stuck = await s.queue({ kind: "create", payload: { path: "Notes/Stuck", body: "x" } });
+    const fine = await s.queue({ kind: "create", payload: { path: "Notes/Fine", body: "f" } });
+    await s.pass();
+    for (let k = 0; k < 4 && s.state(fine.id) !== "done"; k++) await s.advance(5 * 60_000);
+    expect(s.state(fine.id)).toBe("done");
+    expect(s.store.get(stuck.id)).toMatchObject({ state: "waiting", serverTries: 1 });
+  });
+
+  it("a write the gateway refuses while the hub answers the item's own reads backs off, never every 2 s", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const r = hub.put({ path: "Notes/A", content: "a" });
+    const get = hub.get.bind(hub);
+    hub.get = async (ref) => { const a = await get(ref); if (a.status < 500) s.f.reached("kitchen"); return a; };
+    let patches = 0;
+    hub.patch = async () => (patches++, { status: 503, body: null });
+    await s.queue({ kind: "change", record: r.id, payload: { body: "b" } });
+    await s.pass();
+    for (let k = 0; k < 30; k++) await s.advance(2_000);
+    // 2 s doubling: 2, 4, 8, 16, 32: a handful of tries in a minute, not thirty
+    expect(patches).toBeLessThanOrEqual(6);
+  });
+
+  it("an item's own calls aren't the hub answering others: a write the gateway refuses twice keeps the vault waiting as a whole", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const r = hub.put({ path: "Notes/A", content: "a" });
+    // as in the app: each answer the hub gives (here the item's own read before its write) is heard (onHubAnswered)
+    const get = hub.get.bind(hub);
+    hub.get = async (ref) => { const a = await get(ref); if (a.status < 500) s.f.reached("kitchen"); return a; };
+    hub.queue.patch = [503, 503];
+    const c = await s.queue({ kind: "change", record: r.id, payload: { body: "b" } });
+    await s.pass();
+    await s.advance(3_000);
+    expect(s.store.get(c.id)).toMatchObject({ state: "waiting", last: "Your vault couldn't be reached." });
+    expect(s.store.get(c.id)?.serverTries).toBeUndefined();
+  });
+
+  it("a 503 with a Retry-After for one item alone: it waits at least that long", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    hub.create = async () => ({ status: 503, body: null, retryAfter: 600 });
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    s.f.reached("kitchen");
+    await s.f.settled();
+    expect(s.store.get(a.id)?.serverTries).toBe(1);
+    expect(s.store.get(a.id)!.nextAttemptAt! - Date.UTC(2026, 11, 10, 9, 0, 0)).toBeGreaterThanOrEqual(600_000);
   });
 
   it("a 5xx on one item while others land: tried 8 times over a day, then parked; the others are not held by it", async () => {
@@ -773,7 +855,30 @@ describe("chained create + attach (voice notes and long recordings)", () => {
     expect(hub.files.get(note.id)).toHaveLength(1);
   });
 
-  it("an upload that never reached the record is sent again", async () => {
+  it("a link from an earlier try that lands late is found: every path the file went to is looked for", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const note = hub.put({ path: "Notes/Photo", content: "# Photo" });
+    const attachId = ulid();
+    await s.backend.blobPut(attachId, "file", new Uint8Array([1, 2, 3]).buffer);
+    const a = await s.queue({ id: attachId, kind: "attach", record: note.id, payload: { path: note.path }, blobs: [{ key: "file", type: "image/png", size: 3 }] });
+    const real = hub.attach.bind(hub);
+    let n = 0, late: (() => void) | null = null;
+    hub.attach = async (id, bytes, type, tr, di, meta, uploaded) => {
+      n++;
+      // try 1: uploaded, its link still on its way when the line drops (it lands after try 2 looked); try 2: uploaded, no answer, never linked
+      if (n === 1) { await uploaded?.("2026-12-10/p1.bin"); late = () => hub.files.set(id, [...(hub.files.get(id) ?? []), "2026-12-10/p1.bin"]); return { status: 0, body: null }; }
+      if (n === 2) { late!(); await uploaded?.("2026-12-10/p2.bin"); return { status: 0, body: null }; }
+      return real(id, bytes, type, tr, di, meta, uploaded);
+    };
+    await s.pass();
+    await s.f.sendNow(); await s.f.settled();
+    await s.f.sendNow(); await s.f.settled();
+    expect(s.state(a.id)).toBe("done");
+    expect(hub.files.get(note.id)).toEqual(["2026-12-10/p1.bin"]);
+  });
+
+  it("an upload that never reached the record goes on from storage: its bytes aren't sent again", async () => {
     const s = setup();
     const hub = s.hubs.kitchen;
     const note = hub.put({ path: "Notes/Photo", content: "# Photo" });
@@ -783,11 +888,60 @@ describe("chained create + attach (voice notes and long recordings)", () => {
     // the file reached the vault's storage, and the line dropped before it was put on the record
     const real = hub.attach.bind(hub);
     let first = true;
-    hub.attach = async (id, bytes, type, tr, di, meta, uploaded) => { if (first) { first = false; await uploaded?.("2026-12-10/orphan.bin"); return { status: 0, body: null }; } return real(id, bytes, type, tr, di, meta, uploaded); };
+    hub.attach = async (id, bytes, type, tr, di, meta, uploaded, stored) => { if (first) { first = false; await uploaded?.("2026-12-10/orphan.bin"); return { status: 0, body: null }; } return real(id, bytes, type, tr, di, meta, uploaded, stored); };
     await s.pass();
     await s.f.sendNow();
     await s.f.settled();
     expect(s.state(a.id)).toBe("done");
+    expect(hub.files.get(note.id)).toEqual(["2026-12-10/orphan.bin"]);
+    expect(hub.uploads).toBe(0);
+  });
+
+  it("a file whose answer was lost isn't put on the record again while the record's files can't be read", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const note = hub.put({ path: "Notes/Photo", content: "# Photo" });
+    const attachId = ulid();
+    await s.backend.blobPut(attachId, "file", new Uint8Array([1, 2]).buffer);
+    const a = await s.queue({ id: attachId, kind: "attach", record: note.id, payload: { path: note.path }, blobs: [{ key: "file", type: "image/png", size: 2 }] });
+    hub.queue.attach = ["lost"];
+    hub.listQueue = [500, 0];
+    await s.pass();
+    await s.f.sendNow(); await s.f.settled();
+    await s.f.sendNow(); await s.f.settled();
+    expect(s.state(a.id)).toBe("waiting");
+    await s.f.sendNow(); await s.f.settled();
+    expect(s.state(a.id)).toBe("done");
+    expect(hub.files.get(note.id)).toHaveLength(1);
+  });
+
+  it("a link refused for a sign-in, sent again once it is renewed, uses the file already in storage", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    hub.refreshOk = true;
+    const note = hub.put({ path: "Notes/Photo", content: "# Photo" });
+    const attachId = ulid();
+    await s.backend.blobPut(attachId, "file", new Uint8Array([1, 2]).buffer);
+    const a = await s.queue({ id: attachId, kind: "attach", record: note.id, payload: { path: note.path }, blobs: [{ key: "file", type: "image/png", size: 2 }] });
+    hub.linkQueue = [401];
+    await s.pass();
+    expect(hub.refreshes).toBe(1);
+    expect(s.state(a.id)).toBe("done");
+    expect(hub.uploads).toBe(1);
+  });
+
+  it("a file whose link the gateway keeps refusing (502) is uploaded once, however often it is tried", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const note = hub.put({ path: "Notes/Big", content: "# Big" });
+    const attachId = ulid();
+    await s.backend.blobPut(attachId, "file", new Uint8Array(64).buffer);
+    const a = await s.queue({ id: attachId, kind: "attach", record: note.id, payload: { path: note.path }, blobs: [{ key: "file", type: "video/mp4", size: 64 }] });
+    hub.linkQueue = [502, 502, 502];
+    await s.pass();
+    for (let k = 0; k < 4; k++) await s.advance(5 * 60_000);
+    expect(s.state(a.id)).toBe("done");
+    expect(hub.uploads).toBe(1);
     expect(hub.files.get(note.id)).toHaveLength(1);
   });
 

@@ -50,9 +50,9 @@ Consecutive unsent changes to one record fold into one (the latest body on the e
 | 401 | one refresh; refused again → the vault's items wait for sign-in (kept) |
 | 403 | waits for sign-in (only read is held); an applet no longer allowed there → that item parked |
 | 400, 413, 422 | that item parked with the hub's words; what waits on it held; the rest go on |
-| 502, 503, 530 (the hub can't answer for now) | the vault waits as a whole, as for no answer (a 503's Retry-After kept where the answer carries it); any answer from its hub sends again at once; down again for the same item after its hub answered anything since → that item backs off alone, as any other 5xx |
+| 502, 503, 530 (the hub can't answer for now) | the vault waits as a whole, as for no answer (a 503's Retry-After kept where the answer carries it); any answer from its hub sends again at once; when the wait ends, items that didn't find it down go first; down again for the same item after its hub answered other calls since (or another item landed) → that item backs off alone (at least a 503's Retry-After), as any other 5xx, until it lands or the vault waits as a whole again |
 | any other 5xx | the item backs off; 8 tries over a day while others land, then parked |
-| attach: no answer came | each file's storage path is kept on the item before it goes on the record, and each file once it is there: the record's files are read first, so none goes on twice |
+| attach: no answer came | each file's storage paths are kept on the item before it goes on the record, and each file once it is there: the record's files are read first, so none goes on twice; one in storage but not on the record goes on as it is, its bytes not sent again |
 
 ## Applets
 

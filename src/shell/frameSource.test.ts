@@ -4,7 +4,8 @@
 // copy wiped the frame the person had just allowed. Here the real vault client and read cache, the hub faked at fetch.
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveVault } from "../vault/store";
+import { findVault, saveVault } from "../vault/store";
+import { hubFetchFor } from "../vault/client";
 import { dropAllKept } from "../vault/readCache";
 import { FRAMES_KEY, FRAME_TAG, readFrameRecord, useFrameSource } from "./frameSource";
 import type { Kept } from "./frameChoice";
@@ -58,5 +59,35 @@ describe("the frame record is the hub's own (T-798)", () => {
     const { result } = renderHook(() => useFrameSource());
     expect(result.current.read?.state).toBe("unreachable");
     expect(kept().approved?.noteId).toBe(record.id);
+    // back online, and the record read again (Settings): its own answer doesn't start another read beside it
+    notes = [record];
+    let frameReads = 0;
+    hub.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => { if (String(input).includes("tag=parachute-frame")) frameReads++; return answer(input, init); });
+    await readFrameRecord();
+    await settle();
+    expect(frameReads).toBe(1);
+    expect(renderHook(() => useFrameSource()).result.current.read?.state).toBe("found");
+    // offline again; back online: the first answer from the home hub (any of the app's calls) reads the record again
+    hub.mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
+    await readFrameRecord();
+    notes = [record];
+    hub.mockImplementation(answer);
+    await hubFetchFor(findVault("home")!)("https://hub.example/vault/home/api/notes?tag=journal");
+    await settle();
+    expect(renderHook(() => useFrameSource()).result.current.read?.state).toBe("found");
+  });
+
+  it("a frame read that fails while the hub answers the app's other calls is made again once, not on every answer", async () => {
+    // the frame's query alone gets no answer the app can read; everything else is answered
+    let frameReads = 0;
+    hub.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("tag=parachute-frame")) { frameReads++; throw new TypeError("Failed to fetch"); }
+      return answer(input, init);
+    });
+    await readFrameRecord();
+    expect(frameReads).toBe(1);
+    const other = hubFetchFor(findVault("home")!);
+    for (let k = 0; k < 4; k++) { await other("https://hub.example/vault/home/api/notes?tag=journal"); await settle(); }
+    expect(frameReads).toBe(2);
   });
 });

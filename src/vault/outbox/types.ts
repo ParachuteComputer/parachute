@@ -35,10 +35,10 @@ export type OutboxPayload = {
 };
 
 /** A file an item stages: kept beside it on this device (`key`), or one of the device's long recordings (`recording`).
- *  `uploaded`: the storage path the file went to on its last try (looked for on the record before it is sent again);
+ *  `uploaded`: the storage paths the file went to on earlier tries (looked for on the record before it is sent again);
  *  `done`: it is on the record (an item's later file that has to wait doesn't send it again). */
 export type OutboxBlob =
-  | { key: string; type: string; size: number; name?: string; width?: number; height?: number; seconds?: number; transcribe?: boolean; diarize?: DiarizeOption; uploaded?: string; done?: true }
+  | { key: string; type: string; size: number; name?: string; width?: number; height?: number; seconds?: number; transcribe?: boolean; diarize?: DiarizeOption; uploaded?: string[]; done?: true }
   | { recording: string; subject?: string; inherits?: string[]; sheetFor?: string; type?: string; transcribe?: boolean; diarize?: DiarizeOption; done?: true };
 
 export type OutboxItem = {

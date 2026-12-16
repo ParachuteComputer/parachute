@@ -16,7 +16,7 @@ import { useSyncExternalStore } from "react";
 import defaultSource from "../frame/default-frame.tsx?raw";
 import { codeHash, codeKindOf, prepare, TRANSPILER } from "../applet/code";
 import { gateNow, selfTestRunning, subscribeGate } from "../applet/selftest/run";
-import { clientFor } from "../vault/client";
+import { clientFor, onHubAnswered } from "../vault/client";
 import { isMine, HOME_KEY } from "../vault/whose";
 import { listVaults, subscribeVaults, type VaultRecord } from "../vault/store";
 import { registerVaultForgetter } from "../vault/forget";
@@ -82,6 +82,9 @@ export function currentChoice(): Choice {
 }
 
 let generation = 0;
+// a read that found the home vault out of reach is made again once its hub answers anything (once: a read made so
+// that can't reach it either, while the hub answers the app's other calls, waits for the next time it is read)
+let againOnAnswer = false, answerRead = 0;
 /** Read the home vault's frame record again (when the frame is shown, and from Settings). A read that a newer one
  *  (or a change of home) overtook is dropped. Always the hub's own answer, never a copy kept of an earlier read
  *  (vault/readCache.ts): "no frame here" from a copy kept before Make this mine would take the frame the person allowed
@@ -116,8 +119,18 @@ export async function readFrameRecord(): Promise<void> {
   // later). An error reply keeps it: the vault may only be refusing for now.
   const k = kept();
   if ((read.state === "none" || read.state === "many") && k.approved?.vault === home.key) keep({ ...k, approved: undefined });
+  againOnAnswer = read.state === "unreachable" && mine !== answerRead;
   set({ read, reading: false });
 }
+
+// (a read that found the home vault out of reach: againOnAnswer, above)
+onHubAnswered((key) => {
+  // (not an answer to a read of the frame on its way now: that read says for itself)
+  if (!againOnAnswer || state.reading || key !== homeVault()?.key || state.read?.state !== "unreachable" || state.read.vault !== key) return;
+  againOnAnswer = false;
+  answerRead = generation + 1;
+  void readFrameRecord();
+});
 
 /** The frame's code to run now: the built-in one, or the home vault's (kept transpiled; made again for a newer transpiler). */
 export async function frameCode(c: Choice): Promise<{ js: string; hash: string; from: "built-in" | "vault" } | { error: string }> {
