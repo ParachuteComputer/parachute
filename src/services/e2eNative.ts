@@ -320,7 +320,7 @@ export function e2eNative(secretHex: string): Native {
     async pinConfirmWith(to, code) {
       if (confirmWith() === to) return;
       const passcode = pinNow();
-      if (to === "pin" && (passcode === null || !PIN_OK.test(passcode))) throw { code: "refused", message: "Set a Parachute PIN of 6 digits or more first." };
+      if (to === "pin" && (passcode === null || !PIN_OK.test(passcode))) throw { code: "refused", message: "First set a Parachute PIN of 6 digits or more." };
       gate("passcode", code, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "confirm with", "confirm-with");
       keep({ ...kept(), confirm: to });
     },

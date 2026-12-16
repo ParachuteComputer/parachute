@@ -435,9 +435,11 @@ impl LevelsState {
         let pin = dir.join(crate::pin::PIN_FILE);
         Ok(Status {
             levels: self.kept(app, &mut g).await?.levels,
-            passcode: crate::pin::kept(&pin)?,
-            confirm: crate::pin::confirm_with_at(&dir)?,
-            pin_short: crate::pin::short(&pin)?,
+            // shown, never trusted: what can't be read shows as the stricter (every gate refuses it meanwhile), so the
+            // lock's cover and Settings still draw, with the recovery key's reset there
+            passcode: crate::pin::kept(&pin).unwrap_or(true),
+            confirm: crate::pin::confirm_with_at(&dir).unwrap_or(ConfirmWith::Pin),
+            pin_short: crate::pin::short(&pin).unwrap_or(true),
             locked,
             left_ms: g.idle.left(min, now),
         })

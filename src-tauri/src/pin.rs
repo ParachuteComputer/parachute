@@ -182,9 +182,10 @@ pub fn kept(path: &Path) -> Result<bool, Refusal> {
     Ok(read(path)?.is_some())
 }
 
-/// Whether the PIN kept at `path` is from before 6 digits were asked.
+/// Whether the PIN kept at `path` is from before 6 digits were asked: marked so, or kept before the PIN and not yet
+/// seen typed (its length is unknown until then).
 pub fn short(path: &Path) -> Result<bool, Refusal> {
-    Ok(read(path)?.is_some_and(|k| k.short))
+    Ok(read(path)?.is_some_and(|k| k.short || k.scheme == 1))
 }
 
 /// A new PIN: 6 to 32 digits.
@@ -413,9 +414,13 @@ pub fn reset(path: &Path, state: &PinState, pepper: &Pepper, held: &PublicKey, r
 
 // ── the commands (Settings → This device → Security) ──
 
-/// Every gate's PIN, for levels.rs: the file, the pepper (read only when a PIN is kept), the clock.
+/// Every gate's PIN, for levels.rs: the file, the pepper (read only when a PIN is kept; made when the one kept is from
+/// before the PIN, so its first right try keeps it again keyed), the clock.
 pub async fn pin_for<'a, R: Runtime>(app: &AppHandle<R>, state: &'a PinState, path: &'a Path) -> Result<Pin<'a>, Refusal> {
-    let pepper = if kept(path)? { state.pepper(app, false).await } else { PepperRead::Missing };
+    let pepper = match read(path)? {
+        Some(k) => state.pepper(app, k.scheme == 1).await,
+        None => PepperRead::Missing,
+    };
     Ok(Pin { path, state, pepper, boot: since_boot_ms() })
 }
 
@@ -466,14 +471,19 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
         return Ok(());
     }
     let path = dir.join(PIN_FILE);
-    if with == ConfirmWith::Pin && (!kept(&path)? || short(&path)?) {
-        return Err(no("refused", "Set a Parachute PIN of 6 digits or more first."));
+    let too_short = || no("refused", "First set a Parachute PIN of 6 digits or more.");
+    // one kept from before the PIN is known short only once typed (the gate below keeps it again, marked)
+    if with == ConfirmWith::Pin && !read(&path)?.is_some_and(|k| k.scheme == 1 || !k.short) {
+        return Err(too_short());
     }
     let reason = match with {
         ConfirmWith::Pin => "Confirm everything on this device with your Parachute PIN, never this device's unlock",
         ConfirmWith::Unlock => "Confirm everything on this device with this device's unlock again",
     };
     levels.gate(&app, Level::Passcode, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "passcode", "confirm-with", false, p, "Confirm with", reason)).await?;
+    if with == ConfirmWith::Pin && short(&path)? {
+        return Err(too_short());
+    }
     keep_confirm_with(&dir, with)?;
     ring.end_grace();
     Ok(())
@@ -489,7 +499,13 @@ pub async fn pin_reset<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>,
     }
     let held = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key, so there is no recovery key to check."))?.public_key();
     let pepper = held_pepper(pins.pepper(&app, true).await)?;
-    reset(&data_dir(&app)?.join(PIN_FILE), &pins, &pepper, &held, &recovery, &new)
+    let dir = data_dir(&app)?;
+    reset(&dir.join(PIN_FILE), &pins, &pepper, &held, &recovery, &new)?;
+    // a choice that can't be read is kept again as the stricter one, so the new PIN opens things again
+    if confirm_with_at(&dir).is_err() {
+        keep_confirm_with(&dir, ConfirmWith::Pin)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -675,12 +691,16 @@ mod tests {
         }
     }
     fn mock() -> App {
+        mock_with(PinState::with_pepper(pepper()))
+    }
+    /// The same, with the pepper read from (and made in) the platform's store: the test's own memory store here.
+    fn mock_with(pins: PinState) -> App {
         let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
         ctx.config_mut().identifier = format!("computer.parachute.test-pin-{}", hex(&nostr::secp256k1::rand::random::<[u8; 8]>()));
         let app = tauri::test::mock_builder().build(ctx).unwrap();
         app.manage(KeyringState::default());
         app.manage(LevelsState::default());
-        app.manage(PinState::with_pepper(pepper()));
+        app.manage(pins);
         app.manage(KeyState::default());
         let dir = data_dir(app.handle()).unwrap();
         assert!(!dir.exists(), "a test's data folder is its own");
@@ -737,6 +757,54 @@ mod tests {
         assert!(Pin { path: &dir.join(PIN_FILE), state: &app.state::<PinState>(), pepper: PepperRead::Held(pepper()), boot: 0 }.check(Some("4321")).is_ok());
         assert_eq!(pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err().code, "refused");
         assert_eq!(confirm_with_at(&dir).unwrap(), ConfirmWith::Unlock);
+    }
+
+    #[tokio::test]
+    async fn a_passcode_kept_before_is_kept_again_keyed_at_its_first_right_try_on_a_device_with_no_pepper_yet() {
+        let a = mock_with(PinState::default());
+        let (app, dir) = (a.0.handle().clone(), a.1.clone());
+        let (ring, levels) = (app.state::<KeyringState>(), app.state::<LevelsState>());
+        let path = dir.join(PIN_FILE);
+        let scheme = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()["scheme"].clone();
+        // an old 4-character one: until it is seen typed, it counts as short, so it can't confirm alone
+        legacy(&path, "4321");
+        assert!(short(&path).unwrap());
+        // typed right at a gate (then the unlock, which the mock can't show): kept again keyed, and short
+        let e = pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err();
+        assert_eq!(e.code, "unlock");
+        assert_eq!(scheme(), 2);
+        assert!(short(&path).unwrap());
+        assert_eq!(pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err().code, "refused");
+        // an old one of 6+ digits (another device: the unlock cancelled above holds that one off for 5 seconds)
+        let b = mock_with(PinState::default());
+        let (app, path) = (b.0.handle().clone(), b.1.join(PIN_FILE));
+        let (ring, levels) = (app.state::<KeyringState>(), app.state::<LevelsState>());
+        legacy(&path, "24681012");
+        assert!(short(&path).unwrap());
+        let e = pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("24681012".into())).await.unwrap_err();
+        assert_eq!(e.code, "unlock", "{}", e.message);
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(v["scheme"], 2);
+        assert!(!short(&path).unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_choice_shows_as_the_pin_and_the_recovery_key_mends_it() {
+        let a = mock();
+        let (app, dir) = (a.0.handle().clone(), a.1.clone());
+        let k = with_key(&app).await;
+        let (ring, levels, keys, pins) = (app.state::<KeyringState>(), app.state::<LevelsState>(), app.state::<KeyState>(), app.state::<PinState>());
+        std::fs::write(dir.join(CONFIRM_FILE), b"{not json").unwrap();
+        // the status still answers (so the lock's cover and Settings draw), saying the stricter: the PIN
+        let st = crate::levels::levels_status(app.clone(), levels.clone()).await.unwrap();
+        assert_eq!(st.confirm, ConfirmWith::Pin);
+        // every gate refuses meanwhile, the device unlock too
+        assert_eq!(ring.ask(&app, "settings", "x", false, true, "t", "r").await.unwrap_err().code, "storage");
+        // the recovery key sets a PIN and keeps the choice readable, as the PIN
+        pin_reset(app.clone(), keys.clone(), pins.clone(), k.secret_key().to_bech32().unwrap(), "135790".into()).await.unwrap();
+        assert_eq!(confirm_with_at(&dir).unwrap(), ConfirmWith::Pin);
+        let key = Keys::generate().public_key().to_hex();
+        crate::keyring::approvers_add(app.clone(), ring.clone(), levels.clone(), "Uni".into(), key, Some("135790".into())).await.unwrap();
     }
 
     /// A key kept for the mock app (in the test's own memory store: key.rs `store::memory`).

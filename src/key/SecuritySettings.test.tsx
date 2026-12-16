@@ -119,4 +119,16 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     await waitFor(() => expect(calls).toEqual([["reset", "nsec1example", "975310"]]));
     await waitFor(() => expect(within(security()).getByRole("status").textContent).toBe("New PIN kept."));
   });
+
+  it("confirming with the PIN with none kept here (its file gone) offers only the recovery key", async () => {
+    status = { ...status, passcode: false, confirm: "pin" };
+    render(<SecuritySettings join={false} />);
+    const form = await screen.findByRole("form", { name: "Set a new PIN with your recovery key" });
+    // no Set PIN that the PIN gate would refuse: only the recovery key sets one
+    expect(within(security()).queryByRole("button", { name: "Set PIN" })).toBeNull();
+    fireEvent.change(within(form).getByLabelText("Your recovery key"), { target: { value: "nsec1example" } });
+    fireEvent.change(within(form).getByLabelText("New PIN"), { target: { value: "975310" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Set new PIN" }));
+    await waitFor(() => expect(calls).toEqual([["reset", "nsec1example", "975310"]]));
+  });
 });

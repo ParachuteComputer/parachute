@@ -275,11 +275,14 @@ that secret. Where the pepper lives:
 A test seam (`PinState::with_pepper`; and an in-memory key store under `cfg(test)`) keeps unit tests off the real
 store. If the pepper is gone (the store wiped, the app's keys reset), the PIN can't be checked: the gate refuses
 (`pin_lost`) and the person sets a new one with the recovery key. A store that doesn't answer refuses (`storage`);
-nothing ever falls back to an unkeyed check.
+nothing ever falls back to an unkeyed check. A `confirm.json` or PIN file that can't be read refuses every gate, and
+shows in Settings and on the idle lock as the stricter (confirming with a PIN) so their screens still draw; with no
+PIN kept while the PIN confirms, Settings offers only the recovery key, and the reset keeps the choice readable again.
 
 **A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. On its first right try
-it is kept again as scheme 2, marked `short` when it isn't 6 digits or more. A short one can't be made what confirms:
-Settings asks for a PIN of 6 or more first. The level's wire word (`passcode` in `levels.json` and the record's
+at any gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
+isn't 6 digits or more; until that try it counts as short. A short one can't be made what confirms: Settings asks for a
+PIN of 6 or more first. The level's wire word (`passcode` in `levels.json` and the record's
 `levels:v1:`), the command `passcode_set` and the refusal code `passcode` don't change.
 
 **Wrong tries.** 5 free, then a wait of 1 minute that doubles with each wrong one after (2, 4, … up to 24 hours),

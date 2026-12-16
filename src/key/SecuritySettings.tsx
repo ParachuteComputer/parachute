@@ -127,6 +127,10 @@ export default function SecuritySettings({ join }: { join: boolean }) {
         <button type="button" className="quiet-button" onClick={() => { setPending(null); setCode(""); }}>Cancel</button>
       </form>}
       <h4>Parachute PIN</h4>
+      {pin && !status.passcode ? <>
+        <p className="small">This device confirms with a Parachute PIN, and none is kept here now.</p>
+        <PinReset native={native} onDone={() => { setDone("New PIN kept."); void refresh(native); }} />
+      </> : <>
       <p className="small">{status.passcode
         ? status.pin_short ? "Your PIN is from before PINs were 6 digits or more: change it to a longer one." : "Your own PIN, not this device's screen lock. Kept only as a slow hash, tied to this device."
         : "6 digits or more, your own, not this device's screen lock. Kept only as a slow hash, tied to this device."}</p>
@@ -138,6 +142,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       {status.passcode && (forgot
         ? <PinReset native={native} onDone={() => { setForgot(false); setDone("New PIN kept."); void refresh(native); }} onCancel={() => setForgot(false)} />
         : <p className="small"><button type="button" className="link-button" onClick={() => { setError(null); setDone(null); setForgot(true); }}>Forgot your PIN?</button></p>)}
+      </>}
       {done && <p className="small" role="status">{done}</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </section>

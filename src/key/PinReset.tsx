@@ -8,7 +8,7 @@ import { pinInput } from "../shell/pin";
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
 export const PIN_OK = /^\d{6,32}$/;
 
-export default function PinReset({ native, onDone, onCancel }: { native: Pick<Native, "pinReset">; onDone: () => void; onCancel: () => void }) {
+export default function PinReset({ native, onDone, onCancel }: { native: Pick<Native, "pinReset">; onDone: () => void; onCancel?: () => void }) {
   const [recovery, setRecovery] = useState("");
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,7 +24,7 @@ export default function PinReset({ native, onDone, onCancel }: { native: Pick<Na
       <input className="text-input" {...pinInput(false)} aria-label="New PIN" placeholder="New PIN, 6+ digits" value={next} onChange={(e) => setNext(e.target.value)} />
       <div className="row-buttons">
         <button type="submit" className="primary" disabled={busy || !recovery.trim() || !PIN_OK.test(next)}>Set new PIN</button>
-        <button type="button" className="quiet-button" onClick={onCancel}>Cancel</button>
+        {onCancel && <button type="button" className="quiet-button" onClick={onCancel}>Cancel</button>}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </form>

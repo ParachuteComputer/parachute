@@ -27,7 +27,10 @@ export async function withPin<T>(ask: (a: PinAsk) => Promise<string | null>, wha
   for (let i = 0; ; i++) {
     try { return await call(typed); } catch (e) {
       if (codeOf(e) !== ASKS_PIN || i >= 5) throw e;
-      if (typed !== null) wrong = messageOf(e) ?? "That PIN isn't it.";
+      // after a wrong one Rust's words; before any, only a wait still running (Rust's "Too many wrong PINs…")
+      const said = messageOf(e);
+      if (typed !== null) wrong = said ?? "That PIN isn't it.";
+      else if (said?.startsWith("Too many wrong PINs")) wrong = said;
       typed = await ask({ what, wrong });
       if (typed === null) throw { code: PIN_CANCELLED, message: "Cancelled: nothing was done." };
     }

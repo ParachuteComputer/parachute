@@ -33,6 +33,13 @@ describe("withPin", () => {
     await expect(withPin(never, "x", async () => { throw { code: "unlock", message: "cancelled" }; })).rejects.toMatchObject({ code: "unlock" });
     await expect(withPin(async () => null, "x", call)).rejects.toMatchObject({ code: PIN_CANCELLED });
   });
+
+  it("says a wait still running on the first sheet, before anything is typed", async () => {
+    const wait = "Too many wrong PINs. Try again in 4 minutes.";
+    const ask = vi.fn().mockResolvedValueOnce(null);
+    await expect(withPin(ask, "Approve", async () => { throw { code: "passcode", message: wait }; })).rejects.toMatchObject({ code: PIN_CANCELLED });
+    expect(ask.mock.calls[0][0]).toEqual({ what: "Approve", wrong: wait });
+  });
 });
 
 describe("the app's PIN sheet", () => {
