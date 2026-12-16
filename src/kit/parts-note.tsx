@@ -290,9 +290,11 @@ export interface MarkdownLinkProps {
 export type MarkdownLinkRenderer = (props: MarkdownLinkProps) => ReactNode;
 export type MarkdownTokenRenderer = (token: MarkdownTokenMatch) => ReactNode;
 
+/** (a bad escape in the words, `%E0`, stays as written rather than stopping the draw) */
+const decoded = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 function decodeKitHref(href: string): { target: string; kind: "wiki" | "note" | "web" } {
-  if (href.startsWith(WIKI)) return { target: decodeURIComponent(href.slice(WIKI.length)), kind: "wiki" };
-  if (href.startsWith(SHORT)) return { target: decodeURIComponent(href.slice(SHORT.length)), kind: "note" };
+  if (href.startsWith(WIKI)) return { target: decoded(href.slice(WIKI.length)), kind: "wiki" };
+  if (href.startsWith(SHORT)) return { target: decoded(href.slice(SHORT.length)), kind: "note" };
   return { target: href, kind: "web" };
 }
 

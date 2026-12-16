@@ -379,6 +379,12 @@ describe("Kit <Markdown> and <Note>", () => {
     await waitFor(() => expect(btn.textContent).toBe("Couldn't copy"));
   });
 
+  it("a bad percent escape in a kit link is drawn, not a crash", () => {
+    const seen: string[] = [];
+    render(<Markdown text={"[x](#parachute-wikilink:%E0)"} renderLink={({ target, children }) => { seen.push(target); return <span>{children}</span>; }} />);
+    expect(seen).toEqual(["%E0"]);
+  });
+
   it("lets a link drawn by renderLink take its own tap", () => {
     const own = vi.fn();
     const kitTap = vi.fn();
