@@ -39,6 +39,8 @@
     "allow-outbox-blob-get",
     "allow-approval-sign",
     "allow-passcode-set",
+    "allow-pin-confirm-with",
+    "allow-pin-reset",
     "allow-levels-status",
     "allow-levels-raise",
     "allow-levels-lower",
