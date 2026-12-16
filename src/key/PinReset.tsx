@@ -21,7 +21,7 @@ export default function PinReset({ native, onDone, onCancel }: { native: Pick<Na
     <form className="stack pin-reset" aria-label="Set a new PIN with your recovery key" onSubmit={(e) => { e.preventDefault(); reset(); }}>
       <p className="small">Your recovery key sets a new PIN: on paper, or shown by Settings → Back up on another device of yours. This device's own unlock can't.</p>
       <input className="text-input" type="password" aria-label="Your recovery key" placeholder="Your recovery key" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
-      <input className="text-input" {...pinInput(false)} aria-label="New PIN" placeholder="New PIN, 6+ digits" value={next} onChange={(e) => setNext(e.target.value)} />
+      <input {...pinInput(false, "text-input")} aria-label="New PIN" placeholder="New PIN, 6+ digits" value={next} onChange={(e) => setNext(e.target.value)} />
       <div className="row-buttons">
         <button type="submit" className="primary" disabled={busy || !recovery.trim() || !PIN_OK.test(next)}>Set new PIN</button>
         {onCancel && <button type="button" className="quiet-button" onClick={onCancel}>Cancel</button>}

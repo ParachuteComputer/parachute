@@ -154,7 +154,7 @@ test("with Confirm with the Parachute PIN, a card, Approve all and a powerful ca
     await expect(pinSheet).toContainText("Approve 2 of your agent's cards");
     await expect(pinSheet).toContainText("Your PIN");
     await expect(pinSheet).not.toContainText("unlock");
-    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/03-approval-asks-pin.png` });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/03-approval-asks-pin.png`, animations: "disabled" });
     await typePin("000000");
     await expect(pinSheet.getByRole("alert")).toHaveText("That PIN isn't it.");
     await typePin("135790");

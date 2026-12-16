@@ -3,7 +3,7 @@
 // own sheet and calls again with it. Over a running applet the sheet is that screen's (views/ShellSheets.tsx); anywhere
 // else (Settings, taking an approval back, a key trusted) it is this one, mounted once (`PinHost`). The same sheet both
 // ways. Rust checks the PIN; nothing here keeps it.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { nativeNow } from "../services/native";
 import type { LevelsStatus } from "./levelRules";
@@ -57,13 +57,65 @@ export function useLevelsStatus(): LevelsStatus | null {
   return s;
 }
 
-/** The PIN's field: digits on a phone's keyboard, except for one kept from before PINs were digits (`short`). */
-export const pinInput = (short: boolean) => ({ type: "password", inputMode: short ? "text" : "numeric", autoComplete: "off", enterKeyHint: "done" }) as const;
+const PIN_MAX = 32;
+const KEYPAD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
 
-/** A box the PIN this device keeps is typed in: digits on a phone's keyboard once it is known the PIN is digits. */
+const supportsTextSecurity = () => typeof CSS !== "undefined" && Boolean(CSS.supports?.("-webkit-text-security", "disc"));
+/** Touch / coarse-pointer devices (phones, tablets, Daylight): suppress OS keyboard when the on-sheet keypad is active. */
+export const isCoarsePointer = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+
+/** The PIN's field. Digits: `type="tel"` masked with `-webkit-text-security`, since Android's WebView opens its full
+ *  keyboard for a password box whatever its inputMode. A PIN kept from before PINs were digits (`short`), or a browser
+ *  that can't mask a tel box (Firefox): a password box. No `pattern`: it would stop the form without a word. */
+export function pinInput(short: boolean, className?: string) {
+  if (!short && supportsTextSecurity()) {
+    return {
+      type: "tel" as const,
+      inputMode: "numeric" as const,
+      maxLength: PIN_MAX,
+      autoComplete: "off" as const,
+      autoCorrect: "off" as const,
+      spellCheck: false,
+      enterKeyHint: "done" as const,
+      className: className ? `${className} pin-masked` : "pin-masked",
+    };
+  }
+  return {
+    type: "password" as const,
+    inputMode: (short ? "text" : "numeric") as "text" | "numeric",
+    ...(short ? {} : { maxLength: PIN_MAX }),
+    autoComplete: "off" as const,
+    autoCorrect: "off" as const,
+    spellCheck: false,
+    enterKeyHint: "done" as const,
+    ...(className ? { className } : {}),
+  };
+}
+
+/** Crisp 3×4 0–9 keypad for the PIN sheet and idle-lock cover: tap entry without invoking the OS keyboard. */
+export function PinKeypad({ value, onChange, disabled = false }: { value: string; onChange: (next: string) => void; disabled?: boolean }) {
+  const append = (d: string) => { if (!disabled && value.length < PIN_MAX) onChange(value + d); };
+  const backspace = () => { if (!disabled && value.length > 0) onChange(value.slice(0, -1)); };
+  const clear = () => { if (!disabled && value.length > 0) onChange(""); };
+  // keep focus on the PIN input when clicking with a mouse so Enter still submits right after clicking digits
+  const keepFocus = (e: MouseEvent) => e.preventDefault();
+  return (
+    <div className="pin-keypad" role="group" aria-label="PIN keypad">
+      {KEYPAD_DIGITS.map((d) => (
+        <button key={d} type="button" disabled={disabled} onMouseDown={keepFocus} onClick={() => append(d)}>{d}</button>
+      ))}
+      <button type="button" className="pin-key-action" disabled={disabled || !value} onMouseDown={keepFocus} onClick={clear}>Clear</button>
+      <button type="button" disabled={disabled} onMouseDown={keepFocus} onClick={() => append("0")}>0</button>
+      <button type="button" className="pin-key-action pin-key-back" aria-label="Backspace" disabled={disabled || !value} onMouseDown={keepFocus} onClick={backspace}>⌫</button>
+    </div>
+  );
+}
+
+/** A box the PIN this device keeps is typed in: defaults to numeric before `levelsStatus()` resolves so `autoFocus`
+ *  never locks in full-text mode, switching to `text` only when the kept PIN is a legacy `pin_short` passphrase. */
 export function PinField(p: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; className?: string; autoFocus?: boolean }) {
   const s = useLevelsStatus();
-  return <input className={p.className} {...pinInput(!s || s.pin_short)} aria-label={p.label} placeholder={p.placeholder} value={p.value} onChange={(e) => p.onChange(e.target.value)} autoFocus={p.autoFocus} />;
+  return <input {...pinInput(Boolean(s?.pin_short), p.className)} aria-label={p.label} placeholder={p.placeholder} value={p.value} onChange={(e) => p.onChange(e.target.value)} autoFocus={p.autoFocus} />;
 }
 
 /** The sheet the Parachute PIN is typed on: `what` it is for in the shell's words, and with Confirm with the device's
@@ -71,20 +123,37 @@ export function PinField(p: { value: string; onChange: (v: string) => void; labe
 export function PinSheet({ c }: { c: Asking }) {
   const [code, setCode] = useState("");
   const s = useLevelsStatus();
+  const short = Boolean(s?.pin_short);
+  // the keypad once the PIN is known to be digits: a kept letter passcode never meets a keypad with no keyboard
+  const keypad = s !== null && !short;
+  const coarse = isCoarsePointer();
+  const inputProps = pinInput(short, keypad ? "pin-sheet-input" : undefined);
+  const cancel = () => { setCode(""); c.done(null); };
+  const submit = () => { if (!code) return; const x = code; setCode(""); c.done(x); };
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet" role="dialog" aria-modal="true" aria-label="Your Parachute PIN">
+      <section className="sheet pin-sheet" role="dialog" aria-modal="true" aria-label="Your Parachute PIN"
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); cancel(); } }}>
         <h2>Your Parachute PIN</h2>
         <p>{c.what}</p>
-        <form onSubmit={(e) => { e.preventDefault(); if (code) { const x = code; setCode(""); c.done(x); } }}>
+        <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <label className="secret-field">
             <span className="quiet">{s && s.confirm === "unlock" ? "Your PIN, then this device's unlock" : "Your PIN"}</span>
             {/* a wrong PIN: the box again, empty and in focus, the sheet itself staying where it is */}
-            <input key={c.wrong ?? ""} {...pinInput(!s || s.pin_short)} value={code} onChange={(e) => setCode(e.target.value)} autoFocus aria-label="Your Parachute PIN" />
+            <input
+              key={c.wrong ?? ""}
+              {...inputProps}
+              inputMode={keypad && coarse ? "none" : inputProps.inputMode}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              autoFocus={!coarse}
+              aria-label="Your Parachute PIN"
+            />
           </label>
           {c.wrong && <p className="error" role="alert">{c.wrong}</p>}
+          {keypad && <PinKeypad value={code} onChange={setCode} />}
           <div className="grant-actions">
-            <button type="button" className="quiet-button" onClick={() => { setCode(""); c.done(null); }}>Cancel</button>
+            <button type="button" className="quiet-button" onClick={cancel}>Cancel</button>
             <button type="submit" className="primary" disabled={!code}>Continue</button>
           </div>
         </form>

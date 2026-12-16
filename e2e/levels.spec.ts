@@ -250,7 +250,20 @@ test("Confirm with the Parachute PIN: every gate asks the PIN alone, the idle lo
     await shot("04-forgot-pin");
     await reset.getByRole("button", { name: "Set new PIN" }).click();
     await expect(reset).toHaveCount(0);
-    await locked(page).getByLabel("Your Parachute PIN", { exact: true }).fill("975310");
+    // the new PIN on the cover's own 0–9 keypad (a phone's keyboard stays down): Clear and ⌫ correct a slip
+    const pad = locked(page).getByRole("group", { name: "PIN keypad" });
+    const tap = async (...keys: string[]) => { for (const k of keys) await pad.getByRole("button", { name: k, exact: true }).click(); };
+    await expect(locked(page).getByLabel("Your Parachute PIN", { exact: true })).toHaveAttribute("inputmode", "none");
+    await tap("4", "4", "Clear", "9", "7", "5", "3", "1", "8", "Backspace", "0");
+    await expect(locked(page).getByLabel("Your Parachute PIN", { exact: true })).toHaveValue("975310");
+    await shot("05-idle-lock-keypad");
+    if (process.env.SHOTS) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await shot("05b-idle-lock-keypad-390-dark");
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.setViewportSize(phone.viewport);
+    }
     await locked(page).getByRole("button", { name: "Unlock" }).click();
     await expect(locked(page)).toHaveCount(0);
 

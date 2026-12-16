@@ -13,7 +13,7 @@ import { nativeNow, type Native } from "../services/native";
 import { homeVault } from "./frameSource";
 import { useSettings } from "./homeSettings";
 import { liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
-import { pinInput } from "./pin";
+import { isCoarsePointer, pinInput, PinKeypad } from "./pin";
 import PinReset from "../key/PinReset";
 
 const TOUCH_EVERY_MS = 30_000;
@@ -98,6 +98,9 @@ function IdleLock({ native }: { native: Native }) {
 
   if (!locked || !status) return null;
   const pin = status.confirm === "pin";
+  const keypad = !status.pin_short;
+  const coarse = isCoarsePointer();
+  const inputProps = pinInput(status.pin_short, keypad ? "text-input pin-sheet-input" : "text-input");
   const unlock = () => {
     setError(null);
     setAsking(true);
@@ -114,8 +117,18 @@ function IdleLock({ native }: { native: Native }) {
         <p className="quiet">Untouched for {min === 1 ? "a minute" : min < 60 ? `${min} minutes` : min === 60 ? "an hour" : `${Math.round(min / 60)} hours`}.</p>
         {pin ? (forgot
           ? <PinReset native={native} onDone={() => { setForgot(false); setError(null); }} onCancel={() => setForgot(false)} />
-          : <form className="stack" onSubmit={(e) => { e.preventDefault(); if (code) unlock(); }}>
-            <input className="text-input" {...pinInput(status.pin_short)} aria-label="Your Parachute PIN" placeholder="Your Parachute PIN" value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+          : <form className="stack idle-lock-pin" onSubmit={(e) => { e.preventDefault(); if (code && !asking) unlock(); }}>
+            <input
+              {...inputProps}
+              inputMode={keypad && coarse ? "none" : inputProps.inputMode}
+              aria-label="Your Parachute PIN"
+              placeholder="Your Parachute PIN"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              readOnly={asking}
+              autoFocus={!(keypad && coarse)}
+            />
+            {keypad && <PinKeypad value={code} onChange={setCode} disabled={asking} />}
             <button type="submit" className="primary" disabled={asking || !code}>Unlock</button>
             <button type="button" className="link-button" onClick={() => { setError(null); setForgot(true); }}>Forgot your PIN?</button>
           </form>)

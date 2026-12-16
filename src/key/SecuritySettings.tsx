@@ -89,7 +89,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
   const rows = showJoin ? ROWS : ROWS.filter((r) => r.key !== "join");
   // with the PIN, the two levels that confirm ask the same: one choice, pressed for either
   const choicesOf = (r: Row) => (pin ? r.choices.filter((c) => c !== (shown[r.key] === "passcode" ? "unlock" : "passcode")) : r.choices);
-  const pinField = (label: string) => <input className="text-input" {...pinInput(status.pin_short)} aria-label={label} placeholder="PIN" value={code} onChange={(e) => setCode(e.target.value)} />;
+  const pinField = (label: string) => <input {...pinInput(status.pin_short, "text-input")} aria-label={label} placeholder="PIN" value={code} onChange={(e) => setCode(e.target.value)} />;
   return (
     <section className="card" aria-labelledby="s-security">
       <h3 id="s-security">Security</h3>
@@ -136,8 +136,8 @@ export default function SecuritySettings({ join }: { join: boolean }) {
         ? status.pin_short ? "Your PIN is from before Parachute PINs. If it is shorter than 6 digits, change it to a longer one before it confirms alone." : "Your own PIN, not this device's screen lock. Kept only as a slow hash, tied to this device."
         : "6 digits or more, your own, not this device's screen lock. Kept only as a slow hash, tied to this device."}</p>
       <form className="row-buttons" onSubmit={(e) => { e.preventDefault(); setPin(); }}>
-        {status.passcode && <input className="text-input" {...pinInput(status.pin_short)} aria-label="Your PIN now" placeholder="PIN now" value={old} onChange={(e) => setOld(e.target.value)} />}
-        <input className="text-input" {...pinInput(false)} aria-label="New PIN" placeholder={status.passcode && !pin ? "New (empty: none)" : "New PIN, 6+ digits"} value={next} onChange={(e) => setNext(e.target.value)} />
+        {status.passcode && <input {...pinInput(status.pin_short, "text-input")} aria-label="Your PIN now" placeholder="PIN now" value={old} onChange={(e) => setOld(e.target.value)} />}
+        <input {...pinInput(false, "text-input")} aria-label="New PIN" placeholder={status.passcode && !pin ? "New (empty: none)" : "New PIN, 6+ digits"} value={next} onChange={(e) => setNext(e.target.value)} />
         <button type="submit" className="quiet-button" disabled={status.passcode ? !old || (next ? !nextOk : pin) : !nextOk}>{status.passcode ? (next || pin ? "Change PIN" : "Remove PIN") : "Set PIN"}</button>
       </form>
       {status.passcode && (forgot
