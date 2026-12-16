@@ -317,8 +317,10 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
 - **Save** (`save`): `app.save(name, bytes, type)`: Android MediaStore Downloads; desktop the Downloads folder, a free
   name. At most 25 MB.
 - **Attach** (`attach`): `app.pick({accept, multiple})` shows the shell's own file picker; the applet gets the files the
-  person picked (`{name, type, bytes}`, at most 25 MB each). With `bytes: false` it gets no bytes: `{name, type, size,
-  file}`, `file` a handle only the shell resolves (up to 2 GB), for `vault.upload` ([UPLOADS.md](UPLOADS.md)).
+  person picked (`{name, type, bytes}`, at most 25 MB each; 200 MB for sound or video, or an open pick, in an applet that
+  declared `media` on a relay, for `services.upload`: 3 hours of 128 kbps AAC is about 173 MB). With
+  `bytes: false` it gets no bytes: `{name, type, size, file}`, `file` a handle only the shell resolves (up to 2 GB),
+  for `vault.upload` ([UPLOADS.md](UPLOADS.md)).
 - **Storage** (`storage`): `storage.get(key)` / `storage.set(key, value)`, kept by the shell per applet on this device,
   256 KB in all; a value goes as JSON text in bytes (`params.bytes`, read only once it is within the 256 KB), so one
   call keeps a whole list. Why not the two places that already keep an applet's state: drafts are written at every pause in

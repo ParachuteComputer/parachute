@@ -847,4 +847,25 @@ describe("files: the bytes as the applet gives them; cleaning is its own call (T
     expect(clean).toBeInstanceOf(ArrayBuffer);
     expect([...new Uint8Array(clean)]).toEqual([...bytes.slice(2)]);
   });
+
+  it("allows media uploads and cleanImage up to 200 MB while refusing over 200 MB and keeping http fetch capped at 25 MB", async () => {
+    const n = native();
+    let uploadedLen = 0;
+    n.upload = async (_s, _v, body) => { uploadedLen = body.length; return {}; };
+    n.cleanImage = async (body) => body;
+    const httpSvc: Service = { id: "mail", kind: "http", url: "https://mail.example/mail/", auth: "nip98" };
+    const { b } = setup(n, [{ ...relay, media: true }, httpSvc]);
+    // 26 MB (> 25 MB FILE_MAX, well within 200 MB MEDIA_FILE_MAX) succeeds on cleanImage & upload
+    const over25 = new ArrayBuffer(26 * 1024 * 1024);
+    const cleaned = await b.cleanImage({ bytes: over25 });
+    expect(cleaned.byteLength).toBe(26 * 1024 * 1024);
+    await b.upload({ service: "rooms", bytes: over25, type: "audio/mp4" });
+    expect(uploadedLen).toBeGreaterThan(0);
+    // > 200 MB is refused cleanly before encoding
+    const over200 = new ArrayBuffer(200 * 1024 * 1024 + 1);
+    await expect(b.cleanImage({ bytes: over200 })).rejects.toMatchObject({ code: "too_large", message: "at most 200 MB" });
+    await expect(b.upload({ service: "rooms", bytes: over200, type: "audio/mp4" })).rejects.toMatchObject({ code: "too_large", message: "at most 200 MB" });
+    // http fetch remains capped at 25 MB
+    await expect(b.fetch({ service: "mail", path: "send", method: "POST", body: over25 })).rejects.toMatchObject({ code: "too_large", message: "at most 25 MB" });
+  });
 });

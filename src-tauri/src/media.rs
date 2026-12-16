@@ -46,11 +46,10 @@ fn damaged() -> Error {
 const MAX_VIDEO_BYTES: u64 = 500 * 1024 * 1024;
 /// Opus in WebM or Ogg goes the relay's file path (its `max_file_bytes`).
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
-/// Moving pictures (our relay's patch; stock Buzz takes 600 s).
-const MAX_VIDEO_SECONDS: f64 = 3_600.0;
-/// Sound beside a still frame, as stock Buzz measures it: the frame's length, against its video limit (600 s). Our
-/// relay takes longer; this holds to the stricter one.
-const MAX_AUDIO_SECONDS: f64 = 600.0;
+/// Moving pictures (matches `BUZZ_MAX_VIDEO_DURATION_SECS=10800`; stock Buzz default is 600 s).
+const MAX_VIDEO_SECONDS: f64 = 10_800.0;
+/// Sound beside a still frame: measured by the still frame's length against the relay's video duration limit (3 hours).
+const MAX_AUDIO_SECONDS: f64 = 10_800.0;
 /// Opus in WebM or Ogg (the Opus patch's limit).
 const MAX_OPUS_SECONDS: f64 = 10_800.0;
 const MAX_VIDEO_WIDTH: u32 = 3840;

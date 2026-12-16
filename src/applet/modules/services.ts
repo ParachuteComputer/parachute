@@ -18,9 +18,9 @@ export function createServicesModule(broker: () => Promise<Broker | null>, why: 
       // the native side fails with {code, message} (native.ts NativeError): its refusals are the applet's to hear
       if (e && typeof e === "object" && !(e instanceof Error) && typeof (e as { code?: unknown }).code === "string") {
         const { code, message } = e as { code: string; message?: string };
-        throw new ContractError(code === "not_granted" ? ERROR_CODES.notGranted : code === "out_of_scope" || code.startsWith("hub_") ? ERROR_CODES.outOfScope : ERROR_CODES.failed, String(message ?? code).slice(0, 300));
+        throw new ContractError(code === "not_granted" ? ERROR_CODES.notGranted : code === "too_large" ? ERROR_CODES.tooLarge : code === "out_of_scope" || code.startsWith("hub_") ? ERROR_CODES.outOfScope : ERROR_CODES.failed, String(message ?? code).slice(0, 300));
       }
-      if (e instanceof BrokerError) throw new ContractError(e.code === "not_granted" ? ERROR_CODES.notGranted : e.code === "out_of_scope" ? ERROR_CODES.outOfScope : e.code === "bad_params" ? ERROR_CODES.badParams : ERROR_CODES.failed, e.message);
+      if (e instanceof BrokerError) throw new ContractError(e.code === "not_granted" ? ERROR_CODES.notGranted : e.code === "out_of_scope" ? ERROR_CODES.outOfScope : e.code === "bad_params" ? ERROR_CODES.badParams : e.code === "too_large" ? ERROR_CODES.tooLarge : ERROR_CODES.failed, e.message);
       throw new ContractError(ERROR_CODES.failed, e instanceof Error ? e.message.slice(0, 300) : "it failed");
     }
   };
