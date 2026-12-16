@@ -480,6 +480,18 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
     expect(sent).toMatchObject({ done: true, stitch: false });
   });
 
+  it("a stitched file refused for a sign-in or permission (401, 403) isn't taken as too big: the send fails, to be tried again", async () => {
+    for (const status of [401, 403]) {
+      const h = hub();
+      h.io.put = async () => { throw Object.assign(new Error("no"), { status }); };
+      let last: Sent | null = null;
+      await expect(sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { last = s; },
+        { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true, patient: false })).rejects.toThrow();
+      expect((last as Sent | null)?.stitch).toBeUndefined();
+      expect(h.attached).toEqual([]);
+    }
+  });
+
   it("refused for its size (413), the stitched file isn't sent a second time as the archival whole", async () => {
     const h = hub();
     const put = h.io.put;

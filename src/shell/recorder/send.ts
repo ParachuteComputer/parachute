@@ -41,9 +41,9 @@ export const pendingMark = (n: number) => `_Transcript pending (part ${n + 1})._
 /** What the hub writes there when a part's words couldn't be made (its retry needs the part on the record). */
 export const unavailableMark = (n: number) => `_Transcription unavailable (part ${n + 1})._`;
 const EXT: Record<string, string> = { "audio/ogg": "ogg", "audio/webm": "webm", "audio/mp4": "m4a" };
-/** A file the hub refuses (413 for its size, or another 4xx that isn't a sign-in, a timeout or too many): none stored,
- *  the parts stay the recording; anything else (out of reach) fails, to be tried again. */
-const tooBig = (e: unknown): null => { const s = statusOf(e); if (s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429) return null; throw e; };
+/** A file the hub won't take as it is (413 too large; 400 or 415, as a size limit or a door may say it): none stored,
+ *  the parts stay the recording. Anything else fails, to be tried again. */
+const tooBig = (e: unknown): null => { const s = statusOf(e); if (s === 413 || s === 400 || s === 415) return null; throw e; };
 
 export type SendOpts = {
   /** After each part: how many are on the record, of how many. */
