@@ -3,8 +3,9 @@
 # check it went into the login Keychain, add a throwaway hub on loopback (two vaults) as the person's Parachute and sign
 # in to it with the key (the shell lists the key's vaults, the hub's key door, one consent page, back into the app with
 # both vaults: docs/design/ONE-SIGN-IN.md); then check Remove asks this Mac's unlock, take the key out and make a new
-# one; then the same again and pair a key in from a stand-in for the Uni app (examples/pair_send.rs), pasting its link. Run after scripts/mac-smoke.sh
-# installed the app. Needs PARACHUTE_CORE (a parachute-core binary), PAIR_SEND (the built pair_send example) and node.
+# one; then the same again and pair a key in from a stand-in for the Uni app (examples/pair_send.rs), pasting its link.
+# Run after scripts/mac-smoke.sh installed the app. Needs PARACHUTE_CORE (a parachute-core binary), PAIR_SEND (the
+# built pair_send example) and node.
 #   scripts/mac-signin.sh [<folder for screenshots>]
 set -euo pipefail
 # it replaces /Applications/Parachute.app's key in the login Keychain with throwaway ones: CI only, or say so
@@ -28,9 +29,11 @@ to_you() {
 }
 # Remove asks what confirms on this device first (T-765 Phase 2): on a Mac its own unlock, Touch ID or the login
 # password on the system's sheet, which nothing on a runner can answer (this driver reaches only the app's windows). So:
-# Remove, check the unlock is pending (the key stays, the app says no refusal, Remove and Keep still wait), then quit the
+# Remove, check the unlock is pending (macOS's sheet says it is to remove the key, the key stays, the app says no refusal,
+# Remove and Keep still wait), then quit the
 # app (its pending unlock goes with it), take the key out of the Keychain as a person could without the app, and open
-# the app again with none. The Keychain's own clear is cargo's on this runner (key.rs the_mac_keeps_the_key_in_its_keychain).
+# the app again with none. The Keychain's own clear is cargo's on this runner (key.rs
+# the_mac_keeps_the_key_in_its_keychain); the app's Remove finishing end to end is the web e2e's (keyswhen.spec.ts).
 # The refusals the app would say if the unlock failed at once instead of waiting (keyring.rs, key.rs, levels.rs).
 REFUSED='device unlock|Set a password on this Mac|Parachute is locked|can.t be read|unlock failed|timed out'
 remove_key() {
@@ -43,13 +46,17 @@ remove_key() {
   ax dump > "$out/$1-remove-ui.txt" 2>&1 || true
   if grep -E "$REFUSED" "$out/$1-remove-ui.txt"; then fail "Remove was refused at once instead of asking this Mac's unlock"; fi
   ax wait "Keep" 1 || fail "Remove isn't waiting on the unlock"
-  # the system's own sheet, where this driver can see it (its process differs by macOS version): for the log only
-  for p in coreautha SecurityAgent; do "$axbin" "$p" dump 2>/dev/null | grep -i "remove your key" && echo "(the unlock sheet, in $p)"; done || true
+  # the system's own unlock sheet, saying what it is for (coreautha on the runner's macOS; SecurityAgent on older ones)
+  sheet() { for p in coreautha SecurityAgent; do "$axbin" "$p" dump 2>/dev/null | grep -qi "remove your key" && { echo "$p"; return 0; }; done; return 1; }
+  where=$(sheet) || fail "no unlock sheet from macOS says it is to remove the key"
+  echo "(the unlock sheet, in $where)"
   echo "Remove asks this Mac's unlock; unanswered, the key stays in the Keychain"
   pkill -x "$exe" || true
   for _ in $(seq 20); do pgrep -x "$exe" > /dev/null || break; sleep 0.25; done
   if pgrep -x "$exe" > /dev/null; then pkill -9 -x "$exe" || true; sleep 1; fi
   pgrep -x "$exe" > /dev/null && fail "the app didn't quit"
+  for _ in $(seq 20); do sheet > /dev/null || break; sleep 0.25; done
+  sheet > /dev/null && echo "(the unlock sheet outlived the app)"
   # bounded: an item the app made could, on some Macs, ask before another program deletes it
   perl -e 'alarm 20; exec @ARGV' security delete-generic-password -s computer.parachute.app -a nostr-key > /dev/null \
     || fail "the key couldn't be taken out of the Keychain"
