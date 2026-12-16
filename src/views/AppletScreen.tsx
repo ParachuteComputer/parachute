@@ -901,7 +901,7 @@ export default function AppletScreen() {
   const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
     (note, id, o) => (resendRef.current ? resendRef.current(note, id, o) : Promise.reject(new Error("not open"))),
     transcriptionNotice(txReadiness),
-    rec && appletId ? location.pathname + location.search : null);
+    rec && appletId ? location.pathname : null);
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
   const chosen = useRef(chosenFiles());

@@ -21,9 +21,9 @@ describe("kept applets", () => {
     expect(stays(all, "a", 3).map((e) => e.id).sort()).toEqual(["a", "d", "e", "f"]);
     expect(stays(all, "a", 3)).toHaveLength(4);
     // the screen whose quick recorder waits for Send (docked on the shell's line) stays, beyond the KEEP others
-    expect(stays(all, "a", 3, "b").map((e) => e.id).sort()).toEqual(["a", "b", "d", "e", "f"]);
+    expect(stays(all, "a", 3, ["b"]).map((e) => e.id).sort()).toEqual(["a", "b", "d", "e", "f"]);
     // (one that may not be kept running isn't kept for it: its recording is held instead)
-    expect(stays(all, "a", 3, "c").map((e) => e.id).sort()).toEqual(["a", "d", "e", "f"]);
+    expect(stays(all, "a", 3, ["c"]).map((e) => e.id).sort()).toEqual(["a", "d", "e", "f"]);
     // a computer (the tests' browser) keeps 12
     expect(KEEP).toBe(KEEP_DESKTOP);
     const many = Array.from({ length: 20 }, (_, i) => entry(`x${i}`, i));

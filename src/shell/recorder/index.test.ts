@@ -3,7 +3,7 @@
 // answer can't land over a newer one; a recorder that can't be asked five times running is taken as gone; and a line
 // that says Recording keeps being asked (its clock) through a failed ask (REVIEW-claude-2 S4, N2, N3).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { liveNow, refreshLive, setRecorderBackend, startRecording } from "./index";
+import { liveNow, markSheet, refreshLive, setRecorderBackend, sheetControl, sheetRecording, sheetScreens, startRecording, unmarkSheet, type SheetControl } from "./index";
 import type { Live, RecorderBackend } from "./types";
 
 const going = (seq: number, levels: number[]): Live => ({ id: "r1abcdefg", subject: "a", name: "", state: "recording", held: "", seconds: seq / 10, bytes: 0, levels, seq });
@@ -89,5 +89,22 @@ describe("the device's recorder, as the app reads it", () => {
     await started;
     expect(liveNow()).not.toBeNull();
     setRecorderBackend(null);
+  });
+});
+
+// T-804: a sheet that stopped and waits for Send (on the shell's line, its screen kept) isn't lost when another opens
+describe("the quick sheets open", () => {
+  const sheet = (subject: string, stopped: boolean): SheetControl => ({ subject, name: subject, href: `/v/k/a/${subject}`, shown: false, armed: true, sending: false, stopped, failed: false, send: () => {} });
+  it("a second sheet takes the line while it records; when it goes, the first, kept, is there again", () => {
+    const a = markSheet(sheet("a", true));
+    const b = markSheet(sheet("b", false));
+    expect(sheetControl()?.subject).toBe("b");
+    expect(sheetRecording()).toBe("b");
+    expect(sheetScreens()).toEqual(["/v/k/a/a", "/v/k/a/b"]);
+    unmarkSheet(b);
+    expect(sheetControl()?.subject).toBe("a");
+    expect(sheetRecording()).toBeNull();
+    unmarkSheet(a);
+    expect(sheetControl()).toBeNull();
   });
 });

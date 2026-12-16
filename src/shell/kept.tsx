@@ -24,7 +24,7 @@ import AppletScreen from "../views/AppletScreen";
 import { openBundleNow } from "./homeSettings";
 import { keepOf } from "./bundles";
 import { isPhone } from "./device";
-import { sheetControl } from "./recorder";
+import { sheetScreens } from "./recorder";
 
 /** How many applets may stay running while hidden: 6 on a phone, 12 on a computer. Only speed hangs on it now: an
  *  applet that goes keeps what it saved (shell/saved.ts) and starts again where it was. */
@@ -61,9 +61,9 @@ export const useKept = () => useContext(KeptContext);
 const keepHere = () => keepOf(openBundleNow(), KEEP);
 /** The screen whose quick recorder is open (views/DeviceSheets.tsx): kept running (if it may be), it stays while the
  *  recording waits for its Send. */
-const recordingHere = () => { const s = sheetControl(); return s?.href ? appletOf(s.href) : null; };
-export function stays(entries: readonly Entry[], current: string | null, keep = keepHere(), pinned: string | null = recordingHere()): Entry[] {
-  const held = (e: Entry) => e.id === pinned && e.keepable;
+const recordingHere = () => sheetScreens().map(appletOf);
+export function stays(entries: readonly Entry[], current: string | null, keep = keepHere(), pinned: readonly (string | null)[] = recordingHere()): Entry[] {
+  const held = (e: Entry) => pinned.includes(e.id) && e.keepable;
   const hidden = entries.filter((e) => e.id !== current && !held(e) && e.keepable).sort((a, b) => b.at - a.at).slice(0, keep);
   return entries.filter((e) => e.id === current || held(e) || hidden.includes(e));
 }

@@ -155,7 +155,9 @@ function RecorderSheet({ name, subject, max, tell, away: left, href, transcripti
     begun.current = (async () => {
       try {
         // (marked before it goes live: while shown the sheet owns the UI; while away, RecordingLine docks it)
-        mark.current = markSheet({ subject, name, href: href ?? null, shown: !left, armed: armedRef.current, sending: false, stopped: false, failed: false, send: () => void sendRef.current() });
+        // (one mark for this sheet: an effect run twice, as React's strict mode does, leaves no other)
+        if (mark.current) unmarkSheet(mark.current);
+        mark.current = markSheet({ subject, name, href: href ?? null, shown: !left, armed: false, sending: false, stopped: false, failed: false, send: () => void sendRef.current() });
         const l = await startRecording(subject, "");
         id.current = l.id;
         openNow.add(l.id);
@@ -184,7 +186,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, href, transcripti
   // keep the shell's docked recording bar in sync with whether this sheet is on screen and ready to send
   useEffect(() => {
     if (!mark.current) return;
-    updateSheet(mark.current, { name, href: href ?? null, shown: !left, armed, sending, stopped: phase === "stopped", failed: failedSend });
+    // (Send only once it records: before, the sheet's own Send does nothing either)
+    updateSheet(mark.current, { name, href: href ?? null, shown: !left, armed: armed && phase !== "starting" && phase !== "failed", sending, stopped: phase === "stopped", failed: failedSend });
   }, [name, href, left, armed, sending, phase, failedSend]);
 
   const mine = live && id.current && live.id === id.current ? live : null;

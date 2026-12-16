@@ -113,21 +113,36 @@ export type SheetControl = {
   failed: boolean;
   send: () => void;
 };
-let sheet: SheetControl | null = null, token = 0;
+/** Every sheet open now, by its token (one per applet's screen; one stopped waits for Send while another records). */
+const sheets = new Map<number, SheetControl>();
+let token = 0;
+const told = () => { for (const f of [...subs]) f(); };
 /** The subject the quick sheet records under for an applet: its own, apart from the applet's long recordings. */
 export const sheetOf = (subject: string) => `${subject}\u0000sheet`;
-/** Marks a sheet as recording; the token updates or clears only that mark (a sheet opened after it keeps its own). */
-export function markSheet(info: SheetControl): number { sheet = info; for (const f of [...subs]) f(); return ++token; }
+/** Marks a sheet as recording; its token updates or clears only that mark. */
+export function markSheet(info: SheetControl): number { sheets.set(++token, info); told(); return token; }
 export function updateSheet(t: number, patch: Partial<Omit<SheetControl, "subject">>) {
-  if (t !== token || sheet === null) return;
-  if ((Object.keys(patch) as (keyof typeof patch)[]).every((k) => sheet![k] === patch[k])) return;
-  sheet = { ...sheet, ...patch };
-  for (const f of [...subs]) f();
+  const was = sheets.get(t);
+  if (!was || (Object.keys(patch) as (keyof typeof patch)[]).every((k) => was[k] === patch[k])) return;
+  sheets.set(t, { ...was, ...patch });
+  told();
 }
-export function unmarkSheet(t: number) { if (t !== token || sheet === null) return; sheet = null; for (const f of [...subs]) f(); }
+export function unmarkSheet(t: number) { if (sheets.delete(t)) told(); }
+/** The sheet the shell's line speaks for: the one whose recording is going, else the newest not stopped, else the newest. */
+// (the native recorder says a subject with " | " for its NUL: services/shellNative.ts plainSubject)
+const plain = (s: string) => s.replace(/\u0000/g, " | ");
+const recordingSheet = (newest: SheetControl[]) => {
+  const going = liveNow();
+  return newest.find((x) => going && !x.stopped && plain(x.subject) === plain(going.subject)) ?? newest.find((x) => !x.stopped) ?? null;
+};
+export function sheetControl(): SheetControl | null {
+  const newest = [...sheets.values()].reverse();
+  return recordingSheet(newest) ?? newest[0] ?? null;
+}
 /** The subject of the quick sheet recording now (not one stopped and waiting for Send). */
-export const sheetRecording = (): string | null => (sheet && !sheet.stopped ? sheet.subject : null);
-export const sheetControl = (): SheetControl | null => sheet;
+export const sheetRecording = (): string | null => recordingSheet([...sheets.values()].reverse())?.subject ?? null;
+/** The screens of every sheet open now (shell/kept.tsx keeps them while they wait for Send). */
+export const sheetScreens = (): string[] => [...sheets.values()].flatMap((x) => (x.href ? [x.href] : []));
 export const useSheetControl = (): SheetControl | null => useSyncExternalStore(watchLive, sheetControl, sheetControl);
 
 /** Whether a recording here goes on with the screen off and the app in the background. */
