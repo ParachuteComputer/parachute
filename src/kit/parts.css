@@ -82,16 +82,58 @@ div.pa-row { cursor: default; }
 .pa-note p { margin: 0 0 .85em; }
 .pa-note > :first-child, .pa-note > .prose-note > :first-child { margin-top: 0; }
 .pa-note > :last-child, .pa-note > .prose-note > :last-child { margin-bottom: 0; }
-.pa-note ul, .pa-note ol { padding-left: 1.4em; }
-.pa-note a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; cursor: pointer; }
 .pa-note blockquote { margin: var(--gap) 0; padding: 10px 14px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-input) var(--radius-input) 0; background: var(--accent-fill); font-style: italic; color: var(--accent-text); }
-.pa-note blockquote p { margin: 0; }
-.pa-note code, .pa-note pre { font-family: var(--mono); font-size: .88em; }
-.pa-note :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--fill); }
-.pa-note pre { overflow-x: auto; padding: 12px 14px; background: var(--fill); border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); }
-.pa-note table { border-collapse: collapse; } .pa-note td, .pa-note th { padding: 4px 10px; border-bottom: var(--divider-w) solid var(--line); text-align: left; }
-.pa-note :is(td, th):first-child { padding-left: 0; }
-.pa-note img { max-width: 100%; }
+.pa-note hr { margin: calc(var(--gap) * 1.4) 0; border: 0; border-top: var(--divider-w) solid var(--line); }
+.pa-note pre, .pa-note .sr-code-block > pre { padding: 12px 14px; }
+
+/* Markdown (parts-note.tsx): the same markdown in a message, a comment, a card; sans, set tighter */
+.pa-markdown { font: 400 var(--fs-body)/1.55 var(--sans); color: var(--ink); overflow-wrap: anywhere; max-width: 100%; min-width: 0; }
+.pa-markdown h1 { margin: .8em 0 .35em; font: 650 var(--fs-head)/1.25 var(--sans); letter-spacing: -.01em; }
+.pa-markdown h2 { margin: .7em 0 .3em; font: 600 var(--fs-lead)/1.3 var(--sans); }
+.pa-markdown h3 { margin: .6em 0 .25em; font: 600 var(--fs-body)/1.35 var(--sans); }
+.pa-markdown :is(h4, h5, h6) { margin: .5em 0 .2em; font: 600 var(--fs-label)/1.3 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-markdown p { margin: 0 0 .65em; color: inherit; }
+.pa-markdown > .prose-note > :first-child { margin-top: 0; }
+.pa-markdown > .prose-note > :last-child { margin-bottom: 0; }
+.pa-markdown blockquote { margin: .6em 0; padding: 6px 12px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-input) var(--radius-input) 0; background: var(--accent-fill); color: var(--accent-text); }
+.pa-markdown hr { margin: .9em 0; border: 0; border-top: var(--divider-w) solid var(--line); }
+.pa-markdown pre, .pa-markdown .sr-code-block > pre { padding: 10px 12px; }
+.pa-markdown table { margin: .6em 0; font-size: var(--fs-small); }
+.pa-markdown-compact { line-height: 1.48; }
+.pa-markdown-compact h1 { margin: .65em 0 .25em; font: 650 1.14em/1.3 var(--sans); }
+.pa-markdown-compact h2 { margin: .55em 0 .2em; font: 600 1.06em/1.3 var(--sans); }
+.pa-markdown-compact h3 { margin: .45em 0 .15em; font: 600 1em/1.35 var(--sans); }
+.pa-markdown-compact p { margin: 0 0 .45em; }
+.pa-markdown-compact blockquote { margin: .45em 0; padding: 4px 10px; }
+.pa-markdown-compact .sr-code-block { margin: .45em 0; }
+.pa-markdown-compact hr { margin: .65em 0; }
+
+/* what both draw alike: lists keep their levels, code and tables scroll in their own frame */
+:is(.pa-note, .pa-markdown) ul, :is(.pa-note, .pa-markdown) ol { margin: .5em 0; padding-left: 1.4em; }
+:is(.pa-note, .pa-markdown) ul { list-style-type: disc; }
+:is(.pa-note, .pa-markdown) ul ul { list-style-type: circle; }
+:is(.pa-note, .pa-markdown) ul ul ul { list-style-type: square; }
+:is(.pa-note, .pa-markdown) ol { list-style-type: decimal; }
+:is(.pa-note, .pa-markdown) li :is(ul, ol) { margin: .2em 0 0; }
+:is(.pa-note, .pa-markdown) li { min-width: 0; }
+:is(.pa-note, .pa-markdown) li + li { margin-top: .2em; }
+:is(.pa-note, .pa-markdown) ul.contains-task-list { list-style-type: none; padding-left: .25em; }
+:is(.pa-note, .pa-markdown) li.task-list-item { list-style-type: none; }
+:is(.pa-note, .pa-markdown) li.task-list-item > input[type="checkbox"] { margin: 0 .45em 0 0; vertical-align: middle; }
+:is(.pa-note, .pa-markdown) a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; cursor: pointer; }
+:is(.pa-note, .pa-markdown) blockquote p { margin: 0; }
+:is(.pa-note, .pa-markdown) :is(code, pre) { font-family: var(--mono); font-size: .88em; }
+:is(.pa-note, .pa-markdown) :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--fill); }
+:is(.pa-note, .pa-markdown) pre { overflow-x: auto; max-width: 100%; box-sizing: border-box; background: var(--fill); border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); }
+:is(.pa-note, .pa-markdown) pre > code { display: block; white-space: pre; overflow-wrap: normal; word-break: normal; }
+:is(.pa-note, .pa-markdown) .sr-code-block > pre { margin: 0; border: 0; border-radius: 0; background: transparent; }
+:is(.pa-note, .pa-markdown) table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+:is(.pa-note, .pa-markdown) :is(td, th) { padding: 4px 10px; border-bottom: var(--divider-w) solid var(--line); text-align: left; }
+:is(.pa-note, .pa-markdown) :is(td, th):first-child { padding-left: 0; }
+:is(.pa-note, .pa-markdown) img { max-width: 100%; }
+.pa-markdown-compact :is(ul, ol) { margin: .35em 0; padding-left: 1.35em; }
+.pa-markdown-compact li :is(ul, ol) { margin: .15em 0 0; }
+.pa-markdown-compact li + li { margin-top: .15em; }
 
 /* Link and Linked (links.tsx) */
 .pa-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; -webkit-touch-callout: none; }

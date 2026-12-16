@@ -3,8 +3,16 @@ export {
   type MarkdownViewProps,
   type LinkComponent,
   type LinkComponentProps,
+  type RenderLinkProps,
   rehypeSourceLines,
 } from "./MarkdownView.js";
+export {
+  isSafeHref,
+  remarkInlineTokens,
+  type InlineTokenRule,
+  type InlineTokenResolution,
+  type InlineTokenMatch,
+} from "./remark-inline-tokens.js";
 export {
   remarkWikilinks,
   type WikilinkResolver,

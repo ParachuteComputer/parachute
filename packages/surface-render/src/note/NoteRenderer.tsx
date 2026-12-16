@@ -73,6 +73,14 @@ export interface NoteRendererProps
       | "vaultUrl"
       | "components"
       | "breaks"
+      | "compact"
+      | "copyCode"
+      | "onCopy"
+      | "onLinkClick"
+      | "renderLink"
+      | "allowProtocols"
+      | "inlineTokens"
+      | "renderToken"
       | "remarkPlugins"
       | "rehypePlugins"
     > {
@@ -94,6 +102,12 @@ export interface NoteRendererProps
    */
   rich?: boolean;
 }
+
+/** A rich note's Copy where the surface gives no `onCopy`: the browser's clipboard, as MarkdownView's own default. */
+const browserCopy = (code: string) =>
+  typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function"
+    ? navigator.clipboard.writeText(code).then(() => true, () => false)
+    : false;
 
 /**
  * Format dispatcher: picks the right renderer from the note's path extension
@@ -148,6 +162,7 @@ export function NoteRenderer({
             vaultUrl={markdownProps.vaultUrl}
             onNavigate={onNavigate}
             openLink={openLink}
+            onCopy={markdownProps.copyCode === false ? undefined : (markdownProps.onCopy ?? browserCopy)}
             onSave={onSave}
             calm={calm}
             units={units}

@@ -156,6 +156,8 @@ describe("which frame kit an applet gets", () => {
   it("the note renderer only for code that imports Note (by name, or the whole kit)", async () => {
     const { usesNote } = await import("./code");
     expect(usesNote('import { Note, vault } from "parachute";')).toBe(true);
+    expect(usesNote('import { Markdown, vault } from "parachute";')).toBe(true);
+    expect(usesNote("import {\n  List,\n  Markdown,\n} from 'parachute'")).toBe(true);
     expect(usesNote("import {\n  List,\n  Note,\n} from 'parachute'")).toBe(true);
     expect(usesNote('import * as P from "parachute";')).toBe(true);
     expect(usesNote('import P from "parachute";')).toBe(true);

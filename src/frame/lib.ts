@@ -21,7 +21,7 @@ export { Fields, Table } from "../kit/parts-data";
 export { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../kit/screen";
 export { when } from "../kit/when";
 export { Drawer } from "../kit/drawer";
-export { Note } from "../kit/parts-note";
+export { Markdown, Note } from "../kit/parts-note";
 export { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../kit/attachments";
 export { pinApplet, readerFor, startApplet, useApplets, useDefaults, useHome, useShownAgain, useVault, useVaultQuery, useVaults } from "./data";
 export { call } from "./bridge";

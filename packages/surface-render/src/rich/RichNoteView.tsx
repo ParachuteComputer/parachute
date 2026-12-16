@@ -20,6 +20,8 @@ export interface RichNoteViewProps {
    *  the kit keeps). An app webview should pass its platform opener; without
    *  it the kit uses an ordinary `target=_blank` link. */
   openLink?: (href: string) => void;
+  /** With it, each code block has its language and a Copy button (as `MarkdownView`'s `onCopy`). */
+  onCopy?: (code: string, language?: string) => unknown;
   /** Auth'd blob fetcher for the note's own attachments (`/api/storage/…`).
    *  It is only ever asked for a URL that passes
    *  `isVaultStorageUrl(src, vaultUrl)`; nothing else is fetched. */
@@ -66,6 +68,7 @@ export function RichNoteView(props: RichNoteViewProps) {
     note.id ?? note.path ?? "",
     resolve ? "r" : "",
     openLink ? "l" : "",
+    props.onCopy ? "c" : "",
     onSave ? "s" : "",
     fetchBlob ? "b" : "",
     units ?? "",
@@ -130,6 +133,7 @@ function RichNoteMount({ note, doc, className = "rich-note", ...hooks }: RichNot
       };
     }
     if (h.openLink) host.openLink = (href) => latest.current.openLink?.(href);
+    if (h.onCopy) host.copy = (code, language) => latest.current.onCopy?.(code, language);
     if (h.onSave) {
       host.save = (content, patch) => {
         const save = latest.current.onSave;

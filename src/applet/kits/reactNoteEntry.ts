@@ -1,9 +1,9 @@
-// The React kit with the note renderer (`virtual:react-note-kit`): what an applet that imports `Note` gets.
+// The React kit with the note renderer (`virtual:react-note-kit`): what an applet that imports `Note` or `Markdown` gets.
 import { Card, Choice, Days, Empty, Field, List, Said, useSaved } from "../../kit/parts";
 import { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../../kit/screen";
 import { when } from "../../kit/when";
 import { Fields, Table } from "../../kit/parts-data";
-import { Note } from "../../kit/parts-note";
+import { Markdown, Note } from "../../kit/parts-note";
 import { useTheme } from "../../kit/useTheme";
 import { Drawer } from "../../kit/drawer";
 import { Link, Linked, link } from "../../kit/links";
@@ -13,4 +13,4 @@ import { useQueued } from "../../kit/queued";
 import { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../../kit/attachments";
 import { setModules } from "./modules";
 
-setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Markdown, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });

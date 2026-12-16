@@ -634,6 +634,17 @@ declare module "parachute" {
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). `onView`: open a stored file in the shared viewer. */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note (false: drawn as not there yet) */ linkExists?: (target: string) => boolean; fetchBlob?: (src: string) => Promise<Blob>; onView?: (src: string, among?: readonly string[]) => unknown }): ReactNode;
+  /** Safe prose-only inline token rule (e.g. `@mentions`) passed to `<Markdown tokens={…} />`. `resolve`'s `href`: http(s), mailto,
+   *  tel or relative (a `<vault>:<ULID>` is the kit's own); another scheme is dropped, and `renderToken` gets the token without it. */
+  export interface MarkdownToken { kind: string; pattern: RegExp; resolve?: (match: RegExpExecArray) => { label?: string; href?: string; className?: string } | null }
+  /** Token match passed to `<Markdown renderToken />`. */
+  export interface MarkdownTokenMatch { kind: string; raw: string; label: string; href?: string }
+  /** Link render callback for `<Markdown renderLink={…} />` (safe hrefs only). */
+  export type MarkdownLinkRenderer = (link: { href: string; target: string; kind: "wiki" | "note" | "web"; className?: string; children: ReactNode }) => ReactNode;
+  /** Token render callback for `<Markdown renderToken={…} />`. */
+  export type MarkdownTokenRenderer = (token: MarkdownTokenMatch) => ReactNode;
+  /** Lightweight GFM/CommonMark markdown for chat, cards, and feeds (level 21). `compact` tightens spacing and headings; fenced code blocks include language header + Copy; `onLink`/`renderLink` and `tokens`/`renderToken` customize links and `@mentions` safely. */
+  export function Markdown(props: { text: string; compact?: boolean; breaks?: boolean; copyCode?: boolean; /** the note it is in: a [[wikilink]] resolves from there */ path?: string; onLink?: (target: string) => void; /** with onLink: does a [[wikilink]]'s target lead to a note */ linkExists?: (target: string) => boolean; renderLink?: MarkdownLinkRenderer; tokens?: readonly MarkdownToken[]; renderToken?: MarkdownTokenRenderer; className?: string }): ReactNode;
   /** Reactive hook reading the normalized attachments on a record (`vault.attachments`, level 19). */
   export function useAttachments(recordId: string | null | undefined): [Attachment[], { ready: boolean; error: unknown; reload(): Promise<void> }];
   /** Renders all attachments on a record, deduping any already drawn inline by a `<Note id={record} />` on the same screen (level 19). */

@@ -166,10 +166,12 @@ test("a long design note reads calmly: tables and code scroll in their frame, ne
 
   // Copy on the code block puts the code (and only the code) on the clipboard
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const copy = a.getByRole("button", { name: "Copy code" });
+  // (the kit Note's own, in the code block's header with its language, T-805)
+  const copy = a.locator(".pa-note .sr-code-copy");
   await expect(copy).toHaveCount(1);
+  await expect(copy).toHaveAccessibleName("Copy code");
   await copy.click();
-  await expect(vaultUi(page).getByText("Copied.")).toBeVisible();
+  await expect(copy).toHaveText("Copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
 
   // a file its words don't show is listed under it, with what it is and its size

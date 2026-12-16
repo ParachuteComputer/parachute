@@ -23,6 +23,8 @@ export interface Host {
   save?(content: string, patch: Patch): Promise<{ updatedAt?: string } | void>;
   openNote?(target: string): void;
   openLink?(href: string): void;
+  /** With it, a code block has a header: its language and a Copy button, which hands it the code (false: not copied). */
+  copy?(code: string, language?: string): unknown;
   /** The image's src as markdown-it normalises it (URL-encoded: `crème.jpg` arrives as `cr%C3%A8me.jpg`; the same
    *  string a markdown host gets), less its `#fragment` → a blob: or data:image/ URL. Asked once per src per view; after a rejection or an unsafe answer, again on the next draw.
    *  Asked only when, read at every level of a lenient decode (each valid `%XX` below `%80` alone, a stray `%` kept) to a

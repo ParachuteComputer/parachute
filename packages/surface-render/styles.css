@@ -108,4 +108,109 @@ span.wikilink-unresolved {
   display: block;
   overflow-x: auto;
 }
+
+/* ── Fenced code block header + Copy button (MarkdownView) ─────────────────
+ * Uses Parachute derived theme tokens with neutral fallbacks so Light, Dark,
+ * and Daylight contrast hold automatically with zero per-theme overrides.
+ */
+.sr-code-block {
+  margin: 0.75em 0;
+  max-width: 100%;
+  min-width: 0;
+  border: var(--border-w, 1px) solid var(--sr-code-border, var(--field-border, rgba(127, 127, 127, 0.25)));
+  border-radius: var(--radius-input, 8px);
+  background: var(--sr-code-bg, var(--fill, rgba(127, 127, 127, 0.08)));
+  overflow: hidden;
+}
+.sr-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: var(--divider-w, 1px) solid var(--sr-code-border, var(--line, rgba(127, 127, 127, 0.2)));
+  font-family: var(--sans, system-ui, sans-serif);
+  font-size: var(--fs-label, 0.78em);
+  color: var(--sr-muted-fg, var(--ink-muted, #6b7280));
+}
+.sr-code-lang {
+  font-family: var(--mono, monospace);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sr-code-spacer {
+  flex: 1 1 auto;
+}
+.sr-code-copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: var(--border-w, 1px) solid transparent;
+  border-radius: var(--radius-control, 6px);
+  background: transparent;
+  color: var(--sr-muted-fg, var(--ink-muted, #6b7280));
+  font: 500 var(--fs-label, 0.85em)/1.2 var(--sans, system-ui, sans-serif);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sr-code-copy:hover {
+    color: var(--ink, inherit);
+    background: var(--tint, rgba(127, 127, 127, 0.12));
+    border-color: var(--line, rgba(127, 127, 127, 0.2));
+  }
+}
+.sr-code-copy:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+.sr-code-copy[data-copied="true"] {
+  color: var(--accent, inherit);
+  border-color: var(--accent, currentColor);
+}
+.sr-code-copy[data-copied="false"] {
+  color: var(--danger, inherit);
+}
+@media (pointer: coarse) {
+  .sr-code-copy {
+    min-height: 36px;
+    padding: 4px 10px;
+  }
+}
+.sr-code-block > pre {
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.sr-code-block > pre > code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  tab-size: 2;
+}
+
+/* ── Unsafe links and inline tokens (MarkdownView) ──────────────────────── */
+.sr-unsafe-link {
+  color: inherit;
+  text-decoration: none;
+}
+.sr-token {
+  font: inherit;
+}
 }

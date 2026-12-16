@@ -1749,8 +1749,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
                   // a [[name]] of no note here yet: said, not a tap that does nothing
                   toast(`No note named “${target}” yet.`);
                 }} /> : canEdit && !deleted ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
-              {!deleted && !fmt && <ReadingExtras root={words} body={pendingChange?.body ?? r.body ?? ""} files={files}
-                copy={canCopy ? (text) => (app as { copy(t: string): Promise<boolean> }).copy(text).then((ok) => toast(ok ? "Copied." : "Couldn't copy it."), () => toast("Couldn't copy it.")) : undefined} />}
+              {!deleted && !fmt && <ReadingExtras root={words} body={pendingChange?.body ?? r.body ?? ""} files={files} />}
             </div>
             {!deleted && !fmt && drawsPictures && <AttachedPictures pictures={pics.under} fetch={fetchPicture} open={viewPicture} />}
             {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} drawn={drawsPictures} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}

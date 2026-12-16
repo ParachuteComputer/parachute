@@ -166,11 +166,12 @@
 .vlt .words .pa-note :not(pre) > code { padding: 0 4px; border: var(--border-w) solid var(--line); border-radius: 4px; background: var(--fill); overflow-wrap: anywhere; }
 .vlt .words .pa-note a { text-decoration-thickness: 1px; }
 
-/* code: the frame holds still, the code scrolls inside it; Copy sits in its corner */
-.vlt .words .pa-note pre { display: flex; flex-direction: column; margin: var(--gap) 0; padding: 0; overflow: hidden; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--fill); }
+/* code: the frame (the kit's, with its language and Copy) holds still, the code scrolls inside it */
+.vlt .words .pa-note pre { margin: var(--gap) 0; padding: 0; overflow: hidden; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--fill); }
+.vlt .words .pa-note .sr-code-block { margin: var(--gap) 0; border-color: var(--line); }
+.vlt .words .pa-note .sr-code-block > pre { margin: 0; border: 0; border-radius: 0; background: transparent; }
 .vlt .words .pa-note pre > code { display: block; min-width: 0; padding: 12px 16px; overflow-x: auto; font-family: var(--mono); line-height: 1.6; white-space: pre; overflow-wrap: normal; tab-size: 2; }
-.vlt .words .pa-note pre > .code-copy { order: -1; align-self: flex-end; min-height: 32px; margin-bottom: -12px; padding-inline: 12px; font: 500 var(--fs-label) var(--sans); user-select: none; -webkit-user-select: none; }
-@media (pointer: coarse) { .vlt .words .pa-note pre > .code-copy { min-height: 44px; min-width: 44px; } }
+@media (pointer: coarse) { .vlt .words .pa-note .sr-code-copy { min-height: 44px; min-width: 44px; } }
 
 /* a table: its own scroll frame, each column wide enough to read, quiet rules */
 .vlt .words .pa-note table { display: block; max-width: 100%; width: max-content; margin: var(--gap) 0; overflow-x: auto; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); border-collapse: separate; border-spacing: 0; font: 400 var(--fs-small)/1.5 var(--sans); font-variant-numeric: tabular-nums; overflow-wrap: normal; }
