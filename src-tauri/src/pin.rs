@@ -473,13 +473,17 @@ pub async fn passcode_set<R: Runtime>(app: AppHandle<R>, ring: State<'_, Keyring
 pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, with: ConfirmWith, passcode: Option<String>) -> Result<(), Refusal> {
     let passcode = passcode.map(Zeroizing::new);
     let dir = data_dir(&app)?;
+    let path = dir.join(PIN_FILE);
+    // read first: a PIN that can't be read refuses here, never passes as "already so"
+    let kept_pin = read(&path)?;
     if confirm_with_at(&dir)? == with {
         return Ok(());
     }
-    let path = dir.join(PIN_FILE);
     let too_short = || no("refused", "First set a Parachute PIN of 6 digits or more.");
-    // one kept from before the PIN is known short only once typed (the gate below keeps it again, marked)
-    if with == ConfirmWith::Pin && !read(&path)?.is_some_and(|k| k.scheme == 1 || !k.short) {
+    // one kept from before the PIN is known short only once typed (the gate below keeps it again, marked); one typed
+    // short is refused before the unlock is spent on it
+    let typed_short = passcode.as_ref().is_some_and(|p| !new_ok(p));
+    if with == ConfirmWith::Pin && !kept_pin.is_some_and(|k| if k.scheme == 1 { !typed_short } else { !k.short }) {
         return Err(too_short());
     }
     let reason = match with {
@@ -490,7 +494,7 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
     if with == ConfirmWith::Pin {
         match read(&path)? {
             // checked right, but not kept again keyed (the secure store didn't answer): say that, not "too short"
-            Some(k) if k.scheme == 1 => return Err(no("storage", "Your PIN is right, but it couldn't be kept again tied to this device. Try again in a moment.")),
+            Some(k) if k.scheme == 1 => return Err(no("storage", "Your PIN is right, but it couldn't be kept again on this device, so it can't confirm alone yet.")),
             Some(k) if k.short => return Err(too_short()),
             _ => {}
         }
@@ -511,13 +515,12 @@ pub async fn pin_reset<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>,
     let held = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key, so there is no recovery key to check."))?.public_key();
     let pepper = held_pepper(pins.pepper(&app, true).await)?;
     let dir = data_dir(&app)?;
-    // a choice that can't be read is kept again as the stricter one first (so a refusal here changes nothing), and the
-    // new PIN opens things again
+    reset(&dir.join(PIN_FILE), &pins, &pepper, &held, &recovery, &new)?;
+    // the new PIN kept, a choice that can't be read is kept again as the stricter one, so it opens things again
     if confirm_with_at(&dir).is_err() {
-        recovered(&held, &recovery)?;
-        keep_confirm_with(&dir, ConfirmWith::Pin)?;
+        keep_confirm_with(&dir, ConfirmWith::Pin).map_err(|_| no("storage", "Your new PIN is kept, but what confirms here couldn't be. Try again."))?;
     }
-    reset(&dir.join(PIN_FILE), &pins, &pepper, &held, &recovery, &new)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -785,8 +788,10 @@ mod tests {
         // an old 4-character one: until it is seen typed, it counts as short, so it can't confirm alone
         legacy(&path, "4321");
         assert!(short(&path).unwrap());
-        // typed right at a gate (then the unlock, which the mock can't show): kept again keyed, and short
-        let e = pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err();
+        // typed short to make it what confirms: refused before the unlock is spent on it
+        assert_eq!(pin_confirm_with(app.clone(), ring.clone(), levels.clone(), ConfirmWith::Pin, Some("4321".into())).await.unwrap_err().code, "refused");
+        // typed right at another gate (then the unlock, which the mock can't show): kept again keyed, and short
+        let e = passcode_set(app.clone(), ring.clone(), levels.clone(), app.state::<PinState>(), Some("4321".into()), Some("135790".into())).await.unwrap_err();
         assert_eq!(e.code, "unlock");
         assert_eq!(scheme(), 2);
         assert!(short(&path).unwrap());
@@ -830,6 +835,9 @@ mod tests {
         let fresh = app.state::<LevelsState>();
         let st = crate::levels::levels_status(app.clone(), fresh.clone()).await.unwrap();
         assert_eq!((st.confirm, st.passcode), (ConfirmWith::Pin, false));
+        // going back to the unlock it already confirms with is refused, never passed as "already so"
+        let ring = app.state::<KeyringState>();
+        assert_eq!(pin_confirm_with(app.clone(), ring.clone(), fresh.clone(), ConfirmWith::Unlock, Some("000000".into())).await.unwrap_err().code, "storage");
         pin_reset(app.clone(), keys.clone(), pins.clone(), k.secret_key().to_bech32().unwrap(), "135790".into()).await.unwrap();
         let st = crate::levels::levels_status(app.clone(), fresh.clone()).await.unwrap();
         assert_eq!((st.confirm, st.passcode), (ConfirmWith::Unlock, true));

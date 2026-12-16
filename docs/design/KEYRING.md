@@ -277,7 +277,7 @@ store. If the pepper is gone (the store wiped, the app's keys reset), the PIN ca
 (`pin_lost`) and the person sets a new one with the recovery key. A store that doesn't answer refuses (`storage`);
 nothing ever falls back to an unkeyed check. A `confirm.json` or PIN file that can't be read refuses every gate, and
 shows in Settings and on the idle lock as confirming with a PIN with none kept, so their screens still draw and offer
-the recovery key; its reset mends both files (`confirm.json` kept as the PIN, after the recovery key checks). A device
+the recovery key; its reset mends both (the new PIN first, then `confirm.json` kept as the PIN). A device
 with no key held has no recovery key to check: there, a PIN lost while the PIN confirms means signing out and in again.
 
 **A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. On its first right try
