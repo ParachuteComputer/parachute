@@ -24,6 +24,15 @@ export const RULE_TEXT = {
 const CALLOUTS = ['note', 'tip', 'important', 'warning', 'caution'];
 const FACT_LINE = /^(tags|source|servings|serves|yield|time|date|type|category|categories):\s+\S/i;
 
+/** A path's last part that is an id, not a name: a ULID, a UUID, or a long hex (Vault's New note before 0.9.1). */
+const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+/** Words as a note's name is made of them: marks made spaces, one space between words, any case. */
+const asWords = (t) => String(t).replace(/[#*_`>\[\]\\/:?"<>|^]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Does a line open with a name (a note named by its first words: "Architecture Notes", or its first ten)? */
+function startsWithName(line, name) {
+  const w = asWords(line), n = asWords(name);
+  return !!n && w.startsWith(n) && !/^[\p{L}\p{N}]/u.test(w.slice(n.length));
+}
 export function normName(s) { return String(s).trim().replace(/[:.]+$/, '').replace(/\s+/g, ' ').toLowerCase(); }
 function normTag(t) { return String(t).trim().replace(/^#/, '').toLowerCase(); }
 
@@ -79,8 +88,15 @@ export function parse(note, opts) {
     }
   }
   if (!title) {
-    const leaf = String(note.path || '').replace(/\.[a-z0-9]+$/i, '').split('/').pop();
-    title = { text: leaf || '', line: null, token: null };
+    const leaf = String(note.path || '').replace(/\.[a-z0-9]+$/i, '').split('/').pop() || '';
+    const id = ID_NAME.test(leaf);
+    // no # heading: a note named by its first line (its path an id, or its name that line) has that line as its title,
+    // drawn once, never the id; a path that is only an id, with no such line, draws no title at all
+    const open = tokens.findIndex((t) => t.level === 0 && !(t.type === 'html_block' && !t.content.trim()));
+    const p = open >= 0 ? tokens[open] : null, inl = p && p.type === 'paragraph_open' ? tokens[open + 1] : null;
+    const line = inl && !inl.content.includes('\n') ? inl.content.trim() : '';
+    if (line && line.length <= 80 && (id || (leaf && startsWithName(line, leaf)))) title = { text: line, line: p.map[0] + 1, token: open };
+    else title = { text: id ? '' : leaf, line: null, token: null, id };
   }
 
   /* named sections (G2): ## is the section level */

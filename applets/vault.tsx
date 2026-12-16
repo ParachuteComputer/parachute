@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -1261,17 +1261,18 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       throw e;
     }
   };
-  const hexId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, "0")).join("");
+  /** A new note of these words, named by their first line (notePath), a number after a name already taken. */
+  const makeNote = (text: string): Promise<Rec> => makeNamed((path) => vaults.create(v.key, { path, body: text }), notePath(text));
   /** Words that can't go where they were written (the record changed somewhere else, and the person has left it):
    *  kept as a note of their own. Never written over the other change, never dropped. */
   const keepAside = (text: string) => {
-    void vaults.create(v.key, { path: `Notes/${hexId()}`, body: text }).then(() => toast("It had changed somewhere else, so your words were kept as a new note."),
+    void makeNote(text).then(() => toast("It had changed somewhere else, so your words were kept as a new note."),
       (e: unknown) => toast(`Your words weren't kept: ${said(e)}`, { error: true }));
   };
   /** Words written in a note deleted elsewhere, as a note of their own. */
-  const keepAsNew = (text: string): Promise<Rec> => vaults.create(v.key, { path: `Notes/${hexId()}`, body: text }).then((x: Rec) => { orphanRef.current = null; setDraft(null); return x; });
-  /** One save of the words as they are now. A new note is made with its first words (named by them: its path ends in
-   *  an id); after that each save names the version it changes, so words changed elsewhere meanwhile are never written
+  const keepAsNew = (text: string): Promise<Rec> => makeNote(text).then((x: Rec) => { orphanRef.current = null; setDraft(null); return x; });
+  /** One save of the words as they are now. A new note is made with its first words, named by its first line
+   *  (Notes/<that line>: notePath); after that each save names the version it changes, so words changed elsewhere meanwhile are never written
    *  over unasked. true: the vault has them (or there was nothing to keep). */
   const saveOnce = async (): Promise<boolean> => {
     const text = editingRef.current;
@@ -1288,7 +1289,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     const canQueue = typeof vqQueue === "function" && !(rRef.current && (rRef.current.fields.published === true || [...rRef.current.types, ...rRef.current.tags].some((t) => t === "publish")));
     const queueSave = async (): Promise<boolean> => {
       if (!idRef.current) {
-        const q = await vqQueue!(v.key, { path: `Notes/${hexId()}`, body: text });
+        const q = await vqQueue!(v.key, { path: notePath(text), body: text });
         const n: Rec = { ...NEW_NOTE, id: q.id, path: q.path ?? `Notes/${q.id}`, title: pathTitle(q.path ?? ""), body: text, updatedAt: new Date().toISOString() };
         // (the note it will be: later saves are changes laid on this queued create, never a second note)
         idRef.current = q.id; kept.current = text; queuedRef.current = true; ++seq.current; shownRef.current = n; rRef.current = n;
@@ -1325,7 +1326,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       if (canQueue && typeof navigator !== "undefined" && navigator.onLine === false) return await queueSave();
       queuedRef.current = false;
       if (!idRef.current) {
-        const x: Rec = await vaults.create(v.key, { path: `Notes/${hexId()}`, body: text });
+        const x: Rec = await makeNote(text);
         const n = { ...x, body: text };
         idRef.current = x.id; kept.current = text; ++seq.current; shownRef.current = n; rRef.current = n;
         // left before it was made (Back within a moment of typing): it is in the vault, and the list shows it; nothing

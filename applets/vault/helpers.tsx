@@ -223,7 +223,28 @@ export function dayOf(at: string | null, now = Date.now()): string {
 export function opensWithItsName(body: string): boolean {
   return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
 }
-/** A path's last part that is an id, not a name (a ULID, a UUID, or New note's hex) */
+/** Where New note puts its words: Notes/<its first line>, as Capture names a note by its first words ("Write. The first
+ *  line names it."). A heading's #, a list's mark and the marks a file's name can't hold go; 80 letters at most, cut
+ *  at a word; a note with no line of words is named by when it was made. Never an id: an id's name reads as noise and
+ *  no [[link]] would find it. */
+export function notePath(text: string, at = new Date()): string {
+  const first = (text.split("\n").find((l) => l.trim()) ?? "").trim()
+    .replace(/^#{1,6}\s+/, "").replace(/^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "");
+  let name = first.replace(/[#*_`>\[\]\\/:?"<>|^]/g, " ").replace(/\s+/g, " ").trim();
+  if (name.length > 80) { const cut = name.slice(0, 81); name = (cut.lastIndexOf(" ") > 20 ? cut.slice(0, cut.lastIndexOf(" ")) : cut.slice(0, 80)).trim(); }
+  name = name.replace(/^[.\s]+|[.\s]+$/g, "");
+  return `Notes/${name || `Note ${when.stamp(at)}`}`;
+}
+/** The vault refused a new note's name: a note is there already (409, path_taken). */
+const nameTaken = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|exists|path_taken|already taken/i.test(String((e as { message?: string })?.message ?? e));
+/** A new note at `path`, made by `create`; a name already taken gets a number (" 2", " 3", …), as Capture's does. */
+export async function makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T> {
+  for (let n = 1; ; n++) {
+    try { return await create(n === 1 ? path : `${path} ${n}`); }
+    catch (e) { if (!nameTaken(e) || n >= 20) throw e; }
+  }
+}
+/** A path's last part that is an id, not a name (a ULID, a UUID, or the hex New note named notes by before 0.9.1) */
 const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
@@ -251,7 +272,7 @@ export function withSaved<T extends { id: string }>(rows: readonly T[], n: T & {
 }
 /** The folders to leave out of the list of the notes outside them ("House" → "House/"). */
 export const outsideOf = (folders: { name: string }[]): string[] => folders.map((f) => `${f.name}/`);
-/** Is a folder one whose notes stay in the newest-first list, not folded away: the one New note writes to ("Notes/<id>"),
+/** Is a folder one whose notes stay in the newest-first list, not folded away: the one New note writes to ("Notes/<first line>"),
  *  and Inbox, where Capture puts what is written down quickly (a capture just saved shows at the top, under Today). */
 export const isNotesFolder = (name: string) => ["notes", "inbox"].includes(name.toLowerCase());
 /** The folder a row in the newest-first list says it is in, when that helps: a capture's Inbox. */

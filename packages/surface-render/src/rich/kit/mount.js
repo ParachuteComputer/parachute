@@ -404,7 +404,8 @@ export function mount(target, input, host) {
     const title = el('h1', 'rn-title');
     const ti = doc.internal.title;
     if (ti.token != null) { setLine(title, ti.line); inline(doc.tokens[ti.token + 1].children, title); } else title.textContent = doc.title || 'Untitled';
-    h.appendChild(title);
+    // (a path that is only an id, its words with no line to name it: no title, never the id)
+    if (!ti.id) h.appendChild(title);
     if (doc.internal.lead) { const p = setLine(el('p', 'rn-lead'), doc.internal.lead.line); inline(doc.tokens[doc.internal.lead.token + 1].children, p); h.appendChild(p); }
     const shown = doc.tags.filter((t) => t !== doc.type);
     if (shown.length) { const ul = el('ul', 'rn-tags'); shown.forEach((t) => ul.appendChild(el('li', null, t))); h.appendChild(ul); }
