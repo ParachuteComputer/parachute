@@ -254,12 +254,12 @@ const LOADER_TAIL = String.raw`
   }).catch(function (e) { begun = true; fail(e, "compile"); });
 })();`;
 
-/** Does this module import the `Note` part (by name, or the whole kit as a namespace)? Then its frame gets the note renderer. */
+/** Does this module import `Note` or `Markdown` (by name, or the whole kit as a namespace)? Then its frame gets the note renderer. */
 export const usesNote = (code: string) => {
   for (const { clause, source } of scanImports(withoutComments(code))) {
     if (source !== "parachute" || /^type(?:\s|\{)/.test(clause)) continue;
     const braces = /\{([^}]*)\}/.exec(clause);
-    if (braces && /\bNote\b/.test(braces[1])) return true;
+    if (braces && /\b(?:Note|Markdown)\b/.test(braces[1])) return true;
     if (clause.replace(/\{[^}]*\}/, "").trim()) return true;
   }
   return false;

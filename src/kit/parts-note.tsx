@@ -17,11 +17,17 @@ import { memo, useCallback, useEffect, useMemo, useRef, type MouseEvent, type Re
 import { NoteRenderer } from "@openparachute/surface-render/note";
 import { VaultImage, isVaultStorageUrl } from "@openparachute/surface-render/embed";
 import { needsRich, parseRichNote } from "@openparachute/surface-render/rich";
-import type { WikilinkResolver } from "@openparachute/surface-render/markdown";
+import {
+  MarkdownView,
+  type InlineTokenMatch,
+  type InlineTokenRule,
+  type RenderLinkProps,
+  type WikilinkResolver,
+} from "@openparachute/surface-render/markdown";
 import "@openparachute/surface-render/styles.css";
 import "@openparachute/surface-render/rich-notes-kit.css";
 import "./parts.css";
-import { findNoteRefs } from "../links/note";
+import { findNoteRefs, parseNoteRef } from "../links/note";
 import { displayNameOfPath, fileKind, storagePath, type Attachment } from "../applet/files";
 import { extractInlineEmbedPaths, registerInlinePaths, unregisterInlinePaths } from "./inlineMedia";
 import { Player } from "./attachments";
@@ -29,8 +35,30 @@ import { link, useAnswers } from "./links";
 
 const WIKI = "#parachute-wikilink:";
 const SHORT = "#parachute-note:";
+const SHORT_TOKEN_KIND = "__parachute-short-ref";
+const SHORT_REF_RE = /(?<![\w:/.@\[-])[a-z0-9][a-z0-9_-]{0,63}:[0-9A-HJKMNP-TV-Z]{26}(?![\w])|(?<![\w:/.@\[-])\/surface\/[a-z0-9][a-z0-9_-]*\/v\/[a-z0-9][a-z0-9_-]{0,63}\/n\/[0-9A-HJKMNP-TV-Z]{26}\/?(?![\w/])/g;
 const count = (s: string, c: string) => s.split(c).length - 1;
 const wikiTarget = (raw: string) => raw.split("|")[0].split("#")[0].trim();
+
+/** A code block's Copy: through the app's copy (an applet whose card asks `app: ["copy"]`, up to 2000 characters), else
+ *  the browser's clipboard where the frame may use it; false when neither took it (the button says so). */
+async function copyText(text: string): Promise<boolean> {
+  const appCopy = (globalThis as unknown as { parachute?: { app?: { copy?: (t: string) => Promise<boolean> } } }).parachute?.app?.copy;
+  if (typeof appCopy === "function") {
+    try {
+      if ((await appCopy(text)) !== false) return true;
+    } catch { /* not granted, or too long: the browser's clipboard, below */ }
+  }
+  if (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 /** The `[[targets]]` and `<vault>:<ULID>`s in a note's text, outside code. */
 function linksIn(body: string): { wikis: string[]; shorts: string[] } {
@@ -42,15 +70,20 @@ function linksIn(body: string): { wikis: string[]; shorts: string[] } {
   });
   return { wikis: [...wikis], shorts: [...shorts] };
 }
-/** The note's text with `f` applied to its prose: not fenced code, not inline code. */
+/** The note's text with `f` applied to its prose: not fenced code (top-level or indented inside lists), not inline code. */
 function eachProse(body: string, f: (text: string) => string): string {
   let fence: string | null = null;
+  // in a list: an indented line is the item's own words (a nested item, a second paragraph), not code
+  let inList = false;
   return body.split("\n").map((line) => {
-    const m = /^\s{0,3}(```+|~~~+)/.exec(line);
+    // a fence: up to three spaces in, or any in a list (a fence under a list item, ```` ```bash ```` indented to it)
+    const m = (inList ? /^\s*(```+|~~~+)/ : /^\s{0,3}(```+|~~~+)/).exec(line);
     if (fence) { if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null; return line; }
     if (m) { fence = m[1]; return line; }
-    // an indented code line stays as written too
-    if (/^(?: {4}|\t)/.test(line)) return line;
+    if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) inList = true;
+    else if (/^\S/.test(line)) inList = false;
+    // an indented code line (outside a list) stays as written too
+    if (!inList && /^(?: {4}|\t)/.test(line)) return line;
     // inline code spans stay as written
     return line.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 ? part : f(part))).join("");
   }).join("\n");
@@ -207,9 +240,11 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
     return () => unregisterInlinePaths(id, tok);
   }, [id, drawnInline]);
   const hrefAt = (e: MouseEvent) => (e.target as Element | null)?.closest?.("a[href]")?.getAttribute("href") ?? null;
+  // drawn by the applet's renderLink or renderToken: its own handlers take the tap
+  const ownedAt = (e: MouseEvent) => !!(e.target as Element | null)?.closest?.("[data-pa-own]");
   const onClickCapture = (e: MouseEvent) => {
     const href = hrefAt(e);
-    if (href === null) return;
+    if (href === null || ownedAt(e)) return;
     e.preventDefault();
     e.stopPropagation();
     // a link within the note (a footnote) scrolls in place, here, not by moving the frame
@@ -222,11 +257,224 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
   };
   return (
     <div className="pa-note rn-theme-uni" onClickCapture={onClickCapture}
-      onContextMenuCapture={(e) => { const href = hrefAt(e); if (href === null || onLink) return; e.preventDefault(); hold(href); }}
+      onContextMenuCapture={(e) => { const href = hrefAt(e); if (href === null || onLink || ownedAt(e)) return; e.preventDefault(); hold(href); }}
       onAuxClickCapture={(e) => { if (hrefAt(e) !== null) e.preventDefault(); }}>
       {/* markdown whatever the path says (a dot in a title is not an extension); a note with no path is new with each body;
           drawn again once the wikilinks' answers are in (a missing one drawn as missing) */}
-      <NoteRenderer key={`${path ?? body}\n${wikis.size}\n${known}`} note={note} format="markdown" rich calm resolve={resolve} onNavigate={tap} openLink={tap} fetchBlob={pictures} components={markdownComponents} />
+      <NoteRenderer key={`${path ?? body}\n${wikis.size}\n${known}`} note={note} format="markdown" rich calm resolve={resolve} onCopy={copyText} onNavigate={tap} openLink={tap} fetchBlob={pictures} components={markdownComponents} />
+    </div>
+  );
+});
+
+export interface MarkdownToken {
+  kind: string;
+  pattern: RegExp;
+  resolve?: (match: RegExpExecArray) => { label?: string; href?: string; className?: string } | null;
+}
+
+export interface MarkdownTokenMatch {
+  kind: string;
+  raw: string;
+  label: string;
+  href?: string;
+}
+
+export interface MarkdownLinkProps {
+  href: string;
+  target: string;
+  kind: "wiki" | "note" | "web";
+  className?: string;
+  children: ReactNode;
+}
+
+export type MarkdownLinkRenderer = (props: MarkdownLinkProps) => ReactNode;
+export type MarkdownTokenRenderer = (token: MarkdownTokenMatch) => ReactNode;
+
+function decodeKitHref(href: string): { target: string; kind: "wiki" | "note" | "web" } {
+  if (href.startsWith(WIKI)) return { target: decodeURIComponent(href.slice(WIKI.length)), kind: "wiki" };
+  if (href.startsWith(SHORT)) return { target: decodeURIComponent(href.slice(SHORT.length)), kind: "note" };
+  return { target: href, kind: "web" };
+}
+
+/** Rewrite explicit markdown links `[label](uni:<ULID>)` so they route safely through `#parachute-note:…`. */
+function remarkShortLinkUrls(leadsSet: Set<string> | null) {
+  type NodeLike = { type?: string; url?: string; children?: NodeLike[] };
+  const visit = (node: NodeLike) => {
+    if (node.type === "link" && typeof node.url === "string") {
+      const ref = parseNoteRef(node.url);
+      if (ref?.kind === "short" && (!leadsSet || leadsSet.has(node.url))) {
+        node.url = SHORT + encodeURIComponent(node.url);
+      }
+    }
+    if (Array.isArray(node.children)) for (const c of node.children) visit(c);
+  };
+  return (tree: NodeLike) => { visit(tree); };
+}
+
+/**
+ * Lightweight Markdown renderer for chat messages, cards, comments, and feeds
+ * (full CommonMark + GFM: nested lists, indented fenced code blocks with language
+ * header + Copy button, tables, task lists, blockquotes, safe links, and optional
+ * prose-only inline token matchers like `@mentions`). Uses the same lazy note kit
+ * bundle as `<Note>` so applets that import neither pay zero bundle cost.
+ */
+export const Markdown = memo(function Markdown({
+  text,
+  children,
+  compact = false,
+  breaks = true,
+  copyCode = true,
+  path,
+  onLink,
+  linkExists,
+  renderLink,
+  tokens,
+  renderToken,
+  className,
+}: {
+  text?: string;
+  children?: ReactNode;
+  compact?: boolean;
+  breaks?: boolean;
+  copyCode?: boolean;
+  path?: string;
+  onLink?: (target: string) => void;
+  linkExists?: (target: string) => boolean;
+  renderLink?: MarkdownLinkRenderer;
+  tokens?: readonly MarkdownToken[];
+  renderToken?: MarkdownTokenRenderer;
+  className?: string;
+}) {
+  const source = typeof text === "string" ? text : textOf(children);
+  const found = useMemo(() => linksIn(source), [source]);
+  const wikis = useAnswers(onLink ? [] : found.wikis.map((t) => `[[${t}]]`), path);
+  const shorts = useAnswers(onLink ? [] : found.shorts);
+  const leadsSet = useMemo(
+    () => (onLink ? null : new Set(found.shorts.filter((s) => shorts.get(s)))),
+    [onLink, found.shorts, shorts],
+  );
+
+  const resolve = useCallback<WikilinkResolver>(
+    (target) => {
+      const t = wikiTarget(target);
+      return {
+        href: WIKI + encodeURIComponent(t),
+        exists: onLink ? (linkExists ? linkExists(t) : true) : wikis.get(`[[${t}]]`) !== null,
+      };
+    },
+    [onLink, linkExists, wikis],
+  );
+
+  const shortRefRule = useMemo<InlineTokenRule>(
+    () => ({
+      kind: SHORT_TOKEN_KIND,
+      pattern: SHORT_REF_RE,
+      resolve(m) {
+        const raw = m[0];
+        if (leadsSet && !leadsSet.has(raw)) return null;
+        return { label: raw, href: SHORT + encodeURIComponent(raw), className: "pa-link pa-note-link" };
+      },
+    }),
+    [leadsSet],
+  );
+
+  const inlineTokens = useMemo<readonly InlineTokenRule[]>(
+    () => (tokens?.length ? [shortRefRule, ...tokens] : [shortRefRule]),
+    [shortRefRule, tokens],
+  );
+
+  const tap = useCallback(
+    (href: string) => {
+      const decoded = decodeKitHref(href);
+      if (onLink) {
+        onLink(decoded.target);
+        return;
+      }
+      if (decoded.kind === "wiki") void link.follow(`[[${decoded.target}]]`, { from: path });
+      else if (decoded.kind === "note") void link.follow(decoded.target);
+      else void link.follow(href, { from: path });
+    },
+    [onLink, path],
+  );
+
+  const hold = useCallback(
+    (href: string) => {
+      if (onLink) return;
+      const decoded = decodeKitHref(href);
+      if (decoded.kind === "wiki") void link.follow(`[[${decoded.target}]]`, { from: path, choose: true });
+      else if (decoded.kind === "note") void link.follow(decoded.target, { choose: true });
+      else if (link.parse(href)) void link.follow(href, { choose: true });
+    },
+    [onLink, path],
+  );
+
+  const hrefAt = (e: MouseEvent) => (e.target as Element | null)?.closest?.("a[href]")?.getAttribute("href") ?? null;
+  // drawn by the applet's renderLink or renderToken: its own handlers take the tap
+  const ownedAt = (e: MouseEvent) => !!(e.target as Element | null)?.closest?.("[data-pa-own]");
+  const onClickCapture = (e: MouseEvent) => {
+    const href = hrefAt(e);
+    if (href === null || ownedAt(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (href.startsWith("#") && !href.startsWith(WIKI) && !href.startsWith(SHORT)) {
+      let anchorId = href.slice(1);
+      try { anchorId = decodeURIComponent(anchorId); } catch { /* as written */ }
+      document.getElementById(anchorId)?.scrollIntoView();
+      return;
+    }
+    tap(href);
+  };
+
+  const wrappedRenderLink = useMemo(
+    () =>
+      renderLink
+        ? ({ href, className: linkClass, children: linkChildren }: RenderLinkProps) => {
+            const { target, kind } = decodeKitHref(href);
+            return <span data-pa-own="">{renderLink({ href, target, kind, className: linkClass, children: linkChildren })}</span>;
+          }
+        : undefined,
+    [renderLink],
+  );
+
+  const wrappedRenderToken = useMemo(
+    () =>
+      renderToken
+        ? (t: InlineTokenMatch) => {
+            if (t.kind === SHORT_TOKEN_KIND) {
+              if (wrappedRenderLink && t.href) {
+                return wrappedRenderLink({ href: t.href, className: "pa-link pa-note-link", children: t.label });
+              }
+              return t.href ? <a href={t.href} className="pa-link pa-note-link">{t.label}</a> : <span>{t.label}</span>;
+            }
+            return <span data-pa-own="">{renderToken({ kind: t.kind, raw: t.raw, label: t.label, href: t.href })}</span>;
+          }
+        : undefined,
+    [renderToken, wrappedRenderLink],
+  );
+
+  const wrapClass = ["pa-markdown", compact ? "pa-markdown-compact" : "", className].filter(Boolean).join(" ");
+
+  const shortLinkPlugin = useMemo(() => [() => remarkShortLinkUrls(leadsSet)], [leadsSet]);
+
+  return (
+    <div
+      className={wrapClass}
+      onClickCapture={onClickCapture}
+      onContextMenuCapture={(e) => { const href = hrefAt(e); if (href === null || onLink || ownedAt(e)) return; e.preventDefault(); hold(href); }}
+      onAuxClickCapture={(e) => { if (hrefAt(e) !== null && !ownedAt(e)) e.preventDefault(); }}
+    >
+      <MarkdownView
+        content={source}
+        compact={compact}
+        breaks={breaks}
+        copyCode={copyCode}
+        onCopy={copyText}
+        resolve={resolve}
+        inlineTokens={inlineTokens}
+        remarkPlugins={shortLinkPlugin}
+        renderLink={wrappedRenderLink}
+        renderToken={wrappedRenderToken}
+      />
     </div>
   );
 });

@@ -72,7 +72,11 @@
 .rn th, .rn td { border-bottom: var(--rn-hair) solid var(--rn-line); padding: .35em .9em .35em 0; text-align: left; }
 .rn th { font-weight: 600; color: var(--rn-ink-2); }
 .rn .rn-code { font-family: var(--rn-mono); font-size: 13px; line-height: 1.55; background: var(--rn-sunk); padding: 10px 12px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; margin: 0 0 1em; }
-.rn .rn-code code { background: none; padding: 0; font-size: inherit; }
+.rn .rn-code code { background: none; padding: 0; font-size: inherit; white-space: inherit; }
+/* with a Copy (the host gives copy): the header frame holds the code, as a markdown note's does (styles.css .sr-code-block) */
+.rn .sr-code-block { margin: 0 0 1em; border-color: var(--rn-line); background: var(--rn-sunk); }
+.rn .sr-code-block > .rn-code { margin: 0; border-radius: 0; background: transparent; }
+.rn .sr-code-head, .rn .sr-code-copy { font-family: var(--rn-ui); }
 
 /* G1: the hero */
 .rn-hero { padding: 2px 0 16px; border-bottom: var(--rn-hair) solid var(--rn-line); margin-bottom: 18px; }

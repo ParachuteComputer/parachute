@@ -9,7 +9,7 @@ declare module "virtual:react-kit" {
   export default source;
 }
 declare module "virtual:react-note-kit" {
-  /** The same, with the note renderer (the `Note` part): for an applet that imports it. */
+  /** The same, with the markdown/note renderer (the `Note` and `Markdown` parts): for an applet that imports either. */
   const source: string;
   export default source;
 }

@@ -19,7 +19,7 @@ phone and a computer, with no CSS of its own.
 - **Taking words:** [`Field`](#field), [`Write`](#write), [`Search`](#search), [`Record`](#record)
 - **Actions:** [`Button`](#button), [`toast`](#toast), [`Choice`](#choice), [`Said`](#said)
 - **States:** [`Empty`](#empty), [`Loading`](#loading), [`Problem`](#problem)
-- **Notes and links:** [`Note`](#note), [`Link`](#link), [`Linked`](#linked), [`link`](#link-1)
+- **Notes and links:** [`Note`](#note), [`Markdown`](#markdown), [`Link`](#link), [`Linked`](#linked), [`link`](#link-1)
 - **Files and media:** [`Attachments`](#attachments), [`Attachment`](#attachment), [`Gallery`](#gallery), [`Player`](#player), [`Attach`](#attach), [`useAttachments`](#useattachments)
 - **Time and state:** [`when`](#when), [`useSaved`](#usesaved), [`useSettings`](#usesettings), [`useQueued`](#usequeued), [`settings`](#settings), [`useTheme`](#usetheme), [`still`](#still), [`voiceNote`](#voicenote), [`useTranscripts`](#usetranscripts)
 - **Layout:** [`pa-actions`](#pa-actions), [`pa-grid`](#pa-grid), [`pa-tight`](#pa-tight)
@@ -637,6 +637,34 @@ A record's `body` as the app's note view draws it: markdown, typed notes as thei
 | `linkExists?` | `(target: string) => boolean` |
 | `fetchBlob?` | `(src: string) => Promise<Blob>` |
 | `onView?` | `(src: string, among?: readonly string[]) => unknown` |
+
+### Markdown
+
+Markdown in a message or a card.
+
+**When.** Chat (`compact`).
+
+**Instead.** A body: `Note`.
+
+```tsx
+<Markdown compact text={"- Run:\n\n  ```sh\n  echo ok\n  ```"} />
+```
+
+| Prop | Type |
+|---|---|
+| `text` | `string` |
+| `compact?` | `boolean` |
+| `breaks?` | `boolean` |
+| `copyCode?` | `boolean` |
+| `path?` | `string` |
+| `onLink?` | `(target: string) => void` |
+| `linkExists?` | `(target: string) => boolean` |
+| `renderLink?` | `MarkdownLinkRenderer` |
+| `tokens?` | `readonly MarkdownToken[]` |
+| `renderToken?` | `MarkdownTokenRenderer` |
+| `className?` | `string` |
+
+Level 21.
 
 ### Link
 

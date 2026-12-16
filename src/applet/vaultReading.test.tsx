@@ -1,12 +1,12 @@
-// Reading a note in Vault (T-738): Copy on each code block (only the code, through the app's copy), each picture's name
-// and size under it, and the files a note's words don't show listed under it. Loads applets/vault.tsx and its files
+// Reading a note in Vault (T-738): each picture's name and size under it (a code block's Copy is the kit Note's own,
+// T-805: src/kit/markdown.test.tsx), and the files a note's words don't show listed under it. Loads applets/vault.tsx and its files
 // through the app's real transpiler; the kit's Note is a stand-in that draws the blocks the real one draws (a `pre >
-// code`, a picture as `.pa-note-img`), and draws them again when asked, as the real one does when its links' answers come.
+// code`, a picture as `.pa-note-img`).
 // T-762: a picture attached that the words don't show is drawn under them, once, and a tap opens the app's viewer among
 // all the note's pictures; beside the list (a computer's page) the list can be put away and brought back.
 // The table and code frames are CSS: e2e/vaultreading.spec.ts measures them in a real browser.
 // @vitest-environment jsdom
-import React, { useState } from "react";
+import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,16 +33,12 @@ const attachmentsFn = vi.fn(async () => [
 ]);
 let queue: unknown[] = [];
 let tellQueue: (items: unknown[]) => void = () => {};
-/** Draw the note again, with new blocks (as the real Note does when a wikilink's answer comes in). */
-let redraw: () => void = () => {};
 
 function NoteStandIn({ body }: { body: string }) {
-  const [round, setRound] = useState(0);
-  redraw = () => setRound((n) => n + 1);
   const code = /```\w*\n([\s\S]*?)\n```/.exec(body)?.[1];
   const pic = /!\[([^\]]*)\]/.exec(body)?.[1];
   return (
-    <div className="pa-note" key={round}>
+    <div className="pa-note">
       <div className="prose-note">
         <p>Words.</p>
         {code && <pre data-line="5"><code className="language-ts">{code + "\n"}</code></pre>}
@@ -98,22 +94,6 @@ const page = (wide: boolean) => { (window as { matchMedia?: unknown }).matchMedi
 describe("Vault: reading a note", () => {
   beforeEach(() => { saved.clear(); copyFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY }; });
   afterEach(() => { cleanup(); delete (window as { matchMedia?: unknown }).matchMedia; });
-
-  it("puts Copy on a code block, which copies only the code; drawn again, the block has it again", async () => {
-    render(<Vault />);
-    const copy = await screen.findByRole("button", { name: "Copy code" });
-    // in the code block's own frame, before its code
-    const pre = copy.closest("pre")!;
-    expect(pre).toBeTruthy();
-    expect(pre.getAttribute("data-line")).toBe("5");
-    fireEvent.click(copy);
-    await waitFor(() => expect(copyFn).toHaveBeenCalledWith(CODE));
-
-    // the Note draws its blocks again: the new block gets its Copy, and there is still just one
-    act(() => redraw());
-    await waitFor(() => expect(screen.getByRole("button", { name: "Copy code" }).closest("pre")).not.toBe(pre));
-    expect(screen.getAllByRole("button", { name: "Copy code" })).toHaveLength(1);
-  });
 
   it("frames a picture with its name and size, and lists the files its words don't show", async () => {
     render(<Vault />);
@@ -183,15 +163,6 @@ describe("Vault: reading a note", () => {
     expect(await screen.findByRole("button", { name: "Show sidebar" })).toBeTruthy();
   });
 
-  it("draws no Copy where the app has no copy", async () => {
-    const was = kit.app.copy;
-    (kit.app as { copy?: unknown }).copy = undefined;
-    try {
-      render(<Vault />);
-      await screen.findByRole("button", { name: "View Mockup" });
-      expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
-    } finally { kit.app.copy = was; }
-  });
 
   it("reads a note's pictures as the Note draws them, and says sizes in round units", () => {
     // a bare dated path is a picture too; a sound and code are not; a link's path is decoded

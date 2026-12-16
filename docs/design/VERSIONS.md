@@ -26,7 +26,8 @@ whether I install the apk/dmg before or after you do the home thing".
    level 17 `methods` and `notify` on an http service, which an older build refuses with every service the applet declares,
    [SERVICES.md](SERVICES.md); level 18 the kit's `useQueued`, writes kept for later, [OUTBOX.md](OUTBOX.md); level 19 the kit's attachment parts,
    [WRITE-AN-APPLET.md](../WRITE-AN-APPLET.md) "Older apps"; level 20 room admin (NIP-29 9000, 9002, 9007) in a relay
-   service's `publish`, which an older build refuses with every service the applet declares, [SERVICES.md](SERVICES.md)).
+   service's `publish`, which an older build refuses with every service the applet declares, [SERVICES.md](SERVICES.md); level 21
+   the kit's `Markdown`, [WRITE-AN-APPLET.md](../WRITE-AN-APPLET.md) "Older apps").
    A record can say the oldest level it runs on with `needs`. On an applet it goes beside `applet` in the fields; on an
    bundle record it goes inside `bundle`. A record with no `needs` needs level 1: the kit and records of 11-20, the floor.
    - An applet whose `needs` is above the build's level is still listed by its name and glyph, and keeps its place on

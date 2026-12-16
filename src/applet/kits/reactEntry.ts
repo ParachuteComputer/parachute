@@ -18,4 +18,7 @@ import { setModules } from "./modules";
 function Note() {
   throw new Error("Note isn't loaded here: import it by name (import { Note } from \"parachute\")");
 }
-setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });
+function Markdown() {
+  throw new Error("Markdown isn't loaded here: import it by name (import { Markdown } from \"parachute\")");
+}
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Markdown, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });

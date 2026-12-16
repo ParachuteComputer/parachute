@@ -10,6 +10,7 @@ import { createTimers } from './timers.js';
 import { toggleTask, appendLog } from './edit.js';
 import * as R from './rules.js';
 
+const TABLE_ROLE = { table: 'table', thead: 'rowgroup', tbody: 'rowgroup', tr: 'row', th: 'columnheader', td: 'cell' };
 const BLOCK = { p: 1, h1: 1, h2: 1, h3: 1, h4: 1, h5: 1, h6: 1, ul: 1, ol: 1, li: 1, blockquote: 1, table: 1, thead: 1, tbody: 1, tr: 1, th: 1, td: 1 };
 const INLINE = { strong: 1, em: 1, s: 1 };
 const CALLOUT_LABEL = { note: 'Note', tip: 'Tip', important: 'Important', warning: 'Warning', caution: 'Caution' };
@@ -51,6 +52,32 @@ export function mount(target, input, host) {
   function noteOf(d) {
     const metadata = {}; d.facts.forEach((f) => { if (f.from === 'metadata') metadata[f.key] = f.value; });
     return { ...(source || {}), content: d.content, metadata: source && source.metadata ? source.metadata : metadata, tags: source && source.tags ? source.tags : d.tags, path: d.path, id: d.id, updatedAt: d.revision };
+  }
+
+  /* ── a code block: with host.copy, a header (its language, Copy) as MarkdownView draws one (.sr-code-block) ── */
+  function codeFrame(pre, code, lang) {
+    pre.appendChild(el('code', lang ? 'language-' + lang : null, code));
+    if (typeof host.copy !== 'function') return pre;
+    const frame = el('div', 'sr-code-block');
+    const head = el('div', 'sr-code-head');
+    if (lang) head.appendChild(el('span', 'sr-code-lang', lang)); else { const sp = el('span', 'sr-code-spacer'); sp.setAttribute('aria-hidden', 'true'); head.appendChild(sp); }
+    let timer = null;
+    const say = (state) => {
+      b.textContent = state === 'done' ? 'Copied' : state === 'failed' ? "Couldn't copy" : 'Copy';
+      b.setAttribute('aria-label', state === 'done' ? 'Copied' : state === 'failed' ? "Couldn't copy" : 'Copy code');
+      if (state) b.dataset.copied = state === 'done' ? 'true' : 'false'; else delete b.dataset.copied;
+    };
+    const b = button('sr-code-copy', 'Copy', (e) => {
+      e.stopPropagation();
+      Promise.resolve().then(() => host.copy(code.replace(/\n$/, ''), lang || undefined)).then((ok) => ok !== false, () => false).then((ok) => {
+        if (destroyed) return;
+        say(ok ? 'done' : 'failed');
+        clearTimeout(timer); timer = setTimeout(() => { if (!destroyed) say(''); }, 1600);
+      });
+    }, 'Copy code');
+    head.appendChild(b);
+    frame.appendChild(head); frame.appendChild(pre);
+    return frame;
   }
 
   /* ── inline: text stays text ── */
@@ -168,6 +195,8 @@ export function mount(target, input, host) {
       if (t.type === 'paragraph_close' && t.hidden) { stack.pop(); continue; }
       if (t.nesting === 1 && BLOCK[t.tag]) {
         const n = setLine(el(t.tag), line);
+        // a table that scrolls in its own frame (display: block) is still a table to a screen reader: WebKit drops it
+        if (TABLE_ROLE[t.tag]) n.setAttribute('role', TABLE_ROLE[t.tag]);
         if (t.tag === 'ol' && t.attrGet('start')) n.setAttribute('start', String(parseInt(t.attrGet('start'), 10) || 1));
         const al = /^text-align:(left|center|right)$/.exec(t.attrGet('style') || '');
         if (al) n.style.textAlign = al[1];
@@ -180,10 +209,10 @@ export function mount(target, input, host) {
         let node = null;
         if (def && def.fences && Object.prototype.hasOwnProperty.call(def.fences, name) && typeof def.fences[name] === 'function') { try { node = def.fences[name](t.content, view, line); } catch (e) { node = null; } }
         if (node && !(node instanceof Node)) node = null;
-        if (!node) { node = setLine(el('pre', 'rn-code'), line); node.appendChild(el('code', null, t.content)); }
+        if (!node) { node = codeFrame(setLine(el('pre', 'rn-code'), line), t.content, name); }
         top().appendChild(node); continue;
       }
-      if (t.type === 'code_block') { const pre = setLine(el('pre', 'rn-code'), line); pre.appendChild(el('code', null, t.content)); top().appendChild(pre); continue; }
+      if (t.type === 'code_block') { top().appendChild(codeFrame(setLine(el('pre', 'rn-code'), line), t.content, '')); continue; }
       if (t.type === 'hr') { top().appendChild(el('hr')); continue; }
       if (t.type === 'html_block') {
         const parts = t.meta && t.meta.rnDetails;

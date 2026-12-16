@@ -1,5 +1,5 @@
-// Reading a note (T-738): what Vault adds to the kit's Note while it is read. A Copy button in each code block's corner,
-// and under each picture its name and size. Both are portals into the blocks the Note drew: nothing the Note's React
+// Reading a note (T-738): what Vault adds to the kit's Note while it is read: under each picture its name and size (a
+// code block's Copy, and a table's roles, are the Note's own since T-805). A portal into the blocks the Note drew: nothing the Note's React
 // owns is moved or wrapped, so a note drawn again in place (Edit, then Done) and the reading place (each block's
 // `data-line`) stay as they were. A watcher on the words finds the blocks again when the Note redraws.
 // And what is attached to a note that its words don't show: its pictures drawn under the words, each in the same frame
@@ -7,7 +7,7 @@
 // files as one quiet list.
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Button, List, type Attachment } from "parachute";
+import { List, type Attachment } from "parachute";
 
 /** A size in a person's units: 980 bytes, 12 KB, 3.4 MB, 1.2 GB (rounded first, so 999,800 bytes is 1.0 MB). */
 export const sizeWords = (n: number | null | undefined): string => {
@@ -54,26 +54,15 @@ const pathsIn = (body: string): Set<string> => new Set(linksOutsideCode(body).ma
 
 const same = (a: readonly Element[], b: readonly Element[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** Copy on each code block, and each picture's name and size, drawn into the Note under `root`. */
-export function ReadingExtras({ root, body, files, copy }: { root: RefObject<HTMLElement | null>; body: string; files: readonly Attachment[] | null;
-  /** puts text on the clipboard (the app's copy); without it, no Copy is drawn */
-  copy?: (text: string) => unknown }) {
-  const [found, setFound] = useState<{ pres: HTMLElement[]; pics: HTMLElement[] }>({ pres: [], pics: [] });
+/** Each picture's name and size, drawn into the Note under `root`. (A code block's Copy is the Note's own.) */
+export function ReadingExtras({ root, body, files }: { root: RefObject<HTMLElement | null>; body: string; files: readonly Attachment[] | null }) {
+  const [pics, setPics] = useState<HTMLElement[]>([]);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
     const look = () => {
-      const pres = [...el.querySelectorAll<HTMLElement>(".pa-note pre")].filter((p) => p.querySelector(":scope > code"));
-      const pics = [...el.querySelectorAll<HTMLElement>(".pa-note .pa-note-img")];
-      // a table drawn as its own scroll frame (display: block) is still a table to a screen reader (WebKit drops it)
-      for (const t of el.querySelectorAll<HTMLElement>(".pa-note table:not([role])")) {
-        t.setAttribute("role", "table");
-        for (const g of t.querySelectorAll(":scope > thead, :scope > tbody")) g.setAttribute("role", "rowgroup");
-        for (const r of t.querySelectorAll("tr")) r.setAttribute("role", "row");
-        for (const c of t.querySelectorAll("th")) c.setAttribute("role", "columnheader");
-        for (const c of t.querySelectorAll("td")) c.setAttribute("role", "cell");
-      }
-      setFound((was) => (same(was.pres, pres) && same(was.pics, pics) ? was : { pres, pics }));
+      const found = [...el.querySelectorAll<HTMLElement>(".pa-note .pa-note-img")];
+      setPics((was) => (same(was, found) ? was : found));
     };
     look();
     // (the Note draws its blocks again as its links' answers come in, and its pictures as their bytes do)
@@ -83,14 +72,11 @@ export function ReadingExtras({ root, body, files, copy }: { root: RefObject<HTM
   }, [root]);
   const pictures = picturesIn(body);
   return <>
-    {copy && found.pres.map((pre, i) => createPortal(
-      <Button key="copy" small kind="quiet" className="code-copy" aria-label="Copy code"
-        onClick={() => { const code = pre.querySelector(":scope > code"); void copy((code?.textContent ?? "").replace(/\n$/, "")); }}>Copy</Button>, pre, `copy-${i}`))}
-    {found.pics.map((pic, i) => {
+    {pics.map((pic, i) => {
       const name = (pic.getAttribute("aria-label") ?? "").replace(/^View /, "") || pic.querySelector("img")?.alt || "";
       // its file: the picture in its place among the note's pictures (a name two pictures share says nothing)
       const named = pictures.filter((p) => p.alt && p.alt === name);
-      const at = pictures.length === found.pics.length ? pictures[i] : named.length === 1 ? named[0] : undefined;
+      const at = pictures.length === pics.length ? pictures[i] : named.length === 1 ? named[0] : undefined;
       const size = sizeWords(files?.find((f) => at && f.path === at.path)?.size);
       return name ? createPortal(<span key="cap" className="note-cap"><span className="note-cap-name">{name}</span>{size && <span className="note-cap-size">{size}</span>}</span>, pic, `cap-${i}`) : null;
     })}

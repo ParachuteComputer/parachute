@@ -24,6 +24,8 @@ export const PART_LEVEL = {
   useQueued: 18,
   // attachments kit parts (T-684 Phase 1 Slice 2): ready-made attachment rendering, gallery, audio player, picker & hook
   Attachments: 19, Attachment: 19, Gallery: 19, Player: 19, Attach: 19, useAttachments: 19,
+  // lightweight GFM/CommonMark markdown renderer for chat, cards, and feeds (T-805)
+  Markdown: 21,
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;
