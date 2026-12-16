@@ -53,7 +53,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
     versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
-    attach: async (id, bytes, type, transcribe = false, diarize, meta) => {
+    attach: async (id, bytes, type, transcribe = false, diarize, meta, uploaded) => {
       if (!canWrite(rec.key)) return { status: 403, body: null };
       const c = clientFor(rec);
       try {
@@ -62,6 +62,8 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         const stem = meta?.name ? bareName(meta.name).replace(/\.[A-Za-z0-9]{1,8}$/, "").slice(0, 120) : "";
         const filename = `${stem || (type.startsWith("audio/") ? "voice" : "file")}.${ext}`;
         const up = await c.uploadStorageFile(new File([bytes], filename, { type }));
+        // kept on the item before it goes on the record: an answer that never comes is looked for there next time
+        await uploaded?.(up.path);
         const extraMeta = meta && (meta.width !== undefined || meta.height !== undefined || meta.seconds !== undefined || meta.name !== undefined)
           ? {
               ...(meta.name !== undefined ? { name: bareName(meta.name) } : {}),
@@ -85,6 +87,14 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
       } catch (e) {
         const status = statusOf(e);
         return { status, body: { message: e instanceof Error ? e.message : String(e) } };
+      }
+    },
+    attachments: async (id) => {
+      try {
+        const l = await clientFor(rec).listAttachments(id);
+        return { status: 200, body: Array.isArray(l) ? l.map((a) => ({ path: (a as { path?: unknown }).path })) : [] };
+      } catch (e) {
+        return { status: statusOf(e), body: { message: e instanceof Error ? e.message : String(e) } };
       }
     },
     attachRecording: async (id, blob, item) => {
