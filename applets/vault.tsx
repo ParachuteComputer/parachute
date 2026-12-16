@@ -632,13 +632,16 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   };
   const days = daysOf(rows ?? []);
   const madeDays = daysOf(byMade?.rows ?? []);
+  // nothing in it yet: one calm column at a reading width on a computer too (its welcome, New note beside the name), not
+  // the list's narrow column with an empty page beside it
+  const empty = !note && !found && !pick && !!rows && !rows.length && !folders?.length;
   return (
     // one vault of their own: its notes are "Notes", with no vault words (T-476); else the vault's name, and under it who
     // sees it. A vault they may only read says so where New note would be
-    <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
+    <Page title={alone ? "Notes" : v.name} wide={!empty} className={`vlt${empty ? " vlt-empty" : ""}`} onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
       aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
       {!alone && <WhoSees v={v} />}
-      <div className={`np${wide ? " pair" : ""}${wide && note && listHidden ? " solo" : ""}`}>
+      <div className={`np${wide && !empty ? " pair" : ""}${wide && !empty && note && listHidden ? " solo" : ""}`}>
         <div>
           <Search label={alone ? "Search notes" : `Search ${v.name}`} placeholder={alone ? "Search notes" : `Search ${v.name}`} value={q} onChange={setQ} onSearch={setTerm} live={300} />
           <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
@@ -668,7 +671,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
                 <div ref={end} />
               </section>}
         </div>
-        {wide && (note ? <div className="paper">{note}</div> : <p className="hint">{found ? "Pick a note to read it here." : ""}</p>)}
+        {wide && !empty && (note ? <div className="paper">{note}</div> : <p className="hint">{found ? "Pick a note to read it here." : ""}</p>)}
       </div>
     </Page>
   );
@@ -685,7 +688,7 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
   const own = (name: string) => `/v/${encodeURIComponent(v.key)}/a/${encodeURIComponent(`parachute:${name}`)}`;
   const go = (href: string) => { app.open(href).catch((e: unknown) => quiet(e, "That didn't open")); };
   return (
-    <>
+    <div className="welcome">
       <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>
       <List label="Start here" rows={[
         { key: "write", glyph: "✎", title: "Write a note", meta: "A thought, a list, a page", onPress: write },
@@ -694,7 +697,7 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
         { key: "applets", glyph: "⁂", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => go("/applets") },
       ]} />
       <p><Link to={GUIDE}>Read the five-minute guide</Link></p>
-    </>
+    </div>
   );
 }
 
