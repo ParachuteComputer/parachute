@@ -21,14 +21,30 @@ shot() { sleep 1; screencapture -x "$out/$1.png" || true; }
 : "${PARACHUTE_CORE:?set PARACHUTE_CORE to a parachute-core binary}"
 : "${PAIR_SEND:?set PAIR_SEND to the built pair_send example (cargo build --example pair_send)}"
 keychain() { security find-generic-password -s computer.parachute.app -a nostr-key > /dev/null 2>&1; }
-remove_key() {
+to_you() {
   ax press "Settings" || fail "no Settings"
   # (Settings is a list; the key is on its page You, the first row: T-476 coherence)
   ax press-row "You" || fail "no You in Settings"
+}
+# Remove asks what confirms on this device first (T-765 Phase 2): on a Mac its own unlock, Touch ID or the login
+# password on the system's sheet, which nothing on a runner can answer (this driver reaches only the app's windows). So:
+# Remove, check the key stays while that is asked, then quit the app (its pending unlock goes with it), take the key out
+# of the Keychain as a person could without the app, and open the app again with no key.
+remove_key() {
+  to_you
   ax press "Remove from this device" || fail "no Remove from this device"
   ax press "Remove" || fail "no Remove"
-  ax wait "Add your key" 10 || fail "the key wasn't removed"
-  if keychain; then fail "the key is still in the Keychain after Remove"; fi
+  sleep 3
+  shot "$1-remove-asks-unlock"
+  keychain || fail "Remove took the key without asking this Mac's unlock"
+  echo "Remove asks this Mac's unlock; unanswered, the key stays in the Keychain"
+  pkill -x "$exe" || true
+  for _ in $(seq 20); do pgrep -x "$exe" > /dev/null || break; sleep 0.25; done
+  security delete-generic-password -s computer.parachute.app -a nostr-key > /dev/null || fail "the key couldn't be taken out of the Keychain"
+  open "$app"
+  ax wait "Applets" 40 || fail "the app didn't open again"
+  to_you
+  ax wait "Add your key" 10 || fail "Settings still shows a key after it left the Keychain"
   echo "removed: no longer in the Keychain"
 }
 
@@ -122,7 +138,7 @@ else echo "(no dark mode on this runner)"; fi
 sysev 'tell process "'"$exe"'" to set size of window 1 to {900, 760}' || true
 
 say "remove the key, make a new one"
-remove_key
+remove_key 15a
 ax press "Add your key" || fail "no Add your key"
 ax press "Make your key" || fail "no Make your key"
 # its backup step (T-570): shown without the unlock right after it was made, then I saved it
@@ -136,7 +152,7 @@ shot 15-new-key
 ax press "Continue" || fail "no Continue"
 
 say "remove it, pair a key from another device by pasting its link"
-remove_key
+remove_key 16a
 "$PAIR_SEND" > "$hub/pair.log" 2>&1 &
 sendpid=$!
 trap 'kill $hubpid $sendpid 2>/dev/null || true; rm -rf "$hub"' EXIT
