@@ -11,7 +11,7 @@ if (start < 0 || end <= start) throw new Error("could not locate the pure helper
 const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
 type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
-const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${code}; return { notePath, makeNamed, wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
+const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${code}; return { notePath, namingLineDone, makeNamed, wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
   unstamped(r: { path: string; tags: string[]; types?: string[]; fields?: Record<string, unknown> }, shared: boolean): string;
   madeByChoices(rows: { maker?: Maker; madeBy?: string }[]): { key: string; label: string; by: string; via?: string; notVia?: string[]; you: boolean; ai: boolean }[];
   madeWords(r: Record<string, unknown>, shared: boolean): string;
@@ -19,6 +19,7 @@ const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${co
   honestWho(who: string, r: { path: string; tags: string[] } | null, made: boolean, shared: boolean): { who: string; unstamped?: boolean };
   opensWithItsName(body: string): boolean;
   notePath(text: string): string;
+  namingLineDone(text: string): boolean;
   makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T>;
   wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
   dayOf(at: string | null, now?: number): string;
@@ -221,9 +222,22 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     expect(api.notePath("Notes on index.html")).toBe("Notes/Notes on index html");
     expect(api.notePath("100%2e done")).toBe("Notes/100 2e done");
   });
-  it("the first line with words: not front matter's --- or a rule", () => {
+  it("the first line with words: not front matter, a rule or a comment's marks", () => {
     expect(api.notePath("---\n\nGroceries\n- eggs")).toBe("Notes/Groceries");
     expect(api.notePath("<!-- -->\n***\nPlan")).toBe("Notes/Plan");
+    expect(api.notePath("---\ntype: meeting\n---\nStandup notes")).toBe("Notes/Standup notes");
+  });
+  it("a long number is a name, not an id", () => {
+    expect(api.notePath("4111111111111111")).toBe("Notes/4111111111111111");
+  });
+  it("namingLineDone: the line that names it has a line after it", () => {
+    expect(api.namingLineDone("Mee")).toBe(false);
+    expect(api.namingLineDone("Meeting with Ana\n")).toBe(true);
+    // (a line of marks first doesn't count: the naming line is still being written)
+    expect(api.namingLineDone("---\nMee")).toBe(false);
+    expect(api.namingLineDone("🎉\nMee")).toBe(false);
+    expect(api.namingLineDone("---\ntype: x\n---\nStand")).toBe(false);
+    expect(api.namingLineDone("---\ntype: x\n---\nStandup\n")).toBe(true);
   });
   it("never an id, and nothing named by when it was made unless it has no words", () => {
     expect(api.notePath("3f9a2c41d07be6a1b2c3d4")).toBe("Notes/Note 2026-12-15 23-30");
@@ -249,6 +263,8 @@ describe("notePath: where New note keeps its words (T-601)", () => {
   it("saysItsName: a name made of its first line says it once (its marks gone, a number after a name taken)", () => {
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Groceries:\n\n- eggs" })).toBe(true);
     expect(api.saysItsName({ id: "01A", path: "Notes/Architecture Notes 2", title: "Architecture Notes 2", body: "Architecture Notes\n\nA second take." })).toBe(true);
+    expect(api.saysItsName({ id: "01A", path: "Notes/Call the shop", title: "Call the shop", body: "- [ ] Call the shop\n- [ ] Pay" })).toBe(true);
+    expect(api.saysItsName({ id: "01A", path: "Notes/Fix App tsx", title: "Fix App tsx", body: "Fix App.tsx\n\nThe header." })).toBe(true);
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Bread and eggs" })).toBe(false);
   });
 });

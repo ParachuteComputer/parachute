@@ -138,12 +138,16 @@ describe("New note is named by its first line", () => {
     await waitFor(() => expect(recs.map((r) => r.path)).toEqual(["Notes/Call the plumber"]));
   }, 20_000);
 
-  it("one line kept on this device from a sitting before: made as soon as it is back, named by it", async () => {
-    saved.set("draft:home:new", "Ring the vet");
+  it("words brought back from a sitting before are written on as ever: made once their first line is finished", async () => {
+    saved.set("draft:home:new", "Ring the");
     launch = { vault: "home", show: "new" };
     render(<Vault />);
-    expect(await screen.findByLabelText("The note's words")).toHaveProperty("value", "Ring the vet");
-    await waitFor(() => expect(recs.map((r) => r.path)).toEqual(["Notes/Ring the vet"]));
+    const box = await screen.findByLabelText("The note's words");
+    expect(box).toHaveProperty("value", "Ring the");
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(vaults.create).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "Ring the vet about Bo\n" } });
+    await waitFor(() => expect(recs.map((r) => r.path)).toEqual(["Notes/Ring the vet about Bo"]));
   }, 20_000);
 
   it("never an id: no 20-letter hex, no ULID in the path", async () => {

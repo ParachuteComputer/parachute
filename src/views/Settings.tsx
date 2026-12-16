@@ -387,12 +387,15 @@ export default function Settings() {
 function PendingClearRow({ entry }: { entry: PendingClear }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
+  // cleared at last, and nothing else here: the first screen, as a sign-out of the last vault goes
+  const signedOut = useSignedOut();
   const retry = async () => {
     setBusy(true);
     setSaid("");
     try {
       const res = await retryClearVault(entry.key);
       if (res && !res.ok) setSaid(`Still couldn't clear: ${res.errors.map((e) => e.message).join("; ")}`);
+      else if (res) signedOut(entry.vault);
     } finally {
       setBusy(false);
     }

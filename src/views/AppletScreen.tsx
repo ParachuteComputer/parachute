@@ -351,6 +351,9 @@ export default function AppletScreen() {
   // the run that stopped as it loaded or drew (its frame's report, applet/report.ts), of the code that ran then
   const [crash, setCrash] = useState<(FrameReport & { hash: string | null }) | null>(null);
   const [crashCopied, setCrashCopied] = useState(false);
+  // (a copy that lands after another stop came is that one's, not the new one's: "Copied" only for the stop it copied)
+  const crashRef = useRef(crash);
+  crashRef.current = crash;
   const rechecked = useRef(0);
   const was = useRef({ loaded, keys });
   was.current = { loaded, keys };
@@ -1623,7 +1626,7 @@ export default function AppletScreen() {
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {crash && crash.hash === keys.html && <CrashLine name={name} report={crash} copied={crashCopied}
-      onCopy={() => void copyCrash(name, crash).then((ok) => { setCrashCopied(ok); if (!ok) toast("It couldn't be copied here.", { error: true }); })}
+      onCopy={() => void copyCrash(name, crash).then((ok) => { if (crashRef.current !== crash) return; setCrashCopied(ok); if (!ok) toast("It couldn't be copied here.", { error: true }); })}
       onReload={tap(() => { setCrash(null); setCrashCopied(false); setFrameRun((n) => n + 1); })}
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}

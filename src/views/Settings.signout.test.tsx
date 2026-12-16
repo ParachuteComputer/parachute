@@ -70,6 +70,11 @@ describe("Settings › Vaults: signing out of the last vault", () => {
       await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
       expect(at).toBe("/settings/vaults");
       expect(toasts()).toEqual([]);
+      // Clear again, and this time it clears: nothing is left here, so the first screen, as a sign-out goes
+      off();
+      fireEvent.click(screen.getByRole("button", { name: "Clear again" }));
+      await waitFor(() => expect(at).toBe("/"));
+      await waitFor(() => expect(toasts()).toContain("Signed out of kitchen."));
     } finally { off(); }
   });
 
