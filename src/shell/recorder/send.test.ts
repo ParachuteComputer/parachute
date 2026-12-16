@@ -470,6 +470,16 @@ describe("wholeOnly: single stitched file when hub supports long_audio (T-701)",
     expect(h.attached.filter((a) => a.transcribe).map((a) => a.index)).toEqual([0, 1, 2]);
   });
 
+  it("a hub that refuses the stitched file another way (400 too large): part by part, never stuck", async () => {
+    const h = hub();
+    const put = h.io.put;
+    h.io.put = async (b, name, type) => { if (name === "Bee course.ogg") throw Object.assign(new Error("file too large"), { status: 400 }); return put(b, name, type); };
+    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {},
+      { whole: async () => ({ bytes: new Uint8Array([7]).buffer, type: "audio/ogg" }), wholeOnly: true });
+    expect(h.attached.map((a) => a.index)).toEqual([0, 1]);
+    expect(sent).toMatchObject({ done: true, stitch: false });
+  });
+
   it("refused for its size (413), the stitched file isn't sent a second time as the archival whole", async () => {
     const h = hub();
     const put = h.io.put;

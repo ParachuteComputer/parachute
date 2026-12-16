@@ -217,14 +217,12 @@ export async function vaultLongAudio(vaultApi: string, read: () => Promise<unkno
     const body = await Promise.race([read(), new Promise<never>((_, no) => { t = setTimeout(() => no(Object.assign(new Error("the vault timed out"), { status: 408 })), ms); })]);
     return noteVaultTranscription(vaultApi, body).longAudio;
   } catch (e) {
-    // (the status as applet/upload.ts statusOf reads it). Out of reach is tried again; any other answer (refused, not
-    // JSON: a door's page) is a hub that doesn't say, so part by part
+    // (the status as applet/upload.ts statusOf reads it). A hub that refuses the read (4xx but a sign-in, a timeout or
+    // too many) or answers something not JSON (a door's page) doesn't say: part by part. Anything else is tried again
     const st = (e as { status?: unknown } | null)?.status;
     const s = typeof st === "number" ? st : Number(/\bfailed \((\d{3})\)/.exec(String((e as Error)?.message ?? ""))?.[1] ?? 0);
-    const away = s === 401 || s === 408 || s === 429 || s >= 500
-      || (s === 0 && /failed to fetch|network|unreachable|offline|timed? ?out|load failed|econn|aborted/i.test(`${(e as Error)?.name ?? ""} ${(e as Error)?.message ?? e}`));
-    if (away) throw e;
-    return false;
+    if ((s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429) || e instanceof SyntaxError) return false;
+    throw e;
   } finally {
     clearTimeout(t);
   }
