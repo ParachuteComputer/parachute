@@ -277,11 +277,11 @@ store. If the pepper is gone (the store wiped, the app's keys reset), the PIN ca
 (`pin_lost`) and the person sets a new one with the recovery key. A store that doesn't answer refuses (`storage`);
 nothing ever falls back to an unkeyed check. A `confirm.json` or PIN file that can't be read refuses every gate, and
 shows in Settings and on the idle lock as confirming with a PIN with none kept, so their screens still draw and offer
-the recovery key; its reset mends both (the new PIN first, then `confirm.json` kept as the PIN). A device
+the recovery key; its reset mends both (after the recovery key checks: the new PIN first, then `confirm.json` kept as the PIN). A device
 with no key held has no recovery key to check: there, a PIN lost while the PIN confirms means signing out and in again.
 
-**A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. On its first right try
-at any gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
+**A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. Choosing it as what confirms
+refuses one typed shorter than 6 digits before anything is checked. On its first right try at any other gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
 isn't 6 digits or more; until that try it counts as short. A short one can't be made what confirms: Settings asks for a
 PIN of 6 or more first. The level's wire word (`passcode` in `levels.json` and the record's
 `levels:v1:`), the command `passcode_set` and the refusal code `passcode` don't change.

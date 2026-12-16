@@ -483,8 +483,10 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
     // one kept from before the PIN is known short only once typed (the gate below keeps it again, marked); one typed
     // short is refused before the unlock is spent on it
     let typed_short = passcode.as_ref().is_some_and(|p| !new_ok(p));
-    if with == ConfirmWith::Pin && !kept_pin.is_some_and(|k| if k.scheme == 1 { !typed_short } else { !k.short }) {
-        return Err(too_short());
+    if with == ConfirmWith::Pin && !kept_pin.as_ref().is_some_and(|k| if k.scheme == 1 { !typed_short } else { !k.short }) {
+        // what was typed wasn't checked: say what confirms alone, not that the PIN kept is short
+        let old = kept_pin.is_some_and(|k| k.scheme == 1);
+        return Err(if old { no("refused", "A PIN that confirms alone is 6 digits or more: type yours, or set a longer one first.") } else { too_short() });
     }
     let reason = match with {
         ConfirmWith::Pin => "Confirm everything on this device with your Parachute PIN, never this device's unlock",
