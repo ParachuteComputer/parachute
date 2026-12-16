@@ -594,6 +594,45 @@ pub fn answer_summary(view: &CardView, rids: &[String], decision: Decision) -> R
     }
 }
 
+/// The requests on a card still open now: not answered here, not expired. What "Approve all" may answer of it.
+pub fn open_rids(view: &CardView, now: u64) -> Vec<String> {
+    if view.refused.is_some() {
+        return vec![];
+    }
+    view.rows.iter().filter(|r| r.answer.is_none() && r.expires > now).map(|r| r.rid.clone()).collect()
+}
+
+/// At most this many cards in one "Approve all".
+pub const BATCH_MAX: usize = 20;
+
+/// What one device unlock says before "Approve all" answers these cards' rows (cards.rs `svc_card_answer_all`), built
+/// from the checked views and exactly the rows named. Refused whole, before anything is asked or answered, when a card
+/// can't be approved, a row isn't open, a card is named twice, there are none or more than [`BATCH_MAX`], or any row
+/// always asks a fresh unlock: a powerful row is approved by itself, never in a batch.
+pub fn batch_summary(cards: &[(&CardView, &[String])], now: u64) -> Result<(String, String)> {
+    if cards.is_empty() || cards.len() > BATCH_MAX {
+        return Err(invalid("Approve all takes 1 to 20 cards"));
+    }
+    let mut reasons = Vec::with_capacity(cards.len());
+    for (i, (v, rids)) in cards.iter().enumerate() {
+        if cards[..i].iter().any(|(w, _)| w.event_id == v.event_id) {
+            return Err(invalid("a card was named twice"));
+        }
+        let open = open_rids(v, now);
+        if rids.is_empty() || rids.iter().any(|r| !open.contains(r)) {
+            return Err(invalid("a request in it isn't open now"));
+        }
+        if needs_fresh_unlock(v, rids) {
+            return Err(invalid("a powerful request is approved by itself, with its own unlock"));
+        }
+        approval_summary(v, rids)?;
+        // short: the device's own prompt is one paragraph (the shell's sheet lists each card in full)
+        reasons.extend(rids.iter().filter_map(|rid| v.rows.iter().find(|r| &r.rid == rid)).map(|r| format!("{} · {}", r.credential, r.action)));
+    }
+    let n = cards.len();
+    Ok((format!("Approve {n} of Uni's requests"), format!("Uni: {}.", reasons.join("; "))))
+}
+
 /// The actions only the broker words itself (a caller's request can't use them), so the first line of their scope is the
 /// broker's, from fields it checked. Everyone else's scope is that caller's words. `github.ruleset.apply`: the broker
 /// reserves every `github.*` action for its own op.

@@ -51,9 +51,11 @@ export function e2eNative(secretHex: string): Native {
   const cancelled = new Map<string, number>();
   /** The gate (levels.rs `gate`): locked refuses; the passcode when the level asks it; then the unlock (the test's
    *  hook, `window.__parachuteE2EUnlock = "pass"`, else cancelled). `what` goes on the test's list; `key` is Rust's. */
-  const gate = (level: Level, typed: string | null | undefined, unlocks: string[] | null, what: string, key: string) => {
+  // level none shows nothing, so it passes only after a press on the shell's approval sheet (`pressed`), else the
+  // typed refusal that opens it (levels.rs NEEDS_PRESS). No grace here (desktop has none)
+  const gate = (level: Level, typed: string | null | undefined, unlocks: string[] | null, what: string, key: string, pressed = false) => {
     if (idle(false).locked) throw { code: "locked", message: "Parachute is locked. Unlock it first." };
-    if (level === "none") return;
+    if (level === "none") { if (!pressed) throw { code: "needs_press", message: "Press Approve on Parachute's sheet first." }; return; }
     if (level === "passcode") {
       if (passcode === null) throw { code: "passcode_unset", message: "This asks your passcode, and this device has none yet: set one in Settings → Security." };
       if (typed !== passcode) throw { code: "passcode", message: typed == null ? "Your passcode is needed for this." : "That passcode isn't it." };
@@ -92,7 +94,7 @@ export function e2eNative(secretHex: string): Native {
     async close(session) { sessions.delete(session); for (const k of [...programs.keys()]) if (k.startsWith(`${session}\n`)) programs.delete(k); },
     async relayAuth(session, service, challenge) { const s = svc(session, service); const ev = sign(22242, "", [["relay", s.url], ["challenge", challenge]]); log(session, service, "sign-in", ev.id); return ev; },
     async signEvent(session, service, t) { svc(session, service); const ev = sign(t.kind, t.content, t.tags); log(session, service, `kind ${t.kind}`, ev.id); return ev; },
-    async http(session, service, req, typed) {
+    async http(session, service, req, typed, pressed) {
       const s = svc(session, service);
       const url = s.url + req.path.replace(/^\//, "");
       const body = req.body ? fromB64(req.body) : undefined;
@@ -102,8 +104,8 @@ export function e2eNative(secretHex: string): Native {
         try { j = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>; } catch { /* not JSON */ }
         const op = (f?: { field: string; ops: string[] }) => (f && j && typeof j[f.field] === "string" && f.ops.includes(j[f.field] as string) ? j[f.field] as string : null);
         const hook = window as unknown as { __parachuteE2EUnlocks?: string[] };
-        if (op(s.approve)) gate(kept().levels.approvals, typed, (hook.__parachuteE2EUnlocks ??= []), `approve ${op(s.approve)}`, `${service}:${op(s.approve)}`);
-        else if (op(s.join)) gate(kept().levels.join, typed, (hook.__parachuteE2EUnlocks ??= []), `join ${op(s.join)}`, `${service}:${op(s.join)}`);
+        if (op(s.approve)) gate(kept().levels.approvals, typed, (hook.__parachuteE2EUnlocks ??= []), `approve ${op(s.approve)}`, `${service}:${op(s.approve)}`, pressed === true);
+        else if (op(s.join)) gate(kept().levels.join, typed, (hook.__parachuteE2EUnlocks ??= []), `join ${op(s.join)}`, `${service}:${op(s.join)}`, pressed === true);
       }
       const headers: Record<string, string> = { ...req.headers };
       if (s.kind === "http" && s.auth === "nip98") {
@@ -205,7 +207,7 @@ export function e2eNative(secretHex: string): Native {
       hook.__parachuteE2EApprovers = [...approvers(), { name, pubkey: ev.pubkey }];
       log(session, service, `trust ${name}'s key for approvals`, ev.id);
     },
-    async cardAnswer(session, service, ev, decision, rids, typed) {
+    async cardAnswer(session, service, ev, decision, rids, typed, pressed) {
       const c = checkCard(ev, trusted(session, service), sk);
       if (answered.has(ev.id)) throw new Error("this card was already answered");
       const rows = c.rows.filter((r) => rids.includes(r.f.rid as string));
@@ -214,7 +216,7 @@ export function e2eNative(secretHex: string): Native {
         // this device's level for approvals; a powerful row at least the unlock (cards.rs)
         const powerful = rows.some((r) => r.f.class === "powerful");
         const level = kept().levels.approvals;
-        gate(powerful && level === "none" ? "unlock" : level, typed, (hook.__parachuteE2EUnlocks ??= []), rows.map((r) => `${r.f.class} ${r.f.credential}`).join(", "), ev.id);
+        gate(powerful && level === "none" ? "unlock" : level, typed, (hook.__parachuteE2EUnlocks ??= []), rows.map((r) => `${r.f.class} ${r.f.credential}`).join(", "), ev.id, pressed === true);
       }
       answered.set(ev.id, rows.map((r) => ({ rid: r.f.rid as string, decision, at: now(), until: decision === "approve" ? now() + (r.f.ttl_s as number) : null, sent: false })));
       const wraps = rows.map((r) => ({ rid: r.f.rid as string, wrap: replyWrap(sk, ev, r, decision) }));
@@ -233,6 +235,41 @@ export function e2eNative(secretHex: string): Native {
       return rows.length === 1
         ? { title: `${verb} a ${rows[0].f.class === "powerful" ? "powerful " : ""}credential`, reason: `Uni: ${one(rows[0])}. ${reachLine(rows[0].f.action as string, rows[0].f.scope as string) ?? rows[0].f.scope}. Exact job ${rows[0].digest.slice(0, 4)} ${rows[0].digest.slice(4, 8)}.` }
         : { title: `${verb} ${rows.length} of Uni's morning grants`, reason: `${rows.map(one).join("; ")}.` };
+    },
+    // cards.rs `svc_card_queue`: which of these are open now, in the summary's words, routine or not
+    async cardQueue(session, service, events) {
+      const out: { card: string; rids: string[]; title: string; reason: string; routine: boolean }[] = [];
+      for (const ev of events) {
+        if (answered.has(ev.id) || out.some((q) => q.card === ev.id)) continue;
+        let c: ReturnType<typeof checkCard>;
+        try { c = checkCard(ev, trusted(session, service), sk); } catch { continue; }
+        const rows = c.rows.filter((r) => (r.f.expires as number) > now());
+        if (!rows.length) continue;
+        const rids = rows.map((r) => r.f.rid as string);
+        const sum = await this.cardSummary(session, service, ev, "approve", rids);
+        out.push({ card: ev.id, rids, ...sum, routine: rows.every((r) => r.f.class !== "powerful") });
+      }
+      return out;
+    },
+    // cards.rs `svc_card_answer_all`: routine cards only, the whole batch refused first if one can't go, one gate
+    async cardAnswerAll(session, service, cards, typed, pressed) {
+      if (!cards.length || cards.length > 20) throw { code: "bad_params", message: "Approve all takes 1 to 20 cards." };
+      const checked = cards.map(({ event, rids }) => {
+        if (answered.has(event.id)) throw { code: "refused", message: "a request in it isn't open now" };
+        const rows = checkCard(event, trusted(session, service), sk).rows.filter((r) => rids.includes(r.f.rid as string));
+        if (!rows.length || rows.length !== rids.length) throw { code: "refused", message: "a request in it isn't open now" };
+        if (rows.some((r) => r.f.class === "powerful")) throw { code: "refused", message: "a powerful request is approved by itself, with its own unlock" };
+        return { event, rows };
+      });
+      if (new Set(cards.map((c) => c.event.id)).size !== cards.length) throw { code: "refused", message: "a card was named twice" };
+      const hook = window as unknown as { __parachuteE2EUnlocks?: string[] };
+      gate(kept().levels.approvals, typed, (hook.__parachuteE2EUnlocks ??= []), `all ${checked.flatMap((c) => c.rows.map((r) => `${r.f.class} ${r.f.credential}`)).join(", ")}`, `all:${cards.map((c) => c.event.id.slice(0, 16)).join(",")}`, pressed);
+      return { graced: false, summary: "", cards: checked.map(({ event, rows }) => {
+        answered.set(event.id, rows.map((r) => ({ rid: r.f.rid as string, decision: "approve" as const, at: now(), until: now() + (r.f.ttl_s as number), sent: false })));
+        const wraps = rows.map((r) => ({ rid: r.f.rid as string, wrap: replyWrap(sk, event, r, "approve") }));
+        for (const w of wraps) log(session, service, "answer approve all (approval key)", w.wrap.id);
+        return { card: event.id, wraps };
+      }) };
     },
     async cardSent(_s, _v, card, rid) { const a = answered.get(card)?.find((x) => x.rid === rid); if (a) a.sent = true; },
     async secretView(session, service, ev) {

@@ -50,6 +50,8 @@
     "allow-svc-card-trust",
     "allow-svc-card-answer",
     "allow-svc-card-summary",
+    "allow-svc-card-queue",
+    "allow-svc-card-answer-all",
     "allow-svc-card-sent",
     "allow-svc-secret-view",
     "allow-svc-secret-send",

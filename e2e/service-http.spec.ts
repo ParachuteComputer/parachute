@@ -147,11 +147,15 @@ export default function ApproveProbe() {
     // Again at once, inside that tap's 5 seconds: no wait. The shell asks on its own sheet (the op as the applet named
     // it, and the host), starting on Cancel; its Approve pays for this one
     await app.getByRole("button", { name: "Approve op" }).click();
-    const another = page.getByRole("dialog", { name: "Another approval from Approve probe" });
+    const another = page.getByRole("dialog", { name: "Approve probe asks" });
     await expect(another).toContainText(`Approve send.approve at ${host}, signed with your approval key.`);
     await expect(another.getByRole("button", { name: "Cancel" })).toBeFocused();
     // SHOTS: a folder for the walkthrough's pictures
-    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/01-another-approval.png` });
+    // over the whole app, its bar too (the scrim, not the bar, is at the foot of the screen)
+    expect(await page.evaluate(() => !!document.elementFromPoint(innerWidth / 2, innerHeight - 4)?.closest(".approval-scrim"))).toBe(true);
+    // Approve held for its 0.7 s, then it counts
+    await expect(another.getByRole("button", { name: "Approve", exact: true })).toHaveAttribute("aria-disabled", "false");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/01-approval-sheet.png` });
     expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(1);
     await another.getByRole("button", { name: "Approve" }).click();
     await expect.poll(() => http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error).length, { timeout: 15_000 }).toBe(2);
@@ -164,8 +168,23 @@ export default function ApproveProbe() {
     await app.getByRole("button", { name: "Approve op" }).click();
     await expect(app.locator("#out")).toContainText("Tap again in a moment", { timeout: 15_000 });
     await expect(another).toBeHidden();
-    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/02-after-cancel.png` });
     expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(2);
+    expect(await unlocks()).toHaveLength(3);
+
+    // At level none (Tap only) nothing is on screen to confirm it, so Rust refuses until Parachute's sheet is pressed
+    // (levels.rs NEEDS_PRESS): a fresh tap opens the sheet, Approve on it sends, and no unlock is asked
+    await page.evaluate(() => {
+      const k = JSON.parse(sessionStorage.getItem("parachute.e2e.levels") ?? "null") ?? { since: 0, passcode: null, last: Date.now(), locked: false };
+      sessionStorage.setItem("parachute.e2e.levels", JSON.stringify({ ...k, levels: { approvals: "none", code: "unlock", join: "passcode", idle: 0 } }));
+    });
+    await page.waitForTimeout(5_100);
+    await app.getByRole("button", { name: "Approve op" }).click();
+    await expect(another).toContainText(`Approve send.approve at ${host}, signed with your approval key.`);
+    expect(http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error)).toHaveLength(2);
+    const approveIt = another.getByRole("button", { name: "Approve", exact: true });
+    await expect(approveIt).toHaveAttribute("aria-disabled", "false");
+    await approveIt.click();
+    await expect.poll(() => http.seen.filter((s) => s.url.endsWith("/gw/op") && !s.error).length, { timeout: 15_000 }).toBe(3);
     expect(await unlocks()).toHaveLength(3);
   } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});

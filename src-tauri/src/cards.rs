@@ -8,12 +8,12 @@
 use std::path::PathBuf;
 
 use nostr::{Event, JsonUtil, Timestamp};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime, State};
 use zeroize::Zeroizing;
 
-use crate::approvals::{self, answer_summary, approval_summary, check_answerable, mark_sent, needs_fresh_unlock, prepare_answer, seal_delivery, seal_forget, seal_key, verified_request, view, Answers, ApprovalKeys, CardView, Decision};
+use crate::approvals::{self, answer_summary, approval_summary, batch_summary, check_answerable, mark_sent, needs_fresh_unlock, open_rids, prepare_answer, seal_delivery, seal_forget, seal_key, verified_request, view, Answers, ApprovalKeys, CardView, Decision, BATCH_MAX};
 use crate::door::Refusal;
 use crate::key::KeyState;
 use crate::keyring::{self, KeyringState};
@@ -66,14 +66,35 @@ struct Ready {
     dir: PathBuf,
 }
 
-async fn ready<R: Runtime>(app: &AppHandle<R>, keys: &KeyState, ring: &KeyringState, state: &ServicesState, session: &str, service: &str, event: &Value) -> Result<Ready, Refusal> {
+/// The applet's approvals grant, the approval key, the keys trusted for it and its ledger: what every card call needs.
+struct Base {
+    g: Grantee,
+    approval: ApprovalKeys,
+    trusted: Vec<nostr::PublicKey>,
+    dir: PathBuf,
+}
+
+async fn base<R: Runtime>(app: &AppHandle<R>, keys: &KeyState, ring: &KeyringState, state: &ServicesState, session: &str, service: &str) -> Result<Base, Refusal> {
     let g = state.broker(app)?.approvals_of(session, service)?;
-    let ev = signed(event)?;
-    in_rooms(&g, &ev)?;
     let everyday = held(app, keys).await?;
     let approval = ring.approval(app, &everyday).await?;
     let trusted = keyring::trusted_of(&g.from, &keyring::approvers(app)?);
     let dir = ledger_dir(app, &approval)?;
+    Ok(Base { g, approval, trusted, dir })
+}
+
+/// A card for this grant: signed, a room message, in its rooms.
+fn card_of(g: &Grantee, event: &Value) -> Result<Event, Refusal> {
+    let ev = signed(event)?;
+    in_rooms(g, &ev)?;
+    Ok(ev)
+}
+
+async fn ready<R: Runtime>(app: &AppHandle<R>, keys: &KeyState, ring: &KeyringState, state: &ServicesState, session: &str, service: &str, event: &Value) -> Result<Ready, Refusal> {
+    let g = state.broker(app)?.approvals_of(session, service)?;
+    // the card is checked before any key is read
+    let ev = card_of(&g, event)?;
+    let Base { g, approval, trusted, dir } = base(app, keys, ring, state, session, service).await?;
     Ok(Ready { g, ev, approval, trusted, dir })
 }
 
@@ -151,9 +172,12 @@ pub struct Answered {
     summary: String,
 }
 
+/// Answer rows of one card. An approve goes through this device's level for approvals (levels.rs `gate`): with nothing
+/// to show (level `none`, or inside a grace) it passes only with `pressed`, the person's press on the shell's own
+/// approval sheet; without, it is refused `needs_press` and the shell opens that sheet. A deny asks nothing.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn svc_card_answer<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, state: State<'_, ServicesState>, session: String, service: String, event: Value, decision: String, rids: Vec<String>, passcode: Option<String>) -> Result<Answered, Refusal> {
+pub async fn svc_card_answer<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, state: State<'_, ServicesState>, session: String, service: String, event: Value, decision: String, rids: Vec<String>, passcode: Option<String>, pressed: bool) -> Result<Answered, Refusal> {
     let passcode = passcode.map(Zeroizing::new);
     let r = ready(&app, &keys, &ring, &state, &session, &service, &event).await?;
     let decision = match decision.as_str() {
@@ -177,7 +201,7 @@ pub async fn svc_card_answer<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyS
         // this device's level for approvals (levels.rs); a powerful row asks at least the unlock, fresh
         let level = crate::levels::approvals_level(&levels.levels(&app).await?, fresh);
         let card = r.ev.id.to_hex();
-        graced = levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || ring.confirm(&app, &r.g.subject, &card, !fresh, &title, &reason)).await?;
+        graced = levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), pressed, |p| ring.confirm(&app, &r.g.subject, &card, !fresh, p, &title, &reason)).await?;
         if graced {
             summary = format!("{title}: approved. Your unlock a moment ago covered it.");
         }
@@ -189,6 +213,113 @@ pub async fn svc_card_answer<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyS
         broker.log_for(&session, &service, format!("answer a card ({word}, approval key{})", if graced { ", within an unlock" } else { "" }), Some(w.wrap.id.to_hex()))?;
     }
     Ok(Answered { wraps: wraps.into_iter().map(|w| Wrap { rid: w.rid, wrap: w.wrap }).collect(), graced, summary })
+}
+
+/// One card of an applet's queue, as Rust reads it now: its open rows, its summary (the same words as the device
+/// unlock's), and whether it is routine (none of those rows always asks a fresh unlock), so "Approve all" may take it.
+#[derive(Serialize, Debug)]
+pub struct Queued {
+    card: String,
+    rids: Vec<String>,
+    title: String,
+    reason: String,
+    routine: bool,
+}
+
+/// At most this many cards are read for a queue at once.
+const QUEUE_MAX: usize = 50;
+
+/// Read only: which of these cards (the ones the applet handed the shell this session) are still open to approve, each
+/// as Rust checks it. A card that can't be answered now (refused, answered, expired, not this grant's) is left out.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn svc_card_queue<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, state: State<'_, ServicesState>, session: String, service: String, events: Vec<Value>) -> Result<Vec<Queued>, Refusal> {
+    if events.len() > QUEUE_MAX {
+        return Err(no("bad_params", "At most 50 cards at once."));
+    }
+    let b = base(&app, &keys, &ring, &state, &session, &service).await?;
+    let seal = seal_key(&b.approval).map_err(refused)?;
+    let answers = Answers::load(&b.dir).map_err(refused)?;
+    let t = now();
+    let mut out: Vec<Queued> = Vec::new();
+    for raw in &events {
+        let Ok(ev) = card_of(&b.g, raw) else { continue };
+        let v = view(&ev, &b.trusted, &seal, &answers, t);
+        if out.iter().any(|q| q.card == v.event_id) {
+            continue;
+        }
+        let rids = open_rids(&v, t);
+        let Ok((title, reason)) = approval_summary(&v, &rids) else { continue };
+        let routine = !needs_fresh_unlock(&v, &rids);
+        out.push(Queued { card: v.event_id, rids, title, reason, routine });
+    }
+    Ok(out)
+}
+
+/// One card in "Approve all": the signed event and exactly the rows the shell's sheet showed.
+#[derive(Deserialize)]
+pub struct AskedCard {
+    event: Value,
+    rids: Vec<String>,
+}
+
+/// How each card in "Approve all" went: its wraps to publish, or why it wasn't answered.
+#[derive(Serialize)]
+pub struct CardAnswered {
+    card: String,
+    wraps: Vec<Wrap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AnsweredAll {
+    cards: Vec<CardAnswered>,
+    graced: bool,
+    summary: String,
+}
+
+/// "Approve all" on the shell's approval sheet: several routine cards from one applet, under one gate. Every card is
+/// checked here first and the whole batch refused before anything is asked when one can't go (approvals
+/// `batch_summary`: a powerful row is approved by itself, with its own unlock). Then this device's level for routine
+/// approvals, once (`pressed`: the person pressed "Approve all" on the sheet), then each card is answered in the ledger.
+/// The single-card answer (`svc_card_answer`) stays as it is.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn svc_card_answer_all<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, state: State<'_, ServicesState>, session: String, service: String, cards: Vec<AskedCard>, passcode: Option<String>, pressed: bool) -> Result<AnsweredAll, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
+    if cards.is_empty() || cards.len() > BATCH_MAX {
+        return Err(no("bad_params", "Approve all takes 1 to 20 cards."));
+    }
+    let b = base(&app, &keys, &ring, &state, &session, &service).await?;
+    let evs = cards.iter().map(|c| card_of(&b.g, &c.event)).collect::<Result<Vec<_>, _>>()?;
+    let seal = seal_key(&b.approval).map_err(refused)?;
+    let answers = Answers::load(&b.dir).map_err(refused)?;
+    let t = now();
+    let views: Vec<CardView> = evs.iter().map(|ev| view(ev, &b.trusted, &seal, &answers, t)).collect();
+    let named: Vec<(&CardView, &[String])> = views.iter().zip(&cards).map(|(v, c)| (v, c.rids.as_slice())).collect();
+    let (title, reason) = batch_summary(&named, t).map_err(refused)?;
+    // routine only (checked above): this device's level for approvals, a grace this applet earned covering the unlock
+    // only after the press
+    let level = crate::levels::approvals_level(&levels.levels(&app).await?, false);
+    let what = format!("all:{}", views.iter().map(|v| &v.event_id[..16]).collect::<Vec<_>>().join(","));
+    let graced = levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), pressed, |p| ring.confirm(&app, &b.g.subject, &what, true, p, &title, &reason)).await?;
+    let broker = state.broker(&app)?;
+    let mut out = Vec::with_capacity(cards.len());
+    for (ev, c) in evs.iter().zip(&cards) {
+        let card = ev.id.to_hex();
+        match prepare_answer(&b.approval, &b.trusted, ev, Decision::Approve, &c.rids, &b.dir, now()) {
+            Ok(wraps) => {
+                for w in &wraps {
+                    broker.log_for(&session, &service, format!("answer a card (approve all, approval key{})", if graced { ", within an unlock" } else { "" }), Some(w.wrap.id.to_hex()))?;
+                }
+                out.push(CardAnswered { card, wraps: wraps.into_iter().map(|w| Wrap { rid: w.rid, wrap: w.wrap }).collect(), failed: None });
+            }
+            Err(e) => out.push(CardAnswered { card, wraps: vec![], failed: Some(e.to_string()) }),
+        }
+    }
+    let summary = if graced { format!("{title}: approved. Your unlock a moment ago covered it.") } else { String::new() };
+    Ok(AnsweredAll { cards: out, graced, summary })
 }
 
 #[tauri::command]

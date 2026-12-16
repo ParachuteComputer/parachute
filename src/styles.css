@@ -372,6 +372,23 @@ button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); backgrou
    scroll, and an applet's composer pinned to its foot stays in view (T-654, T-683) */
 .with-bar .applet-screen { padding-bottom: var(--bar-h); }
 .with-bar .sheet-scrim { bottom: calc(var(--foot-h) + env(safe-area-inset-bottom)); }
+/* Parachute's approval sheet (views/ShellSheets.tsx): a scrim over the whole app, its bars too, so neither an applet's
+   frame nor the app's own chrome reads as part of it; every button one height; Approve looks held for its first 0.7 s
+   (ui/press.ts), with a line filling under it, then stands out */
+.sheet-scrim.approval-scrim, .with-bar .sheet-scrim.approval-scrim { bottom: 0; z-index: 40; background: rgb(20 16 12 / .45); }
+.approval-head { display: flex; align-items: center; gap: 8px; }
+.approval-count { margin-left: auto; font: 500 var(--fs-small)/1 var(--sans); white-space: nowrap; }
+.approval-said { margin: 8px 0 12px; }
+.approval-said figcaption { font-size: var(--fs-small); }
+.approval-said blockquote { margin: 4px 0 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-small)/1.45 var(--mono, ui-monospace, monospace); }
+.approval-all ol { margin: 4px 0 0; padding-left: 20px; max-height: 30vh; overflow: auto; font-size: var(--fs-small); }
+.approval-all li + li { margin-top: 4px; }
+.approval-actions > :is(.primary, .secondary, .quiet-button) { min-height: 44px; padding: 0 18px; font-size: var(--fs-body); }
+.approval-actions > .primary:not(.settling) { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent-solid); }
+.approval-actions > .settling { position: relative; overflow: hidden; cursor: default; }
+.approval-actions > .settling::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: currentColor; transform-origin: left; animation: approval-settle .75s linear both; }
+@keyframes approval-settle { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .approval-actions > .settling::after { animation: none; } }
 .sheet-list li + li { border-top: var(--divider-w) solid var(--line); }
 .sheet-list .sheet-choice { padding: 12px 2px; font-size: var(--fs-body); }
 .sheet-list a.sheet-choice { display: block; color: inherit; text-decoration: none; }

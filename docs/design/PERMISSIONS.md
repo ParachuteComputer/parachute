@@ -76,7 +76,7 @@ Now that row's Approve is the same button as a routine row's.
 | The same card in the web app, or on a device without the person's key | nothing more, unless the hub's step | the shell's card itself: no frame of that applet runs before Allow |
 | The hub's step (the device doesn't hold the vault's level yet) | the hub's consent page, its password only when not signed in there | the hub, another origin |
 | Uni's powerful card in Rooms | always the unlock | the OS or the native dialog |
-| Uni's routine card in Rooms | this device's level for approvals: the unlock (the default), the passcode, or nothing at Tap only (a lowering the person signed); on Android nothing within 300 s of an unlock | the OS, the shell's passcode sheet |
+| Uni's routine card in Rooms | this device's level for approvals: the unlock (the default), the passcode, or a press on the shell's approval sheet at Tap only (a lowering the person signed) and on Android within 300 s of an unlock; with other routine cards open, the sheet's Approve all takes them under one unlock | the OS, the shell's approval and passcode sheets |
 | Hermes's typed `/approve` or `/deny` from Rooms (an applet with the `approvals` grant) | nothing more: a tap in the frame pays for it, no unlock (KEYRING.md) | the applet |
 | Any approval card in the web app | can't be answered: signing needs the app | |
 | Trusting Uni's key, a secret, a frame writing into a vault, a link out | the shell's own sheet; trusting a key also the unlock | the shell, the OS |
@@ -88,13 +88,13 @@ Now that row's Approve is the same button as a routine row's.
   settle and a real tap. A second shell step there (for writing outside its folder, other vaults, services,
   notifications, someone else's code) would add a tap without keeping any applet out: none of that applet runs yet.
   Where the person's key signs, the unlock already follows.
-- *Proposed: a shell sheet for an approval answered with no unlock* (a routine card at Tap only or in Android's grace,
-  and Hermes's typed `/approve`). There the
-  applet draws the card and its Approve, and a tap anywhere in its frame pays for the call, so an applet holding the
-  `approvals` grant could answer what the person didn't read. The sheet would say, in Rust's view of the card (never the
-  applet's words), the credential, action and window, with Approve and Cancel, settled as above. Built for the second
-  approval inside one tap's few seconds (T-765 Phase 0, KEYRING.md "Approving inside an applet": the sheet, Rust's
-  `svc_card_summary`, their tests); still a proposal for the first approval on a fresh tap.
+- *Built: a shell sheet for an approval answered with no unlock* (T-765 Phase 1; KEYRING.md "Approving inside an
+  applet"). A routine card at Tap only or in Android's grace, a held send there, and a second approval inside one tap's
+  few seconds all go through Parachute's approval sheet: Rust refuses the silent pass (`needs_press`) until its Approve
+  is pressed, and the sheet says, in Rust's view of the card (never the applet's words), the credential, action and
+  window. With several of an applet's cards open it shows "1 of N" and Approve all for the routine ones (one unlock;
+  a powerful card is never in it). Hermes's typed `/approve` on a fresh tap still goes at the tap alone (no Rust gate;
+  a later phase).
 
 ## The hub's step
 

@@ -1905,7 +1905,7 @@ pub async fn svc_sign_event<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeySt
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, crate::keyring::KeyringState>, levels: State<'_, crate::levels::LevelsState>, state: State<'_, ServicesState>, session: String, service: String, req: HttpReq, passcode: Option<String>) -> Result<HttpRes, Refusal> {
+pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, crate::keyring::KeyringState>, levels: State<'_, crate::levels::LevelsState>, state: State<'_, ServicesState>, session: String, service: String, req: HttpReq, passcode: Option<String>, pressed: bool) -> Result<HttpRes, Refusal> {
     let passcode = passcode.map(Zeroizing::new);
     let k = held(&app, &keys).await?;
     let broker = state.broker(&app)?;
@@ -1920,7 +1920,8 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
             let host = broker.host_of(&session, &service)?;
             let level = crate::levels::approvals_level(&levels.levels(&app).await?, false);
             let (what, reason) = (format!("{service}:{op}"), approve_reason(op, &host));
-            let graced = levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || ring.confirm(&app, &subject, &what, true, "Approve with your approval key", &reason)).await?;
+            // a grace or level `none` passes only after a press on the shell's own sheet (`pressed`; else `needs_press`)
+            let graced = levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), pressed, |p| ring.confirm(&app, &subject, &what, true, p, "Approve with your approval key", &reason)).await?;
             let mut res = broker.http(crate::approvals::for_approve_op(&approval), &role, &session, &service, &req).await?;
             if graced {
                 broker.log_for(&session, &service, format!("{op}: within an unlock"), None)?;
@@ -1935,7 +1936,7 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
             let host = broker.host_of(&session, &service)?;
             let level = levels.levels(&app).await?.join;
             let (what, reason) = (format!("{service}:{op}"), format!("Ask {host} to let this device join ({op}), signed with your key."));
-            levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || ring.confirm(&app, &subject, &what, false, "Join a network", &reason)).await?;
+            levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), pressed, |p| ring.confirm(&app, &subject, &what, false, p, "Join a network", &reason)).await?;
             broker.http(&k, &role, &session, &service, &req).await
         }
     }

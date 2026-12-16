@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The shell's taps and its own sheet for another approval (T-765, docs/design/KEYRING.md "Approving inside an applet"):
+// The shell's taps and its one approval sheet (T-765, docs/design/KEYRING.md "Approving inside an applet"):
 // the real hook over a real frame element, with the browser's activation flag and the clock the test's.
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,9 +79,9 @@ describe("a tap in the applet", () => {
   });
 });
 
-describe("the shell's sheet for another approval", () => {
+describe("the shell's approval sheet", () => {
   function Host({ got }: { got: (s: ReturnType<typeof useShellSheets>) => void }) {
-    const s = useShellSheets(() => frame);
+    const s = useShellSheets(() => frame, () => ({ name: "Rooms", glyph: "R" }));
     got(s);
     return s.ui;
   }
@@ -96,13 +96,15 @@ describe("the shell's sheet for another approval", () => {
     const s = mount();
     expect(s().shell.tap()).toBe(true);
     let said: Promise<string> = Promise.resolve("");
-    act(() => { said = s().shell.another(ask); });
-    const sheet = screen.getByRole("dialog", { name: "Another approval from Rooms" });
+    act(() => { said = s().shell.approve(ask); });
+    const sheet = screen.getByRole("dialog", { name: "Rooms asks" });
+    // over the whole app, its bars too: the approval scrim, not the one that stops above the bar
+    expect(sheet.parentElement?.className).toContain("approval-scrim");
     expect(sheet.textContent).toContain("Approve a powerful credential");
     expect(sheet.textContent).toContain("Uni: dns-zone · dns.edit, 10 min, 1 use.");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     // one sheet at a time: a second ask is answered at once, and the first stays
-    await expect(s().shell.another(ask)).resolves.toBe("busy");
+    await expect(s().shell.approve(ask)).resolves.toBe("busy");
     await expect(s().shell.secret({ requester: "Uni", rid: "r", name: "n", label: "l", purpose: "", store: "s", keep_days: 1, expires: 0 })).resolves.toBeNull();
     // Approve waits out the settle (ui/press.ts, 0.7 s): a tap that was on its way doesn't answer it
     expect(screen.getByRole("button", { name: "Approve" }).getAttribute("aria-disabled")).toBe("true");
@@ -115,10 +117,10 @@ describe("the shell's sheet for another approval", () => {
     expect(s().shell.tap()).toBe(true);
   });
 
-  it("a deny's sheet says denial and Deny; a cancelled unlock shuts the sheets as a Cancel does", () => {
+  it("a deny's sheet says Deny; a cancelled unlock shuts the sheets as a Cancel does", () => {
     const s = mount();
-    act(() => { void s().shell.another({ ...ask, act: "Deny", lead: "Deny a powerful credential" }); });
-    expect(screen.getByRole("dialog", { name: "Another denial from Rooms" })).toBeTruthy();
+    act(() => { void s().shell.approve({ ...ask, act: "Deny", lead: "Deny a powerful credential" }); });
+    expect(screen.getByRole("dialog", { name: "Rooms asks" }).textContent).toContain("Deny a powerful credential");
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
     act(() => { s().cancel(); });
     now += 6000;
@@ -158,10 +160,55 @@ describe("the shell's sheet for another approval", () => {
     expect(s().shell.tap()).toBe("spent");
   });
 
+  it("with other cards waiting: 1 of N, and Approve all with each routine card in Rust's words, settling like Approve", () => {
+    const s = mount();
+    const all = [{ title: "Approve a credential", reason: "Uni: pages-deploy." }, { title: "Approve a credential", reason: "Uni: r2-read." }];
+    act(() => { void s().shell.approve({ ...ask, queue: { of: 3, all } }); });
+    const sheet = screen.getByRole("dialog", { name: "Rooms asks" });
+    expect(sheet.textContent).toContain("1 of 3");
+    // the others it takes, under this card: this card's words aren't said twice
+    expect(sheet.textContent).toContain("Approve all 2 takes this one and this routine request, with one unlock:");
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Uni: r2-read."]);
+    const both = screen.getByRole("button", { name: "Approve all 2" });
+    expect(both.getAttribute("aria-disabled")).toBe("true");
+    expect(both.className).toContain("settling");
+    expect(screen.getByRole("button", { name: "Approve" }).className).toContain("settling");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("no Approve all for one card, and none offered: the queue says 1 of N alone", () => {
+    const s = mount();
+    act(() => { void s().shell.approve({ ...ask, queue: { of: 2, all: [] } }); });
+    expect(screen.getByRole("dialog", { name: "Rooms asks" }).textContent).toContain("1 of 2");
+    expect(screen.queryByRole("button", { name: /Approve all/ })).toBeNull();
+  });
+
+  it("a bot's message is quoted as the applet's own words", () => {
+    const s = mount();
+    act(() => { void s().shell.approve({ applet: "Rooms", act: "Approve", what: "Send this message to relay.example, where a bot may take it as your approval:", quote: "/approve 1" }); });
+    const said = screen.getByText("Rooms says:").closest("figure");
+    expect(said?.querySelector("blockquote")?.textContent).toBe("/approve 1");
+  });
+
+  it("the Vault's own ask is the same sheet, after a live tap", async () => {
+    const s = mount();
+    let said: Promise<string> = Promise.resolve("");
+    act(() => { said = s().confirm({ title: "Publish “notes/a”?", body: "Anyone with its link can read it.", act: "Publish" }); });
+    // named by its question (as screen readers say it), headed as every approval is
+    const sheet = screen.getByRole("dialog", { name: "Publish “notes/a”?" });
+    expect(sheet.textContent).toContain("Rooms asks");
+    expect(screen.getByRole("button", { name: "Publish" }).getAttribute("aria-disabled")).toBe("true");
+    act(() => { screen.getByRole("button", { name: "Cancel" }).click(); });
+    await expect(said).resolves.toBe("no");
+    // no live tap: nothing is asked
+    activation(false);
+    await expect(s().confirm({ title: "t", body: "b", act: "Publish" })).resolves.toBe("untapped");
+  });
+
   it("asks nothing while the applet's screen is hidden", async () => {
     const s = mount();
     frame.getClientRects = () => [] as unknown as DOMRectList;
-    await expect(s().shell.another(ask)).resolves.toBe("busy");
+    await expect(s().shell.approve(ask)).resolves.toBe("busy");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

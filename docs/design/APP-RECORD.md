@@ -131,7 +131,8 @@ per action, the idle lock, and the grace. The web side never says which level ho
 | `join` | none, unlock, passcode | passcode | asking to join a private network: an http service's `join` op (KEYRING.md "Joining a network") |
 | `idle` | minutes, 0 = off | off | untouched this long, Parachute is covered until the device unlock |
 
-**none** is the tap alone; **unlock** the device unlock (KEYRING.md "Unlock"); **passcode** this device's passcode,
+**none** is the tap and a press on the shell's approval sheet (Rust refuses the approval until that press: KEYRING.md
+"Approving inside an applet"); **unlock** the device unlock (KEYRING.md "Unlock"); **passcode** this device's passcode,
 then the unlock. The passcode is a secret of the person's own, not the phone's PIN, set in Settings → Security, kept
 only as a salted hash of many rounds in the app's data folder and checked natively (five wrong and it waits a minute; the count is kept on disk, so swiping the app away doesn't reset it).
 A passcode level on a device with no passcode is refused, never passed with the unlock alone. Every leveled action
