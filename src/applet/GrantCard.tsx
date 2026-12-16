@@ -179,7 +179,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   onBack?: () => void;
   /** This exact version was approved on another device (its name): this one only asks its hub. */
   approvedElsewhere?: string | null;
-  /** Why the approval wasn't signed (the unlock cancelled, a passcode wrong). */
+  /** Why the approval wasn't signed (the unlock cancelled, a PIN wrong). */
   signing?: string | null;
   /** The approval is being signed (the device unlock is up): Allow says so, and takes no second press. */
   busy?: boolean;

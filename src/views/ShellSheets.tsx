@@ -9,6 +9,7 @@ import type { Allowance, ApprovalAsk, Queue, Shell } from "../services/broker";
 import { onScreen } from "../shell/appDeps";
 import { useSettledPress } from "../ui/press";
 import { Glyph } from "../ui/Glyph";
+import { PinSheet } from "../shell/pin";
 
 /** A question the shell asks over an applet, in its own words, before something the applet can't take back for the
  *  person (Vault's publish, revoke, read only: applet/modules/vaults.ts). The applet can't draw it or answer it. */
@@ -90,32 +91,6 @@ function RevealSheet({ r }: { r: Revealing }) {
 type Asking = { view: SecretView; done: (value: string | null) => void };
 type Trusting = { applet: string; key: string; done: (name: string | null) => void };
 type Coding = { what: string; wrong: string | null; done: (code: string | null) => void };
-
-/** This device's passcode, asked by the shell over the applet when the level of what it asks says so
- *  (src-tauri/src/levels.rs). Rust checks it; the applet never sees it. The device unlock follows. */
-export function PasscodeSheet({ c }: { c: Coding }) {
-  const [code, setCode] = useState("");
-  return (
-    <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet" role="dialog" aria-modal="true" aria-label="Your passcode">
-        <h2>Your passcode</h2>
-        <p>{c.what}</p>
-        <form onSubmit={(e) => { e.preventDefault(); if (code) { const x = code; setCode(""); c.done(x); } }}>
-          <label className="secret-field">
-            <span className="quiet">This device's passcode, then its unlock</span>
-            {/* a wrong passcode: the box again, empty and in focus, the sheet itself staying where it is */}
-            <input key={c.wrong ?? ""} type="password" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" autoFocus aria-label="Your passcode" />
-          </label>
-          {c.wrong && <p className="error" role="alert">{c.wrong}</p>}
-          <div className="grant-actions">
-            <button type="button" className="quiet-button" onClick={() => { setCode(""); c.done(null); }}>Cancel</button>
-            <button type="submit" className="primary" disabled={!code}>Continue</button>
-          </div>
-        </form>
-      </section>
-    </div>
-  );
-}
 
 /** Whether to trust a key for approvals on this device, asked by the shell (never the applet's words): which applet
  *  shows a card signed by it, the whole key, and the name the person gives it. The device unlock follows (Rust). */
@@ -277,7 +252,7 @@ export function useShellSheets(frame: () => HTMLIFrameElement | null, over: () =
     {revealing && <RevealSheet key={revealing.token} r={revealing} />}
     {asking && <SecretSheet asking={asking} onDone={asking.done} />}
     {trusting && <TrustSheet t={trusting} />}
-    {coding && <PasscodeSheet c={coding} />}
+    {coding && <PinSheet c={coding} />}
     {line && <p className="shell-line" role="status">{line}</p>}
   </>;
   // the screen hid (kept running, shell/kept.tsx): an open sheet answers "cancelled", as when the screen goes

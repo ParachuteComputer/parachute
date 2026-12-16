@@ -90,16 +90,16 @@ describe("Back up your key", () => {
     await flush();
     const button = screen.getByRole("button", { name: "Show my recovery key" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "1111" } });
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN"), { target: { value: "1111" } });
     fireEvent.click(button);
     await flush();
     expect(screen.getByRole("alert").textContent).toBe("That passcode isn't it.");
     expect(shown()).toBeNull();
-    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "2468" } });
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN"), { target: { value: "2468" } });
     fireEvent.click(button);
     await flush();
     expect(shown()?.textContent).toBe(SECRET);
-    expect((screen.queryByLabelText("Your passcode") as HTMLInputElement | null)).toBeNull();
+    expect((screen.queryByLabelText("Your Parachute PIN") as HTMLInputElement | null)).toBeNull();
   });
 
   it("right after Make your key: I saved it once shown, and a quick check of its last characters", async () => {
@@ -126,11 +126,11 @@ describe("the step after Make your key, once its 10 minutes are over", () => {
     passcodeKept = true;
     render(<BackUp fresh onDone={() => {}} />);
     await flush();
-    expect(screen.queryByLabelText("Your passcode")).toBeNull();
+    expect(screen.queryByLabelText("Your Parachute PIN")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
     await flush();
     expect(screen.getByRole("alert").textContent).toBe("That passcode isn't it.");
-    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "2468" } });
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN"), { target: { value: "2468" } });
     fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
     await flush();
     expect(shown()?.textContent).toBe(SECRET);
@@ -188,7 +188,7 @@ describe("the screen kept private while the recovery key shows", () => {
     passcodeKept = true;
     render(<BackUp />);
     await flush();
-    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "1111" } });
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN"), { target: { value: "1111" } });
     await reveal();
     expect(shown()).toBeNull();
     expect(asked.some((a) => a.cmd === "screen_private" && (a.args as { on: boolean }).on)).toBe(true);

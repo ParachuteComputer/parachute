@@ -33,7 +33,7 @@ const native = (): Native => ({
   cardSummary: async () => ({ title: "Approve a credential", reason: "Uni: x." }), cardQueue: async () => [], cardAnswerAll: async () => { throw new Error("no"); },
   secretView: async () => { throw new Error("no"); }, secretSend: async () => ev("w"), secretForget: async () => ev("w"), cardTrust: async () => {},
   keyring: async () => ({ everyday: "", approval: "", same: true, seal_pub: "", approvers: [] }),
-  approvalSign: async () => { throw new Error("no"); }, passcodeSet: async () => {},
+  approvalSign: async () => { throw new Error("no"); }, passcodeSet: async () => {}, pinConfirmWith: async () => {}, pinReset: async () => {},
   levelsStatus: async () => { throw new Error("no"); }, levelsRaise: async () => { throw new Error("no"); }, levelsLower: async () => { throw new Error("no"); },
   levelsAdopt: async () => { throw new Error("no"); }, idleTouch: async () => { throw new Error("no"); }, idleUnlock: async () => { throw new Error("no"); },
 });
@@ -745,7 +745,7 @@ describe("a tap that already paid (T-765)", () => {
         } };
       const b = createBroker({ native: n, session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, socket: (u) => new FakeSocket(u) as unknown as WebSocket, shell });
       made.push(b);
-      return { b, log, answered };
+      return { b, log, answered, native: n };
     };
     const show = async (b: ReturnType<typeof queueBroker>["b"], ns: number[]) => { for (const n of ns) await b.card({ service: "rooms", event: cardOf(n) }); };
     const approveCard = (b: ReturnType<typeof queueBroker>["b"], n: number) => b.answer({ service: "rooms", event: cardOf(n), decision: "approve", rids: [ridOf(n)] });
@@ -801,6 +801,38 @@ describe("a tap that already paid (T-765)", () => {
       await approveCard(q.b, 1);
       // what the sheet showed goes to Rust, which checks each card again (and would refuse one not open)
       expect(q.log).toEqual([`all card 1:${ridOf(1)}, card 2:${ridOf(2)} pressed`]);
+    });
+
+    it("with Confirm with the Parachute PIN, one card and Approve all each ask the PIN on the shell's sheet, and Rust gets it (T-765 Phase 2)", async () => {
+      // Rust's gate with Confirm with the PIN (levels.rs `pass`): no PIN or a wrong one is refused `passcode`
+      const pinned = <T,>(code: string | null, then: () => T): T => {
+        if (code === null) throw { code: "passcode", message: "Your Parachute PIN is needed for this." };
+        if (code !== "135790") throw { code: "passcode", message: "That PIN isn't it." };
+        return then();
+      };
+      const asks: { what: string; wrong: string | null }[] = [];
+      const typed = ["000000", "135790", "135790"];
+      const s = shellOf(["all"]);
+      const shell: Shell = { ...s.shell, passcode: async (v) => { asks.push(v); return typed.shift() ?? null; } };
+      const q = queueBroker(shell);
+      const log: string[] = [];
+      const pinNative: Partial<Native> = {
+        cardAnswer: async (_s, _v, e, _d, _r, code) => pinned(code ?? null, () => { log.push(`one ${e.content} ${code}`); q.answered.add(e.id); return { wraps: [], graced: false, summary: "" }; }),
+        cardAnswerAll: async (_s, _v, cards, code) => pinned(code, () => { log.push(`all ${cards.map((c) => c.event.content).join(", ")} ${code}`); cards.forEach((c) => q.answered.add(c.event.id)); return { graced: false, summary: "", cards: cards.map((c) => ({ card: c.event.id, wraps: [] })) }; }),
+      };
+      const b = createBroker({ native: { ...native(), ...q.native, ...pinNative } as Native, session: "s", applet: { name: "Rooms", subject: "v\u0000n" }, services: [svc], hubs: [], emit: () => {}, socket: (u) => new FakeSocket(u) as unknown as WebSocket, shell });
+      made.push(b);
+      // one card on its own: asked, a wrong PIN asks again with Rust's words, the right one goes
+      await b.card({ service: "rooms", event: cardOf(1) });
+      await b.answer({ service: "rooms", event: cardOf(1), decision: "approve", rids: [ridOf(1)] });
+      expect(asks).toEqual([{ what: "Approve your agent's card", wrong: null }, { what: "Approve your agent's card", wrong: "That PIN isn't it." }]);
+      expect(log).toEqual(["one card 1 135790"]);
+      // Approve all: the press on the sheet, then the PIN once for the batch
+      s.wait(6000);
+      for (const k of [2, 4, 5]) await b.card({ service: "rooms", event: cardOf(k) });
+      await b.answer({ service: "rooms", event: cardOf(2), decision: "approve", rids: [ridOf(2)] });
+      expect(asks[2]).toEqual({ what: "Approve 3 of your agent's cards", wrong: null });
+      expect(log[1]).toBe("all card 2, card 4, card 5 135790");
     });
 
     it("a card answered elsewhere, or closed, drops out of the queue", async () => {

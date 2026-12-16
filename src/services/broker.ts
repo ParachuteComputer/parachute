@@ -1,6 +1,7 @@
 // The broker for one applet's session (docs/design/SERVICES.md): what the frame's `services` calls do. It holds the
 // policy (which service, which call; the checks in applet/services.ts), the relay connections and the queue of events
 // back to the frame; every signature and every signed request is the native side's (native.ts), which checks again.
+import { PIN_CANCELLED, withPin } from "../shell/pin";
 import { checkFilters, checkPublish, isCommandApproval, METHODS, ROOM_ADMIN_KINDS, REQUEST_HEADERS, requestUrl, LIMITS, originOf, type HttpService, type RelayService, type Service } from "../applet/services";
 import type { CardView, Native, SecretView, SignedEvent } from "./native";
 import { RelayConn, type Status } from "./relay";
@@ -51,7 +52,7 @@ export type Shell = { tap: (allowance?: Allowance) => boolean | "spent" | "again
   cancelled: () => void;
   /** The shell's own sheet: whether to trust `key` (npub) for approvals, and the name the person gives it; null for no. */
   trust: (v: { applet: string; key: string }) => Promise<string | null>;
-  /** The shell's own sheet for this device's passcode, when the level of what is asked says so (src-tauri/src/levels.rs):
+  /** The shell's own sheet for this device's Parachute PIN, when what is asked needs it (src-tauri/src/levels.rs, pin.rs):
    *  `what` in the shell's words, `wrong` the last try's refusal. null: cancelled. The applet never sees it. */
   passcode: (v: { what: string; wrong: string | null }) => Promise<string | null> };
 /** A second call on one tap just after the person said no (a Cancel on the shell's sheet, a cancelled unlock: nothing
@@ -79,19 +80,10 @@ const QUEUE_KEEP = 49;
 /** At most this many cards in one Approve all (Rust takes at most 20: approvals BATCH_MAX). */
 const APPROVE_ALL_MAX = 20;
 
-/** A native call that may ask this device's passcode: tried without, then with what the person types on the shell's
- *  sheet, until it passes, they cancel, or five tries (Rust then makes them wait). */
+/** A native call that may ask this device's Parachute PIN: tried without, then with what the person types on the
+ *  shell's sheet, until it passes, they cancel, or five tries (Rust then makes them wait). shell/pin.tsx `withPin`. */
 export async function withPasscode<T>(shell: Pick<Shell, "passcode">, what: string, call: (passcode: string | null) => Promise<T>): Promise<T> {
-  let typed: string | null = null;
-  let wrong: string | null = null;
-  for (let i = 0; ; i++) {
-    try { return await call(typed); } catch (e) {
-      if (codeOf(e) !== "passcode" || i >= 5) throw e;
-      if (typed !== null) wrong = String((e as { message?: unknown }).message ?? "That passcode isn't it.");
-      typed = await shell.passcode({ what, wrong });
-      if (typed === null) throw new BrokerError("failed", "Cancelled: nothing was sent.");
-    }
-  }
+  return withPin(shell.passcode, what, call).catch((e: unknown) => { throw codeOf(e) === PIN_CANCELLED ? new BrokerError("failed", "Cancelled: nothing was sent.") : e; });
 }
 
 export function createBroker(opts: { native: Native; session: string; applet: { name: string; subject: string }; services: Service[]; hubs: string[]; emit: Emit; socket?: (url: string) => WebSocket; shell?: Shell }) {
@@ -476,7 +468,7 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       const before = await native.cardView(session, s.id, ev);
       if (before.trust !== ev.pubkey) return before;
       const name = await shell.trust({ applet: opts.applet.name, key: nip19.npubEncode(ev.pubkey) });
-      if (name !== null) await unlocked(native.cardTrust(session, s.id, ev, name));
+      if (name !== null) await unlocked(withPasscode(shell, `Trust ${name}'s key for approvals`, (code) => native.cardTrust(session, s.id, ev, name, code)));
       return native.cardView(session, s.id, ev);
     },
 

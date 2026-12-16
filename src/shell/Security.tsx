@@ -1,5 +1,6 @@
 // The shell's half of the security levels (shell/levels.ts; the gate is src-tauri/src/levels.rs): the open bundle's record
-// raises this device's levels as soon as it is read, and the idle lock covers everything until the device unlock.
+// raises this device's levels as soon as it is read, and the idle lock covers everything until the device unlock (with
+// Confirm with the Parachute PIN: the PIN, typed on the cover, or a new one set with the recovery key).
 //
 // The idle clock is native. The web side tells it of real touches only: the shell's own input (trusted events), and an
 // applet's or the frame's message while the browser says the person is acting (user activation reaches the shell's
@@ -12,6 +13,8 @@ import { nativeNow, type Native } from "../services/native";
 import { homeVault } from "./frameSource";
 import { useSettings } from "./homeSettings";
 import { liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
+import { pinInput } from "./pin";
+import PinReset from "../key/PinReset";
 
 const TOUCH_EVERY_MS = 30_000;
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
@@ -31,6 +34,8 @@ function IdleLock({ native }: { native: Native }) {
   const [status, setStatus] = useState<LevelsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [code, setCode] = useState("");
+  const [forgot, setForgot] = useState(false);
   const sent = useRef(-Infinity);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const later = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -92,10 +97,13 @@ function IdleLock({ native }: { native: Native }) {
   }, [locked]);
 
   if (!locked || !status) return null;
+  const pin = status.confirm === "pin";
   const unlock = () => {
     setError(null);
     setAsking(true);
-    native.idleUnlock().then((s) => { setAsking(false); setStatus(s); }, (e: unknown) => { setAsking(false); setError(said(e)); });
+    const typed = pin ? code : null;
+    setCode("");
+    native.idleUnlock(typed).then((s) => { setAsking(false); setStatus(s); }, (e: unknown) => { setAsking(false); setError(said(e)); });
   };
   const min = status.levels.idle;
   return createPortal(
@@ -104,7 +112,14 @@ function IdleLock({ native }: { native: Native }) {
         <p className="idle-lock-glyph" aria-hidden="true">⁂</p>
         <h1>Parachute is locked</h1>
         <p className="quiet">Untouched for {min === 1 ? "a minute" : min < 60 ? `${min} minutes` : min === 60 ? "an hour" : `${Math.round(min / 60)} hours`}.</p>
-        <button type="button" className="primary" onClick={unlock} disabled={asking} autoFocus>Unlock</button>
+        {pin ? (forgot
+          ? <PinReset native={native} onDone={() => { setForgot(false); setError(null); }} onCancel={() => setForgot(false)} />
+          : <form className="stack" onSubmit={(e) => { e.preventDefault(); if (code) unlock(); }}>
+            <input className="text-input" {...pinInput(status.pin_short)} aria-label="Your Parachute PIN" placeholder="Your Parachute PIN" value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+            <button type="submit" className="primary" disabled={asking || !code}>Unlock</button>
+            <button type="button" className="link-button" onClick={() => { setError(null); setForgot(true); }}>Forgot your PIN?</button>
+          </form>)
+          : <button type="button" className="primary" onClick={unlock} disabled={asking} autoFocus>Unlock</button>}
         {error && <p className="error" role="alert">{error}</p>}
       </div>
     </div>,

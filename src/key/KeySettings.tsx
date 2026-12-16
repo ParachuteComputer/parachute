@@ -6,6 +6,7 @@ import { BackUp } from "./Backup";
 import { PairOut } from "./PairOut";
 
 /** Settings: this device's key. Vaults stay signed in when it goes; the next sign-in needs a key again or a password. */
+const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
 export default function KeySettings() {
   const key = useKey();
   const problem = useKeyProblem();
@@ -32,7 +33,7 @@ export default function KeySettings() {
         {pairing ? null : sure ? <div className="stack">
           <p className="small">Remove {shortNpub(key.npub)} from this device? Vaults stay signed in. If you haven't backed it up and no other device has it, it is gone for good, and Parachutes and Techne that knew it will need a new key linked.</p>
           <div className="row-buttons">
-            <button type="button" className="quiet-button" onClick={() => { forgetKey().then(() => setSure(false), (e: unknown) => setError(String(e))); }}>Remove</button>
+            <button type="button" className="quiet-button" onClick={() => { forgetKey().then(() => setSure(false), (e: unknown) => setError(said(e))); }}>Remove</button>
             <button type="button" className="quiet-button" onClick={() => setSure(false)}>Keep</button>
           </div>
         </div> : <button type="button" className="quiet-button" onClick={() => { setBacking(false); setSure(true); }}>Remove from this device</button>}
@@ -44,7 +45,7 @@ export default function KeySettings() {
         {sure ? <>
           <p className="small">Remove what is kept? If no other device has this key and you have no recovery key for it, it is gone for good, and Parachutes and Techne that knew it will need a new key linked.</p>
           <div className="row-buttons">
-            <button type="button" className="quiet-button" onClick={() => { forgetKey().then(() => { setSure(false); setError(null); }, (e: unknown) => setError(String(e))); }}>Remove</button>
+            <button type="button" className="quiet-button" onClick={() => { forgetKey().then(() => { setSure(false); setError(null); }, (e: unknown) => setError(said(e))); }}>Remove</button>
             <button type="button" className="quiet-button" onClick={() => setSure(false)}>Keep</button>
           </div>
         </> : <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => setSure(true)}>Remove it from this device</button></div>}

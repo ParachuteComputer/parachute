@@ -159,11 +159,11 @@ describe("Pair another device", () => {
     await answered();
     const send = screen.getByRole("button", { name: "The codes match: send my key" }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "1111" } });
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN"), { target: { value: "1111" } });
     fireEvent.click(send);
     await flush();
     expect(screen.getByRole("alert").textContent).toBe("That passcode isn't it.");
-    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "2468" } });
+    fireEvent.change(screen.getByLabelText("Your Parachute PIN"), { target: { value: "2468" } });
     fireEvent.click(screen.getByRole("button", { name: "The codes match: send my key" }));
     await flush();
     expect(calls("pair_send_confirm").at(-1)?.args).toEqual({ id: 1, passcode: "2468" });

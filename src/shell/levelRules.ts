@@ -8,7 +8,11 @@ export type Level = "none" | "unlock" | "passcode";
 export type Levels = { approvals: Level; code: Level; join: Level; idle: number };
 /** What a record asks: a field left out leaves that one as it is. */
 export type Asked = Partial<Levels>;
-export type LevelsStatus = { levels: Levels; passcode: boolean; locked: boolean; left_ms: number | null };
+/** What confirms an action on this device (src-tauri/src/pin.rs): its own unlock, or the Parachute PIN alone. */
+export type ConfirmWith = "unlock" | "pin";
+/** `passcode`: this device keeps a Parachute PIN (its old name on the wire); `pin_short`: one from before PINs were 6+
+ *  digits, which Settings asks to change. */
+export type LevelsStatus = { levels: Levels; passcode: boolean; confirm: ConfirmWith; pin_short: boolean; locked: boolean; left_ms: number | null };
 
 export const LEVELS: readonly Level[] = ["none", "unlock", "passcode"];
 export const DEFAULTS: Levels = { approvals: "unlock", code: "unlock", join: "passcode", idle: 0 };

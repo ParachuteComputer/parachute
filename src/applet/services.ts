@@ -358,7 +358,7 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
         : s.auth === "token" ? { text: s.methods ? `Use a token you give it for ${requests} to ${at}${under}` : `Use a token you give it for ${at}`, stress: true }
         : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });
-      if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → Security asks for joining (your passcode and unlock, unless you changed it)`, stress: true });
+      if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → This device → Security asks for joining (your Parachute PIN and unlock, unless you changed it)`, stress: true });
       if (s.notify) {
         const gw = hostWords({ kind: "http", url: s.notify.gateway });
         const says = s.notify.detail === "none" ? "only that something is new, no words" : s.notify.detail === "sender" ? "who it's from, no words of the message" : "who it's from and the first words";
