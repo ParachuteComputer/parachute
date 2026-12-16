@@ -2,8 +2,8 @@
 # Sign in on the Mac app as a person would, driven through accessibility (scripts/mac-ax.swift): paste a recovery key,
 # check it went into the login Keychain, add a throwaway hub on loopback (two vaults) as the person's Parachute and sign
 # in to it with the key (the shell lists the key's vaults, the hub's key door, one consent page, back into the app with
-# both vaults: docs/design/ONE-SIGN-IN.md); then remove it and make a new key; then remove that and pair a
-# key in from a stand-in for the Uni app (examples/pair_send.rs), pasting its link. Run after scripts/mac-smoke.sh
+# both vaults: docs/design/ONE-SIGN-IN.md); then check Remove asks this Mac's unlock, take the key out and make a new
+# one; then the same again and pair a key in from a stand-in for the Uni app (examples/pair_send.rs), pasting its link. Run after scripts/mac-smoke.sh
 # installed the app. Needs PARACHUTE_CORE (a parachute-core binary), PAIR_SEND (the built pair_send example) and node.
 #   scripts/mac-signin.sh [<folder for screenshots>]
 set -euo pipefail
@@ -28,8 +28,11 @@ to_you() {
 }
 # Remove asks what confirms on this device first (T-765 Phase 2): on a Mac its own unlock, Touch ID or the login
 # password on the system's sheet, which nothing on a runner can answer (this driver reaches only the app's windows). So:
-# Remove, check the key stays while that is asked, then quit the app (its pending unlock goes with it), take the key out
-# of the Keychain as a person could without the app, and open the app again with no key.
+# Remove, check the unlock is pending (the key stays, the app says no refusal, Remove and Keep still wait), then quit the
+# app (its pending unlock goes with it), take the key out of the Keychain as a person could without the app, and open
+# the app again with none. The Keychain's own clear is cargo's on this runner (key.rs the_mac_keeps_the_key_in_its_keychain).
+# The refusals the app would say if the unlock failed at once instead of waiting (keyring.rs, key.rs, levels.rs).
+REFUSED='device unlock|Set a password on this Mac|Parachute is locked|can.t be read|unlock failed|timed out'
 remove_key() {
   to_you
   ax press "Remove from this device" || fail "no Remove from this device"
@@ -37,15 +40,25 @@ remove_key() {
   sleep 3
   shot "$1-remove-asks-unlock"
   keychain || fail "Remove took the key without asking this Mac's unlock"
+  ax dump > "$out/$1-remove-ui.txt" 2>&1 || true
+  if grep -E "$REFUSED" "$out/$1-remove-ui.txt"; then fail "Remove was refused at once instead of asking this Mac's unlock"; fi
+  ax wait "Keep" 1 || fail "Remove isn't waiting on the unlock"
+  # the system's own sheet, where this driver can see it (its process differs by macOS version): for the log only
+  for p in coreautha SecurityAgent; do "$axbin" "$p" dump 2>/dev/null | grep -i "remove your key" && echo "(the unlock sheet, in $p)"; done || true
   echo "Remove asks this Mac's unlock; unanswered, the key stays in the Keychain"
   pkill -x "$exe" || true
   for _ in $(seq 20); do pgrep -x "$exe" > /dev/null || break; sleep 0.25; done
-  security delete-generic-password -s computer.parachute.app -a nostr-key > /dev/null || fail "the key couldn't be taken out of the Keychain"
+  if pgrep -x "$exe" > /dev/null; then pkill -9 -x "$exe" || true; sleep 1; fi
+  pgrep -x "$exe" > /dev/null && fail "the app didn't quit"
+  # bounded: an item the app made could, on some Macs, ask before another program deletes it
+  perl -e 'alarm 20; exec @ARGV' security delete-generic-password -s computer.parachute.app -a nostr-key > /dev/null \
+    || fail "the key couldn't be taken out of the Keychain"
+  keychain && fail "the key is still in the Keychain"
   open "$app"
   ax wait "Applets" 40 || fail "the app didn't open again"
   to_you
   ax wait "Add your key" 10 || fail "Settings still shows a key after it left the Keychain"
-  echo "removed: no longer in the Keychain"
+  echo "removed: no longer in the Keychain; Settings offers Add your key"
 }
 
 say "build the accessibility driver"
@@ -182,4 +195,4 @@ echo "paired: the sender's key is the app's key, in the Keychain"
 shot 17-paired-key
 
 pkill -x "$exe" || true
-say "ok: pasted, new and paired keys each kept in the Keychain and removed; signed in to a Parachute with a key; both vaults in Settings"
+say "ok: pasted, new and paired keys each kept in the Keychain; Remove asks this Mac's unlock; signed in to a Parachute with a key; both vaults in Settings"
