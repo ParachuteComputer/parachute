@@ -36,7 +36,7 @@ async function startHere(page: Page) {
   await expect(v.getByText("A vault keeps your notes.")).toBeVisible({ timeout: 20_000 });
   const frame = (await (await page.locator("iframe.applet-frame:visible").elementHandle())!.contentFrame())!;
   return frame.evaluate(() => {
-    const metas = [...document.querySelectorAll(".welcome .pa-row-meta")] as HTMLElement[];
+    const metas = [...document.querySelectorAll('[aria-label="Start here"] .pa-row-meta')] as HTMLElement[];
     const r = (document.querySelector("main.pa-page") as HTMLElement).getBoundingClientRect();
     return { metas: metas.map((m) => ({ text: m.textContent, cut: m.scrollWidth > m.clientWidth + 1 })), page: { left: r.left, right: innerWidth - r.right, width: r.width },
       pair: !!document.querySelector(".np.pair") };
@@ -50,6 +50,7 @@ for (const size of [{ name: "desktop", width: 1280, height: 800 }, { name: "phon
     await openVault(page, V);
     await page.goto(`/vault?vault=${V}`);
     const m = await startHere(page);
+    expect(m.metas.length).toBe(3);
     for (const x of m.metas) expect(x.cut, x.text!).toBe(false);
     expect(m.pair).toBe(false);
     // a computer: one column at a reading width, in the middle (not the list's column with an empty page beside it)
