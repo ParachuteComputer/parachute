@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { List } from "../kit/parts";
+import { toast } from "../kit/screen";
 import { useTheme } from "../theme/store";
 import { onCloud } from "../vault/onCloud";
 import { inShell } from "../vault/oauth";
@@ -60,6 +61,17 @@ import { goTo } from "../vault/hubPage";
 const PRIVACY = "https://parachute.computer/privacy/";
 
 
+/** Sign-out from Settings: when it leaves no vault on this device, Settings has nothing left to show (its vaults page
+ *  would say "None yet."): the first screen, to sign in or start, with a word that it is done. */
+function useSignedOut() {
+  const navigate = useNavigate();
+  return (name: string) => {
+    if (listVaults().length) return;
+    toast(`Signed out of ${name}.`);
+    navigate("/", { replace: true });
+  };
+}
+
 /** One vault this device holds, in one line: its name, and what Parachute holds of it and what for (reachWords.ts). A tap
  *  on it shows why in a sentence, whose it is, and Read only, Download (a vault of the person's own), Sign in again and
  *  Sign out; Open stays beside it, or a word that its Parachute can't read it. */
@@ -74,7 +86,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
   const arrival = useLocation().key;
   const more = useRef<HTMLDetailsElement>(null), againButton = useRef<HTMLButtonElement>(null), signOutButton = useRef<HTMLButtonElement>(null);
   // what hasn't reached this vault yet is asked about before it goes (shell/Outbox.tsx)
-  const guard = useSignOutGuard(signOutVault);
+  const guard = useSignOutGuard(signOutVault, useSignedOut());
   useEffect(() => {
     if (!again || !more.current) return;
     more.current.open = true;
@@ -250,7 +262,7 @@ function VaultsToAdd({ hub, name }: { hub: string; name: string }) {
 /** A group of Settings: a title, and the sections under it (each with its own small heading). Hidden while none of its
  *  sections shows, and a small heading whose list is empty with it: told by a class, never by `:has()`, which the
  *  Daylight DC-1's older WebView drops whole (styles.css; kit/oldWebviewCss.test.ts reads the shell's sheet too). */
-function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function Group({ id, title, quiet, children }: { id: string; title: string; /** named for a screen reader only: the bar says it */ quiet?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -261,7 +273,7 @@ function Group({ id, title, children }: { id: string; title: string; children: R
     watch.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
     return () => watch.disconnect();
   }, []);
-  return <div ref={box} className="settings-group" role="group" aria-labelledby={id}><h2 id={id}>{title}</h2>{children}</div>;
+  return <div ref={box} className="settings-group" role="group" aria-labelledby={id}><h2 id={id} className={quiet ? "sr-only" : undefined}>{title}</h2>{children}</div>;
 }
 /** Hide a group with nothing in it but its title (and section places not yet drawn), and a small heading whose list
  *  under it is empty. Only changes a class when it differs, so the observer settles. */
@@ -406,7 +418,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
   const shown = useShown(vaults);
   // one vault of their own and nothing shared: no talk of a main vault or of what reaches which (vault/several.ts)
   const several = useSeveral();
-  const guard = useSignOutGuard(signOutVault);
+  const guard = useSignOutGuard(signOutVault, useSignedOut());
   return (
     <main className={`screen settings settings-page settings-${page}`}>
       <Bar title={TITLE[page]} back="/settings" />
@@ -433,8 +445,12 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
                 {several && <p className="small quiet">{reachCount(p.vaults.length)}</p>}
                 <ul className="plain vault-rows">{p.vaults.map((v) => <VaultRow key={v.key} v={v} />)}</ul>
                 <VaultsToAdd hub={p.hub} name={said(p, parachutes)} />
-                <p className="small"><Link to={`/add?hub=${encodeURIComponent(p.hub)}`}>Sign in again</Link> <span className="quiet">(sees which vaults you have there now)</span>{" · "}
-                  <button type="button" className="quiet-button" onClick={() => guard.ask(vaultsOn(p.hub), said(p, parachutes))}>Sign out of {said(p, parachutes)}</button></p>
+                {/* one vault there: its own Sign in again and Sign out are the pair (the same Parachute's would be the same
+                    two again, one line under them); what is left is a look for other vaults there */}
+                {p.vaults.length === 1
+                  ? <p className="small"><Link to={`/add?hub=${encodeURIComponent(p.hub)}`}>Look for other vaults there</Link> <span className="quiet">(a sign-in to {said(p, parachutes)})</span></p>
+                  : <p className="small"><Link to={`/add?hub=${encodeURIComponent(p.hub)}`}>Sign in again</Link> <span className="quiet">(sees which vaults you have there now)</span>{" · "}
+                    <button type="button" className="quiet-button" onClick={() => guard.ask(vaultsOn(p.hub), said(p, parachutes))}>Sign out of {said(p, parachutes)}</button></p>}
               </> : <p className="small">On your list, not signed in on this device. <Link to={`/add?hub=${encodeURIComponent(p.hub)}`} aria-label={`Sign in to ${said(p, parachutes)}`}>Sign in</Link>{" · "}
                 <button type="button" className="quiet-button" onClick={() => void listHub(p.hub, false).catch(() => undefined)}>Take off the list</button></p>}
             </section>
@@ -466,7 +482,8 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
         ]} />
       </Group>}
       {page === "applets" && <>
-        <Group id="g-applets-own" title="Applets">
+        {/* (the bar says Applets: said once, not again over its first group and its first section) */}
+        <Group id="g-applets-own" title="Applets" quiet>
           <AppletSettings vaults={vaults} />
           <ServicesSettings />
         </Group>

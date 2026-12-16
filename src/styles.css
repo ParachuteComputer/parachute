@@ -670,6 +670,8 @@ main.settings ul.plain:empty { display: none; }
 .pick-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-line .link-button { flex: none; }
 .pick-line-x { margin-left: auto; padding: 0 4px; }
+.applet-crash-acts { flex: none; margin-left: auto; white-space: nowrap; }
+.applet-crash > span:first-child { color: var(--danger); }
 .pick-ticks { margin: 8px 0; }
 .reach-line { display: block; flex-basis: 100%; font-size: var(--fs-small); }
 }

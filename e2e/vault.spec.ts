@@ -57,8 +57,9 @@ test("the vaults stay after a reload, and Sign out of the Parachute forgets them
   const revoked = page.waitForResponse((r) => r.url() === recs[0].revocationEndpoint);
   await page.getByRole("button", { name: "Sign out of your Parachute" }).click();
   await revoked;
-  await expect(page.getByText("None yet.")).toBeVisible();
-  await page.goto("/");
+  // nothing left here: the first screen, with a word that it's done (T-601), not Settings' "None yet."
+  await expect(page.getByText("Signed out of your Parachute.")).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByLabel("Your Parachute's address")).toBeVisible();
   // the hub no longer takes any of the refresh tokens
   for (const rec of recs) {

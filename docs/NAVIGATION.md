@@ -127,9 +127,9 @@ A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen
 |---|---|---|
 | You | `/settings/you` | Your setup first (Main vault, Which setup opens, Opens on, On the bar, Look, Applet settings), then your key, approvals, the keyring, your frame |
 | Look | `/settings/look` | The look, with its preview |
-| Vaults | `/settings/vaults` | Your Parachutes and their vaults (on your own, **Download my vault**; one its hub can't read says so in place of **Open**); **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
+| Vaults | `/settings/vaults` | Your Parachutes and their vaults (on your own, **Download my vault**; one its hub can't read says so in place of **Open**; a Parachute with one vault has that vault's **Sign in again** and **Sign out** only, and **Look for other vaults there**; signing out of the last vault on the device goes to the first screen, saying so); **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
 | Your AI | `/settings/ai` | **Connect an AI** (Parts for building applets is on Applets) |
-| Applets | `/settings/applets` | What each applet reaches, Revoke, services, the folders it keeps offline (a toggle each), the sections your applets draw |
+| Applets | `/settings/applets` | Whether applets run sealed here (**Check again that applets are sealed**), what each applet reaches, Revoke, services, the folders it keeps offline (a toggle each), the sections your applets draw |
 | Storage | `/settings/storage` | Folders kept offline on this device, per vault: size, items, when synced, files skipped, the vault's limit, **Remove from this device** |
 | Your account | `/settings/account` | On Parachute Cloud only: your name, where Download is, and what opens Cloud's own page |
 | Notifications | `/settings/notifications` | One screen on every platform (T-668 1.5): **This device** (on or off where the app shows them itself, what a notification says, **Send test**, and why nothing arrives where it can't; on Android its push service), **My devices** (each one your Parachutes push to, **Sign out that device**), **Muted** (each mute, **Unmute**) |

@@ -31,6 +31,7 @@ import { askAgain, keptAt, onFresh, onReach, unreachable } from "../vault/readCa
 import { noteHref, titleOf } from "../vault/notes";
 import AppletFrame, { appletPage } from "../applet/frame";
 import { deviceReporter, MESSAGE_MAX, type FrameReport } from "../applet/report";
+import { toast } from "../kit/screen";
 import { changeNoteOf } from "../applet/diff";
 import GrantCard from "../applet/GrantCard";
 import { readApplet, resolvedOf, ownFolder, type AppletEntry } from "../applet/discovery";
@@ -347,6 +348,9 @@ export default function AppletScreen() {
   // Techne said this key can't sign in yet (key/TechneKeyStep.tsx); `frameRun` starts the applet again once it can
   const [techneStep, setTechneStep] = useState(false);
   const [frameRun, setFrameRun] = useState(0);
+  // the run that stopped as it loaded or drew (its frame's report, applet/report.ts), of the code that ran then
+  const [crash, setCrash] = useState<(FrameReport & { hash: string | null }) | null>(null);
+  const [crashCopied, setCrashCopied] = useState(false);
   const rechecked = useRef(0);
   const was = useRef({ loaded, keys });
   was.current = { loaded, keys };
@@ -916,7 +920,13 @@ export default function AppletScreen() {
   const [heldLabel, setHeldLabel] = useState<string | null>(null);
   // what the frame said of its run (applet/report.ts): kept in the applet's own vault on this device, best effort, never
   // for Parachute's own (no record of theirs to report beside)
-  const onReport = (r: FrameReport) => { if (rec && entry && keys && !official) deviceReporter.report({ rec, slug: entry.manifest.id, codeHash: keys.html, record: entry.noteId }, r); };
+  const onReport = (r: FrameReport) => {
+    // it stopped as it loaded or drew (its frame says "This applet stopped"): the shell offers Copy error, Reload and
+    // Revoke under the bar; a run that drew clears it
+    if (r.status === "ok") setCrash(null);
+    else if (r.phase === "compile" || r.phase === "render") setCrash({ ...r, hash: keys?.html ?? null });
+    if (rec && entry && keys && !official) deviceReporter.report({ rec, slug: entry.manifest.id, codeHash: keys.html, record: entry.noteId }, r);
+  };
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
     if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); editing.current = false; }
@@ -1612,6 +1622,10 @@ export default function AppletScreen() {
     {/* connecting an AI comes before the line that only says what Vault reaches; a line that asks something stays */}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
+    {crash && crash.hash === keys.html && <CrashLine name={name} report={crash} copied={crashCopied}
+      onCopy={() => void copyCrash(name, crash).then((ok) => { setCrashCopied(ok); if (!ok) toast("It couldn't be copied here.", { error: true }); })}
+      onReload={tap(() => { setCrash(null); setCrashCopied(false); setFrameRun((n) => n + 1); })}
+      onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
@@ -1623,6 +1637,26 @@ export default function AppletScreen() {
     {/* last: the recorder rests at the screen's foot, below the frame and its embeds */}
     {device.ui}
   </>, true);
+}
+
+/** What an applet that stopped said, ready to paste to an AI: which applet, when it stopped, its first line and stack. */
+export const crashText = (name: string, r: FrameReport) =>
+  [`The Parachute applet «${name}» stopped while it ${r.phase === "compile" ? "loaded" : "drew"}.`, r.message ? `Error: ${r.message}` : "", r.stack ? `\n${r.stack}` : ""].filter(Boolean).join("\n");
+const copyCrash = (name: string, r: FrameReport): Promise<boolean> =>
+  typeof navigator !== "undefined" && navigator.clipboard?.writeText ? navigator.clipboard.writeText(crashText(name, r)).then(() => true, () => false) : Promise.resolve(false);
+
+/** An applet that stopped as it loaded or drew (its frame says why): what to do next, from the shell, which the applet
+ *  can't draw over. Copy error (to give the AI that made it), Reload, and Revoke (not for Parachute's own). */
+function CrashLine({ name, report, copied, onCopy, onReload, onRevoke }: { name: string; report: FrameReport; copied: boolean; onCopy: () => void;
+  onReload: (e: React.MouseEvent) => void; onRevoke: ((e: React.MouseEvent) => void) | null }) {
+  return <div className="pick-line applet-crash" role="group" aria-label={`${name} stopped`}>
+    <span>{name} stopped{report.message ? `: ${report.message}` : "."}</span>
+    <span className="applet-crash-acts">
+      <button type="button" className="link-button" onClick={onCopy}>{copied ? "Copied" : "Copy error"}</button>
+      {" · "}<button type="button" className="link-button" onClick={onReload}>Reload</button>
+      {onRevoke && <>{" · "}<button type="button" className="link-button" onClick={onRevoke}>Revoke</button></>}
+    </span>
+  </div>;
 }
 
 /** An applet's menu, from the bar's ⋯: how it runs (and the note it was handed), then the note in the vault, Pin,
