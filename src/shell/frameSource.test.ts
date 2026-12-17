@@ -73,8 +73,8 @@ describe("the frame record is the hub's own (T-798)", () => {
     notes = [record];
     hub.mockImplementation(answer);
     await hubFetchFor(findVault("home")!)("https://hub.example/vault/home/api/notes?tag=journal");
-    await settle();
-    expect(renderHook(() => useFrameSource()).result.current.read?.state).toBe("found");
+    // (that read runs on its own, after the answer: waited for, not timed)
+    await vi.waitFor(() => expect(renderHook(() => useFrameSource()).result.current.read?.state).toBe("found"));
   });
 
   it("a frame read that fails while the hub answers the app's other calls is made again once, not on every answer", async () => {
