@@ -453,10 +453,14 @@ describe("the idle lock's cover", () => {
     stubTextSecurity(true);
     stubCoarsePointer(true);
     status = { ...status, levels: { ...DEFAULTS, idle: 5 }, confirm: "pin", pin_short: false, locked: true };
-    render(<Security />);
+    // the app's own root, as in the shell: made inert under the cover
+    const root = document.body.appendChild(Object.assign(document.createElement("div"), { id: "root" }));
+    render(<Security />, { container: root });
     const dialog = await screen.findByRole("dialog", { name: "Parachute is locked" });
     expect(dialog.textContent).toContain("Locked after 5 min");
     const box = within(dialog).getByLabelText("Your Parachute PIN") as HTMLInputElement;
+    // in focus at once, so a hardware keyboard types the PIN with no click first
+    await waitFor(() => expect(document.activeElement).toBe(box));
     expect(box.type).toBe("tel");
     expect(box.inputMode).toBe("none");
     expect(dots(dialog)).toBe("○○○○○○");
@@ -470,6 +474,8 @@ describe("the idle lock's cover", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Unlock" }));
     await waitFor(() => expect(idleUnlock).toHaveBeenCalledWith("135790"));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Parachute is locked" })).toBeNull());
+    expect(root.hasAttribute("inert")).toBe(false);
+    root.remove();
   });
 
   it("hides the keypad on the idle-lock cover for legacy pin_short passcodes", async () => {

@@ -14,6 +14,7 @@ import { homeVault } from "./frameSource";
 import { useSettings } from "./homeSettings";
 import { idleWords, levelsChanged, liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
 import { PinEntry } from "./pin";
+import { holdNativeBack } from "./nativeBack";
 import PinReset from "../key/PinReset";
 
 const TOUCH_EVERY_MS = 30_000;
@@ -98,13 +99,15 @@ function IdleLock({ native }: { native: Native }) {
   }, [native]);
 
   const locked = status?.locked === true;
+  // locked: Android's Back does nothing (a sheet left under the cover never hears it)
+  useEffect(() => (locked ? holdNativeBack(() => undefined) : undefined), [locked]);
   // locked: the app under the cover takes no input and no focus
   useEffect(() => {
     const root = document.getElementById("root");
     if (!root) return;
     // and so does any sheet put on the page beside it (a PIN sheet left open): all but the cover
     const beside = locked ? [...document.body.children].filter((el) => el !== root && !el.querySelector(":scope > .idle-lock") && !el.classList.contains("idle-lock") && !el.hasAttribute("inert")) : [];
-    if (locked) { root.setAttribute("inert", ""); for (const el of beside) el.setAttribute("inert", ""); (document.activeElement as HTMLElement | null)?.blur?.(); } else root.removeAttribute("inert");
+    if (locked) { root.setAttribute("inert", ""); for (const el of beside) el.setAttribute("inert", ""); const at = document.activeElement as HTMLElement | null; if (at && !at.closest(".idle-lock")) at.blur?.(); } else root.removeAttribute("inert");
     return () => { root.removeAttribute("inert"); for (const el of beside) el.removeAttribute("inert"); };
   }, [locked]);
 
