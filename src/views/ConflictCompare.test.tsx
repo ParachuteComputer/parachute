@@ -206,8 +206,8 @@ describe("ConflictCompare (§3.5)", () => {
 
   it("omits the Fields section when local and remote fields are identical or none were changed", async () => {
     await setup("Squash first.", "Beans first.", {
-      theirsFields: { status: "done", priority: "high", estimate: "3", shipped: "yes" },
-      mineFields: { status: "done", estimate: 3, shipped: true },
+      theirsFields: { status: "done", priority: "high", estimate: "3", shipped: "yes", upload: { name: "a.jpg", size: 10, parts: [1] } },
+      mineFields: { status: "done", estimate: 3, shipped: true, upload: { name: "a.jpg", size: 10, parts: [1, 2] } },
     });
     expect(screen.queryByRole("region", { name: "Field differences" })).toBeNull();
   });

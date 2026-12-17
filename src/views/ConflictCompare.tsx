@@ -17,7 +17,7 @@ import type { OutboxItem } from "../vault/outbox/types";
 import { when } from "../kit/when";
 
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const isUnset = (v: unknown): boolean => v === undefined || v === null || v === "";
+const isUnset = (v: unknown): boolean => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
 function sameFieldValue(a: unknown, b: unknown): boolean {
   if (isUnset(a) && isUnset(b)) return true;
@@ -56,7 +56,7 @@ export function diffFields(theirsMeta: unknown, mineFields: unknown): FieldDiff[
     const theirsVal = theirs[name];
     // a value that reads the same either side (3 and "3", true and "yes": the editor's inputs give their own types) isn't
     // a change the person could see or mean
-    if (sameFieldValue(theirsVal, mineVal) || fieldText(theirsVal) === fieldText(mineVal)) continue;
+    if (sameFieldValue(theirsVal, mineVal) || shown(name, theirsVal) === shown(name, mineVal)) continue;
     const theirsEmpty = isUnset(theirsVal);
     const mineEmpty = isUnset(mineVal);
     const kind: FieldDiff["kind"] = theirsEmpty && !mineEmpty ? "added" : !theirsEmpty && mineEmpty ? "removed" : "changed";
