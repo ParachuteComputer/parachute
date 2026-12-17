@@ -353,11 +353,10 @@ export function bytesOf(b: Blob): Promise<ArrayBuffer> {
 /** A picked file as a File without where and when it was taken (`stripPhotoExif`), anything not a photo as it was.
  *  A photo is told by its type, or by its first bytes when the type says nothing. Throws CANT_STRIP for a photo it
  *  can't clean, so a photo never goes with them unasked. */
-export async function strippedFile(f: File, type: string): Promise<File> {
+export async function strippedFile(f: File): Promise<File> {
   if (!f.size) return f;
-  const named = mediaType(type);
-  if (named && named !== "application/octet-stream" && !isPhotoType(named)) return f;
-  // a photo by its own first bytes (a text file named .jpg is no photo, and has nothing of this to take out)
+  // a photo by its own first bytes, whatever its type says (image/jpg, a photo saved as .gif; a text file named .jpg is
+  // no photo, and has nothing of this to take out)
   const magic = imageMagicType(await bytesOf(f.slice(0, 64)));
   if (!magic || !STRIPPABLE_PHOTO_TYPES.has(magic)) return f;
   if (f.size > STRIP_MAX) throw new Error(CANT_STRIP);

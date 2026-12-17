@@ -22,7 +22,7 @@ import { deviceOutbox } from "../vault/outbox/store";
 import { going, needsYou, unsent, type OutboxBlob } from "../vault/outbox/types";
 import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
-import { strippedFile } from "../applet/stripExif";
+import { bytesOf, strippedFile } from "../applet/stripExif";
 import { bareName, extensionFor, FILE_MAX, fileKind, imageDimensions, mediaType, normalizeAttachments, type Attachment } from "../applet/files";
 import { vaultDeps } from "../applet/vaultDeps";
 import { neverLanded } from "../applet/modules/vault";
@@ -342,12 +342,12 @@ export default function NoteEdit() {
   /** Attach one File onto an existing record in `v`, queueing offline in the outbox when unreachable. */
   async function attachOneFile(v: VaultRecord, recordId: string, recordPath: string | null, chosen: File, after: string[] = []): Promise<"sent" | "queued"> {
     // a photo goes without where and when it was taken, as from the Attach sheet (T-765)
-    const file = await strippedFile(chosen, mediaType(chosen.type) ?? "");
+    const file = await strippedFile(chosen);
     const cleanName = bareName(file.name);
     const type = mediaType(file.type) ?? "application/octet-stream";
     const stageOffline = async (): Promise<"queued"> => {
       if (file.size > FILE_MAX) throw new Error(`${cleanName} is over ${Math.round(FILE_MAX / (1024 * 1024))} MB and can't be queued offline.`);
-      const bytes = await file.arrayBuffer();
+      const bytes = await bytesOf(file);
       if (!bytes.byteLength) throw new Error(`${cleanName} is empty.`);
       const kind = fileKind({ mimeType: type, name: cleanName, bytes });
       const dims = kind === "image" ? imageDimensions(bytes) : null;
@@ -364,7 +364,7 @@ export default function NoteEdit() {
     const deps = vaultDeps(clientFor(v), keptClientFor(v));
     try {
       if (file.size <= FILE_MAX) {
-        const bytes = await file.arrayBuffer();
+        const bytes = await bytesOf(file);
         if (!bytes.byteLength) throw new Error(`${cleanName} is empty.`);
         const kind = fileKind({ mimeType: type, name: cleanName, bytes });
         const dims = kind === "image" ? imageDimensions(bytes) : null;

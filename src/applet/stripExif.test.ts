@@ -190,20 +190,23 @@ describe("stripPhotoExif (T-765 Phase 1)", () => {
   it("a file: cleaned by its bytes when its type is unknown; a photo it can't clean is refused, never sent as it is", async () => {
     const raw = makeJpegWithExif(1);
     const unnamed = new File([raw], "IMG_0001", { type: "" });
-    const out = await strippedFile(unnamed, "");
+    const out = await strippedFile(unnamed);
     expect(out.type).toBe("image/jpeg");
     expect(Buffer.from(await out.arrayBuffer()).includes("GPS 40.0150N")).toBe(false);
     // (no createImageBitmap here, as in a browser that can't read HEIC)
     const heic = new File([new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 1, 2, 3, 4])], "IMG_0002.heic", { type: "image/heic" });
-    await expect(strippedFile(heic, "image/heic")).rejects.toThrow(CANT_STRIP);
+    await expect(strippedFile(heic)).rejects.toThrow(CANT_STRIP);
     // a JPEG it can't parse (a stray byte between segments) is refused too, never handed on with its EXIF
     const stray = new Uint8Array([...raw.subarray(0, 20), 0x00, ...raw.subarray(20)]);
-    await expect(strippedFile(new File([stray], "odd.jpg", { type: "image/jpeg" }), "image/jpeg")).rejects.toThrow(CANT_STRIP);
+    await expect(strippedFile(new File([stray], "odd.jpg", { type: "image/jpeg" }))).rejects.toThrow(CANT_STRIP);
     // a text file named .jpg is no photo: it goes as it is
     const words = new File([new TextEncoder().encode("not a picture")], "notes.jpg", { type: "image/jpeg" });
-    expect(await strippedFile(words, "image/jpeg")).toBe(words);
+    expect(await strippedFile(words)).toBe(words);
+    // a camera's JPEG whose type says image/jpg is cleaned all the same
+    const jpg = await strippedFile(new File([raw], "lake.jpg", { type: "image/jpg" }));
+    expect(Buffer.from(await jpg.arrayBuffer()).includes("GPS 40.0150N")).toBe(false);
     const pdf = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "a.pdf", { type: "application/pdf" });
-    expect(await strippedFile(pdf, "application/pdf")).toBe(pdf);
+    expect(await strippedFile(pdf)).toBe(pdf);
   });
 
   it("a WebP whose odd last chunk has no pad byte is read whole, its EXIF taken out", () => {
