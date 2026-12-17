@@ -4,8 +4,8 @@
 // mine writes a copy of Vault with `copied_from` into the home, which runs with no card and takes Vault's place on the
 // bar; its first change shows the card; Go back puts Parachute's Vault on the bar again and keeps the copy.
 import { expect, test } from "./test";
-import { api, hubState, noMainVault } from "./hub";
-import { signIn, ui } from "./helpers";
+import { api, appletsNeedAdmin, hubState, noMainVault, VAULT } from "./hub";
+import { approveUntilBack, signIn, ui } from "./helpers";
 
 /** A screenshot for the walkthrough and film, only when WALKTHROUGH_DIR is set (as e2e/start.spec.ts does). */
 const shot = async (page: import("./test").Page, name: string) => { if (!process.env.WALKTHROUGH_DIR) return; await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }); };
@@ -47,12 +47,32 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     const records = async () => [...await api(hub, "GET", "notes?tag=parachute-setup&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-app&include_metadata=true") as Row[]];
     await expect.poll(async () => (await records()).map((n) => n.path)).toContainEqual(expect.stringMatching(/^Parachute\/(Setups|Bundles|Apps)\/start$/));
 
-    // Make it mine, from the list: the shell's sheet, one tap
+    // Make it mine, from the list: the shell's sheet (one tap on pre-#317 cores; temporary admin step-up on core #317+)
     await list.getByRole("link", { name: "Make Vault mine" }).click();
     const sheet = page.getByRole("dialog", { name: "Make Vault yours" });
     await expect(sheet).toContainText("Yours stops following Parachute's updates");
     await shot(page, "04-make-it-mine");
+    const appOrigin = new URL(page.url()).origin;
+    const confirm = sheet.getByRole("button", { name: "Confirm permission" });
     await sheet.getByRole("button", { name: "Make it mine" }).click();
+    // a hub where an applet takes admin (core #317): the sheet asks for it, the hub's page gives it, and back on the
+    // sheet one more tap finishes; elsewhere the one tap did it
+    if (await appletsNeedAdmin()) {
+      await expect(sheet).toContainText("temporary admin permission");
+      await shot(page, "04b-needs-admin");
+      await confirm.click();
+      // the hub's consent where it asks (one it gave before goes straight back), admin ticked (core #166 draws
+      // admin unticked for every app), and back on the sheet
+      await page.waitForURL((u) => u.origin !== appOrigin || u.pathname === "/oauth/callback");
+      await approveUntilBack(page, new URL(hub.origin).origin, appOrigin, undefined, "/", async (p) => {
+        const box = p.locator(`input[name="granted_scope"][value="vault:${VAULT}:admin"]`);
+        if (await box.count() && !(await box.isChecked())) await box.check();
+      });
+      await expect(sheet).toBeVisible({ timeout: 20_000 });
+      await expect(sheet).toContainText("Temporary permission is ready");
+      await shot(page, "04c-permission-ready");
+      await sheet.getByRole("button", { name: "Make it mine" }).click();
+    }
     await expect(page).not.toHaveURL(/parachute%3Avault/);
     // it says it worked, in a line at the top (T-476 walk: the screen looked the same after the tap)
     await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("button", { name: "New note" })).toBeVisible();
