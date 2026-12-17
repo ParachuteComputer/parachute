@@ -161,4 +161,10 @@ describe("Field", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show Token" }));
     for (const t of ["ab", "ab ", "abc"]) { fireEvent.change(input, { target: { value: t } }); expect(input.type).toBe("text"); }
   });
+
+  it("a label that isn't words still tells its toggle apart, as the toggle's description", () => {
+    render(<Field label={<>API <em>token</em></>} secret />);
+    const toggle = screen.getByRole("button", { name: "Show" });
+    expect(document.getElementById(toggle.getAttribute("aria-describedby") ?? "")?.textContent).toBe("API token");
+  });
 });

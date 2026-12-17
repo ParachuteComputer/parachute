@@ -240,14 +240,14 @@ export function Field({ label, value, onChange, placeholder, action, onAction, c
   );
   return (
     <div className="pa-field">
-      <label className="pa-field-label" htmlFor={id}>{label}</label>
+      <label className="pa-field-label" id={`${id}-label`} htmlFor={id}>{label}</label>
       <span className="pa-field-row">
         {secret ? (
           <span className="pa-field-box">
             {input}
             {/* read as "Show API token" (a label in words), so two secrets on one screen are told apart;
                 a press keeps the focus, and a phone's keyboard, in the line */}
-            <button type="button" className="pa-field-toggle" aria-controls={id}
+            <button type="button" className="pa-field-toggle" aria-controls={id} aria-describedby={`${id}-label`}
               onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => setRevealed((r) => !r)}>
               {shown ? "Hide" : "Show"}{typeof label === "string" && <span className="pa-unseen"> {label}</span>}
             </button>
