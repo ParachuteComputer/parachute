@@ -235,8 +235,8 @@ export function stripWebpMetadata(bytes: Uint8Array): Uint8Array {
   while (i + 8 <= end) {
     const fourcc = String.fromCharCode(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
     const len = view.getUint32(i + 4, true);
-    const padded = len + (len & 1);
-    const chunkEnd = i + 8 + padded;
+    // (an odd last chunk some encoders write without its pad byte is whole)
+    const chunkEnd = Math.min(i + 8 + len + (len & 1), i + 8 + len === end ? end : Infinity);
     if (chunkEnd > end) return bytes; // truncated — leave untouched
     if (fourcc !== "EXIF" && fourcc !== "XMP ") {
       if (fourcc === "VP8X" && len >= 10) {
@@ -333,10 +333,11 @@ export async function stripPhotoExif(
 
 /** Said when a photo's where and when can't be taken out here (a HEIC this browser can't read, a file it can't parse,
  *  one too large to read whole). */
-export const CANT_STRIP = "Parachute can't take where and when it was taken out of this photo here. Choose it as a JPEG.";
+export const CANT_STRIP = "Parachute can't take where and when it was taken out of this photo here.";
 
-/** The largest photo read whole to clean (a photo is far smaller; a larger one is refused, never sent as it is). */
-export const STRIP_MAX = 200 * 1024 * 1024;
+/** The largest photo read whole to clean (a camera's photo is far smaller; a larger one is refused, never sent as it
+ *  is, and the files of one pick are cleaned one at a time). */
+export const STRIP_MAX = 64 * 1024 * 1024;
 
 /** A Blob's bytes (a webview without Blob.arrayBuffer reads it with a FileReader). */
 export function bytesOf(b: Blob): Promise<ArrayBuffer> {
@@ -356,10 +357,19 @@ export async function strippedFile(f: File, type: string): Promise<File> {
   if (!f.size) return f;
   const named = mediaType(type);
   if (named && named !== "application/octet-stream" && !isPhotoType(named)) return f;
-  if (!isPhotoType(named, await bytesOf(f.slice(0, 64)))) return f;
+  // a photo by its own first bytes (a text file named .jpg is no photo, and has nothing of this to take out)
+  const magic = imageMagicType(await bytesOf(f.slice(0, 64)));
+  if (!magic || !STRIPPABLE_PHOTO_TYPES.has(magic)) return f;
   if (f.size > STRIP_MAX) throw new Error(CANT_STRIP);
-  const cleaned = await stripPhotoExif(await bytesOf(f), named ?? "", f.name);
+  const raw = await bytesOf(f);
+  const cleaned = await stripPhotoExif(raw, magic, f.name);
   if (!cleaned.stripped) throw new Error(CANT_STRIP);
-  // nothing taken out: the file as it was
-  return cleaned.bytes.byteLength !== f.size || cleaned.type !== named ? new File([cleaned.bytes], cleaned.name, { type: cleaned.type, lastModified: f.lastModified }) : f;
+  return sameBytes(raw, cleaned.bytes) ? f : new File([cleaned.bytes], cleaned.name, { type: cleaned.type, lastModified: f.lastModified });
+}
+
+function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
 }

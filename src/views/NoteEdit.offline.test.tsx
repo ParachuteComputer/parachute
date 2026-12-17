@@ -341,7 +341,9 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     // (this jsdom's Blob has no arrayBuffer; a browser's does: the cleaned photo is a new File)
     const had = Object.getOwnPropertyDescriptor(Blob.prototype, "arrayBuffer");
-    if (!had) Object.defineProperty(Blob.prototype, "arrayBuffer", { configurable: true, value(this: Blob) { return new Response(this).arrayBuffer(); } });
+    if (!had) Object.defineProperty(Blob.prototype, "arrayBuffer", { configurable: true, value(this: Blob) {
+      return new Promise<ArrayBuffer>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.readAsArrayBuffer(this); });
+    } });
     const fixture = new Uint8Array(readFileSync(join(__dirname, "../../e2e/fixtures/exif-photo.jpg")));
     const photo = new File([fixture], "lake.jpg", { type: "image/jpeg" });
     Object.defineProperty(photo, "arrayBuffer", { value: async () => fixture.slice().buffer });

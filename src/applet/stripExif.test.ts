@@ -199,7 +199,20 @@ describe("stripPhotoExif (T-765 Phase 1)", () => {
     // a JPEG it can't parse (a stray byte between segments) is refused too, never handed on with its EXIF
     const stray = new Uint8Array([...raw.subarray(0, 20), 0x00, ...raw.subarray(20)]);
     await expect(strippedFile(new File([stray], "odd.jpg", { type: "image/jpeg" }), "image/jpeg")).rejects.toThrow(CANT_STRIP);
+    // a text file named .jpg is no photo: it goes as it is
+    const words = new File([new TextEncoder().encode("not a picture")], "notes.jpg", { type: "image/jpeg" });
+    expect(await strippedFile(words, "image/jpeg")).toBe(words);
     const pdf = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "a.pdf", { type: "application/pdf" });
     expect(await strippedFile(pdf, "application/pdf")).toBe(pdf);
+  });
+
+  it("a WebP whose odd last chunk has no pad byte is read whole, its EXIF taken out", () => {
+    const chunk = (cc: string, data: number[]) => [...new TextEncoder().encode(cc), data.length & 255, 0, 0, 0, ...data];
+    const body = [...new TextEncoder().encode("WEBP"), ...chunk("VP8L", [1, 2, 3, 4]), ...chunk("EXIF", [9, 9, 9])];
+    const raw = new Uint8Array([...new TextEncoder().encode("RIFF"), body.length & 255, 0, 0, 0, ...body]);
+    const out = stripWebpMetadata(raw);
+    expect(out).not.toBe(raw);
+    expect(Buffer.from(out).includes("EXIF")).toBe(false);
+    expect(Buffer.from(out).includes("VP8L")).toBe(true);
   });
 });

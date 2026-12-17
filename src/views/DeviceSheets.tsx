@@ -448,12 +448,13 @@ function PickSheet({ name, accept, multiple, max, note, camera, done, chosen: ke
     try {
       // a photo goes without where and when it was taken unless the switch keeps them; a HEIC turned JPEG may come out
       // larger, so the limit is asked again
-      const out = keepMeta ? files : await Promise.all(files.map((f) => strippedFile(f, resolveType(f))));
+      const out: File[] = [];
+      for (const f of files) out.push(keepMeta ? f : await strippedFile(f, resolveType(f))); // one at a time: a photo is read whole
       const grown = out.find((f) => f.size > max);
       if (grown) { setBusy(false); setWhy(`${grown.name} is over ${size(max)} once cleaned. Choose a smaller one.`); return; }
       if (keep) { keep(out.map((f) => ({ name: bareName(f.name), type: resolveType(f), size: f.size, file: f }))); return; }
       done(await Promise.all(out.map(async (f): Promise<PickedFile> => ({ name: bareName(f.name), type: resolveType(f), bytes: await bytesOf(f) }))));
-    } catch (e) { setBusy(false); setWhy(e instanceof Error && e.message === CANT_STRIP ? `${CANT_STRIP} Or turn on Keep where and when it was taken, to send it as it is.` : "That file couldn't be read. Choose it again."); }
+    } catch (e) { setBusy(false); setWhy(e instanceof Error && e.message === CANT_STRIP ? `${CANT_STRIP} Turn on Keep where and when it was taken to send it as it is.` : "That file couldn't be read. Choose it again."); }
   };
 
   return (
