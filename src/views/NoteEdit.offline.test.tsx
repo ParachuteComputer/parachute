@@ -262,4 +262,72 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     await act(async () => { await store.drop(store.all()[0]!.id); });
     await waitFor(() => expect(screen.queryByText(/Waiting to send · Kept on this device/)).toBeNull());
   });
+
+  it("exposes an Attach button on NoteEdit that queues photo/file attachments offline for new and existing notes", async () => {
+    stubHub();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
+    const file = new File([pngBytes], "sketch.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => pngBytes.buffer.slice(0) });
+
+    // 1. New note offline with an attachment queues create + attach (after: [create.id])
+    const view = render(
+      <MemoryRouter initialEntries={["/v/journal/new"]}>
+        <Routes><Route path="/v/:vault/new" element={<NoteEdit />} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Attach photo or file" })).toBeTruthy();
+    const input = screen.getByLabelText("Choose photo or file to attach") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText(/sketch\.png/)).toBeTruthy();
+    // Save is enabled with pending attachment even when textarea is empty
+    const saveBtn = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(store.all()).toHaveLength(2));
+    const created = store.all().find((i) => i.kind === "create")!;
+    const att = store.all().find((i) => i.kind === "attach")!;
+    expect(att.record).toBe(created.record);
+    expect(att.after).toEqual([created.id]);
+    expect(att.blobs?.[0]).toMatchObject({ key: "file", name: "sketch.png", type: "image/png" });
+    view.unmount();
+
+    // 2. Existing note offline: Attach immediately queues attach and renders Waiting to send
+    openEditor();
+    await screen.findByLabelText("The note's words");
+    const editInput = screen.getByLabelText("Choose photo or file to attach") as HTMLInputElement;
+    fireEvent.change(editInput, { target: { files: [file] } });
+    await waitFor(() => expect(store.all().filter((i) => i.kind === "attach" && i.record === NOTE_ID)).toHaveLength(1));
+    expect(await screen.findByText(/sketch\.png.*Waiting to send/)).toBeTruthy();
+  });
+
+  it("a new note whose file can't be attached is made once, and its editor says the file didn't go", async () => {
+    stubHub();
+    const posts: string[] = [];
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const hub = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      if ((init?.method ?? "GET").toUpperCase() === "POST" && /\/api\/(records|notes)$/.test(url.pathname)) {
+        posts.push(url.pathname);
+        return json(201, { id: NOTE_ID, path: "Empty", body: "Words", fields: {}, tags: [], types: [], createdAt: INITIAL_AT, updatedAt: INITIAL_AT });
+      }
+      return hub(input, init);
+    }) as typeof fetch);
+    const empty = new File([], "blank.png", { type: "image/png" });
+    render(
+      <MemoryRouter initialEntries={["/v/journal/new"]}>
+        <Routes>
+          <Route path="/v/:vault/new" element={<NoteEdit />} />
+          <Route path="/v/:vault/n/:id/edit" element={<NoteEdit />} />
+          <Route path="/v/:vault/n/:id" element={<p>The note</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText("The new note"), { target: { value: "Words" } });
+    fireEvent.change(screen.getByLabelText("Choose photo or file to attach"), { target: { files: [empty] } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/The note is saved, but a file couldn't be attached \(blank\.png/)).toBeTruthy();
+    expect(posts).toHaveLength(1);
+  });
 });

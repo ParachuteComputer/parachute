@@ -396,6 +396,8 @@ declare module "parachute" {
     get(vault: string, id: string): Promise<VaultsRecord>;
     /** Normalized attachments on a record (collapsing legacy `.part` upload manifests into one logical entry). */
     attachments(vault: string, id: string): Promise<Attachment[]>;
+    /** Attach a picked file handle (`app.pick({ bytes: false })`) onto a record (queues offline via outbox). */
+    attach?(vault: string, id: string, file: { file: string } | string, opts?: { onProgress?: (p: { sent: number; size: number }) => void }): Promise<Attachment>;
     /** A picture or text file attached to that record (pass `{ width }` for a cached on-device resized thumbnail). */
     file(vault: string, id: string, file: Attachment | string, opts?: { width?: number }): Promise<Blob>;
     /** Open the shared app-level full-screen Media Viewer for an attachment on that record. */
