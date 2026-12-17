@@ -34,10 +34,12 @@ link), and the sign-in is kept in the browser's storage for that address.
 5. **Keep `/vault` and `/mcp` if it serves vaults there** (Cloud does, a hub does). `/vault` is also an older way in to
    Vault inside the app; nothing in the app leads to it by a page load, and it is not in `spa`.
 
-`dist/sw.js` is not a service worker the app uses. It is there for browsers that still hold the older hosted app's
-worker (which answered every page load from its own copy of that app): the browser's check for a newer worker finds
-this one, which takes itself out, drops what was kept and loads the page again. A host that served the older app at
-the same address must serve this file at `/sw.js`.
+`dist/sw.js` is the web app's unified service worker (registered only in a browser, never inside the Tauri app). On
+activation it deletes every cache that does not match its current versioned shell cache (so browsers upgrading from the
+older hosted app still drop legacy `parachute-app` caches cleanly). It caches only the same-origin app shell (`index.html`,
+immutable hashed `/assets/*`, and manifest/icons) for offline reload — never API, vault, OAuth, or cross-origin
+requests — and handles Web Push (`push` and same-origin `notificationclick`) when the person turns on notifications on
+that device. A host serving the web build must serve this file at `/sw.js`.
 
 **What the policy leans on.** With `'unsafe-inline'` on the page, an injected script would run. So the page itself
 draws no HTML from a vault or a hub (everything such is drawn inside a sealed frame), and every frame is
@@ -71,7 +73,7 @@ shows (its consent page naming Parachute, vaults on a host apart from the sign-i
 
 ## Not yet
 
-- **No install from the browser, no offline.** No manifest, no service worker. A note typed while offline isn't kept.
+- **Web app manifest (PWA install icon/metadata).** Offline shell reload and browser/Home Screen Web Push work via `/sw.js`; a full PWA manifest and icon bundle is a follow-up.
 - **A hub's front page.** Core serves `@openparachute/app` (the older hosted app) at `/`, refuses `/oauth/…` there, and
   can't fetch this build as a package. Three things in parachute-core, none started here.
 - **A door on your own Cloudflare** sends no mail and a browser has no key, so the web build signs in there only after

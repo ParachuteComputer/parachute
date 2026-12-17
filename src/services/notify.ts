@@ -216,10 +216,12 @@ export async function sendTest(s: Sender, detail: Detail): Promise<TestOutcome> 
 }
 
 let running: Promise<void> | null = null;
-/** Hand the list to the native side, then bring the gateways in line (the app on a device only). A second call while
- *  one runs waits for it, then runs. */
+/** Hand the list to the native side, then bring the gateways in line (or renew browser Web Push when already turned on).
+ *  A second call while one runs waits for it, then runs. */
 export function syncNotify(): Promise<void> {
-  if (!inShell()) return Promise.resolve();
+  if (!inShell()) {
+    return import("./webPush").then((w) => w.syncWebPush()).catch(() => {});
+  }
   const go = async () => {
     const failed: NotifyOutcome["failed"] = [];
     let read: Awaited<ReturnType<typeof notifyEntries>> | null = null;
@@ -297,6 +299,9 @@ export async function unregisterVaultNotifications(
     if (hit) {
       await f(rec, `/account/push/devices/${encodeURIComponent(hit.id)}`, { method: "DELETE" }).catch(() => null);
       keepHubs(kept.filter((k) => k.origin !== scope.origin));
+    }
+    if (!inShell() && hubsKept().length === 0) {
+      await import("./webPush").then((w) => w.cleanupWebPushIfEmpty()).catch(() => {});
     }
   }
   const call = opts?.invoke ?? (inShell()

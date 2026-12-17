@@ -1,0 +1,429 @@
+// Unified Web Service Worker (`public/sw.js`) & registration (`src/services/swRegister.ts`) tests:
+// Runs the real `public/sw.js` source inside a simulated ServiceWorkerGlobalScope to verify
+// legacy cache cleanup, offline app-shell caching, strict API/cross-origin exclusions,
+// Web Push payload formatting & detail capping, and same-origin click URL validation.
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { describe, expect, it, vi } from "vitest";
+import { canRegisterServiceWorker, registerServiceWorker } from "./swRegister";
+
+const SW_SOURCE = readFileSync("public/sw.js", "utf8");
+
+type FakeResponse = {
+  ok: boolean;
+  status: number;
+  type: ResponseType;
+  headers: Headers;
+  body: string;
+  text: () => Promise<string>;
+  clone: () => FakeResponse;
+};
+
+function makeResponse(body: string, init: { status?: number; contentType?: string; type?: ResponseType } = {}): FakeResponse {
+  const status = init.status ?? 200;
+  const headers = new Headers(init.contentType ? { "content-type": init.contentType } : {});
+  const type = init.type ?? "basic";
+  const res: FakeResponse = {
+    ok: status >= 200 && status < 300,
+    status,
+    type,
+    headers,
+    body,
+    text: async () => body,
+    clone: () => makeResponse(body, { status, contentType: headers.get("content-type") ?? undefined, type }),
+  };
+  return res;
+}
+
+type FakeRequest = {
+  url: string;
+  method: string;
+  mode: RequestMode;
+  headers: Headers;
+};
+
+function makeRequest(url: string, init: { method?: string; mode?: RequestMode; headers?: Record<string, string> } = {}): FakeRequest {
+  return {
+    url,
+    method: init.method ?? "GET",
+    mode: init.mode ?? "cors",
+    headers: new Headers(init.headers),
+  };
+}
+
+function createSwHarness(origin = "https://my.parachute.example") {
+  const store = new Map<string, Map<string, FakeResponse>>();
+  const keyOf = (req: string | FakeRequest) => {
+    const raw = typeof req === "string" ? req : req.url;
+    const u = new URL(raw, origin);
+    return `${u.pathname}${u.search}`;
+  };
+
+  const caches = {
+    open: vi.fn(async (name: string) => {
+      let bucket = store.get(name);
+      if (!bucket) { bucket = new Map(); store.set(name, bucket); }
+      return {
+        match: vi.fn(async (req: string | FakeRequest) => bucket!.get(keyOf(req))?.clone()),
+        put: vi.fn(async (req: string | FakeRequest, res: FakeResponse) => { bucket!.set(keyOf(req), res.clone()); }),
+      };
+    }),
+    keys: vi.fn(async () => [...store.keys()]),
+    delete: vi.fn(async (name: string) => store.delete(name)),
+  };
+
+  const listeners = new Map<string, ((ev: unknown) => void)[]>();
+  const shownNotifications: { title: string; options: Record<string, unknown> }[] = [];
+  const activeNotifications: { tag?: string; close: ReturnType<typeof vi.fn> }[] = [];
+  const windowClients: { url: string; focused?: boolean; visibilityState?: string; focus: ReturnType<typeof vi.fn>; navigate: ReturnType<typeof vi.fn>; postMessage: ReturnType<typeof vi.fn> }[] = [];
+  const openWindow = vi.fn(async (url: string) => ({ url }));
+  const claim = vi.fn(async () => {});
+  const skipWaiting = vi.fn();
+  const setAppBadge = vi.fn(async () => {});
+  const clearAppBadge = vi.fn(async () => {});
+  const fetchMock = vi.fn(async (_input: string | FakeRequest, _init?: unknown): Promise<FakeResponse> => makeResponse("", { status: 404 }));
+
+  const selfObj = {
+    location: new URL(`${origin}/sw.js`),
+    caches,
+    skipWaiting,
+    navigator: { setAppBadge, clearAppBadge },
+    clients: {
+      claim,
+      matchAll: vi.fn(async () => windowClients),
+      openWindow,
+    },
+    registration: {
+      showNotification: vi.fn(async (title: string, options: Record<string, unknown> = {}) => {
+        shownNotifications.push({ title, options });
+      }),
+      getNotifications: vi.fn(async () => activeNotifications),
+    },
+    addEventListener: (type: string, fn: (ev: unknown) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+  };
+
+  const context = vm.createContext({
+    self: selfObj,
+    fetch: (input: string | FakeRequest, init?: unknown) => fetchMock(input, init as never),
+    URL,
+    Headers,
+    Response: class {
+      ok = true;
+      status = 200;
+      type = "basic" as ResponseType;
+      headers: Headers;
+      body: string;
+      constructor(body: string, init?: { status?: number; headers?: Record<string, string> }) {
+        this.body = body;
+        this.status = init?.status ?? 200;
+        this.ok = this.status >= 200 && this.status < 300;
+        this.headers = new Headers(init?.headers);
+      }
+      async text() { return this.body; }
+      clone() { return this; }
+    },
+    Set,
+    Map,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Date,
+    Promise,
+  });
+
+  vm.runInContext(SW_SOURCE, context, { filename: "public/sw.js" });
+
+  async function dispatch(type: string, event: Record<string, unknown> = {}): Promise<{ handled: boolean; response: FakeResponse | null }> {
+    const waits: Promise<unknown>[] = [];
+    let responsePromise: Promise<FakeResponse> | null = null;
+    const ev = {
+      ...event,
+      waitUntil: (p: Promise<unknown>) => { waits.push(Promise.resolve(p)); },
+      respondWith: (p: Promise<FakeResponse> | FakeResponse) => { responsePromise = Promise.resolve(p); },
+    };
+    for (const fn of listeners.get(type) ?? []) fn(ev);
+    await Promise.all(waits);
+    const rp = responsePromise as Promise<FakeResponse> | null;
+    return { handled: rp !== null, response: rp ? await rp : null };
+  }
+
+  return {
+    origin,
+    store,
+    caches,
+    fetchMock,
+    skipWaiting,
+    claim,
+    shownNotifications,
+    activeNotifications,
+    windowClients,
+    openWindow,
+    setAppBadge,
+    clearAppBadge,
+    dispatch,
+  };
+}
+
+describe("public/sw.js — legacy migration and offline app shell (F-06)", () => {
+  it("installs with skipWaiting, caches the HTML shell, and pre-warms hashed /assets/* referenced in index.html", async () => {
+    const sw = createSwHarness();
+    sw.fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url === "/" || url === `${sw.origin}/`) {
+        return makeResponse(
+          '<!doctype html><link rel="stylesheet" href="/assets/index-aaa.css"><script src="/assets/index-bbb.js"></script><script src="https://evil.example/assets/x.js"></script>',
+          { contentType: "text/html; charset=utf-8" },
+        );
+      }
+      if (url === "/assets/index-aaa.css") return makeResponse("body{}", { contentType: "text/css" });
+      if (url === "/assets/index-bbb.js") return makeResponse("console.log(1)", { contentType: "text/javascript" });
+      return makeResponse("", { status: 404 });
+    });
+
+    await sw.dispatch("install");
+    expect(sw.skipWaiting).toHaveBeenCalledTimes(1);
+    const bucket = sw.store.get("parachute-shell-v1");
+    expect(bucket?.has("/")).toBe(true);
+    expect(bucket?.has("/assets/index-aaa.css")).toBe(true);
+    expect(bucket?.has("/assets/index-bbb.js")).toBe(true);
+    // Cross-origin assets are never warmed
+    expect(bucket?.size).toBe(3);
+  });
+
+  it("purges legacy parachute-app and stale shell caches on activate while keeping the current shell cache", async () => {
+    const sw = createSwHarness();
+    sw.store.set("parachute-app-v1", new Map([["/", makeResponse("old")]]));
+    sw.store.set("parachute-app-static", new Map([["/a.js", makeResponse("old")]]));
+    sw.store.set("parachute-shell-v0", new Map([["/", makeResponse("older")]]));
+    sw.store.set("parachute-shell-v1", new Map([["/", makeResponse("current")]]));
+
+    await sw.dispatch("activate");
+    expect([...sw.store.keys()]).toEqual(["parachute-shell-v1"]);
+    expect(sw.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves navigation network-first and falls back to the cached shell when offline", async () => {
+    const sw = createSwHarness();
+    sw.fetchMock.mockResolvedValueOnce(makeResponse("<html>v1</html>", { contentType: "text/html" }));
+
+    // Online navigation to an SPA route updates the cached shell
+    const online = await sw.dispatch("fetch", {
+      request: makeRequest(`${sw.origin}/v/vault1/a/note1`, { mode: "navigate" }),
+    });
+    expect(online.handled).toBe(true);
+    expect(await online.response?.text()).toBe("<html>v1</html>");
+
+    // Offline reload on another SPA route falls back to the cached shell
+    sw.fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const offline = await sw.dispatch("fetch", {
+      request: makeRequest(`${sw.origin}/settings/notifications`, { mode: "navigate" }),
+    });
+    expect(offline.handled).toBe(true);
+    expect(await offline.response?.text()).toBe("<html>v1</html>");
+  });
+
+  it("serves /assets/* cache-first and caches fresh 200 basic responses on miss", async () => {
+    const sw = createSwHarness();
+    sw.fetchMock.mockResolvedValueOnce(makeResponse("export const x = 1;", { contentType: "text/javascript" }));
+
+    const first = await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/assets/chunk-123.js`) });
+    expect(first.handled).toBe(true);
+    expect(await first.response?.text()).toBe("export const x = 1;");
+    expect(sw.fetchMock).toHaveBeenCalledTimes(1);
+
+    // Offline second request comes straight from cache without hitting fetch
+    sw.fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    const second = await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/assets/chunk-123.js`) });
+    expect(second.handled).toBe(true);
+    expect(await second.response?.text()).toBe("export const x = 1;");
+    expect(sw.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEVER intercepts or caches API, vault, oauth, account, mcp, sw.js, POST, authorized, or cross-origin requests", async () => {
+    const sw = createSwHarness();
+    const bypassRequests: FakeRequest[] = [
+      makeRequest(`${sw.origin}/api/notes`),
+      makeRequest(`${sw.origin}/vault`),
+      makeRequest(`${sw.origin}/vault/uni/api/notes`),
+      makeRequest(`${sw.origin}/oauth/callback?code=abc`, { mode: "navigate" }),
+      makeRequest(`${sw.origin}/oauth/token`, { method: "POST" }),
+      makeRequest(`${sw.origin}/account/push/devices`),
+      makeRequest(`${sw.origin}/mcp`),
+      makeRequest(`${sw.origin}/mcp/tools`),
+      makeRequest(`${sw.origin}/.well-known/parachute-account`),
+      makeRequest(`${sw.origin}/sw.js`),
+      makeRequest(`${sw.origin}/assets/secret.js`, { headers: { Authorization: "Bearer tok" } }),
+      makeRequest(`${sw.origin}/v/uni`, { method: "POST" }),
+      makeRequest("https://hub.other.example/assets/index.js"),
+      makeRequest("https://hub.other.example/", { mode: "navigate" }),
+    ];
+
+    for (const req of bypassRequests) {
+      const res = await sw.dispatch("fetch", { request: req });
+      expect(res.handled, `${req.method} ${req.url}`).toBe(false);
+    }
+    expect(sw.store.size).toBe(0);
+  });
+});
+
+describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)", () => {
+  it("displays Declarative Web Push (web_push: 8030) and respects local detail caps + app badge", async () => {
+    const sw = createSwHarness();
+    const client = { url: `${sw.origin}/`, focused: true, visibilityState: "visible", focus: vi.fn(), navigate: vi.fn(), postMessage: vi.fn() };
+    sw.windowClients.push(client);
+
+    const payload = {
+      web_push: 8030,
+      notification: {
+        title: "Reminders · kitchen",
+        body: "Water plants\nFour pots on the porch",
+        navigate: `${sw.origin}/v/hub%23kitchen/n/abc`,
+        tag: "thread-1",
+      },
+      app_badge: 3,
+    };
+
+    await sw.dispatch("push", { data: { json: () => payload, text: () => JSON.stringify(payload) } });
+    expect(sw.shownNotifications).toEqual([
+      {
+        title: "Reminders · kitchen",
+        options: {
+          body: "Water plants\nFour pots on the porch",
+          tag: "thread-1",
+          data: { url: "/v/hub%23kitchen/n/abc" },
+        },
+      },
+    ]);
+    expect(sw.setAppBadge).toHaveBeenCalledWith(3);
+    expect(client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "PUSH_RECEIVED", tag: "thread-1" }));
+
+    // Detail "sender" caps declarative body to first line only
+    await sw.dispatch("message", { data: { type: "SET_DETAIL", detail: "sender" } });
+    sw.shownNotifications.length = 0;
+    await sw.dispatch("push", { data: { json: () => payload, text: () => JSON.stringify(payload) } });
+    expect(sw.shownNotifications[0]?.options.body).toBe("Water plants");
+
+    // Detail "none" strips sender and words
+    await sw.dispatch("message", { data: { type: "SET_DETAIL", detail: "none" } });
+    sw.shownNotifications.length = 0;
+    await sw.dispatch("push", { data: { json: () => payload, text: () => JSON.stringify(payload) } });
+    expect(sw.shownNotifications[0]?.title).toBe("Parachute");
+    expect(sw.shownNotifications[0]?.options.body).toBe("Something new");
+  });
+
+  it("handles Parachute v2 push envelopes (notice, test, read)", async () => {
+    const sw = createSwHarness();
+
+    const testEnv = { v: 2, kind: "test", subject: "hub", to: "acct", thread: "t1", id: "id1", ts: 100 };
+    await sw.dispatch("push", { data: { json: () => testEnv, text: () => "" } });
+    expect(sw.shownNotifications.at(-1)).toEqual({
+      title: "Parachute",
+      options: { body: "Test notification", tag: "test:id1", data: { url: "/" } },
+    });
+
+    const noticeEnv = {
+      v: 2,
+      kind: "notice",
+      subject: "sub1",
+      to: "acct",
+      thread: "thr1",
+      id: "id2",
+      ts: 101,
+      from: { name: "Mail", vault: "kitchen" },
+      title: "Hello",
+      body: "World",
+      at: "/v/hub%23kitchen/n/n1",
+    };
+    await sw.dispatch("push", { data: { json: () => noticeEnv, text: () => "" } });
+    expect(sw.shownNotifications.at(-1)).toEqual({
+      title: "Mail · kitchen",
+      options: { body: "Hello\nWorld", tag: "sub1/thr1", data: { url: "/v/hub%23kitchen/n/n1" } },
+    });
+
+    // A "read" push closes matching active notifications without showing a new one
+    const active = { tag: "sub1/thr1", close: vi.fn() };
+    sw.activeNotifications.push(active);
+    const beforeCount = sw.shownNotifications.length;
+    await sw.dispatch("push", { data: { json: () => ({ v: 2, kind: "read", subject: "sub1", to: "acct", thread: "thr1", id: "id3", ts: 102, badge: 0 }), text: () => "" } });
+    expect(active.close).toHaveBeenCalledTimes(1);
+    expect(sw.clearAppBadge).toHaveBeenCalledTimes(1);
+    expect(sw.shownNotifications.length).toBe(beforeCount);
+  });
+
+  it("focuses an existing same-origin window on notificationclick and rejects cross-origin/unsafe URLs", async () => {
+    const sw = createSwHarness();
+    const close = vi.fn();
+    const client = {
+      url: `${sw.origin}/settings/notifications`,
+      focused: false,
+      visibilityState: "visible",
+      focus: vi.fn(async () => {}),
+      navigate: vi.fn(async () => {}),
+      postMessage: vi.fn(),
+    };
+    sw.windowClients.push(client);
+
+    await sw.dispatch("notificationclick", {
+      notification: { close, data: { url: "/v/hub%23uni/n/note42" } },
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(client.navigate).toHaveBeenCalledWith(`${sw.origin}/v/hub%23uni/n/note42`);
+    expect(client.focus).toHaveBeenCalledTimes(1);
+    expect(sw.openWindow).not.toHaveBeenCalled();
+
+    // Unsafe external URLs never leave Parachute's origin
+    sw.windowClients.length = 0;
+    for (const bad of ["https://evil.example/phish", "//evil.example/x", "javascript:alert(1)", "data:text/html,hi"]) {
+      sw.openWindow.mockClear();
+      await sw.dispatch("notificationclick", { notification: { close: vi.fn(), data: { url: bad } } });
+      expect(sw.openWindow, bad).toHaveBeenCalledWith(`${sw.origin}/`);
+    }
+  });
+});
+
+describe("swRegister.ts — web-only registration", () => {
+  it("skips registration inside Tauri shell, in dev mode (unless forced), and in insecure contexts", async () => {
+    const register = vi.fn();
+    const swMock = { register, getRegistration: vi.fn(), ready: Promise.resolve({} as ServiceWorkerRegistration) };
+
+    expect(canRegisterServiceWorker({ env: { inShell: () => true, isDev: false, isSecureContext: true, serviceWorker: swMock } })).toBe(false);
+    expect(canRegisterServiceWorker({ env: { inShell: () => false, isDev: true, isSecureContext: true, serviceWorker: swMock } })).toBe(false);
+    expect(canRegisterServiceWorker({ env: { inShell: () => false, isDev: false, isSecureContext: false, serviceWorker: swMock } })).toBe(false);
+    expect(canRegisterServiceWorker({ env: { inShell: () => false, isDev: false, isSecureContext: true, serviceWorker: swMock } })).toBe(true);
+    expect(canRegisterServiceWorker({ force: true, env: { inShell: () => false, isDev: true, isSecureContext: true, serviceWorker: swMock } })).toBe(true);
+
+    expect(await registerServiceWorker({ env: { inShell: () => true, isDev: false, isSecureContext: true, serviceWorker: swMock } })).toBeNull();
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it("registers /sw.js in a real browser and warms already-loaded /assets/* chunks", async () => {
+    const postMessage = vi.fn();
+    const fakeReg = { active: { postMessage } } as unknown as ServiceWorkerRegistration;
+    const register = vi.fn(async () => fakeReg);
+    const swMock = { register, getRegistration: vi.fn(), ready: Promise.resolve(fakeReg) };
+
+    const reg = await registerServiceWorker({
+      env: {
+        inShell: () => false,
+        isDev: false,
+        isSecureContext: true,
+        serviceWorker: swMock,
+        origin: "https://my.parachute.example",
+        loadedAssets: () => ["/assets/index-abc.js", "/assets/index-def.css"],
+      },
+    });
+
+    expect(reg).toBe(fakeReg);
+    expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/" });
+    expect(postMessage).toHaveBeenCalledWith({
+      type: "WARM_ASSETS",
+      urls: ["/assets/index-abc.js", "/assets/index-def.css"],
+    });
+  });
+});

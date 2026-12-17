@@ -16,7 +16,18 @@ import { inShell } from "../vault/oauth";
 import { openLinkOut } from "../shell/device";
 import { deviceNotify, onDeviceNotify, setDeviceNotify, testToast, toastsAvailable, type LocalTest } from "../services/toasts";
 import { hubFetch, mutedHere, muteKey, readMutes, unmute, type Mute, type MuteOutcome } from "../services/inbox";
-import { homesOf, hubsKept } from "../services/senders";
+import { homesOf, hubsKept, keepHubs } from "../services/senders";
+import {
+  cleanupWebPushIfEmpty,
+  detectWebPushCapability,
+  disableWebPush,
+  enableWebPush,
+  onWebPushChange,
+  sendWebPushTest,
+  setWebPushDetail,
+  webPushState,
+  type WebPushCapability,
+} from "../services/webPush";
 import { useVaults } from "../vault/hooks";
 import { isMine } from "../vault/whose";
 import type { VaultRecord } from "../vault/store";
@@ -79,24 +90,180 @@ export function localTestLine(o: LocalTest): string {
   return o.status === "sent" ? "Sent. It shows on this device now." : o.status === "refused" ? `Refused${why}.` : `Unreachable${why}.`;
 }
 
-/** This device, where the app shows notifications itself: the desktop app (a toast while it runs) and a browser (the
- *  inbox, while the page is open). `toasts`: the desktop has a notification service (null: still asking). */
-export function ThisDevice({ toasts }: { toasts: boolean | null }) {
+/** A browser Send test's outcome, matching Android's wording in device-neutral words. Pure. */
+export function browserTestLine(o: TestOutcome | undefined, heardAt: number | undefined, now: number): string | null {
+  const heard = heardAt ? `Last heard ${ago(now - heardAt * 1000)}.` : null;
+  if (!o) return heard;
+  const why = o.reason ? `: ${o.reason}` : o.http ? ` (${o.http})` : "";
+  const said = o.status === "sent" ? "Sent. It shows on this device in a moment." : o.status === "refused" ? `Refused${why}.` : `Unreachable${why}.`;
+  return heard ? `${said} ${heard}` : said;
+}
+
+/** Browser & Home Screen Web Push controls (T-668 Phase 3.2): Turn on / Turn off, detail picker, iOS Home Screen and
+ *  permission-denied guidance, and Send test wired to the hub's push device endpoint. */
+export function BrowserPush() {
+  const homes = useHomes();
   const d = useSyncExternalStore(onDeviceNotify, deviceNotify);
-  const [test, setTest] = useState<LocalTest | null>(null);
-  const [testing, setTesting] = useState(false);
-  const app = inShell();
+  const wp = useSyncExternalStore(onWebPushChange, webPushState);
+  const [cap, setCap] = useState<WebPushCapability>(() => detectWebPushCapability());
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tests, setTests] = useState<Record<string, TestOutcome>>({});
+  const [testing, setTesting] = useState<string | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setCap(detectWebPushCapability());
+    refresh();
+    const onVis = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  const kept = hubsKept();
+  const registeredHomes = homes.filter((h) => kept.some((k) => k.origin === h.origin));
+  const isOn = cap.kind === "ready" && cap.permission === "granted" && wp.enabled && registeredHomes.length > 0;
+
+  const onTurnOn = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const res = await enableWebPush();
+      setCap(detectWebPushCapability());
+      if (!res.ok) {
+        setError(res.error);
+      } else if (res.failed.length) {
+        setStatus(`Turned on for ${res.registered.map(hostOf).join(", ")}. Couldn't register with ${res.failed.map((f) => `${hostOf(f.origin)} (${f.why})`).join(", ")}.`);
+      } else if (res.skipped.length) {
+        setStatus(`Turned on for ${res.registered.map(hostOf).join(", ")}.`);
+      }
+    } catch (e) {
+      setError(said(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onTurnOff = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const res = await disableWebPush();
+      setCap(detectWebPushCapability());
+      setTests({});
+      if (res.warnings.length) setStatus(res.warnings.join(" "));
+    } catch (e) {
+      setError(said(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDetail = (detail: Detail) => {
+    setError(null);
+    void setWebPushDetail(detail).catch((e: unknown) => setError(said(e)));
+  };
+
+  const onSendTest = (origin: string) => {
+    setTesting(origin);
+    void sendWebPushTest(origin).then((o) => {
+      setTests((prev) => ({ ...prev, [origin]: o }));
+      setTesting(null);
+    });
+  };
+
   return (
     <section className="card" aria-labelledby="s-notify">
       <h3 id="s-notify">This device</h3>
-      {!app ? <p>In a browser, new notifications show in the Inbox (the bell) while this page is open. The installed app also shows them on the desktop.</p>
-        : toasts === false ? <p>New notifications show in the Inbox while Parachute runs. Nothing pops up on this device yet: it has no notification service Parachute can use.</p>
+      <p className="small quiet">In a browser, new notifications show in the Inbox while this page is open.</p>
+      {cap.kind === "ios-home-screen" ? (
+        <>
+          <p>Add Parachute to your Home Screen to turn on notifications on this device.</p>
+          <p className="small quiet">Tap Share, then Add to Home Screen, and open Parachute from there.</p>
+        </>
+      ) : cap.kind === "insecure" ? (
+        <p>Notifications on this device need a secure (https) address.</p>
+      ) : cap.kind === "unsupported" ? (
+        <p>{cap.reason}</p>
+      ) : cap.permission === "denied" ? (
+        <>
+          <p>Notifications for Parachute are blocked in this browser, so nothing reaches you while it's closed.</p>
+          <p className="small quiet">Allow notifications for this site in your browser's site settings, then come back here.</p>
+        </>
+      ) : (
+        <>
+          {isOn ? (
+            <>
+              <p>On for this device ({registeredHomes.map((h) => hostOf(h.origin)).join(", ")}).</p>
+              <div className="row-buttons">
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => void onTurnOff()}>
+                  {busy ? "Turning off…" : "Turn off"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p>Get notifications on this device even while Parachute is closed.</p>
+              {!homes.length && <p className="small quiet">Sign in to a Parachute of your own to turn on notifications on this device.</p>}
+              <div className="row-buttons">
+                <button type="button" className="primary" disabled={busy || !homes.length} onClick={() => void onTurnOn()}>
+                  {busy ? "Turning on…" : "Turn on notifications on this device"}
+                </button>
+              </div>
+            </>
+          )}
+          <DetailPicker detail={d.detail} set={onDetail} foot="A notification never says more than its sender allows." />
+          {isOn && (
+            <div aria-label="Senders">
+              {registeredHomes.map((h) => {
+                const line = browserTestLine(tests[h.origin], wp.lastHeardAt, Date.now());
+                return (
+                  <div key={h.origin}>
+                    <div className="row-buttons">
+                      <span>{hostOf(h.origin)}</span>
+                      <button type="button" className="quiet-button" disabled={testing === h.origin || busy} onClick={() => onSendTest(h.origin)}>
+                        {testing === h.origin ? "Sending…" : "Send test"}
+                      </button>
+                    </div>
+                    {line ? <p className="small" role="status">{line}</p> : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+      {status ? <p className="small" role="status">{status}</p> : null}
+      {error ? <p className="error" role="alert">{error}</p> : null}
+    </section>
+  );
+}
+
+/** This device, where the app shows notifications itself: the desktop app (a toast while it runs) and a browser (Web
+ *  Push + inbox). `toasts`: the desktop has a notification service (null: still asking). */
+export function ThisDevice({ toasts }: { toasts: boolean | null }) {
+  const app = inShell();
+  if (!app) return <BrowserPush />;
+  return <DesktopDevice toasts={toasts} />;
+}
+
+/** Desktop app notifications (toasts while Parachute runs). Unchanged in behavior. */
+function DesktopDevice({ toasts }: { toasts: boolean | null }) {
+  const d = useSyncExternalStore(onDeviceNotify, deviceNotify);
+  const [test, setTest] = useState<LocalTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  return (
+    <section className="card" aria-labelledby="s-notify">
+      <h3 id="s-notify">This device</h3>
+      {toasts === false ? <p>New notifications show in the Inbox while Parachute runs. Nothing pops up on this device yet: it has no notification service Parachute can use.</p>
         : <>
           <label className="line"><span className="check"><input type="checkbox" checked={d.on} onChange={(e) => setDeviceNotify({ on: e.target.checked })} /> Show new notifications on this device while Parachute runs</span></label>
           <p className="small quiet">{d.on ? "Closed when you read them here or on another device." : "Off: they still show in the Inbox."}</p>
         </>}
-      {app && toasts !== false && <DetailPicker detail={d.detail} set={(detail) => setDeviceNotify({ detail })} foot="A notification never says more than its sender allows." />}
-      {app && toasts !== false && <div className="row-buttons">
+      {toasts !== false && <DetailPicker detail={d.detail} set={(detail) => setDeviceNotify({ detail })} foot="A notification never says more than its sender allows." />}
+      {toasts !== false && <div className="row-buttons">
         <button type="button" className="quiet-button" disabled={testing || toasts === null} onClick={() => { setTesting(true); void testToast().then((o) => { setTest(o); setTesting(false); }); }}>{testing ? "Sending…" : "Send test"}</button>
       </div>}
       {test && <p className="small" role="status">{localTestLine(test)}</p>}
@@ -130,7 +297,8 @@ export function MyDevices() {
   const homes = useHomes();
   const [lists, setLists] = useState<Record<string, Device[] | "unknown">>({});
   const [said, setSaid] = useState<string | null>(null);
-  const key = homes.map((h) => h.origin).join(" ");
+  const wp = useSyncExternalStore(onWebPushChange, webPushState);
+  const key = `${homes.map((h) => h.origin).join(" ")}|${wp.enabled ? "1" : "0"}|${hubsKept().map((k) => `${k.origin}:${k.id}`).join(",")}`;
   const read = () => Promise.all(homes.map(async (h) => {
     const res = await hubFetch(h.rec, "/account/push/devices").catch(() => null);
     const b = res?.ok ? ((await res.json().catch(() => null)) as { devices?: unknown } | null) : null;
@@ -144,6 +312,10 @@ export function MyDevices() {
     const res = await hubFetch(h.rec, `/account/push/devices/${encodeURIComponent(d.id)}`, { method: "DELETE" }).catch(() => null);
     if (!res) { setSaid(`${hostOf(h.origin)} couldn't be reached.`); return; }
     if (!res.ok) { const b = (await res.json().catch(() => null)) as { error?: unknown } | null; setSaid(changeLine(res.status, b?.error, hostOf(h.origin))); return; }
+    if (!inShell() && mine.get(h.origin) === d.id) {
+      keepHubs(hubsKept().filter((k) => !(k.origin === h.origin && k.id === d.id)));
+      await cleanupWebPushIfEmpty().catch(() => {});
+    }
     setSaid(`Signed out ${d.label}: it gets no more notifications.`);
     await read();
   };

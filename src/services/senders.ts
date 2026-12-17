@@ -80,10 +80,30 @@ export function hubDeviceOf(x: unknown): { id: string; expires_at?: number | str
 /** Where the distributor delivers for one sender, and the keys its pushes are sealed to (notify.rs `Endpoint`). */
 export type Endpoint = { endpoint: string; p256dh: string; auth: string };
 
-/** The body of `POST /account/push/devices`: built here, from the endpoint the phone's distributor gave and the detail
- *  this device lets through. Nothing else about the phone. */
-export const hubDeviceBody = (ep: Endpoint, keyId: string, detail: Detail, label: string) =>
-  ({ endpoint: ep.endpoint, keys: { p256dh: ep.p256dh, auth: ep.auth }, key_id: keyId, platform: "android", label, visible_only: 0, detail });
+/** Platform identifier sent on `POST /account/push/devices`. */
+export type PushPlatform = "android" | "web";
+
+/** The body of `POST /account/push/devices`: built here, from the endpoint the device's push service gave and the
+ *  detail this device lets through. Nothing else about the device. */
+export const hubDeviceBody = (
+  ep: Endpoint,
+  keyId: string,
+  detail: Detail,
+  label: string,
+  opts?: { platform?: PushPlatform; visibleOnly?: boolean },
+) => {
+  const platform = opts?.platform ?? "android";
+  const visibleOnly = opts?.visibleOnly ?? (platform === "web");
+  return {
+    endpoint: ep.endpoint,
+    keys: { p256dh: ep.p256dh, auth: ep.auth },
+    key_id: keyId,
+    platform,
+    label,
+    visible_only: visibleOnly ? 1 : 0,
+    detail,
+  };
+};
 
 /** What a Send test came to: the sender sent it (then the phone shows it, and Settings shows when it was last heard),
  *  refused it (with the HTTP status and its reason), or couldn't be reached. */

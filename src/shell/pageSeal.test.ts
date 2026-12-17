@@ -45,11 +45,22 @@ describe("the page draws no HTML and seals every frame", () => {
 });
 
 describe("public/sw.js", () => {
-  it("takes the older hosted app's service worker out, and keeps nothing itself", () => {
+  it("purges legacy caches, never caches API/auth/cross-origin traffic, and validates push click URLs", () => {
     const sw = readFileSync("public/sw.js", "utf8");
-    expect(sw).toContain("self.registration.unregister()");
-    expect(sw).toContain("self.caches.delete(");
     expect(sw).toContain("self.skipWaiting()");
-    expect(sw).not.toMatch(/addEventListener\(\s*["']fetch["']|importScripts|caches\.open|precache/);
+    expect(sw).toContain("self.caches.delete(");
+    expect(sw).toContain("SHELL_CACHE");
+    // Never loads external scripts into the worker
+    expect(sw).not.toMatch(/importScripts/);
+    // Never caches authenticated or sensitive routes
+    for (const path of ["/api/", "/vault/", "/oauth/", "/account/", "/mcp/"]) {
+      expect(sw).toContain(path);
+    }
+    expect(sw).toContain("authorization");
+    expect(sw).toContain("url.origin !== self.location.origin");
+    // Handles Web Push and validates same-origin click navigation
+    expect(sw).toMatch(/addEventListener\(\s*["']push["']/);
+    expect(sw).toMatch(/addEventListener\(\s*["']notificationclick["']/);
+    expect(sw).toContain("safeTargetPath");
   });
 });
