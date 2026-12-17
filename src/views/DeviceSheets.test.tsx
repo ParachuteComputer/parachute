@@ -1,9 +1,12 @@
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement, useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { heldFor, useDeviceSheets } from "./DeviceSheets";
 import FootLine from "../shell/FootLine";
+import { readJpegOrientation } from "../applet/stripExif";
 import { setRecorderBackend, sheetControl, sheetOf } from "../shell/recorder";
 import type { Live, Rec, RecorderBackend } from "../shell/recorder/types";
 import { memorySpool, webRecorder, type Media } from "../shell/recorder/web";
@@ -196,20 +199,158 @@ describe("Send while the recorder answers late", () => {
   }, 12_000);
 });
 
-describe("PickSheet camera option (T-684 Phase 1)", () => {
+describe("Unified Attach sheet & EXIF strip default (T-765 Phase 1 / T-684)", () => {
   afterEach(() => { cleanup(); });
-  it("sets capture=environment and defaults accept=image/* when camera is requested", async () => {
+
+  it("on a computer, no Take photo: a computer's browser ignores `capture`", async () => {
+    function Sheet() {
+      const d = useDeviceSheets("Journal", true, "kitchen|desk");
+      return createElement("div", null, createElement("button", { onClick: () => void d.pick([], false) }, "Attach"), d.ui);
+    }
+    render(createElement(Sheet));
+    fireEvent.click(screen.getByText("Attach"));
+    expect(screen.queryByRole("button", { name: "Take photo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose photo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose file" })).toBeTruthy();
+  });
+
+  it("on a phone: Take photo, Choose photo, Choose file, and Keep where and when it was taken (off by default)", async () => {
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14) Mobile");
     function Sheet() {
       const d = useDeviceSheets("Journal", true, "kitchen|cam");
-      return createElement("div", null, createElement("button", { onClick: () => void d.pick([], false, undefined, undefined, true) }, "Camera"), d.ui);
+      return createElement("div", null,
+        createElement("iframe", { title: "applet-bg" }),
+        createElement("button", { onClick: () => void d.pick([], false, undefined, undefined, true) }, "Camera"),
+        d.ui,
+      );
     }
     const { container } = render(createElement(Sheet));
-    screen.getByText("Camera").click();
+    const trigger = screen.getByText("Camera");
+    trigger.focus();
+    fireEvent.click(trigger);
     await waitFor(() => expect(container.querySelector('input[type="file"]')).not.toBeNull());
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input.getAttribute("capture")).toBe("environment");
     expect(input.getAttribute("accept")).toBe("image/*");
-    expect(screen.getByRole("button", { name: "Take a photo" })).toBeTruthy();
+
+    const takePhoto = screen.getByRole("button", { name: "Take photo" });
+    const choosePhoto = screen.getByRole("button", { name: "Choose photo" });
+    const chooseFile = screen.getByRole("button", { name: "Choose file" });
+    const toggle = screen.getByRole("switch", { name: "Keep where and when it was taken" }) as HTMLInputElement;
+    expect(takePhoto).toBeTruthy();
+    expect(choosePhoto).toBeTruthy();
+    expect(chooseFile).toBeTruthy();
+    expect(toggle.checked).toBe(false);
+
+    // Clicking each unified option configures the single hidden file input appropriately
+    const clicks = vi.spyOn(input, "click").mockImplementation(() => {});
+    fireEvent.click(choosePhoto);
+    expect(input.getAttribute("capture")).toBeNull();
+    expect(input.getAttribute("accept")).toBe("image/*");
+    fireEvent.click(takePhoto);
+    expect(input.getAttribute("capture")).toBe("environment");
+    expect(input.getAttribute("accept")).toBe("image/*");
+    fireEvent.click(chooseFile);
+    expect(input.getAttribute("capture")).toBeNull();
+    expect(clicks).toHaveBeenCalledTimes(3);
+    clicks.mockRestore();
+
+    // Background iframe is marked inert while the modal sheet is open, and Escape cancels + restores focus
+    const iframe = container.querySelector("iframe")!;
+    expect(iframe.hasAttribute("inert")).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(iframe.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    ua.mockRestore();
+  });
+
+  it("strips photo EXIF metadata by default and preserves EXIF when Keep where and when it was taken is turned on", async () => {
+    const fixture = readFileSync(join(__dirname, "../../e2e/fixtures/exif-photo.jpg"));
+    expect(fixture.includes("Made-up Phone")).toBe(true);
+    expect(readJpegOrientation(fixture)).toBe(6);
+
+    const makeFile = () => {
+      const f = new File([new Uint8Array(fixture)], "lake.jpg", { type: "image/jpeg" });
+      Object.defineProperty(f, "arrayBuffer", { value: async () => new Uint8Array(fixture).buffer });
+      return f;
+    };
+
+    const results: { name: string; type: string; bytes: ArrayBuffer }[][] = [];
+    function Sheet() {
+      const d = useDeviceSheets("Capture", true, "kitchen|exif-test");
+      return createElement("div", null,
+        createElement("button", { onClick: () => void d.pick([], false).then((r) => results.push(r)) }, "Attach"),
+        d.ui,
+      );
+    }
+    const { container } = render(createElement(Sheet));
+
+    // Default (switch OFF): EXIF Make/metadata stripped, orientation=6 preserved, smaller size
+    fireEvent.click(screen.getByText("Attach"));
+    const input1 = container.querySelector("input[data-shell-pick]") as HTMLInputElement;
+    fireEvent.change(input1, { target: { files: [makeFile()] } });
+    await waitFor(() => expect(results).toHaveLength(1));
+    const stripped = Buffer.from(results[0]![0]!.bytes);
+    expect(stripped.includes("Made-up Phone")).toBe(false);
+    expect(readJpegOrientation(stripped)).toBe(6);
+    expect(stripped.length).toBeLessThan(fixture.length);
+
+    // Opt-in (switch ON): original EXIF preserved byte-for-byte
+    fireEvent.click(screen.getByText("Attach"));
+    const toggle = screen.getByRole("switch", { name: "Keep where and when it was taken" });
+    fireEvent.click(toggle);
+    const input2 = container.querySelector("input[data-shell-pick]") as HTMLInputElement;
+    fireEvent.change(input2, { target: { files: [makeFile()] } });
+    await waitFor(() => expect(results).toHaveLength(2));
+    const kept = Buffer.from(results[1]![0]!.bytes);
+    expect(kept.equals(fixture)).toBe(true);
+  });
+
+  it("strips photo EXIF on handle-based picks (choose / bytes: false) by default too", async () => {
+    const fixture = readFileSync(join(__dirname, "../../e2e/fixtures/exif-photo.jpg"));
+    const makeFile = () => {
+      const f = new File([new Uint8Array(fixture)], "trail.jpg", { type: "image/jpeg" });
+      Object.defineProperty(f, "arrayBuffer", { value: async () => new Uint8Array(fixture).buffer });
+      return f;
+    };
+
+    let chosen: { name: string; type: string; size: number; file: File }[] = [];
+    function Sheet() {
+      const d = useDeviceSheets("Vault", true, "kitchen|choose-exif");
+      return createElement("div", null,
+        createElement("button", { onClick: () => void d.choose([], false).then((r) => { chosen = r; }) }, "Choose"),
+        d.ui,
+      );
+    }
+    const { container } = render(createElement(Sheet));
+    fireEvent.click(screen.getByText("Choose"));
+    const input = container.querySelector("input[data-shell-pick]") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [makeFile()] } });
+    await waitFor(() => expect(chosen).toHaveLength(1));
+    const outBytes = await new Promise<ArrayBuffer>((ok) => {
+      const fr = new FileReader();
+      fr.onload = () => ok(fr.result as ArrayBuffer);
+      fr.readAsArrayBuffer(chosen[0]!.file);
+    });
+    expect(Buffer.from(outBytes).includes("Made-up Phone")).toBe(false);
+    expect(chosen[0]!.size).toBe(outBytes.byteLength);
+  });
+
+  it("hides photo options and EXIF toggle when accept excludes images (e.g. .zip import)", async () => {
+    function Sheet() {
+      const d = useDeviceSheets("Vault", true, "kitchen|zip-only");
+      return createElement("div", null,
+        createElement("button", { onClick: () => void d.pick([".zip"], false, undefined, "Import Notion export.") }, "Import"),
+        d.ui,
+      );
+    }
+    render(createElement(Sheet));
+    fireEvent.click(screen.getByText("Import"));
+    expect(screen.queryByRole("button", { name: "Take photo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Choose photo" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Keep where and when it was taken" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose a file" })).toBeTruthy();
   });
 
   it("shows a calm transcription readiness notice in RecorderSheet without blocking recording", async () => {

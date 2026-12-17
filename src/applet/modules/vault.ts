@@ -452,8 +452,26 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     handed.set(n.id, { ...n, content: undefined, links: undefined, attachments: undefined } as VaultNote);
     while (handed.size > 500) handed.delete(handed.keys().next().value as string);
   };
-  /** A note as the applet is given it (shownNote), noted as handed. */
-  const publicNote = (...a: Parameters<typeof shownNote>) => { handedHere(a[0]); return shownNote(...a); };
+  // records handed to this applet with their body (via getRecord or queryRecords({ includeBody: true })): seeds the
+  // offline read baseline for `vault.queue` updates without keeping large bodies in memory (F-01)
+  const readWithBody = new Map<string, VaultNote>();
+  const recordReadBaseline = (n: VaultNote) => {
+    if (!n?.id) return;
+    const base: VaultNote = { ...n, content: undefined, links: undefined, attachments: undefined };
+    readWithBody.delete(n.id);
+    readWithBody.set(n.id, base);
+    if (n.path) {
+      readWithBody.delete(n.path);
+      readWithBody.set(n.path, base);
+    }
+    while (readWithBody.size > 500) readWithBody.delete(readWithBody.keys().next().value as string);
+  };
+  /** A note as the applet is given it (shownNote), noted as handed (and as a read baseline when its body is included). */
+  const publicNote = (...a: Parameters<typeof shownNote>) => {
+    handedHere(a[0]);
+    if (a[1]) recordReadBaseline(a[0]);
+    return shownNote(...a);
+  };
   const remember = (key: string, note: VaultNote) => {
     cache.delete(key);
     cache.set(key, { at: now(), note });
@@ -1573,8 +1591,15 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const checked = checkUpdateFields(rest, UPDATE_KEYS, []);
           if (!checked.ok) throw refusal(checked.err);
           // the record as this device last read it (or as its own create will make it): what it is judged on, and the
-          // version the change is laid on
+          // version the change is laid on. Checks pending outbox creates, complete kept-folder records (when offline),
+          // per-record read cache / hub, and records read with bodies via queryRecords({ includeBody: true }) (F-01).
+          const readScopes = scopes["vault.read"] ?? [];
           let note: VaultNote | null = ob.created(ref);
+          if (!note && opts.local?.isOffline?.()) {
+            const loc = await opts.local.getNote(ref, readScopes);
+            if (loc && readable(readScopes, loc)) note = loc;
+            else note = readWithBody.get(ref) ?? null;
+          }
           if (!note) {
             const d: Reads = deps.kept ?? deps;
             try { note = await getNote(ref, ctx, d); } catch (e) {
@@ -1586,6 +1611,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
                 const live = await deps.getNote(ref).then((n) => n, (x: unknown) => (goneOnline(x) ? "gone" as const : null));
                 if (live === "gone") throw new ContractError(ERROR_CODES.failed, NOTE_DELETED);
                 note = live;
+              } else if (isOfflineFailure(e)) {
+                const loc = opts.local ? await opts.local.getNote(ref, readScopes) : null;
+                note = (loc && readable(readScopes, loc) ? loc : null) ?? readWithBody.get(ref) ?? null;
               }
             }
           }
@@ -1626,11 +1654,21 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!ob) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no writes for later");
           const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
           ctx.charge(1);
+          const readScopes = scopes["vault.read"] ?? [];
           let note: VaultNote | null = ob.created(v.noteId);
           const viaVaults = !!note && ob.createdViaVaults?.(v.noteId) === true;
+          if (!note && opts.local?.isOffline?.()) {
+            const loc = await opts.local.getNote(v.noteId, readScopes);
+            if (loc && readable(readScopes, loc)) note = loc;
+            else note = made.get(v.noteId) ?? readWithBody.get(v.noteId) ?? handed.get(v.noteId) ?? null;
+          }
           if (!note) {
             const d: Reads = deps.kept ?? deps;
-            try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
+            try { note = await getNote(v.noteId, ctx, d); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              const loc = opts.local && isOfflineFailure(e) ? await opts.local.getNote(v.noteId, readScopes) : null;
+              note = (loc && readable(readScopes, loc) ? loc : null) ?? made.get(v.noteId) ?? readWithBody.get(v.noteId) ?? handed.get(v.noteId) ?? null;
+            }
           }
           if (!note || unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
@@ -1655,11 +1693,21 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!ob || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no recordings for later");
           const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
           ctx.charge(1);
+          const readScopes = scopes["vault.read"] ?? [];
           let note: VaultNote | null = ob.created(v.noteId);
           const viaVaults = !!note && ob.createdViaVaults?.(v.noteId) === true;
+          if (!note && opts.local?.isOffline?.()) {
+            const loc = await opts.local.getNote(v.noteId, readScopes);
+            if (loc && readable(readScopes, loc)) note = loc;
+            else note = made.get(v.noteId) ?? readWithBody.get(v.noteId) ?? handed.get(v.noteId) ?? null;
+          }
           if (!note) {
             const d: Reads = deps.kept ?? deps;
-            try { note = await getNote(v.noteId, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = made.get(v.noteId) ?? null; }
+            try { note = await getNote(v.noteId, ctx, d); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              const loc = opts.local && isOfflineFailure(e) ? await opts.local.getNote(v.noteId, readScopes) : null;
+              note = (loc && readable(readScopes, loc) ? loc : null) ?? made.get(v.noteId) ?? readWithBody.get(v.noteId) ?? handed.get(v.noteId) ?? null;
+            }
           }
           if (!note || unwritable(note) || (viaVaults ? !canVaultsWriteRecord(note) : !writable(update, note.path))) {
             throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");

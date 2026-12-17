@@ -1,6 +1,6 @@
 # Parachute app: privacy policy
 
-Last updated 2026-12-15. This covers the Parachute app for Android, Mac and the web, made by Open Parachute, PBC.
+Last updated 2026-12-16. This covers the Parachute app for Android, Mac and the web, made by Open Parachute, PBC.
 Questions: hello@parachute.computer.
 
 ## The short version
@@ -45,9 +45,9 @@ Access, the item `computer.parachute.app`.
 ## Permissions
 
 - **Microphone:** only while you record a voice note, after you press Record.
-- **Camera:** only to scan a pairing QR code. The picture isn't kept or sent.
+- **Camera:** to scan a pairing QR code, or to take a single photo when you choose **Take photo** on Parachute's Attach sheet. Pairing pictures aren't kept or sent; applets have no direct camera access and only receive a photo after you hand it over on Parachute's sheet.
 - **Notifications:** to tell you about messages, when you allow it.
-- **Files you pick:** read only when you choose them, to add them to your vault.
+- **Photos and files you pick:** read only when you choose them through Parachute's one-shot Attach sheet (**Take photo**, **Choose photo**, **Choose file**). Location and timestamp metadata (EXIF) are removed from photos by default unless you turn on **Keep where and when it was taken** on the sheet.
 - **Biometrics or device unlock:** to confirm an approval, if you turn that on. The app never sees your fingerprint.
 
 ## Deleting your data

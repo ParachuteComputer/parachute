@@ -29,7 +29,7 @@ It says what the applet would do by what it means to a person:
   **the newest titles in every vault**, **things from someone else's vault on its page**, **code from someone else's
   vault**: each its own line.
 - **Its notes**: each folder it reads or changes, as the details say it.
-- **Also**: the small everyday asks on one line: the microphone when you press record, files you pick, saving to
+- **Also**: the small everyday asks on one line: the microphone when you press record, photos and files you pick, saving to
   Downloads, drafts and unsent files, opening notes of a type you tap, your bar.
 - **Someone else's vault** is said at the top.
 - **Where applets run approved code only** (every browser, Android, the iPhone: the self-test finds a frame there can

@@ -22,6 +22,7 @@ import { deviceOutbox } from "../vault/outbox/store";
 import { going, needsYou, unsent, type OutboxBlob } from "../vault/outbox/types";
 import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+import { strippedFile } from "../applet/stripExif";
 import { bareName, extensionFor, FILE_MAX, fileKind, imageDimensions, mediaType, normalizeAttachments, type Attachment } from "../applet/files";
 import { vaultDeps } from "../applet/vaultDeps";
 import { neverLanded } from "../applet/modules/vault";
@@ -55,6 +56,41 @@ function isOfflineError(e: unknown): boolean {
   }
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   return /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(String(err?.message ?? e));
+}
+
+/** Calm plain-English message for a failed note save or read, never exposing raw HTTP paths or status codes (NEW-6). */
+export function plainNoteError(e: unknown, action: "save" | "read"): string {
+  const err = e as { status?: unknown; message?: unknown } | null;
+  const raw = typeof err?.message === "string" ? err.message.trim() : "";
+  const matchedStatus = /(?:\bfailed\s*\((\d{3})\)|→\s*(\d{3}))\b/.exec(raw);
+  const status = typeof err?.status === "number" && err.status > 0
+    ? err.status
+    : matchedStatus ? Number(matchedStatus[1] ?? matchedStatus[2]) : null;
+  const hasRawHttp = /\b(?:GET|POST|PUT|PATCH|DELETE)\s+(?:https?:\/\/|\/)\S*/i.test(raw) || !!matchedStatus;
+
+  if (status !== null && status >= 500) {
+    return action === "save"
+      ? "Your Parachute couldn't save this note right now. Your words are still here — try again in a moment."
+      : "Your Parachute couldn't load this note right now. Try again in a moment.";
+  }
+  if (status === 413) return "This note is too large for your vault to save.";
+  if (status === 404 || status === 410) return "This note could no longer be found in your vault.";
+  if (status === 408 || status === 429) {
+    return action === "save"
+      ? "Your Parachute is busy right now. Your words are still here — try again in a moment."
+      : "Your Parachute is busy right now. Try again in a moment.";
+  }
+  if (status === 401 || status === 403) {
+    return action === "save"
+      ? "Your vault didn't allow saving this note."
+      : "Your vault didn't allow reading this note.";
+  }
+  if (hasRawHttp || !raw) {
+    return action === "save"
+      ? "That couldn't be saved right now. Your words are still here — try again in a moment."
+      : "The note couldn't be read right now. Try again in a moment.";
+  }
+  return raw;
 }
 
 type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; fromReturn?: boolean };
@@ -285,7 +321,7 @@ export default function NoteEdit() {
         declaredRef.current = declared;
         setFields(fieldInputs(n.metadata, declared));
       });
-    }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? (e instanceof Error ? e.message : "The note couldn't be read.")); } });
+    }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? plainNoteError(e, "read")); } });
     return () => { live = false; };
   }, [rec?.key, id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state === "ready") box.current?.focus(); }, [state]);
@@ -304,7 +340,9 @@ export default function NoteEdit() {
   };
 
   /** Attach one File onto an existing record in `v`, queueing offline in the outbox when unreachable. */
-  async function attachOneFile(v: VaultRecord, recordId: string, recordPath: string | null, file: File, after: string[] = []): Promise<"sent" | "queued"> {
+  async function attachOneFile(v: VaultRecord, recordId: string, recordPath: string | null, chosen: File, after: string[] = []): Promise<"sent" | "queued"> {
+    // a photo goes without where and when it was taken, as from the Attach sheet (T-765)
+    const file = await strippedFile(chosen, mediaType(chosen.type) ?? "", FILE_MAX);
     const cleanName = bareName(file.name);
     const type = mediaType(file.type) ?? "application/octet-stream";
     const stageOffline = async (): Promise<"queued"> => {
@@ -513,7 +551,7 @@ export default function NoteEdit() {
         }
       }
       setEndedRec(ended ? target : null);
-      setState("ready"); setError(ended ?? (e instanceof Error ? e.message : "That couldn't be saved."));
+      setState("ready"); setError(ended ?? plainNoteError(e, "save"));
     }
   }
 

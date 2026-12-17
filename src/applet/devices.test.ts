@@ -65,7 +65,7 @@ describe("the app words links, save, attach, storage", () => {
     expect(grantLines(grantOf({ ...m, allow: [] }, "v", [], ["links", "save", "attach", "storage"]), "Applets/")).toEqual([
       { text: "Open web addresses in your browser: what it reads could leave in an address it opens", stress: true },
       { text: "Save files to your device's Downloads", stress: false },
-      { text: "Ask you to pick a file or picture to give it", stress: false },
+      { text: "Ask you to take a photo or pick a photo or file to give it (photo location and time are removed unless you choose to keep them)", stress: false },
       { text: "Keep up to 256 KB on this device for itself (drafts, what it last showed), and files it holds until they are sent (up to 100 MB)", stress: false },
     ]);
   });
