@@ -436,13 +436,12 @@ export function computeModeSwap(
   const to = resolveModeLabels(toMode, vaultTypes);
   const from = fromMode ? resolveModeLabels(fromMode, vaultTypes) : { types: [], tags: [] };
 
-  // (what is taken off is the old mode's own labels, matched exactly, so a person's own `Brainstorm` stays; a type the
-  // vault spells otherwise (`Journal` for the mode's `journal`) is the one case-blind match, as a type has one spelling.
-  // A name the target mode sends as a type is never taken off as a tag: the hub holds one kind per name, so the note's
-  // tag is that type, and the host would send the removal as the type's own, undoing the add)
+  // (what is taken off is the old mode's own labels, matched exactly as before: the vault's spelling of a type once its
+  // types are read, so a person's own `Brainstorm` stays. A name the target mode sends as a type is never taken off as a
+  // tag: the hub holds one kind per name, so the note's tag is that type, and the host would send the removal as the
+  // type's own, undoing the add)
   const fromAll = new Set([...(fromMode?.tags ?? []), ...(fromMode?.type ? [fromMode.type] : []), ...from.tags, ...from.types]);
-  const fromTypesLower = new Set([...(fromMode?.type ? [fromMode.type] : []), ...from.types].map((x) => x.toLowerCase()));
-  const oldTypes = new Set(hasTypes.filter((t) => fromAll.has(t) || (fromTypesLower.has(t.toLowerCase()) && !hasTypes.some((h) => h !== t && fromAll.has(h)))));
+  const oldTypes = new Set(hasTypes.filter((t) => fromAll.has(t)));
   const oldTags = new Set(hasTags.filter((t) => fromAll.has(t)));
   const toTypesLower = new Set(to.types.map((x) => x.toLowerCase()));
   const toTagsLower = new Set(to.tags.map((x) => x.toLowerCase()));
