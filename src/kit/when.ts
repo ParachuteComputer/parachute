@@ -3,13 +3,14 @@
 // A moment is a Date, an ISO string (a date alone is that day where the person is), milliseconds, or seconds (a relay's created_at: a number below 1e11 is seconds,
 // which holds for any date after 1973). Something that isn't a moment gives "" (or null from `parse`).
 //   when.time(t)    9:41 AM
-//   when.day(t)     Today · Yesterday · Monday, November 17 · Monday, November 17, 2025
+//   when.day(t)     Today · Yesterday · Tomorrow · Monday, November 17 · Monday, November 17, 2025
 //   when.date(t)    Monday, November 17 (the year too when it isn't this one), whatever day it is
-//   when.short(t)   9:41 AM today (Today for a date alone) · Yesterday · Mon this week · Nov 17 this year · Nov 17, 2025
+//   when.short(t)   9:41 AM today (Today for a date alone) · Yesterday · Tomorrow · Mon this week · Nov 17 this year · Nov 17, 2025
 //   when.full(t)    Mon, Nov 17, 9:41 AM (the year too when it isn't this one)
 //   when.ago(t)     now · 5m · 3h · then as short()
 //   when.stamp(t)   2026-11-17 09-41: a moment in a note's name, sorted as text
 //   when.path(t)    2026/11-17/09-41: the same as folders, as Journal files its entries
+//   when.ymd(t?)    2026-11-17: local YYYY-MM-DD key (defaults to today; zero UTC off-by-one)
 //   when.parse(t)   the Date, or null
 export type Moment = Date | string | number | null | undefined;
 
@@ -44,6 +45,7 @@ function day(t: Moment, now = new Date()): string {
   const back = daysBack(d, now);
   if (back === 0) return "Today";
   if (back === 1) return "Yesterday";
+  if (back === -1) return "Tomorrow";
   return date(d, now);
 }
 
@@ -63,6 +65,7 @@ function short(t: Moment, now = new Date()): string {
   // today's time, but a date with no time is just today (never "12:00 AM")
   if (back === 0) return dateOnly(t) ? "Today" : time(d);
   if (back === 1) return "Yesterday";
+  if (back === -1) return "Tomorrow";
   if (back > 1 && back < 7) return f({ weekday: "short" }).format(d);
   return f(d.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" }).format(d);
 }
@@ -94,4 +97,9 @@ function path(t: Moment, seconds = false): string {
   return d ? `${d.getFullYear()}/${pad(d.getMonth() + 1)}-${pad(d.getDate())}/${pad(d.getHours())}-${pad(d.getMinutes())}${seconds ? `-${pad(d.getSeconds())}` : ""}` : "";
 }
 
-export const when = Object.freeze({ time, day, date, short, full, ago, stamp, path, parse });
+function ymd(t: Moment = new Date()): string {
+  const d = parse(t);
+  return d ? `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : "";
+}
+
+export const when = Object.freeze({ time, day, date, short, full, ago, stamp, path, ymd, parse });

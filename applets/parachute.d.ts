@@ -222,6 +222,21 @@ declare module "parachute" {
     includeContent?: boolean;
     includeMetadata?: boolean;
   }
+  export interface AggregateQuery {
+    /** The folder to count in, one it may read (`"Books/"`). */
+    pathPrefix: string;
+    /** `"count"` (the default) or `"sum"` (of a number field, with a `groupBy`). */
+    op?: "count" | "sum";
+    /** The number field a sum adds up. */
+    field?: string;
+    /** `"folder"` (the folders in it), `"tag"`, or an indexed field. */
+    groupBy?: string;
+    tag?: string;
+    type?: string;
+    fields?: Record<string, FieldFilter>;
+  }
+  export interface AggregateBucket { group: string | null; value: number | null }
+  export interface AggregateScalar { value: number | null }
   /** A file skipped while keeping a folder offline (>100 MB single-file cap or per-vault storage cap). */
   export interface SkippedKeptFile {
     recordId: string;
@@ -248,6 +263,17 @@ declare module "parachute" {
     getRecord(idOrPath: string, opts?: { includeLinks?: boolean; includeAttachments?: boolean }): Promise<AppletRecord | null>;
     /** The tags (and types) on the records in its folders, each with how many there carry it. */
     listTags(): Promise<{ name: string; count: number }[]>;
+    /** How many records a folder it may read holds, or a number field's sum, without reading them: `{ value }`, or with a
+     *  `groupBy`, `[{ group, value }]`. Absent in older apps (`typeof vault.aggregate`). */
+    aggregate?(q: AggregateQuery & { groupBy: string }): Promise<AggregateBucket[]>;
+    aggregate?(q: AggregateQuery & { groupBy?: undefined }): Promise<AggregateScalar>;
+    aggregate?(q: AggregateQuery): Promise<AggregateScalar | AggregateBucket[]>;
+    /** Add a typed link from `sourceId` (must be writable, never a protected `parachute/*` record) to `targetId` (must be readable).
+     *  Absent in older apps (`typeof vault.link`). */
+    link?(sourceId: string, targetId: string, relationship: string): Promise<AppletRecord>;
+    /** Remove a typed link from `sourceId` (must be writable) to `targetId` (must be readable).
+     *  Without `relationship`, every link from `sourceId` to `targetId` but one its body or a field makes. Absent in older apps (`typeof vault.unlink`). */
+    unlink?(sourceId: string, targetId: string, relationship?: string): Promise<AppletRecord>;
     /** Basic vault metadata and normalized transcription readiness (absent in older apps: check `typeof vault.vaultInfo`). */
     vaultInfo?(includeStats?: boolean): Promise<VaultInfo>;
     /** A body up to 2 MB (before T-476, 500 KB; before 11-23, 7 KB). */
@@ -724,7 +750,12 @@ declare module "parachute" {
     stamp(t: unknown): string;
     path(t: unknown, seconds?: boolean): string;
     parse(t: unknown): Date | null;
-  };
+  } & WhenYmd;
+  /** `when.ymd`, apart so the parts catalogue (made from `when`'s members above) is unchanged until it lists it too. */
+  export interface WhenYmd {
+    /** The local day as `YYYY-MM-DD` (today when no moment is given), never the UTC one. */
+    ymd(t?: unknown): string;
+  }
 }
 
 /** A component from a vault (`import Events from "component:events"`): a React component, its props its own. */

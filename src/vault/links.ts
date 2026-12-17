@@ -75,6 +75,23 @@ export function linksOf(raw: Record<string, unknown>, shape: LinksShape): Links 
   return Array.isArray(raw.links) ? hydrated(raw.links, self) : null;
 }
 
+/** What "every link from this record to `target`" takes away (an applet's `vault.unlink` with no relationship): the
+ *  record's own links, never one its body or a field makes (a [[wikilink]] stays while its words do). On schema 35 a group
+ *  shows at most 5 of its links, so a relationship whose group may hold `target` past them is taken too (taking away a link
+ *  that isn't there changes nothing); before it, every link is listed, a body's as `wikilink`. Null: a record with more
+ *  relationships than schema 35 names, whose links to `target` can't all be known. */
+export function ownLinksTo(raw: Record<string, unknown>, target: string, shape: LinksShape): string[] | null {
+  const l = linksOf(raw, shape);
+  if (!l) return [];
+  // past 12 relationships schema 35 names no more of them: which the rest are, and so what to take away, isn't known
+  if (shape === "v35" && l.also.out > 0) return null;
+  const to = (rel: string) => l.rows.some((r) => r.dir === "out" && r.id === target && r.relationship === rel);
+  const rels = shape === "v35"
+    ? l.groups.filter((g) => g.dir === "out" && (g.via === undefined || g.via === "link") && (to(g.relationship) || g.more || g.count > g.shown)).map((g) => g.relationship)
+    : l.rows.filter((r) => r.dir === "out" && r.id === target && r.relationship !== "wikilink").map((r) => r.relationship);
+  return [...new Set(rels)];
+}
+
 /** Schema 34 and before: every link, each with both ends summarised (`sourceNote`, `targetNote`). */
 function hydrated(list: unknown[], self: string | null): Links {
   const rows = list.flatMap((l): LinkRow[] => {

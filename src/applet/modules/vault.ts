@@ -54,7 +54,8 @@ import type { ChosenFile } from "./app.ts";
 import { asManifest, asManifests, type Manifest, type Progress } from "../upload.ts";
 import { refusedWords } from "../../vault/refused";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
-import { linksOf } from "../../vault/links";
+import { linksOf, ownLinksTo } from "../../vault/links";
+import { BUILTINS } from "../../vault/builtins";
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
 import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
 import { audioSegmentPaths } from "../../shell/audioPlayer";
@@ -74,10 +75,20 @@ export type VaultNote = { id: string; path?: string | null; extension?: string |
 /** A folder's notes as the hub orders, pages and filters them (`query`): what the module passes on, checked. */
 /** `alsoTag`: the notes must carry it too (all of them, the hub's tag_match=all): `type` asked with a `tag`. */
 export type FolderQuery = { limit: number; offset: number; tag: string | null; alsoTag?: string | null; search: string | null; content: boolean; links: boolean; attachments?: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
+/** What `vault.aggregate` does with the records: core's two rollups (`sum` needs a `groupBy` and a numeric field). */
+export type AggregateOp = "count" | "sum";
+/** A folder-scoped rollup as the module passes it on: `exclude`, the app's own names, whose records it never counts. */
+export type AggregateDepsQuery = { op: AggregateOp; field: string | null; groupBy: string | null; tag: string | null; type: string | null; meta: [string, string][]; exclude: string[] };
+/** One grouped aggregate result bucket. */
+export type AggregateBucket = { group: string | null; value: number | null };
+/** One ungrouped aggregate result. */
+export type AggregateScalar = { value: number | null };
 /** A change to a record's types or tags: names to add and to remove. */
 export type NameChange = { add?: string[]; remove?: string[] };
-/** What a typed write sets beside the text: fields (merged; null removes a key), types, tags, and an optional body_rev guard. */
-export type RecordChange = { metadata?: Record<string, unknown>; types?: NameChange; tags?: NameChange; if_body_rev?: string };
+/** A change to a record's typed links: targets and relationships to add or remove. */
+export type LinkChange = { add?: { target: string; relationship: string }[]; remove?: { target: string; relationship: string }[] };
+/** What a typed write sets beside the text: fields (merged; null removes a key), types, tags, links, and an optional body_rev guard. */
+export type RecordChange = { metadata?: Record<string, unknown>; types?: NameChange; tags?: NameChange; links?: LinkChange; if_body_rev?: string };
 /** One validated record in a batch create (`createMany`). */
 export type CreateItem = { path: string; content: string; tags: string[]; more?: { types?: string[]; metadata?: Record<string, unknown> } };
 /** One validated change in a batch update (`saveMany`). */
@@ -96,6 +107,8 @@ export type VaultDeps = {
   /** The notes under a folder as the hub orders, pages and filters them, with their tags and metadata (and content and
    *  links when asked). Absent: those query words are refused (400). */
   query?(pathPrefix: string, q: FolderQuery): Promise<VaultNote[]>;
+  /** Folder-scoped aggregation over records matching `pathPrefix` and filters (`GET /api/records?aggregate[...]`). */
+  aggregate?(pathPrefix: string, q: AggregateDepsQuery): Promise<unknown>;
   /** The same reads, answered at once from what was read before while the hub is asked behind it (vault/readCache.ts),
    *  for a frame that draws itself again when told the hub's answer differs (the kit's `x-parachute-redraws`). Writes,
    *  and the reads a write is judged on, never use these. */
@@ -376,10 +389,168 @@ const changeOf = (v: unknown): NameChange | null => {
 const FIELD_KEY = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 /** Fields no applet sets: `published` puts a note on the open web (the hub's /view). */
 const KEPT_FIELDS = /^published$/i;
-const fieldValue = (v: unknown): boolean => v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 10_000);
-/** Fields an applet may set: a plain object of at most 50 keys, each a plain value or a list of them (null removes the key). */
-const fieldsOf = (v: unknown): Record<string, unknown> | null => plain(v) && Object.keys(v).length <= 50
-  && Object.entries(v).every(([k, x]) => FIELD_KEY.test(k) && !KEPT_FIELDS.test(k) && (fieldValue(x) || (Array.isArray(x) && x.length <= 100 && x.every((y) => y !== null && fieldValue(y))))) ? v : null;
+/** Prototype-pollution keys forbidden at every level of `fields`. */
+const FORBIDDEN_FIELD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_FIELDS = 50;
+const MAX_FIELD_STRING = 10_000;
+const MAX_SCALAR_ARRAY = 400;
+const MAX_OBJECT_ARRAY = 200;
+const MAX_ITEM_KEYS = 24;
+const MAX_FIELDS_BYTES = 64 * 1024;
+const UTF8 = new TextEncoder();
+
+export type FieldsValidation = { ok: true; fields: Record<string, unknown> } | { ok: false; error: string };
+
+/** Validate `fields` (metadata) an applet may set, returning either the validated object or a field-named error:
+ *  - Plain object, at most 50 keys, never `published` or prototype-pollution keys (`__proto__`, `constructor`, `prototype`).
+ *  - Each value is a scalar (`string <= 10,000`, finite `number`, `boolean`, or `null` to remove), a scalar array
+ *    (at most 400 non-null scalars), or an array of up to 200 1-level plain objects (at most 24 keys each, scalar values
+ *    `string | number | boolean | null` only, no nested objects or arrays inside items).
+ *  - The lists of objects at most 64 KB together (serialized UTF-8).
+ *  `published`: Vault's own module (vaults.ts) may set it, the person's own act; an applet never. */
+export function validateFields(v: unknown, opts: { published?: boolean } = {}): FieldsValidation {
+  if (!plain(v)) return { ok: false, error: "fields must be a plain object" };
+  for (const own of Object.getOwnPropertyNames(v)) {
+    if (FORBIDDEN_FIELD_KEYS.has(own)) return { ok: false, error: `field "${own}": key "${own}" is forbidden` };
+  }
+  const entries = Object.entries(v);
+  if (entries.length > MAX_FIELDS) return { ok: false, error: `fields allow at most ${MAX_FIELDS} keys (got ${entries.length})` };
+  for (const [k, x] of entries) {
+    if (FORBIDDEN_FIELD_KEYS.has(k)) return { ok: false, error: `field "${k}": key "${k}" is forbidden` };
+    if (!FIELD_KEY.test(k)) return { ok: false, error: `field "${k}": key must start with a letter or underscore and use only letters, digits, "_" or "-" (max 64 chars)` };
+    if (!opts.published && KEPT_FIELDS.test(k)) return { ok: false, error: `field "${k}": "${k}" is reserved and can't be set by an applet` };
+    if (x === null || typeof x === "boolean") continue;
+    if (typeof x === "number") {
+      if (!Number.isFinite(x)) return { ok: false, error: `field "${k}": number must be finite` };
+      continue;
+    }
+    if (typeof x === "string") {
+      if (x.length > MAX_FIELD_STRING) return { ok: false, error: `field "${k}": string exceeds ${MAX_FIELD_STRING} characters` };
+      continue;
+    }
+    if (Array.isArray(x)) {
+      if (x.length === 0) continue;
+      const first = x[0];
+      if (first === null) return { ok: false, error: `field "${k}[0]": array items can't be null` };
+      if (Array.isArray(first)) return { ok: false, error: `field "${k}[0]": nested arrays aren't allowed` };
+      if (typeof first === "object") {
+        if (x.length > MAX_OBJECT_ARRAY) return { ok: false, error: `field "${k}": arrays of objects allow at most ${MAX_OBJECT_ARRAY} items (got ${x.length})` };
+        for (let i = 0; i < x.length; i++) {
+          const item = x[i];
+          if (item === null) return { ok: false, error: `field "${k}[${i}]": array items can't be null` };
+          if (Array.isArray(item)) return { ok: false, error: `field "${k}[${i}]": nested arrays aren't allowed` };
+          if (typeof item !== "object") return { ok: false, error: `field "${k}[${i}]": arrays can't mix objects and scalar values` };
+          if (!plain(item)) return { ok: false, error: `field "${k}[${i}]": array objects must be plain objects` };
+          for (const own of Object.getOwnPropertyNames(item)) {
+            if (FORBIDDEN_FIELD_KEYS.has(own)) return { ok: false, error: `field "${k}[${i}].${own}": key "${own}" is forbidden` };
+          }
+          const itemEntries = Object.entries(item);
+          if (itemEntries.length > MAX_ITEM_KEYS) return { ok: false, error: `field "${k}[${i}]": objects inside arrays allow at most ${MAX_ITEM_KEYS} keys (got ${itemEntries.length})` };
+          for (const [ik, iv] of itemEntries) {
+            if (FORBIDDEN_FIELD_KEYS.has(ik)) return { ok: false, error: `field "${k}[${i}].${ik}": key "${ik}" is forbidden` };
+            if (!FIELD_KEY.test(ik)) return { ok: false, error: `field "${k}[${i}].${ik}": key must start with a letter or underscore and use only letters, digits, "_" or "-" (max 64 chars)` };
+            if (iv === null || typeof iv === "boolean") continue;
+            if (typeof iv === "number") {
+              if (!Number.isFinite(iv)) return { ok: false, error: `field "${k}[${i}].${ik}": number must be finite` };
+              continue;
+            }
+            if (typeof iv === "string") {
+              if (iv.length > MAX_FIELD_STRING) return { ok: false, error: `field "${k}[${i}].${ik}": string exceeds ${MAX_FIELD_STRING} characters` };
+              continue;
+            }
+            if (Array.isArray(iv)) return { ok: false, error: `field "${k}[${i}].${ik}": nested arrays inside array objects aren't allowed` };
+            if (typeof iv === "object") return { ok: false, error: `field "${k}[${i}].${ik}": nested objects more than 1 level deep aren't allowed` };
+            return { ok: false, error: `field "${k}[${i}].${ik}": values inside array objects must be scalars (string, number, boolean, or null)` };
+          }
+        }
+      } else {
+        if (x.length > MAX_SCALAR_ARRAY) return { ok: false, error: `field "${k}": arrays of scalars allow at most ${MAX_SCALAR_ARRAY} items (got ${x.length})` };
+        for (let i = 0; i < x.length; i++) {
+          const item = x[i];
+          if (item === null) return { ok: false, error: `field "${k}[${i}]": array items can't be null` };
+          if (Array.isArray(item)) return { ok: false, error: `field "${k}[${i}]": nested arrays aren't allowed` };
+          if (typeof item === "object") return { ok: false, error: `field "${k}[${i}]": arrays can't mix objects and scalar values` };
+          if (typeof item === "boolean") continue;
+          if (typeof item === "number") {
+            if (!Number.isFinite(item)) return { ok: false, error: `field "${k}[${i}]": number must be finite` };
+            continue;
+          }
+          if (typeof item === "string") {
+            if (item.length > MAX_FIELD_STRING) return { ok: false, error: `field "${k}[${i}]": string exceeds ${MAX_FIELD_STRING} characters` };
+            continue;
+          }
+          return { ok: false, error: `field "${k}[${i}]": array items must be scalars (string, number, or boolean)` };
+        }
+      }
+      continue;
+    }
+    if (typeof x === "object") return { ok: false, error: `field "${k}": nested objects aren't allowed (use a flat field or an array of 1-level objects)` };
+    return { ok: false, error: `field "${k}": value must be a string, number, boolean, null, or an array of scalars or 1-level objects` };
+  }
+  // the lists of objects together (new in T-888): what an applet could write before (50 fields of 10,000 characters)
+  // is kept as it was
+  const lists = Object.fromEntries(entries.filter(([, x]) => Array.isArray(x) && x.length > 0 && typeof x[0] === "object"));
+  const bytes = UTF8.encode(JSON.stringify(lists)).byteLength;
+  if (bytes > MAX_FIELDS_BYTES) return { ok: false, error: `lists of objects in fields allow at most 64 KB together (got ${bytes} bytes)` };
+  return { ok: true, fields: v };
+}
+
+/** Core's rollups and its two named groupings (any other `group_by` is an indexed field or a type name). */
+const AGGREGATE_OPS = new Set<AggregateOp>(["count", "sum"]);
+const AGGREGATE_GROUP_BUILTINS = new Set(["folder", "tag"]);
+/** The app's own names (its built-in types and their old tags, vault/builtins.ts, and GUARDED_TAGS): a rollup leaves
+ *  their records out (the hub's `exclude_tag`), as a read never shows them (canSealedAppletReadRecord). */
+const AGGREGATE_EXCLUDED = [...new Set([...BUILTINS.flatMap((b) => [b.type, ...b.legacy]), ...GUARDED_TAGS])];
+const FILTER_SCALAR_OPS = new Set(["eq", "ne", "gt", "gte", "lt", "lte", "exists"]);
+const FILTER_LIST_OPS = new Set(["in", "not_in"]);
+/** Valid typed-link relationship name (`vault.link` / `vault.unlink`). */
+const LINK_REL = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$/;
+
+/** Parse `fields` filter object for `vault.aggregate` into Core's `meta[field]` / `meta[field][op]` wire pairs. */
+function aggregateMetaOf(raw: unknown): [string, string][] | null {
+  if (raw === undefined) return [];
+  if (!plain(raw)) return null;
+  const out: [string, string][] = [];
+  const pushVal = (key: string, val: unknown): boolean => {
+    if (typeof val !== "string" && typeof val !== "number" && typeof val !== "boolean") return false;
+    if (typeof val === "number" && !Number.isFinite(val)) return false;
+    const s = String(val);
+    if (s.length > 500 || hasHidden(s)) return false;
+    out.push([key, s]);
+    return out.length <= MAX_META;
+  };
+  for (const [k, v] of Object.entries(raw)) {
+    if (!FIELD_KEY.test(k) || FORBIDDEN_FIELD_KEYS.has(k) || KEPT_FIELDS.test(k)) return null;
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      if (!pushVal(`meta[${k}]`, v)) return null;
+    } else if (plain(v)) {
+      const ops = Object.entries(v);
+      if (!ops.length) return null;
+      for (const [op, ov] of ops) {
+        if (FILTER_SCALAR_OPS.has(op)) {
+          if (op === "exists") {
+            if (typeof ov !== "boolean") return null;
+            if (!pushVal(`meta[${k}][exists]`, ov)) return null;
+          } else {
+            if (typeof ov !== "string" && typeof ov !== "number") return null;
+            if (!pushVal(`meta[${k}][${op}]`, ov)) return null;
+          }
+        } else if (FILTER_LIST_OPS.has(op)) {
+          if (!Array.isArray(ov) || ov.length > MAX_META) return null;
+          for (const item of ov) {
+            if (typeof item !== "string" && typeof item !== "number") return null;
+            if (!pushVal(`meta[${k}][${op}][]`, item)) return null;
+          }
+        } else {
+          return null;
+        }
+      }
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
 const namesIn = (c: NameChange | undefined) => [...(c?.add ?? []), ...(c?.remove ?? [])];
 
 const linkEnd = (e: LinkEnd) => ({ id: e.id, path: e.path ?? null, tags: e.tags ?? [], metadata: e.metadata ?? {}, createdAt: e.createdAt ?? null, updatedAt: e.updatedAt ?? null });
@@ -912,8 +1083,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (!plain(raw) || !hasOnly(raw, ["path", "content", "types", "tags", "metadata"]) || !("path" in raw) || !("content" in raw)) return { ok: false, err: fail(400, "bad_params") };
     if (!writablePath(raw.path) || typeof raw.content !== "string") return { ok: false, err: fail(400, "bad_params") };
     const types = raw.types === undefined ? [] : namesOf(raw.types), tags = raw.tags === undefined ? [] : namesOf(raw.tags);
-    const metadata = raw.metadata === undefined ? undefined : fieldsOf(raw.metadata);
-    if (!types || !tags || metadata === null) return { ok: false, err: fail(400, "bad_params") };
+    const fieldsCheck = raw.metadata === undefined ? null : validateFields(raw.metadata);
+    if (fieldsCheck && !fieldsCheck.ok) return { ok: false, err: fail(400, "bad_params", fieldsCheck.error) };
+    const metadata = fieldsCheck ? fieldsCheck.fields : undefined;
+    if (!types || !tags) return { ok: false, err: fail(400, "bad_params") };
     if (!writable(folders, raw.path)) return { ok: false, err: fail(403, "out_of_scope", NOT_ADDABLE) };
     const named = namesFor(opens, raw.path);
     const refused = unnamed([...types, ...tags], named);
@@ -933,9 +1106,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (typeof raw.if_updated_at !== "string" || !raw.if_updated_at || (raw.content !== undefined && typeof raw.content !== "string")) return { ok: false, err: fail(400, "bad_params") };
     if (raw.if_body_rev !== undefined && (typeof raw.if_body_rev !== "string" || !raw.if_body_rev || raw.if_body_rev.length > 64 || hasHidden(raw.if_body_rev))) return { ok: false, err: fail(400, "bad_params") };
     const ifBodyRev = raw.if_body_rev as string | undefined;
-    const metadata = raw.metadata === undefined ? undefined : fieldsOf(raw.metadata);
+    const fieldsCheck = raw.metadata === undefined ? null : validateFields(raw.metadata);
+    if (fieldsCheck && !fieldsCheck.ok) return { ok: false, err: fail(400, "bad_params", fieldsCheck.error) };
+    const metadata = fieldsCheck ? fieldsCheck.fields : undefined;
     const types = raw.types === undefined ? undefined : changeOf(raw.types), tags = raw.tags === undefined ? undefined : changeOf(raw.tags);
-    if (metadata === null || types === null || tags === null) return { ok: false, err: fail(400, "bad_params") };
+    if (types === null || tags === null) return { ok: false, err: fail(400, "bad_params") };
     const more: RecordChange = { ...(metadata && Object.keys(metadata).length ? { metadata } : {}), ...(types && namesIn(types).length ? { types } : {}), ...(tags && namesIn(tags).length ? { tags } : {}) };
     const typed = Object.keys(more).length > 0;
     if (raw.content === undefined && !typed) return { ok: false, err: fail(400, "bad_params") };
@@ -1527,12 +1702,175 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     try { m = (JSON.parse(r.body) as { message?: string }).message; } catch { /* none */ }
     return new ContractError(r.status === 403 ? (r.statusText === "out_of_scope" ? ERROR_CODES.outOfScope : ERROR_CODES.notGranted) : r.status === 413 ? ERROR_CODES.tooLarge : ERROR_CODES.badParams, m);
   };
+  /** Shared implementation for `vault.link` and `vault.unlink`: requires `write` on `sourceId` (verified against
+   *  `vault.update` and protected/code record guards) AND `read` on `targetId` (no existence oracle). */
+  async function mutateLink(
+    mode: "link" | "unlink",
+    v: { sourceId: string; targetId: string; relationship?: string },
+    scopes: Resolved,
+    ctx: CallCtx,
+  ) {
+    const updateFolders = scopes["vault.update"] ?? [];
+    const readFolders = scopes["vault.read"] ?? [];
+    if (!updateFolders.length || !deps.save) throw new ContractError(ERROR_CODES.notGranted, CANT_CHANGE);
+    if (!readFolders.length) throw new ContractError(ERROR_CODES.notGranted, CANT_READ);
+    const sourceUnwritable = () => new ContractError(ERROR_CODES.outOfScope, NOT_CHANGEABLE);
+    const targetUnreadable = () => new ContractError(ERROR_CODES.outOfScope, "target record is not in a folder this applet may read");
+    // Pre-flight path refs so out-of-scope paths never hit the hub
+    if (v.targetId.includes("/") && !readable(readFolders, v.targetId)) throw targetUnreadable();
+    if (v.sourceId.includes("/") && !writable(updateFolders, v.sourceId)) throw sourceUnwritable();
+    ctx.charge(1);
+    const needLinks = mode === "unlink" && !v.relationship;
+    let source: VaultNote;
+    try { source = await deps.getNote(v.sourceId, needLinks ? { links: true } : undefined); } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be reached just now");
+      throw sourceUnwritable();
+    }
+    // never one of the app's own names, its own settings record's either (updateRecord takes that one): a link is the records'
+    const sourceProtected = [...(source.tags ?? []), ...(source.types ?? [])].some((t) => appsOwnName(t));
+    if (!writable(updateFolders, source.path) || unwritable(source) || sourceProtected) {
+      if (!readable(readFolders, source)) throw sourceUnwritable();
+      if (isAppletCode(source)) throw new ContractError(ERROR_CODES.outOfScope, CODE);
+      if (sourceProtected) throw new ContractError(ERROR_CODES.outOfScope, APPS_OWN);
+      throw sourceUnwritable();
+    }
+    let target: VaultNote;
+    ctx.charge(1);
+    try { target = await deps.getNote(v.targetId); } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be reached just now");
+      throw targetUnreadable();
+    }
+    if (!readable(readFolders, target) || isAppletCode(target)) throw targetUnreadable();
+    if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+    let linksChange: LinkChange;
+    if (mode === "link") {
+      linksChange = { add: [{ target: target.id, relationship: v.relationship! }] };
+    } else if (v.relationship) {
+      linksChange = { remove: [{ target: target.id, relationship: v.relationship }] };
+    } else {
+      const rels = ownLinksTo(source as unknown as Record<string, unknown>, target.id, source.links_shape === "v35" ? "v35" : "hydrated");
+      if (!rels) throw new ContractError(ERROR_CODES.badParams, "this record has more kinds of link than can be read at once: name the relationship to take away");
+      if (!rels.length) return publicNote(source, false, null, false);
+      linksChange = { remove: rels.map((relationship) => ({ target: target.id, relationship })) };
+    }
+    ctx.charge(1);
+    try {
+      const saved = await deps.save(source.id, undefined, source.updatedAt ?? "", { links: linksChange });
+      forget(v.sourceId, source.id, source.path, saved.id, saved.path, v.targetId, target.id, target.path);
+      return publicNote({ ...saved, path: saved.path ?? source.path }, false, null, false);
+    } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if ((e as { status?: number })?.status === 409 || /^(error:\s*)?conflict:/i.test(String(e))) {
+        throw new ContractError(ERROR_CODES.failed, "conflict: the source record changed while updating links; try again");
+      }
+      if (isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be reached just now");
+      throw new ContractError(ERROR_CODES.failed, "the vault couldn't update links just now");
+    }
+  }
   const RECORD_WORDS: Record<string, string> = { body: "content", fields: "metadata" };
   return {
     namespace: "vault",
     /** Ends every watch (the screen went, or a new session started). */
     stop() { for (const s of watches.values()) s(); watches.clear(); unqueue?.(); },
     methods: {
+      // vault.aggregate({pathPrefix, op?, field?, groupBy?, tag?, type?, fields?}): core's rollup (`aggregate[...]` on the
+      // records read) over one folder this applet may read, so a dashboard counts without reading every record. Always a
+      // folder: the vault's top holds the app's own folders (Parachute/, .parachute/), which a rollup can't leave out, and
+      // the app's own names are left out by the hub (`exclude_tag`), as a read never shows their records.
+      aggregate: {
+        cap: "vault.read",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["pathPrefix", "op", "field", "groupBy", "tag", "type", "fields"])) return { ok: false };
+          if (typeof p.pathPrefix !== "string" || !p.pathPrefix || hasHidden(p.pathPrefix)) {
+            throw new ContractError(ERROR_CODES.badParams, "vault.aggregate needs a pathPrefix: a folder this applet may read, ending in /");
+          }
+          const pathPrefix = safePrefix(p.pathPrefix);
+          if (!pathPrefix) throw new ContractError(ERROR_CODES.badParams, "pathPrefix must be a folder ending in /");
+          const op = p.op === undefined ? "count" : p.op;
+          if (typeof op !== "string" || !AGGREGATE_OPS.has(op as AggregateOp)) throw new ContractError(ERROR_CODES.badParams, "aggregate op must be count or sum");
+          const name = (x: unknown) => typeof x === "string" && FIELD_KEY.test(x) && !FORBIDDEN_FIELD_KEYS.has(x) && !KEPT_FIELDS.test(x) && x !== "link_count";
+          if (p.field !== undefined && !name(p.field)) throw new ContractError(ERROR_CODES.badParams, "invalid aggregate field name");
+          if (p.groupBy !== undefined && !(typeof p.groupBy === "string" && (AGGREGATE_GROUP_BUILTINS.has(p.groupBy) || name(p.groupBy)))) {
+            throw new ContractError(ERROR_CODES.badParams, "groupBy must be \"folder\", \"tag\", or a field name");
+          }
+          const field = (p.field as string | undefined) ?? null, groupBy = (p.groupBy as string | undefined) ?? null;
+          if (op === "sum" && (!field || !groupBy)) throw new ContractError(ERROR_CODES.badParams, "a sum needs a field and a groupBy");
+          const label = (x: unknown): string | null | false => {
+            if (x === undefined || x === null) return null;
+            if (typeof x !== "string") return false;
+            const t = x.trim().replace(/^#/, "");
+            return t && t.length <= 100 && !hasHidden(t) && !t.includes("#") ? t : false;
+          };
+          const tag = label(p.tag), type = label(p.type);
+          const meta = aggregateMetaOf(p.fields);
+          if (tag === false || type === false || !meta) return { ok: false };
+          return { ok: true, value: { pathPrefix, op: op as AggregateOp, field, groupBy, tag, type, meta, exclude: AGGREGATE_EXCLUDED } };
+        },
+        async run(v: { pathPrefix: string } & AggregateDepsQuery, scopes, ctx) {
+          const granted = scopes["vault.read"] ?? [];
+          if (!granted.length) throw new ContractError(ERROR_CODES.notGranted, CANT_READ);
+          if (!folderWithin(granted, v.pathPrefix) || !canSealedAppletRead(v.pathPrefix)) throw new ContractError(ERROR_CODES.outOfScope, NOT_READABLE);
+          const unsupported = () => new ContractError(ERROR_CODES.failed, "this Parachute can't count records yet");
+          if (!deps.aggregate) throw unsupported();
+          ctx.charge(1);
+          const { pathPrefix, ...q } = v;
+          let raw: unknown;
+          try { raw = await deps.aggregate(pathPrefix, q); } catch (e) {
+            if (e instanceof ContractError) throw e;
+            const o = e as { status?: number; unsupported?: boolean; message?: string } | null;
+            if (o?.unsupported) throw unsupported();
+            if (o?.status === 400) throw new ContractError(ERROR_CODES.badParams, o.message || "your Parachute refused the aggregate query");
+            if (isOfflineFailure(e)) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be reached just now");
+            throw new ContractError(ERROR_CODES.failed, "vault.aggregate failed");
+          }
+          // core answers rows of { group, value } (one { group: null, value } without a groupBy); a hub before the rollup
+          // ignores aggregate[...] and answers the records themselves, which have an id and no value
+          if (!Array.isArray(raw)) throw unsupported();
+          const rows: AggregateBucket[] = [];
+          for (const r of raw) {
+            if (!plain(r) || "id" in r || !(r.value === null || (typeof r.value === "number" && Number.isFinite(r.value)))) throw unsupported();
+            rows.push({ group: r.group === null || r.group === undefined ? null : String(r.group), value: r.value as number | null });
+          }
+          if (!v.groupBy) return { value: rows[0]?.value ?? (v.op === "count" ? 0 : null) } satisfies AggregateScalar;
+          // a folder group under the prefix is named in full (the null group: the records right in it); a tag group of the
+          // app's own is never said
+          return rows.filter((r) => r.group === null
+            || (v.groupBy === "folder" ? folderWithin([v.pathPrefix], `${r.group}/`) && canSealedAppletRead(`${r.group}/`) : !(v.groupBy === "tag" && appsOwnName(r.group))));
+        },
+      },
+      // vault.link({sourceId, targetId, relationship}): add a typed link from a writable source record to a readable target record.
+      link: {
+        cap: "vault.update",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["sourceId", "targetId", "relationship"])) return { ok: false };
+          if (typeof p.sourceId !== "string" || !safeRef(p.sourceId) || typeof p.targetId !== "string" || !safeRef(p.targetId)) return { ok: false };
+          if (typeof p.relationship !== "string" || !LINK_REL.test(p.relationship) || hasHidden(p.relationship)) {
+            throw new ContractError(ERROR_CODES.badParams, "relationship must be 1 to 64 plain characters");
+          }
+          return { ok: true, value: { sourceId: p.sourceId, targetId: p.targetId, relationship: p.relationship } };
+        },
+        run: (v: { sourceId: string; targetId: string; relationship: string }, scopes, ctx) => mutateLink("link", v, scopes, ctx),
+      },
+      // vault.unlink({sourceId, targetId, relationship?}): remove a typed link (or all outbound links when relationship is omitted)
+      // from a writable source record to a readable target record.
+      unlink: {
+        cap: "vault.update",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["sourceId", "targetId", "relationship"])) return { ok: false };
+          if (typeof p.sourceId !== "string" || !safeRef(p.sourceId) || typeof p.targetId !== "string" || !safeRef(p.targetId)) return { ok: false };
+          let relationship: string | undefined;
+          if (p.relationship !== undefined) {
+            if (typeof p.relationship !== "string" || !LINK_REL.test(p.relationship) || hasHidden(p.relationship)) {
+              throw new ContractError(ERROR_CODES.badParams, "relationship must be 1 to 64 plain characters");
+            }
+            relationship = p.relationship;
+          }
+          return { ok: true, value: { sourceId: p.sourceId, targetId: p.targetId, relationship } };
+        },
+        run: (v: { sourceId: string; targetId: string; relationship?: string }, scopes, ctx) => mutateLink("unlink", v, scopes, ctx),
+      },
       // vault.queue({bytes}): a write kept on this device until the vault can be reached (docs/WRITE-AN-APPLET.md
       // "Writing offline"), judged now as a fetch's would be. bytes: {record, after?}, the record in record words:
       // a new one {path, body, types?, tags?, fields?} (its id is the device's, never the applet's), or a change
