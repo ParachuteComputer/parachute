@@ -27,7 +27,7 @@
 // that refuses `parachute/setup` (a core from before it declared the type).
 // Pure, but for nothing: every reader here takes what it needs.
 import { plain, stripExt } from "../applet/contract";
-import { APP_LEVEL, tooNew } from "../applet/level";
+import { APP_LEVEL, APPLET_GROUPS_LEVEL, levelNeeded, tooNew } from "../applet/level";
 import { askedOf, stricterAsked, type Asked } from "./levelRules";
 import defaults from "./default-bundles.json";
 import { OFFICIAL_NAMES, officialFace, PARACHUTE_PUBLISHER, retiredOf, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
@@ -104,14 +104,16 @@ export type Bundle = {
   hubOf?: string;
 };
 
-/** A group on the bar (T-734): a name, maybe a glyph, and the bar's places that share its spot. A place in `places` that
- *  isn't on the bar (or this device can't find) is left out where it is drawn; a group with none left isn't drawn, and
- *  one with one draws as that place. */
+/** A group in the setup (T-734, T-777): a name, maybe a glyph, and the applets (or bar places) in it. On the bar, only
+ *  members pinned to `bar` draw (none left: not drawn; one left: drawn as that place); in Applets, every member the
+ *  device holds across its vaults draws under the group. */
 export type BarGroup = { name: string; glyph?: string; places: BarEntry[] };
-/** The most places a bar holds (the bar's own limit, homeSettings MAX_PLACES), and so the most a group holds. */
+/** The most places a bar holds (the bar's own limit, homeSettings MAX_PLACES). */
 export const MAX_PLACES = 12;
+/** The most applets a single group holds (groups span all vaults in Applets, beyond the bar's 12-place cap). */
+export const MAX_GROUP_PLACES = 50;
 /** The most groups a setup's record holds; the most characters of a group's name. */
-export const MAX_GROUPS = 8;
+export const MAX_GROUPS = 16;
 export const GROUP_NAME_MAX = 24;
 
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -169,19 +171,20 @@ export function groupNameOf(x: unknown): string | null {
 /** One place on a bar as a key: the same place written twice is one key (an app place by what it names, an applet's
  *  place by its vault, hub and note). Where a device can find places, homeSettings keys them by what they open. */
 export const entryKey = (e: BarEntry): string => (isAppPlace(e) ? ("shipped" in e ? `shipped:${e.shipped}` : `screen:${e.screen}`) : `place:${e.hub ?? ""}|${e.vault}|${e.applet}`);
-/** A record's groups, read strictly (T-734): at most MAX_GROUPS, each with a name (groupNameOf), a glyph only as the
- *  setup's own glyph is read, and at most MAX_PLACES places, each a bar entry as `bar` reads them. A group with no place
- *  left is none; a place in two groups is the first's. Keys it doesn't know are left out. Nothing here is code. */
+/** A record's groups, read strictly (T-734, T-777): at most MAX_GROUPS, each with a name (groupNameOf), a glyph only as
+ *  the setup's own glyph is read, and at most MAX_GROUP_PLACES places, each a bar entry as `bar` reads them. A group
+ *  with no place left is none; a place in two groups is the first's. Keys it doesn't know are left out. Nothing here is
+ *  code. */
 export function groupsOf(x: unknown): BarGroup[] {
   if (!Array.isArray(x)) return [];
   const taken = new Set<string>();
   const out: BarGroup[] = [];
-  for (const g of x.slice(0, 50)) {
+  for (const g of x.slice(0, 64)) {
     if (out.length >= MAX_GROUPS) break;
     if (!plain(g)) continue;
     const name = groupNameOf(g.name);
     if (!name) continue;
-    const places = list(g.places, MAX_PLACES, barEntryOf).filter((e) => { const k = entryKey(e); if (taken.has(k)) return false; taken.add(k); return true; });
+    const places = list(g.places, MAX_GROUP_PLACES, barEntryOf).filter((e) => { const k = entryKey(e); if (taken.has(k)) return false; taken.add(k); return true; });
     if (!places.length) continue;
     out.push({ name, ...(line(g.glyph, 4) ? { glyph: g.glyph as string } : {}), places });
   }
@@ -228,6 +231,17 @@ export function adjacent<T>(bar: readonly T[], groups: readonly BarGroup[], keyO
   });
   return out;
 }
+
+/** A setup record with its groups' `needs` (T-777). A build before APPLET_GROUPS_LEVEL kept at most 8 groups of 12 places
+ *  and, on each change to the bar, dropped a group's places that aren't on it; a record whose groups go past that says
+ *  so, so such a build leaves it alone (newerBundle: "Update Parachute") instead of losing the groups. `onBar`: whether a
+ *  group's place is on the record's bar (absent: the record has no bar of its own, so only the counts are checked). */
+export function withGroupsNeed(rec: Record<string, unknown>, groups: readonly BarGroup[], onBar?: (e: BarEntry) => boolean): Record<string, unknown> {
+  const past = groups.length > OLD_MAX_GROUPS || groups.some((g) => g.places.length > MAX_PLACES || (!!onBar && g.places.some((p) => !onBar(p))));
+  return past && levelNeeded(rec.needs) < APPLET_GROUPS_LEVEL ? { ...rec, needs: APPLET_GROUPS_LEVEL } : rec;
+}
+/** The most groups a build before APPLET_GROUPS_LEVEL keeps. */
+const OLD_MAX_GROUPS = 8;
 
 /** Was this bundle record made for a newer Parachute (`needs` above this build's level, or a later contract: level.ts)?
  *  Then it isn't read here at all: the device opens the next app it can and says to update (homeSettings bundleNewer). */
@@ -372,7 +386,8 @@ export const keepOf = (app: Bundle, deviceDefault: number) => (app.keep === "aut
 
 /** The record the app writes for a bundle (a default's when it is first changed): only what it says. */
 export function recordOf(app: Bundle): Record<string, unknown> {
-  return {
+  const onBar = app.bar ? new Set(app.bar.map(entryKey)) : null;
+  return withGroupsNeed({
     contract: 1, id: app.id, name: app.name, glyph: app.glyph, ...(app.note ? { note: app.note } : {}), look: app.look,
     sources: app.sources.filter((s) => s.hub !== ANY_HUB), ...(app.sources.some((s) => s.hub === ANY_HUB) ? { everywhere: true } : {}),
     ...(app.hide.length ? { hide: app.hide } : {}), ...(app.bar ? { bar: app.bar } : {}), ...(app.groups.length ? { groups: app.groups } : {}), ...(app.start !== undefined ? { start: app.start } : {}),
@@ -380,7 +395,7 @@ export function recordOf(app: Bundle): Record<string, unknown> {
     ...(Object.keys(app.security).length ? { security: app.security } : {}),
     ...(app.theme ? { theme: app.theme } : {}),
     publishers: app.parachute ? [{ url: PARACHUTE_PUBLISHER, ...(app.own ? { applets: app.own } : {}) }] : [],
-  };
+  }, app.groups, onBar ? (e) => onBar.has(entryKey(e)) : undefined);
 }
 
 /** An app someone else offers, as the person follows it: their record, under the person's own id and name for it, and

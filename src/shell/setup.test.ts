@@ -10,8 +10,10 @@ import { dropAllKept } from "../vault/readCache";
 import { forgetDoors } from "../vault/records";
 import { forgetShapes } from "../vault/shape";
 import { fakeV34 } from "../vault/fakeV34.testlib";
-import { bundlesNow, copyBundle, forgetMaterialized, groupWith, materializeSetup, moveSpot, openBundleNow, readSettings, renameGroup, setNewPersonView, settingsNow, takeOut, ungroup, barNow, pinApplet, itemKey } from "./homeSettings";
+import { addToGroup, bundlesNow, copyBundle, createGroup, forgetMaterialized, groupWith, materializeSetup, moveGroup, moveGroupMember, moveSpot, openBundleNow, readSettings, removeFromGroup, renameGroup, resolvedGroupsNow, setNewPersonView, settingsNow, takeOut, ungroup, barNow, pinApplet, itemKey } from "./homeSettings";
 import { clearWriteAsk, pendingWriteAsk } from "../vault/writeAsk";
+import { APPLET_GROUPS_LEVEL } from "../applet/level";
+import { newerBundle } from "./bundles";
 import { reshape } from "../vault/builtins";
 import { forgetApplets } from "../applet/useApplets";
 import { BUNDLED } from "../applet/parachuteSource";
@@ -287,6 +289,8 @@ describe("groups on the bar, changed by taps", () => {
     // written in the record: the bar with the group's members together, and the group
     expect((record(v).bar as unknown[]).slice(1)).toEqual(["People", "Reading", "Mail", "Calendar"].map((n) => ({ vault: "home", applet: `Applets/${n}` })));
     expect(record(v).groups).toEqual([{ name: "People", places: [{ vault: "home", applet: "Applets/People" }, { vault: "home", applet: "Applets/Reading" }] }]);
+    // every member on the bar: an older build keeps these groups, so the record asks no newer level
+    expect(record(v).needs).toBeUndefined();
     await groupWith(key("Mail"), { group: { index: 0, name: "People" } });
     expect(order()).toEqual(["Vault", "People(People,Reading,Mail)", "Calendar"]);
   });
@@ -334,7 +338,7 @@ describe("groups on the bar, changed by taps", () => {
     expect((record(v).groups as { name: string }[]).map((g) => g.name)).toEqual(["Office"]);
   });
 
-  it("unpinning a group's member takes it out of the group too", async () => {
+  it("unpinning a group's member keeps it in the group for Applets while the bar draws the remaining pinned member alone", async () => {
     const v = on(fakeV34(ORIGIN, "home", 34));
     five(v);
     await readSettings();
@@ -342,8 +346,61 @@ describe("groups on the bar, changed by taps", () => {
     await groupWith(key("Mail"), { key: key("People"), name: "People" });
     const mail = barNow().pins.find((p) => p.name === "Mail")!;
     await pinApplet(mail.vault, mail.noteId, false);
-    expect(record(v).groups).toEqual([{ name: "People", places: [{ vault: "home", applet: "Applets/People" }] }]);
+    expect(record(v).groups).toEqual([{ name: "People", places: [{ vault: "home", applet: "Applets/People" }, { vault: "home", applet: "Applets/Mail" }] }]);
+    // Mail is in the group but off the bar now: an older build would drop it, so the record needs this level
+    expect(record(v).needs).toBe(APPLET_GROUPS_LEVEL);
     expect(order()).toEqual(["Vault", "People", "Calendar", "Reading"]);
+  });
+
+  it("applet groups across multiple vaults and >12 unpinned applets: create, add, reorder groups & members, remove, ungroup (T-777)", async () => {
+    const vHome = fakeV34(ORIGIN, "home", 34);
+    const vStudio = fakeV34(ORIGIN, "studio", 34);
+    vi.stubGlobal("fetch", ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      return url.includes("/vault/studio/") ? vStudio.fetch(input, init) : vHome.fetch(input, init);
+    }) as typeof fetch);
+    rec = signIn("vault:home:write");
+    const studioRec = saveVault({ issuer: ORIGIN, vault: "studio", tokenEndpoint: `${ORIGIN}/oauth/token`, clientId: "c", accessToken: "t", refreshToken: "r", scope: "vault:studio:read", addedAt: "z" });
+    const plantApplet = (target: ReturnType<typeof fakeV34>, name: string) => {
+      const r = reshape({ tags: [...BUNDLED.capture.record.tags], fields: BUNDLED.capture.record.fields });
+      return target.plant({ path: `Applets/${name}`, body: BUNDLED.capture.body, extension: BUNDLED.capture.record.extension, types: r.types, tags: r.tags,
+        fields: JSON.parse(JSON.stringify({ ...r.fields, slug: name.toLowerCase().replace(/\s+/g, "-"), name }).replace(/Parachute\/Settings\/Capture/g, `Parachute/Settings/${name}`)) as Record<string, unknown> });
+    };
+    const homeIds: string[] = [];
+    for (let i = 1; i <= 10; i++) homeIds.push(plantApplet(vHome, `App ${i}`).id);
+    const studioIds: string[] = [];
+    for (let i = 11; i <= 15; i++) studioIds.push(plantApplet(vStudio, `App ${i}`).id);
+    vHome.plant({ path: "Parachute/Setups/start", types: ["parachute/setup"], fields: { contract: 1, slug: "start", name: "Start", bar: [{ screen: "home" }] } });
+    await readSettings();
+    // Create a group spanning both vaults with 14 unpinned applets (beyond the 12-place bar cap)
+    const fourteen = [...homeIds.slice(0, 9).map((id) => ({ vault: rec.key, noteId: id })), ...studioIds.map((id) => ({ vault: studioRec.key, noteId: id }))];
+    await createGroup("Everyday", fourteen);
+    // a build before the level that keeps such groups would drop them on its next change: the record says so
+    expect(record(vHome).needs).toBe(APPLET_GROUPS_LEVEL);
+    expect(newerBundle(record(vHome), APPLET_GROUPS_LEVEL - 1)).toBe(true);
+    expect(resolvedGroupsNow()).toHaveLength(1);
+    expect(resolvedGroupsNow()[0].places).toHaveLength(14);
+    // Bar stays uncluttered (still just Vault)
+    expect(barNow().pins).toHaveLength(0);
+    // Create a second group and reorder groups
+    await createGroup("Work", [{ vault: rec.key, noteId: homeIds[9] }]);
+    expect(resolvedGroupsNow().map((g) => g.name)).toEqual(["Everyday", "Work"]);
+    await moveGroup({ index: 1, name: "Work" }, -1);
+    expect(resolvedGroupsNow().map((g) => g.name)).toEqual(["Work", "Everyday"]);
+    // Add an applet from Everyday into Work (moves it cleanly out of Everyday)
+    await addToGroup({ index: 0, name: "Work" }, studioRec.key, studioIds[0]);
+    expect(resolvedGroupsNow()[0].places).toEqual([{ vault: rec.key, noteId: homeIds[9] }, { vault: studioRec.key, noteId: studioIds[0] }]);
+    expect(resolvedGroupsNow()[1].places).toHaveLength(13);
+    // Reorder members inside Work
+    await moveGroupMember({ index: 0, name: "Work" }, studioRec.key, studioIds[0], -1);
+    expect(resolvedGroupsNow()[0].places).toEqual([{ vault: studioRec.key, noteId: studioIds[0] }, { vault: rec.key, noteId: homeIds[9] }]);
+    // Remove one member and ungroup
+    await removeFromGroup({ index: 0, name: "Work" }, studioRec.key, studioIds[0]);
+    expect(resolvedGroupsNow()[0].places).toEqual([{ vault: rec.key, noteId: homeIds[9] }]);
+    await ungroup({ index: 0, name: "Work" });
+    expect(resolvedGroupsNow().map((g) => g.name)).toEqual(["Everyday"]);
+    dropClient(studioRec.key);
+    forgetApplets(studioRec.key);
   });
 });
 

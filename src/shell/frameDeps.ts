@@ -27,7 +27,7 @@ import { onCloud } from "../vault/onCloud";
 import type { HostDeps } from "./frameBridge";
 import { atFirstEntry } from "../ui/history";
 import { newPlaces, notNow, pinNew } from "./newApplets";
-import { barOwnIds, bundleMissing, bundleNewer, barNow, openBundleNow, pinApplet, startApplet } from "./homeSettings";
+import { addToGroup, barOwnIds, bundleMissing, bundleNewer, barNow, createGroup, moveGroup, moveGroupMember, openBundleNow, pinApplet, removeFromGroup, renameGroup, resolvedGroupsNow, startApplet, ungroup } from "./homeSettings";
 import { offered, offersIn, offersOwn, namesApplet, type Bundle } from "./bundles";
 import { chooseStart, forgetStart, START_WAIT_MS } from "./start";
 import { parachutesNow } from "./parachutes";
@@ -48,7 +48,9 @@ export const homeNow = () => {
   const homeHub = h ? originOf(h.issuer) : parachutesNow().find((p) => p.home)?.hub;
   // the app chosen here didn't load: made for a newer Parachute (its name), or malformed (null)
   const missing = bundleMissing(), newer = missing ? bundleNewer(missing) : null;
+  const groups = resolvedGroupsNow();
   return { start: b.start ? { vault: b.start.vault, noteId: b.start.noteId } : null, bar: b.pins.map((p) => ({ vault: p.vault, noteId: p.noteId })),
+    ...(groups.length ? { groups } : {}),
     parachutes: parachutesNow().map((p) => {
       // the person's vaults there this device doesn't read: for the list, the ones the open bundle would list applets
       // from (it ends with them, a tap each: T-476, his Library sat in one unseen); Notes reads every vault, so all
@@ -118,6 +120,13 @@ const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
     await startApplet(vault, noteId);
     if (noteId === null) forgetStart(); else if (from === "built-in") chooseStart(vault, noteId);
   },
+  groupCreate: async (name, places) => { await confirmed(from, { title: "Create a group?", body: "Your frame asks to create an applet group in your setup.", act: "Create group" }); await createGroup(name, places); },
+  groupAdd: async (index, name, vault, noteId) => { await confirmed(from, { title: "Change your groups?", body: "Your frame asks to add an applet to a group in your setup.", act: "Add" }); await addToGroup({ index, name }, vault, noteId); },
+  groupRemove: async (index, name, vault, noteId) => { await confirmed(from, { title: "Change your groups?", body: "Your frame asks to remove an applet from a group in your setup.", act: "Remove" }); await removeFromGroup({ index, name }, vault, noteId); },
+  groupRename: async (index, name, to) => { await confirmed(from, { title: "Rename a group?", body: "Your frame asks to rename an applet group in your setup.", act: "Rename" }); await renameGroup({ index, name }, to); },
+  groupMove: async (index, name, by) => { await confirmed(from, { title: "Reorder your groups?", body: "Your frame asks to reorder applet groups in your setup.", act: "Reorder" }); await moveGroup({ index, name }, by); },
+  groupMoveMember: async (index, name, vault, noteId, by) => { await confirmed(from, { title: "Reorder a group?", body: "Your frame asks to reorder applets in a group in your setup.", act: "Reorder" }); await moveGroupMember({ index, name }, vault, noteId, by); },
+  groupDelete: async (index, name) => { await confirmed(from, { title: "Ungroup?", body: "Your frame asks to ungroup an applet group in your setup.", act: "Ungroup" }); await ungroup({ index, name }); },
 });
 
 async function applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets> {
