@@ -18,7 +18,7 @@
 // so it can't be sent, but it can be saved or let go.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bareName, FILE_MAX, mediaType, PICK_MAX } from "../applet/files";
-import { isPhotoType, strippedFile, stripPhotoExif } from "../applet/stripExif";
+import { CANT_STRIP, strippedFile } from "../applet/stripExif";
 import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
@@ -436,7 +436,7 @@ function PickSheet({ name, accept, multiple, max, note, camera, done, chosen: ke
       el.accept = imageAccept;
       el.removeAttribute("capture");
     } else {
-      if (effectiveAccept) el.accept = effectiveAccept;
+      if (accept.length) el.accept = accept.join(",");
       else el.removeAttribute("accept");
       el.removeAttribute("capture");
     }
@@ -454,30 +454,16 @@ function PickSheet({ name, accept, multiple, max, note, camera, done, chosen: ke
     const keepMeta = keepMetaRef.current;
     const resolveType = (f: File) => mediaType(f.type) ?? BY_ENDING[f.name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
 
-    if (keep) {
-      setBusy(true);
-      try {
-        // a photo (up to FILE_MAX: it is read whole to strip) goes without where and when it was taken
-        const out = await Promise.all(files.map((f) => keepMeta ? f : strippedFile(f, resolveType(f), FILE_MAX)));
-        keep(out.map((f) => ({ name: bareName(f.name), type: resolveType(f), size: f.size, file: f })));
-      } catch { setBusy(false); setWhy("That file couldn't be read. Choose it again."); }
-      return;
-    }
-
     setBusy(true);
     try {
-      const out = await Promise.all(files.map(async (f): Promise<PickedFile> => {
-        const type = resolveType(f);
-        const name = bareName(f.name);
-        const raw = await readFileBytes(f);
-        if (!keepMeta && isPhotoType(type, raw)) {
-          const cleaned = await stripPhotoExif(raw, type, name);
-          return { name: cleaned.name, type: cleaned.type, bytes: cleaned.bytes };
-        }
-        return { name, type, bytes: raw };
-      }));
-      done(out);
-    } catch { setBusy(false); setWhy("That file couldn't be read. Choose it again."); }
+      // a photo goes without where and when it was taken unless the switch keeps them (a handle's photo up to FILE_MAX:
+      // it is read whole to strip); a HEIC turned JPEG may come out larger, so the limit is asked again
+      const out = keepMeta ? files : await Promise.all(files.map((f) => strippedFile(f, resolveType(f), keep ? FILE_MAX : max)));
+      const grown = out.find((f) => f.size > max);
+      if (grown) { setBusy(false); setWhy(`${grown.name} is over ${size(max)} once cleaned. Choose a smaller one.`); return; }
+      if (keep) { keep(out.map((f) => ({ name: bareName(f.name), type: resolveType(f), size: f.size, file: f }))); return; }
+      done(await Promise.all(out.map(async (f): Promise<PickedFile> => ({ name: bareName(f.name), type: resolveType(f), bytes: await readFileBytes(f) }))));
+    } catch (e) { setBusy(false); setWhy(e instanceof Error && e.message === CANT_STRIP ? `${CANT_STRIP} Or turn on Keep where and when it was taken, to send it as it is.` : "That file couldn't be read. Choose it again."); }
   };
 
   return (

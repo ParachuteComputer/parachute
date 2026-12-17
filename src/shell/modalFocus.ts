@@ -41,6 +41,9 @@ function markBackgroundInert(container: HTMLElement): () => void {
   };
 }
 
+// the sheets open now, the newest last: only it hears Tab and Escape (a pick sheet over the outbox closes alone)
+const open: HTMLElement[] = [];
+
 /** Trap focus inside a modal sheet (`dialogRef`), mark background siblings/iframes `inert`, close on `Escape`,
  *  and restore focus to the previously focused trigger when the sheet closes. */
 export function useModalFocus(
@@ -60,14 +63,13 @@ export function useModalFocus(
     const boundary = (dialog.closest(".sheet-scrim") as HTMLElement | null) ?? dialog;
     const restoreInert = markBackgroundInert(boundary);
 
-    // Move focus immediately into the dialog so keyboard input (Tab, Escape) never stays in an iframe behind the scrim
-    if (!dialog.contains(document.activeElement)) {
-      const first = focusablesIn(dialog)[0];
-      if (first) first.focus();
-      else dialog.focus();
-    }
+    // focus into the sheet itself (no ring on a button a finger didn't touch), so keys never stay in a frame behind it;
+    // Tab goes on to its first control
+    if (!dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true });
 
+    open.push(dialog);
     const onKeyDown = (e: KeyboardEvent) => {
+      if (open[open.length - 1] !== dialog) return;
       if (e.key === "Escape" && closeRef.current) {
         e.preventDefault();
         e.stopPropagation();
@@ -85,7 +87,7 @@ export function useModalFocus(
       const last = items[items.length - 1]!;
       const cur = document.activeElement;
       if (e.shiftKey) {
-        if (cur === first || !dialog.contains(cur)) {
+        if (cur === first || cur === dialog || !dialog.contains(cur)) {
           e.preventDefault();
           last.focus();
         }
@@ -100,6 +102,7 @@ export function useModalFocus(
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+      open.splice(open.indexOf(dialog), 1);
       restoreInert();
       if (prev && prev.isConnected && typeof prev.focus === "function") {
         prev.focus();

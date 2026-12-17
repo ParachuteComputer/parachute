@@ -200,7 +200,17 @@ describe("Send while the recorder answers late", () => {
 });
 
 describe("Unified Attach sheet & EXIF strip default (T-765 Phase 1 / T-684)", () => {
-  afterEach(() => { cleanup(); });
+  // (the recorder tests above make every Blob read as "words": a cleaned photo is a new File, read for real here)
+  const was = Object.getOwnPropertyDescriptor(Blob.prototype, "arrayBuffer");
+  beforeEach(() => {
+    Object.defineProperty(Blob.prototype, "arrayBuffer", { configurable: true, writable: true, value(this: Blob) {
+      return new Promise<ArrayBuffer>((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.onerror = () => no(r.error); r.readAsArrayBuffer(this); });
+    } });
+  });
+  afterEach(() => {
+    cleanup();
+    if (was) Object.defineProperty(Blob.prototype, "arrayBuffer", was); else delete (Blob.prototype as { arrayBuffer?: unknown }).arrayBuffer;
+  });
 
   it("on a computer, no Take photo: a computer's browser ignores `capture`", async () => {
     function Sheet() {

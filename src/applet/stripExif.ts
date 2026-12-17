@@ -138,8 +138,24 @@ export function stripJpegExif(bytes: Uint8Array, opts: { keepOrientation?: boole
       insertedOrientation = true;
     }
     if (marker === 0xda) {
-      parts.push(bytes.subarray(markerStart));
-      break;
+      // a scan: its header, then its coded data up to the next marker (stuffed FF00, restarts and fill bytes are data);
+      // what follows (another scan's tables, EOI) goes round again, so nothing after EOI is kept: a phone's trailer
+      // (capture time, a motion photo's video, MPF's second pictures) goes with the rest of the metadata
+      if (i + 1 >= bytes.length) return bytes;
+      const headerLen = view.getUint16(i, false);
+      if (headerLen < 2 || i + headerLen > bytes.length) return bytes;
+      let j = i + headerLen;
+      while (j + 1 < bytes.length) {
+        if (bytes[j] === 0xff) {
+          const next = bytes[j + 1]!;
+          if (next !== 0x00 && next !== 0xff && !(next >= 0xd0 && next <= 0xd7)) break;
+        }
+        j++;
+      }
+      if (j + 1 >= bytes.length) { parts.push(bytes.subarray(markerStart)); break; }
+      parts.push(bytes.subarray(markerStart, j));
+      i = j;
+      continue;
     }
     if (marker === 0xd9) {
       parts.push(bytes.subarray(markerStart, i));
@@ -213,14 +229,15 @@ export function stripWebpMetadata(bytes: Uint8Array): Uint8Array {
     bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50
   ) return bytes;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = Math.min(bytes.length, 8 + view.getUint32(4, true));
   const chunks: Uint8Array[] = [];
   let i = 12;
-  while (i + 8 <= bytes.length) {
+  while (i + 8 <= end) {
     const fourcc = String.fromCharCode(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
     const len = view.getUint32(i + 4, true);
     const padded = len + (len & 1);
     const chunkEnd = i + 8 + padded;
-    if (chunkEnd > bytes.length) return bytes; // truncated — leave untouched
+    if (chunkEnd > end) return bytes; // truncated — leave untouched
     if (fourcc !== "EXIF" && fourcc !== "XMP ") {
       if (fourcc === "VP8X" && len >= 10) {
         const copy = bytes.slice(i, chunkEnd);
@@ -313,11 +330,19 @@ export async function stripPhotoExif(
   return { bytes, type, name, stripped: false };
 }
 
-/** A picked photo as a File without where and when it was taken (`stripPhotoExif`); anything else, or a photo over
- *  `max` bytes (read whole to strip), as it was. */
+/** Said when a photo's where and when can't be taken out here (a HEIC this browser can't read). */
+export const CANT_STRIP = "Parachute can't take where and when it was taken out of this photo here. Choose it as a JPEG.";
+
+/** A picked file as a File without where and when it was taken (`stripPhotoExif`); anything else, or a photo over
+ *  `max` bytes (read whole to strip), as it was. Throws CANT_STRIP for a photo it can't clean. */
 export async function strippedFile(f: File, type: string, max: number): Promise<File> {
-  if (!f.size || f.size > max || !isPhotoType(type)) return f;
-  const cleaned = await stripPhotoExif(await f.arrayBuffer(), type, f.name);
+  if (!f.size || f.size > max) return f;
+  const named = mediaType(type);
+  if (named && named !== "application/octet-stream" && !isPhotoType(named)) return f;
+  const raw = await f.arrayBuffer();
+  if (!isPhotoType(named, raw)) return f;
+  const cleaned = await stripPhotoExif(raw, named ?? "", f.name);
+  if (!cleaned.stripped) throw new Error(CANT_STRIP);
   // nothing taken out: the file as it was
-  return cleaned.stripped && (cleaned.bytes.byteLength !== f.size || cleaned.type !== type) ? new File([cleaned.bytes], cleaned.name, { type: cleaned.type, lastModified: f.lastModified }) : f;
+  return cleaned.bytes.byteLength !== f.size || cleaned.type !== named ? new File([cleaned.bytes], cleaned.name, { type: cleaned.type, lastModified: f.lastModified }) : f;
 }

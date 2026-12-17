@@ -154,6 +154,8 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   useEffect(() => {
     if (!term) { setFound(null); setSearchFailed(null); setSearching(false); return; }
     let on = true;
+    // (a new term's search shows Searching…, never the last term's results)
+    setFound(null);
     setSearchFailed(null);
     setSearching(true);
     Promise.allSettled(shown.map((v) => vaults.query(v.key, { search: term, limit: 20 }).then((x: { records: Rec[] }) => x.records.filter((r) => !r.own).map((r) => ({ v, r })))))
@@ -570,6 +572,8 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   useEffect(() => {
     if (!term) { setFound(null); setSearchFailed(null); setSearching(false); return; }
     let on = true;
+    // (a new term's search shows Searching…, never the last term's results)
+    setFound(null);
     setSearchFailed(null);
     setSearching(true);
     // (each found note says who made it, as the list's rows do)
@@ -824,6 +828,8 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
   useEffect(() => {
     if (!term) { setFound(null); setSearchFailed(null); setSearching(false); return; }
     let on = true;
+    // (a new term's search shows Searching…, never the last term's results)
+    setFound(null);
     setSearchFailed(null);
     setSearching(true);
     vaults.query(v.key, { search: term, limit: 50 }).then(

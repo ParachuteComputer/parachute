@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readJpegOrientation, stripJpegExif, stripPhotoExif, stripPngMetadata, stripWebpMetadata } from "./stripExif";
+import { CANT_STRIP, readJpegOrientation, strippedFile, stripJpegExif, stripPhotoExif, stripPngMetadata, stripWebpMetadata } from "./stripExif";
 
 /** Build a synthetic JPEG with SOI, APP1 (EXIF with Make + DateTime + GPS + Orientation), COM, SOF0, SOS, EOI. */
 function makeJpegWithExif(orientation: number): Uint8Array {
@@ -163,5 +163,40 @@ describe("stripPhotoExif (T-765 Phase 1)", () => {
     expect(res.stripped).toBe(false);
     expect(Buffer.from(res.bytes).toString()).toBe("%PDF-1.7\nhello");
     expect(stripJpegExif(pdf)).toBe(pdf);
+  });
+
+  it("keeps every scan's data and nothing after EOI (a phone's trailer with the capture time, a motion photo)", () => {
+    const app1 = new Uint8Array([0xff, 0xe1, 0x00, 0x0a, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d]);
+    const sof2 = new Uint8Array([0xff, 0xc2, 0x00, 0x0b, 0x08, 0x00, 0x02, 0x00, 0x02, 0x01, 0x01, 0x11, 0x00]);
+    const sos = new Uint8Array([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]);
+    // coded data with a stuffed FF00, a restart marker and a fill byte: all data, kept as they are
+    const scan1 = new Uint8Array([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, 0xff, 0xff, 0xd1, 0x78]);
+    const dht = new Uint8Array([0xff, 0xc4, 0x00, 0x05, 0x10, 0x01, 0x02]);
+    const xmpBetween = new Uint8Array([0xff, 0xe1, 0x00, 0x07, 0x58, 0x4d, 0x50, 0x21, 0x21]);
+    const scan2 = new Uint8Array([0x9a, 0xbc]);
+    const eoi = new Uint8Array([0xff, 0xd9]);
+    const trailer = new TextEncoder().encode("Image_UTC_Data1702720800000");
+    const parts = [new Uint8Array([0xff, 0xd8]), app1, sof2, sos, scan1, dht, xmpBetween, sos, scan2, eoi, trailer];
+    const raw = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) { raw.set(p, at); at += p.length; }
+
+    const out = Buffer.from(stripJpegExif(raw));
+    const want = Buffer.concat([new Uint8Array([0xff, 0xd8]), sof2, sos, scan1, dht, sos, scan2, eoi].map((p) => Buffer.from(p)));
+    expect(out.equals(want)).toBe(true);
+    expect(out.includes("Image_UTC_Data")).toBe(false);
+  });
+
+  it("a file: cleaned by its bytes when its type is unknown; a photo it can't clean is refused, never sent as it is", async () => {
+    const raw = makeJpegWithExif(1);
+    const unnamed = new File([raw], "IMG_0001", { type: "" });
+    const out = await strippedFile(unnamed, "", 25 * 1024 * 1024);
+    expect(out.type).toBe("image/jpeg");
+    expect(Buffer.from(await out.arrayBuffer()).includes("GPS 40.0150N")).toBe(false);
+    // (no createImageBitmap here, as in a browser that can't read HEIC)
+    const heic = new File([new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 1, 2, 3, 4])], "IMG_0002.heic", { type: "image/heic" });
+    await expect(strippedFile(heic, "image/heic", 25 * 1024 * 1024)).rejects.toThrow(CANT_STRIP);
+    const pdf = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "a.pdf", { type: "application/pdf" });
+    expect(await strippedFile(pdf, "application/pdf", 25 * 1024 * 1024)).toBe(pdf);
   });
 });
