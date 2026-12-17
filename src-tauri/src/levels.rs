@@ -318,6 +318,11 @@ impl Idle {
         *self = Idle { last: Some(now), locked: false };
     }
 
+    /// The person asked to lock now (Settings → Security, Lock now): locked until the unlock, as after the idle time.
+    pub fn lock(&mut self, now: u64) {
+        *self = Idle { last: Some(self.last.map_or(now, |l| l.max(now))), locked: true };
+    }
+
     /// How long until it locks with no touch (ms); None with no idle lock or when locked.
     pub fn left(&self, idle_min: u32, now: u64) -> Option<u64> {
         if idle_min == 0 || self.locked {
@@ -331,6 +336,9 @@ impl Idle {
 #[derive(Serialize, Deserialize, Default)]
 struct IdleKept {
     last: u64,
+    /// Locked when last written (Lock now, or the idle time): a restart doesn't open it. Absent in older files.
+    #[serde(default)]
+    locked: bool,
 }
 
 struct Inner {
@@ -399,8 +407,9 @@ impl LevelsState {
         if !inner.idle_read {
             inner.idle_read = true;
             let kept: Option<IdleKept> = std::fs::read(data_dir(app)?.join(IDLE_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            let was_locked = kept.as_ref().is_some_and(|k| k.locked);
             let last = kept.map(|k| k.last).filter(|l| *l > 0);
-            inner.idle = Idle { last, locked: lapsed(min, last, now_ms()) };
+            inner.idle = Idle { last, locked: was_locked || lapsed(min, last, now_ms()) };
         }
         Ok(min)
     }
@@ -410,7 +419,7 @@ impl LevelsState {
             if force || now.saturating_sub(inner.written) >= WRITE_EVERY_MS {
                 inner.written = now;
                 if let Ok(dir) = data_dir(app) {
-                    let _ = crate::services::write_json(&dir.join(IDLE_FILE), &IdleKept { last });
+                    let _ = crate::services::write_json(&dir.join(IDLE_FILE), &IdleKept { last, locked: inner.idle.locked });
                 }
             }
         }
@@ -596,6 +605,32 @@ pub async fn idle_unlock<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringS
         g.idle.unlocked(now);
         LevelsState::keep_idle(&app, &mut g, now, true);
     }
+    levels.status(&app, false).await
+}
+
+/// Whether Lock now may lock this device: with Confirm with the Parachute PIN, only once a PIN is kept (else nothing here
+/// could open it again but the recovery key). With the device unlock, always: the idle lock opens with it.
+pub fn may_lock_now(confirm: ConfirmWith, pin_kept: bool) -> Result<(), Refusal> {
+    match (confirm, pin_kept) {
+        (ConfirmWith::Pin, false) => Err(no("passcode_unset", "Set a Parachute PIN first: this device opens with it, and none is kept here.")),
+        _ => Ok(()),
+    }
+}
+
+/// Lock Parachute now (Settings → Security, Lock now), as the idle lock would: the same cover, opened the same way.
+#[tauri::command]
+pub async fn idle_lock_now<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>) -> Result<Status, Refusal> {
+    let dir = data_dir(&app)?;
+    may_lock_now(crate::pin::confirm_with_at(&dir)?, crate::pin::kept(&dir.join(crate::pin::PIN_FILE))?)?;
+    {
+        let mut g = levels.0.lock().await;
+        levels.idle(&app, &mut g).await?;
+        let now = now_ms();
+        g.idle.lock(now);
+        LevelsState::keep_idle(&app, &mut g, now, true);
+    }
+    // as when the idle time locks it: any grace an unlock earned ends
+    ring.end_grace();
     levels.status(&app, false).await
 }
 
@@ -858,6 +893,34 @@ mod tests {
         // no touch known (a first start with the lock on), or a clock gone backwards: locked
         assert!(Idle::default().check(5, t0, None));
         assert!(Idle { last: Some(t0), locked: false }.check(5, t0 - 1, None));
+    }
+
+    #[test]
+    fn lock_now_locks_until_the_unlock_and_refuses_with_the_pin_and_none_kept() {
+        let t0 = 1_800_000_000_000u64;
+        // with the lock off too: locked at once, a touch doesn't open it, only the unlock does
+        let mut i = Idle { last: Some(t0), locked: false };
+        i.lock(t0 + MIN);
+        assert!(i.locked);
+        assert_eq!(i.last, Some(t0 + MIN));
+        assert!(i.check(0, t0 + MIN, None));
+        assert!(i.touch(5, t0 + MIN + 1, None), "a touch doesn't open it");
+        assert_eq!(i.left(5, t0 + MIN), None);
+        i.unlocked(t0 + 2 * MIN);
+        assert!(!i.check(5, t0 + 2 * MIN + 1, None));
+        // a first start, no touch yet: still a last touch kept, so the file is written
+        let mut i = Idle::default();
+        i.lock(t0);
+        assert_eq!(i, Idle { last: Some(t0), locked: true });
+        // a restart keeps it locked: what is written says so, and an older file without it reads as open
+        let k: IdleKept = serde_json::from_str(r#"{"last":5,"locked":true}"#).unwrap();
+        assert!(k.locked);
+        assert!(!serde_json::from_str::<IdleKept>(r#"{"last":5}"#).unwrap().locked);
+        // what may lock: the device unlock always; the PIN only once one is kept
+        assert!(may_lock_now(ConfirmWith::Unlock, false).is_ok());
+        assert!(may_lock_now(ConfirmWith::Unlock, true).is_ok());
+        assert!(may_lock_now(ConfirmWith::Pin, true).is_ok());
+        assert_eq!(may_lock_now(ConfirmWith::Pin, false).unwrap_err().code, "passcode_unset");
     }
 
     #[test]

@@ -266,6 +266,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         levels::levels_adopt,
         levels::idle_touch,
         levels::idle_unlock,
+        levels::idle_lock_now,
         key::key_status,
         cards::svc_card_view,
         cards::svc_card_trust,

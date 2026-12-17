@@ -47,6 +47,7 @@
     "allow-levels-adopt",
     "allow-idle-touch",
     "allow-idle-unlock",
+    "allow-idle-lock-now",
     "allow-key-status",
     "allow-svc-card-view",
     "allow-svc-card-trust",
