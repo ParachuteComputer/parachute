@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./test";
-import { api, hubState, mintToken } from "./hub";
+import { api, appletsNeedAdmin, hubState, mintToken } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -22,14 +22,15 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 test("a drawer applet from the Uni app, published as uni-ops publishes it in another vault, runs: lists, reads, marks made, adds", async ({ page }) => {
   test.setTimeout(120_000);
   const st = { origin: hubState().origin, token: mintToken(`vault:${VAULT}:write`) };
+  const appletSt = (await appletsNeedAdmin()) ? { origin: hubState().origin, token: mintToken(`vault:${VAULT}:admin`) } : st;
   const manifest = JSON.parse(readFileSync(join(DIR, "applet.json"), "utf8"));
   const opens = existsSync(join(DIR, "opens.json")) ? JSON.parse(readFileSync(join(DIR, "opens.json"), "utf8")) : undefined;
   const made: string[] = [];
-  const add = async (body: Record<string, unknown>) => { const n = await api(st, "POST", "notes", body, VAULT); made.push(n.id); return n; };
+  const add = async (body: Record<string, unknown>, who = st) => { const n = await api(who, "POST", "notes", body, VAULT); made.push(n.id); return n; };
   const seeds = readdirSync(join(DIR, "seed")).filter((f) => f.endsWith(".md"));
   try {
     // as `applet publish` writes it (uni-ops bin/applet: the path, html, the tag, the manifest and opens in metadata)
-    await add({ path: `Applets/${manifest.name}`, extension: "html", tags: ["applet"], content: readFileSync(join(DIR, "applet.html"), "utf8"), metadata: { applet: manifest, ...(opens ? { opens } : {}) } });
+    await add({ path: `Applets/${manifest.name}`, extension: "html", tags: ["applet"], content: readFileSync(join(DIR, "applet.html"), "utf8"), metadata: { applet: manifest, ...(opens ? { opens } : {}) } }, appletSt);
     for (const f of seeds) await add({ path: `Recipes/${f.replace(/\.md$/, "")}`, content: readFileSync(join(DIR, "seed", f), "utf8"), tags: ["recipe"] });
 
     // listed on the app's own Applets list with the vault it is in, as the Uni app's drawer lists it

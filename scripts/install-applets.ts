@@ -21,7 +21,8 @@
 // app writes them there, each a `parachute/*` type with its fields at the top level (src/vault/builtins.ts reshape),
 // and read back the way the script reads the older shape (unshape).
 //
-// The token is a vault write token (`parachute auth mint-token --scope vault:<vault>:write`). A record already at an
+// The token is a vault write token (`parachute auth mint-token --scope vault:<vault>:write`); on a core where an applet
+// takes admin (core #317, `applet_needs_admin`), an admin one (`--scope vault:<vault>:admin`). A record already at an
 // applet's path is updated in place (its code and fields), so running it again changes only what changed. Each applet
 // still asks the person on its card before it runs; changed code or a changed server asks again.
 import { readFileSync } from "node:fs";
