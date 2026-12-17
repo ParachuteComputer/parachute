@@ -230,3 +230,32 @@ describe("frame reads never carry the shell's OAuth client id", () => {
     expect(listed).toEqual([{ id: "n1", path: "Parachute/Reports/tally", tags: ["applet-report"] }]);
   });
 });
+
+describe("frame offline query cache and fresh updates (T-601 / T-679)", () => {
+  it("uses kept.client.queryNotes when available and emits changed { what: 'notes' } when a cached query refreshes", async () => {
+    const { ask, deps, host, posts } = setup(false);
+    const reads = new Set<string>();
+    const queryNotes = vi.fn(async () => {
+      reads.add("/vault/kitchen/api/notes?order_by=updated_at&sort=desc&limit=40");
+      return [{ id: "cached-1", path: "Notes/Cached", tags: [] }] as unknown as Note[];
+    });
+    deps.kept = () => ({ reads, client: { getNote: async () => null as unknown as Note, queryNotes } });
+    const res = await ask("vault.query", { vault: "kitchen", query: { orderBy: "updated_at", sort: "desc", limit: 40 } });
+    expect(queryNotes).toHaveBeenCalledOnce();
+    expect(res?.result).toEqual([{ id: "cached-1", path: "Notes/Cached", tags: [] }]);
+    host.fresh("kitchen", "/vault/kitchen/api/notes?order_by=updated_at&sort=desc&limit=40");
+    const events = posts.filter((p) => (p as { event?: string }).event === "changed").map((p) => (p as { data: unknown }).data);
+    expect(events).toEqual([{ what: "notes", vault: "kitchen" }]);
+  });
+
+  it("falls back to kept.client.getNote when a direct vault.note call fails offline (TypeError)", async () => {
+    const { ask, deps } = setup(false);
+    deps.client = () => ({
+      queryNotes: async () => [],
+      getNote: async () => { throw new TypeError("Failed to fetch"); },
+    }) as unknown as ReturnType<HostDeps["client"]>;
+    const res = await ask("vault.note", { vault: "kitchen", id: "n1" });
+    expect(res?.error).toBeUndefined();
+    expect(res?.result).toMatchObject({ id: "n1", kept: true });
+  });
+});

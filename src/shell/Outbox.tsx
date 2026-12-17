@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { deviceOutbox } from "../vault/outbox/store";
 import { discard, discardVault, fileOf, outboxSender, saveAsPlainNote, unsentFor } from "../vault/outbox";
 import { going, needsYou, type OutboxItem } from "../vault/outbox/types";
+import { isHousekeepingPath } from "../applet/tiers";
 import { findVault, listVaults, type VaultRecord } from "../vault/store";
 import { firstWords, folderOf, noteHref } from "../vault/notes";
 import { askVault } from "../vault/signInFlow";
@@ -49,11 +50,32 @@ const whereOf = (i: OutboxItem) => {
 };
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** User-facing items waiting to send: excludes internal bookkeeping (`follow-up` items and housekeeping paths under
+ *  `Parachute/` or `.parachute/`) and folds follow-up `attach` / `change` items targeting a record whose `create` is
+ *  still waiting (and collapses duplicate queued `change` items on the same record). Standalone attachments on existing
+ *  records still count individually. */
+export function userWaiting(items: readonly OutboxItem[]): OutboxItem[] {
+  const active = items.filter((i) => going(i) && i.kind !== "follow-up" && !isHousekeepingPath(i.result?.path ?? i.payload.path));
+  const created = new Set(active.filter((i) => i.kind === "create").map((i) => `${i.vault.key}\u0000${i.record}`));
+  const changed = new Set<string>();
+  const out: OutboxItem[] = [];
+  for (const i of active) {
+    const key = `${i.vault.key}\u0000${i.record}`;
+    if (i.kind !== "create" && created.has(key)) continue;
+    if (i.kind === "change") {
+      if (changed.has(key)) continue;
+      changed.add(key);
+    }
+    out.push(i);
+  }
+  return out;
+}
+
 /** The quiet line above the bar while anything waits or needs the person: a tap opens the sheet. */
 export function OutboxLine() {
   const items = useOutbox();
   const [open, setOpen] = useState(false);
-  const waiting = items.filter(going).length, needs = items.filter(needsYou).length;
+  const waiting = userWaiting(items).length, needs = items.filter(needsYou).length;
   const showing = waiting + needs > 0;
   // the foot grows by the line, as for an update (FootLine.tsx)
   useLayoutEffect(() => { document.documentElement.classList.toggle("outbox-showing", showing); return () => document.documentElement.classList.remove("outbox-showing"); }, [showing]);
@@ -89,7 +111,7 @@ export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly Out
 /** Waiting to send: what waits, what needs the person, what went this week. */
 export function OutboxSheet({ onClose }: { onClose: () => void }) {
   const items = useOutbox();
-  const waiting = items.filter(going), needs = items.filter(needsYou), sent = items.filter((i) => i.state === "done").reverse();
+  const waiting = userWaiting(items), needs = items.filter(needsYou), sent = items.filter((i) => i.state === "done").reverse();
   const [busy, setBusy] = useState(false);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
   const sendNow = () => { setBusy(true); void outboxSender().sendNow().finally(() => setBusy(false)); };

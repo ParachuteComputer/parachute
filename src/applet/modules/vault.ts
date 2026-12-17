@@ -295,7 +295,7 @@ export const isOfflineFailure = (e: unknown): boolean => {
 };
 /** A send that failed out of reach in a way that can't have landed: a gateway's timeout (504) may come after the hub
  *  kept the file, so that one is said, never sent again from the outbox (a second copy on the record). */
-const neverLanded = (e: unknown): boolean => isOfflineFailure(e) && (e as { status?: unknown } | null)?.status !== 504;
+export const neverLanded = (e: unknown): boolean => isOfflineFailure(e) && (e as { status?: unknown } | null)?.status !== 504;
 /** The states of a queued attach that still go: by themselves, or once the person signs in again. */
 const STILL_GOING: readonly string[] = ["waiting", "sending", "needs-sign-in"];
 /** The hub answered, and the record isn't there (deleted, or never was): not the hub out of reach. */

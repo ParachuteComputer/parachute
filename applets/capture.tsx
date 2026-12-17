@@ -10,7 +10,7 @@
 //
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
+import { app, Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
 import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
   aOr, buildChoices, STARTER_MODES, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
@@ -21,6 +21,8 @@ import {
 export { folderOf };
 
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[]; waiting?: boolean; queuedId?: string };
+type PickedHandle = { name: string; type: string; size: number; file: string };
+const ATTACH_CSS = `.cap-picked{display:flex;flex-wrap:wrap;gap:var(--s2);margin:var(--s2) 0 0}.cap-picked-chip{display:inline-flex;align-items:center;gap:var(--s1);font-size:var(--fs-small);color:var(--muted)}`;
 /** How many captures the list shows at first, and adds with More. */
 const PAGE = 12;
 
@@ -90,6 +92,7 @@ export default function Capture() {
   // vault refused at first is filed when Send again lands it, after a reload too (T-700 P0-1)
   const [voiceModes, setVoiceModes] = useSaved<Record<string, { mode: string; at: number }>>("voiceModes", {});
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<PickedHandle[]>([]);
   // what waits on this device to go to the vault (shell Outbox: vault.queue / vaults.queue)
   const queued = typeof useQueued === "function" ? useQueued() : [];
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
@@ -267,16 +270,37 @@ export default function Capture() {
     await vaults.update(here!, r.id, { if_updated_at: was.updatedAt, types: { ...(type ? { add: [type] } : {}), ...(drop.length ? { remove: drop } : {}) } });
   };
 
+  const canPick = typeof (app as { pick?: unknown } | undefined)?.pick === "function"
+    && (typeof (vault as { attach?: unknown } | undefined)?.attach === "function" || typeof (vaults as { attach?: unknown } | undefined)?.attach === "function");
+
+  const pickFiles = async () => {
+    const picker = (app as unknown as { pick?: (o: { bytes: false; multiple: true }) => Promise<PickedHandle[]> } | undefined)?.pick;
+    if (typeof picker !== "function") return;
+    try {
+      const files = await picker({ bytes: false, multiple: true });
+      if (!Array.isArray(files) || !files.length) return;
+      setJust(null);
+      setPicked((was) => {
+        const seen = new Set(was.map((x) => x.file));
+        return [...was, ...files.filter((f) => f && typeof f.file === "string" && !seen.has(f.file))];
+      });
+    } catch (e: any) {
+      toast(`Couldn't pick a file: ${e?.message ?? e}`, { error: true });
+    }
+  };
+
   const saving = useRef(false);
   const saveText = async () => {
     const body = text.trim();
-    if (!body || saving.current) return;
+    const filesToAttach = picked;
+    if ((!body && !filesToAttach.length) || saving.current) return;
     saving.current = true;
     setBusy(true);
     const mode = activeMode;
     const at = new Date();
     const targetFolder = resolveFolderTemplate(mode.folder, at);
-    const path = pathFor(body, at, targetFolder);
+    const titleSeed = body || filesToAttach[0]!.name.replace(/\.[A-Za-z0-9]{1,8}$/, "") || `Attachment ${when.stamp(at)}`;
+    const path = pathFor(titleSeed, at, targetFolder);
     const canQueue = canQueueFor(mode, targetFolder, path);
     let made: Rec;
     try {
@@ -298,12 +322,42 @@ export default function Capture() {
         saving.current = false; setBusy(false); return;
       }
     }
+    let attached = 0;
+    let attachWaiting = false;
+    let attachFailed = 0;
+    const usePlainVault = plainInbox(mode, targetFolder, made.path);
+    const attachViaVaults = (vaults as unknown as { attach?: (v: string, id: string, f: PickedHandle) => Promise<{ waiting?: boolean }> } | undefined)?.attach;
+    const attachViaVault = (vault as unknown as { attach?: (id: string, f: PickedHandle) => Promise<{ waiting?: boolean }> } | undefined)?.attach;
+    const notAttached: PickedHandle[] = [];
+    for (const f of filesToAttach) {
+      try {
+        const res = usePlainVault && typeof attachViaVault === "function"
+          ? await attachViaVault(made.id, f)
+          : here && typeof attachViaVaults === "function"
+            ? await attachViaVaults(here, made.id, f)
+            : typeof attachViaVault === "function"
+              ? await attachViaVault(made.id, f)
+              : null;
+        if (res) {
+          attached++;
+          if (res.waiting) attachWaiting = true;
+        }
+      } catch (ae: any) {
+        attachFailed++;
+        notAttached.push(f);
+        toast(`Couldn't attach ${f.name}: ${ae?.message ?? ae}`, { error: true });
+      }
+    }
     setText("");
+    // (a file that didn't go stays picked: the person sees it, and saves it again or drops it)
+    setPicked(notAttached);
     // (the mode picked stays for the next capture, this sitting)
-    if (made.waiting) {
+    if (made.waiting || attachWaiting) {
       setJust({ r: made, mode, said: queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
     } else {
-      setJust({ r: made, mode, said: `Saved to ${mode.name}.` });
+      const withFiles = attached > 0 ? ` with ${attached === 1 ? "1 attachment" : `${attached} attachments`}` : "";
+      const noteFailed = attachFailed > 0 ? ` (${attachFailed} failed to attach)` : "";
+      setJust({ r: made, mode, said: `Saved to ${mode.name}${withFiles}.${noteFailed}` });
       await load().catch(() => {});
     }
     saving.current = false; setBusy(false);
@@ -478,11 +532,12 @@ export default function Capture() {
       onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx()])}
       aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}
     >
-      <style>{`${RECORDING_CSS}${MODE_CSS}`}</style>
+      <style>{`${RECORDING_CSS}${MODE_CSS}${ATTACH_CSS}`}</style>
       <LiveRecording r={rec} />
-      <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
+      <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} canSend={!!(text.trim() || picked.length)} send={busy ? "Saving…" : "Save"} busy={busy}>
         <Record note={voiced} transcribe={tx.ask} diarize={activeMode.speakers} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
         {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
+        {canPick && <Button small kind="quiet" disabled={busy} onClick={() => void pickFiles()} aria-label="Attach photo or file">Attach</Button>}
         {here && (
           <Button
             small
@@ -496,6 +551,16 @@ export default function Capture() {
           </Button>
         )}
       </Write>
+      {picked.length > 0 && (
+        <div className="cap-picked" role="list" aria-label="Pending attachments">
+          {picked.map((f) => (
+            <span key={f.file} className="cap-picked-chip" role="listitem">
+              <span>{f.name}</span>
+              <Button small kind="quiet" aria-label={`Remove ${f.name}`} onClick={() => setPicked((was) => was.filter((x) => x.file !== f.file))}>×</Button>
+            </span>
+          ))}
+        </div>
+      )}
       {tx.notice && <Row quiet>{tx.notice}</Row>}
       {just && !text && (() => {
         const justQueued = unsentQueued.filter((q) => q.record === just.r.id || (just.r.queuedId && q.id === just.r.queuedId));

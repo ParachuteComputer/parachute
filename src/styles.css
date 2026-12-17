@@ -489,6 +489,15 @@ button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); backgrou
 .storage-folder-info p { margin: 2px 0 0; }
 .storage-folder-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .storage-skipped { margin: 6px 0 0; padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-muted); }
+.storage-keep-control { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.storage-keep-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.storage-keep-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.storage-keep-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.storage-keep-input { flex: 1 1 180px; min-width: 0; }
+.storage-keep-files { display: inline-flex; align-items: center; gap: 4px; }
+.note-edit-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.note-edit-att-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+.note-edit-att-chip > button { border: 0; padding: 0; background: none; min-height: 0; color: inherit; font: inherit; }
 .account-rows li { padding: 6px 0; }
 .account-rows li > span { display: block; }
 .parachute-new { margin: 8px 0 4px; }

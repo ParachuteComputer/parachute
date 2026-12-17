@@ -3,6 +3,7 @@
 // activation (a tap inside the frame gives it to the shell too; a script's click doesn't): that is what lets an applet
 // start (open/mark.ts). Everything is injected, so tests can play a hostile frame against it.
 import { originOf, vaultUrlOf } from "../vault/store";
+import { reachedNoOne } from "../vault/readCache";
 import type { VaultClient } from "@openparachute/surface-client";
 import { RateLimiter } from "../applet/contract";
 import { allowedDestination, FRAME_LIMITS, parseRequest, PF, type Events, type FrameApplets, type FrameHome, type FrameComponents, type FramePointer, type FrameVault, type Decided, type Method, type Query } from "../bridge/protocol";
@@ -14,7 +15,7 @@ export type HostDeps = {
   client(rec: VaultRecord): Pick<VaultClient, "queryNotes" | "getNote">;
   /** Reads answered from the copy kept of them at once, the hub asked behind (vault/readCache.ts), and the reads made
    *  through it (its path and query, as `onFresh` names them: vault/client.ts `keptReaderFor`). */
-  kept(rec: VaultRecord): { client: Pick<VaultClient, "getNote">; reads: ReadonlySet<string> };
+  kept(rec: VaultRecord): { client: Pick<VaultClient, "getNote"> & Partial<Pick<VaultClient, "queryNotes">>; reads: ReadonlySet<string> };
   roles(rec: VaultRecord): Promise<string[]>;
   applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets>;
   /** `set` refuses (throws) a choice that names no applet of that vault, or one too many. */
@@ -117,10 +118,23 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
     }
     switch (method) {
       case "vaults.list": return deps.vaults().map((r) => frameVault(r, deps.whose?.(r), deps.homeKey?.() === r.key, deps.level?.(r), deps.may?.(r), deps.cloud?.(r)));
-      case "vault.query": return (await deps.client(vault(p.vault as string)).queryNotes(p.query as Query)).map(frameNote);
+      case "vault.query": {
+        const rec = vault(p.vault as string);
+        const kept = reader(rec).client;
+        const c = kept.queryNotes ? kept : deps.client(rec);
+        return (await c.queryNotes!(p.query as Query)).map(frameNote);
+      }
       case "vault.note": {
         const rec = vault(p.vault as string);
-        try { return frameNote(await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string)); } catch (e) { if ((e as { status?: number } | null)?.status === 404) return null; throw e; }
+        try {
+          return frameNote(await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string));
+        } catch (e) {
+          if ((e as { status?: number } | null)?.status === 404) return null;
+          if (p.kept !== true && reachedNoOne(e)) {
+            try { return frameNote(await reader(rec).client.getNote(p.id as string)); } catch (e2) { if ((e2 as { status?: number } | null)?.status === 404) return null; }
+          }
+          throw e;
+        }
       }
       case "vault.file": {
         const rec = vault(p.vault as string);
@@ -189,12 +203,13 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
     },
     event<E extends keyof Events>(event: E, data: Events[E]) { post({ pf: PF, event, data }); },
     /** The hub's answer to a read of `vault` (its path and query, readCache `onFresh`) differs from the copy: a read of a
-     *  note the frame made from the copy is told to it. */
+     *  note or query the frame made from the copy is told to it. */
     fresh(vault: string, read: string) {
       if (!readers.get(vault)?.reader.reads.has(read)) return;
       let id: string | null = null;
       try { id = new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id"); } catch { /* not a read of one note */ }
       if (id !== null) post({ pf: PF, event: "changed", data: { what: "note", vault, id } });
+      else post({ pf: PF, event: "changed", data: { what: "notes", vault } });
     },
   };
 }

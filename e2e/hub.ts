@@ -13,7 +13,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { newKey, pubOf } from "./keys";
 import { recordsFetch } from "../src/vault/records";
 import { isBuiltinType, reshape, typedOf, unshape } from "../src/vault/builtins";
@@ -27,7 +27,7 @@ export const MORE_VAULTS = [{ vault: "letters", applet: "Post", glyph: "✉" }, 
 export const NOT_GIVEN = "board";
 export type HubState = { origin: string; password: string; home: string; pid: number; token: string; vaultPort?: number };
 /** The person's key (a throwaway, made per run), and the org's hub. */
-export type State = HubState & { key: string; techne?: HubState };
+export type State = HubState & { key: string; techne?: HubState; appletsNeedAdmin?: boolean };
 
 const BIN = process.env.PARACHUTE_CORE || "parachute-core";
 /** PARACHUTE_CORE_FROM: an older core the hubs are made and seeded with first, then served by PARACHUTE_CORE on the same
@@ -70,13 +70,61 @@ const adminOf = (h: HubState, vault: string) => {
   return admins.get(key)!;
 };
 
+const plainObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const hasStr = (arr: unknown, target: string) => Array.isArray(arr) && arr.includes(target);
+const namesInChange = (x: unknown, target: string) =>
+  hasStr(x, target) || (plainObj(x) && (hasStr(x.add, target) || hasStr(x.remove, target)));
+
+/** Does a write payload create, retype or touch a `parachute/applet` (old or schema-34 shape)? */
+function writesAppletBody(b: unknown): boolean {
+  if (!plainObj(b)) return false;
+  if (namesInChange(b.types, "parachute/applet") || namesInChange(b.tags, "parachute/applet")) return true;
+  const fields = plainObj(b.fields) ? b.fields : plainObj(b.metadata) ? b.metadata : null;
+  if (namesInChange(b.tags, "applet") && fields && plainObj(fields.applet)) return true;
+  if (Array.isArray(b.records) && b.records.some(writesAppletBody)) return true;
+  if (Array.isArray(b.notes) && b.notes.some(writesAppletBody)) return true;
+  return false;
+}
+
+/** The e2e hub's own owner handle when `state` carries that hub's owner token; null for any custom, scoped or member token. */
+function ownerHandle(state: Pick<HubState, "origin" | "token">): HubState | null {
+  let saved: State | null = null;
+  try { saved = hubState(); } catch { /* globalSetup before first keep() */ }
+  const match = saved ? [saved, saved.techne].find((x) => x?.origin === state.origin) : undefined;
+  if (match) return state.token === match.token ? match : null;
+  return "home" in state ? state as HubState : null;
+}
+
+/** Whether an existing schema-34 record is a `parachute/applet`. */
+async function isExistingApplet(state: Pick<HubState, "origin" | "token">, vault: string, id: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(id)}?include_body=false`, { headers: { authorization: `Bearer ${state.token}` } });
+    if (!r.ok) return false;
+    const was = await r.json() as { types?: unknown };
+    return Array.isArray(was.types) && was.types.includes("parachute/applet");
+  } catch { return false; }
+}
+
 export async function api(state: Pick<HubState, "origin" | "token">, method: string, path: string, body?: unknown, vault = VAULT) {
   const v34 = await onV34(state, vault);
   // a spec's clean-up: on schema 34 removing one of Parachute's own records takes admin or the key that made it (core's
   // BUILTIN_CLASS_FORBIDDEN), and a spec's records are made by several keys, so it is done as the vault's admin
   // (a spec's own token for a vault, `{origin, token}`, is cleaned up as that hub's admin too)
   const h = "home" in state ? state as HubState : [hubState(), hubState().techne].find((x) => x?.origin === state.origin);
-  const token = v34 && method === "DELETE" && h ? adminOf(h, vault) : state.token;
+  let token = v34 && method === "DELETE" && h ? adminOf(h, vault) : state.token;
+  // core #317 (F-02): writing or changing a `parachute/applet` requires vault admin on schema 34+. Upgrade ONLY when
+  // `state` is the e2e hub's owner handle (never bypass a spec testing a custom, scoped, or member token).
+  if (v34 && (method === "POST" || method === "PATCH" || method === "PUT")) {
+    const owner = ownerHandle(state);
+    if (owner) {
+      let appletWrite = writesAppletBody(body);
+      if (!appletWrite && (method === "PATCH" || method === "PUT")) {
+        const m = /^(?:notes|records)\/([^/?#]+)/.exec(path);
+        if (m) appletWrite = await isExistingApplet(state, vault, decodeURIComponent(m[1]));
+      }
+      if (appletWrite) token = adminOf(owner, vault);
+    }
+  }
   const r = await (v34 ? turned : fetch)(`${state.origin}/vault/${vault}/api/${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   if (r.status >= 300) throw new Error(`${method} ${path}: ${r.status} ${text.slice(0, 200)}`);
@@ -183,9 +231,10 @@ export default async function globalSetup() {
       await api(state as State, "POST", "notes", { path, content: readFileSync(f, "utf8"), ...(path.startsWith("Recipes/") ? { tags: ["recipe"] } : {}) });
     }
     // the person's other vaults at home, each with an applet that says which vault it is in
+    const seedV34 = await onV34(state as State, VAULT);
     for (const m of MORE_VAULTS) {
       cli(state as State, ["vault", "create", m.vault, "--json", "--no-mirror"]);
-      await api({ origin: state.origin!, token: mintToken(`vault:${m.vault}:write`, state as State) }, "POST", "notes", { path: `Applets/${m.applet}`, extension: "html", tags: ["applet"],
+      await api({ origin: state.origin!, token: mintToken(`vault:${m.vault}:${seedV34 ? "admin" : "write"}`, state as State) }, "POST", "notes", { path: `Applets/${m.applet}`, extension: "html", tags: ["applet"],
         content: `<!doctype html><h1>${m.applet}</h1><p>In ${m.vault}.</p>`, metadata: { applet: { contract: 2, id: m.applet.toLowerCase(), name: m.applet, glyph: m.glyph, access: [] } } }, m.vault);
     }
     // the same key is the owner's at home, and a member's (read) at techne, where another vault isn't theirs
@@ -204,6 +253,8 @@ export default async function globalSetup() {
       if (typeof moved.schema_version !== "number" || moved.schema_version < 34) throw new Error(`the vaults weren't moved to schema 34 by ${BIN}: ${JSON.stringify(moved)}`);
       process.stdout.write(`e2e hubs: made with ${FROM}, served by ${BIN}: ${VAULT} at schema ${moved.schema_version}\n`);
     }
+    state.appletsNeedAdmin = await refusesWriteApplet(state as State);
+    keep();
   } catch (e) {
     await globalTeardown();
     throw e;
@@ -309,15 +360,25 @@ export async function record(state: Pick<HubState, "origin" | "token">, verb: "c
     }
     // on schema 34 an AI writes Parachute's own records as the hub's docs say: the built-in type, its fields at the top
     // level (src/vault/builtins.ts reshape, the app's own map); the answer read back in the old shape, as the app reads it
+    let appletWrite = false;
+    const owner = v34 ? ownerHandle(state) : null;
     if (v34 && (Array.isArray(args.tags) || Array.isArray(args.types)) && verb === "create") {
       const shaped = reshape({ types: args.types, tags: args.tags, fields: args.fields });
       args = { ...args, types: shaped.types, tags: shaped.tags, ...(args.fields !== undefined || shaped.types.length ? { fields: shaped.fields } : {}) };
-    } else if (v34 && verb === "update" && args.fields !== undefined && typeof args.id === "string") {
-      // a change's blob, flattened by the type of the record it changes
-      const was = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(args.id)}`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { types?: string[] };
-      args = { ...args, fields: reshape({ types: was.types ?? [], tags: [], fields: args.fields }).fields };
+      appletWrite = writesAppletBody(args);
+    } else if (v34 && verb === "update" && typeof args.id === "string") {
+      appletWrite = writesAppletBody(args);
+      if (args.fields !== undefined || (owner && !appletWrite)) {
+        // a change's blob, flattened by the type of the record it changes (and checks whether it is a parachute/applet)
+        // (a record not there, or not readable, is no applet: the call's own answer says what is wrong)
+        const was = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(args.id)}?include_body=false`, { headers: { authorization: `Bearer ${state.token}` } })
+          .then((r) => r.ok ? r.json() : {}, () => ({})) as { types?: string[] };
+        if (args.fields !== undefined) args = { ...args, fields: reshape({ types: was.types ?? [], tags: [], fields: args.fields }).fields };
+        if (Array.isArray(was.types) && was.types.includes("parachute/applet")) appletWrite = true;
+      }
     }
-    const r = v34 ? answerFrom34(await mcp(state, `${verb}-record`, args, vault)) : await mcp(state, `${verb}-record`, args, vault);
+    const callState = v34 && appletWrite && owner ? { ...state, token: adminOf(owner, vault) } : state;
+    const r = v34 ? answerFrom34(await mcp(callState, `${verb}-record`, args, vault)) : await mcp(callState, `${verb}-record`, args, vault);
     const { body, fields, ...rest } = r as Record<string, unknown>;
     return { ...rest, ...(body !== undefined ? { content: body } : {}), ...(fields !== undefined ? { metadata: fields } : {}) };
   }
@@ -345,7 +406,8 @@ export async function mcp(state: Pick<HubState, "origin" | "token">, tool: strin
 
 /** A key for an AI, as Sharing's Give an AI a key makes one (the hub's /account/keys, kind "agent"), so a hub that lists
  *  its writers names it an agent; a key `keys new` makes on the operator's command line is the person's own (kind
- *  person), which is no AI's. */
+ *  person), which is no AI's. Such a key is never admin, so on a hub where an applet takes admin (appletsNeedAdmin) it
+ *  can't make one: an AI that does is connected over OAuth (aiThatMakesApplets). */
 export async function aiKey(name: string): Promise<string> {
   const hub = hubState();
   const admin = cli(hub, ["auth", "mint-token", "--scope", `vault:${VAULT}:admin`, "--json"]).token as string;
@@ -354,6 +416,67 @@ export async function aiKey(name: string): Promise<string> {
   const b = await r.json() as { token?: string; secret?: string; key?: string }; const t = b.token ?? b.secret ?? b.key;
   if (typeof t === "string") return t;
   throw new Error(`no token in ${JSON.stringify(Object.keys(b))}`);
+}
+
+/** Does this core refuse an applet from a write key (core #317, F-02: making, changing or deleting a `parachute/applet`
+ *  takes whole-vault admin)? globalSetup asks once, by trying it, on the engine the specs run against. Where it does, a
+ *  spec that makes an applet with a key of its own makes it with admin; elsewhere with write, as before. */
+export async function appletsNeedAdmin(): Promise<boolean> {
+  return hubState().appletsNeedAdmin === true;
+}
+async function refusesWriteApplet(h: HubState): Promise<boolean> {
+  const id = `probe-${randomBytes(4).toString("hex")}`;
+  let made: { id: string } | null = null;
+  try {
+    made = await api({ origin: h.origin, token: mintToken(`vault:${VAULT}:write`, h) }, "POST", "notes", { path: `Applets/${id}`, extension: "html", tags: ["applet"],
+      content: "<h1>probe</h1>", metadata: { applet: { contract: 2, id, name: id, glyph: "✦", access: [] } } }) as { id: string };
+    return false;
+  } catch (e) {
+    if (/applet_needs_admin/.test(String(e))) return true;
+    throw e;
+  } finally {
+    if (made) await api(h, "DELETE", `notes/${made.id}`).catch(() => {});
+  }
+}
+
+/** An AI connected over OAuth as the person connects Claude, with whole-vault admin as the hub's applet recipe asks:
+ *  registered under `name`, approved with the person's hub sign-in (the page's context holds it). A hub that lists its
+ *  writers names it an app, under the name it registered. */
+export async function connectAi(page: { context(): { cookies(url: string): Promise<{ name: string; value: string }[]> } }, name: string): Promise<string> {
+  const hub = hubState();
+  const cookie = (await page.context().cookies(hub.origin)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const redirect = "https://claude.example/oauth/callback";
+  const reg = await (await fetch(`${hub.origin}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: name, redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) })).json() as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const params = { client_id: reg.client_id, redirect_uri: redirect, response_type: "code", code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256", scope: `vault:${VAULT}:read vault:${VAULT}:write vault:${VAULT}:admin`, state: randomBytes(8).toString("hex") };
+  const auth = await fetch(`${hub.origin}/oauth/authorize?${new URLSearchParams(params)}`, { redirect: "manual", headers: { cookie } });
+  let location = auth.headers.get("location");
+  if (auth.status !== 302) {
+    const html = await auth.text();
+    if (!html.includes('value="consent"')) throw new Error(`no consent page for ${name}: ${auth.status} ${html.slice(0, 200)}`);
+    const csrf = auth.headers.getSetCookie().find((c) => c.startsWith("parachute_hub_csrf="))?.split(";")[0].slice("parachute_hub_csrf=".length) ?? "";
+    // no granted_scope boxes posted: the person approves everything asked
+    const consent = await fetch(`${hub.origin}/oauth/authorize`, { method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${cookie}; parachute_hub_csrf=${csrf}`, origin: hub.origin },
+      body: new URLSearchParams({ ...params, __action: "consent", __csrf: /name="__csrf"\s+value="([^"]+)"/.exec(html)?.[1] ?? csrf, approve: "yes", vault_pick: VAULT }) });
+    if (consent.status !== 302) throw new Error(`the person's Approve for ${name}: ${consent.status}`);
+    location = consent.headers.get("location");
+  }
+  const code = new URL(location ?? "about:blank").searchParams.get("code");
+  if (!code) throw new Error(`no code for ${name}: ${location}`);
+  const tok = await fetch(`${hub.origin}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier }) });
+  const j = await tok.json() as { access_token?: string; scope?: string };
+  if (!j.access_token) throw new Error(`no token for ${name}: ${JSON.stringify(j).slice(0, 200)}`);
+  return j.access_token;
+}
+
+/** The person's AI, able to make an applet on this hub: a Give an AI a key key (write) where that is enough, else
+ *  connected over OAuth with admin (connectAi). */
+export async function aiThatMakesApplets(page: Parameters<typeof connectAi>[0], name: string): Promise<string> {
+  return (await appletsNeedAdmin()) ? connectAi(page, name) : aiKey(name);
 }
 /** Does the e2e vault list its writers (core's GET /api/writers, T-476)? A released core (0.8.0, 0.9.0-pre.2) doesn't,
  *  nor makes a key of kind agent: a spec about what the person's AI made skips there (E2E_CORE_WRITERS=1: never). */
