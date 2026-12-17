@@ -45,7 +45,7 @@ test("one tap records with its time and shape, and the app says so on its own li
   await page.setViewportSize({ width: viewport.width, height: Math.round(viewport.height * 0.5) });
   await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
   const band = () => page.evaluate(() => {
-    const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0)!;
+    const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0 && !el.closest("[data-kept-hidden], [hidden]"))!;
     return document.querySelector(".recording-line")!.getBoundingClientRect().top - frame.getBoundingClientRect().bottom;
   });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), "the page doesn't scroll").toBeLessThanOrEqual(0);
