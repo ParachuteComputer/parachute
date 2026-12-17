@@ -26,10 +26,10 @@ type Row = { key: "approvals" | "code" | "join"; label: string; note: (l: Level,
 const ROWS: Row[] = [
   { key: "approvals", label: "Approval cards", choices: ["none", "unlock", "passcode"],
     note: (l, pin) => l === "none"
-      ? `Your agent's routine requests go through with a tap. Powerful ones still ask ${asksOf("unlock", pin)}.`
+      ? `Your agent's routine approval cards go through with a tap. Powerful ones still ask ${asksOf("unlock", pin)}.`
       : l === "unlock" && !pin
-        ? "Your agent's requests ask your unlock. After one, routine requests in that applet go through for 5 minutes, until the screen locks."
-        : `Your agent's requests ask ${asksOf(l, pin)}, every time.` },
+        ? "Your agent's approval cards ask your unlock. After one, routine cards in that applet go through for 5 minutes, until the screen locks."
+        : `Your agent's approval cards ask ${asksOf(l, pin)}, every time.` },
   { key: "code", label: "Approving an applet's code", choices: ["unlock", "passcode"],
     note: (l, pin) => `New or changed applet code asks ${asksOf(l, pin)}${pin ? ", every time" : ""}.` },
   { key: "join", label: "Joining a network", choices: ["none", "unlock", "passcode"],
