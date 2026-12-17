@@ -179,7 +179,7 @@ describe("makeMine admin step-up (T-685 / core #317)", () => {
     vi.stubGlobal("fetch", hub.fetchImpl);
 
     await expect(makeMine("vault")).rejects.toSatisfy(
-      (e: unknown) => e instanceof MakeMineNeedsAdminError && e.vault === VAULT && !e.given,
+      (e: unknown) => e instanceof MakeMineNeedsAdminError && e.vault === VAULT,
     );
 
     // Every helper file written before the applet 403 was rolled back
@@ -241,18 +241,26 @@ describe("makeMine admin step-up (T-685 / core #317)", () => {
     expect(hub.deleted).toHaveLength(expectedFiles.length);
   });
 
-  it("a permission given without admin (unticked on the hub's page) asks again, saying so", async () => {
-    // the hub takes only some other admin: the held one is refused with applet_needs_admin
-    const hub = fakeHub({ requireAdminForApplet: true, adminToken: "some-other-admin" });
-    vi.stubGlobal("fetch", hub.fetchImpl);
+  it("a refusal of the admin held other than for the applet is said plainly, and the admin ends", async () => {
+    const hub = fakeHub({ requireAdminForApplet: true, adminToken: ADMIN_TOK });
+    const plain = hub.fetchImpl;
+    // the hub refuses this admin for another reason (a token for another vault)
+    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get("authorization");
+      if ((init?.method ?? "GET").toUpperCase() === "POST" && auth === `Bearer ${ADMIN_TOK}` && String(input).includes("/api/records"))
+        return Response.json({ error: "Forbidden", error_type: "vault_scope_mismatch", message: "not this vault" }, { status: 403 });
+      return plain(input, init);
+    }) as typeof fetch);
 
     holdManage(
       { issuer: ORIGIN, clientId: "client-1", revocationEndpoint: `${ORIGIN}/oauth/revoke`, applet: MAKE_MINE_MANAGE },
-      { access_token: ADMIN_TOK, refresh_token: ADMIN_REF, expires_in: 900, token_type: "bearer", scope: `vault:${VAULT}:write` as never },
+      { access_token: ADMIN_TOK, refresh_token: ADMIN_REF, expires_in: 900, token_type: "bearer", scope: `vault:${VAULT}:admin` as never },
       VAULT,
     );
 
-    await expect(makeMine("capture")).rejects.toSatisfy((e: unknown) => e instanceof MakeMineNeedsAdminError && e.given);
+    const err = await makeMine("capture").catch((e: unknown) => e) as Error;
+    expect(err).not.toBeInstanceOf(MakeMineNeedsAdminError);
+    expect(err.message).toBe(`Your Parachute didn't take the copy in ${VAULT}. Nothing was copied.`);
     expect(manageHeld(home, MAKE_MINE_MANAGE)).toBeNull();
   });
 

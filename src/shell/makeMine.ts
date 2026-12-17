@@ -15,6 +15,7 @@ import { endManageFor, manageHeld } from "../vault/manage";
 import { markWritten } from "../vault/readCache";
 import { recordsFetch } from "../vault/records";
 import { askManage } from "../vault/signInFlow";
+import { MAKE_MINE_MANAGE } from "../vault/oauth";
 import { vaultUrlOf, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { homeFace, isAppPlace, type BarEntry } from "./bundles";
@@ -22,19 +23,16 @@ import { find, NEW_PERSON_WRITES, newPersonView, openBundleNow, placeFor, swapOn
 import { homeVault } from "./frameSource";
 import { chooseStart, forgetStart } from "./start";
 
-/** Identifier for the temporary managing sign-in requested by Make it mine (never usable by any applet). */
-export const MAKE_MINE_MANAGE = "shell:make-mine";
+export { MAKE_MINE_MANAGE };
 
-/** Thrown when the hub wants the home's admin (`applet_needs_admin`) to write the copy. `given`: a permission was held
- *  and the hub still asked (approved on its page without admin ticked), so the sheet says to tick it. */
+/** Thrown when the hub wants the home's admin (`applet_needs_admin`) to write the copy: the sheet asks for it. (A
+ *  permission given without admin never comes back as one: the hub's return refuses it, vault/oauth.ts.) */
 export class MakeMineNeedsAdminError extends Error {
   readonly vault: string;
-  readonly given: boolean;
-  constructor(vault: string, given = false) {
+  constructor(vault: string) {
     super(`Making this applet yours needs temporary admin permission on ${vault}.`);
     this.name = "MakeMineNeedsAdminError";
     this.vault = vault;
-    this.given = given;
   }
 }
 
@@ -120,10 +118,11 @@ async function copyAndPlace(name: OfficialName): Promise<{ vault: string; noteId
       made = { id: (await writer.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
     } catch (e) {
       for (const id of wrote) await writer.deleteNote(id).catch(() => c.deleteNote(id)).catch(() => {});
-      // the hub asks for admin: the sheet's step. With a permission held, one the hub no longer takes (401) is asked
-      // again; one it took that still isn't admin (approved with admin unticked) is asked again, saying to tick it
-      if (isAppletNeedsAdmin(e)) throw new MakeMineNeedsAdminError(home.vault, !!held);
-      if (held && (e as { status?: unknown } | null)?.status === 401) throw new MakeMineNeedsAdminError(home.vault);
+      // the hub asks for admin: the sheet's step (again, when the one held is no longer taken: 401). Any other refusal
+      // of the admin held is said plainly, not in the client's words
+      const status = (e as { status?: unknown } | null)?.status;
+      if (isAppletNeedsAdmin(e) || (held && status === 401)) throw new MakeMineNeedsAdminError(home.vault);
+      if (held && status === 403) throw new Error(`Your Parachute didn't take the copy in ${home.vault}. Nothing was copied.`);
       throw e;
     } finally {
       if (held) markWritten(home.key);

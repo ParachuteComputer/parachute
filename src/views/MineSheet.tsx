@@ -15,8 +15,7 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
   onDone: (to: { vault: string; noteId: string } | null) => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // the hub wants admin for the copy; "unticked": it was given once without it
-  const [needsAdmin, setNeedsAdmin] = useState<false | "ask" | "unticked">(false);
+  const [needsAdmin, setNeedsAdmin] = useState(false);
   // back from the hub with the admin asked for: the next tap finishes (it lasts that one tap, makeMine.ts)
   const [held, setHeld] = useState(() => !back && hasMakeMineManage());
   // the sheet gone any way at all (not only Not now): the admin it asked for goes too. A microtask later, so React's
@@ -26,6 +25,12 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
     openSheets++;
     return () => { openSheets--; queueMicrotask(() => { if (!openSheets) endMakeMineManage(); }); };
   }, [back]);
+  // Back from the hub's page to this one kept in the browser's cache: the sheet answers again
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false); };
+    addEventListener("pageshow", shown);
+    return () => removeEventListener("pageshow", shown);
+  }, []);
   const ready = held && !needsAdmin;
   const face = officialFace(which);
   // not while a write is on its way: the admin it writes with would end under it
@@ -41,7 +46,7 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
     (back ? goBack(which, back).then(() => null) : makeMine(which)).then(onDone, (err: unknown) => {
       setHeld(false);
       if (!back && err instanceof MakeMineNeedsAdminError) {
-        setNeedsAdmin(err.given ? "unticked" : "ask");
+        setNeedsAdmin(true);
         setBusy(false);
         return;
       }
@@ -52,7 +57,7 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
   const confirmAdmin = (e: React.MouseEvent) => {
     if (!e.isTrusted || busy) return;
     setBusy(true); setError("");
-    startMakeMineManage(which).then((to) => goTo(to), (err: unknown) => {
+    startMakeMineManage(which).then((to) => goTo(to)).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Your Parachute didn't answer.");
       setBusy(false);
     });
@@ -66,7 +71,7 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
           : needsAdmin
             ? <>
               <p>Making {face.name} yours adds an applet to {vaultName}, which needs temporary admin permission on your Parachute.</p>
-              <p className="quiet">{needsAdmin === "unticked" ? "The permission came back without admin. Confirm again, and tick admin on your Parachute's page." : "Nothing was copied yet. After you confirm on your Parachute, tap Make it mine again."}</p>
+              <p className="quiet">Nothing was copied yet. On your Parachute's page, tick admin for {vaultName}; then tap Make it mine again here.</p>
             </>
             : <>
               <p>A copy goes into {vaultName} as your own applet. You and your AI can change it. Yours stops following Parachute's updates. You'll be told when theirs is newer, and you can go back any time. It starts on your main vault alone, as a new applet does: give it more from its menu.</p>

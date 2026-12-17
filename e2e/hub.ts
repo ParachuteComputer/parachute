@@ -370,7 +370,9 @@ export async function record(state: Pick<HubState, "origin" | "token">, verb: "c
       appletWrite = writesAppletBody(args);
       if (args.fields !== undefined || (owner && !appletWrite)) {
         // a change's blob, flattened by the type of the record it changes (and checks whether it is a parachute/applet)
-        const was = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(args.id)}?include_body=false`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { types?: string[] };
+        // (a record not there, or not readable, is no applet: the call's own answer says what is wrong)
+        const was = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(args.id)}?include_body=false`, { headers: { authorization: `Bearer ${state.token}` } })
+          .then((r) => r.ok ? r.json() : {}, () => ({})) as { types?: string[] };
         if (args.fields !== undefined) args = { ...args, fields: reshape({ types: was.types ?? [], tags: [], fields: args.fields }).fields };
         if (Array.isArray(was.types) && was.types.includes("parachute/applet")) appletWrite = true;
       }
