@@ -14,7 +14,7 @@
 // reason: core 0.8 has no record tools). Then the same applet address, written in a note, is tapped inside the app
 // and opens the applet.
 import { expect, test, type Page } from "./test";
-import { api, hubState, mcp, VAULT } from "./hub";
+import { api, appletsNeedAdmin, hubState, mcp, mintToken, VAULT } from "./hub";
 import { expectInVault } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -33,11 +33,14 @@ type Reply = { id: string; link?: string; open_in?: { applet: string; link: stri
 test("an AI's links open what they name: an applet, a record in Vault, a record in the applet; and an applet's address tapped inside the app", async ({ page }) => {
   const hub = hubState();
   const made: string[] = [];
+  // an applet is changed with admin where the hub asks it (core #317)
+  const admin = (await appletsNeedAdmin()) ? { ...hub, token: mintToken(`vault:${VAULT}:admin`) } : hub;
   // made over REST (every hub has it), then changed over MCP, whose reply is what an AI reads
   const create = async (note: Record<string, unknown>, change = "\n"): Promise<Reply> => {
     const { id } = await api(hub, "POST", "notes", note) as { id: string };
     made.push(id);
-    const said = await mcp(hub, "update-note", { id, append: change }) as Reply;
+    const isApplet = Array.isArray(note.tags) && note.tags.includes("applet");
+    const said = await mcp(isApplet ? admin : hub, "update-note", { id, append: change }) as Reply;
     return { ...said, id };
   };
   try {
