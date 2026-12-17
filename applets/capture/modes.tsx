@@ -423,8 +423,8 @@ export function modeOfRecord(
   return best?.mode ?? null;
 }
 
-/** Computes the exact tag and type additions/removals when moving a note from `fromMode` to `toMode`,
- *  resolving types vs tags against `vaultTypes`, cleaning up stale graduated labels, and preserving unrelated user tags/types. */
+/** Computes the exact tag and type additions/removals when moving a note from `fromMode` to `toMode`, resolving types vs
+ *  tags against `vaultTypes`: takes off the old mode's labels (as a type or a tag) and keeps the person's own. */
 export function computeModeSwap(
   rec: { types?: readonly string[]; tags?: readonly string[] },
   fromMode: CaptureMode | null,
@@ -436,19 +436,29 @@ export function computeModeSwap(
   const to = resolveModeLabels(toMode, vaultTypes);
   const from = fromMode ? resolveModeLabels(fromMode, vaultTypes) : { types: [], tags: [] };
 
-  // (what is taken off is matched exactly, so a person's own `Brainstorm` stays when the mode's `brainstorm` goes; a name
-  // the target mode sends as a type is never taken off as a tag: the hub holds one kind per name, and the host would
-  // send that removal as the type's own, undoing the add)
-  const fromAll = new Set([...(fromMode?.tags ?? []), ...(fromMode?.type ? [fromMode.type] : []), ...from.tags, ...from.types]);
+  // (what is taken off is the old mode's own label as the note has it: the exact name where it has that, else the one
+  // differing only in case, so a person's own `Brainstorm` stays beside the mode's `brainstorm`. A name the target mode
+  // sends as a type is never taken off as a tag: the hub holds one kind per name, so the note's tag is that type, and
+  // the host would send the removal as the type's own, undoing the add)
+  const fromAll = [...new Set([...(fromMode?.tags ?? []), ...(fromMode?.type ? [fromMode.type] : []), ...from.tags, ...from.types])];
+  const theirs = (has: readonly string[]) => {
+    const out = new Set<string>();
+    for (const l of fromAll) {
+      if (has.includes(l)) out.add(l);
+      else for (const h of has) if (h.toLowerCase() === l.toLowerCase()) out.add(h);
+    }
+    return out;
+  };
+  const oldTypes = theirs(hasTypes), oldTags = theirs(hasTags);
   const toTypesLower = new Set(to.types.map((x) => x.toLowerCase()));
   const toTagsLower = new Set(to.tags.map((x) => x.toLowerCase()));
   const hasTypesLower = new Set(hasTypes.map((x) => x.toLowerCase()));
   const hasTagsLower = new Set(hasTags.map((x) => x.toLowerCase()));
 
   const addTypes = to.types.filter((t) => !hasTypesLower.has(t.toLowerCase()));
-  const removeTypes = hasTypes.filter((t) => fromAll.has(t) && !toTypesLower.has(t.toLowerCase()) && !toTagsLower.has(t.toLowerCase()));
+  const removeTypes = hasTypes.filter((t) => oldTypes.has(t) && !toTypesLower.has(t.toLowerCase()) && !toTagsLower.has(t.toLowerCase()));
   const addTags = to.tags.filter((t) => !hasTagsLower.has(t.toLowerCase()));
-  const removeTags = hasTags.filter((t) => fromAll.has(t) && !toTagsLower.has(t.toLowerCase()) && !toTypesLower.has(t.toLowerCase()));
+  const removeTags = hasTags.filter((t) => oldTags.has(t) && !toTagsLower.has(t.toLowerCase()) && !toTypesLower.has(t.toLowerCase()));
   return { addTags, removeTags, addTypes, removeTypes };
 }
 

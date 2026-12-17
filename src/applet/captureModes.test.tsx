@@ -711,6 +711,10 @@ describe("Capture types vs tags resolution (T-685)", () => {
     expect(computeModeSwap({ types: [], tags: ["journal", "keep-me"] }, inbox, journal, vaultTypes))
       .toEqual({ addTags: [], removeTags: [], addTypes: ["journal"], removeTypes: [] });
 
+    // The old mode's type kept by the vault in another case is still taken off (vault types not loaded at the move)
+    expect(computeModeSwap({ types: ["Journal"], tags: [] }, { ...journal, tags: [], type: "journal" }, brainstorm, []))
+      .toEqual({ addTags: ["brainstorm"], removeTags: [], addTypes: [], removeTypes: ["Journal"] });
+
     // A person's own tag that differs from the mode's only in case stays
     expect(computeModeSwap({ types: [], tags: ["brainstorm", "Brainstorm"] }, brainstorm, inbox, vaultTypes))
       .toEqual({ addTags: [], removeTags: ["brainstorm"], addTypes: [], removeTypes: [] });

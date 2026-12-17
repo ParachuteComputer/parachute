@@ -480,7 +480,7 @@ export default function Capture() {
       return ctx.modes.find((m) => {
         if (m.id === "inbox") return false;
         const { types: mTypes, tags: mTags } = resolveModeLabels(m, vaultTypesRef.current);
-        return (mTypes.length > 0 && mTypes.some((t) => rLabels.has(t.toLowerCase())))
+        return (mTypes.length > 0 && mTypes.every((t) => rLabels.has(t.toLowerCase())))
           || (mTags.length > 0 && mTags.every((t) => rLabels.has(t.toLowerCase())));
       });
     };
