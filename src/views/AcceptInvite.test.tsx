@@ -6,6 +6,9 @@ import { MemoryRouter } from "react-router";
 import AcceptInvite from "./AcceptInvite";
 import { saveVault } from "../vault/store";
 import { forgetWhoseCache, setWhose } from "../vault/whose";
+import * as sharing from "../vault/sharing";
+import * as signInFlow from "../vault/signInFlow";
+import * as hubPage from "../vault/hubPage";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
@@ -156,5 +159,50 @@ describe("AcceptInvite polish (P1-6)", () => {
     await screen.findByRole("alert");
     const openLink = screen.getByRole("link", { name: "Already joined? Open Parachute" });
     expect(openLink.getAttribute("href")).toBe("/");
+  });
+});
+
+describe("AcceptInvite multi-vault hub target (NEW-4)", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    forgetWhoseCache();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("passes invite.vault to startSignIn when accepting a link invite on a multi-vault hub", async () => {
+    const hub = "https://alice.example";
+    const inviteCode = "B".repeat(43);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === `${hub}/account/invites/look`) {
+        return Response.json({ vault: "studio", from: "Alice", name: "Bob", can: "write", expires_at: "2026-12-20T00:00:00Z" });
+      }
+      return new Response(null, { status: 404 });
+    }));
+    const acceptSpy = vi.spyOn(sharing, "acceptWithKey").mockResolvedValue({
+      vault: "studio",
+      from: "Alice",
+      name: "Bob",
+      can: "write",
+      expires_at: "2026-12-20T00:00:00Z",
+    });
+    const signInSpy = vi.spyOn(signInFlow, "startSignIn").mockResolvedValue({ go: `${hub}/oauth/authorize?vault=studio` });
+    const goToSpy = vi.spyOn(hubPage, "goTo").mockResolvedValue();
+
+    render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
+    const input = screen.getByLabelText(/The invite link/i);
+    fireEvent.change(input, { target: { value: `${hub}/invite#${inviteCode}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the invite" }));
+
+    const acceptBtn = await screen.findByRole("button", { name: "Accept" });
+    fireEvent.click(acceptBtn);
+
+    await vi.waitFor(() => expect(goToSpy).toHaveBeenCalledWith(`${hub}/oauth/authorize?vault=studio`));
+    expect(acceptSpy).toHaveBeenCalledWith(hub, inviteCode);
+    expect(signInSpy).toHaveBeenCalledWith(hub, "theirs", false, "studio");
   });
 });

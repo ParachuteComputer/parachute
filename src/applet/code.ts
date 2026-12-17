@@ -6,6 +6,7 @@
 // The code's hash is what "allowed" and "changed since" are judged on: of the content as written, and for TSX/JSX of its
 // kind too, so the same bytes run another way (an extension changed, nothing else) ask again (`codeHash`).
 
+import { transform } from "sucrase";
 import { sha256Hex } from "./needs.ts";
 import { scanImports, stringsAfter } from "./imports.ts";
 import { withoutComments } from "../kit/conformance.ts";
@@ -48,9 +49,10 @@ export const codeHash = async (kind: CodeKind, source: string): Promise<string> 
 
 export type Compiled = { ok: true; js: string } | { ok: false; error: string };
 
-/** Turn one TSX or JSX module into CommonJS that the frame's loader runs. Pure but for the lazy import of sucrase. */
+/** Turn one TSX or JSX module into CommonJS that the frame's loader runs. Sucrase is in the app's own bundle, never a
+ *  chunk fetched later, so this works offline (a lazy chunk missed offline once blanked the screen, T-679 NEW-1); a
+ *  failure resolves to `{ ok: false, error }`, never a rejection. */
 export async function transpile(source: string, kind: "tsx" | "jsx"): Promise<Compiled> {
-  const { transform } = await import("sucrase");
   try {
     const out = transform(source, {
       transforms: kind === "tsx" ? ["typescript", "jsx", "imports"] : ["jsx", "imports"],
