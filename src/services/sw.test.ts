@@ -282,6 +282,13 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
     expect(tab.navigate).toHaveBeenCalledWith(`${sw.origin}/old`);
   });
 
+  it("never keeps a redirected page as the shell (Chrome won't answer a page load with it)", async () => {
+    const sw = createSwHarness();
+    sw.fetchMock.mockImplementation(async () => Object.assign(makeResponse('<meta name="parachute-shell" content="1">', { contentType: "text/html" }), { redirected: true }));
+    await sw.dispatch("install");
+    expect(sw.store.get("parachute-shell-v1")?.has("/") ?? false).toBe(false);
+  });
+
   it("serves /assets/* cache-first and caches fresh 200 basic responses on miss", async () => {
     const sw = createSwHarness();
     sw.fetchMock.mockResolvedValueOnce(makeResponse("export const x = 1;", { contentType: "text/javascript" }));
@@ -343,6 +350,7 @@ describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)
       app_badge: 3,
     };
 
+    await sw.dispatch("message", { data: { type: "SET_DETAIL", detail: "preview" } });
     await sw.dispatch("push", { data: { json: () => payload, text: () => JSON.stringify(payload) } });
     expect(sw.shownNotifications).toEqual([
       {
@@ -394,6 +402,13 @@ describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)
       body: "World",
       at: "/v/hub%23kitchen/n/n1",
     };
+    // nothing kept of the device's choice (site data cleared): the app's default, Sender only, never more
+    await sw.dispatch("push", { data: { json: () => noticeEnv, text: () => "" } });
+    expect(sw.shownNotifications.at(-1)).toEqual({
+      title: "Mail · kitchen",
+      options: { body: "Hello", tag: "sub1/thr1", data: { url: "/v/hub%23kitchen/n/n1" } },
+    });
+    await sw.dispatch("message", { data: { type: "SET_DETAIL", detail: "preview" } });
     await sw.dispatch("push", { data: { json: () => noticeEnv, text: () => "" } });
     expect(sw.shownNotifications.at(-1)).toEqual({
       title: "Mail · kitchen",
@@ -432,6 +447,14 @@ describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)
     expect(client.postMessage).toHaveBeenCalledWith({ type: "OPEN", path: "/v/hub%23uni/n/note42" });
     expect(client.focus).toHaveBeenCalledTimes(1);
     expect(sw.openWindow).not.toHaveBeenCalled();
+
+    // a host's own page on this origin (its console) isn't the app: a tap opens the app in a window of its own
+    sw.windowClients.length = 0;
+    const consoleTab = { url: `${sw.origin}/console/users`, focused: true, visibilityState: "visible", focus: vi.fn(async () => {}), navigate: vi.fn(), postMessage: vi.fn() };
+    sw.windowClients.push(consoleTab);
+    await sw.dispatch("notificationclick", { notification: { close: vi.fn(), data: { url: "/v/hub%23uni/n/note42" } } });
+    expect(consoleTab.postMessage).not.toHaveBeenCalled();
+    expect(sw.openWindow).toHaveBeenCalledWith(`${sw.origin}/v/hub%23uni/n/note42`);
 
     // Unsafe external URLs never leave Parachute's origin
     sw.windowClients.length = 0;

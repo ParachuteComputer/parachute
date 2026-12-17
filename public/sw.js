@@ -58,7 +58,8 @@ function isShellMetaPath(pathname) {
 }
 
 function isCacheableResponse(res) {
-  return Boolean(res && res.ok && res.status === 200 && res.type === "basic");
+  // (a redirected answer can't answer a page load later: Chrome refuses it)
+  return Boolean(res && res.ok && res.status === 200 && res.type === "basic" && !res.redirected);
 }
 
 /** A hashed build file: never an HTML page (a host answers a missing file with index.html, status 200). */
@@ -397,7 +398,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       const origin = self.location.origin;
-      const localDetail = await readStoredDetail();
+      // nothing kept (site data cleared): the app's own default, never more
+      const localDetail = (await readStoredDetail()) || "sender";
       const { json, text } = parsePushData(event);
 
       let title = "Parachute";
@@ -441,7 +443,7 @@ self.addEventListener("push", (event) => {
             }
           } else if (json.kind === "test") {
             const fromName = json.from && typeof json.from === "object" ? plainText(json.from.name, 64) : "";
-            title = fromName || "Parachute";
+            title = localDetail === "none" ? "Parachute" : (fromName || "Parachute");
             body = "Test notification";
             tag = `test:${typeof json.id === "string" ? json.id : "test"}`;
           } else {
@@ -449,7 +451,7 @@ self.addEventListener("push", (event) => {
             const fromName = fromObj ? plainText(fromObj.name, 64) : "";
             const fromVault = fromObj ? plainText(fromObj.vault, 64) : "";
             const frame = fromName ? (fromVault ? `${fromName} · ${fromVault}` : fromName) : "Parachute";
-            const effectiveDetail = localDetail || "preview";
+            const effectiveDetail = localDetail;
             if (effectiveDetail === "none") {
               title = "Parachute";
               body = "Something new";
@@ -500,9 +502,11 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     (async () => {
       const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // the app's own tabs only: a host page on this origin (its console, a sign-in) can't go there
       const sameOrigin = wins.filter((w) => {
         try {
-          return new URL(w.url).origin === self.location.origin;
+          const u = new URL(w.url);
+          return u.origin === self.location.origin && !isNeverCachePath(u.pathname);
         } catch {
           return false;
         }

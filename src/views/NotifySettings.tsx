@@ -133,10 +133,13 @@ export function BrowserPush() {
       setCap(detectWebPushCapability());
       if (!res.ok) {
         setError(res.error);
-      } else if (res.failed.length) {
-        setStatus(`Turned on for ${res.registered.map(hostOf).join(", ")}. Couldn't register with ${res.failed.map((f) => `${hostOf(f.origin)} (${f.why})`).join(", ")}.`);
-      } else if (res.skipped.length) {
-        setStatus(`Turned on for ${res.registered.map(hostOf).join(", ")}.`);
+      } else {
+        const lines = [
+          ...(res.failed.length ? [`Couldn't register with ${res.failed.map((f) => `${hostOf(f.origin)} (${f.why})`).join(", ")}.`] : []),
+          // a browser's subscription holds one push key
+          ...(res.skipped.length ? [`Not for ${res.skipped.map(hostOf).join(", ")}: it uses another push key.`] : []),
+        ];
+        if (lines.length) setStatus(`Turned on for ${res.registered.map(hostOf).join(", ")}. ${lines.join(" ")}`);
       }
     } catch (e) {
       setError(said(e));
@@ -218,7 +221,7 @@ export function BrowserPush() {
           {isOn && (
             <div aria-label="Senders">
               {registeredHomes.map((h) => {
-                const line = browserTestLine(tests[h.origin], wp.lastHeardAt, Date.now());
+                const line = browserTestLine(tests[h.origin], undefined, Date.now());
                 return (
                   <div key={h.origin}>
                     <div className="row-buttons">
@@ -231,6 +234,8 @@ export function BrowserPush() {
                   </div>
                 );
               })}
+              {/* one browser, one subscription: when it last heard is this device's, not a sender's */}
+              {wp.lastHeardAt ? <p className="small quiet">{browserTestLine(undefined, wp.lastHeardAt, Date.now())}</p> : null}
             </div>
           )}
         </>
@@ -330,7 +335,7 @@ export function MyDevices() {
             <span className="small quiet"> · {d.last_ok_at ? `last reached ${agoMs(Date.now() - d.last_ok_at)}` : d.fail_count ? "not reached" : "not sent to yet"}{homes.length > 1 ? ` · ${hostOf(h.origin)}` : ""}</span></span>
           <button type="button" className="quiet-button" onClick={() => void signOut(h, d)}>Sign out that device</button>
         </li>))}</ul>
-        : <p className="small quiet">{unknown.length === homes.length ? "Your Parachute didn't say which devices it sends to." : "No device gets notifications from your Parachute yet. A phone with a push service signs itself up."}</p>}
+        : <p className="small quiet">{unknown.length === homes.length ? "Your Parachute didn't say which devices it sends to." : "No device gets notifications from your Parachute yet. A phone with a push service signs itself up; a browser, when you turn them on there."}</p>}
       {unknown.length > 0 && all.length > 0 && <p className="small quiet">{unknown.map((h) => hostOf(h.origin)).join(", ")} didn't say.</p>}
       {said && <p className="small" role="status">{said}</p>}
     </section>

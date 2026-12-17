@@ -333,6 +333,45 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(hubsKept(storage).map((k) => k.origin)).toEqual([b]);
   });
 
+  it("runs one at a time: two syncs at once leave no device behind at the hub", async () => {
+    const { env, storage, calls, handlers } = baseEnv();
+    await enableWebPush(env);
+    let n = 1;
+    handlers["POST /account/push/devices"] = () => Response.json({ id: `webdev${++n}` });
+    calls.length = 0;
+    await Promise.all([syncWebPush({ ...env, force: true }), syncWebPush({ ...env, force: true })]);
+    // every id the hub gave is either the one kept or taken off again: none left sending twice
+    const kept = hubsKept(storage).map((k) => k.id);
+    const given = ["webdev2", "webdev3"];
+    const deleted = calls.filter((c) => c.method === "DELETE").map((c) => c.path.split("/").pop());
+    expect(kept).toHaveLength(1);
+    for (const id of given) expect(kept.includes(id) || deleted.includes(id), id).toBe(true);
+  });
+
+  it("a hub that can't be reached just now keeps the subscription it holds", async () => {
+    const a = "https://a.example", b = "https://b.example";
+    localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${a} kitchen`]: "mine", [`${b} kitchen`]: "mine" }, ask: [] }));
+    const held = makeFakeSub("https://push.browser.example/sub/held", VAPID);
+    const sw = makeFakeSw(held);
+    const storage = makeMemStorage();
+    keepHubs([{ origin: a, id: "devA", endpoint: held.endpoint, hash: "h", at: 1, key: { key_id: "k1", vapid: VAPID } }], storage);
+    const fetchFn: HubFetch = async (r, path) => {
+      const o = new URL(r.issuer).origin;
+      if (path === "/account/push/key") return o === a ? new Response("", { status: 503 }) : Response.json({ key_id: "k2", vapid: VAPID_2 });
+      return Response.json({ id: "devB" });
+    };
+    const env: WebPushEnv = {
+      inShell: () => false, isSecureContext: true, userAgent: "Chrome", hasServiceWorker: true, hasPushManager: true,
+      notification: { permission: "granted", requestPermission: async () => "granted" },
+      ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => [rec(a), rec(b)], storage, now: () => 10_000, label: () => "x",
+    };
+    storage.setItem("parachute.push.web.v1", JSON.stringify({ enabled: true }));
+    await syncWebPush(env);
+    expect(held.unsubscribed).toBe(false);
+    expect(sw.subscribe).not.toHaveBeenCalled();
+    expect(hubsKept(storage).map((k) => k.origin)).toEqual([a]);
+  });
+
   it("degrades gracefully when permission is denied, hub returns 404 (no push), or hub returns shell_required", async () => {
     const denied = baseEnv();
     denied.setPerm("denied");

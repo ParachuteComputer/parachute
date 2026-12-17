@@ -84,8 +84,10 @@ function wireOpen(sw: Pick<ServiceWorkerContainer, "addEventListener"> | undefin
   if (openWired || !sw || typeof sw.addEventListener !== "function") return;
   openWired = true;
   sw.addEventListener("message", (event: MessageEvent) => {
-    const d = event.data as { type?: unknown; path?: unknown } | null;
+    const d = event.data as { type?: unknown; path?: unknown; at?: unknown } | null;
     if (d?.type === "OPEN" && typeof d.path === "string") openFromNotification(d.path);
+    // (webPush.ts loads on its own: this runs at every start, notifications on or not)
+    if (d?.type === "PUSH_RECEIVED") void import("./webPush").then((w) => w.notePushHeard(d.at)).catch(() => {});
   });
 }
 
@@ -121,7 +123,8 @@ export function registerServiceWorker(opts: SwRegisterOptions = {}): Promise<Ser
 
   // Memoize only for the default (non-injected) singleton path
   if (!opts.env) {
-    inflight ??= run();
+    // a registration that failed (offline at the start) is tried again by the next call
+    inflight ??= run().then((reg) => { if (!reg) inflight = null; return reg; });
     return inflight;
   }
   return run();
@@ -139,10 +142,16 @@ export async function ensureServiceWorker(opts: SwRegisterOptions = {}): Promise
     const existing = typeof sw.getRegistration === "function" ? await sw.getRegistration("/") : undefined;
     const reg = existing ?? await registerServiceWorker({ ...opts, force: true });
     if (!reg) return null;
-    if (reg.active) return reg;
-    // PushManager.subscribe needs an active worker: wait for it (installing keeps the shell, which can take a moment)
-    if (!sw.ready) return reg;
-    return await Promise.race([sw.ready, new Promise<ServiceWorkerRegistration>((ok) => setTimeout(() => ok(reg), 15_000))]);
+    // PushManager.subscribe needs an active worker: wait for the one installing (it keeps the shell first)
+    const coming = reg.installing ?? reg.waiting;
+    if (!reg.active && coming) {
+      await new Promise<void>((done) => {
+        const check = () => { if (coming.state === "activated" || coming.state === "redundant") { coming.removeEventListener("statechange", check); done(); } };
+        coming.addEventListener("statechange", check);
+        check();
+      });
+    }
+    return reg;
   } catch {
     return null;
   }

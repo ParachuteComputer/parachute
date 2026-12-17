@@ -71,7 +71,6 @@ export type DisableWebPushResult = { ok: true; warnings: string[] };
 const listeners = new Set<() => void>();
 let cachedRaw: string | null | undefined;
 let cachedState: WebPushState = { enabled: false };
-let swMessageWired = false;
 
 const defaultStorage = () => {
   try { return globalThis.localStorage ?? null; } catch { return null; }
@@ -121,7 +120,6 @@ function writeState(next: WebPushState, s: WebPushEnv["storage"] | null = defaul
 
 /** Current persisted browser web push preference snapshot (for useSyncExternalStore). */
 export function webPushState(): WebPushState {
-  if (!swMessageWired) wireSwMessages();
   const s = defaultStorage();
   const raw = s ? s.getItem(WEB_PUSH_KEY) : null;
   if (raw !== cachedRaw) {
@@ -143,18 +141,10 @@ export function _resetWebPushStateForTests() {
   cachedState = { enabled: false };
 }
 
-function wireSwMessages() {
-  swMessageWired = true;
-  if (inShell() || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-  try {
-    navigator.serviceWorker.addEventListener("message", (event) => {
-      const data = event?.data as { type?: unknown; at?: unknown } | null;
-      if (data?.type === "PUSH_RECEIVED" && typeof data.at === "number" && Number.isFinite(data.at)) {
-        const cur = readState();
-        writeState({ ...cur, lastHeardAt: data.at });
-      }
-    });
-  } catch { /* ignore */ }
+/** A push reached this browser (public/sw.js says so to open tabs; swRegister.ts listens from the start). */
+export function notePushHeard(at: unknown) {
+  if (typeof at !== "number" || !Number.isFinite(at)) return;
+  writeState({ ...readState(), lastHeardAt: at });
 }
 
 /** Validate a notification click target URL: strictly same-origin http(s) relative path. Never opens external URLs. */
@@ -355,6 +345,25 @@ async function registerWithHomes(
   return { kept: out, registered, failed };
 }
 
+/** One run at a time (turn on, turn off, a sync): two at once would each register this browser and leave a device twice. */
+let running: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(f: () => Promise<T>): Promise<T> {
+  const next = running.then(f, f);
+  running = next.catch(() => {});
+  return next;
+}
+
+/** A hub whose key couldn't be read just now keeps the key it was registered with, so the subscription it holds
+ *  stays with it (notify.ts does the same for the phone). */
+async function readKeys(homes: readonly { origin: string; rec: VaultRecord }[], f: HubFetch, storage: WebPushEnv["storage"] | null) {
+  const kept = hubsKept(storage);
+  const keys = await Promise.all(homes.map(async (h) => {
+    const key = await hubKey(h.rec, f);
+    return { ...h, key: key === "unknown" ? (kept.find((k) => k.origin === h.origin)?.key ?? key) : key };
+  }));
+  return { keys, valid: keys.filter((x): x is { origin: string; rec: VaultRecord; key: HubKey } => x.key !== "none" && x.key !== "unknown") };
+}
+
 /** Turn on browser Web Push on this device (must be called from a user tap so Notification.requestPermission works). */
 export async function enableWebPush(env: WebPushEnv = {}): Promise<EnableWebPushResult> {
   const cap = detectWebPushCapability(env);
@@ -392,12 +401,13 @@ export async function enableWebPush(env: WebPushEnv = {}): Promise<EnableWebPush
     };
   }
 
-  const f = env.fetch ?? defaultHubFetch;
-  const keys = await Promise.all(
-    homes.map(async (h) => ({ ...h, key: await hubKey(h.rec, f) })),
-  );
+  // the permission is asked in the tap itself; the rest waits its turn
+  return oneAtATime(() => enableRest(env, homes));
+}
 
-  const valid = keys.filter((x): x is { origin: string; rec: VaultRecord; key: HubKey } => x.key !== "none" && x.key !== "unknown");
+async function enableRest(env: WebPushEnv, homes: { origin: string; rec: VaultRecord }[]): Promise<EnableWebPushResult> {
+  const f = env.fetch ?? defaultHubFetch;
+  const { keys, valid } = await readKeys(homes, f, env.storage ?? defaultStorage());
   if (!valid.length) {
     const allNone = keys.every((x) => x.key === "none");
     return {
@@ -446,7 +456,11 @@ export async function enableWebPush(env: WebPushEnv = {}): Promise<EnableWebPush
 }
 
 /** Turn off browser Web Push: DELETE hub registrations, unsubscribe PushManager, and clear local state. */
-export async function disableWebPush(env: WebPushEnv = {}): Promise<DisableWebPushResult> {
+export function disableWebPush(env: WebPushEnv = {}): Promise<DisableWebPushResult> {
+  return oneAtATime(() => disableNow(env));
+}
+
+async function disableNow(env: WebPushEnv): Promise<DisableWebPushResult> {
   const f = env.fetch ?? defaultHubFetch;
   const storage = env.storage ?? defaultStorage();
   const kept = hubsKept(storage);
@@ -479,7 +493,11 @@ export async function disableWebPush(env: WebPushEnv = {}): Promise<DisableWebPu
 }
 
 /** Non-prompting background sync for browser Web Push: renews stale registrations or updates detail when already enabled. */
-export async function syncWebPush(env: WebPushEnv & { force?: boolean } = {}): Promise<void> {
+export function syncWebPush(env: WebPushEnv & { force?: boolean } = {}): Promise<void> {
+  return oneAtATime(() => syncNow(env));
+}
+
+async function syncNow(env: WebPushEnv & { force?: boolean }): Promise<void> {
   const shell = env.inShell ?? inShell;
   if (shell()) return;
   const storage = env.storage ?? defaultStorage();
@@ -504,8 +522,7 @@ export async function syncWebPush(env: WebPushEnv & { force?: boolean } = {}): P
   postToServiceWorker(reg, { type: "SET_DETAIL", detail });
 
   const f = env.fetch ?? defaultHubFetch;
-  const keys = await Promise.all(homes.map(async (h) => ({ ...h, key: await hubKey(h.rec, f) })));
-  const valid = keys.filter((x): x is { origin: string; rec: VaultRecord; key: HubKey } => x.key !== "none" && x.key !== "unknown");
+  const { valid } = await readKeys(homes, f, storage);
   if (!valid.length) return;
 
   const { primary, compatible } = await pickHubs(reg, valid);
