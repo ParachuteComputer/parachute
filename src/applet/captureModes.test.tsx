@@ -706,9 +706,14 @@ describe("Capture types vs tags resolution (T-685)", () => {
     expect(computeModeSwap({ types: [], tags: ["journal", "keep-me"] }, journal, brainstorm, vaultTypes))
       .toEqual({ addTags: ["brainstorm"], removeTags: ["journal"], addTypes: [], removeTypes: [] });
 
-    // Moving INTO Journal when note had stale journal tag promotes it to types and removes stale tag
+    // Moving INTO Journal when the note still lists journal as a tag adds the type and never also takes journal off as a
+    // tag (the host would send that as types.remove: journal, undoing the add)
     expect(computeModeSwap({ types: [], tags: ["journal", "keep-me"] }, inbox, journal, vaultTypes))
-      .toEqual({ addTags: [], removeTags: ["journal"], addTypes: ["journal"], removeTypes: [] });
+      .toEqual({ addTags: [], removeTags: [], addTypes: ["journal"], removeTypes: [] });
+
+    // A person's own tag that differs from the mode's only in case stays
+    expect(computeModeSwap({ types: [], tags: ["brainstorm", "Brainstorm"] }, brainstorm, inbox, vaultTypes))
+      .toEqual({ addTags: [], removeTags: ["brainstorm"], addTypes: [], removeTypes: [] });
 
     // modeOfRecord matches a record whose mode label lives in r.types even when mode configured it in tags
     const sharedModes = [

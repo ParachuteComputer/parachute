@@ -436,23 +436,19 @@ export function computeModeSwap(
   const to = resolveModeLabels(toMode, vaultTypes);
   const from = fromMode ? resolveModeLabels(fromMode, vaultTypes) : { types: [], tags: [] };
 
-  const fromAllLower = new Set([
-    ...(fromMode?.tags ?? []),
-    ...(fromMode?.type ? [fromMode.type] : []),
-    ...from.tags,
-    ...from.types,
-  ].map((x) => x.toLowerCase()));
+  // (what is taken off is matched exactly, so a person's own `Brainstorm` stays when the mode's `brainstorm` goes; a name
+  // the target mode sends as a type is never taken off as a tag: the hub holds one kind per name, and the host would
+  // send that removal as the type's own, undoing the add)
+  const fromAll = new Set([...(fromMode?.tags ?? []), ...(fromMode?.type ? [fromMode.type] : []), ...from.tags, ...from.types]);
   const toTypesLower = new Set(to.types.map((x) => x.toLowerCase()));
   const toTagsLower = new Set(to.tags.map((x) => x.toLowerCase()));
   const hasTypesLower = new Set(hasTypes.map((x) => x.toLowerCase()));
   const hasTagsLower = new Set(hasTags.map((x) => x.toLowerCase()));
 
   const addTypes = to.types.filter((t) => !hasTypesLower.has(t.toLowerCase()));
-  const removeTypes = hasTypes.filter((t) => !toTypesLower.has(t.toLowerCase()) && fromAllLower.has(t.toLowerCase()));
+  const removeTypes = hasTypes.filter((t) => fromAll.has(t) && !toTypesLower.has(t.toLowerCase()) && !toTagsLower.has(t.toLowerCase()));
   const addTags = to.tags.filter((t) => !hasTagsLower.has(t.toLowerCase()));
-  const removeTags = hasTags.filter(
-    (t) => !toTagsLower.has(t.toLowerCase()) && (fromAllLower.has(t.toLowerCase()) || toTypesLower.has(t.toLowerCase())),
-  );
+  const removeTags = hasTags.filter((t) => fromAll.has(t) && !toTagsLower.has(t.toLowerCase()) && !toTypesLower.has(t.toLowerCase()));
   return { addTags, removeTags, addTypes, removeTypes };
 }
 
