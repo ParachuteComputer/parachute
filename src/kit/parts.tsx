@@ -208,9 +208,11 @@ export function Field({ label, value, onChange, placeholder, action, onAction, c
   const [revealed, setRevealed] = useState(false);
   const text = value ?? own;
   const shown = Boolean(secret) && revealed;
-  // emptied (by the action, or by whoever holds `value`), a secret is hidden again: the next one starts unseen
-  useEffect(() => { if (!text) setRevealed(false); }, [text]);
-  const set = (v: string) => { if (value === undefined) setOwn(v); onChange?.(v); };
+  // a secret shown is hidden again when it is emptied, or replaced by anything but the person's own typing (by the
+  // action, or by whoever holds `value`): the next one starts unseen
+  const typed = useRef(text);
+  useEffect(() => { if (!text || text !== typed.current) setRevealed(false); typed.current = text; }, [text]);
+  const set = (v: string) => { typed.current = v; if (value === undefined) setOwn(v); onChange?.(v); };
   // no <form> here (the kit's own part): a sealed frame (no allow-forms) drops a form's submit, which the kit then sends
   // itself (frameKit.ts); this part needs none of that
   const submit = async () => {
@@ -238,12 +240,15 @@ export function Field({ label, value, onChange, placeholder, action, onAction, c
   );
   return (
     <div className="pa-field">
-      <label className="pa-field-label" htmlFor={id}>{label}</label>
+      <label className="pa-field-label" id={`${id}-label`} htmlFor={id}>{label}</label>
       <span className="pa-field-row">
         {secret ? (
           <span className="pa-field-box">
             {input}
-            <button type="button" className="pa-field-toggle" aria-controls={id} onClick={() => setRevealed((r) => !r)}>
+            {/* named "Show API token", so two secrets on one screen are told apart; a press keeps the focus (and a phone's
+                keyboard) in the line */}
+            <button type="button" className="pa-field-toggle" id={`${id}-toggle`} aria-labelledby={`${id}-toggle ${id}-label`} aria-controls={id}
+              onPointerDown={(e) => e.preventDefault()} onClick={() => setRevealed((r) => !r)}>
               {shown ? "Hide" : "Show"}
             </button>
           </span>

@@ -61,20 +61,27 @@ div.pa-row { cursor: default; }
 .pa-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0 0 var(--gap); }
 .pa-field-label { font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .pa-field-row { display: flex; align-items: stretch; gap: 8px; }
-.pa-field input { box-sizing: border-box; flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input);
-  background: var(--fill); font: max(16px, var(--fs-body))/1.3 var(--sans); color: var(--ink); outline: none; }
+.pa-field input { box-sizing: border-box; flex: 1; min-width: 0; min-height: 38px; padding: 8px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input);
+  background: var(--fill); font: var(--fs-body)/1.3 var(--sans); color: var(--ink); outline: none; }
 .pa-field input:focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
 .pa-field-box { display: flex; align-items: stretch; flex: 1; min-width: 0; box-sizing: border-box; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); }
 .pa-field-box:focus-within { border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
-.pa-field-box input { min-height: calc(44px - 2 * var(--border-w)); border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+/* the box's ring is the line's focus; the toggle, focused, draws its own (one ring at a time where :has is known) */
+@supports selector(:has(a)) { .pa-field-box:focus-within:not(:has(input:focus)) { border-color: var(--field-border); background: var(--fill); box-shadow: none; } }
+.pa-field-box input { min-height: calc(38px - 2 * var(--border-w)); border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .pa-field-box input:focus { border-color: transparent; background: transparent; box-shadow: none; }
 .pa-field-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; padding: 0 12px; border: 0; border-left: var(--divider-w) solid var(--line); border-radius: 0 calc(var(--radius-input) - var(--border-w)) calc(var(--radius-input) - var(--border-w)) 0; position: relative;
   background: transparent; color: var(--ink-muted); font: 500 var(--fs-small)/1 var(--sans); white-space: nowrap; cursor: pointer; transition: none; }
 .pa-field-toggle::after { content: ""; position: absolute; inset: calc(-1 * var(--border-w)) calc(-1 * var(--border-w)) calc(-1 * var(--border-w)) 0; }
 .pa-field-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
-.pa-field-action { box-sizing: border-box; min-height: 44px; padding: 0 14px; border: var(--border-w) solid var(--accent-solid); border-radius: var(--radius-control); background: var(--accent-solid); color: var(--on-accent);
+.pa-field-action { box-sizing: border-box; min-height: 38px; padding: 0 14px; border: var(--border-w) solid var(--accent-solid); border-radius: var(--radius-control); background: var(--accent-solid); color: var(--on-accent);
   font: 600 var(--fs-small) var(--sans); white-space: nowrap; cursor: pointer; }
 .pa-field-action:disabled { border-color: var(--line); background: var(--fill); color: var(--ink-muted); cursor: default; }
+@media (pointer: coarse) {
+  .pa-field input { min-height: 44px; font-size: max(16px, var(--fs-body)); }
+  .pa-field-box input { min-height: calc(44px - 2 * var(--border-w)); }
+  .pa-field-action { min-height: 44px; }
+}
 
 .pa-empty { display: grid; justify-items: center; gap: 6px; padding: var(--gap) 0; color: var(--ink-muted); font: var(--fs-body)/1.45 var(--sans); text-align: center; }
 .pa-empty p { margin: 0; }
@@ -269,7 +276,7 @@ div.pa-row { cursor: default; }
 .pa-finput:hover { border-color: var(--line); }
 .pa-finput:focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
 select.pa-finput { appearance: auto; }
-.pa-fcheck { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.pa-fcheck { width: 22px; height: 22px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 .pa-fcheck:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ── Motion: 4 canonical timing tokens (--t-instant, --t-quick, --t-state, --t-sheet) ── */

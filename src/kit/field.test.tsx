@@ -12,7 +12,7 @@ describe("Field", () => {
   it("keeps default input behaviour untouched when secret is omitted", async () => {
     const onAction = vi.fn();
     const { container } = render(<Field label="Add a book" placeholder="A title" action="Add" onAction={onAction} />);
-    const input = screen.getByLabelText("Add a book") as HTMLInputElement;
+    const input = screen.getByLabelText("Add a book", { selector: "input" }) as HTMLInputElement;
     expect(input.getAttribute("type")).toBeNull();
     expect(input.getAttribute("autocomplete")).toBeNull();
     expect(input.getAttribute("spellcheck")).toBeNull();
@@ -29,13 +29,13 @@ describe("Field", () => {
 
   it("masks input by default when secret is true and sets autocomplete/spellcheck/autocapitalize off", () => {
     render(<Field label="API token" placeholder="Paste a token" secret />);
-    const input = screen.getByLabelText("API token") as HTMLInputElement;
+    const input = screen.getByLabelText("API token", { selector: "input" }) as HTMLInputElement;
     expect(input.type).toBe("password");
     expect(input.getAttribute("autocomplete")).toBe("off");
     expect(input.getAttribute("spellcheck")).toBe("false");
     expect(input.getAttribute("autocapitalize")).toBe("off");
 
-    const toggle = screen.getByRole("button", { name: "Show" });
+    const toggle = screen.getByRole("button", { name: /^Show\b/ });
     expect(toggle.getAttribute("type")).toBe("button");
     expect(toggle.hasAttribute("aria-pressed")).toBe(false); // its words say the state: Show, then Hide
     expect(toggle.getAttribute("aria-controls")).toBe(input.id);
@@ -44,7 +44,7 @@ describe("Field", () => {
   it("toggles between masked and revealed text without leaking the secret into DOM attributes or text", () => {
     const SECRET = "tok_live_987654321_very_secret";
     const { container } = render(<Field label="Passcode" secret />);
-    const input = screen.getByLabelText("Passcode") as HTMLInputElement;
+    const input = screen.getByLabelText("Passcode", { selector: "input" }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });
 
     const assertNoLeak = () => {
@@ -58,41 +58,41 @@ describe("Field", () => {
     };
 
     assertNoLeak();
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show\b/ }));
     expect(input.type).toBe("text");
-    const hide = screen.getByRole("button", { name: "Hide" });
+    const hide = screen.getByRole("button", { name: /^Hide\b/ });
     assertNoLeak();
 
     fireEvent.click(hide);
     expect(input.type).toBe("password");
-    expect(screen.getByRole("button", { name: "Show" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Show\b/ })).toBeTruthy();
     assertNoLeak();
   });
 
   it("resets back to hidden after onAction clears the field (click and Enter)", async () => {
     const onAction = vi.fn().mockResolvedValue(undefined);
     render(<Field label="API token" secret action="Save" onAction={onAction} />);
-    const input = screen.getByLabelText("API token") as HTMLInputElement;
+    const input = screen.getByLabelText("API token", { selector: "input" }) as HTMLInputElement;
 
     // Submit via button click while revealed
     fireEvent.change(input, { target: { value: "  secret-one  " } });
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show\b/ }));
     expect(input.type).toBe("text");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(input.value).toBe(""));
     expect(onAction).toHaveBeenCalledWith("secret-one");
     expect(input.type).toBe("password");
-    expect(screen.getByRole("button", { name: "Show" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Show\b/ })).toBeTruthy();
 
     // Submit via Enter key while revealed
     fireEvent.change(input, { target: { value: "secret-two" } });
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show\b/ }));
     expect(input.type).toBe("text");
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
     await waitFor(() => expect(input.value).toBe(""));
     expect(onAction).toHaveBeenCalledWith("secret-two");
     expect(input.type).toBe("password");
-    expect(screen.getByRole("button", { name: "Show" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Show\b/ })).toBeTruthy();
   });
 
   it("resets controlled secret field to hidden when onAction clears it, and preserves state on rejection or clearOnAction=false", async () => {
@@ -103,8 +103,8 @@ describe("Field", () => {
     }
 
     const { rerender } = render(<Controlled />);
-    const input = screen.getByLabelText("Token") as HTMLInputElement;
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    const input = screen.getByLabelText("Token", { selector: "input" }) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: /^Show\b/ }));
     expect(input.type).toBe("text");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(input.value).toBe(""));
@@ -112,7 +112,7 @@ describe("Field", () => {
 
     // Rejection keeps value and revealed state so the person can correct a typo
     fireEvent.change(input, { target: { value: "tok_typo" } });
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show\b/ }));
     expect(input.type).toBe("text");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
     expect(input.value).toBe("tok_typo");
@@ -132,14 +132,30 @@ describe("Field", () => {
       return <><Field label="Token" value={v} onChange={setV} secret /><button type="button" onClick={() => setV("")}>Cancel</button></>;
     }
     render(<Held />);
-    const input = screen.getByLabelText("Token") as HTMLInputElement;
+    const input = screen.getByLabelText("Token", { selector: "input" }) as HTMLInputElement;
     // Show before typing stays shown
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show\b/ }));
     expect(input.type).toBe("text");
     fireEvent.change(input, { target: { value: "tok_one" } });
     expect(input.type).toBe("text");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(input.value).toBe("");
     expect(input.type).toBe("password");
+  });
+
+  it("hides again when the value held outside is swapped for another, and names its toggle after the field", () => {
+    function Held() {
+      const [v, setV] = useState("tok_one");
+      return <><Field label="Token" value={v} onChange={setV} secret /><button type="button" onClick={() => setV("tok_two")}>Other account</button></>;
+    }
+    render(<Held />);
+    const input = screen.getByLabelText("Token", { selector: "input" }) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Show Token" }));
+    fireEvent.change(input, { target: { value: "tok_one2" } }); // the person's own typing keeps it shown
+    expect(input.type).toBe("text");
+    fireEvent.click(screen.getByRole("button", { name: "Other account" }));
+    expect(input.value).toBe("tok_two");
+    expect(input.type).toBe("password");
+    expect(screen.getByRole("button", { name: "Show Token" })).toBeTruthy();
   });
 });
