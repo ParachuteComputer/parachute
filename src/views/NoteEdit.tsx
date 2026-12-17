@@ -24,6 +24,7 @@ import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 import { bareName, extensionFor, FILE_MAX, fileKind, imageDimensions, mediaType, normalizeAttachments, type Attachment } from "../applet/files";
 import { vaultDeps } from "../applet/vaultDeps";
+import { neverLanded } from "../applet/modules/vault";
 import { cappedBytes, formatBytes, openMediaViewer } from "../shell/mediaViewerState";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -154,6 +155,9 @@ export default function NoteEdit() {
   const [conflictRev, setConflictRev] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // a big file going up in pieces stops when the editor is left
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // pending files picked for a new note before Save, and existing/queued attachments for an existing note
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -328,11 +332,12 @@ export default function NoteEdit() {
         const dims = kind === "image" ? imageDimensions(bytes) : null;
         await deps.attach!(recordId, bytes, type, false, { name: cleanName, ...(dims ? { width: dims.width, height: dims.height } : {}) });
       } else {
-        await deps.upload!(recordId, { name: cleanName, type, size: file.size, file }, () => {}, () => false);
+        await deps.upload!(recordId, { name: cleanName, type, size: file.size, file }, () => {}, () => !mounted.current);
       }
       return "sent";
     } catch (e) {
-      if (!isWriteRefusal(e, v.vault) && !(e instanceof NeedsWriteError) && isOfflineError(e)) return stageOffline();
+      // (only a send that never reached the hub is kept to send again: after a 504 it may have landed, and twice is worse)
+      if (!isWriteRefusal(e, v.vault) && !(e instanceof NeedsWriteError) && neverLanded(e)) return stageOffline();
       throw e;
     }
   }
@@ -389,8 +394,9 @@ export default function NoteEdit() {
   }
 
   function openAttachment(att: Attachment) {
-    if (!rec || !note || !att.path) return;
-    const synced = allAttachments.filter((a) => !!a.path);
+    if (!rec || !note || !att.path || (att.parts ?? 0) > 1) return;
+    // (a file in several pieces is opened from Vault, which reads it whole)
+    const synced = allAttachments.filter((a) => !!a.path && (a.parts ?? 0) <= 1);
     const idx = Math.max(0, synced.findIndex((a) => a.path === att.path));
     const c = clientFor(rec);
     openMediaViewer({
@@ -595,7 +601,7 @@ export default function NoteEdit() {
           <div className="note-edit-attachments" role="list" aria-label="Attachments">
             {allAttachments.map((a) => (
               <span key={a.id ?? a.queuedId ?? a.path} className="note-edit-att-chip small" role="listitem">
-                {a.path
+                {a.path && (a.parts ?? 0) <= 1
                   ? <button type="button" className="quiet-button" onClick={() => openAttachment(a)}>{a.name}{a.size ? ` · ${formatBytes(a.size)}` : ""}</button>
                   : <span>{a.name}{a.size ? ` · ${formatBytes(a.size)}` : ""}{a.waiting ? ` · ${a.waitingOn === "sign-in" ? "Sign in again" : "Waiting to send"}` : ""}</span>}
               </span>

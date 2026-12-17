@@ -109,7 +109,7 @@ export default function NotesHome() {
       {parachutes.map((p) => <VaultsToOpen key={p.hub} p={p} />)}
       {rows === null && <Loading>Reading your notes…</Loading>}
       {!!read?.unread.length && (read.offline
-        ? <p className="launcher-notice" role="status">{rows && rows.length > 0 ? `Offline · showing cached notes (${read.unread.join(", ")} couldn't be reached).` : `Offline · ${read.unread.join(", ")} couldn't be reached and has no cached notes on this device yet.`}</p>
+        ? <p className="launcher-notice" role="status">{rows && rows.length > 0 ? `Offline · showing cached notes (${read.unread.join(", ")} couldn't be reached).` : `Offline · ${read.unread.join(", ")} couldn't be reached and ${read.unread.length > 1 ? "have" : "has"} no cached notes on this device yet.`}</p>
         : <Problem>Couldn't read {read.unread.join(", ")} just now</Problem>)}
       {!read?.unread.length && read?.offline && rows && rows.length > 0 && <p className="launcher-notice" role="status">Offline · showing cached notes.</p>}
       {rows && rows.length > 0 && <NoteRows label={term ? "Search results" : "Notes"} rows={rows.map(({ v, n }) => ({

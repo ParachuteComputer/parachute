@@ -328,6 +328,7 @@ export default function Capture() {
     const usePlainVault = plainInbox(mode, targetFolder, made.path);
     const attachViaVaults = (vaults as unknown as { attach?: (v: string, id: string, f: PickedHandle) => Promise<{ waiting?: boolean }> } | undefined)?.attach;
     const attachViaVault = (vault as unknown as { attach?: (id: string, f: PickedHandle) => Promise<{ waiting?: boolean }> } | undefined)?.attach;
+    const notAttached: PickedHandle[] = [];
     for (const f of filesToAttach) {
       try {
         const res = usePlainVault && typeof attachViaVault === "function"
@@ -343,11 +344,13 @@ export default function Capture() {
         }
       } catch (ae: any) {
         attachFailed++;
+        notAttached.push(f);
         toast(`Couldn't attach ${f.name}: ${ae?.message ?? ae}`, { error: true });
       }
     }
     setText("");
-    setPicked([]);
+    // (a file that didn't go stays picked: the person sees it, and saves it again or drops it)
+    setPicked(notAttached);
     // (the mode picked stays for the next capture, this sitting)
     if (made.waiting || attachWaiting) {
       setJust({ r: made, mode, said: queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
