@@ -316,7 +316,9 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     await waitFor(() => {
       const moved = byId(created.id)!;
       expect(moved.path).toMatch(new RegExp(`^Journal/${yyyy}/${mm}-${dd}/Voice note `));
-      expect(moved.tags).toEqual(["journal"]);
+      // `journal` is a type in this mock vault (vaults.types), so it lands in types, never tags
+      expect(moved.types).toEqual(["journal"]);
+      expect(moved.tags).toEqual([]);
     });
     // Zero duplicates left in Inbox/
     expect([...recs.keys()].filter((p) => p.startsWith("Inbox/"))).toEqual([]);
@@ -326,7 +328,7 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     const today = when.stamp(new Date()).slice(0, 10);
     const [yyyy, mm, dd] = today.split("-");
     // Pre-seed a colliding note at Journal/YYYY/MM-DD/My idea to test path_taken collision handling
-    make({ path: `Journal/${yyyy}/${mm}-${dd}/My idea`, body: "Existing journal entry", tags: ["journal"] });
+    make({ path: `Journal/${yyyy}/${mm}-${dd}/My idea`, body: "Existing journal entry", types: ["journal"] });
 
     render(<Capture />);
     await settle();
@@ -345,11 +347,12 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     const routeSheet = await screen.findByRole("dialog", { name: "My idea" });
     fireEvent.click(within(routeSheet).getByRole("button", { name: /Journal/ }));
 
-    // Should move the exact same note ID into Journal/YYYY/MM-DD/ with collision suffix, adding "journal" and keeping "keep-me"
+    // Should move the exact same note ID into Journal/YYYY/MM-DD/ with collision suffix, setting type "journal" and keeping "keep-me"
     await waitFor(() => {
       const moved = byId(note.id)!;
       expect(moved.path).toMatch(new RegExp(`^Journal/${yyyy}/${mm}-${dd}/My idea \\d{4}-\\d{2}-\\d{2} \\d{2}-\\d{2}`));
-      expect(moved.tags.sort()).toEqual(["journal", "keep-me"]);
+      expect(moved.types).toEqual(["journal"]);
+      expect(moved.tags).toEqual(["keep-me"]);
     });
     // No duplicate left in Inbox/ and no Filed/ shadow copy
     expect([...recs.keys()].filter((p) => p.startsWith("Inbox/") || p.startsWith("Filed/"))).toEqual([]);
@@ -364,10 +367,11 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     const listRouteSheet = await screen.findByRole("dialog");
     fireEvent.click(within(listRouteSheet).getByRole("button", { name: /Brainstorming/ }));
 
-    // Mode tag swapped: "journal" removed, "brainstorm" added, unrelated "keep-me" preserved!
+    // Mode label swapped: type "journal" removed, tag "brainstorm" added, unrelated "keep-me" preserved!
     await waitFor(() => {
       const movedAgain = byId(note.id)!;
       expect(movedAgain.path).toMatch(/^Brainstorming\/My idea/);
+      expect(movedAgain.types).toEqual([]);
       expect(movedAgain.tags.sort()).toEqual(["brainstorm", "keep-me"]);
     });
     expect([...recs.values()].filter((r) => r.id === note.id)).toHaveLength(1);
@@ -442,8 +446,8 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     });
     fireEvent.click(within(editSheet).getByRole("button", { name: "Make default" }));
     await waitFor(() => expect(recs.get("Parachute/Settings/Capture")!.fields.defaultMode).toBe("journal"));
-    // (the legacy folder an older Capture reads is the fixed part: it knows no {year})
-    expect(recs.get("Parachute/Settings/Capture")!.fields).toMatchObject({ folder: "Journal/", tag: "journal" });
+    // (the legacy folder an older Capture reads is the fixed part: it knows no {year}; journal is a vault type so seeded as type:journal)
+    expect(recs.get("Parachute/Settings/Capture")!.fields).toMatchObject({ folder: "Journal/", type: "journal", tag: "" });
 
     // Remove Work log
     fireEvent.click(screen.getByRole("button", { name: /Work log/ }));
@@ -633,5 +637,161 @@ describe("Capture's settings record, the first time it runs", () => {
     await settle();
     await new Promise((r) => setTimeout(r, 50));
     expect(recs.has("Parachute/Settings/Capture")).toBe(false);
+  });
+});
+
+// T-685: Capture types vs tags resolution, smart starter modes, and Mode Editor guard
+describe("Capture types vs tags resolution (T-685)", () => {
+  afterEach(() => { delete (vault as { mayKeepSettings?: unknown }).mayKeepSettings; });
+
+  it("resolveModeLabels promotes tags matching vaultTypes into deduplicated types while keeping plain tags", () => {
+    const resolveModeLabels = modesMod!.resolveModeLabels as (
+      mode: { id: string; name: string; folder: string; type?: string; tags?: string[] },
+      vaultTypes: readonly string[],
+    ) => { types: string[]; tags: string[] };
+    expect(typeof resolveModeLabels).toBe("function");
+
+    // Journal starter tag promoted when vault defines journal as a type
+    expect(resolveModeLabels(
+      { id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] },
+      ["journal", "task"],
+    )).toEqual({ types: ["journal"], tags: [] });
+
+    // Mixed tags: vault type promoted (case-insensitive to canonical name), plain tags preserved
+    expect(resolveModeLabels(
+      { id: "journal", name: "Journal", folder: "Journal/", tags: ["Journal", "morning", "gratitude"] },
+      ["journal"],
+    )).toEqual({ types: ["journal"], tags: ["morning", "gratitude"] });
+
+    // Combines explicit mode.type + promoted mode.tags without duplicates
+    expect(resolveModeLabels(
+      { id: "mixed", name: "Mixed", folder: "Mixed/", type: "task", tags: ["task", "journal", "urgent"] },
+      ["journal", "task"],
+    )).toEqual({ types: ["task", "journal"], tags: ["urgent"] });
+
+    // Keeps tags as plain tags when vaultTypes does not contain them
+    expect(resolveModeLabels(
+      { id: "journal", name: "Journal", folder: "Journal/", tags: ["journal", "morning"] },
+      ["task"],
+    )).toEqual({ types: [], tags: ["journal", "morning"] });
+  });
+
+  it("computeModeSwap and modeOfRecord handle a mode whose tag graduated to a vault type cleanly", () => {
+    const computeModeSwap = modesMod!.computeModeSwap as (
+      rec: { types?: readonly string[]; tags?: readonly string[] },
+      fromMode: { id: string; name: string; folder: string; type?: string; tags?: string[] } | null,
+      toMode: { id: string; name: string; folder: string; type?: string; tags?: string[] },
+      vaultTypes?: readonly string[],
+    ) => { addTags: string[]; removeTags: string[]; addTypes: string[]; removeTypes: string[] };
+    const modeOfRecord = modesMod!.modeOfRecord as (
+      rec: { path: string; types?: readonly string[]; tags?: readonly string[] },
+      modes: readonly { id: string; name: string; folder: string; type?: string; tags?: string[] }[],
+      vaultTypes?: readonly string[],
+    ) => { id: string } | null;
+
+    const inbox = { id: "inbox", name: "Inbox", folder: "Inbox/" };
+    const journal = { id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] };
+    const brainstorm = { id: "brainstorming", name: "Brainstorming", folder: "Brainstorming/", tags: ["brainstorm"] };
+    const vaultTypes = ["journal"];
+
+    // Moving INTO Journal when journal is a vault type adds to types, not tags
+    expect(computeModeSwap({ types: [], tags: ["keep-me"] }, inbox, journal, vaultTypes))
+      .toEqual({ addTags: [], removeTags: [], addTypes: ["journal"], removeTypes: [] });
+
+    // Moving OUT OF Journal when note has journal in types removes it from types and adds brainstorm tag
+    expect(computeModeSwap({ types: ["journal"], tags: ["keep-me"] }, journal, brainstorm, vaultTypes))
+      .toEqual({ addTags: ["brainstorm"], removeTags: [], addTypes: [], removeTypes: ["journal"] });
+
+    // Moving OUT OF Journal when older note still has stale journal in tags removes the stale tag
+    expect(computeModeSwap({ types: [], tags: ["journal", "keep-me"] }, journal, brainstorm, vaultTypes))
+      .toEqual({ addTags: ["brainstorm"], removeTags: ["journal"], addTypes: [], removeTypes: [] });
+
+    // Moving INTO Journal when note had stale journal tag promotes it to types and removes stale tag
+    expect(computeModeSwap({ types: [], tags: ["journal", "keep-me"] }, inbox, journal, vaultTypes))
+      .toEqual({ addTags: [], removeTags: ["journal"], addTypes: ["journal"], removeTypes: [] });
+
+    // modeOfRecord matches a record whose mode label lives in r.types even when mode configured it in tags
+    const sharedModes = [
+      { id: "inbox", name: "Inbox", folder: "Inbox/" },
+      { id: "inbox-journal", name: "Inbox Journal", folder: "Inbox/", tags: ["journal"] },
+    ];
+    expect(modeOfRecord({ path: "Inbox/Morning note", types: ["journal"], tags: [] }, sharedModes, vaultTypes)?.id)
+      .toBe("inbox-journal");
+  });
+
+  it("seeds Parachute/Settings/Capture with type:journal (no #journal tag) when journal is a vault type", async () => {
+    (vault as { mayKeepSettings?: () => Promise<boolean> }).mayKeepSettings = vi.fn(async () => true);
+    render(<Capture />);
+    await settle();
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+    const sanitizeModes = modesMod!.sanitizeModes as (raw: unknown) => { id: string; type?: string; tags?: string[] }[];
+    const seeded = sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes);
+    const journalMode = seeded.find((m) => m.id === "journal");
+    expect(journalMode?.type).toBe("journal");
+    expect(journalMode?.tags).toBeUndefined();
+  });
+
+  it("ModeEditorDrawer warns when a typed tag matches a vault type and saves it cleanly into type", async () => {
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: "+ Add mode" }));
+
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Daily Log" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Daily/" } });
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "Journal, morning" } });
+
+    // Calm inline note warns that journal is a type in this vault
+    expect(await within(addSheet).findByText(/journal is a type in this vault — it will be saved as a type/i)).toBeTruthy();
+
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+
+    const sanitizeModes = modesMod!.sanitizeModes as (raw: unknown) => { id: string; type?: string; tags?: string[] }[];
+    const savedModes = sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes);
+    const daily = savedModes.find((m) => m.id === "daily-log");
+    expect(daily).toMatchObject({ id: "daily-log", type: "journal", tags: ["morning"] });
+  });
+
+  it("ModeEditorDrawer does not warn on plain tags or OFFERED-only names, and keeps a second vault type resolved when type is already picked", async () => {
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: "+ Add mode" }));
+
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Review" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Review/" } });
+    // `idea` is in OFFERED, NOT in vaults.types() here -> must NOT trigger the vault-type warning
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "idea" } });
+    expect(within(addSheet).queryByRole("note")).toBeNull();
+
+    // Pick explicit type Task, then type `journal` (a vault type) + `weekly` in Tags
+    fireEvent.click(within(within(addSheet).getByRole("group", { name: "Note type (optional)" })).getByRole("button", { name: "Task" }));
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "Journal, weekly" } });
+    expect(await within(addSheet).findByText(/journal is a type in this vault/i)).toBeTruthy();
+
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Capture mode: Review/ })).toBeTruthy());
+
+    // Capturing in Review mode sends BOTH task and journal in `types`, and only `weekly` in `tags`!
+    await captureText("Weekly reflection");
+    const saved = recs.get("Review/Weekly reflection")!;
+    expect(saved.types.sort()).toEqual(["journal", "task"]);
+    expect(saved.tags).toEqual(["weekly"]);
+  });
+
+  it("keeps starter Journal with #journal tag when journal is NOT a type in the vault", async () => {
+    vaults.types.mockResolvedValueOnce([{ name: "task", kind: "type", count: 2, description: null, fields: {} }]);
+    (vault as { mayKeepSettings?: () => Promise<boolean> }).mayKeepSettings = vi.fn(async () => true);
+    render(<Capture />);
+    await settle();
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+    const sanitizeModes = modesMod!.sanitizeModes as (raw: unknown) => { id: string; type?: string; tags?: string[] }[];
+    const seeded = sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes);
+    const journalMode = seeded.find((m) => m.id === "journal");
+    expect(journalMode?.type).toBeUndefined();
+    expect(journalMode?.tags).toEqual(["journal"]);
   });
 });

@@ -246,8 +246,71 @@ export function sanitizeModes(raw: unknown): CaptureMode[] {
   return out;
 }
 
+/** Resolves a mode's configured type and tags against the vault's known types:
+ *  combines `mode.type` (if set) + any `mode.tags` entry present in `vaultTypes` into deduplicated `types`,
+ *  leaving only plain labels in `tags`. */
+export function resolveModeLabels(
+  mode: Pick<CaptureMode, "type" | "tags">,
+  vaultTypes: readonly string[],
+): { types: string[]; tags: string[] } {
+  const vaultTypeMap = new Map<string, string>();
+  for (const vt of vaultTypes) {
+    const trimmed = vt.trim();
+    if (trimmed && !vaultTypeMap.has(trimmed.toLowerCase())) vaultTypeMap.set(trimmed.toLowerCase(), trimmed);
+  }
+  const types: string[] = [];
+  const typeKeys = new Set<string>();
+  const addType = (name: string) => {
+    const key = name.toLowerCase();
+    if (!name || typeKeys.has(key)) return;
+    typeKeys.add(key);
+    types.push(name);
+  };
+  if (mode.type) addType(vaultTypeMap.get(mode.type.toLowerCase()) ?? mode.type);
+  const tags: string[] = [];
+  const tagKeys = new Set<string>();
+  for (const raw of mode.tags ?? []) {
+    const key = raw.toLowerCase();
+    const matched = vaultTypeMap.get(key);
+    if (matched) addType(matched);
+    else if (typeKeys.has(key)) continue;
+    else if (raw && !tagKeys.has(key)) { tagKeys.add(key); tags.push(raw); }
+  }
+  return { types, tags };
+}
+
+/** Extracts the type name from a hub's type-in-tags rejection (Core 0.9 `tag_kind`), returning `""` if the message
+ *  signals a type-in-tags rejection without a quoted name, or `null` for any other error. */
+export function typeInTagsError(e: unknown): string | null {
+  const msg = String((e as { message?: unknown })?.message ?? e ?? "");
+  const named = msg.match(/"([^"]+)"\s+is a type/i);
+  if (named) return named[1];
+  if (/is a type,\s*and tags holds plain labels only/i.test(msg)) return "";
+  return null;
+}
+
+/** Adapts one starter mode to a vault's known types: any starter tag matching a vault type (e.g. `journal`)
+ *  becomes `type` instead of a `#tag`. */
+export function starterModeFor(m: CaptureMode, vaultTypes: readonly string[] = []): CaptureMode {
+  const clean = serializeMode(m);
+  if (!vaultTypes.length) return clean;
+  const { types, tags } = resolveModeLabels(clean, vaultTypes);
+  const type = clean.type || types.find((t) => NAME.test(t)) || "";
+  const extraTypes = types.filter((t) => t.toLowerCase() !== type.toLowerCase());
+  return serializeMode({ ...clean, type: type || undefined, tags: [...extraTypes, ...tags] });
+}
+
+/** Starter modes adapted to a vault's known types (e.g. Journal seeded with `type: "journal"` when `journal` is a type). */
+export function starterModesFor(vaultTypes: readonly string[] = []): CaptureMode[] {
+  return STARTER_MODES.map((m) => starterModeFor(m, vaultTypes));
+}
+
 /** Resolves effective modes + defaultMode from Parachute/Settings/Capture fields, preserving legacy folder/type/tag seamlessly. */
-export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: CaptureMode[]; defaultMode: string; legacy: { folder: string; type: string; tag: string } } {
+export function resolveModes(
+  raw: Partial<Choices>,
+  saved: boolean,
+  vaultTypes: readonly string[] = [],
+): { modes: CaptureMode[]; defaultMode: string; legacy: { folder: string; type: string; tag: string } } {
   const legacyFolder = typeof raw.folder === "string" ? (sanitizeFolderTemplate(raw.folder) ?? INBOX) : INBOX;
   const legacyType = typeof raw.type === "string" && NAME.test(raw.type) ? raw.type : "";
   const legacyTag = typeof raw.tag === "string" && TAG.test(raw.tag) ? raw.tag : "";
@@ -268,12 +331,13 @@ export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: Ca
     const used = new Set(modes.map((m) => m.id));
     return [...modes, ...chips.filter((c) => !used.has(c) && c !== legacyType).map((c) => serializeMode({ id: c, name: Title(c), folder: legacyFolder, type: c, tags: legacyTag ? [legacyTag] : [] }))];
   };
+  const starters = starterModesFor(vaultTypes);
   const hasLegacyCustom = saved && (legacyFolder !== INBOX || legacyType !== "" || legacyTag !== "" || chips.length > 0);
   if (hasLegacyCustom) {
     if (legacyFolder === INBOX) {
       const inboxMode = serializeMode({ id: "inbox", name: "Inbox", folder: INBOX, type: legacyType, tags: legacyTag ? [legacyTag] : [] });
       return {
-        modes: withChips([inboxMode, ...STARTER_MODES.slice(1).map(serializeMode)]),
+        modes: withChips([inboxMode, ...starters.slice(1)]),
         defaultMode: "inbox",
         legacy,
       };
@@ -283,14 +347,14 @@ export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: Ca
     const used = new Set<string>();
     const customId = slugOf(label, used);
     const customMode = serializeMode({ id: customId, name: label, folder: legacyFolder, type: legacyType, tags: legacyTag ? [legacyTag] : [] });
-    const rest = STARTER_MODES.filter((m) => m.id !== customId).map((m) => {
+    const rest = starters.filter((m) => m.id !== customId).map((m) => {
       used.add(m.id);
-      return serializeMode(m);
+      return m;
     });
     return { modes: withChips([customMode, ...rest]), defaultMode: customMode.id, legacy };
   }
 
-  return { modes: STARTER_MODES.map(serializeMode), defaultMode: "inbox", legacy };
+  return { modes: starters, defaultMode: "inbox", legacy };
 }
 
 /** Builds a Parachute/Settings/Capture Choices payload keeping legacy folder/type/tag in sync with the default mode.
@@ -335,13 +399,15 @@ export const inModeFolder = (path: string, m: CaptureMode) => {
   return new RegExp(`${templateRegex(m.folder).source}$`).test(dir);
 };
 
-/** Detects which configured mode a note currently belongs to (for showing its mode & swapping tags on move). */
+/** Detects which configured mode a note currently belongs to (for showing its mode & swapping tags/types on move).
+ *  Matches a mode's labels whether they are stored in `rec.types` or `rec.tags`. */
 export function modeOfRecord(
   rec: { path: string; types?: readonly string[]; tags?: readonly string[] },
   modes: readonly CaptureMode[],
+  vaultTypes: readonly string[] = [],
 ): CaptureMode | null {
-  const rTags = new Set(rec.tags ?? []);
-  const rTypes = new Set(rec.types ?? []);
+  const rLabelsLower = new Set([...(rec.types ?? []), ...(rec.tags ?? [])].map((x) => x.toLowerCase()));
+  const hasLabel = (label: string) => rLabelsLower.has(label.toLowerCase());
   let best: { mode: CaptureMode; score: number } | null = null;
   for (const m of modes) {
     const exact = templateRegex(m.folder).test(rec.path);
@@ -349,40 +415,53 @@ export function modeOfRecord(
     const prefixMatch = !!prefix && rec.path.startsWith(prefix);
     if (!exact && !prefixMatch) continue;
     let score = exact ? 100 + m.folder.length : 10 + prefix.length;
-    if (m.type && rTypes.has(m.type)) score += 30;
-    const mTags = m.tags ?? [];
-    if (mTags.length > 0 && mTags.every((t) => rTags.has(t))) score += 20 + mTags.length;
+    const { types: mTypes, tags: mTags } = resolveModeLabels(m, vaultTypes);
+    if (mTypes.length > 0 && mTypes.every(hasLabel)) score += 30 + mTypes.length;
+    if (mTags.length > 0 && mTags.every(hasLabel)) score += 20 + mTags.length;
     if (!best || score > best.score) best = { mode: m, score };
   }
   return best?.mode ?? null;
 }
 
-/** Computes the exact tag and type additions/removals when moving a note from `fromMode` to `toMode`.
- *  Preserves all unrelated user tags and types cleanly. */
+/** Computes the exact tag and type additions/removals when moving a note from `fromMode` to `toMode`,
+ *  resolving types vs tags against `vaultTypes`, cleaning up stale graduated labels, and preserving unrelated user tags/types. */
 export function computeModeSwap(
   rec: { types?: readonly string[]; tags?: readonly string[] },
   fromMode: CaptureMode | null,
   toMode: CaptureMode,
+  vaultTypes: readonly string[] = [],
 ): { addTags: string[]; removeTags: string[]; addTypes: string[]; removeTypes: string[] } {
   const hasTags = rec.tags ?? [];
   const hasTypes = rec.types ?? [];
-  const toTags = toMode.tags ?? [];
-  const fromTags = fromMode?.tags ?? [];
-  const toType = toMode.type ?? "";
-  const fromType = fromMode?.type ?? "";
+  const to = resolveModeLabels(toMode, vaultTypes);
+  const from = fromMode ? resolveModeLabels(fromMode, vaultTypes) : { types: [], tags: [] };
 
-  const addTags = toTags.filter((t) => !hasTags.includes(t));
-  const removeTags = fromTags.filter((t) => !toTags.includes(t) && hasTags.includes(t));
-  const addTypes = toType && !hasTypes.includes(toType) ? [toType] : [];
-  const removeTypes = fromType && fromType !== toType && hasTypes.includes(fromType) ? [fromType] : [];
+  const fromAllLower = new Set([
+    ...(fromMode?.tags ?? []),
+    ...(fromMode?.type ? [fromMode.type] : []),
+    ...from.tags,
+    ...from.types,
+  ].map((x) => x.toLowerCase()));
+  const toTypesLower = new Set(to.types.map((x) => x.toLowerCase()));
+  const toTagsLower = new Set(to.tags.map((x) => x.toLowerCase()));
+  const hasTypesLower = new Set(hasTypes.map((x) => x.toLowerCase()));
+  const hasTagsLower = new Set(hasTags.map((x) => x.toLowerCase()));
+
+  const addTypes = to.types.filter((t) => !hasTypesLower.has(t.toLowerCase()));
+  const removeTypes = hasTypes.filter((t) => !toTypesLower.has(t.toLowerCase()) && fromAllLower.has(t.toLowerCase()));
+  const addTags = to.tags.filter((t) => !hasTagsLower.has(t.toLowerCase()));
+  const removeTags = hasTags.filter(
+    (t) => !toTagsLower.has(t.toLowerCase()) && (fromAllLower.has(t.toLowerCase()) || toTypesLower.has(t.toLowerCase())),
+  );
   return { addTags, removeTags, addTypes, removeTypes };
 }
 
 /** Subtle one-line hint for a mode row: folder template + optional type + tags + speakers. */
-export function modeHint(m: CaptureMode): string {
+export function modeHint(m: CaptureMode, vaultTypes: readonly string[] = []): string {
+  const { types, tags } = resolveModeLabels(m, vaultTypes);
   const parts = [m.folder];
-  if (m.type) parts.push(m.type);
-  if (m.tags?.length) parts.push(m.tags.map((t) => `#${t}`).join(" "));
+  if (types.length) parts.push(types.join(", "));
+  if (tags.length) parts.push(tags.map((t) => `#${t}`).join(" "));
   if (m.speakers === true) parts.push("speakers");
   else if (m.speakers === "auto") parts.push("speakers: auto");
   return parts.join(" · ");
@@ -415,11 +494,12 @@ export const MODE_CSS = `
 
 /** Sheet opened by tapping Capture's Mode Pill: pick active mode for this sitting, or add/manage modes. */
 export function ModePicker({
-  modes, activeId, defaultId, onSelect, onAdd, onManage, onClose,
+  modes, activeId, defaultId, vaultTypes = [], onSelect, onAdd, onManage, onClose,
 }: {
   modes: readonly CaptureMode[];
   activeId: string;
   defaultId: string;
+  vaultTypes?: readonly string[];
   onSelect: (id: string) => void;
   onAdd: () => void;
   onManage: () => void;
@@ -433,7 +513,7 @@ export function ModePicker({
         rows={modes.map((m) => ({
           key: m.id,
           title: m.name,
-          meta: modeHint(m),
+          meta: modeHint(m, vaultTypes),
           badge: m.id === defaultId ? "default" : undefined,
           check: m.id === activeId,
           onPress: () => { onSelect(m.id); onClose(); },
@@ -451,7 +531,7 @@ export type ModeDraft = { name: string; folder: string; type: string; tags: stri
 
 /** Sheet for adding a new mode or editing an existing one (name, folder template, tags, optional type, optional speakers). */
 export function ModeEditorDrawer({
-  editing, isDefault, canRemove, canMoveUp, canMoveDown, types, onSave, onMakeDefault, onMove, onRemove, onClose,
+  editing, isDefault, canRemove, canMoveUp, canMoveDown, types, vaultTypes, onSave, onMakeDefault, onMove, onRemove, onClose,
 }: {
   editing: CaptureMode | null;
   isDefault: boolean;
@@ -459,6 +539,7 @@ export function ModeEditorDrawer({
   canMoveUp: boolean;
   canMoveDown: boolean;
   types: readonly string[];
+  vaultTypes?: readonly string[];
   onSave: (draft: ModeDraft) => Promise<void>;
   onMakeDefault?: () => Promise<void>;
   onMove?: (dir: -1 | 1) => Promise<void>;
@@ -481,6 +562,17 @@ export function ModeEditorDrawer({
   }, [editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const offered = [...new Set([...types, ...(type ? [type] : [])])];
+  const knownVaultTypes = vaultTypes ?? types;
+  const vaultTypeMap = new Map<string, string>();
+  for (const vt of knownVaultTypes) {
+    const trimmed = vt.trim();
+    if (trimmed && !vaultTypeMap.has(trimmed.toLowerCase())) vaultTypeMap.set(trimmed.toLowerCase(), trimmed);
+  }
+  const matchedVaultTypes: string[] = [];
+  for (const t of parseTags(tagsText)) {
+    const hit = vaultTypeMap.get(t.toLowerCase());
+    if (hit && !matchedVaultTypes.includes(hit)) matchedVaultTypes.push(hit);
+  }
 
   const submit = async () => {
     const cleanName = name.trim();
@@ -490,9 +582,22 @@ export function ModeEditorDrawer({
     if (!cleanFolder) { toast("That isn't a folder a note can go in.", { error: true }); return; }
     const cleanTags = validateTagsInput(tagsText);
     if (!cleanTags) { toast("A tag is one word.", { error: true }); return; }
+    let nextType = type;
+    const nextTags: string[] = [];
+    for (const tag of cleanTags) {
+      const matched = vaultTypeMap.get(tag.toLowerCase());
+      if (matched) {
+        if (!nextType && NAME.test(matched)) nextType = matched;
+        else if (nextType.toLowerCase() !== matched.toLowerCase() && !nextTags.some((x) => x.toLowerCase() === matched.toLowerCase())) nextTags.push(matched);
+      } else if (nextType && tag.toLowerCase() === nextType.toLowerCase()) {
+        continue;
+      } else if (!nextTags.some((x) => x.toLowerCase() === tag.toLowerCase())) {
+        nextTags.push(tag);
+      }
+    }
     setBusy(true);
     try {
-      await onSave({ name: cleanName, folder: cleanFolder, type, tags: cleanTags, ...(speakers !== undefined ? { speakers } : {}) });
+      await onSave({ name: cleanName, folder: cleanFolder, type: nextType, tags: nextTags, ...(speakers !== undefined ? { speakers } : {}) });
       onClose();
     } catch (e: any) {
       toast(`Not saved: ${e?.message ?? e}`, { error: true });
@@ -515,6 +620,13 @@ export function ModeEditorDrawer({
         <Field label="Folder" placeholder="e.g. Essays/ or Journal/{year}/{month}-{day}/" value={folder} onChange={setFolder} />
         <p className="cap-mode-hint">Supports {"{year}"}, {"{month}"}, {"{day}"}, {"{date}"} in local time.</p>
         <Field label="Tags" placeholder="Optional, comma-separated (e.g. essay)" value={tagsText} onChange={setTagsText} />
+        {matchedVaultTypes.length > 0 && (
+          <p className="cap-mode-hint" role="note">
+            {matchedVaultTypes.length === 1
+              ? `${matchedVaultTypes[0]} is a type in this vault — it will be saved as a type.`
+              : `${matchedVaultTypes.join(", ")} are types in this vault — they will be saved as types.`}
+          </p>
+        )}
         {offered.length > 0 && (
           <>
             <h3 className="pa-list-label" id="mode-type-label">Note type (optional)</h3>
@@ -559,11 +671,12 @@ export function ModeEditorDrawer({
 
 /** Settings / Manage modes screen: add, edit, reorder, remove modes, and pick the default mode. */
 export function ManageModesScreen({
-  modes, defaultId, types, onSaveModes,
+  modes, defaultId, types, vaultTypes = [], onSaveModes,
 }: {
   modes: readonly CaptureMode[];
   defaultId: string;
   types: readonly string[];
+  vaultTypes?: readonly string[];
   onSaveModes: (nextModes: CaptureMode[], nextDefaultId: string) => Promise<void>;
 }) {
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
@@ -609,7 +722,7 @@ export function ManageModesScreen({
         rows={modes.map((m) => ({
           key: m.id,
           title: m.name,
-          meta: modeHint(m),
+          meta: modeHint(m, vaultTypes),
           badge: m.id === defaultId ? "default" : undefined,
           go: true,
           onPress: () => setEditingId(m.id),
@@ -626,6 +739,7 @@ export function ManageModesScreen({
           canMoveUp={editingIdx > 0}
           canMoveDown={editingIdx >= 0 && editingIdx < modes.length - 1}
           types={types}
+          vaultTypes={vaultTypes}
           onSave={saveDraft}
           onMakeDefault={editing ? async () => { await onSaveModes([...modes], editing.id); toast(`${editing.name} is now the default mode.`); } : undefined}
           onMove={moveMode}

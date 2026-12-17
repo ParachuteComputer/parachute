@@ -13,9 +13,9 @@ import { useEffect, useRef, useState } from "react";
 import { app, Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
 import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
-  aOr, buildChoices, STARTER_MODES, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
+  aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
-  inModeFolder, resolveFolderTemplate, resolveModes, serializeMode, slugOf, Title,
+  inModeFolder, resolveFolderTemplate, resolveModeLabels, resolveModes, serializeMode, slugOf, starterModesFor, Title, typeInTagsError,
 } from "./modes";
 
 export { folderOf };
@@ -82,6 +82,7 @@ const metaOf = (r: Rec, text: string) => {
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const filePart = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !/^(applet|component|view|capture|parachute|recording$)/.test(t.name)).map((t) => t.name);
+const vaultTypeNames = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && typeof t.name === "string" && t.name.length > 0).map((t) => t.name);
 
 export default function Capture() {
   const [items, setItems] = useState<Rec[] | null>(null);
@@ -98,11 +99,19 @@ export default function Capture() {
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
   const [here, setHere] = useState<string | null>(null);
   const [types, setTypes] = useState<string[]>([]);
-  // its record written the first time with the four modes it starts with (not an empty list), so the person sees them
-  const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices, initialSave: () => buildChoices(STARTER_MODES, "inbox", DEFAULTS) });
+  const [vaultTypes, setVaultTypes] = useState<string[]>([]);
+  const vaultTypesRef = useRef<string[]>([]);
+  const applyVaultTypes = (next: string[]) => {
+    vaultTypesRef.current = next;
+    setVaultTypes(next);
+  };
+  // its record written the first time with the four modes it starts with (not an empty list), so the person sees them;
+  // a starter tag that is a type in this vault (`journal`) is written as its type when the types are known by then, and
+  // is sent as a type at every write either way (T-685)
+  const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices, initialSave: () => buildChoices(starterModesFor(vaultTypesRef.current), "inbox", DEFAULTS) });
 
   // Resolved modes from Parachute/Settings/Capture (or starter modes / legacy Settings/Capture migration).
-  const resolved = here ? resolveModes(chosen, state.saved) : resolveModes(DEFAULTS, false);
+  const resolved = here ? resolveModes(chosen, state.saved, vaultTypes) : resolveModes(DEFAULTS, false);
   const modes = resolved.modes;
   const defaultModeId = resolved.defaultMode;
   const defaultMode: CaptureMode = modes.find((m) => m.id === defaultModeId) ?? modes[0];
@@ -142,14 +151,45 @@ export default function Capture() {
     const offs = [onLaunch(take), onOpen(given)];
     return () => offs.forEach((off) => off());
   }, []);
+  const loadVaultTypes = (h: string) =>
+    vaults.types(h).then((t: { name: string; kind: string }[]) => {
+      const names = vaultTypeNames(t);
+      applyVaultTypes(names);
+      setTypes(kept(t));
+      return names;
+    }, () => vaultTypesRef.current);
+
+  /** Refreshes vault types and promotes any type name reported in a Core 0.9 `tag_kind` rejection. */
+  const learnVaultTypes = async (h: string, promoted: string): Promise<string[]> => {
+    if (promoted) {
+      const next = [...new Set([...vaultTypesRef.current, promoted])];
+      applyVaultTypes(next);
+      void vaults.types(h).then((t: { name: string; kind: string }[]) => {
+        const merged = [...new Set([...vaultTypeNames(t), ...vaultTypesRef.current])];
+        applyVaultTypes(merged);
+        setTypes(kept(t));
+      }, () => {});
+      return next;
+    }
+    return await loadVaultTypes(h);
+  };
+
   useEffect(() => {
     if (!vaults?.list) return;
+    let alive = true;
     vaults.list().then((l: { key: string; here?: boolean; level: string | null }[]) => {
+      if (!alive) return;
       const h = l.find((v) => v.here);
       if (!h || h.level === "read") return;
       setHere(h.key);
-      vaults.types(h.key).then((t: { name: string; kind: string }[]) => setTypes(kept(t)), () => {});
+      vaults.types(h.key).then((t: { name: string; kind: string }[]) => {
+        if (!alive) return;
+        const merged = [...new Set([...vaultTypeNames(t), ...vaultTypesRef.current])];
+        applyVaultTypes(merged);
+        setTypes(kept(t));
+      }, () => {});
     }, () => {});
+    return () => { alive = false; };
   }, []);
   useEffect(() => { if (state.ready) void start(); }, [state.ready, listed, shownN, here]);
 
@@ -167,42 +207,56 @@ export default function Capture() {
   }, [doneCount]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => (screen === "settings" ? onBack(() => setScreen("capture"), "Capture") : undefined), [screen]);
 
-  const plainInbox = (mode: CaptureMode, targetFolder: string, path: string, h = here) =>
-    !h || (targetFolder === INBOX && path.startsWith(INBOX) && !mode.type && !(mode.tags?.length));
+  const plainInbox = (mode: CaptureMode, targetFolder: string, path: string, h = here) => {
+    const { types: modeTypes, tags } = resolveModeLabels(mode, vaultTypesRef.current);
+    return !h || (targetFolder === INBOX && path.startsWith(INBOX) && !modeTypes.length && !tags.length);
+  };
 
   const canQueueFor = (mode: CaptureMode, targetFolder: string, path: string, h = here) =>
     plainInbox(mode, targetFolder, path, h)
       ? typeof vault.queue === "function"
       : typeof (vaults as { queue?: unknown } | undefined)?.queue === "function";
 
-  /** Queue a new capture in the shell Outbox, locking its folder, mode tags/type, and save-time timestamp immediately. */
+  /** Queue a new capture in the shell Outbox, locking its folder, resolved mode types/tags, and save-time timestamp immediately. */
   const queueCreate = async (mode: CaptureMode, body: string, targetFolder: string, path: string, at: Date, h = here): Promise<Rec> => {
-    const tags = mode.tags ?? [];
-    const type = mode.type ?? "";
+    const { types: modeTypes, tags } = resolveModeLabels(mode, vaultTypesRef.current);
     const madeAt = at.toISOString();
     const res = plainInbox(mode, targetFolder, path, h)
       ? await vault.queue!({ path, body }, { madeAt })
       : await (vaults as unknown as { queue: (v: string, r: Record<string, unknown>, o?: { madeAt?: string }) => Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }> })
-          .queue(h!, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) }, { madeAt });
+          .queue(h!, { path, body, ...(modeTypes.length ? { types: modeTypes } : {}), ...(tags.length ? { tags } : {}) }, { madeAt });
     return {
       id: res.id,
       path: res.path ?? path,
       updatedAt: null,
       createdAt: madeAt,
       body,
-      types: type ? [type] : [],
+      types: modeTypes,
       tags,
       waiting: true,
       queuedId: res.queuedId ?? res.id,
     };
   };
 
-  /** Makes a capture for a mode: plain Inbox/ notes use vault.createRecord; typed, tagged, or other folders use vaults.create. */
-  const creator = (mode: CaptureMode, body: string, targetFolder: string, h = here) => (path: string): Promise<Rec> => {
-    const tags = mode.tags ?? [];
-    const type = mode.type ?? "";
-    if (!h || (targetFolder === INBOX && path.startsWith(INBOX) && !type && !tags.length)) return vault.createRecord({ path, body });
-    return vaults.create(h, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) });
+  /** Makes a capture for a mode: plain Inbox/ notes use vault.createRecord; typed, tagged, or other folders use vaults.create.
+   *  Resolves mode tags against vault types and retries once transparently on a Core 0.9 type-in-tags rejection. */
+  const creator = (mode: CaptureMode, body: string, targetFolder: string, h = here) => async (path: string): Promise<Rec> => {
+    const run = (vt: readonly string[]) => {
+      const { types: modeTypes, tags } = resolveModeLabels(mode, vt);
+      if (!h || (targetFolder === INBOX && path.startsWith(INBOX) && !modeTypes.length && !tags.length)) return vault.createRecord({ path, body });
+      return vaults.create(h, { path, body, ...(modeTypes.length ? { types: modeTypes } : {}), ...(tags.length ? { tags } : {}) });
+    };
+    const before = resolveModeLabels(mode, vaultTypesRef.current);
+    try {
+      return await run(vaultTypesRef.current);
+    } catch (e) {
+      const promoted = h ? typeInTagsError(e) : null;
+      if (promoted === null) throw e;
+      const nextVt = await learnVaultTypes(h!, promoted);
+      const after = resolveModeLabels(mode, nextVt);
+      if (before.types.join() === after.types.join() && before.tags.join() === after.tags.join()) throw e;
+      return await run(nextVt);
+    }
   };
 
   /** Moves a note cleanly to targetFolder (with optional new name), retrying on version conflict and
@@ -237,9 +291,12 @@ export default function Capture() {
 
   /** Swaps previous mode's tag/type for target mode's tag/type cleanly, keeping all unrelated user tags and types. */
   const applyModeMetadata = async (id: string, fromMode: CaptureMode | null, toMode: CaptureMode, h = here): Promise<Rec> => {
-    for (let tries = 0; ; tries++) {
+    let clashes = 0;
+    let retriedType = false;
+    let currentVt = vaultTypesRef.current;
+    for (;;) {
       const was: Rec = await vaults.get(h!, id);
-      const diff = computeModeSwap(was, fromMode, toMode);
+      const diff = computeModeSwap(was, fromMode, toMode, currentVt);
       if (!diff.addTags.length && !diff.removeTags.length && !diff.addTypes.length && !diff.removeTypes.length) return was;
       const patch = {
         if_updated_at: was.updatedAt,
@@ -247,7 +304,19 @@ export default function Capture() {
         ...(diff.addTags.length || diff.removeTags.length ? { tags: { ...(diff.addTags.length ? { add: diff.addTags } : {}), ...(diff.removeTags.length ? { remove: diff.removeTags } : {}) } } : {}),
       };
       try { return await vaults.update(h!, id, patch); }
-      catch (e) { if (!clash(e) || tries >= 2) throw e; }
+      catch (e) {
+        const promoted = typeInTagsError(e);
+        if (promoted !== null && !retriedType) {
+          retriedType = true;
+          const nextVt = await learnVaultTypes(h!, promoted);
+          const nextDiff = computeModeSwap(was, fromMode, toMode, nextVt);
+          if (JSON.stringify(nextDiff) !== JSON.stringify(diff)) {
+            currentVt = nextVt;
+            continue;
+          }
+        }
+        if (!clash(e) || ++clashes > 2) throw e;
+      }
     }
   };
 
@@ -365,12 +434,12 @@ export default function Capture() {
 
   // Voice recording refs: Record captures its callbacks when recording starts, so reading from refs guarantees
   // that a mode picked while recording is the one the recording lands in.
-  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, voiceModes, setVoiceModes });
-  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, voiceModes, setVoiceModes };
+  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, creator, voiceModes, setVoiceModes });
+  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, creator, voiceModes, setVoiceModes };
   const voiceCreated = useRef<{ mode: CaptureMode; at: Date; asked: boolean } | null>(null);
 
   const voiced = async (body: string, at: Date): Promise<Rec> => {
-    const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate } = liveCtx.current;
+    const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate, creator: makeCreator } = liveCtx.current;
     // (its words were asked for when it starts with the pending line: the recorder writes none when not)
     voiceCreated.current = { mode, at, asked: body !== "" };
     const targetFolder = resolveFolderTemplate(mode.folder, at);
@@ -380,12 +449,7 @@ export default function Capture() {
       return qCreate(mode, body, targetFolder, offlinePath, at, h);
     }
     // Online: create in Inbox/ first so vault.attach is allowed while recording; recorded() moves it cleanly.
-    const createInInbox = (path: string): Promise<Rec> => {
-      const tags = mode.tags ?? [];
-      const type = mode.type ?? "";
-      if (!h || (!type && !tags.length)) return vault.createRecord({ path, body });
-      return vaults.create(h, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) });
-    };
+    const createInInbox = makeCreator(mode, body, INBOX, h);
     try {
       const made = await make(createInInbox, voicePath(at), at, true);
       // (a week at most: one never sent again is let go)
@@ -411,7 +475,15 @@ export default function Capture() {
     ctx.setVoiceModes((was) => { if (!(r.note.id in was)) return was; const { [r.note.id]: _gone, ...rest } = was; return rest; });
     const at = created?.at ?? new Date();
     // (sent again with no mode kept for it, its kept word gone: the mode whose names it was made with, else Inbox)
-    const byNames = () => ctx.modes.find((m) => m.id !== "inbox" && ((!!m.type && !!r.note.types?.includes(m.type)) || (!!m.tags?.length && m.tags.every((t) => r.note.tags?.includes(t)))));
+    const byNames = () => {
+      const rLabels = new Set([...(r.note.types ?? []), ...(r.note.tags ?? [])].map((x) => x.toLowerCase()));
+      return ctx.modes.find((m) => {
+        if (m.id === "inbox") return false;
+        const { types: mTypes, tags: mTags } = resolveModeLabels(m, vaultTypesRef.current);
+        return (mTypes.length > 0 && mTypes.every((t) => rLabels.has(t.toLowerCase())))
+          || (mTags.length > 0 && mTags.every((t) => rLabels.has(t.toLowerCase())));
+      });
+    };
     const targetMode = r.again ? created?.mode ?? byNames() ?? ctx.modes.find((m) => m.id === "inbox") ?? ctx.activeMode : ctx.activeMode;
     const createdMode = created?.mode ?? (r.again ? targetMode : ctx.activeMode);
     const targetFolder = resolveFolderTemplate(targetMode.folder, at);
@@ -459,7 +531,7 @@ export default function Capture() {
   const routeNoteToMode = async (r: Rec, toMode: CaptureMode) => {
     if (!here) return;
     const was: Rec = await vaults.get(here, r.id);
-    const fromMode = modeOfRecord(was, modes);
+    const fromMode = modeOfRecord(was, modes, vaultTypesRef.current);
     const at = new Date();
     const targetFolder = resolveFolderTemplate(toMode.folder, at);
     let movedPath = was.path;
@@ -498,6 +570,7 @@ export default function Capture() {
         modes={modes}
         defaultId={defaultModeId}
         types={allTypes}
+        vaultTypes={vaultTypes}
         onSaveModes={saveModesConfig}
       />
     );
@@ -529,7 +602,7 @@ export default function Capture() {
   return (
     <Page
       title="Capture"
-      onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx()])}
+      onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx(), ...(here ? [loadVaultTypes(here)] : [])])}
       aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}
     >
       <style>{`${RECORDING_CSS}${MODE_CSS}${ATTACH_CSS}`}</style>
@@ -631,6 +704,7 @@ export default function Capture() {
           modes={modes}
           activeId={activeMode.id}
           defaultId={defaultModeId}
+          vaultTypes={vaultTypes}
           onSelect={(id) => setActiveModeId(id)}
           onAdd={() => setModeSheet("add")}
           onManage={() => setScreen("settings")}
@@ -645,6 +719,7 @@ export default function Capture() {
           canMoveUp={false}
           canMoveDown={false}
           types={allTypes}
+          vaultTypes={vaultTypes}
           onSave={addQuickMode}
           onClose={() => setModeSheet(null)}
         />
@@ -654,6 +729,7 @@ export default function Capture() {
           r={routing}
           modes={modes}
           types={allTypes}
+          vaultTypes={vaultTypes}
           close={() => setRouting(null)}
           toMode={(m) => routeNoteToMode(routing, m)}
           move={async (folder, name) => {
@@ -679,11 +755,12 @@ export default function Capture() {
 
 /** One capture, from the confirmation line or the list: 1-tap Move to mode, plus Open, custom Move to…, Make it a…. */
 function RouteSheet({
-  r, modes, types, close, toMode, move, type,
+  r, modes, types, vaultTypes = [], close, toMode, move, type,
 }: {
   r: Rec;
   modes: readonly CaptureMode[];
   types: string[];
+  vaultTypes?: readonly string[];
   close: () => void;
   toMode: (m: CaptureMode) => Promise<void>;
   move: (folder: string, name: string) => Promise<void>;
@@ -693,7 +770,7 @@ function RouteSheet({
   const [folder, setFolder] = useState(folderPart(r.path).replace(/\/$/, ""));
   const [name, setName] = useState(filePart(r.path));
   const [busy, setBusy] = useState(false);
-  const current = modeOfRecord(r, modes);
+  const current = modeOfRecord(r, modes, vaultTypes);
   const run = async (f: () => Promise<void>, failed: string) => {
     if (busy) return;
     setBusy(true);
@@ -715,7 +792,7 @@ function RouteSheet({
         rows={modes.map((m) => ({
           key: m.id,
           title: m.name,
-          meta: modeHint(m),
+          meta: modeHint(m, vaultTypes),
           check: current?.id === m.id,
           onPress: () => void run(() => toMode(m), "Not moved"),
         }))}
