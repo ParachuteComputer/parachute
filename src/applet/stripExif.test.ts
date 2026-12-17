@@ -205,6 +205,9 @@ describe("stripPhotoExif (T-765 Phase 1)", () => {
     // a camera's JPEG whose type says image/jpg is cleaned all the same
     const jpg = await strippedFile(new File([raw], "lake.jpg", { type: "image/jpg" }));
     expect(Buffer.from(await jpg.arrayBuffer()).includes("GPS 40.0150N")).toBe(false);
+    // an HEVC clip (its ftyp brand is HEIF's) typed as a video goes as it is
+    const clip = new File([new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x76, 0x63, 1, 2, 3, 4])], "clip.mp4", { type: "video/mp4" });
+    expect(await strippedFile(clip)).toBe(clip);
     const pdf = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "a.pdf", { type: "application/pdf" });
     expect(await strippedFile(pdf)).toBe(pdf);
   });

@@ -17,16 +17,6 @@ const STRIPPABLE_PHOTO_TYPES = new Set([
   "image/avif",
 ]);
 
-/** True when the MIME type or leading magic bytes identify a raster photo that may carry EXIF/location/time metadata. */
-export function isPhotoType(type: string | null | undefined, bytes?: Uint8Array | ArrayBuffer): boolean {
-  if (bytes) {
-    const magic = imageMagicType(bytes);
-    if (magic) return STRIPPABLE_PHOTO_TYPES.has(magic);
-  }
-  const m = mediaType(type);
-  return !!m && STRIPPABLE_PHOTO_TYPES.has(m);
-}
-
 /** Read EXIF IFD0 Orientation tag (0x0112, values 1..8) from a JPEG, or 1 if absent/invalid. */
 export function readJpegOrientation(bytes: Uint8Array): number {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1;
@@ -351,10 +341,10 @@ export function bytesOf(b: Blob): Promise<ArrayBuffer> {
 }
 
 /** A picked file as a File without where and when it was taken (`stripPhotoExif`), anything not a photo as it was.
- *  A photo is told by its type, or by its first bytes when the type says nothing. Throws CANT_STRIP for a photo it
- *  can't clean, so a photo never goes with them unasked. */
+ *  A photo is told by its first bytes (a sound or video, by its own type, is none: an HEVC clip's brand is HEIF's).
+ *  Throws CANT_STRIP for a photo it can't clean, so a photo never goes with them unasked. */
 export async function strippedFile(f: File): Promise<File> {
-  if (!f.size) return f;
+  if (!f.size || /^(video|audio)\//i.test(f.type)) return f;
   // a photo by its own first bytes, whatever its type says (image/jpg, a photo saved as .gif; a text file named .jpg is
   // no photo, and has nothing of this to take out)
   const magic = imageMagicType(await bytesOf(f.slice(0, 64)));
