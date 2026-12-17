@@ -715,6 +715,12 @@ describe("Capture types vs tags resolution (T-685)", () => {
     expect(computeModeSwap({ types: ["Journal"], tags: [] }, { ...journal, tags: [], type: "journal" }, brainstorm, []))
       .toEqual({ addTags: ["brainstorm"], removeTags: [], addTypes: [], removeTypes: ["Journal"] });
 
+    // ...but a person's own tag in another case is never taken for the mode's, alone or beside the mode's type
+    expect(computeModeSwap({ types: [], tags: ["Brainstorm"] }, brainstorm, inbox, vaultTypes))
+      .toEqual({ addTags: [], removeTags: [], addTypes: [], removeTypes: [] });
+    expect(computeModeSwap({ types: ["journal"], tags: ["Journal"] }, { ...journal, tags: [], type: "journal" }, brainstorm, vaultTypes))
+      .toEqual({ addTags: ["brainstorm"], removeTags: [], addTypes: [], removeTypes: ["journal"] });
+
     // A person's own tag that differs from the mode's only in case stays
     expect(computeModeSwap({ types: [], tags: ["brainstorm", "Brainstorm"] }, brainstorm, inbox, vaultTypes))
       .toEqual({ addTags: [], removeTags: ["brainstorm"], addTypes: [], removeTypes: [] });
