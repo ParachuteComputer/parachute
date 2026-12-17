@@ -342,7 +342,7 @@ export default function NoteEdit() {
   /** Attach one File onto an existing record in `v`, queueing offline in the outbox when unreachable. */
   async function attachOneFile(v: VaultRecord, recordId: string, recordPath: string | null, chosen: File, after: string[] = []): Promise<"sent" | "queued"> {
     // a photo goes without where and when it was taken, as from the Attach sheet (T-765)
-    const file = await strippedFile(chosen, mediaType(chosen.type) ?? "", FILE_MAX);
+    const file = await strippedFile(chosen, mediaType(chosen.type) ?? "");
     const cleanName = bareName(file.name);
     const type = mediaType(file.type) ?? "application/octet-stream";
     const stageOffline = async (): Promise<"queued"> => {

@@ -306,19 +306,20 @@ export async function stripPhotoExif(
     return { bytes, type, name, stripped: false };
   }
 
+  // (each stripper hands back its input itself when it can't read the file: then nothing was taken out)
   if (detected === "image/jpeg") {
     const cleaned = stripJpegExif(u8, { keepOrientation: true });
-    return { bytes: toArrayBuffer(cleaned), type: "image/jpeg", name, stripped: true };
+    return { bytes: toArrayBuffer(cleaned), type: "image/jpeg", name, stripped: cleaned !== u8 };
   }
 
   if (detected === "image/png") {
     const cleaned = stripPngMetadata(u8);
-    return { bytes: toArrayBuffer(cleaned), type: "image/png", name, stripped: true };
+    return { bytes: toArrayBuffer(cleaned), type: "image/png", name, stripped: cleaned !== u8 };
   }
 
   if (detected === "image/webp") {
     const cleaned = stripWebpMetadata(u8);
-    return { bytes: toArrayBuffer(cleaned), type: "image/webp", name, stripped: true };
+    return { bytes: toArrayBuffer(cleaned), type: "image/webp", name, stripped: cleaned !== u8 };
   }
 
   // HEIC / HEIF / AVIF: convert to clean JPEG when the runtime can decode it
@@ -330,18 +331,34 @@ export async function stripPhotoExif(
   return { bytes, type, name, stripped: false };
 }
 
-/** Said when a photo's where and when can't be taken out here (a HEIC this browser can't read). */
+/** Said when a photo's where and when can't be taken out here (a HEIC this browser can't read, a file it can't parse,
+ *  one too large to read whole). */
 export const CANT_STRIP = "Parachute can't take where and when it was taken out of this photo here. Choose it as a JPEG.";
 
-/** A picked file as a File without where and when it was taken (`stripPhotoExif`); anything else, or a photo over
- *  `max` bytes (read whole to strip), as it was. Throws CANT_STRIP for a photo it can't clean. */
-export async function strippedFile(f: File, type: string, max: number): Promise<File> {
-  if (!f.size || f.size > max) return f;
+/** The largest photo read whole to clean (a photo is far smaller; a larger one is refused, never sent as it is). */
+export const STRIP_MAX = 200 * 1024 * 1024;
+
+/** A Blob's bytes (a webview without Blob.arrayBuffer reads it with a FileReader). */
+export function bytesOf(b: Blob): Promise<ArrayBuffer> {
+  if (typeof b.arrayBuffer === "function") return b.arrayBuffer();
+  return new Promise<ArrayBuffer>((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result as ArrayBuffer);
+    r.onerror = () => no(r.error ?? new Error("read failed"));
+    r.readAsArrayBuffer(b);
+  });
+}
+
+/** A picked file as a File without where and when it was taken (`stripPhotoExif`), anything not a photo as it was.
+ *  A photo is told by its type, or by its first bytes when the type says nothing. Throws CANT_STRIP for a photo it
+ *  can't clean, so a photo never goes with them unasked. */
+export async function strippedFile(f: File, type: string): Promise<File> {
+  if (!f.size) return f;
   const named = mediaType(type);
   if (named && named !== "application/octet-stream" && !isPhotoType(named)) return f;
-  const raw = await f.arrayBuffer();
-  if (!isPhotoType(named, raw)) return f;
-  const cleaned = await stripPhotoExif(raw, named ?? "", f.name);
+  if (!isPhotoType(named, await bytesOf(f.slice(0, 64)))) return f;
+  if (f.size > STRIP_MAX) throw new Error(CANT_STRIP);
+  const cleaned = await stripPhotoExif(await bytesOf(f), named ?? "", f.name);
   if (!cleaned.stripped) throw new Error(CANT_STRIP);
   // nothing taken out: the file as it was
   return cleaned.bytes.byteLength !== f.size || cleaned.type !== named ? new File([cleaned.bytes], cleaned.name, { type: cleaned.type, lastModified: f.lastModified }) : f;

@@ -270,7 +270,8 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
   it("exposes an Attach button on NoteEdit that queues photo/file attachments offline for new and existing notes", async () => {
     stubHub();
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
+    // a whole 1×1 PNG (a photo is cleaned before it goes: one that can't be read is refused)
+    const pngBytes = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
     const file = new File([pngBytes], "sketch.png", { type: "image/png" });
     Object.defineProperty(file, "arrayBuffer", { value: async () => pngBytes.buffer.slice(0) });
 
