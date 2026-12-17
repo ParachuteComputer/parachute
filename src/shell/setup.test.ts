@@ -15,7 +15,7 @@ import { clearWriteAsk, pendingWriteAsk } from "../vault/writeAsk";
 import { APPLET_GROUPS_LEVEL } from "../applet/level";
 import { newerBundle } from "./bundles";
 import { reshape } from "../vault/builtins";
-import { forgetApplets } from "../applet/useApplets";
+import { forgetApplets, refreshApplets } from "../applet/useApplets";
 import { BUNDLED } from "../applet/parachuteSource";
 
 const ORIGIN = "https://hub.example";
@@ -350,6 +350,9 @@ describe("groups on the bar, changed by taps", () => {
     // Mail is in the group but off the bar now: an older build would drop it, so the record needs this level
     expect(record(v).needs).toBe(APPLET_GROUPS_LEVEL);
     expect(order()).toEqual(["Vault", "People", "Calendar", "Reading"]);
+    // pinned again, every member is on the bar: the record no longer needs it, and older builds open it again
+    await pinApplet(mail.vault, mail.noteId, true);
+    expect(record(v).needs).toBeUndefined();
   });
 
   it("applet groups across multiple vaults and >12 unpinned applets: create, add, reorder groups & members, remove, ungroup (T-777)", async () => {
@@ -399,6 +402,11 @@ describe("groups on the bar, changed by taps", () => {
     expect(resolvedGroupsNow()[0].places).toEqual([{ vault: rec.key, noteId: homeIds[9] }]);
     await ungroup({ index: 0, name: "Work" });
     expect(resolvedGroupsNow().map((g) => g.name)).toEqual(["Everyday"]);
+    // an applet deleted from its vault leaves its group on the next change (once the vault is read again)
+    vHome.records.delete(homeIds[0]);
+    await refreshApplets(rec, true);
+    await moveGroup({ index: 0, name: "Everyday" }, 1);
+    expect((record(vHome).groups as { places: unknown[] }[])[0].places).toHaveLength(12);
     dropClient(studioRec.key);
     forgetApplets(studioRec.key);
   });

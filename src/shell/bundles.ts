@@ -234,11 +234,15 @@ export function adjacent<T>(bar: readonly T[], groups: readonly BarGroup[], keyO
 
 /** A setup record with its groups' `needs` (T-777). A build before APPLET_GROUPS_LEVEL kept at most 8 groups of 12 places
  *  and, on each change to the bar, dropped a group's places that aren't on it; a record whose groups go past that says
- *  so, so such a build leaves it alone (newerBundle: "Update Parachute") instead of losing the groups. `onBar`: whether a
- *  group's place is on the record's bar (absent: the record has no bar of its own, so only the counts are checked). */
-export function withGroupsNeed(rec: Record<string, unknown>, groups: readonly BarGroup[], onBar?: (e: BarEntry) => boolean): Record<string, unknown> {
-  const past = groups.length > OLD_MAX_GROUPS || groups.some((g) => g.places.length > MAX_PLACES || (!!onBar && g.places.some((p) => !onBar(p))));
-  return past && levelNeeded(rec.needs) < APPLET_GROUPS_LEVEL ? { ...rec, needs: APPLET_GROUPS_LEVEL } : rec;
+ *  so, so such a build leaves it alone (newerBundle: "Update Parachute") instead of losing the groups. When they no longer
+ *  do, a `needs` that said only that is taken off again, so older builds open the setup once more. `onBar`: whether a
+ *  group's place is on the record's own bar (one with no bar of its own: none is). */
+export function withGroupsNeed(rec: Record<string, unknown>, groups: readonly BarGroup[], onBar: (e: BarEntry) => boolean): Record<string, unknown> {
+  const past = groups.length > OLD_MAX_GROUPS || groups.some((g) => g.places.length > MAX_PLACES || g.places.some((p) => !onBar(p)));
+  if (past) return levelNeeded(rec.needs) < APPLET_GROUPS_LEVEL ? { ...rec, needs: APPLET_GROUPS_LEVEL } : rec;
+  if (rec.needs !== APPLET_GROUPS_LEVEL) return rec;
+  const { needs: _groups, ...rest } = rec;
+  return rest;
 }
 /** The most groups a build before APPLET_GROUPS_LEVEL keeps. */
 const OLD_MAX_GROUPS = 8;
@@ -395,7 +399,7 @@ export function recordOf(app: Bundle): Record<string, unknown> {
     ...(Object.keys(app.security).length ? { security: app.security } : {}),
     ...(app.theme ? { theme: app.theme } : {}),
     publishers: app.parachute ? [{ url: PARACHUTE_PUBLISHER, ...(app.own ? { applets: app.own } : {}) }] : [],
-  }, app.groups, onBar ? (e) => onBar.has(entryKey(e)) : undefined);
+  }, app.groups, (e) => !!onBar?.has(entryKey(e)));
 }
 
 /** An app someone else offers, as the person follows it: their record, under the person's own id and name for it, and

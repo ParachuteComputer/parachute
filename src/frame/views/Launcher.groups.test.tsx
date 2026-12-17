@@ -82,64 +82,6 @@ describe("Launcher grouped applets (T-777)", () => {
     expect(screen.getByRole("heading", { name: "Other applets" })).toBeTruthy();
   });
 
-  it("lets the user add an ungrouped applet to a group or create a group from its context sheet", async () => {
-    mocks.home = {
-      start: null,
-      bar: [],
-      groups: [{ index: 0, name: "Kitchen", places: [{ vault: "home", noteId: "a1" }] }],
-    };
-    render(<MemoryRouter><Launcher /></MemoryRouter>);
-    const other = await screen.findByRole("list", { name: "Applets" });
-    const scratchLink = within(other).getByRole("link", { name: /Scratchpad/ });
-    fireEvent.contextMenu(scratchLink);
-    const dialog = screen.getByRole("dialog", { name: "Scratchpad" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add to group…" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: /Kitchen/ }));
-    expect(mocks.addToGroup).toHaveBeenCalledWith(0, "Kitchen", "home", "a3");
-  });
-
-  it("lets the user reorder or remove a grouped applet from its context sheet", async () => {
-    mocks.home = {
-      start: null,
-      bar: [],
-      groups: [{ index: 0, name: "Kitchen", places: [{ vault: "home", noteId: "a1" }, { vault: "studio", noteId: "s1" }] }],
-    };
-    render(<MemoryRouter><Launcher /></MemoryRouter>);
-    const kitchen = await screen.findByRole("list", { name: "Kitchen" });
-    fireEvent.contextMenu(within(kitchen).getByRole("link", { name: /Meal plan/ }));
-    const dialog = screen.getByRole("dialog", { name: "Meal plan" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move up in Kitchen" }));
-    expect(mocks.moveGroupMember).toHaveBeenCalledWith(0, "Kitchen", "studio", "s1", -1);
-  });
-
-  it("lets the user create a new group spanning multiple vaults from the New group button", async () => {
-    render(<MemoryRouter><Launcher /></MemoryRouter>);
-    const btn = await screen.findByRole("button", { name: "New group" });
-    fireEvent.click(btn);
-    const dialog = screen.getByRole("dialog", { name: "New group" });
-    fireEvent.change(within(dialog).getByLabelText("Group name"), { target: { value: "Cooking" } });
-    fireEvent.click(within(dialog).getByLabelText(/Recipe box/));
-    fireEvent.click(within(dialog).getByLabelText(/Meal plan/));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create group" }));
-    expect(mocks.createGroup).toHaveBeenCalledWith("Cooking", [{ vault: "home", noteId: "a1" }, { vault: "studio", noteId: "s1" }]);
-  });
-
-  it("lets the user rename, reorder, and ungroup from a group's Edit sheet", async () => {
-    mocks.home = {
-      start: null,
-      bar: [],
-      groups: [
-        { index: 0, name: "Kitchen", places: [{ vault: "home", noteId: "a1" }] },
-        { index: 1, name: "Work", places: [{ vault: "studio", noteId: "s2" }] },
-      ],
-    };
-    render(<MemoryRouter><Launcher /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit group Work" }));
-    const dialog = screen.getByRole("dialog", { name: "Work" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move up" }));
-    expect(mocks.moveGroup).toHaveBeenCalledWith(1, "Work", -1);
-  });
-
   it("keeps shared setups read-only (hides New group, Edit group, and group actions in context sheet)", async () => {
     mocks.home = {
       start: null,

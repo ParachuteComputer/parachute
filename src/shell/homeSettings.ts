@@ -991,6 +991,15 @@ const targetExists = (e: unknown) => {
   return x?.status === 409 || x?.name === "VaultConflictError" || x?.name === "VaultTargetExistsError" || /already exists|failed \(409\)/.test(String(x?.message ?? e));
 };
 
+/** A group's applet that its vault, read in full on this device now, no longer has (not one of Parachute's own, which
+ *  the setup may offer again; not one that can't be read just now, nor one a read left out without saying which). */
+const goneApplet = (e: BarEntry): boolean => {
+  if (isAppPlace(e) || officialOf(e.applet) || officialNowOf(e.applet)) return false;
+  const r = vaultFor(e), a = r ? appletsNow(r.key) : undefined;
+  if (a?.state !== "ok" || a.found.skipped > 0) return false;
+  const named = (x: { noteId: string; path: string }) => x.noteId === e.applet || stripExt(x.path) === stripExt(e.applet);
+  return !a.found.entries.some(named) && !a.found.unreadable.some(named);
+};
 /** A change to the bar or the home: to the open bundle's record, made the first time from what the person has now (a
  *  default's start of a bar, then the settings note's pins and home). The settings note's own are left as they were. */
 async function changeChoices(f: (raw: Raw) => Raw, again = true): Promise<void> {
@@ -1001,7 +1010,8 @@ async function changeChoices(f: (raw: Raw) => Raw, again = true): Promise<void> 
     const r = f({ bar: Array.isArray(was.bar) ? was.bar : e.bar, start: was.start === undefined ? e.start : was.start, groups: groupsOf(was.groups) });
     // groups hold applets across all vaults (including unpinned ones, T-777); on the bar, each group's pinned members
     // are kept together after its first (bundles.ts adjacent)
-    const groups = r.groups.filter((g) => g.places.length > 0);
+    // (an applet gone from a vault this device has read leaves its groups: nothing would show it, and it held a place)
+    const groups = r.groups.map((g) => ({ ...g, places: g.places.filter((p) => !goneApplet(p)) })).filter((g) => g.places.length > 0);
     const bar = groups.length ? adjacent(r.bar, groups, rawKey, groupKey) : r.bar;
     const onBar = new Set(bar.map(rawKey));
     const { groups: _was, ...rest } = was;

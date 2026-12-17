@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Settings → Your setup (BarSettings.tsx): Applet groups editor across all vaults, and read-only shared setup state.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+// Settings → Your setup (BarSettings.tsx): a shared setup's Applet groups stay read-only. (The group changes themselves: setup.test.ts, e2e/appletgroups.spec.ts.)
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import BarSettings from "./BarSettings";
 
@@ -77,51 +77,6 @@ afterEach(() => {
 });
 
 describe("BarSettings Applet groups (T-777)", () => {
-  it("lists groups across vaults and lets the user create, rename, add, reorder, remove, and ungroup", async () => {
-    render(<BarSettings />);
-    const section = screen.getByRole("group", { name: "Applet groups" });
-    const kitchenMembers = within(section).getByRole("list", { name: "Applets in Kitchen" });
-    expect(within(kitchenMembers).getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("Recipe box"), expect.stringContaining("Meal plan")]);
-
-    const settled = () => waitFor(() => expect(section.getAttribute("aria-busy")).toBe("false"));
-
-    // Reorder group
-    fireEvent.click(within(section).getByRole("button", { name: "Move group Work up" }));
-    expect(mocks.moveGroup).toHaveBeenCalledWith({ index: 1, name: "Work" }, -1);
-    await settled();
-
-    // Reorder member
-    fireEvent.click(within(section).getByRole("button", { name: "Move Meal plan up in Kitchen" }));
-    expect(mocks.moveGroupMember).toHaveBeenCalledWith({ index: 0, name: "Kitchen" }, "studio", "s1", -1);
-    await settled();
-
-    // Remove member
-    fireEvent.click(within(section).getByRole("button", { name: "Remove Meal plan from Kitchen" }));
-    expect(mocks.removeFromGroup).toHaveBeenCalledWith({ index: 0, name: "Kitchen" }, "studio", "s1");
-    await settled();
-
-    // Add applet to group
-    fireEvent.click(within(section).getByRole("button", { name: "Add Cook mode to Kitchen" }));
-    expect(mocks.addToGroup).toHaveBeenCalledWith({ index: 0, name: "Kitchen" }, "home", "a2");
-    await settled();
-
-    // Rename group
-    fireEvent.click(within(section).getByRole("button", { name: "Rename group Kitchen" }));
-    fireEvent.change(within(section).getByLabelText("Name of the group"), { target: { value: "Cooking" } });
-    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
-    expect(mocks.renameGroup).toHaveBeenCalledWith({ index: 0, name: "Kitchen" }, "Cooking");
-    await settled();
-
-    // Create new group
-    fireEvent.click(within(section).getByRole("button", { name: "New group" }));
-    fireEvent.change(within(section).getByLabelText("Group name"), { target: { value: "Daily" } });
-    const pickList = within(section).getByRole("list", { name: "Applets for new group" });
-    fireEvent.click(within(pickList).getByLabelText(/Cook mode/));
-    fireEvent.click(within(section).getByRole("button", { name: "Create group" }));
-    expect(mocks.createGroup).toHaveBeenCalledWith("Daily", [{ vault: "home", noteId: "a2" }]);
-    await settled();
-  });
-
   it("keeps shared setups read-only and offers Make it mine", () => {
     mocks.live = true;
     mocks.hubOf = "https://other.example";

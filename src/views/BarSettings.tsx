@@ -134,7 +134,7 @@ export default function BarSettings() {
       </fieldset>
       <fieldset className="plain applet-groups-settings" aria-busy={busy}>
         <legend className="settings-sub">Applet groups</legend>
-        {bundle.live && <p className="quiet small">Shared by its owner, as the bar above is: Make it mine to change its groups.</p>}
+        {bundle.live && <p className="quiet small">{bundle.hubOf ? "Shared by its owner, as the bar above is: Make it mine to change its groups." : "Shared by its owner, as the bar above is."}</p>}
         {setupGroups.length > 0 ? <ol className="plain bar-pins" aria-label="Applet groups now">
           {setupGroups.map((g, gi) => {
             const members = g.places.map((p) => {
