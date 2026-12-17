@@ -86,15 +86,27 @@ export function ReadingExtras({ root, body, files }: { root: RefObject<HTMLEleme
 const KIND: Record<string, string> = { image: "Picture", audio: "Sound", video: "Video", pdf: "PDF", text: "Text" };
 /** What a file is, in a word: its kind, else its extension (DOCX, ZIP), else "File". */
 const kindWord = (f: Attachment) => KIND[f.kind] ?? (/\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1].toUpperCase() || "File");
+/** True when a record field holds internal resumable-upload JSON bookkeeping (`upload` / `uploaded`), which should be
+ *  rendered through `<AttachedPictures>` / `<Attached>` rather than leaked as raw JSON into the Fields table. */
+const isUploadManifest = (v: unknown): boolean =>
+  !!v && typeof v === "object" && !Array.isArray(v) &&
+  typeof (v as Record<string, unknown>).name === "string" &&
+  typeof (v as Record<string, unknown>).size === "number" &&
+  Array.isArray((v as Record<string, unknown>).parts);
+
+export const isUploadField = (name: string, value: unknown): boolean =>
+  (name === "upload" && isUploadManifest(value)) ||
+  (name === "uploaded" && Array.isArray(value) && value.length > 0 && value.every(isUploadManifest));
+
 /** The files attached to a note that its words don't show.
- *  (the hub's list: a file still in this device's outbox isn't in it until it is sent) */
+ *  Waiting offline attachments (`waiting: true`, empty `path`) are included so they show in `<Attached>`. */
 const unshown = (files: readonly Attachment[], body: string): Attachment[] => {
   const shown = pathsIn(body);
-  return files.filter((f) => f.path && (f.segment ?? 0) === 0 && !shown.has(f.path));
+  return files.filter((f) => (f.path || f.waiting) && (f.segment ?? 0) === 0 && (!f.path || !shown.has(f.path)));
 };
-/** A picture the app draws: a raster image in one piece (an SVG is a document to the app, `kind: "file"`: it stays in
- *  the list, and opens from there). */
-const isPicture = (f: Attachment) => f.kind === "image" && !f.parts;
+/** A picture the app draws: a raster image in one piece with a stored path (an SVG is a document to the app,
+ *  `kind: "file"`, and an offline waiting image has no stored path yet: both stay in the list). */
+const isPicture = (f: Attachment) => f.kind === "image" && !f.parts && !!f.path;
 /** A note's pictures: `under`, those attached that its words don't show (drawn under the words); `all`, every one in
  *  the order it is read (the words' own first), for the viewer to step through. */
 export function picturesOf(files: readonly Attachment[] | null, body: string): { under: Attachment[]; all: Attachment[] } {
@@ -171,9 +183,9 @@ export function Attached({ files, body, drawn, open }: { files: readonly Attachm
   return (
     <div className="attached">
       <List label="Attached" rows={rest.map((f) => ({
-        key: f.id ?? f.path,
+        key: f.id ?? f.queuedId ?? f.path,
         title: f.name,
-        meta: [kindWord(f), sizeWords(f.size)].filter(Boolean).join(" · "),
+        meta: [kindWord(f), sizeWords(f.size), f.waiting ? (f.waitingOn === "sign-in" ? "Sign in again" : "Waiting to send") : ""].filter(Boolean).join(" · "),
         ...(open && f.path ? { onPress: () => open(f) } : {}),
       }))} />
     </div>

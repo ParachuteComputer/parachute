@@ -1,28 +1,22 @@
-# Vault's New note named by its first line, a calm empty vault, and cleaner sign-out and Settings (T-601, 0.9.1)
+# Attach out of the box, and calmer offline (T-601 / T-679)
 
-**What is judged:** that a note written with New note is saved under its first line (`Notes/Architecture Notes`), so a
-`[[Architecture Notes]]` link finds it, and that no note shows a hex or ULID as its title; that an empty vault on a
-computer is one calm column with nothing cut short; and that sign-out, a stopped applet and Settings › Applets each
-leave one clear next step. Look at: the path in the note's bar, the big title, the Start here rows, the wikilink's colour.
+**What is judged:** that Capture, Vault's note and the editor each have an **Attach** button that puts a photo or file on
+the note (kept in the outbox while offline); that Vault's Fields no longer show the raw `upload` record; that
+Settings → Storage lets you keep a folder offline right where kept folders are explained; and that an offline reload
+shows cached notes with a calm line, not a red error over the empty-vault welcome.
 
-**Run it:** `T601_SHOTS=walkthrough PARACHUTE_CORE=<parachute-core 0.9.0> E2E_PORT=4391 npx playwright test
---project=phone e2e/newnote.spec.ts`. It starts a throwaway hub, makes an empty vault `loft`, and writes in `kitchen`.
+**Run it:** `PARACHUTE_CORE=<parachute-core 0.9> WALKTHROUGH_DIR=$PWD/walkthrough/t601 npx playwright test e2e/attachbutton.spec.ts`
+(a throwaway hub on loopback; the screenshots below come from that run, phone size).
 
-1. **An empty vault on a computer** (`walkthrough/t601-01-empty-desktop.png`). *"A new vault, at 1280 wide. One column
-   in the middle, New note beside the name. Start here says each line whole; before, it sat in a narrow strip on the
-   left with New note a thousand pixels away."*
-2. **The same on a phone** (`walkthrough/t601-02-empty-phone.png`). *"At 390 wide the longer lines wrap to two, with no
-   dots at the end."*
-3. **New note** (`walkthrough/t601-03-new-note.png`). *"I tap New note and write Architecture Notes, two sections and a
-   task. It is kept at Notes/Architecture Notes, and its title is that line, said once. Before, it was kept under twenty
-   random letters, and that was its heading."*
-4. **A link finds it** (`walkthrough/t601-04-wikilink.png`). *"Another note says Read [[Architecture Notes]] first. The
-   link is live and opens it."*
-5. **An older note** (`walkthrough/t601-05-old-hex-note.png`). *"A note New note made before this, still under its
-   hex. Its first line is the title now; the hex is nowhere on screen."*
-
-Not shot here (covered by tests in `src/views/Settings.signout.test.tsx` and `AppletScreen.crash.test.tsx`): signing out
-of the last vault goes to the first screen with "Signed out of kitchen."; a Parachute with one vault shows one Sign in
-again / Sign out pair and "Look for other vaults there"; an applet that stops shows "Counter stopped: …" under the bar
-with Copy error · Reload · Revoke; Settings › Applets says Applets once and its button reads "Check again that applets
-are sealed".
+1. **Capture** (`walkthrough/t601/t601-01-capture-attach.png`). Type a line, tap Attach, pick a picture: it waits under
+   the box with an × to drop it. Save. *"Capture has its own Attach now. Pick a photo, it waits under what you wrote, and
+   one Save sends both."*
+2. **Vault** (`t601-02-vault-attach.png`). Open the note: Attach sits beside Edit. *"In Vault, Attach is next to Edit. The
+   pictures show on the note, and the upload's bookkeeping no longer shows as a field."*
+3. **The editor** (`t601-03-editor-attach.png`). Attach under the words; the note's files list beneath. *"The editor
+   attaches too. Offline, the file is kept and says Waiting to send."*
+4. **Settings → Storage** (`t601-04-storage-keep.png`). Tick a folder to keep it offline; untick to let it go. *"Keeping a
+   folder offline is now a tick, right where Storage explains it."*
+5. **Offline reload** (no screenshot: shown in `src/frame/views/NotesHome.test.tsx`). Offline, the notes list shows what
+   the device kept with "Offline · showing cached notes", never the red "Couldn't read" over the welcome.
+   The outbox line counts what you made: two captures say "2 waiting to send".

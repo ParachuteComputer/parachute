@@ -6,7 +6,7 @@ import { heldLevel } from "../vault/reach";
 import { cleanFolder } from "../vault/folder";
 import { canWrite, DRAFT_LATEST, DRAFT_RETURN, isWriteRefusal, needWrite, NeedsWriteError } from "../vault/writeAsk";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { VaultConflictError, type Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
@@ -19,9 +19,12 @@ import { atFirstEntry } from "../ui/history";
 import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
 import { queueWrite } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
-import { going, needsYou, unsent } from "../vault/outbox/types";
+import { going, needsYou, unsent, type OutboxBlob } from "../vault/outbox/types";
 import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+import { bareName, extensionFor, FILE_MAX, fileKind, imageDimensions, mediaType, normalizeAttachments, type Attachment } from "../applet/files";
+import { vaultDeps } from "../applet/vaultDeps";
+import { cappedBytes, formatBytes, openMediaViewer } from "../shell/mediaViewerState";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** A new note's path, from its first line: plain words, no folder (where Parachute Cloud keeps a person's notes). */
@@ -137,7 +140,9 @@ export default function NoteEdit() {
   const [into, setIntoNow] = useState(draft?.into ?? key ?? "");
   const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); syncDraft(textRef.current, v, valuesRef.current); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
-  const [error, setError] = useState("");
+  // (a new note saved whose files couldn't all go on: its editor says so, for the person to attach again)
+  const attachFailed = (useLocation().state as { attachFailed?: unknown } | null)?.attachFailed;
+  const [error, setError] = useState(typeof attachFailed === "string" ? attachFailed : "");
   const [queuedId, setQueuedId] = useState<string | null>(null);
   // a structured record's words that don't parse (.csv, .yaml, .json): said apart from a save's error, and gone as they change
   const [parseIssue, setParseIssue] = useState("");
@@ -148,6 +153,13 @@ export default function NoteEdit() {
   const [conflictAt, setConflictAt] = useState<string | null>(null);
   const [conflictRev, setConflictRev] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // pending files picked for a new note before Save, and existing/queued attachments for an existing note
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [attachStatus, setAttachStatus] = useState("");
+  const [attachTick, setAttachTick] = useState(0);
   // the record's fields: the inputs (from its types' definitions and what it holds) and what the person typed
   const [fields, setFields] = useState<FieldInput[]>([]);
   const [values, setValuesNow] = useState<Record<string, string>>(draft?.values ?? {});
@@ -180,6 +192,50 @@ export default function NoteEdit() {
   const conflictItem = !isNew && rec && id
     ? outboxItems.find((i) => i.vault.key === rec.key && i.state === "conflict" && i.copy?.of === id) ?? null
     : null;
+  const queuedAttachments: Attachment[] = !isNew && rec && id
+    ? outboxItems
+        .filter((i) => i.vault.key === rec.key && i.kind === "attach" && i.record === id && (going(i) || i.state === "needs-sign-in"))
+        .flatMap((i): Attachment[] => {
+          const b = (i.blobs ?? []).find((x): x is Extract<OutboxBlob, { key: string }> => "key" in x);
+          if (!b) return [];
+          const fallback = `${b.type.startsWith("audio/") ? "voice" : "file"}${extensionFor(b.type) ? `.${extensionFor(b.type)}` : ""}`;
+          const name = b.name ? bareName(b.name) : fallback;
+          return [{
+            id: null,
+            path: "",
+            name,
+            type: b.type,
+            kind: fileKind({ mimeType: b.type, name }),
+            size: b.size,
+            embed: "",
+            recordId: id,
+            ...(b.width !== undefined ? { width: b.width } : {}),
+            ...(b.height !== undefined ? { height: b.height } : {}),
+            waiting: true,
+            queuedId: i.id,
+            ...(i.state === "needs-sign-in" ? { waitingOn: "sign-in" as const } : {}),
+          }];
+        })
+    : [];
+  const allAttachments = [...attachments, ...queuedAttachments];
+  // (a file attached while offline and sent since: the hub's list is read again as its outbox item moves on)
+  const attachSending = !isNew && rec && id
+    ? outboxItems.filter((i) => i.vault.key === rec.key && i.kind === "attach" && i.record === id).map((i) => `${i.id}:${i.state}`).join(" ")
+    : "";
+
+  useEffect(() => {
+    if (isNew || !rec || !note) return;
+    let live = true;
+    void clientFor(rec).listAttachments(note.id).then(
+      (list) => {
+        if (!live) return;
+        const raw = Array.isArray(list) ? list : [];
+        setAttachments(normalizeAttachments(raw, { id: note.id, metadata: (note.metadata ?? null) as Record<string, unknown> | null }));
+      },
+      () => { /* offline: queued attachments still show */ },
+    );
+    return () => { live = false; };
+  }, [isNew, rec?.key, note?.id, attachTick, attachSending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (isNew || !rec || !id) return;
@@ -242,6 +298,116 @@ export default function NoteEdit() {
     setParseIssue("");
     setText(res.formatted);
   };
+
+  /** Attach one File onto an existing record in `v`, queueing offline in the outbox when unreachable. */
+  async function attachOneFile(v: VaultRecord, recordId: string, recordPath: string | null, file: File, after: string[] = []): Promise<"sent" | "queued"> {
+    const cleanName = bareName(file.name);
+    const type = mediaType(file.type) ?? "application/octet-stream";
+    const stageOffline = async (): Promise<"queued"> => {
+      if (file.size > FILE_MAX) throw new Error(`${cleanName} is over ${Math.round(FILE_MAX / (1024 * 1024))} MB and can't be queued offline.`);
+      const bytes = await file.arrayBuffer();
+      if (!bytes.byteLength) throw new Error(`${cleanName} is empty.`);
+      const kind = fileKind({ mimeType: type, name: cleanName, bytes });
+      const dims = kind === "image" ? imageDimensions(bytes) : null;
+      await queueWrite(v, { kind: "shell", name: "Parachute" }, {
+        kind: "attach",
+        record: recordId,
+        after,
+        payload: recordPath ? { path: recordPath } : {},
+        staged: [{ key: "file", bytes, type, name: cleanName, ...(dims ? { width: dims.width, height: dims.height } : {}) }],
+      });
+      return "queued";
+    };
+    if (after.length > 0 || (typeof navigator !== "undefined" && navigator.onLine === false)) return stageOffline();
+    const deps = vaultDeps(clientFor(v), keptClientFor(v));
+    try {
+      if (file.size <= FILE_MAX) {
+        const bytes = await file.arrayBuffer();
+        if (!bytes.byteLength) throw new Error(`${cleanName} is empty.`);
+        const kind = fileKind({ mimeType: type, name: cleanName, bytes });
+        const dims = kind === "image" ? imageDimensions(bytes) : null;
+        await deps.attach!(recordId, bytes, type, false, { name: cleanName, ...(dims ? { width: dims.width, height: dims.height } : {}) });
+      } else {
+        await deps.upload!(recordId, { name: cleanName, type, size: file.size, file }, () => {}, () => false);
+      }
+      return "sent";
+    } catch (e) {
+      if (!isWriteRefusal(e, v.vault) && !(e instanceof NeedsWriteError) && isOfflineError(e)) return stageOffline();
+      throw e;
+    }
+  }
+
+  /** A new note's picked files onto it once it is made: what couldn't go, in words (null: all went or were kept). */
+  async function attachPending(v: VaultRecord, recordId: string, recordPath: string | null, after: string[]): Promise<string | null> {
+    const failed: string[] = [];
+    for (const f of pendingFiles) {
+      try { await attachOneFile(v, recordId, recordPath, f, after); }
+      catch (e) { failed.push(`${bareName(f.name)}: ${e instanceof Error ? e.message : "it failed"}`); }
+    }
+    return failed.length ? `The note is saved, but ${failed.length === 1 ? "a file" : `${failed.length} files`} couldn't be attached (${failed.join("; ")}). Attach again here.` : null;
+  }
+
+  async function onPickFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (!picked.length || !target) return;
+    setError("");
+    setAttachStatus("");
+    if (isNew) {
+      setPendingFiles((was) => [...was, ...picked]);
+      return;
+    }
+    if (!note) return;
+    setAttaching(true);
+    let sent = 0, queued = 0;
+    try {
+      if (!canWrite(target.key)) needWrite(target.key);
+      for (const f of picked) {
+        const how = await attachOneFile(target, note.id, note.path ?? null, f);
+        if (how === "queued") queued++; else sent++;
+      }
+      if (sent > 0) {
+        // the hub's attach (and a big file's `upload` record) moves the note's updated_at, not its words: the next save
+        // is judged against the note as it is now, so the person's own attachment is never a "changed since" conflict
+        const fresh = await clientFor(target).getNote(note.id).catch(() => null);
+        if (fresh) {
+          if (base.current === updatedOf(note) && (bodyRevOf(fresh) === baseRev.current || (fresh.content ?? "") === (note.content ?? ""))) base.current = updatedOf(fresh);
+          setNote(fresh);
+        }
+        setAttachTick((n) => n + 1);
+      }
+      if (queued > 0 && !sent) setAttachStatus(queued === 1 ? "Kept attachment to send when your vault can be reached." : `Kept ${queued} attachments to send when your vault can be reached.`);
+      else if (sent > 0 && !queued) setAttachStatus(sent === 1 ? "Attached." : `Attached ${sent} files.`);
+      else if (sent > 0 && queued > 0) setAttachStatus(`Attached ${sent}, kept ${queued} to send later.`);
+    } catch (err) {
+      const ended = endedWords(target, err);
+      setEndedRec(ended ? target : null);
+      setError(ended ?? (err instanceof Error ? err.message : "That file couldn't be attached."));
+    } finally {
+      setAttaching(false);
+    }
+  }
+
+  function openAttachment(att: Attachment) {
+    if (!rec || !note || !att.path) return;
+    const synced = allAttachments.filter((a) => !!a.path);
+    const idx = Math.max(0, synced.findIndex((a) => a.path === att.path));
+    const c = clientFor(rec);
+    openMediaViewer({
+      vault: rec.key,
+      index: idx,
+      items: synced.map((a) => ({
+        vault: rec.key,
+        recordId: note.id,
+        attachment: a,
+        fetchBytes: async () => {
+          const blob = await c.fetchAttachmentBlob(`/api/storage/${a.path.split("/").map(encodeURIComponent).join("/")}`);
+          return { type: blob.type || a.type || "application/octet-stream", bytes: await cappedBytes(blob) };
+        },
+      })),
+    });
+  }
+
   async function save(force = false) {
     if (!target || state === "saving") return;
     if (fmt) {
@@ -250,17 +416,21 @@ export default function NoteEdit() {
       if (!check.ok) { setParseIssue(check.error); if (!theirs && !conflictAt && !conflictRev && !endedRec) setError(""); return; }
       setParseIssue("");
     }
-    setState("saving"); setError(""); setEndedRec(null); setQueuedId(null);
+    setState("saving"); setError(""); setEndedRec(null); setQueuedId(null); setAttachStatus("");
     const c = clientFor(target);
+    const seedTitle = text.trim() ? text : (pendingFiles[0]?.name.replace(/\.[A-Za-z0-9]{1,8}$/, "") || "");
     const queueNew = async () => {
-      const basePath = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
+      const basePath = `${folder ? `${folder}/` : ""}${pathFromText(seedTitle)}`;
       const made = await queueWrite(target, { kind: "shell", name: "Parachute" }, { kind: "create", payload: { path: basePath, body: text, naming: "time" } });
+      const failed = await attachPending(target, made.id, basePath, [made.id]);
       dropDraft();
       setRestored(false);
       setTextNow("");
       textRef.current = "";
+      setPendingFiles([]);
       setQueuedId(made.id);
       setState("ready");
+      if (failed) setError(failed);
     };
     const queueEdit = async () => {
       const at = base.current ?? updatedOf(note);
@@ -287,16 +457,20 @@ export default function NoteEdit() {
       if (!canWrite(target.key)) needWrite(target.key);
       if (isNew) {
         if (typeof navigator !== "undefined" && navigator.onLine === false) { await queueNew(); return; }
-        const basePath = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
+        const basePath = `${folder ? `${folder}/` : ""}${pathFromText(seedTitle)}`;
         // a note already at that path: the next free name
-        for (let n = 1; ; n++) {
-          try {
-            const made = await c.createNote({ path: n === 1 ? basePath : `${basePath} ${n}`, content: text });
-            dropDraft();
-            nav(noteHref(target.key, made.id), { replace: true });
-            return;
-          } catch (e) { if (!(e instanceof VaultConflictError) || n >= 20) throw e; }
+        let made: Note | null = null;
+        for (let n = 1; !made; n++) {
+          try { made = await c.createNote({ path: n === 1 ? basePath : `${basePath} ${n}`, content: text }); }
+          catch (e) { if (!(e instanceof VaultConflictError) || n >= 20) throw e; }
         }
+        // the note is made: its files go onto it, and one that can't is said on its editor, never a second note
+        const failed = await attachPending(target, made.id, made.path ?? basePath, []);
+        dropDraft();
+        setPendingFiles([]);
+        if (failed) nav(`/v/${encodeURIComponent(target.key)}/n/${encodeURIComponent(made.id)}/edit`, { replace: true, state: { attachFailed: failed } });
+        else nav(noteHref(target.key, made.id), { replace: true });
+        return;
       }
       if (!force && typeof navigator !== "undefined" && navigator.onLine === false) { await queueEdit(); return; }
       const at = force ? (updatedOf(theirs) ?? conflictAt ?? base.current ?? updatedOf(note)) : base.current ?? updatedOf(note);
@@ -406,8 +580,32 @@ export default function NoteEdit() {
             </div>
           </>}
         </div>}
+        {attachStatus && <p className="quiet small" role="status">{attachStatus}</p>}
+        {isNew && pendingFiles.length > 0 && (
+          <div className="note-edit-attachments" role="list" aria-label="Pending attachments">
+            {pendingFiles.map((f, idx) => (
+              <span key={`${f.name}-${f.size}-${idx}`} className="note-edit-att-chip small" role="listitem">
+                <span>{f.name}{f.size ? ` · ${formatBytes(f.size)}` : ""}</span>
+                <button type="button" className="quiet-button" aria-label={`Remove ${f.name}`} onClick={() => setPendingFiles((was) => was.filter((_, i) => i !== idx))}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
+        {!isNew && allAttachments.length > 0 && (
+          <div className="note-edit-attachments" role="list" aria-label="Attachments">
+            {allAttachments.map((a) => (
+              <span key={a.id ?? a.queuedId ?? a.path} className="note-edit-att-chip small" role="listitem">
+                {a.path
+                  ? <button type="button" className="quiet-button" onClick={() => openAttachment(a)}>{a.name}{a.size ? ` · ${formatBytes(a.size)}` : ""}</button>
+                  : <span>{a.name}{a.size ? ` · ${formatBytes(a.size)}` : ""}{a.waiting ? ` · ${a.waitingOn === "sign-in" ? "Sign in again" : "Waiting to send"}` : ""}</span>}
+              </span>
+            ))}
+          </div>
+        )}
+        <input ref={fileInput} type="file" multiple className="sr-only" aria-label="Choose photo or file to attach" onChange={(e) => void onPickFiles(e)} />
         <div className="row-buttons note-edit-actions">
-          <button type="button" className="primary" disabled={state === "saving" || !target || (isNew && !text.trim())} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
+          <button type="button" className="primary" disabled={state === "saving" || attaching || !target || (isNew && !text.trim() && !pendingFiles.length)} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
+          <button type="button" className="secondary" disabled={state === "saving" || attaching || !target} aria-label="Attach photo or file" onClick={() => fileInput.current?.click()}>{attaching ? "Attaching…" : "Attach"}</button>
           {fmt === "json" && <button type="button" className="secondary" disabled={state === "saving"} onClick={formatJson}>Format</button>}
           <span className="quiet small">{isNew ? (target ? `Into ${folder ? `${folder} in ` : ""}${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your Parachute asks you first." : ""}</span>
         </div>

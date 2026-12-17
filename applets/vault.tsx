@@ -19,7 +19,7 @@ import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem,
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
-import { Attached, AttachedPictures, picturesOf, ReadingExtras, storageOf } from "./reading";
+import { Attached, AttachedPictures, isUploadField, picturesOf, ReadingExtras, storageOf } from "./reading";
 import { StructuredView, formatJsonText, isCodeRec, structuredBadge, structuredFormatOf, validateStructured } from "./structured";
 import "./styles.css";
 
@@ -917,7 +917,7 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
   const cols = useMemo(() => {
     const declared = Object.keys(spec?.fields ?? {});
     const seen = new Set(declared);
-    for (const r of rows ?? []) for (const k of Object.keys(r.fields)) if (!seen.has(k) && (typeof r.fields[k] !== "object" || Array.isArray(r.fields[k]))) seen.add(k);
+    for (const r of rows ?? []) for (const k of Object.keys(r.fields)) if (!seen.has(k) && !isUploadField(k, r.fields[k]) && (typeof r.fields[k] !== "object" || Array.isArray(r.fields[k]))) seen.add(k);
     return [...seen].slice(0, 10);
   }, [spec, rows]);
   const sortBy = (key: string) => setView((w: View) => ({ ...w, group: null, sort: w.sort?.by === key ? { by: key, dir: w.sort.dir === "asc" ? "desc" : "asc" } : { by: key, dir: "asc" } }));
@@ -1148,7 +1148,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
-  const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).length > 0)));
+  const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).some((k) => !isUploadField(k, r.fields[k])))));
   useEffect(() => { setOpened(null); if (id && moreOpen && editing === null) void readHistory(); }, [v.key, id, r?.updatedAt, moreOpen, editing === null]);
   // (only once the person taps to see its history: each is two of the frame's reads, and a record opened beside a busy table, or
   // just made, must not wait behind them: an applet has 60 calls in 10 s, contract.ts LIMITS)
@@ -1584,6 +1584,8 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   // the files attached to it (a Parachute before vaults.attachments has none to list): its pictures' sizes, and the files
   // its words don't show, read again when it changes
   const [files, setFiles] = useState<Attachment[] | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const [attTick, setAttTick] = useState(0);
   // (a file attached while offline and sent since changes neither its words nor when it changed: the outbox says so)
   const sending = queued.filter((q) => q.kind === "attach" && q.record === id).map((q) => `${q.id}:${q.state}`).join(" ");
   useEffect(() => {
@@ -1592,7 +1594,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     let live = true;
     list(v.key, id).then((a) => { if (live) setFiles(Array.isArray(a) ? a : null); }, () => { if (live) setFiles(null); });
     return () => { live = false; };
-  }, [v.key, id, r?.updatedAt, sending]);
+  }, [v.key, id, r?.updatedAt, sending, attTick]);
   // its pictures: those attached that its words don't show are drawn under the words; a tap on any picture opens the
   // app's viewer on it, among all of them in the order they are read (T-762)
   const wordsNow = pendingChange?.body ?? r?.body ?? "";
@@ -1613,7 +1615,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
-  const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
+  const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])].filter((n) => !isUploadField(n, r.fields[n]));
   const links = r.links ?? [];
   /** A reference to many as the list it is (one held as a single string is a list of one), or null for any other field. */
   const refList = (x: unknown, many: boolean): unknown[] | null => (!many ? null : Array.isArray(x) ? x : typeof x === "string" && x ? [x] : null);
@@ -1675,6 +1677,42 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     try { const x = await keepAsNew(text); toast("Saved as a new note."); open(x.id); } catch (e) { orphanRef.current = text; toast(`Not saved: ${said(e)}`, { error: true }); }
     setBusy(false);
   };
+  const canAttach = canEdit && !!id && !deleted
+    && typeof (app as { pick?: unknown }).pick === "function"
+    && typeof (vaults as { attach?: unknown }).attach === "function";
+  const attachFiles = async () => {
+    if (!id || attaching) return;
+    const picker = (app as unknown as { pick?: (o: { bytes: false; multiple: true }) => Promise<{ name: string; type: string; size: number; file: string }[]> }).pick;
+    const attacher = (vaults as unknown as { attach?: (vault: string, recId: string, file: { file: string }) => Promise<Attachment> }).attach;
+    if (typeof picker !== "function" || typeof attacher !== "function") return;
+    let chosen: { name: string; type: string; size: number; file: string }[];
+    try { chosen = await picker({ bytes: false, multiple: true }); } catch (e) { quiet(e, "Couldn't pick a file"); return; }
+    if (!Array.isArray(chosen) || !chosen.length) return;
+    setAttaching(true);
+    let sent = 0, queuedN = 0;
+    try {
+      for (const f of chosen) {
+        try {
+          const res = await attacher(v.key, id, f);
+          if (res?.waiting) queuedN++; else sent++;
+        } catch (e) {
+          toast(`Couldn't attach ${f.name}: ${said(e)}`, { error: true });
+        }
+      }
+      if (sent > 0 || queuedN > 0) {
+        setAttTick((n) => n + 1);
+        // the hub's attach moves the record's updated_at, not its words: read it again (keeping the words being
+        // written), so the next save isn't a "changed since" against the person's own attachment
+        if (sent > 0) void load(editing !== null);
+        if (queuedN > 0 && !sent) toast(queuedN === 1 ? "Kept attachment to send when your vault can be reached." : `Kept ${queuedN} attachments to send when your vault can be reached.`);
+        else if (sent > 0 && !queuedN) toast(sent === 1 ? "Attached." : `Attached ${sent} files.`);
+        else toast(`Attached ${sent}, kept ${queuedN} to send later.`);
+      }
+    } finally {
+      setAttaching(false);
+    }
+  };
+  const attachBtn = canAttach ? <Button small kind="quiet" busy={attaching} disabled={busy || attaching} aria-label="Attach photo or file" onClick={() => void attachFiles()}>Attach</Button> : null;
   const acts = deleted
     ? (orphan !== null
         ? <><Button small kind="primary" busy={busy} disabled={busy} onClick={() => void keepOrphan()}>Save as a new note</Button>
@@ -1682,11 +1720,11 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
             <Button small kind="quiet" disabled={busy} onClick={() => { orphanRef.current = null; setDraft(null); open(null); }}>Discard</Button></>
         : <Button small onClick={() => open(null)}>Close</Button>)
     : !canEdit ? null
-    : editing === null ? <Button small onClick={write}>Edit</Button>
+    : editing === null ? <>{attachBtn}<Button small onClick={write}>Edit</Button></>
     : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
-    : !auto ? <>{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
-    : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
+    : !auto ? <>{attachBtn}{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
+    : <>{attachBtn}{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
   // (working rules hidden: a `skill` note is a note of that type, as any other, SHOW_WORKING_RULES_UI)
   const workingRule = SHOW_WORKING_RULES_UI && isWorkingRule(r);
   // the person deletes a note of theirs here: the app's own sheet asks first (vaults.remove)

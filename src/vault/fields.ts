@@ -21,10 +21,23 @@ export function fieldText(v: unknown): string {
   return String(v);
 }
 
+const isUploadManifest = (v: unknown): boolean =>
+  plain(v) && typeof v.name === "string" && typeof v.size === "number" && Array.isArray(v.parts);
+
+/** Internal resumable-upload manifest bookkeeping written by the shell (`upload` / `uploaded` fields):
+ *  attachments render via `<AttachedPictures>` and the attachment list instead of leaking raw JSON into Fields. */
+export function isUploadField(name: string, value: unknown): boolean {
+  if (name === "upload") return isUploadManifest(value);
+  if (name === "uploaded") return Array.isArray(value) && value.length > 0 && value.every(isUploadManifest);
+  return false;
+}
+
 /** The fields a record holds, in its own order, for the note view. */
 export function fieldRows(metadata: unknown): { name: string; label: string; value: string }[] {
   if (!plain(metadata)) return [];
-  return Object.entries(metadata).map(([name, v]) => ({ name, label: fieldLabel(name), value: fieldText(v) }));
+  return Object.entries(metadata)
+    .filter(([name, v]) => !isUploadField(name, v))
+    .map(([name, v]) => ({ name, label: fieldLabel(name), value: fieldText(v) }));
 }
 
 /** The editor's inputs: each field its types declare (in their order), then any other field the record holds. A field

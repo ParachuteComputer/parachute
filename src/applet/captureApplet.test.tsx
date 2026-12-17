@@ -89,7 +89,7 @@ const vault = {
     if (!r || !canWrite(r.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
     return out(change(id, c));
   }),
-  attach: vi.fn(async (id: string) => { const r = byId(id); if (!r || !r.path.startsWith("Inbox/")) throw Object.assign(new Error("it may attach files only to notes it may change"), { status: 403 }); return {}; }),
+  attach: vi.fn(async (id: string, _f?: unknown) => { const r = byId(id); if (!r || !r.path.startsWith("Inbox/")) throw Object.assign(new Error("it may attach files only to notes it may change"), { status: 403 }); return { path: "2026/photo.png" }; }),
   vaultInfo: vi.fn(async () => ({ name: HERE }) as Record<string, unknown>),
   attachments: vi.fn(async () => [] as Record<string, unknown>[]),
   queue: vi.fn(async (r: Record<string, unknown>, o?: { after?: string[]; madeAt?: string }) => {
@@ -137,6 +137,7 @@ const vaults = {
     return { id: item.record, path: item.path, waiting: true as const, queuedId: item.id };
   }),
   update: vi.fn(async (key: string, id: string, c: Parameters<typeof change>[1]) => { expect(key).toBe(HERE); return out(change(id, c)); }),
+  attach: vi.fn(async (key: string, _id: string, _f: unknown) => { expect(key).toBe(HERE); return { path: "2026/photo.png" }; }),
   move: vi.fn(async (key: string, id: string, ifUpdatedAt: string, to: string, folder: string, name?: string) => {
     expect(key).toBe(HERE); expect(to).toBe(HERE);
     const r = byId(id)!;
@@ -161,8 +162,10 @@ const voice = {
   }),
 };
 const onQueued = (cb: (items: Queued[]) => void) => { queuedSubs.add(cb); return () => { queuedSubs.delete(cb); }; };
+const app = { pick: vi.fn(async () => [] as { name: string; type: string; size: number; file: string }[]) };
 const kit: Record<string, unknown> = {
   ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when, useQueued, onQueued,
+  app,
   link: { open: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
   ready: vi.fn(async () => ({})),
@@ -965,6 +968,24 @@ describe("Capture's long recordings", () => {
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText("Kept on this device. It goes once you sign in again with write access.")).toBeTruthy();
     expect(within(drawer).queryByText(/when it can be reached/)).toBeNull();
+  });
+
+  it("exposes an Attach button in Capture that picks a file handle and attaches it on Save (even without typed text)", async () => {
+    app.pick.mockResolvedValueOnce([{ name: "whiteboard.jpg", type: "image/jpeg", size: 84_000, file: "f-wb" }]);
+    render(<Capture />);
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Attach photo or file" }));
+    await waitFor(() => expect(app.pick).toHaveBeenCalledWith({ bytes: false, multiple: true }));
+    expect(await screen.findByText("whiteboard.jpg")).toBeTruthy();
+
+    // Save is enabled with an attachment even when text box is empty
+    const saveBtn = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => expect(vault.attach).toHaveBeenCalledWith(expect.any(String), { name: "whiteboard.jpg", type: "image/jpeg", size: 84_000, file: "f-wb" }));
+    expect(await screen.findByText(/Saved to Inbox with 1 attachment\./)).toBeTruthy();
   });
 });
 void act;

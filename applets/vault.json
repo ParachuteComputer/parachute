@@ -10,6 +10,6 @@
     "glyph": "▦",
     "note": "your notes, and the types, tables and history behind them",
     "needs": 16,
-    "app": ["vaults", "sharing", "copy", "open", "links"]
+    "app": ["vaults", "sharing", "copy", "open", "links", "attach"]
   }
 }

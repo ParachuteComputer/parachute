@@ -8,13 +8,14 @@ import type { FrameVault } from "../../bridge/protocol";
 
 let mockVaults: FrameVault[] = [];
 let mockNotes: { id: string; path: string; content?: string; updatedAt?: string; tags?: string[] }[] = [];
+let mockQueryError: Error | null = null;
 
 vi.mock("../data", () => ({
   useVaults: () => mockVaults,
   useHome: () => ({ start: null, bar: [], parachutes: [] }),
   useShownAgain: () => 0,
   readerFor: () => ({
-    queryNotes: async () => mockNotes,
+    queryNotes: async () => { if (mockQueryError) throw mockQueryError; return mockNotes; },
     getNote: async () => null,
   }),
 }));
@@ -25,6 +26,8 @@ afterEach(() => {
   cleanup();
   mockVaults = [];
   mockNotes = [];
+  mockQueryError = null;
+  vi.restoreAllMocks();
 });
 
 describe("NotesHome for shared vaults (P0-1)", () => {
@@ -150,5 +153,43 @@ describe("NotesHome for shared vaults (P0-1)", () => {
 
     expect(screen.getByRole("link", { name: "New note" })).toBeTruthy();
     expect(screen.queryByText(/Shared with you/)).toBeNull();
+  });
+});
+
+describe("NotesHome offline reload state (T-601 / T-679)", () => {
+  it("offline with cached notes: renders cached notes with calm status line and no red error or empty-vault onboarding", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    mockVaults = [{ key: "personal", vault: "personal", host: "hub.example", issuer: "https://hub.example", whose: "mine", home: true, level: "write" }];
+    mockNotes = [{ id: "n1", path: "Journal/Morning", updatedAt: "2026-12-15T08:00:00Z", tags: [] }];
+
+    render(<MemoryRouter><NotesHome /></MemoryRouter>);
+    await screen.findByText("Morning");
+    expect(screen.getByRole("status").textContent).toContain("Offline · showing cached notes");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/A vault keeps your notes/)).toBeNull();
+  });
+
+  it("offline with unreachable vault and no cached notes: shows calm offline notice and never flashes empty-vault onboarding", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    mockVaults = [{ key: "personal", vault: "personal", host: "hub.example", issuer: "https://hub.example", whose: "mine", home: true, level: "write" }];
+    mockQueryError = new Error("personal can't be reached right now.");
+
+    render(<MemoryRouter><NotesHome /></MemoryRouter>);
+    const status = await screen.findByText(/Offline · personal couldn't be reached/);
+    expect(status.closest("[role=status]")).not.toBeNull();
+    expect(screen.queryByText(/Couldn't read personal just now/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/A vault keeps your notes/)).toBeNull();
+    expect(screen.queryByText("Connect your AI")).toBeNull();
+  });
+
+  it("online read error: shows problem banner without falsely rendering empty-vault onboarding underneath", async () => {
+    mockVaults = [{ key: "personal", vault: "personal", host: "hub.example", issuer: "https://hub.example", whose: "mine", home: true, level: "write" }];
+    mockQueryError = new Error("Internal server error (500)");
+
+    render(<MemoryRouter><NotesHome /></MemoryRouter>);
+    await screen.findByText("Couldn't read personal just now");
+    expect(screen.queryByText(/A vault keeps your notes/)).toBeNull();
+    expect(screen.queryByText("Nothing written here yet.")).toBeNull();
   });
 });

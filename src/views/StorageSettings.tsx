@@ -2,9 +2,14 @@
 // Per-vault and per-folder offline storage usage (item count, byte size, syncedAt, skipped >100 MB / cap files,
 // cap indicator & adjustable per-vault limit) with "Remove from this device" per folder and per vault.
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { safePrefix } from "../applet/contract";
+import { canSealedAppletRead, isHousekeepingPath } from "../applet/tiers";
+import { keptClientFor } from "../vault/client";
 import { useVaults } from "../vault/hooks";
-import { deviceKept, formatBytes, keptBytes, keptSync, stopKeptWatch, type KeptFolder } from "../vault/kept";
+import { isAppOwn } from "../vault/notes";
+import type { VaultRecord } from "../vault/store";
+import { USER_KEEPER, deviceKept, formatBytes, keepAndSync, keptBytes, keptSync, stopKeptWatch, type FilesMode, type KeptFolder } from "../vault/kept";
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -44,6 +49,135 @@ function stateLabel(state: KeptFolder["state"]): string | null {
 
 const fileNameOf = (p: string) => p.split("/").pop() || p;
 
+/** Extract sorted unique top-level user folder prefixes (`Folder/`) from a vault's note list. */
+function topFoldersFromNotes(notes: readonly { path?: string | null; tags?: readonly string[] | null; extension?: string | null }[]): string[] {
+  const out = new Set<string>();
+  for (const n of notes) {
+    if (isAppOwn(n)) continue;
+    const p = (n.path ?? "").replace(/^\/+/, "");
+    const slash = p.indexOf("/");
+    if (slash <= 0) continue;
+    const prefix = safePrefix(p.slice(0, slash + 1));
+    if (prefix && canSealedAppletRead(prefix) && !isHousekeepingPath(prefix)) out.add(prefix);
+  }
+  return [...out].sort((a, b) => a.localeCompare(b));
+}
+
+function KeepFolderControl({ rec, kept, onKeep, onRemove }: {
+  rec: VaultRecord;
+  kept: readonly KeptFolder[];
+  onKeep: (pathPrefix: string, filesMode: FilesMode) => Promise<void>;
+  onRemove: (pathPrefix: string) => Promise<void>;
+}) {
+  const [discovered, setDiscovered] = useState<string[]>([]);
+  const [custom, setCustom] = useState("");
+  const [withFiles, setWithFiles] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  // what the person just chose, shown at once while it is kept or removed (then the store says)
+  const [want, setWant] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    void keptClientFor(rec).queryNotes({ limit: 200, includeContent: false }).then(
+      (rows) => { if (live && Array.isArray(rows)) setDiscovered(topFoldersFromNotes(rows)); },
+      () => { /* offline or unreachable: manual folder entry still works */ },
+    );
+    return () => { live = false; };
+  }, [rec.key, rec.issuer, rec.vault]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const keptSet = new Set(kept.map((f) => f.pathPrefix));
+
+  const toggleFolder = async (folder: string, nextOn: boolean) => {
+    setError("");
+    setBusy(folder);
+    setWant((w) => ({ ...w, [folder]: nextOn }));
+    try {
+      if (nextOn) await onKeep(folder, withFiles ? "all" : "none");
+      else await onRemove(folder);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't update that folder.");
+    } finally {
+      setBusy(null);
+      setWant((w) => { const { [folder]: _, ...rest } = w; return rest; });
+    }
+  };
+
+  const addCustom = async () => {
+    setError("");
+    const raw = custom.trim().replace(/^\/+/, "");
+    if (!raw) { setError("Enter a folder name like Notes/ or Inbox/."); return; }
+    const sp = safePrefix(raw.endsWith("/") ? raw : `${raw}/`);
+    if (!sp) { setError("Enter a valid folder name like Notes/ or Inbox/."); return; }
+    if (!canSealedAppletRead(sp) || isHousekeepingPath(sp)) {
+      setError("System folders can't be kept offline.");
+      return;
+    }
+    setBusy("custom");
+    try {
+      await onKeep(sp, withFiles ? "all" : "none");
+      setCustom("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't keep that folder offline.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="storage-keep-control">
+      {discovered.length > 0 && (
+        <div className="storage-keep-picks" role="group" aria-label={`Folders in ${rec.vault}`}>
+          {discovered.map((folder) => {
+            const on = want[folder] ?? keptSet.has(folder);
+            return (
+              <label key={folder} className="storage-keep-chip small">
+                <input
+                  type="checkbox"
+                  checked={on}
+                  disabled={busy === folder}
+                  aria-label={`Keep ${folder} offline in ${rec.vault}`}
+                  onChange={(e) => void toggleFolder(folder, e.target.checked)}
+                />
+                <span>{folder}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+      <form
+        className="storage-keep-form"
+        onSubmit={(e) => { e.preventDefault(); void addCustom(); }}
+      >
+        <input
+          type="text"
+          className="storage-keep-input"
+          aria-label={`Folder to keep offline in ${rec.vault}`}
+          placeholder="Folder name (e.g. Notes/ or Inbox/)"
+          value={custom}
+          onChange={(e) => { setCustom(e.target.value); if (error) setError(""); }}
+        />
+        <label className="small storage-keep-files">
+          <input
+            type="checkbox"
+            checked={withFiles}
+            onChange={(e) => setWithFiles(e.target.checked)}
+          />
+          <span>Include files</span>
+        </label>
+        <button
+          type="submit"
+          className="secondary"
+          disabled={busy === "custom" || !custom.trim()}
+        >
+          Keep offline
+        </button>
+      </form>
+      {error && <p className="error small" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 export default function StorageSettings() {
   const store = deviceKept();
   const vaults = useVaults();
@@ -73,6 +207,7 @@ export default function StorageSettings() {
         Folders kept on this device stay available offline. Files over 100 MB are skipped and listed below. Kept folders are never silently removed when a limit is reached.
       </p>
       {vaultKeys.map((key) => {
+        const rec = vaults.find((v) => v.key === key) ?? null;
         const name = vaultNameOf(key);
         const folders = store.foldersForVault(key);
         const used = keptBytes(folders);
@@ -175,6 +310,19 @@ export default function StorageSettings() {
                   );
                 })}
               </ul>
+            )}
+            {rec && (
+              <KeepFolderControl
+                rec={rec}
+                kept={folders}
+                onKeep={async (pathPrefix, filesMode) => {
+                  await keepAndSync({ rec, pathPrefix, filesMode, keeper: USER_KEEPER, store });
+                }}
+                onRemove={async (pathPrefix) => {
+                  stopKeptWatch(rec.key, pathPrefix);
+                  await store.removeFolderFromDevice(rec.key, pathPrefix);
+                }}
+              />
             )}
           </section>
         );

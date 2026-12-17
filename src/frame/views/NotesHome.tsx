@@ -28,8 +28,14 @@ async function inTurns<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Pr
   return out;
 }
 
-function useNotes(vaults: FrameVault[], term: string): { rows: Row[]; unread: string[] } | null {
-  const [rows, setRows] = useState<{ rows: Row[]; unread: string[] } | null>(null);
+const isOfflineReason = (e: unknown): boolean => {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  return /can't be reached|offline|failed to fetch|load failed|network/i.test(msg);
+};
+
+function useNotes(vaults: FrameVault[], term: string): { rows: Row[]; unread: string[]; offline: boolean } | null {
+  const [rows, setRows] = useState<{ rows: Row[]; unread: string[]; offline: boolean } | null>(null);
   const keys = vaults.map((v) => v.key).join("|");
   // shown again after a shell screen (a note written in the editor): read again, the list as it was until the answer
   const again = useShownAgain();
@@ -40,14 +46,15 @@ function useNotes(vaults: FrameVault[], term: string): { rows: Row[]; unread: st
     if (asked.current !== q) setRows(null);
     asked.current = q;
     const unread: string[] = [];
+    let offline = typeof navigator !== "undefined" && navigator.onLine === false;
     void inTurns(vaults, AT_ONCE, (v) => readerFor(v).queryNotes(term ? { search: term, limit: PER_VAULT } : { orderBy: "updated_at", sort: "desc", limit: PER_VAULT })
-      .then((ns) => ns.filter((n) => !isAppOwn(n)).map((n) => ({ v, n })), () => { unread.push(v.vault); return [] as Row[]; }))
+      .then((ns) => ns.filter((n) => !isAppOwn(n)).map((n) => ({ v, n })), (e) => { unread.push(v.vault); if (isOfflineReason(e)) offline = true; return [] as Row[]; }))
       .then((per) => {
         if (!live) return;
         // read again on show: a vault that couldn't be read this time keeps the rows it had
         setRows((was) => {
           const kept = was ? was.rows.filter((r) => unread.includes(r.v.vault)) : [];
-          return { rows: [...per.flat(), ...kept].sort((a, b) => updated(b.n).localeCompare(updated(a.n))).slice(0, SHOWN), unread };
+          return { rows: [...per.flat(), ...kept].sort((a, b) => updated(b.n).localeCompare(updated(a.n))).slice(0, SHOWN), unread, offline };
         });
       });
     return () => { live = false; };
@@ -101,11 +108,15 @@ export default function NotesHome() {
       {all.length > 1 && <Tabs label="Vaults" current={chosen?.key ?? ""} onChange={tab} tabs={[{ key: "", label: "All" }, ...all.map((v) => ({ key: v.key, label: v.vault }))]} />}
       {parachutes.map((p) => <VaultsToOpen key={p.hub} p={p} />)}
       {rows === null && <Loading>Reading your notes…</Loading>}
-      {!!read?.unread.length && <Problem>Couldn't read {read.unread.join(", ")} just now</Problem>}
+      {!!read?.unread.length && (read.offline
+        ? <p className="launcher-notice" role="status">{rows && rows.length > 0 ? `Offline · showing cached notes (${read.unread.join(", ")} couldn't be reached).` : `Offline · ${read.unread.join(", ")} couldn't be reached and has no cached notes on this device yet.`}</p>
+        : <Problem>Couldn't read {read.unread.join(", ")} just now</Problem>)}
+      {!read?.unread.length && read?.offline && rows && rows.length > 0 && <p className="launcher-notice" role="status">Offline · showing cached notes.</p>}
       {rows && rows.length > 0 && <NoteRows label={term ? "Search results" : "Notes"} rows={rows.map(({ v, n }) => ({
         key: `${v.key}/${n.id}`, to: noteHref(v.key, n.id), title: titleOf(n), meta: shown.length > 1 ? v.vault : "", aside: when.short(updated(n)),
       }))} />}
-      {rows && !rows.length && (term ? <p className="quiet">Nothing matches “{term}”.</p> : emptyIn ? <EmptyVault v={emptyIn} /> : <Empty>Nothing written here yet.</Empty>)}
+      {/* (a vault that couldn't be read is never shown as empty: its welcome waits until it is read) */}
+      {rows && read && !rows.length && (!read.unread.length || read.unread.length < shown.length) && (term ? <p className="quiet">Nothing matches “{term}”.</p> : emptyIn ? (!read.unread.includes(emptyIn.vault) && <EmptyVault v={emptyIn} />) : <Empty>Nothing written here yet.</Empty>)}
       <p className="launcher-foot"><Link to="/add">Add a Parachute</Link></p>
     </main>
   );

@@ -93,4 +93,36 @@ describe("Settings → Storage screen", () => {
     expect(await screen.findByText("Storage")).toBeTruthy();
     expect(await screen.findByText("12.4 MB")).toBeTruthy();
   });
+
+  it("lets the user keep a new folder offline, toggle notes-only vs with-files, and rejects system folders", async () => {
+    render(
+      <MemoryRouter initialEntries={["/settings/storage"]}>
+        <Routes>
+          <Route path="/settings/:page" element={<Settings />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const input = (await screen.findByLabelText("Folder to keep offline in library")) as HTMLInputElement;
+    // System folder refused cleanly
+    fireEvent.change(input, { target: { value: "Parachute/Settings" } });
+    fireEvent.click(screen.getByRole("button", { name: "Keep offline" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("System folders");
+
+    // Add a real folder (auto-appends trailing slash, respects Include files checkbox)
+    const filesCheckbox = screen.getByLabelText("Include files") as HTMLInputElement;
+    expect(filesCheckbox.checked).toBe(true);
+    fireEvent.click(filesCheckbox);
+    expect(filesCheckbox.checked).toBe(false);
+
+    fireEvent.change(input, { target: { value: "Inbox" } });
+    fireEvent.click(screen.getByRole("button", { name: "Keep offline" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Inbox\/ · 0 items/)).toBeTruthy();
+      expect(screen.getByText(/notes only/)).toBeTruthy();
+    });
+    expect(store.foldersForVault("library").some((f) => f.pathPrefix === "Inbox/" && f.filesMode === "none" && f.keepers.includes(USER_KEEPER))).toBe(true);
+  });
 });

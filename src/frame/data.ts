@@ -19,7 +19,10 @@ function store<T>(read: () => Promise<T>, initial: T) {
 }
 
 const vaults = store<FrameVault[]>(() => call("vaults.list", {}), []);
-on("changed", ({ what }) => { if (what === "vaults") void vaults.load(); });
+on("changed", (e) => {
+  if (e.what === "vaults") void vaults.load();
+  if (e.what === "notes") { round++; roundSubs.forEach((f) => f()); }
+});
 
 // Kept running hidden behind the shell's screens (shell/FrameArea.tsx), the frame is told when it is shown again: what
 // it drew stays, and everything it read is read again behind it (as a new frame would have read it), quietly.
