@@ -175,8 +175,8 @@ describe("ConflictCompare (§3.5)", () => {
 
   it("renders differing fields (changed, added, removed) visibly while hiding identical and untouched fields (NEW-2)", async () => {
     await setup("Same body.", "Same body.", {
-      theirsFields: { status: "in-progress", due_date: "2026-12-20", owner: "Alice", category: "garden", shipped: "yes" },
-      mineFields: { status: "done", priority: "high", due_date: null, owner: "Alice", shipped: true },
+      theirsFields: { status: "in-progress", due_date: "2026-12-20", owner: "Alice", category: "garden", shipped: "yes", uploaded: [{ name: "a.jpg", size: 10, parts: [] }, { name: "b.jpg", size: 10, parts: [] }] },
+      mineFields: { status: "done", priority: "high", due_date: null, owner: "Alice", shipped: true, uploaded: [{ name: "a.jpg", size: 10, parts: [] }] },
     });
     const fields = screen.getByRole("region", { name: "Field differences" });
     expect(fields.textContent).toContain("status");
@@ -187,8 +187,11 @@ describe("ConflictCompare (§3.5)", () => {
     expect(fields.textContent).toContain("due date");
     expect(fields.textContent).toContain("2026-12-20");
     expect(fields.textContent).toContain("(removed)");
-    // true and "yes" read alike but aren't the same value: Keep mine would change it, so it shows
-    expect(fields.textContent).toContain("shipped");
+    // true and "yes" read alike: nothing the person could see differs
+    expect(fields.textContent).not.toContain("shipped");
+    // attachments that differ show by their files' names, never as raw JSON
+    expect(fields.textContent).toContain("attachments: a.jpg, b.jpg");
+    expect(fields.textContent).not.toContain("parts");
     // identical and untouched fields stay uncluttered
     expect(fields.textContent).not.toContain("owner");
     expect(fields.textContent).not.toContain("Alice");
@@ -203,8 +206,8 @@ describe("ConflictCompare (§3.5)", () => {
 
   it("omits the Fields section when local and remote fields are identical or none were changed", async () => {
     await setup("Squash first.", "Beans first.", {
-      theirsFields: { status: "done", priority: "high", estimate: "3" },
-      mineFields: { status: "done", estimate: 3, upload: { name: "a.jpg", size: 10, parts: [] } },
+      theirsFields: { status: "done", priority: "high", estimate: "3", shipped: "yes" },
+      mineFields: { status: "done", estimate: 3, shipped: true },
     });
     expect(screen.queryByRole("region", { name: "Field differences" })).toBeNull();
   });
