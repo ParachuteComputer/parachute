@@ -32,11 +32,13 @@ const DRAWN = new Map<string, ReactNode>(Object.entries({
   "☺": <><circle cx="11" cy="7.6" r="3.2" /><path d="M4.6 18a6.4 6.4 0 0 1 12.8 0" /></>,
   // an open book: Library
   "❧": <><path d="M11 6.2C9.4 5 7 4.6 4 4.8v11.6c3-.2 5.4.2 7 1.4 1.6-1.2 4-1.6 7-1.4V4.8c-3-.2-5.4.2-7 1.4z" /><path d="M11 6.2v11.6" /></>,
+  // steam over a bowl: Cook (T-734 Daylight legibility)
+  "♨": <><path d="M7.2 10.8c-.9-1.5.9-2.8 0-4.3" /><path d="M11 10.2c-.9-1.7.9-3.2 0-4.9" /><path d="M14.8 10.8c-.9-1.5.9-2.8 0-4.3" /><path d="M4.2 13.6h13.6" /><path d="M5.6 13.6c.5 2.8 2.6 4.4 5.4 4.4s4.9-1.6 5.4-4.4" /></>,
 }));
 
 /** A mark: the app's own as a line icon, any other character as text (never as an emoji). */
 export function Glyph({ g }: { g: string }) {
-  const drawn = DRAWN.get(g.replace(/\uFE0E/g, ""));
+  const drawn = DRAWN.get(g.replace(/[\uFE0E\uFE0F]/g, ""));
   if (!drawn) return <>{g}{g.endsWith("\uFE0E") ? "" : "\uFE0E"}</>;
   return <svg className="glyph" viewBox="0 0 22 22" width="1.2em" height="1.2em" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{drawn}</svg>;
 }

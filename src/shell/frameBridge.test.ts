@@ -22,7 +22,7 @@ function setup(tap = false, shown = true) {
     roles: async () => ["pinned"],
     applets: async () => ({ ok: true as const, skipped: 0, entries: [] }),
     defaults: { get: vi.fn(() => ({ recipe: "vault" })), set: vi.fn() },
-    home: { get: vi.fn(() => ({ start: null, bar: [{ vault: "kitchen", noteId: "a1" }] })), pin: vi.fn(async () => {}), start: vi.fn(async () => {}), bringIn: vi.fn(async () => {}), addEmbed: vi.fn(async () => "added" as const), addVault: vi.fn(async () => {}), dismissVault: vi.fn(), notNow: vi.fn(async () => {}) },
+    home: { get: vi.fn(() => ({ start: null, bar: [{ vault: "kitchen", noteId: "a1" }] })), pin: vi.fn(async () => {}), start: vi.fn(async () => {}), bringIn: vi.fn(async () => {}), addEmbed: vi.fn(async () => "added" as const), addVault: vi.fn(async () => {}), dismissVault: vi.fn(), notNow: vi.fn(async () => {}), groupCreate: vi.fn(async () => {}), groupAdd: vi.fn(async () => {}), groupRemove: vi.fn(async () => {}), groupRename: vi.fn(async () => {}), groupMove: vi.fn(async () => {}), groupMoveMember: vi.fn(async () => {}), groupDelete: vi.fn(async () => {}) },
     pointers: async () => [],
     components: async () => ({ ok: true as const, entries: [] }),
     go: vi.fn(), back: vi.fn(), decide: vi.fn(), here: () => "/v/kitchen/n/n1",
@@ -48,10 +48,17 @@ const PARAMS: Record<string, unknown> = {
   "pointers.list": {}, "home.bringIn": { vault: "kitchen", noteId: "a1" }, "components.list": { vault: "kitchen" }, "home.addEmbed": { vault: "kitchen", noteId: "c1" },
   "home.addVault": { hub: "https://hub.example", vault: "playground" }, "home.dismissVault": { hub: "https://hub.example", vault: "playground" },
   "home.notNow": { vault: "kitchen", noteId: "a1" },
+  "home.groupCreate": { name: "Kitchen", places: [{ vault: "kitchen", noteId: "a1" }] },
+  "home.groupAdd": { index: 0, name: "Kitchen", vault: "kitchen", noteId: "a1" },
+  "home.groupRemove": { index: 0, name: "Kitchen", vault: "kitchen", noteId: "a1" },
+  "home.groupRename": { index: 0, name: "Kitchen", to: "Cooking" },
+  "home.groupMove": { index: 0, name: "Kitchen", by: 1 },
+  "home.groupMoveMember": { index: 0, name: "Kitchen", vault: "kitchen", noteId: "a1", by: -1 },
+  "home.groupDelete": { index: 0, name: "Kitchen" },
   "vault.file": { vault: "kitchen", id: "n1", path: "2026-11-23/a.png" },
   "vault.saveFile": { vault: "kitchen", id: "n1", path: "2026-11-23/doc.pdf" },
 };
-const TAP_ONLY = ["defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "vault.saveFile"];
+const TAP_ONLY = ["defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "vault.saveFile"];
 
 describe("a frame's calls", () => {
   it("every call answers without a token, a client id or a refresh token", async () => {

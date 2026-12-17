@@ -168,3 +168,11 @@ export const dismissVault = (hub: string, vault: string) => call("home.dismissVa
 /** Not now for an applet the person's AI made (during a tap only): off the bar and the list's New. */
 export const notNowApplet = (vault: string, noteId: string) => call("home.notNow", { vault, noteId }).then(() => home.load());
 export const addEmbed = (vault: string, noteId: string) => call("home.addEmbed", { vault, noteId }).then((r) => { void pointers.load(); return r; });
+/** User-editable applet groups in the open setup (T-777; during a tap only). */
+export const createGroup = (name: string, places: { vault: string; noteId: string }[]) => call("home.groupCreate", { name, places }).then(() => home.load());
+export const addToGroup = (index: number, name: string, vault: string, noteId: string) => call("home.groupAdd", { index, name, vault, noteId }).then(() => home.load());
+export const removeFromGroup = (index: number, name: string, vault: string, noteId: string) => call("home.groupRemove", { index, name, vault, noteId }).then(() => home.load());
+export const renameGroup = (index: number, name: string, to: string) => call("home.groupRename", { index, name, to }).then(() => home.load());
+export const moveGroup = (index: number, name: string, by: -1 | 1) => call("home.groupMove", { index, name, by }).then(() => home.load());
+export const moveGroupMember = (index: number, name: string, vault: string, noteId: string, by: -1 | 1) => call("home.groupMoveMember", { index, name, vault, noteId, by }).then(() => home.load());
+export const ungroup = (index: number, name: string) => call("home.groupDelete", { index, name }).then(() => home.load());

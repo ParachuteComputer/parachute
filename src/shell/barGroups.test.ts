@@ -57,4 +57,18 @@ describe("the setup record's folders and what it writes", () => {
       bar: [{ screen: "home" }, { shipped: "capture" }, p("People"), p("Mail"), p("Reading")], groups: [{ name: "People", places: [p("People"), p("Mail")] }] }, "Parachute/Setups/work", "n")!;
     expect(barNames(b).join(", ")).toBe("Vault, Capture, People (People, Mail), Reading");
   });
+  it("supports multi-vault groups with >12 unpinned applets without breaking bar rendering (T-777)", () => {
+    const manyPlaces: BarEntry[] = [
+      ...Array.from({ length: 8 }, (_, i) => ({ vault: "home", applet: `Applets/Home${i}` })),
+      ...Array.from({ length: 7 }, (_, i) => ({ vault: "studio", hub: "https://studio.example", applet: `Applets/Studio${i}` })),
+    ];
+    const b = bundleOf({ contract: 1, id: "work", name: "Work", bar: [manyPlaces[0], manyPlaces[8]], groups: [{ name: "Everything", places: manyPlaces }] }, "Parachute/Bundles/work", "n")!;
+    expect(b.groups).toHaveLength(1);
+    expect(b.groups[0].places).toHaveLength(15);
+    expect(recordOf(b).groups).toEqual([{ name: "Everything", places: manyPlaces }]);
+    // on the bar, only the 2 pinned places draw as the group
+    const spots = spotsOf(b.bar!, b.groups, entryKey);
+    expect(spots).toHaveLength(1);
+    expect(spots[0].kind === "group" && spots[0].members).toEqual([manyPlaces[0], manyPlaces[8]]);
+  });
 });
