@@ -16,12 +16,12 @@ import { inShell } from "../vault/oauth";
 import { openLinkOut } from "../shell/device";
 import { deviceNotify, onDeviceNotify, setDeviceNotify, testToast, toastsAvailable, type LocalTest } from "../services/toasts";
 import { hubFetch, mutedHere, muteKey, readMutes, unmute, type Mute, type MuteOutcome } from "../services/inbox";
-import { homesOf, hubsKept, keepHubs } from "../services/senders";
+import { homesOf, hubsKept } from "../services/senders";
 import {
-  cleanupWebPushIfEmpty,
   detectWebPushCapability,
   disableWebPush,
   enableWebPush,
+  forgetWebPushHub,
   onWebPushChange,
   sendWebPushTest,
   setWebPushDetail,
@@ -314,13 +314,15 @@ export function MyDevices() {
   const mine = new Map(hubsKept().map((k) => [k.origin, k.id]));
   const signOut = async (h: { origin: string; rec: VaultRecord }, d: Device) => {
     setSaid(null);
-    const res = await hubFetch(h.rec, `/account/push/devices/${encodeURIComponent(d.id)}`, { method: "DELETE" }).catch(() => null);
+    const out: { res: Response | null } = { res: null };
+    const remove = async (id: string) => { out.res = await hubFetch(h.rec, `/account/push/devices/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null); return !!out.res?.ok; };
+    // this browser: in turn with its push syncs, which could otherwise register it again (webPush.ts); its id as kept
+    // when its turn comes (a sync may have renewed it meanwhile)
+    if (!inShell() && mine.get(h.origin) === d.id) await forgetWebPushHub(h.origin, () => remove(hubsKept().find((k) => k.origin === h.origin)?.id ?? d.id));
+    else await remove(d.id);
+    const res = out.res;
     if (!res) { setSaid(`${hostOf(h.origin)} couldn't be reached.`); return; }
     if (!res.ok) { const b = (await res.json().catch(() => null)) as { error?: unknown } | null; setSaid(changeLine(res.status, b?.error, hostOf(h.origin))); return; }
-    if (!inShell() && mine.get(h.origin) === d.id) {
-      keepHubs(hubsKept().filter((k) => !(k.origin === h.origin && k.id === d.id)));
-      await cleanupWebPushIfEmpty().catch(() => {});
-    }
     setSaid(`Signed out ${d.label}: it gets no more notifications.`);
     await read();
   };

@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _resetWebPushStateForTests,
   bytesToBase64Url,
-  cleanupWebPushIfEmpty,
   detectWebPushCapability,
   disableWebPush,
   enableWebPush,
+  forgetWebPushHub,
   safePushTarget,
   sendWebPushTest,
   setWebPushDetail,
@@ -372,6 +372,36 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(hubsKept(storage).map((k) => k.origin)).toEqual([a]);
   });
 
+  it("a key kept from before leads only when the subscription holds it; with no hub answering, Turn on says so", async () => {
+    const a = "https://a.example", b = "https://b.example";
+    localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${a} kitchen`]: "mine", [`${b} kitchen`]: "mine" }, ask: [] }));
+    const sw = makeFakeSw(null);
+    const storage = makeMemStorage();
+    keepHubs([{ origin: a, id: "devA", endpoint: "https://push.browser.example/sub/gone", hash: "h", at: 1, key: { key_id: "k1", vapid: VAPID } }], storage);
+    let bUp = true;
+    const posted: string[] = [];
+    const fetchFn: HubFetch = async (r, path, init) => {
+      const o = new URL(r.issuer).origin;
+      if (path === "/account/push/key") return o === a || !bUp ? new Response("", { status: 503 }) : Response.json({ key_id: "k2", vapid: VAPID_2 });
+      if (init?.method === "POST") posted.push(o);
+      return Response.json({ id: "devB" });
+    };
+    const env: WebPushEnv = {
+      inShell: () => false, isSecureContext: true, userAgent: "Chrome", hasServiceWorker: true, hasPushManager: true,
+      notification: { permission: "granted", requestPermission: async () => "granted" },
+      ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => [rec(a), rec(b)], storage, now: () => 10_000, label: () => "x",
+    };
+    // A is down with a kept key, B answers: B's key is subscribed, not A's old one
+    const res = await enableWebPush(env);
+    expect(res).toMatchObject({ ok: true, registered: [b] });
+    expect(posted).toEqual([b]);
+    // no hub answering at all, and no subscription holding a kept key: the plain sentence, not a raw error
+    sw.setSub(null);
+    bUp = false;
+    keepHubs([{ origin: a, id: "devA", endpoint: "https://push.browser.example/sub/gone", hash: "h", at: 1, key: { key_id: "k1", vapid: VAPID } }], storage);
+    expect(await enableWebPush(env)).toEqual({ ok: false, error: "Couldn't reach your Parachute to set up notifications just now." });
+  });
+
   it("degrades gracefully when permission is denied, hub returns 404 (no push), or hub returns shell_required", async () => {
     const denied = baseEnv();
     denied.setPerm("denied");
@@ -414,8 +444,14 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(delCalls).toEqual(["DELETE /account/push/devices/dev9"]);
     expect(hubsKept()).toEqual([]);
 
-    // Explicit browser cleanup helper unsubscribes PushSubscription when empty
-    await cleanupWebPushIfEmpty(env);
+    // signing this browser out at its last hub drops its subscription too; a hub that refused keeps its row
+    const row = { origin: issuer, id: "dev9", endpoint: activeSub.endpoint, hash: "h", at: 1 };
+    keepHubs([row]);
+    await forgetWebPushHub(issuer, async () => false, { ...env, storage: localStorage });
+    expect(hubsKept()).toHaveLength(1);
+    expect(activeSub.unsubscribed).toBe(false);
+    await forgetWebPushHub(issuer, async () => true, { ...env, storage: localStorage });
+    expect(hubsKept()).toEqual([]);
     expect(activeSub.unsubscribed).toBe(true);
   });
 });

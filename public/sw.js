@@ -41,6 +41,12 @@ const SHELL_META_EXACT = new Set([
   "/apple-touch-icon.png",
 ]);
 
+/** A tab showing the app: every page this worker answers, and two the app takes past it (`/vault`, an older way in to
+ *  Vault, and the sign-in's return). Not the host's own pages (its console, its sign-in, its vault API). */
+function isAppPage(pathname) {
+  return pathname === "/vault" || pathname === "/oauth/callback" || !isNeverCachePath(pathname);
+}
+
 function isNeverCachePath(pathname) {
   if (NEVER_CACHE_EXACT.has(pathname)) return true;
   for (const prefix of NEVER_CACHE_PREFIXES) {
@@ -58,8 +64,7 @@ function isShellMetaPath(pathname) {
 }
 
 function isCacheableResponse(res) {
-  // (a redirected answer can't answer a page load later: Chrome refuses it)
-  return Boolean(res && res.ok && res.status === 200 && res.type === "basic" && !res.redirected);
+  return Boolean(res && res.ok && res.status === 200 && res.type === "basic");
 }
 
 /** A hashed build file: never an HTML page (a host answers a missing file with index.html, status 200). */
@@ -123,7 +128,18 @@ async function warmUrls(cache, urls) {
 
 /** Keep `html` as the shell when it is the app's own page. On a new build, drop the build files the new page doesn't
  *  name (lazy chunks come back as they're used), then fetch the ones it names. */
-async function cacheShellAndAssets(cache, htmlResponse) {
+/** The page as kept: a redirected answer can't answer a page load later (Chrome refuses it), so it is kept as a plain
+ *  one, its headers (the host's policy among them) without those of the transfer, which no longer fit the words. */
+function plainPage(html, res) {
+  if (!res.redirected) return res.clone();
+  const headers = new Headers(res.headers);
+  for (const h of ["content-encoding", "content-length", "transfer-encoding"]) headers.delete(h);
+  return new Response(html, { status: 200, headers });
+}
+
+/** `warm` false: the first install keeps the page alone, short (Turn on waits for it), and the page sends what it
+ *  loaded (WARM_ASSETS). Otherwise the files the page names are fetched when missing, after an update too. */
+async function cacheShellAndAssets(cache, htmlResponse, warm = true) {
   let html;
   try {
     html = await htmlResponse.clone().text();
@@ -133,17 +149,18 @@ async function cacheShellAndAssets(cache, htmlResponse) {
   if (!html.includes(SHELL_MARKER)) return;
   const prev = await cache.match(SHELL_URL, { ignoreVary: true });
   const prevHtml = prev ? await prev.text().catch(() => null) : null;
-  if (prevHtml === html) return;
-  await cache.put(SHELL_URL, htmlResponse.clone());
   const assets = extractShellAssets(html, self.location.origin);
-  if (prevHtml !== null) {
-    const keep = new Set(assets);
-    for (const req of await cache.keys()) {
-      const u = new URL(req.url);
-      if (isImmutableAssetPath(u.pathname) && !keep.has(`${u.pathname}${u.search}`)) await cache.delete(req);
+  if (prevHtml !== html) {
+    await cache.put(SHELL_URL, plainPage(html, htmlResponse));
+    if (prevHtml !== null) {
+      const keep = new Set(assets);
+      for (const req of await cache.keys()) {
+        const u = new URL(req.url);
+        if (isImmutableAssetPath(u.pathname) && !keep.has(`${u.pathname}${u.search}`)) await cache.delete(req);
+      }
     }
   }
-  if (assets.length) await warmUrls(cache, assets);
+  if ((warm || prevHtml !== null) && assets.length) await warmUrls(cache, assets);
 }
 
 self.addEventListener("install", (event) => {
@@ -153,8 +170,9 @@ self.addEventListener("install", (event) => {
       try {
         const cache = await self.caches.open(SHELL_CACHE);
         const res = await fetch(SHELL_URL, { cache: "reload", credentials: "same-origin" });
+        // the page alone: install stays short (Turn on waits for it); the page sends what it loaded (WARM_ASSETS)
         if (isHtmlResponse(res)) {
-          await cacheShellAndAssets(cache, res);
+          await cacheShellAndAssets(cache, res, false);
         }
       } catch {
         // offline during install or non-HTML environment: install still succeeds
@@ -506,7 +524,7 @@ self.addEventListener("notificationclick", (event) => {
       const sameOrigin = wins.filter((w) => {
         try {
           const u = new URL(w.url);
-          return u.origin === self.location.origin && !isNeverCachePath(u.pathname);
+          return u.origin === self.location.origin && isAppPage(u.pathname);
         } catch {
           return false;
         }

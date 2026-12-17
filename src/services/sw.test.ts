@@ -176,7 +176,7 @@ function createSwHarness(origin = "https://my.parachute.example") {
 }
 
 describe("public/sw.js — legacy migration and offline app shell (F-06)", () => {
-  it("installs with skipWaiting, caches the HTML shell, and pre-warms hashed /assets/* referenced in index.html", async () => {
+  it("installs with skipWaiting and keeps the page alone (short, so Turn on isn't held); the page's files come by WARM_ASSETS", async () => {
     const sw = createSwHarness();
     sw.fetchMock.mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.url;
@@ -195,6 +195,8 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
     expect(sw.skipWaiting).toHaveBeenCalledTimes(1);
     const bucket = sw.store.get("parachute-shell-v1");
     expect(bucket?.has("/")).toBe(true);
+    expect(bucket?.size).toBe(1);
+    await sw.dispatch("message", { data: { type: "WARM_ASSETS", urls: ["/assets/index-aaa.css", "/assets/index-bbb.js", "https://evil.example/assets/x.js"] } });
     expect(bucket?.has("/assets/index-aaa.css")).toBe(true);
     expect(bucket?.has("/assets/index-bbb.js")).toBe(true);
     // Cross-origin assets are never warmed
@@ -262,6 +264,22 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
     expect([...sw.store.get("parachute-shell-v1")!.keys()].sort()).toEqual(["/", "/assets/index-new.js"]);
   });
 
+  it("after an update, the new page's files are fetched as the old build's go (no page left naming files not kept)", async () => {
+    const sw = createSwHarness();
+    sw.store.set("parachute-shell-v1", new Map([
+      ["/", makeResponse('<meta name="parachute-shell" content="1"><script src="/assets/index-A.js"></script>', { contentType: "text/html" })],
+      ["/assets/index-A.js", makeResponse("A", { contentType: "text/javascript" })],
+    ]));
+    sw.fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/assets/index-B.js")) return makeResponse("B", { contentType: "text/javascript" });
+      return makeResponse('<meta name="parachute-shell" content="1"><script src="/assets/index-B.js"></script>', { contentType: "text/html" });
+    });
+    // a new worker installs (the browser's update check) while build A is kept
+    await sw.dispatch("install");
+    expect([...sw.store.get("parachute-shell-v1")!.keys()].sort()).toEqual(["/", "/assets/index-B.js"]);
+  });
+
   it("never keeps an HTML page under a build file's address (a host's fallback during a deploy)", async () => {
     const sw = createSwHarness();
     sw.fetchMock.mockResolvedValueOnce(makeResponse("<html>index</html>", { contentType: "text/html" }));
@@ -282,11 +300,25 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
     expect(tab.navigate).toHaveBeenCalledWith(`${sw.origin}/old`);
   });
 
-  it("never keeps a redirected page as the shell (Chrome won't answer a page load with it)", async () => {
+  it("keeps a page that came by a redirect as a plain answer (Chrome won't answer a page load with a redirected one)", async () => {
     const sw = createSwHarness();
-    sw.fetchMock.mockImplementation(async () => Object.assign(makeResponse('<meta name="parachute-shell" content="1">', { contentType: "text/html" }), { redirected: true }));
+    const page = '<meta name="parachute-shell" content="1">app';
+    // (a redirected answer stays one through clone(), as a browser's does)
+    const redirected = (): FakeResponse => {
+      const r = makeResponse(page, { contentType: "text/html" });
+      r.headers.set("content-security-policy", "default-src 'self'");
+      r.headers.set("content-encoding", "gzip");
+      return Object.assign(r, { redirected: true, clone: redirected });
+    };
+    sw.fetchMock.mockImplementation(async () => redirected());
     await sw.dispatch("install");
-    expect(sw.store.get("parachute-shell-v1")?.has("/") ?? false).toBe(false);
+    sw.fetchMock.mockReset().mockRejectedValue(new TypeError("offline"));
+    const offline = await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/settings`, { mode: "navigate" }) });
+    expect(await offline.response?.text()).toBe(page);
+    expect((offline.response as unknown as { redirected?: boolean }).redirected).toBeFalsy();
+    // the host's policy rides along; the transfer's encoding, which no longer fits the words, doesn't
+    expect(offline.response?.headers.get("content-security-policy")).toBe("default-src 'self'");
+    expect(offline.response?.headers.get("content-encoding")).toBeNull();
   });
 
   it("serves /assets/* cache-first and caches fresh 200 basic responses on miss", async () => {
@@ -448,8 +480,18 @@ describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)
     expect(client.focus).toHaveBeenCalledTimes(1);
     expect(sw.openWindow).not.toHaveBeenCalled();
 
-    // a host's own page on this origin (its console) isn't the app: a tap opens the app in a window of its own
+    // the app at /vault (an older way in to Vault, still the app) goes there itself
     sw.windowClients.length = 0;
+    const vaultTab = { url: `${sw.origin}/vault`, focused: true, visibilityState: "visible", focus: vi.fn(async () => {}), navigate: vi.fn(), postMessage: vi.fn() };
+    sw.windowClients.push(vaultTab);
+    sw.openWindow.mockClear();
+    await sw.dispatch("notificationclick", { notification: { close: vi.fn(), data: { url: "/v/hub%23uni/n/note42" } } });
+    expect(vaultTab.postMessage).toHaveBeenCalledWith({ type: "OPEN", path: "/v/hub%23uni/n/note42" });
+    expect(sw.openWindow).not.toHaveBeenCalled();
+
+    // a host's own page on this origin (its console, its vault pages) isn't the app: a tap opens the app in a window of its own
+    sw.windowClients.length = 0;
+    sw.windowClients.push({ url: `${sw.origin}/vault/kitchen/view`, focused: false, visibilityState: "visible", focus: vi.fn(async () => {}), navigate: vi.fn(), postMessage: vi.fn() });
     const consoleTab = { url: `${sw.origin}/console/users`, focused: true, visibilityState: "visible", focus: vi.fn(async () => {}), navigate: vi.fn(), postMessage: vi.fn() };
     sw.windowClients.push(consoleTab);
     await sw.dispatch("notificationclick", { notification: { close: vi.fn(), data: { url: "/v/hub%23uni/n/note42" } } });

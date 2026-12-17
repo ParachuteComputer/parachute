@@ -264,10 +264,12 @@ function hubErrorMessage(origin: string, status: number, body: unknown): string 
 
 /** One subscription holds one hub's VAPID key: keep it with the hub it already has (so a hub that is briefly
  *  unreachable doesn't hand it to another and back), else the first. The hubs with that key share it. */
-async function pickHubs<H extends { origin: string; key: HubKey }>(reg: ServiceWorkerRegistration, valid: readonly H[]): Promise<{ primary: H; compatible: H[]; skipped: string[] }> {
+async function pickHubs<H extends { origin: string; key: HubKey; stale?: boolean }>(reg: ServiceWorkerRegistration, valid: readonly H[]): Promise<{ primary: H; compatible: H[]; skipped: string[] } | null> {
   const existing = await reg.pushManager.getSubscription().catch(() => null);
   const held = existing?.options?.applicationServerKey;
-  const primary = (held && valid.find((h) => { try { return bytesEqual(held, vapidKeyToBytes(h.key.vapid)); } catch { return false; } })) || valid[0]!;
+  // a key kept from before (its hub not answering now) leads only when the subscription already holds it
+  const primary = (held && valid.find((h) => { try { return bytesEqual(held, vapidKeyToBytes(h.key.vapid)); } catch { return false; } })) || valid.find((h) => !h.stale);
+  if (!primary) return null;
   const compatible = valid.filter((h) => h.key.vapid === primary.key.vapid);
   const skipped = valid.filter((h) => h.key.vapid !== primary.key.vapid).map((h) => h.origin);
   return { primary, compatible, skipped };
@@ -359,9 +361,10 @@ async function readKeys(homes: readonly { origin: string; rec: VaultRecord }[], 
   const kept = hubsKept(storage);
   const keys = await Promise.all(homes.map(async (h) => {
     const key = await hubKey(h.rec, f);
-    return { ...h, key: key === "unknown" ? (kept.find((k) => k.origin === h.origin)?.key ?? key) : key };
+    const keptKey = key === "unknown" ? kept.find((k) => k.origin === h.origin)?.key : undefined;
+    return { ...h, key: keptKey ?? key, stale: !!keptKey };
   }));
-  return { keys, valid: keys.filter((x): x is { origin: string; rec: VaultRecord; key: HubKey } => x.key !== "none" && x.key !== "unknown") };
+  return { keys, valid: keys.filter((x): x is { origin: string; rec: VaultRecord; key: HubKey; stale: boolean } => x.key !== "none" && x.key !== "unknown") };
 }
 
 /** Turn on browser Web Push on this device (must be called from a user tap so Notification.requestPermission works). */
@@ -401,11 +404,13 @@ export async function enableWebPush(env: WebPushEnv = {}): Promise<EnableWebPush
     };
   }
 
-  // the permission is asked in the tap itself; the rest waits its turn
-  return oneAtATime(() => enableRest(env, homes));
+  // the permission is asked in the tap itself; the rest waits its turn (and reads the vaults as they are then)
+  return oneAtATime(() => enableRest(env));
 }
 
-async function enableRest(env: WebPushEnv, homes: { origin: string; rec: VaultRecord }[]): Promise<EnableWebPushResult> {
+async function enableRest(env: WebPushEnv): Promise<EnableWebPushResult> {
+  const homes = ownedHomes(env);
+  if (!homes.length) return { ok: false, error: "Sign in to a Parachute of your own to turn on notifications on this device." };
   const f = env.fetch ?? defaultHubFetch;
   const { keys, valid } = await readKeys(homes, f, env.storage ?? defaultStorage());
   if (!valid.length) {
@@ -424,7 +429,9 @@ async function enableRest(env: WebPushEnv, homes: { origin: string; rec: VaultRe
     return { ok: false, error: "Couldn't start the background worker for notifications in this browser." };
   }
 
-  const { primary, compatible, skipped } = await pickHubs(reg, valid);
+  const picked = await pickHubs(reg, valid);
+  if (!picked) return { ok: false, error: "Couldn't reach your Parachute to set up notifications just now." };
+  const { primary, compatible, skipped } = picked;
 
   let sub: PushSubscription;
   try {
@@ -525,7 +532,9 @@ async function syncNow(env: WebPushEnv & { force?: boolean }): Promise<void> {
   const { valid } = await readKeys(homes, f, storage);
   if (!valid.length) return;
 
-  const { primary, compatible } = await pickHubs(reg, valid);
+  const picked = await pickHubs(reg, valid);
+  if (!picked) return;
+  const { primary, compatible } = picked;
 
   let sub: PushSubscription | null = null;
   try {
@@ -567,8 +576,20 @@ export async function sendWebPushTest(origin: string, env: WebPushEnv = {}): Pro
   return hubTest(rec, kept.id, f);
 }
 
-/** Called after sign-out removes a hub from `hubsKept()`: if no hub registrations remain in a browser, unsubscribe cleanly. */
-export async function cleanupWebPushIfEmpty(env: WebPushEnv = {}): Promise<void> {
+/** Sign this browser out at one hub (`del` takes the device off there), in turn with any sync, turn on or turn off: one
+ *  running beside it could write the row back. With no hub left, the subscription goes too. */
+export function forgetWebPushHub(origin: string, del: () => Promise<boolean>, env: WebPushEnv = {}): Promise<void> {
+  return oneAtATime(async () => {
+    const storage = env.storage ?? defaultStorage();
+    // (the hub refused: the row stays, as the device does there)
+    if (!(await del().catch(() => false))) return;
+    keepHubs(hubsKept(storage).filter((k) => k.origin !== origin), storage);
+    await cleanupNow(env);
+  });
+}
+
+/** If no hub registrations remain in a browser, unsubscribe cleanly. */
+async function cleanupNow(env: WebPushEnv): Promise<void> {
   const shell = env.inShell ?? inShell;
   if (shell()) return;
   const storage = env.storage ?? defaultStorage();

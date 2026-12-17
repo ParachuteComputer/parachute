@@ -138,6 +138,7 @@ export async function ensureServiceWorker(opts: SwRegisterOptions = {}): Promise
   if (!secure) return null;
   const sw = opts.env?.serviceWorker ?? (typeof navigator !== "undefined" ? navigator.serviceWorker : undefined);
   if (!sw || typeof sw.register !== "function") return null;
+  if (!opts.env) wireOpen(sw as unknown as ServiceWorkerContainer);
   try {
     const existing = typeof sw.getRegistration === "function" ? await sw.getRegistration("/") : undefined;
     const reg = existing ?? await registerServiceWorker({ ...opts, force: true });
@@ -160,6 +161,7 @@ export async function ensureServiceWorker(opts: SwRegisterOptions = {}): Promise
 /** The registration already made, if any: never registers one (dev mode stays without a worker). */
 export async function existingServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (inShell() || typeof navigator === "undefined" || !navigator.serviceWorker?.getRegistration) return null;
+  wireOpen(navigator.serviceWorker);
   try { return (await navigator.serviceWorker.getRegistration("/")) ?? null; } catch { return null; }
 }
 

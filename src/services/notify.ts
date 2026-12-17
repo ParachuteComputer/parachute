@@ -294,14 +294,20 @@ export async function unregisterVaultNotifications(
 ): Promise<void> {
   const f = opts?.fetch ?? hubFetch;
   if (scope.isLastOwnedVaultOnHub) {
-    const kept = hubsKept();
-    const hit = kept.find((k) => k.origin === scope.origin);
-    if (hit) {
-      await f(rec, `/account/push/devices/${encodeURIComponent(hit.id)}`, { method: "DELETE" }).catch(() => null);
-      keepHubs(kept.filter((k) => k.origin !== scope.origin));
-    }
-    if (!inShell() && hubsKept().length === 0) {
-      await import("./webPush").then((w) => w.cleanupWebPushIfEmpty()).catch(() => {});
+    const off = async () => {
+      const hit = hubsKept().find((k) => k.origin === scope.origin);
+      if (hit) await f(rec, `/account/push/devices/${encodeURIComponent(hit.id)}`, { method: "DELETE" }).catch(() => null);
+      return true;
+    };
+    if (inShell()) {
+      const kept = hubsKept();
+      if (kept.some((k) => k.origin === scope.origin)) { await off(); keepHubs(kept.filter((k) => k.origin !== scope.origin)); }
+    } else {
+      // a browser: in turn with its push syncs (webPush.ts), and its subscription goes with the last hub; without that
+      // module (a build gone from the host) the hub is still told
+      const w = await import("./webPush").catch(() => null);
+      if (w) await w.forgetWebPushHub(scope.origin, off);
+      else { await off(); keepHubs(hubsKept().filter((k) => k.origin !== scope.origin)); }
     }
   }
   const call = opts?.invoke ?? (inShell()
