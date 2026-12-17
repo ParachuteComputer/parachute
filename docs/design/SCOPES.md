@@ -18,6 +18,7 @@ The app holds, at each hub, no more of a vault than the most that something the 
 | An applet, on its card | its vault, at **write** if its manifest adds or changes notes (`create`, `update`), else read |
 | A change of their own (a note, their settings, adding Capture) | write of that vault, asked when the change is tried |
 | Managing who reaches a vault (Vault > Sharing > **Show them all**; not on Parachute Cloud, whose account page lists what is connected) | that vault's admin, for this visit and for Vault only: held in the tab's session, never as the vault's token, never refreshed, ended at the hub when they leave Sharing, when the shell leaves or hides Vault, or when the page goes ([VAULT.md](../VAULT.md) "Who reaches a vault") |
+| Make it mine, on a hub where an applet takes admin (core #317; [`src/shell/makeMine.ts`](../../src/shell/makeMine.ts)) | the home's admin, asked on the sheet only after the hub refused the copy from write: held as for Sharing, used by the shell alone for that one copy, and ended when the copy is written or fails, when the sheet goes, or when the page goes. One admin is held per vault, so asking for it ends one Sharing held for the home. On an older hub write does it and nothing more is asked |
 
 The hub narrows to a vault and a verb (`vault:<name>:read`, `vault:<name>:write`) and no further. The folders on an
 applet's card are the app's own rule, as before (`src/applet/modules/vault.ts`). Folders at the hub are the next step

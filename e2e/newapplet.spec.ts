@@ -4,7 +4,7 @@
 // Opening one doesn't answer it; Not now takes it off on every device (the settings note says so); Pin keeps it on
 // the bar for good. An applet the person wrote themselves (no AI's key) never shows as New.
 import { expect, test, type Page } from "./test";
-import { aiKey, api, writersListed, cli, hubState, VAULT } from "./hub";
+import { aiThatMakesApplets, api, appletsNeedAdmin, writersListed, cli, hubState, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -23,8 +23,9 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
   for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   // the person's settings say Parachute Simplified, as a person new to Parachute Cloud gets
   made.push((await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings", metadata: { parachute: { bundle: "simple" } } }) as Row).id);
-  // the AI's own key, as a person connects one: its writes are stamped key:<its name>
-  const ai = { origin: hub.origin, token: await aiKey(`claude-${stamp}`) };
+  const can = (await appletsNeedAdmin()) ? "admin" : "write";
+  // the AI's own key, as a person connects one (with admin over OAuth where an applet takes it): its writes are stamped key:<its name>
+  const ai = { origin: hub.origin, token: await aiThatMakesApplets(page, `claude-${stamp}`) };
   try {
     const tide = await api(ai, "POST", "notes", applet(`Tide table ${stamp}`, `tide-${stamp}`)) as Row;
     const knots = await api(ai, "POST", "notes", applet(`Knots ${stamp}`, `knots-${stamp}`)) as Row;
@@ -34,7 +35,7 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
     // a hub that lists its writers (core after 0.9.0-pre.2) says a key made on its command line is a person's (the
     // person's own Parachute elsewhere, as far as the app can tell): never New there
     const lists = (await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } })).status === 200;
-    const person = { origin: hub.origin, token: cli(hub, ["keys", "new", `phone-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string };
+    const person = { origin: hub.origin, token: cli(hub, ["keys", "new", `phone-${stamp}`, "--vault", VAULT, "--can", can, "--json"]).token as string };
     if (lists) made.push((await api(person, "POST", "notes", applet(`From my phone ${stamp}`, `phone-${stamp}`)) as Row).id);
 
     await page.goto("/");
@@ -94,7 +95,7 @@ test("in a bundle with the list, it is first there too, under New, with Not now"
   const stamp = Date.now().toString(36);
   // no settings note: Everything, which opens on the list
   for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
-  const ai = { origin: hub.origin, token: await aiKey(`claude-${stamp}`) };
+  const ai = { origin: hub.origin, token: await aiThatMakesApplets(page, `claude-${stamp}`) };
   const made: string[] = [];
   try {
     const shells = await api(ai, "POST", "notes", applet(`Shells ${stamp}`, `shells-${stamp}`)) as Row;
@@ -124,9 +125,10 @@ test("an applet under New is listed once: not again under Yours", async ({ page 
   const lists = (await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } })).status === 200;
   const stamp = Date.now().toString(36);
   for (const t of ["parachute-settings", "parachute-setup", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  const can = (await appletsNeedAdmin()) ? "admin" : "write";
   // a key of its own that the hub calls an agent where it lists its writers, else any named key (the rule alone)
   let token: string | null = null;
-  try { token = lists ? await aiKey(`claude-${stamp}`) : cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string; } catch { /* a hub with no named keys (core 0.8) */ }
+  try { token = lists ? await aiThatMakesApplets(page, `claude-${stamp}`) : cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", can, "--json"]).token as string; } catch { /* a hub with no named keys (core 0.8) */ }
   test.skip(!token, "a hub that makes no named keys (core 0.8)");
   const writer = { origin: hub.origin, token: token! };
   const made: string[] = [];
