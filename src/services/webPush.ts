@@ -41,7 +41,7 @@ export type WebPushState = {
   /** Unix timestamp (seconds) of the last push received by the service worker in this browser. */
   lastHeardAt?: number;
   /** Hubs this browser was signed out of (sign-out, My devices), and when: a sync doesn't register it there again until a
-   *  vault there is signed in to after that; Turn on does at once. */
+   *  vault there is signed in to (liftWebPushOff) or Turn on is pressed. */
   off?: { origin: string; at: number }[];
 };
 
@@ -254,11 +254,8 @@ export function browserDeviceLabel(ua?: string): string {
 
 function ownedHomes(env: WebPushEnv, skipOff = false): { origin: string; rec: VaultRecord }[] {
   const all = env.vaults ? env.vaults() : listVaults();
-  const mine = all.filter((r) => isMine(r) && !!r.accessToken);
-  const off = skipOff ? readState(env.storage ?? defaultStorage()).off ?? [] : [];
-  // signed out of there, and no vault there signed in to since
-  const out = (origin: string) => off.some((o) => o.origin === origin && !mine.some((r) => originOf(r.issuer) === origin && Date.parse(r.addedAt) > o.at));
-  return homesOf(mine).filter((h) => !out(h.origin));
+  const off = new Set(skipOff ? (readState(env.storage ?? defaultStorage()).off ?? []).map((o) => o.origin) : []);
+  return homesOf(all.filter((r) => isMine(r) && !!r.accessToken)).filter((h) => !off.has(h.origin));
 }
 
 function hubErrorMessage(origin: string, status: number, body: unknown): string {
@@ -596,6 +593,13 @@ export function forgetWebPushHub(origin: string, del: () => Promise<boolean>, en
     writeState({ ...st, off: [...(st.off ?? []).filter((o) => o.origin !== origin), { origin, at: (env.now ?? Date.now)() }] }, storage);
     await cleanupNow(env);
   });
+}
+
+/** A vault on this hub was signed in to (vault/signInFlow.ts): syncs may register this browser there again. */
+export function liftWebPushOff(origin: string, env: Pick<WebPushEnv, "storage"> = {}) {
+  const storage = env.storage ?? defaultStorage();
+  const st = readState(storage);
+  if (st.off?.some((o) => o.origin === origin)) writeState({ ...st, off: st.off.filter((o) => o.origin !== origin) }, storage);
 }
 
 /** If no hub registrations remain in a browser, unsubscribe cleanly. */

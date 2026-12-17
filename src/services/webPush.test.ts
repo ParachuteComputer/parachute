@@ -9,6 +9,7 @@ import {
   disableWebPush,
   enableWebPush,
   forgetWebPushHub,
+  liftWebPushOff,
   safePushTarget,
   sendWebPushTest,
   setWebPushDetail,
@@ -419,21 +420,20 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
       notification: { permission: "granted", requestPermission: async () => "granted" },
       ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => vaults, storage, now: () => Date.parse("2026-12-17T00:00:00Z"), label: () => "x",
     };
-    let vaults = [rec(a), rec(b)];
+    const vaults = [rec(a), rec(b)];
     expect(await enableWebPush(env)).toMatchObject({ ok: true, registered: [a, b] });
     await forgetWebPushHub(a, async () => true, env);
     posted.length = 0;
     await syncWebPush({ ...env, force: true });
     expect(posted).toEqual([b]);
     expect(hubsKept(storage).map((k) => k.origin)).toEqual([b]);
-    // signed in to a vault there again, later: syncs register it there again
-    vaults = [{ ...rec(a), addedAt: "2026-12-18T00:00:00Z" }, rec(b)];
+    // signed in to a vault there again (the same vault: its record keeps its date): syncs register it there again
+    liftWebPushOff(a, env);
     posted.length = 0;
     await syncWebPush(env);
     expect(posted).toEqual([a]);
     // and Turn on does at once
     await forgetWebPushHub(a, async () => true, env);
-    vaults = [rec(a), rec(b)];
     posted.length = 0;
     await enableWebPush(env);
     expect(posted.sort()).toEqual([a, b]);
