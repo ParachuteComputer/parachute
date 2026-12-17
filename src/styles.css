@@ -773,3 +773,26 @@ main.settings-page.settings-look { max-width: 920px; }
   color: var(--safe-current-ink);
 }
 }
+
+/* A kept applet or frame, hidden (shell/kept.tsx KeptHolder): not display: none, which in Chromium and Android's webview
+   puts every scroller in its frame back at the top. It keeps a box the size of the shown one (so nothing in it resizes),
+   behind everything, unseen and untouchable, even in a webview without `inert` (T-685). */
+@layer parachute.app {
+.kept-applet[data-kept-hidden],
+.kept-frame[data-kept-hidden] {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  right: env(safe-area-inset-right, 0px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--update-h));
+  left: env(safe-area-inset-left, 0px);
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+}
+@media (min-width: 960px) {
+  .with-bar > .kept-applet[data-kept-hidden] {
+    left: calc(var(--index-w) + env(safe-area-inset-left, 0px));
+  }
+}
+}

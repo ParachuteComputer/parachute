@@ -35,10 +35,13 @@ class MainActivity : TauriActivity() {
       v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
       // the keyboard up or down: the page's root says so (`keyboard-up`), and the app's bar steps aside while one types
       // (styles.css). Android knows; the page would only guess from its size.
+      // Only a keyboard on the screen counts: 120dp or more above the system bar (one is ~220-320dp). A Bluetooth keyboard
+      // shows only a strip of ~36-64dp as its inset: the page is padded above it, and the bar stays (T-685).
       // Said at each dispatch, not only on a change (toggling to what it is changes nothing): a dispatch before the webview
       // exists isn't taken as said. A page that reloads with the keyboard up has no dispatch to hear, so it lacks the class
       // until the keyboard next moves.
-      val up = ime.bottom > 0
+      val softKeyboardThresholdPx = (120 * resources.displayMetrics.density).toInt()
+      val up = (ime.bottom - bars.bottom) >= softKeyboardThresholdPx
       webView(v)?.evaluateJavascript("document.documentElement.classList.toggle('keyboard-up', $up)", null)
       WindowInsetsCompat.Builder(insets).setInsets(sides, Insets.NONE).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build()
     }
