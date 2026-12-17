@@ -12,12 +12,21 @@ import { createPortal } from "react-dom";
 import { nativeNow, type Native } from "../services/native";
 import { homeVault } from "./frameSource";
 import { useSettings } from "./homeSettings";
-import { liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
-import { isCoarsePointer, pinInput, PinKeypad } from "./pin";
+import { idleWords, levelsChanged, liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
+import { PinEntry } from "./pin";
 import PinReset from "../key/PinReset";
 
 const TOUCH_EVERY_MS = 30_000;
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
+
+/** Locked by hand (Settings → Security, Lock now), so the cover says "Locked", not after how long. */
+let lockedByHand = false;
+/** Lock Parachute now: the idle lock's cover at once, opened as after the idle time. */
+export async function lockNow(native: Pick<Native, "idleLockNow">): Promise<void> {
+  lockedByHand = true;
+  try { await native.idleLockNow(); } catch (e) { lockedByHand = false; throw e; }
+  levelsChanged();
+}
 
 /** Raise this device to what the open bundle's record asks (and take a lowering only with the person's signed approval). */
 function LevelsSync({ native }: { native: Native }) {
@@ -36,6 +45,7 @@ function IdleLock({ native }: { native: Native }) {
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState("");
   const [forgot, setForgot] = useState(false);
+  const [wrong, setWrong] = useState(0);
   const sent = useRef(-Infinity);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const later = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,15 +108,13 @@ function IdleLock({ native }: { native: Native }) {
 
   if (!locked || !status) return null;
   const pin = status.confirm === "pin";
-  const keypad = !status.pin_short;
-  const coarse = isCoarsePointer();
-  const inputProps = pinInput(status.pin_short, keypad ? "text-input pin-sheet-input" : "text-input");
   const unlock = () => {
+    if (asking) return;
     setError(null);
     setAsking(true);
     const typed = pin ? code : null;
     setCode("");
-    native.idleUnlock(typed).then((s) => { setAsking(false); setStatus(s); }, (e: unknown) => { setAsking(false); setError(said(e)); });
+    native.idleUnlock(typed).then((s) => { lockedByHand = false; setAsking(false); setStatus(s); }, (e: unknown) => { setAsking(false); setError(said(e)); setWrong((n) => n + 1); });
   };
   const min = status.levels.idle;
   return createPortal(
@@ -114,26 +122,20 @@ function IdleLock({ native }: { native: Native }) {
       <div className="idle-lock-inner">
         <p className="idle-lock-glyph" aria-hidden="true">⁂</p>
         <h1>Parachute is locked</h1>
-        <p className="quiet">Untouched for {min === 1 ? "a minute" : min < 60 ? `${min} minutes` : min === 60 ? "an hour" : `${Math.round(min / 60)} hours`}.</p>
+        {/* after the idle time, how long; locked by hand, the heading says it all */}
+        {!lockedByHand && min > 0 && <p className="quiet idle-lock-when">Locked after {idleWords(min)}</p>}
         {pin ? (forgot
-          ? <PinReset native={native} onDone={() => { setForgot(false); setError(null); }} onCancel={() => setForgot(false)} />
-          : <form className="stack idle-lock-pin" onSubmit={(e) => { e.preventDefault(); if (code && !asking) unlock(); }}>
-            <input
-              {...inputProps}
-              inputMode={keypad && coarse ? "none" : inputProps.inputMode}
-              aria-label="Your Parachute PIN"
-              placeholder="Your Parachute PIN"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              readOnly={asking}
-              autoFocus
-            />
-            {keypad && <PinKeypad value={code} onChange={setCode} disabled={asking} />}
-            <button type="submit" className="primary" disabled={asking || !code}>Unlock</button>
-            <button type="button" className="link-button" onClick={() => { setError(null); setForgot(true); }}>Forgot your PIN?</button>
+          ? <><PinReset native={native} onDone={() => { setForgot(false); setError(null); }} onCancel={() => setForgot(false)} /></>
+          : <form className="idle-lock-pin" onSubmit={(e) => { e.preventDefault(); if (code) unlock(); }}>
+            <PinEntry value={code} onChange={setCode} label="Your Parachute PIN" short={status.pin_short} placeholder="Your Parachute PIN"
+              error={error} shake={wrong} hint="Enter your PIN to unlock" disabled={asking} />
+            <button type="submit" className="primary pin-go" disabled={asking || !code}>Unlock</button>
+            <button type="button" className="link-button idle-lock-forgot" onClick={() => { setError(null); setForgot(true); }}>Forgot your PIN?</button>
           </form>)
-          : <button type="button" className="primary" onClick={unlock} disabled={asking} autoFocus>Unlock</button>}
-        {error && <p className="error" role="alert">{error}</p>}
+          : <>
+            <button type="button" className="primary pin-go" onClick={unlock} disabled={asking} autoFocus>Unlock</button>
+            {error && <p className="error" role="alert">{error}</p>}
+          </>}
       </div>
     </div>,
     document.body,

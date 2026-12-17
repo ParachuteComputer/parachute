@@ -257,9 +257,13 @@ open the idle lock. No grace is given in this mode. Rust enforces it at the two 
 `passcode` before any grace or platform prompt), and a test reads the source and fails on any device unlock not behind
 a gate that knows Confirm with (`levels.rs` `every_device_unlock_is_behind_a_gate_that_knows_confirm_with`). The web
 side's PIN sheet (`src/shell/pin.tsx`) only collects the PIN when Rust answers `passcode`; it decides nothing.
-The sheet and the idle-lock cover type it on their own 0–9 keypad (on a touch screen the phone's keyboard stays
-down); every other PIN box is a masked `tel` box, since Android's WebView opens its full keyboard for a password box.
-A PIN kept from before PINs were digits (`pin_short`) gets a plain password box and no keypad.
+The sheet, the idle-lock cover and the PIN's own Set / Change / Remove sheet (Settings → Security; set twice to
+confirm, and set from Confirm with → Parachute PIN it confirms with the new PIN on Save) show dots over a hidden box and
+type it on their own 0–9 keypad (on a touch screen the phone's keyboard stays down; a hardware keyboard, a screen reader
+and the tests type into the hidden box). Settings has no PIN box of its own: switching Confirm with or loosening a level
+asks the PIN on the sheet. Every other PIN box (an approval card's) is a masked `tel` box, since Android's WebView opens
+its full keyboard for a password box. A PIN kept from before PINs were digits (`pin_short`) gets a plain password box
+and no keypad.
 Switching to the PIN needs one of 6 digits or more kept here and asks it (from the unlock, the unlock too); switching
 back asks the PIN. No fingerprint shortcut in this phase (a biometric-bound key is later work).
 

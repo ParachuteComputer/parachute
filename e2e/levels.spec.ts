@@ -30,12 +30,18 @@ const security = (p: Page) => p.locator("section", { has: p.getByRole("heading",
 const group = (p: Page, name: string) => security(p).getByRole("group", { name });
 const locked = (p: Page) => p.getByRole("dialog", { name: "Parachute is locked" });
 const pin = (p: Page) => p.getByLabel("Your Parachute PIN", { exact: true });
-/** A first Parachute PIN for this device: 6+ digits, behind the device unlock (pin.rs `passcode_set`). */
+const pinSheet = (p: Page) => p.getByRole("dialog", { name: "Your Parachute PIN" });
+/** A first Parachute PIN for this device, on its own sheet: 6+ digits, then again, behind the device unlock (pin.rs
+ *  `passcode_set`). */
 async function setPin(p: Page, code: string) {
   await unlockPasses(p, true);
-  await security(p).getByLabel("New PIN", { exact: true }).fill(code);
-  await security(p).getByRole("button", { name: "Set PIN" }).click();
-  await expect(security(p).getByRole("status")).toHaveText("PIN kept.");
+  await security(p).getByRole("button", { name: "Set a PIN" }).click();
+  const s = p.getByRole("dialog", { name: "Set a Parachute PIN" });
+  await s.getByLabel("New PIN", { exact: true }).fill(code);
+  await s.getByRole("button", { name: "Next" }).click();
+  await s.getByLabel("New PIN, again").fill(code);
+  await s.getByRole("button", { name: "Save PIN" }).click();
+  await expect(security(p).getByRole("status")).toContainText("PIN set.");
 }
 const unlocksAsked = (p: Page) => p.evaluate(() => (window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ?? []);
 const unlockPasses = (p: Page, yes: boolean) => p.evaluate((y) => { (window as unknown as { __parachuteE2EUnlock?: string }).__parachuteE2EUnlock = y ? "pass" : "cancel"; }, yes);
@@ -174,46 +180,40 @@ test("the PIN typed for one card isn't left filled in for the next", async ({ br
   }
 });
 
-test("Confirm with the Parachute PIN: every gate asks the PIN alone, the idle lock opens with it, and only the recovery key sets a new one", async ({ browser }) => {
+test("Confirm with the Parachute PIN: set on its own sheet in one go, every gate asks the PIN alone, the idle lock and Lock now open with it, and only the recovery key sets a new one", async ({ browser }) => {
   test.setTimeout(120_000);
   const key = newKey();
   const made = await record(hubState(), "create", appletRecord("journal"));
   const page = await device(browser, key);
-  const shot = async (name: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, animations: "disabled" }); };
   await page.clock.install();
   try {
     await page.goto("/settings/device");
     const confirmWith = group(page, "Confirm with");
     await expect(confirmWith.getByRole("button", { name: "This device's unlock" })).toHaveAttribute("aria-pressed", "true");
-    // the PIN can't confirm before one of 6+ digits is kept, and a shorter one isn't taken
+    // no box in Settings: Parachute PIN with none set opens the Set a PIN sheet, which sets it and confirms with it
+    await expect(security(page).locator("input")).toHaveCount(0);
+    await unlockPasses(page, true);
     await confirmWith.getByRole("button", { name: "Parachute PIN" }).click();
-    await expect(security(page).getByRole("alert")).toHaveText("First set a Parachute PIN of 6 digits or more.");
-    await security(page).getByLabel("New PIN", { exact: true }).fill("2468");
-    await expect(security(page).getByRole("button", { name: "Set PIN" })).toBeDisabled();
-    await security(page).getByLabel("New PIN", { exact: true }).fill("246810");
-    await security(page).getByRole("alert").evaluate((e) => e.scrollIntoView({ block: "center" }));
-    await shot("02-set-a-pin");
-    await setPin(page, "246810");
-
-    // choosing it asks the PIN (and, still confirming with the unlock, the unlock after it)
-    await confirmWith.getByRole("button", { name: "Parachute PIN" }).click();
-    await security(page).getByLabel("Your Parachute PIN, to change what confirms").fill("246810");
-    await security(page).getByRole("button", { name: "Change", exact: true }).click();
-    await expect(security(page).getByRole("status")).toContainText("now confirms with your Parachute PIN");
+    const setup = page.getByRole("dialog", { name: "Set a Parachute PIN" });
+    await expect(setup).toContainText("This device will confirm actions with this PIN instead of its screen lock.");
+    await expect(setup.getByRole("group", { name: "PIN keypad" })).toBeVisible();
+    await setup.getByLabel("New PIN", { exact: true }).fill("2468");
+    await expect(setup.getByRole("button", { name: "Next" })).toBeDisabled();
+    await setup.getByLabel("New PIN", { exact: true }).fill("246810");
+    await setup.getByRole("button", { name: "Next" }).click();
+    // again, on the keypad: a slip is said, and the dots clear for another go
+    const pad = (where: ReturnType<Page["getByRole"]>) => async (...keys: string[]) => { for (const k of keys) await where.getByRole("group", { name: "PIN keypad" }).getByRole("button", { name: k, exact: true }).click(); };
+    await pad(setup)("2", "4", "6", "8", "1", "1");
+    await setup.getByRole("button", { name: "Save PIN" }).click();
+    await expect(setup.getByRole("alert")).toHaveText("Those didn't match. Try again.");
+    await expect(setup.getByLabel("New PIN, again")).toHaveValue("");
+    await pad(setup)("2", "4", "6", "8", "1", "0");
+    await setup.getByRole("button", { name: "Save PIN" }).click();
+    await expect(security(page).getByRole("status")).toHaveText("PIN set. This device now confirms with it.");
     await expect(confirmWith.getByRole("button", { name: "Parachute PIN" })).toHaveAttribute("aria-pressed", "true");
-    // the levels that confirm read as the PIN, one choice
+    // the levels that confirm read as the PIN, one choice; approving code, a plain line
     await expect(group(page, "Approval cards").getByRole("button")).toHaveText(["Tap only", "Parachute PIN"]);
-    await expect(group(page, "Approving an applet's code").getByRole("button")).toHaveText(["Parachute PIN"]);
-    await security(page).getByRole("heading", { name: "Security" }).scrollIntoViewIfNeeded();
-    await shot("01-confirm-with");
-    // the same at 390 px, dark (the walkthrough's: legible on a small phone, in both themes)
-    if (process.env.SHOTS) {
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.emulateMedia({ colorScheme: "dark" });
-      await shot("01b-confirm-with-390-dark");
-      await page.emulateMedia({ colorScheme: "light" });
-      await page.setViewportSize(phone.viewport);
-    }
+    await expect(group(page, "Approving an applet's code")).toHaveText("Always Parachute PIN");
     // from here the device unlock refuses (a page loaded later has no hook: refused too), and nothing may ask it
     await unlockPasses(page, false);
 
@@ -233,6 +233,7 @@ test("Confirm with the Parachute PIN: every gate asks the PIN alone, the idle lo
     await expect(security(page).getByRole("status")).toContainText("Kept");
     await page.clock.runFor(61_000);
     await expect(locked(page)).toBeVisible();
+    await expect(locked(page)).toContainText("Locked after 1 min");
     await locked(page).getByLabel("Your Parachute PIN", { exact: true }).fill("000000");
     await locked(page).getByRole("button", { name: "Unlock" }).click();
     await expect(locked(page).getByRole("alert")).toHaveText("That PIN isn't it.");
@@ -247,38 +248,98 @@ test("Confirm with the Parachute PIN: every gate asks the PIN alone, the idle lo
     await reset.getByRole("button", { name: "Set new PIN" }).click();
     await expect(reset.getByRole("alert")).toHaveText("That is a recovery key, but not the one for this device's key.");
     await reset.getByLabel("Your recovery key").fill(nsecEncode(Buffer.from(key, "hex")));
-    await shot("04-forgot-pin");
     await reset.getByRole("button", { name: "Set new PIN" }).click();
     await expect(reset).toHaveCount(0);
-    // the new PIN on the cover's own 0–9 keypad (a phone's keyboard stays down): Clear and ⌫ correct a slip
-    const pad = locked(page).getByRole("group", { name: "PIN keypad" });
-    const tap = async (...keys: string[]) => { for (const k of keys) await pad.getByRole("button", { name: k, exact: true }).click(); };
+    // the new PIN on the cover's own 0–9 keypad (a phone's keyboard stays down): Backspace corrects a slip
     await expect(locked(page).getByLabel("Your Parachute PIN", { exact: true })).toHaveAttribute("inputmode", "none");
-    await tap("4", "4", "Clear", "9", "7", "5", "3", "1", "8", "Backspace", "0");
+    await pad(locked(page))("4", "4", "Backspace", "Backspace", "9", "7", "5", "3", "1", "8", "Backspace", "0");
     await expect(locked(page).getByLabel("Your Parachute PIN", { exact: true })).toHaveValue("975310");
-    await shot("05-idle-lock-keypad");
-    if (process.env.SHOTS) {
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.emulateMedia({ colorScheme: "dark" });
-      await shot("05b-idle-lock-keypad-390-dark");
-      await page.emulateMedia({ colorScheme: "light" });
-      await page.setViewportSize(phone.viewport);
-    }
+    // a hardware keyboard's Enter unlocks too
+    await locked(page).getByLabel("Your Parachute PIN", { exact: true }).press("Enter");
+    await expect(locked(page)).toHaveCount(0);
+
+    // Lock now: the cover at once, saying Locked, and the PIN opens it
+    await security(page).getByRole("button", { name: "Lock now" }).click();
+    await expect(locked(page)).toBeVisible();
+    await expect(locked(page).locator(".idle-lock-when")).toHaveCount(0);
+    await locked(page).getByLabel("Your Parachute PIN", { exact: true }).fill("975310");
     await locked(page).getByRole("button", { name: "Unlock" }).click();
     await expect(locked(page)).toHaveCount(0);
 
-    // the old PIN is gone: turning the lock off (less careful) takes the new one alone
+    // the old PIN is gone: turning the lock off (less careful) asks the new one alone, on the PIN sheet that says what changes
     await group(page, "Lock after").getByRole("button", { name: "Off" }).click();
-    await security(page).getByLabel("Your Parachute PIN, to make it less careful").fill("246810");
-    await security(page).getByRole("button", { name: "Change", exact: true }).click();
-    await expect(security(page).getByRole("alert")).toHaveText("That PIN isn't it.");
-    await security(page).getByLabel("Your Parachute PIN, to make it less careful").fill("975310");
-    await security(page).getByRole("button", { name: "Change", exact: true }).click();
+    await expect(pinSheet(page)).toContainText("Make Parachute less careful: Lock after off.");
+    await pinSheet(page).getByLabel("Your Parachute PIN", { exact: true }).fill("246810");
+    await pinSheet(page).getByRole("button", { name: "Continue" }).click();
+    await expect(pinSheet(page).getByRole("alert")).toHaveText("That PIN isn't it.");
+    await pinSheet(page).getByLabel("Your Parachute PIN", { exact: true }).fill("975310");
+    await pinSheet(page).getByRole("button", { name: "Continue" }).click();
     await expect(security(page).getByRole("status")).toContainText("signed for your other devices");
+    await expect(group(page, "Lock after").getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
     expect(await unlocksAsked(page)).toEqual([]);
   } finally {
     await page.context().close();
     for (const n of await tagged("parachute-approval")) if (n.path.endsWith(`/${made.id}`)) await api(hubState(), "DELETE", `notes/${n.id}`);
     await api(hubState(), "DELETE", `notes/${made.id}`).catch(() => {});
+  }
+});
+
+// The walkthrough's screens (SHOTS=walkthrough/t765-phase2): at 390 px, in Light, Dark and Daylight
+test("the PIN's screens, for the walkthrough", async ({ browser }) => {
+  test.skip(!process.env.SHOTS, "only when taking the walkthrough's screenshots");
+  test.setTimeout(180_000);
+  for (const look of ["light", "dark", "daylight"] as const) {
+    const page = await device(browser, newKey());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: look === "dark" ? "dark" : "light" });
+    await page.addInitScript((daylight) => { if (window === window.top) localStorage.setItem("parachute.screen.v1", daylight ? "daylight" : "theme"); }, look === "daylight");
+    const shot = (name: string) => page.screenshot({ path: `${process.env.SHOTS}/${name}-${look}.png`, animations: "disabled" });
+    try {
+      await page.goto("/settings/device");
+      await unlockPasses(page, true);
+      await security(page).getByRole("heading", { name: "Security" }).scrollIntoViewIfNeeded();
+      await shot("01-security-no-pin");
+      await security(page).getByRole("button", { name: "Set a PIN" }).click();
+      const s = page.getByRole("dialog", { name: "Set a Parachute PIN" });
+      await s.getByLabel("New PIN", { exact: true }).fill("2468101");
+      await shot("02-set-pin-step1");
+      await s.getByRole("button", { name: "Next" }).click();
+      await s.getByLabel("New PIN, again").fill("2468100");
+      await s.getByRole("button", { name: "Save PIN" }).click();
+      await expect(s.getByRole("alert")).toBeVisible();
+      await s.getByLabel("New PIN, again").fill("246");
+      await shot("03-set-pin-step2-mismatch");
+      await s.getByLabel("New PIN, again").fill("2468101");
+      await s.getByRole("button", { name: "Save PIN" }).click();
+      await expect(security(page).getByRole("status")).toBeVisible();
+      await group(page, "Confirm with").getByRole("button", { name: "Parachute PIN" }).click();
+      await pinSheet(page).getByLabel("Your Parachute PIN", { exact: true }).fill("2468101");
+      await pinSheet(page).getByRole("button", { name: "Continue" }).click();
+      await expect(security(page).getByRole("status")).toContainText("now confirms");
+      await group(page, "Lock after").getByRole("button", { name: "5 min", exact: true }).click();
+      await expect(security(page).getByRole("status")).toContainText("Kept");
+      await security(page).getByRole("heading", { name: "Security" }).scrollIntoViewIfNeeded();
+      await shot("04-security-pin-on");
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await shot("04b-security-pin-row");
+      // the PIN sheet as any gate shows it (here: a looser lock)
+      await group(page, "Lock after").getByRole("button", { name: "Off" }).click();
+      await pinSheet(page).getByLabel("Your Parachute PIN", { exact: true }).fill("1357");
+      await shot("05-pin-sheet");
+      await pinSheet(page).getByRole("button", { name: "Cancel" }).click();
+      await security(page).getByRole("button", { name: "Lock now" }).click();
+      await expect(locked(page)).toBeVisible();
+      await locked(page).getByLabel("Your Parachute PIN", { exact: true }).fill("000000");
+      await locked(page).getByRole("button", { name: "Unlock" }).click();
+      await expect(locked(page).getByRole("alert")).toBeVisible();
+      await locked(page).getByLabel("Your Parachute PIN", { exact: true }).fill("24681");
+      await shot("06-idle-lock");
+      await locked(page).getByRole("button", { name: "Forgot your PIN?" }).click();
+      await expect(locked(page).getByRole("form", { name: "Set a new PIN with your recovery key" })).toBeVisible();
+      await shot("07-forgot-pin");
+    } finally {
+      await page.context().close();
+      for (const t of SETUP_TAGS) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
+    }
   }
 });

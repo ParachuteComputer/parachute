@@ -216,8 +216,8 @@ describe("A new note's words, offline", () => {
     // the next new note starts with them, and says so
     vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-new", o.path, o.body, 0); recs.push(r); return r; });
     render(<Vault />);
-    const again = await screen.findByLabelText("The note's words");
-    expect(again).toHaveProperty("value", "Words written on the train\n");
+    // the box may draw before the kept draft is read back (a loaded CI runner): wait for the words, not the box
+    await waitFor(() => expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "Words written on the train\n"));
     expect(screen.getByText("Restored unsaved draft")).toBeTruthy();
     await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Words written on the train\n" })));
     await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));

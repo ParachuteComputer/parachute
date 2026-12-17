@@ -107,6 +107,9 @@ export interface Native {
   idleTouch(): Promise<LevelsStatus>;
   /** Open Parachute after the idle lock: the device unlock, or with Confirm with the PIN, the PIN. */
   idleUnlock(passcode?: string | null): Promise<LevelsStatus>;
+  /** Lock Parachute now (Settings → Security): the idle lock's cover at once. Refused with Confirm with the PIN and no
+   *  PIN kept here. */
+  idleLockNow(): Promise<LevelsStatus>;
   /** Sharing a vault with a friend (docs/design/SHARING.md): one of the hub's four sharing tools at its account MCP (and its create-vault, for New vault),
    *  signed by the key (NIP-98); the body is built from checked fields on the native side. The tool's answer; a
    *  refusal rejects with a NativeError (`not_owner`, `unknown_key`, `no_key`, ...). */

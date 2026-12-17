@@ -157,8 +157,11 @@ says the person is acting (that activation reaches the shell's window from any f
 and on Android every touch the activity gets, scrolling inside an applet included, with the longest quiet gap between
 two. Past the minutes, a cover goes over everything (applets kept below, untouchable) and the device unlock opens it;
 a touch never does, every unlock-gated call refuses meanwhile, and any grace ends. The last touch is kept on disk, so
-a restart past the minutes starts locked. No polling: one timer to the moment it would lock, and a check when the app
-comes back to the front. A browser tab has no idle lock (it has no key and no unlock to ask).
+a restart past the minutes starts locked. **Lock now** (Settings → Security, `levels.rs` `idle_lock_now`) puts the same
+cover on at once, with the idle lock off too; with Confirm with the PIN and none kept here it refuses (nothing but the
+recovery key could open it). Locked is kept on disk with the last touch, so a restart doesn't open it. No polling: one
+timer to the moment it would lock, and a check when the app comes back to the front. A browser tab has no idle lock (it
+has no key and no unlock to ask).
 
 **In the setup record**, `security` names any of them:
 

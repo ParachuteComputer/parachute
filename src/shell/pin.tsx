@@ -3,9 +3,9 @@
 // own sheet and calls again with it. Over a running applet the sheet is that screen's (views/ShellSheets.tsx); anywhere
 // else (Settings, taking an approval back, a key trusted) it is this one, mounted once (`PinHost`). The same sheet both
 // ways. Rust checks the PIN; nothing here keeps it.
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { nativeNow } from "../services/native";
+import { nativeNow, type Native } from "../services/native";
 import type { LevelsStatus } from "./levelRules";
 
 export type PinAsk = { what: string; wrong: string | null };
@@ -58,7 +58,11 @@ export function useLevelsStatus(): LevelsStatus | null {
 }
 
 const PIN_MAX = 32;
+/** A new PIN: 6 to 32 digits (pin.rs `new_ok`). */
+export const PIN_OK = /^\d{6,32}$/;
+const PIN_MIN = 6;
 const KEYPAD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+const LONG_PRESS_MS = 550;
 
 const supportsTextSecurity = () => typeof CSS !== "undefined" && Boolean(CSS.supports?.("-webkit-text-security", "disc"));
 /** Touch / coarse-pointer devices (phones, tablets, Daylight): suppress OS keyboard when the on-sheet keypad is active. */
@@ -92,21 +96,90 @@ export function pinInput(short: boolean, className?: string) {
   };
 }
 
-/** Crisp 3×4 0–9 keypad for the PIN sheet and idle-lock cover: tap entry without invoking the OS keyboard. */
+/** How many digits are in, as dots: six outlines that fill as digits come, one more for each past six (to 32, wrapping
+ *  in calm centred rows). Drawn only; the PIN itself is the hidden box beside it. */
+export function PinDots({ length }: { length: number }) {
+  const n = Math.max(PIN_MIN, Math.min(length, PIN_MAX));
+  return (
+    <span className="pin-dots" aria-hidden="true" data-count={length}>
+      {Array.from({ length: n }, (_, i) => <span key={i} className={i < length ? "pin-dot filled" : "pin-dot"} />)}
+    </span>
+  );
+}
+
+const BackspaceIcon = () => (
+  <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7z" />
+    <path d="m12 9.5 5 5M17 9.5l-5 5" />
+  </svg>
+);
+
+/** The 3×4 0–9 keypad on the PIN sheets and the idle lock: digits by tap, the phone's own keyboard never up. Bottom row:
+ *  a spacer, 0, Backspace (held: clears every digit). */
 export function PinKeypad({ value, onChange, disabled = false }: { value: string; onChange: (next: string) => void; disabled?: boolean }) {
+  const held = useRef<{ timer: ReturnType<typeof setTimeout> | null; cleared: boolean }>({ timer: null, cleared: false });
+  useEffect(() => () => { if (held.current.timer) clearTimeout(held.current.timer); }, []);
   const append = (d: string) => { if (!disabled && value.length < PIN_MAX) onChange(value + d); };
   const backspace = () => { if (!disabled && value.length > 0) onChange(value.slice(0, -1)); };
-  const clear = () => { if (!disabled && value.length > 0) onChange(""); };
-  // keep focus on the PIN input when clicking with a mouse so Enter still submits right after clicking digits
+  const release = () => { if (held.current.timer) clearTimeout(held.current.timer); held.current.timer = null; };
+  // keep focus on the PIN's box when clicking with a mouse so Enter still submits right after clicking digits
   const keepFocus = (e: MouseEvent) => e.preventDefault();
   return (
     <div className="pin-keypad" role="group" aria-label="PIN keypad">
       {KEYPAD_DIGITS.map((d) => (
         <button key={d} type="button" disabled={disabled} onMouseDown={keepFocus} onClick={() => append(d)}>{d}</button>
       ))}
-      <button type="button" className="pin-key-action" disabled={disabled || !value} onMouseDown={keepFocus} onClick={clear}>Clear</button>
+      <span className="pin-key-spacer" aria-hidden="true" />
       <button type="button" disabled={disabled} onMouseDown={keepFocus} onClick={() => append("0")}>0</button>
-      <button type="button" className="pin-key-action pin-key-back" aria-label="Backspace" disabled={disabled || !value} onMouseDown={keepFocus} onClick={backspace}>⌫</button>
+      <button type="button" className="pin-key-back" aria-label="Backspace" title="Backspace (hold to clear)" disabled={disabled || !value}
+        onMouseDown={keepFocus}
+        onPointerDown={() => { release(); held.current.cleared = false; held.current.timer = setTimeout(() => { held.current.cleared = true; if (!disabled) onChange(""); }, LONG_PRESS_MS); }}
+        onPointerUp={release} onPointerLeave={release} onPointerCancel={release}
+        onContextMenu={(e) => e.preventDefault()}
+        onClick={() => { if (held.current.cleared) { held.current.cleared = false; return; } backspace(); }}>
+        <BackspaceIcon />
+      </button>
+    </div>
+  );
+}
+
+/** Where a PIN is typed: the dots, a line kept for the error or a hint (so nothing jumps), and the keypad. A real box
+ *  holds the PIN, out of sight, so a hardware keyboard (digits, Backspace, Enter, Escape), a screen reader and tests
+ *  type into it. A PIN kept from before PINs were digits (`short`) gets a plain password box instead, no keypad.
+ *  `keypad` false: the dots and the box only (until it is known whether the PIN is digits). `shake` changes on each
+ *  wrong try: the dots shake once (not on a still screen). */
+export function PinEntry(p: {
+  value: string; onChange: (v: string) => void; label: string; short?: boolean; keypad?: boolean;
+  error?: string | null; hint?: ReactNode; shake?: number; disabled?: boolean; placeholder?: string;
+}) {
+  const short = Boolean(p.short);
+  const keypad = !short && p.keypad !== false;
+  const coarse = isCoarsePointer();
+  const box = useRef<HTMLInputElement>(null);
+  const props = pinInput(short, short ? "text-input pin-short-input" : "pin-entry-input");
+  // in focus on mount and after a wrong try, so a hardware keyboard and Escape reach the sheet at once
+  useEffect(() => { box.current?.focus({ preventScroll: true }); }, [p.shake]);
+  const set = (v: string) => p.onChange(short ? v : v.replace(/\D/g, "").slice(0, PIN_MAX));
+  return (
+    <div className={short ? "pin-entry pin-entry-short" : "pin-entry"}>
+      <label className="pin-entry-field">
+        <input
+          ref={box}
+          {...props}
+          // on a touch screen the phone's keyboard stays down while the keypad is the way in
+          inputMode={keypad && coarse ? "none" : props.inputMode}
+          aria-label={p.label}
+          aria-invalid={p.error ? true : undefined}
+          placeholder={short ? p.placeholder : undefined}
+          value={p.value}
+          onChange={(e) => set(e.target.value)}
+          readOnly={p.disabled}
+          autoFocus
+        />
+        {!short && <span key={p.shake ?? 0} className={p.shake ? "pin-dots-wrap shake" : "pin-dots-wrap"}><PinDots length={p.value.length} /></span>}
+      </label>
+      <p className={p.error ? "pin-entry-say error" : "pin-entry-say quiet"} role={p.error ? "alert" : undefined}>{p.error ?? p.hint ?? " "}</p>
+      {keypad && <PinKeypad value={p.value} onChange={set} disabled={p.disabled} />}
     </div>
   );
 }
@@ -118,49 +191,46 @@ export function PinField(p: { value: string; onChange: (v: string) => void; labe
   return <input {...pinInput(Boolean(s?.pin_short), p.className)} aria-label={p.label} placeholder={p.placeholder} value={p.value} onChange={(e) => p.onChange(e.target.value)} autoFocus={p.autoFocus} />;
 }
 
+/** A bottom sheet over everything (the applet's frame and the bar too): Escape cancels it and goes no further. */
+function Sheet({ label, onCancel, children, className }: { label: string; onCancel: () => void; children: ReactNode; className?: string }) {
+  const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); onCancel(); } };
+  // on the page itself, so the scrim dims everything, the bar too, wherever the sheet is asked from (an applet's screen)
+  return createPortal(
+    <div className="sheet-scrim sheet-over-frames pin-scrim" role="presentation">
+      <section className={className ? `sheet pin-sheet ${className}` : "sheet pin-sheet"} role="dialog" aria-modal="true" aria-label={label} onKeyDown={esc}>
+        <span className="sheet-grip" aria-hidden="true" />
+        {children}
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
 /** The sheet the Parachute PIN is typed on: `what` it is for in the shell's words, and with Confirm with the device's
  *  unlock, that the unlock follows. Over everything, the applet's frame too. */
 export function PinSheet({ c }: { c: Asking }) {
   const [code, setCode] = useState("");
   const s = useLevelsStatus();
   const short = Boolean(s?.pin_short);
-  // the keypad once the PIN is known to be digits: a kept letter passcode never meets a keypad with no keyboard
-  const keypad = s !== null && !short;
-  const coarse = isCoarsePointer();
-  const inputProps = pinInput(short, keypad ? "pin-sheet-input" : undefined);
   const cancel = () => { setCode(""); c.done(null); };
-  const submit = () => { if (!code) return; const x = code; setCode(""); c.done(x); };
+  const submit = (e?: FormEvent) => { e?.preventDefault(); if (!code) return; const x = code; setCode(""); c.done(x); };
   return (
-    <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet pin-sheet" role="dialog" aria-modal="true" aria-label="Your Parachute PIN"
-        onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); cancel(); } }}>
-        <h2>Your Parachute PIN</h2>
-        <p>{c.what}</p>
-        <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          <label className="secret-field">
-            <span className="quiet">{s && s.confirm === "unlock" ? "Your PIN, then this device's unlock" : "Your PIN"}</span>
-            {/* a wrong PIN: the box again, empty and in focus, the sheet itself staying where it is */}
-            <input
-              key={c.wrong ?? ""}
-              {...inputProps}
-              // in focus always (Escape and a hardware keyboard reach the sheet); on a touch screen the phone's keyboard
-              // stays down while the keypad is, or may be, the way in
-              inputMode={coarse && !short ? "none" : inputProps.inputMode}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              autoFocus
-              aria-label="Your Parachute PIN"
-            />
-          </label>
-          {c.wrong && <p className="error" role="alert">{c.wrong}</p>}
-          {keypad && <PinKeypad value={code} onChange={setCode} />}
-          <div className="grant-actions">
-            <button type="button" className="quiet-button" onClick={cancel}>Cancel</button>
-            <button type="submit" className="primary" disabled={!code}>Continue</button>
-          </div>
-        </form>
-      </section>
-    </div>
+    <Sheet label="Your Parachute PIN" onCancel={cancel}>
+      <h2>Your Parachute PIN</h2>
+      <p className="pin-sheet-what">{c.what}</p>
+      <form onSubmit={submit}>
+        <p className="pin-step-what">{s && s.confirm === "unlock" ? "Your PIN, then this device's unlock" : "Your PIN"}</p>
+        {/* a wrong PIN: the dots again, empty and in focus, the sheet itself staying where it is */}
+        <PinEntry key={c.wrong ?? ""} value={code} onChange={setCode} label="Your Parachute PIN" short={short}
+          // the keypad once the PIN is known to be digits: a kept letter passcode never meets a keypad with no keyboard
+          keypad={s !== null} placeholder="Your PIN"
+          error={c.wrong} shake={c.wrong ? 1 : 0} />
+        <div className="pin-actions">
+          <button type="submit" className="primary pin-go" disabled={!code}>Continue</button>
+          <button type="button" className="quiet-button pin-cancel" onClick={cancel}>Cancel</button>
+        </div>
+      </form>
+    </Sheet>
   );
 }
 
@@ -169,5 +239,98 @@ export function PinHost() {
   const [a, setA] = useState<Asking | null>(null);
   useEffect(() => { show = setA; return () => { show = null; }; }, []);
   if (!a) return null;
-  return createPortal(<PinSheet c={{ ...a, done: (x) => { setA(null); a.done(x); } }} />, document.body);
+  return <PinSheet c={{ ...a, done: (x) => { setA(null); a.done(x); } }} />;
+}
+
+// ── Set, change or remove the PIN (Settings → Security) ──
+
+export type PinSetup = "set" | "change" | "remove";
+type Step = "current" | "choose" | "again";
+const STEPS: Record<PinSetup, Step[]> = { set: ["choose", "again"], change: ["current", "choose", "again"], remove: ["current"] };
+const codeIs = (e: unknown, c: string) => codeOf(e) === c;
+
+/** Set a PIN (choose it, then again), change it (the one now, a new one, again), or remove it (the one now). `confirm`:
+ *  set from Confirm with → Parachute PIN, so on Save this device confirms with it too, in one go. `short`: the PIN kept
+ *  is from before PINs were digits, so the one now is typed in a plain password box. Rust checks and keeps it all. */
+export function PinSetupSheet({ native, mode, confirm = false, short = false, onDone, onCancel }: {
+  native: Native; mode: PinSetup; confirm?: boolean; short?: boolean; onDone: (said: string) => void; onCancel: () => void;
+}) {
+  const steps = STEPS[mode];
+  const [at, setAt] = useState(0);
+  const [now, setNow] = useState("");
+  const [first, setFirst] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [shake, setShake] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const step = steps[at];
+  const last = at === steps.length - 1;
+  const wrong = (msg: string, to: number) => { setAt(to); setError(msg); setShake((n) => n + 1); };
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      if (mode === "remove") { await native.passcodeSet(now, null); onDone("PIN removed."); return; }
+      await native.passcodeSet(mode === "change" ? now : null, first);
+      if (confirm) {
+        try { await native.pinConfirmWith("pin", first); } catch (e) {
+          onDone(`PIN set. It doesn't confirm yet: ${messageOf(e) ?? "that didn't go through"} Choose Parachute PIN again to try.`);
+          return;
+        }
+        onDone("PIN set. This device now confirms with it.");
+        return;
+      }
+      onDone(mode === "change" ? "PIN changed." : "PIN set. To confirm everything with it, choose Parachute PIN under Confirm with.");
+    } catch (e) {
+      const msg = messageOf(e) ?? String(e);
+      setNow(""); setAgain("");
+      // the PIN now was wrong: back to it; anything else, on the step it was said on
+      if (codeIs(e, ASKS_PIN) && steps.includes("current")) wrong(msg, steps.indexOf("current"));
+      else wrong(msg, at);
+    } finally { setBusy(false); }
+  };
+  const next = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (busy) return;
+    if (step === "current" && !now) return;
+    if (step === "choose" && !PIN_OK.test(first)) return;
+    if (step === "again") {
+      if (!again) return;
+      if (again !== first) { setAgain(""); wrong("Those didn't match. Try again.", at); return; }
+    }
+    setError(null);
+    if (last) void save(); else setAt(at + 1);
+  };
+  const back = () => { setError(null); if (step === "again") { setAgain(""); setFirst(""); } if (step === "choose") setFirst(""); setAt(at - 1); };
+  const title = mode === "remove" ? "Remove your PIN" : mode === "change" ? "Change your PIN" : "Set a Parachute PIN";
+  const n = first.length;
+  const chooseHint = n === 0 ? "6 or more digits" : n < PIN_MIN ? `${n} of 6 digits` : `${n} digits — tap Next, or keep adding`;
+  const what: Record<Step, string> = {
+    current: mode === "remove" ? "Enter your PIN to remove it" : "Enter your PIN now",
+    choose: mode === "change" ? "Choose a new PIN" : "Choose a Parachute PIN",
+    again: "Enter it again",
+  };
+  const go = step === "current" ? (last ? "Remove PIN" : "Next") : step === "choose" ? "Next" : "Save PIN";
+  const ready = step === "current" ? Boolean(now) : step === "choose" ? PIN_OK.test(first) : Boolean(again);
+  return (
+    <Sheet label={title} onCancel={onCancel} className="pin-setup">
+      <div className="pin-setup-head">
+        <h2>{title}</h2>
+        {steps.length > 1 && <span className="pin-step quiet">Step {at + 1} of {steps.length}</span>}
+      </div>
+      {confirm && at === 0 && <p className="pin-sheet-what">This device will confirm actions with this PIN instead of its screen lock.</p>}
+      <form onSubmit={next}>
+        <p className="pin-step-what" aria-live="polite">{what[step]}</p>
+        {step === "current" && <PinEntry key="current" value={now} onChange={(v) => { setNow(v); }} label="Your PIN now" short={short} placeholder="Your PIN now" error={error} shake={shake} hint={short ? "The PIN you use now" : " "} disabled={busy} />}
+        {step === "choose" && <PinEntry key="choose" value={first} onChange={setFirst} label="New PIN" error={error} shake={shake} hint={<span className={n >= PIN_MIN ? "pin-ready" : undefined}>{chooseHint}</span>} disabled={busy} />}
+        {step === "again" && <PinEntry key="again" value={again} onChange={setAgain} label="New PIN, again" error={error} shake={shake} hint="The same digits once more" disabled={busy} />}
+        <div className="pin-actions">
+          <button type="submit" className={mode === "remove" ? "primary pin-go danger" : "primary pin-go"} disabled={!ready || busy}>{busy ? "Saving…" : go}</button>
+          <span className="pin-actions-row">
+            {at > 0 && <button type="button" className="quiet-button" onClick={back} disabled={busy}>Back</button>}
+            <button type="button" className="quiet-button pin-cancel" onClick={onCancel} disabled={busy}>Cancel</button>
+          </span>
+        </div>
+      </form>
+    </Sheet>
+  );
 }

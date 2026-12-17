@@ -355,6 +355,11 @@ export function e2eNative(secretHex: string): Native {
       return setLevels({ approvals: m[1] as Level, code: m[2] as Level, join: m[3] as Level, idle: Number(m[4]) }, ev.created_at);
     },
     async idleTouch() { return idle(true); },
+    async idleLockNow() {
+      if (confirmWith() === "pin" && pinNow() === null) throw { code: "passcode_unset", message: "Set a Parachute PIN first: this device opens with it, and none is kept here." };
+      keep({ ...kept(), locked: true });
+      return idle(false);
+    },
     async idleUnlock(code) {
       const hook = window as unknown as { __parachuteE2EUnlocks?: string[] };
       if (confirmWith() === "pin") checkPin(code, PIN_GONE);
