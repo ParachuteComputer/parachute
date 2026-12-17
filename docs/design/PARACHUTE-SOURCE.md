@@ -110,6 +110,11 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
   record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`. A folder
   applet's own files go first, into the copy's folder (`Applets/Vault/helpers` …); a path whose folder holds anything
   isn't free.
+- **A hub where an applet takes admin** (core #317, `applet_needs_admin`). The home's write can't make the copy: the files
+  already written are taken back, and the sheet says the copy needs temporary admin permission, with **Confirm
+  permission**. That goes to the hub for the home's admin, held as Sharing's is ([SCOPES.md](SCOPES.md)), and comes back to the sheet
+  (*Temporary permission is ready*); **Make it mine** then writes the copy with it and ends it. An older hub takes the
+  write, and nothing more is asked.
 - **On the bar.** On the open bundle's bar the copy takes the original's place, and becomes the home applet when the
   original was the home screen. Copies are never marked New. The copy opens at once, with one line at its top:
   *Vault is yours now. Go back from its menu.* (×  hides it).

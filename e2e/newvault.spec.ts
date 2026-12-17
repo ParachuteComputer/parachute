@@ -7,7 +7,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { expect, test, type Page } from "./test";
 import { approveUntilBack, moreVaults, openMore, signIn, ui } from "./helpers";
-import { api, cli, hubState, mintToken } from "./hub";
+import { api, appletsNeedAdmin, cli, hubState, mintToken } from "./hub";
 
 /** Where a walkthrough keeps its pictures, when one is being made (WALKTHROUGH_DIR); CI takes none. */
 const SHOT = process.env.WALKTHROUGH_DIR ? `${process.env.WALKTHROUGH_DIR}/03-new-vault.png` : null;
@@ -16,7 +16,8 @@ const SHOT = process.env.WALKTHROUGH_DIR ? `${process.env.WALKTHROUGH_DIR}/03-ne
 async function makeVault(vault: string, applet: string) {
   const hub = hubState();
   cli(hub, ["vault", "create", vault, "--json", "--no-mirror"]);
-  await api({ origin: hub.origin, token: mintToken(`vault:${vault}:write`) }, "POST", "notes", { path: `Applets/${applet}`, extension: "html", tags: ["applet"],
+  const scope = (await appletsNeedAdmin()) ? `vault:${vault}:admin` : `vault:${vault}:write`;
+  await api({ origin: hub.origin, token: mintToken(scope) }, "POST", "notes", { path: `Applets/${applet}`, extension: "html", tags: ["applet"],
     content: `<!doctype html><h1>${applet}</h1><p>In ${vault}.</p>`, metadata: { applet: { contract: 2, id: applet.toLowerCase(), name: applet, glyph: "✦", access: [] } } }, vault);
 }
 const dropVault = (vault: string) => { try { cli(hubState(), ["vault", "remove", vault, "--yes"]); } catch { /* gone already */ } };

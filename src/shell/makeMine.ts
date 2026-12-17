@@ -4,17 +4,74 @@
 //   Make it mine   writes the copy (`Parachute/Applets/Vault`, or the next path free) with `copied_from`, then puts it where
 //                  Parachute's was on the open bundle's bar, and makes it the home applet when Parachute's was the home.
 //   Go back        puts Parachute's on the bar again where the copy was. The copy stays, unpinned, in Applets.
-import { BUNDLED, officialId, officialNow, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
+import { VaultClient } from "@openparachute/surface-client";
+import { BUNDLED, officialId, officialNow, officialPath, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 import { copyFilesOf, copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { stripExt } from "../applet/contract";
 import { APPLETS_FOLDER } from "../applet/tiers";
 import { clientFor } from "../vault/client";
+import { endManageFor, manageHeld } from "../vault/manage";
+import { markWritten } from "../vault/readCache";
+import { recordsFetch } from "../vault/records";
+import { askManage } from "../vault/signInFlow";
+import { vaultUrlOf, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { homeFace, isAppPlace, type BarEntry } from "./bundles";
 import { find, NEW_PERSON_WRITES, newPersonView, openBundleNow, placeFor, swapOnBar, type Place } from "./homeSettings";
 import { homeVault } from "./frameSource";
 import { chooseStart, forgetStart } from "./start";
+
+/** Identifier for the temporary managing sign-in requested by Make it mine (never usable by any applet). */
+export const MAKE_MINE_MANAGE = "shell:make-mine";
+
+/** Thrown when the hub wants the home's admin (`applet_needs_admin`) to write the copy. `given`: a permission was held
+ *  and the hub still asked (approved on its page without admin ticked), so the sheet says to tick it. */
+export class MakeMineNeedsAdminError extends Error {
+  readonly vault: string;
+  readonly given: boolean;
+  constructor(vault: string, given = false) {
+    super(`Making this applet yours needs temporary admin permission on ${vault}.`);
+    this.name = "MakeMineNeedsAdminError";
+    this.vault = vault;
+    this.given = given;
+  }
+}
+
+/** Does this vault error say an applet takes admin (`applet_needs_admin`, core #317)? The client carries the hub's
+ *  error_type, and names it in its message too. */
+export function isAppletNeedsAdmin(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  if ((err as { errorType?: unknown }).errorType === "applet_needs_admin") return true;
+  return err instanceof Error && /\bapplet_needs_admin\b/.test(err.message);
+}
+
+/** Is the admin asked for on the sheet held for the home now (MineSheet says the next tap finishes)? */
+export function hasMakeMineManage(): boolean {
+  const home = homeVault();
+  return !!home && !!manageHeld(home, MAKE_MINE_MANAGE);
+}
+
+/** End the admin asked for on the sheet (the sheet went without using it). One admin is held per vault (manage.ts
+ *  holdManage), so asking for this one ends one Sharing held for the home. */
+export function endMakeMineManage(): void {
+  endManageFor(MAKE_MINE_MANAGE);
+}
+
+/** Start the hub's managing sign-in (`vault:<home>:admin`) so Make it mine can write the copy and land right back on MineSheet. */
+export async function startMakeMineManage(which: OfficialName, currentHref = window.location.href): Promise<string> {
+  const home = homeVault();
+  if (!home || !isMine(home)) throw new Error("Make it mine copies into your main vault, and this device has none of yours yet.");
+  const u = new URL(currentHref, window.location.origin);
+  const back = /^\/v\/[^/]+\/a\/[^/]+$/.test(u.pathname)
+    ? (() => { u.searchParams.set("mine", "1"); return `${u.pathname}${u.search}`; })()
+    : `${officialPath(home.key, which)}?mine=1`;
+  return askManage(home, back, MAKE_MINE_MANAGE);
+}
+
+/** One-shot client using a held temporary managing token (never refreshes or overwrites the vault's everyday token). */
+const adminClientFor = (rec: VaultRecord, accessToken: string) =>
+  new VaultClient({ vaultUrl: vaultUrlOf(rec), accessToken, fetchImpl: recordsFetch() });
 
 /** Does this bar entry stand for Parachute's own `name`: its place on the bar (`shipped`), the home screen when the
  *  home is it (Vault), Connect's own, or a pin of it. */
@@ -29,6 +86,11 @@ export function standsFor(e: BarEntry, name: OfficialName, homeIsVault: boolean)
 /** The copy's note, made: where it is. Then the bar: the copy where Parachute's was. A bar someone else offers (theirs
  *  to change) keeps what it has; the copy is still in Applets. */
 export async function makeMine(name: OfficialName): Promise<{ vault: string; noteId: string; onBar: boolean }> {
+  // the admin asked for on the sheet lasts this one tap, whatever comes of it
+  try { return await copyAndPlace(name); } finally { endManageFor(MAKE_MINE_MANAGE); }
+}
+
+async function copyAndPlace(name: OfficialName): Promise<{ vault: string; noteId: string; onBar: boolean }> {
   if (!MINE_NAMES.includes(name)) throw new Error("That one can't be made your own.");
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
@@ -50,12 +112,21 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
     // its own files first (a folder applet), so the copy never runs without them; a write that fails takes back the
     // files already written, so the next tap finds the path free again
     const wrote: string[] = [];
+    // on a hub where an applet takes admin (core #317), the admin the sheet asked for writes it (startMakeMineManage)
+    const held = manageHeld(home, MAKE_MINE_MANAGE);
+    const writer = held ? adminClientFor(home, held.access) : c;
     try {
-      for (const f of copyFilesOf(o, note.path)) wrote.push((await c.createNote(f as Parameters<typeof c.createNote>[0])).id);
-      made = { id: (await c.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
+      for (const f of copyFilesOf(o, note.path)) wrote.push((await writer.createNote(f as Parameters<typeof c.createNote>[0])).id);
+      made = { id: (await writer.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
     } catch (e) {
-      for (const id of wrote) await c.deleteNote(id).catch(() => {});
+      for (const id of wrote) await writer.deleteNote(id).catch(() => c.deleteNote(id)).catch(() => {});
+      // the hub asks for admin: the sheet's step. With a permission held, one the hub no longer takes (401) is asked
+      // again; one it took that still isn't admin (approved with admin unticked) is asked again, saying to tick it
+      if (isAppletNeedsAdmin(e)) throw new MakeMineNeedsAdminError(home.vault, !!held);
+      if (held && (e as { status?: unknown } | null)?.status === 401) throw new MakeMineNeedsAdminError(home.vault);
       throw e;
+    } finally {
+      if (held) markWritten(home.key);
     }
     await refreshApplets(home).catch(() => false);
   }

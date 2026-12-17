@@ -55,7 +55,7 @@ export const POINTER_BLOB_KEYS = ["hub", "vault", "record", "kind", "id", "name"
 export const ALLOWED_BLOB_KEYS = ["v", "subject", "allowed", "code", "src", "asks", "face", "others", "runs", "from", "at", "expires", "held"] as const;
 
 export const BUILTINS: readonly Builtin[] = [
-  { type: "parachute/applet", legacy: ["applet"], blob: { name: "applet", keys: APPLET_BLOB_KEYS, slug: true }, audience: "builder", cls: "builder" },
+  { type: "parachute/applet", legacy: ["applet"], blob: { name: "applet", keys: APPLET_BLOB_KEYS, slug: true }, audience: "builder", cls: "admin" },
   { type: "parachute/component", legacy: ["component"], blob: { name: "component", keys: COMPONENT_BLOB_KEYS, slug: true }, audience: "builder", cls: "builder" },
   // the setup record (T-734; shell/bundles.ts): its type from a core that declares it. On one that doesn't, the app
   // writes a new record as `parachute/bundle` (homeSettings.ts changeBundle), and reads both
