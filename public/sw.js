@@ -136,8 +136,9 @@ function plainPage(html, res) {
 }
 
 /** Keep `html` as the shell when it is the app's own page. On a new build, drop the build files the new page doesn't
- *  name (lazy chunks come back as they're used). `warm` false: the first install keeps the page alone, short (Turn on waits for it), and the page sends what it
- *  loaded (WARM_ASSETS). Otherwise the files the page names are fetched when missing, after an update too. */
+ *  name (lazy chunks come back as they're used). `warm` false: the first install keeps the page alone, short (Turn on
+ *  waits for it), and the page sends what it loaded (WARM_ASSETS). Otherwise the files the page names are fetched when
+ *  missing, after an update too. */
 async function cacheShellAndAssets(cache, htmlResponse, warm = true) {
   let html;
   try {

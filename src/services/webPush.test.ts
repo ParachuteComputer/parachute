@@ -402,7 +402,7 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(await enableWebPush(env)).toEqual({ ok: false, error: "Couldn't reach your Parachute to set up notifications just now." });
   });
 
-  it("a hub this browser was signed out of stays so through syncs; Turn on signs it in again", async () => {
+  it("a hub this browser was signed out of stays so through syncs, until a vault there is signed in to again or Turn on", async () => {
     const a = "https://a.example", b = "https://b.example";
     localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${a} kitchen`]: "mine", [`${b} kitchen`]: "mine" }, ask: [] }));
     const sw = makeFakeSw(null);
@@ -417,14 +417,23 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     const env: WebPushEnv = {
       inShell: () => false, isSecureContext: true, userAgent: "Chrome", hasServiceWorker: true, hasPushManager: true,
       notification: { permission: "granted", requestPermission: async () => "granted" },
-      ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => [rec(a), rec(b)], storage, now: () => 10_000, label: () => "x",
+      ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => vaults, storage, now: () => Date.parse("2026-12-17T00:00:00Z"), label: () => "x",
     };
+    let vaults = [rec(a), rec(b)];
     expect(await enableWebPush(env)).toMatchObject({ ok: true, registered: [a, b] });
     await forgetWebPushHub(a, async () => true, env);
     posted.length = 0;
     await syncWebPush({ ...env, force: true });
     expect(posted).toEqual([b]);
     expect(hubsKept(storage).map((k) => k.origin)).toEqual([b]);
+    // signed in to a vault there again, later: syncs register it there again
+    vaults = [{ ...rec(a), addedAt: "2026-12-18T00:00:00Z" }, rec(b)];
+    posted.length = 0;
+    await syncWebPush(env);
+    expect(posted).toEqual([a]);
+    // and Turn on does at once
+    await forgetWebPushHub(a, async () => true, env);
+    vaults = [rec(a), rec(b)];
     posted.length = 0;
     await enableWebPush(env);
     expect(posted.sort()).toEqual([a, b]);

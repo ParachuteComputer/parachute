@@ -40,8 +40,9 @@ export type WebPushState = {
   enabled: boolean;
   /** Unix timestamp (seconds) of the last push received by the service worker in this browser. */
   lastHeardAt?: number;
-  /** Hubs this browser was signed out of (sign-out, My devices): a sync doesn't register it there again; Turn on does. */
-  off?: string[];
+  /** Hubs this browser was signed out of (sign-out, My devices), and when: a sync doesn't register it there again until a
+   *  vault there is signed in to after that; Turn on does at once. */
+  off?: { origin: string; at: number }[];
 };
 
 export type WebPushEnv = {
@@ -98,7 +99,7 @@ function readState(s: Pick<Storage, "getItem"> | null = defaultStorage()): WebPu
     return {
       enabled: raw.enabled === true,
       ...(typeof raw.lastHeardAt === "number" && Number.isFinite(raw.lastHeardAt) ? { lastHeardAt: raw.lastHeardAt } : {}),
-      ...(Array.isArray(raw.off) ? { off: raw.off.filter((o): o is string => typeof o === "string").slice(0, 64) } : {}),
+      ...(Array.isArray(raw.off) ? { off: raw.off.filter((o): o is { origin: string; at: number } => typeof o?.origin === "string" && typeof o?.at === "number").slice(-64) } : {}),
     };
   } catch {
     return { enabled: false };
@@ -253,8 +254,11 @@ export function browserDeviceLabel(ua?: string): string {
 
 function ownedHomes(env: WebPushEnv, skipOff = false): { origin: string; rec: VaultRecord }[] {
   const all = env.vaults ? env.vaults() : listVaults();
-  const off = skipOff ? new Set(readState(env.storage ?? defaultStorage()).off ?? []) : null;
-  return homesOf(all.filter((r) => isMine(r) && !!r.accessToken)).filter((h) => !off?.has(h.origin));
+  const mine = all.filter((r) => isMine(r) && !!r.accessToken);
+  const off = skipOff ? readState(env.storage ?? defaultStorage()).off ?? [] : [];
+  // signed out of there, and no vault there signed in to since
+  const out = (origin: string) => off.some((o) => o.origin === origin && !mine.some((r) => originOf(r.issuer) === origin && Date.parse(r.addedAt) > o.at));
+  return homesOf(mine).filter((h) => !out(h.origin));
 }
 
 function hubErrorMessage(origin: string, status: number, body: unknown): string {
@@ -589,7 +593,7 @@ export function forgetWebPushHub(origin: string, del: () => Promise<boolean>, en
     if (!(await del().catch(() => false))) return;
     keepHubs(hubsKept(storage).filter((k) => k.origin !== origin), storage);
     const st = readState(storage);
-    writeState({ ...st, off: [...new Set([...(st.off ?? []), origin])] }, storage);
+    writeState({ ...st, off: [...(st.off ?? []).filter((o) => o.origin !== origin), { origin, at: (env.now ?? Date.now)() }] }, storage);
     await cleanupNow(env);
   });
 }
