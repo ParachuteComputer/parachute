@@ -9,7 +9,8 @@ import { expect, test } from "./test";
 test("offline web reload serves the cached Parachute shell cleanly (F-06)", async ({ browser, baseURL }) => {
   test.setTimeout(60_000);
   const origin = baseURL ?? "http://localhost:4173";
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  // the worker runs here (the other specs block it: playwright.config.ts)
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "allow" });
   const page = await context.newPage();
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));

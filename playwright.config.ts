@@ -12,7 +12,10 @@ export default defineConfig({
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
+  // no service worker (public/sw.js) in these specs: they were written for a page without one, a fresh worker in every
+  // context costs the suite minutes, and in WebKit a page it controls sends its requests past page.route. The worker's
+  // own spec (e2e/web-push-offline.spec.ts) makes contexts of its own, where it runs.
+  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure", serviceWorkers: "block" },
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/, use: { ...devices["Pixel 7"], browserName: "chromium" } },
     { name: "phone", dependencies: ["setup"], testIgnore: [/webkit\.spec\.ts/, /vaultpick\.spec\.ts/, /vault\.spec\.ts/, /changes\.spec\.ts/, /grants\.spec\.ts/, /onelist\.spec\.ts/, /sharing\.spec\.ts/, /rotates\.spec\.ts/, /simple\.spec\.ts/, /scopes\.spec\.ts/, /firstrun\.spec\.ts/, /settings\.spec\.ts/, /packs\.spec\.ts/, /notion\.spec\.ts/, /start\.spec\.ts/, /plainwords\.spec\.ts/, /leaving\.spec\.ts/, /voice\.spec\.ts/, /expiry\.spec\.ts/, /hosted\.spec\.ts/, /fewerallows\.spec\.ts/, /severalvaults\.spec\.ts/, /vaultslice\.spec\.ts/, /vaultmove\.spec\.ts/, /signoutdrafts\.spec\.ts/, /devicewipe\.spec\.ts/], use: { ...devices["Pixel 7"], browserName: "chromium", storageState: "e2e/.hub-session.json" } },
@@ -33,9 +36,7 @@ export default defineConfig({
     // Last, on a sign-in of its own, so nothing before it waits on it. PW_WEBKIT_WS: a Playwright server to run WebKit in
     // (on a machine whose own libraries Playwright's WebKit can't use)
     { name: "webkit-setup", dependencies: ["plain"], testMatch: /auth\.setup\.ts/, use: { ...devices["Pixel 7"], browserName: "chromium" } },
-    // (no service worker here: in WebKit a page the worker (public/sw.js) controls sends its requests past page.route, so a
-    // hub these specs make unreachable answers anyway; the worker's own spec is e2e/web-push-offline.spec.ts, in Chromium)
-    { name: "webkit", dependencies: ["webkit-setup"], testMatch: [/webkit\.spec\.ts/, /firstopen\.spec\.ts/, /\/back\.spec\.ts/], use: { ...devices["Desktop Safari"], viewport: { width: 1440, height: 900 }, storageState: "e2e/.hub-session.json", serviceWorkers: "block",
+    { name: "webkit", dependencies: ["webkit-setup"], testMatch: [/webkit\.spec\.ts/, /firstopen\.spec\.ts/, /\/back\.spec\.ts/], use: { ...devices["Desktop Safari"], viewport: { width: 1440, height: 900 }, storageState: "e2e/.hub-session.json",
       ...(process.env.PW_WEBKIT_WS ? { connectOptions: { wsEndpoint: process.env.PW_WEBKIT_WS } } : {}) } },
     // the vaults an applet reaches (docs/ACCESS.md proposal 5), last, on a sign-in of its own through the key door
     // (e2e/pick.setup.ts): its walks open several devices from one start, the phone project's start was retired by the
