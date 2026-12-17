@@ -135,6 +135,7 @@ function FieldExample() {
   return (
     <>
       <Field label="Add a book" placeholder="A title" action="Add" onAction={(title) => toast(`Added ${title}`)} />
+      <Field label="Token" secret action="Save" onAction={() => toast("Saved")} />
     </>
   );
 }
@@ -372,9 +373,9 @@ const PARTS: Part[] = [
     code: "<Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>\n<Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>",
     props: [["quiet?","boolean"],["children?","ReactNode"]],
     Example: RowExample },
-  { name: "Field", group: "Taking words", level: 1, what: "One line to write on, with its one action.", use: "Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.", instead: "Never a raw input. Several values at once are `Fields`; more than a line is `Write`.", detail: "A line to write on, and one action (its button, or Enter): `onAction(text)` gets what was written. It keeps its own text unless `value` is given, and clears after the action unless `clearOnAction` is false. `onAction` should catch its own errors and show them: a failed action leaves the text as it was.", why: "",
-    code: "<Field label=\"Add a book\" placeholder=\"A title\" action=\"Add\" onAction={(title) => toast(`Added ${title}`)} />",
-    props: [["label","ReactNode"],["placeholder?","string"],["action?","string"],["onAction?","(text: string) => unknown"],["value?","string"],["onChange?","(text: string) => void"],["clearOnAction?","boolean"]],
+  { name: "Field", group: "Taking words", level: 1, what: "One line to write on, with its one action.", use: "Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.", instead: "Never a raw input. Several values at once are `Fields`; more than a line is `Write`.", detail: "A line to write on, and one action (its button, or Enter): `onAction(text)` gets what was written. It keeps its own text unless `value` is given, and clears after the action unless `clearOnAction` is false. `secret` hides what is typed (a token) behind Show. `onAction` should catch its own errors and show them: a failed action leaves the text as it was.", why: "",
+    code: "<Field label=\"Add a book\" placeholder=\"A title\" action=\"Add\" onAction={(title) => toast(`Added ${title}`)} />\n<Field label=\"Token\" secret action=\"Save\" onAction={() => toast(\"Saved\")} />",
+    props: [["label","ReactNode"],["placeholder?","string"],["action?","string"],["onAction?","(text: string) => unknown"],["value?","string"],["onChange?","(text: string) => void"],["clearOnAction?","boolean"],["secret?","boolean"]],
     Example: FieldExample },
   { name: "Write", group: "Taking words", level: 1, what: "A box to write in, and its action.", use: "A note, a message, a longer answer. `line` makes it one line that grows; `dock` pins it at the foot of the screen, as a chat's box.", instead: "Never a raw textarea.", detail: "A box to write in and its action (Ctrl or ⌘ Enter; with `enter=\"send\"`, Enter alone on a computer, as in a chat). `labelled` shows the label above it, as a Field's. Your own buttons (`Record`) sit beside the action; `line` makes it one line that grows; `dock` pins it at the foot of the screen, as a chat's box, always in reach as the page scrolls under it; `sendLabel` names the action for a screen reader, `canSend` says there is something to send without words (a file); `onEscape` is Escape in the box (leave writing). With no `onSend` there is no button: your own controls can sit elsewhere (Vault's Done, at the note's head).", why: "",
     code: "const [draft, setDraft] = useState(\"\");\n\n<Write label=\"A note about it\" labelled value={draft} onChange={setDraft} onSend={() => { toast(\"Kept\"); setDraft(\"\"); }} send=\"Keep\" />",
