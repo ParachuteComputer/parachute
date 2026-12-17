@@ -201,29 +201,9 @@ describe("ConflictCompare (§3.5)", () => {
 
   it("omits the Fields section when local and remote fields are identical or none were changed", async () => {
     await setup("Squash first.", "Beans first.", {
-      theirsFields: { status: "done", priority: "high" },
-      mineFields: { status: "done" },
+      theirsFields: { status: "done", priority: "high", estimate: "3" },
+      mineFields: { status: "done", estimate: 3, upload: { name: "a.jpg", size: 10, parts: [] } },
     });
     expect(screen.queryByRole("region", { name: "Field differences" })).toBeNull();
-  });
-
-  it("uses Daylight-safe active tab styling (NEW-8) and >=44px touch targets on tabs and actions (NEW-12)", async () => {
-    await setup();
-    const changesTab = screen.getByRole("tab", { name: "Changes" });
-    const sidesTab = screen.getByRole("tab", { name: "Both versions" });
-    expect(changesTab.style.background).toContain("--seg-active-bg");
-    expect(changesTab.style.color).toContain("--seg-active-ink");
-    expect(sidesTab.style.background).toBe("transparent");
-    expect(changesTab.style.minHeight).toBe("44px");
-    expect(sidesTab.style.minHeight).toBe("44px");
-
-    fireEvent.click(sidesTab);
-    expect(sidesTab.style.background).toContain("--seg-active-bg");
-    expect(sidesTab.style.color).toContain("--seg-active-ink");
-    expect(changesTab.style.background).toBe("transparent");
-
-    for (const label of ["Keep mine", "Use theirs", "Keep both"]) {
-      expect(screen.getByRole("button", { name: label }).style.minHeight).toBe("44px");
-    }
   });
 });

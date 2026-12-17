@@ -366,14 +366,16 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       else if (listed.vaults.length > 1) noteRan(p.hub, false);
     }
     const targetVault = pending.marks?.listed.length === 1 ? pending.marks.listed[0] : undefined;
-    // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476): the invited vault (or
-    // the first of those) opens, as someone else's, at the level they were given
-    if (!listed.vaults.length && listed.shared?.length) {
+    // an invited vault the hub lists as shared with the person (Parachute Cloud), beside vaults of their own
+    const sharedTarget = targetVault && !listed.vaults.includes(targetVault) ? listed.shared?.find((s) => s.name === targetVault) : undefined;
+    // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476), or the invited vault is
+    // one of those: it (else the first of those) opens, as someone else's, at the level they were given
+    if (listed.shared?.length && (!listed.vaults.length || (sharedTarget && !(inShell() && p.door === "cloud")))) {
       noteListed(p.hub, [], sharedOf(p, listed));
       if (inShell() && p.door === "cloud") {
         throw new Error("You have vaults shared with you on Parachute Cloud. Open Parachute Cloud in your browser to read them for now.");
       }
-      const s0 = (targetVault ? listed.shared.find((s) => s.name === targetVault) : null) ?? listed.shared[0]!;
+      const s0 = sharedTarget ?? listed.shared[0]!;
       return { go: await beginSignIn({ parachute: p, step: "open", vault: s0.name, level: s0.level, why: "signin", whose: "theirs", how: pending.how,
         back: vaultAt(p.issuer, s0.name), marks: { listed: [s0.name], whose: "theirs", mine: null } }, f) };
     }

@@ -9,7 +9,7 @@ import { useVault } from "../vault/hooks";
 import { clientFor } from "../vault/client";
 import { bodyRev } from "../vault/bodyRev";
 import { diffLines } from "../vault/diff";
-import { fieldLabel, fieldText } from "../vault/fields";
+import { fieldLabel, fieldText, isUploadField } from "../vault/fields";
 import { noteHref, titleOf } from "../vault/notes";
 import { resolveConflictItem } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
@@ -47,7 +47,9 @@ export function diffFields(theirsMeta: unknown, mineFields: unknown): FieldDiff[
   for (const [name, mineVal] of Object.entries(mineFields)) {
     if (name === "offline_copy_of") continue;
     const theirsVal = theirs[name];
-    if (sameFieldValue(theirsVal, mineVal)) continue;
+    // the shell's upload bookkeeping isn't a field a person edits; a value that reads the same (3 and "3") isn't a change
+    if (isUploadField(name, mineVal) || isUploadField(name, theirsVal)) continue;
+    if (sameFieldValue(theirsVal, mineVal) || fieldText(theirsVal) === fieldText(mineVal)) continue;
     const theirsEmpty = isUnset(theirsVal);
     const mineEmpty = isUnset(mineVal);
     const kind: FieldDiff["kind"] = theirsEmpty && !mineEmpty ? "added" : !theirsEmpty && mineEmpty ? "removed" : "changed";
