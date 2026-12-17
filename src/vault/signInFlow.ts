@@ -370,8 +370,8 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     const sharedTarget = targetVault && !listed.vaults.includes(targetVault) ? listed.shared?.find((s) => s.name === targetVault) : undefined;
     // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476), or the invited vault is
     // one of those: it (else the first of those) opens, as someone else's, at the level they were given
-    if (listed.shared?.length && (!listed.vaults.length || (sharedTarget && !(inShell() && p.door === "cloud")))) {
-      noteListed(p.hub, [], sharedOf(p, listed));
+    if (listed.shared?.length && (!listed.vaults.length || sharedTarget)) {
+      noteListed(p.hub, listed.vaults, sharedOf(p, listed));
       if (inShell() && p.door === "cloud") {
         throw new Error("You have vaults shared with you on Parachute Cloud. Open Parachute Cloud in your browser to read them for now.");
       }

@@ -22,6 +22,8 @@ const isUnset = (v: unknown): boolean => v === undefined || v === null || v === 
 function sameFieldValue(a: unknown, b: unknown): boolean {
   if (isUnset(a) && isUnset(b)) return true;
   if (Object.is(a, b)) return true;
+  // a number field the hub holds as text (3 and "3") isn't a change
+  if ((typeof a === "number" && typeof b === "string") || (typeof a === "string" && typeof b === "number")) return String(a) === String(b);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameFieldValue(x, b[i]));
   if (isPlain(a) && isPlain(b)) {
     const ka = Object.keys(a), kb = Object.keys(b);
@@ -47,9 +49,9 @@ export function diffFields(theirsMeta: unknown, mineFields: unknown): FieldDiff[
   for (const [name, mineVal] of Object.entries(mineFields)) {
     if (name === "offline_copy_of") continue;
     const theirsVal = theirs[name];
-    // the shell's upload bookkeeping isn't a field a person edits; a value that reads the same (3 and "3") isn't a change
-    if (isUploadField(name, mineVal) || isUploadField(name, theirsVal)) continue;
-    if (sameFieldValue(theirsVal, mineVal) || fieldText(theirsVal) === fieldText(mineVal)) continue;
+    // the shell's upload bookkeeping on both sides isn't a field a person edits
+    if ((isUnset(mineVal) || isUploadField(name, mineVal)) && (isUnset(theirsVal) || isUploadField(name, theirsVal))) continue;
+    if (sameFieldValue(theirsVal, mineVal)) continue;
     const theirsEmpty = isUnset(theirsVal);
     const mineEmpty = isUnset(mineVal);
     const kind: FieldDiff["kind"] = theirsEmpty && !mineEmpty ? "added" : !theirsEmpty && mineEmpty ? "removed" : "changed";

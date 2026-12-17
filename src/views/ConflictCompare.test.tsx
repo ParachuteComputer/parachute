@@ -175,8 +175,8 @@ describe("ConflictCompare (§3.5)", () => {
 
   it("renders differing fields (changed, added, removed) visibly while hiding identical and untouched fields (NEW-2)", async () => {
     await setup("Same body.", "Same body.", {
-      theirsFields: { status: "in-progress", due_date: "2026-12-20", owner: "Alice", category: "garden" },
-      mineFields: { status: "done", priority: "high", due_date: null, owner: "Alice" },
+      theirsFields: { status: "in-progress", due_date: "2026-12-20", owner: "Alice", category: "garden", shipped: "yes" },
+      mineFields: { status: "done", priority: "high", due_date: null, owner: "Alice", shipped: true },
     });
     const fields = screen.getByRole("region", { name: "Field differences" });
     expect(fields.textContent).toContain("status");
@@ -187,6 +187,8 @@ describe("ConflictCompare (§3.5)", () => {
     expect(fields.textContent).toContain("due date");
     expect(fields.textContent).toContain("2026-12-20");
     expect(fields.textContent).toContain("(removed)");
+    // true and "yes" read alike but aren't the same value: Keep mine would change it, so it shows
+    expect(fields.textContent).toContain("shipped");
     // identical and untouched fields stay uncluttered
     expect(fields.textContent).not.toContain("owner");
     expect(fields.textContent).not.toContain("Alice");
