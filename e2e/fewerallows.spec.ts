@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "./test";
-import { api, cli, hubState, record, VAULT } from "./hub";
+import { api, appletsNeedAdmin, cli, hubState, record, VAULT } from "./hub";
 import { approveUntilBack, fromAppletMenu, reviewUpdate, ui } from "./helpers";
 import { startCloudDoor, type CloudDoor } from "./cloudDoor";
 
@@ -64,9 +64,9 @@ const open = async (page: Page) => {
 type Row = { id: string; path: string; metadata?: { allowed?: { allowed: boolean; code: string; held?: string[] } }; lastUpdatedVia?: string; updatedAt: string };
 const carriedRows = async (): Promise<Row[]> => (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Parachute/Allowed/")}&include_metadata=true&include_content=true&limit=50`)) as Row[];
 /** A key for the person's AI, named as Cloud names an OAuth app's: its client id, a UUID. */
-const aiKey = (kind: "ai" | "agent") => {
+const aiKey = (kind: "ai" | "agent", can: "write" | "admin" = "write") => {
   const name = randomUUID();
-  const made = cli(hubState(), ["keys", "new", name, "--vault", VAULT, "--can", "write", "--json"]) as { token?: string };
+  const made = cli(hubState(), ["keys", "new", name, "--vault", VAULT, "--can", can, "--json"]) as { token?: string };
   writers[kind].add(`key:${name}`);
   return { origin: hubState().origin, token: made.token! };
 };
@@ -88,7 +88,7 @@ const change = async (key: { origin: string; token: string }, id: string, from: 
 test("allowed on one device, it opens on the other; in a browser a change by the person's AI asks on the card, and an Allow of it carries", async ({ browser }) => {
   test.setTimeout(240_000);
   // the person's AI made the applet and changes it: its key named as Cloud names an OAuth app's
-  const claude = aiKey("ai");
+  const claude = aiKey("ai", (await appletsNeedAdmin()) ? "admin" : "write");
   await written(async (id) => {
     const phone = await device(browser), laptop = await device(browser);
     // the phone: the card, Allow, it runs; the Allow is kept in the home vault, written by this app's own sign-in
@@ -179,7 +179,7 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
 
     // a key minted for an agent (not an AI the person connected by OAuth) changes it: the version allowed runs, and the
     // card for the new one says it changed
-    const agent = aiKey("agent");
+    const agent = aiKey("agent", (await appletsNeedAdmin()) ? "admin" : "write");
     await change(agent, id, 'title="Recipe cards"', 'title="Recipe cards, by an agent"');
     await open(phone);
     await reviewUpdate(phone, 20_000);

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
 import { ui } from "./helpers";
-import { api, hubState, onV34, VAULT } from "./hub";
+import { api, appletsNeedAdmin, hubState, mintToken, onV34, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -222,7 +222,8 @@ test("scripts/install-applets.ts: --bar and --start go in the bundle record (onl
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "simple" } } });
   const hadCapture = (await tagged("applet")).some((n) => n.path.startsWith("Applets/Capture"));
   const dir = mkdtempSync(join(tmpdir(), "install-applets-"));
-  writeFileSync(join(dir, "token"), hubState().token);
+  // the script installs applets: admin where the hub asks it (core #317)
+  writeFileSync(join(dir, "token"), (await appletsNeedAdmin()) ? mintToken(`vault:${VAULT}:admin`) : hubState().token);
   const install = () => execFileSync("node", ["scripts/install-applets.ts", "--hub", hubState().origin, "--vault", VAULT, "--token-file", join(dir, "token"), "--applet", "capture", "--bar", "capture", "--start", "capture", "--apply"]).toString();
   const out = install();
   // the vault holds no record under the newer names: the new one goes under the older, which builds from before 11-20 read
@@ -241,7 +242,7 @@ test("scripts/install-applets.ts: --bar and --start go in the bundle record (onl
 
 test("scripts/install-applets.ts --parachute: filters Parachute's own applets in the bundle record", async () => {
   const dir = mkdtempSync(join(tmpdir(), "install-applets-parachute-"));
-  writeFileSync(join(dir, "token"), hubState().token);
+  writeFileSync(join(dir, "token"), (await appletsNeedAdmin()) ? mintToken(`vault:${VAULT}:admin`) : hubState().token);
   const run = (...more: string[]) => execFileSync("node", ["scripts/install-applets.ts", "--hub", hubState().origin, "--vault", VAULT, "--token-file", join(dir, "token"), ...more]).toString();
   const base = ["--bundle", "custom", "--bundle-name", "Custom", "--source", "*", "--parachute", "vault"];
   expect(run(...base)).toContain("Nothing written");
