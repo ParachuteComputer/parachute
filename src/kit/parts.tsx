@@ -195,7 +195,8 @@ export function Card({ title, children }: { title?: ReactNode; children?: ReactN
 
 /** A line to write on, and its one action (a tap, or Enter). Keeps its own text unless `value` is given, and clears it
  *  after the action unless `clearOnAction` is false. `secret` masks the input for tokens or passcodes with a Show/Hide
- *  toggle that hides it again whenever the field is emptied. `onAction` should catch its own errors and say so: a
+ *  toggle that hides it again whenever the field is emptied (a holder
+ *  swapping in another secret clears it first, or gives the Field a new `key`). `onAction` should catch its own errors and say so: a
  *  rejection leaves the text as it was. */
 export function Field({ label, value, onChange, placeholder, action, onAction, clearOnAction = true, secret }: {
   label: ReactNode; value?: string; onChange?: (v: string) => void; placeholder?: string;
@@ -244,11 +245,11 @@ export function Field({ label, value, onChange, placeholder, action, onAction, c
         {secret ? (
           <span className="pa-field-box">
             {input}
-            {/* read as "Show API token", so two secrets on one screen are told apart (the label itself names only the line);
+            {/* read as "Show API token" (a label in words), so two secrets on one screen are told apart;
                 a press keeps the focus, and a phone's keyboard, in the line */}
             <button type="button" className="pa-field-toggle" aria-controls={id}
               onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => setRevealed((r) => !r)}>
-              {shown ? "Hide" : "Show"}<span className="pa-unseen"> {label}</span>
+              {shown ? "Hide" : "Show"}{typeof label === "string" && <span className="pa-unseen"> {label}</span>}
             </button>
           </span>
         ) : input}

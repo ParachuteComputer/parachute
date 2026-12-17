@@ -149,4 +149,16 @@ describe("Field", () => {
     expect(screen.getByRole("button", { name: "Show Passcode" })).toBeTruthy();
     expect(screen.getByLabelText("Token").tagName).toBe("INPUT");
   });
+
+  it("stays shown while the person types, even with a holder that trims what it keeps", () => {
+    function Trims() {
+      const [v, setV] = useState("");
+      return <Field label="Token" value={v} onChange={(t) => setV(t.trim())} secret />;
+    }
+    render(<Trims />);
+    const input = screen.getByLabelText("Token") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show Token" }));
+    for (const t of ["ab", "ab ", "abc"]) { fireEvent.change(input, { target: { value: t } }); expect(input.type).toBe("text"); }
+  });
 });
