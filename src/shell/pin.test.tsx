@@ -227,6 +227,17 @@ describe("the app's PIN sheet", () => {
     await expect(typed).resolves.toBeNull();
   });
 
+  it("before it is known whether the kept PIN is digits, letters typed on a keyboard are kept as typed", async () => {
+    pendingStatus = () => new Promise<LevelsStatus>(() => {});
+    render(<PinHost />);
+    let typed: Promise<string | null> = Promise.resolve(null);
+    act(() => { typed = askPin({ what: "Approve", wrong: null }); });
+    const sheet = await screen.findByRole("dialog", { name: "Your Parachute PIN" });
+    fireEvent.change(typed_(sheet), { target: { value: "garden-gate" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Continue" }));
+    await expect(typed).resolves.toBe("garden-gate");
+  });
+
   it("Escape on the sheet cancels the PIN and goes no further than the sheet", async () => {
     const outside = vi.fn();
     window.addEventListener("keydown", outside);
@@ -345,6 +356,23 @@ describe("setting, changing and removing the PIN on its own sheet", () => {
     press(sheet, "Save PIN");
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("PIN changed."));
     expect(calls.at(-1)).toEqual(["set", "135790", "975310"]);
+  });
+
+  it("change: a refusal that isn't a wrong PIN (the unlock cancelled) keeps the PIN now, so Save again never sends an empty one", async () => {
+    fakeNative.passcodeSet.mockImplementationOnce(async (old: string | null, next: string | null) => { calls.push(["set", old, next]); throw { code: "unlock", message: "The device unlock was cancelled or failed." }; });
+    const { onDone } = setupSheet({ mode: "change" });
+    const sheet = sheetIn("Change your PIN");
+    enter(sheet, "Your PIN now", "135790");
+    press(sheet, "Next");
+    enter(sheet, "New PIN", "975310");
+    press(sheet, "Next");
+    enter(sheet, "New PIN, again", "975310");
+    press(sheet, "Save PIN");
+    await waitFor(() => expect(within(sheet).getByRole("alert").textContent).toBe("The device unlock was cancelled or failed."));
+    enter(sheet, "New PIN, again", "975310");
+    press(sheet, "Save PIN");
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("PIN changed."));
+    expect(calls).toEqual([["set", "135790", "975310"], ["set", "135790", "975310"]]);
   });
 
   it("change with a PIN from before digits: the one now in a plain password box, the new one on the keypad", async () => {

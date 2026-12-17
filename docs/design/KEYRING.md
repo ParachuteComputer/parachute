@@ -260,8 +260,9 @@ side's PIN sheet (`src/shell/pin.tsx`) only collects the PIN when Rust answers `
 The sheet, the idle-lock cover and the PIN's own Set / Change / Remove sheet (Settings → Security; set twice to
 confirm, and set from Confirm with → Parachute PIN it confirms with the new PIN on Save) show dots over a hidden box and
 type it on their own 0–9 keypad (on a touch screen the phone's keyboard stays down; a hardware keyboard, a screen reader
-and the tests type into the hidden box). Settings has no PIN box of its own: switching Confirm with or loosening a level
-asks the PIN on the sheet. Every other PIN box (an approval card's) is a masked `tel` box, since Android's WebView opens
+and the tests type into the hidden box). Settings has no PIN box of its own but the recovery-key form's new PIN (Forgot PIN?):
+switching Confirm with or loosening a level asks the PIN on the sheet. Every other PIN box (an approval card's, the
+recovery-key form's) is a masked `tel` box, since Android's WebView opens
 its full keyboard for a password box. A PIN kept from before PINs were digits (`pin_short`) gets a plain password box
 and no keypad.
 Switching to the PIN needs one of 6 digits or more kept here and asks it (from the unlock, the unlock too); switching

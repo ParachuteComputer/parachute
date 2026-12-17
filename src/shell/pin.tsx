@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { nativeNow, type Native } from "../services/native";
+import { holdNativeBack } from "./nativeBack";
 import type { LevelsStatus } from "./levelRules";
 
 export type PinAsk = { what: string; wrong: string | null };
@@ -133,8 +134,9 @@ export function PinKeypad({ value, onChange, disabled = false }: { value: string
       <button type="button" disabled={disabled} onMouseDown={keepFocus} onClick={() => append("0")}>0</button>
       <button type="button" className="pin-key-back" aria-label="Backspace" title="Backspace (hold to clear)" disabled={disabled || !value}
         onMouseDown={keepFocus}
-        onPointerDown={() => { release(); held.current.cleared = false; held.current.timer = setTimeout(() => { held.current.cleared = true; if (!disabled) onChange(""); }, LONG_PRESS_MS); }}
+        onPointerDown={() => { release(); held.current.cleared = false; held.current.timer = setTimeout(() => { held.current.timer = null; if (disabled) return; held.current.cleared = true; onChange(""); }, LONG_PRESS_MS); }}
         onPointerUp={release} onPointerLeave={release} onPointerCancel={release}
+        onKeyDown={() => { held.current.cleared = false; }}
         onContextMenu={(e) => e.preventDefault()}
         onClick={() => { if (held.current.cleared) { held.current.cleared = false; return; } backspace(); }}>
         <BackspaceIcon />
@@ -159,7 +161,8 @@ export function PinEntry(p: {
   const props = pinInput(short, short ? "text-input pin-short-input" : "pin-entry-input");
   // in focus on mount and after a wrong try, so a hardware keyboard and Escape reach the sheet at once
   useEffect(() => { box.current?.focus({ preventScroll: true }); }, [p.shake]);
-  const set = (v: string) => p.onChange(short ? v : v.replace(/\D/g, "").slice(0, PIN_MAX));
+  // digits only once the PIN is known to be digits (the keypad's up): until then a kept letter PIN types as it is
+  const set = (v: string) => p.onChange(keypad ? v.replace(/\D/g, "").slice(0, PIN_MAX) : v);
   return (
     <div className={short ? "pin-entry pin-entry-short" : "pin-entry"}>
       <label className="pin-entry-field">
@@ -193,6 +196,10 @@ export function PinField(p: { value: string; onChange: (v: string) => void; labe
 
 /** A bottom sheet over everything (the applet's frame and the bar too): Escape cancels it and goes no further. */
 function Sheet({ label, onCancel, children, className }: { label: string; onCancel: () => void; children: ReactNode; className?: string }) {
+  // Android's Back closes this sheet, and only it (docs/NAVIGATION.md)
+  const cancel = useRef(onCancel);
+  cancel.current = onCancel;
+  useEffect(() => holdNativeBack(() => cancel.current()), []);
   const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); onCancel(); } };
   // on the page itself, so the scrim dims everything, the bar too, wherever the sheet is asked from (an applet's screen)
   return createPortal(
@@ -273,7 +280,7 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, on
       await native.passcodeSet(mode === "change" ? now : null, first);
       if (confirm) {
         try { await native.pinConfirmWith("pin", first); } catch (e) {
-          onDone(`PIN set. It doesn't confirm yet: ${messageOf(e) ?? "that didn't go through"} Choose Parachute PIN again to try.`);
+          onDone(`PIN set, but it doesn't confirm yet (${(messageOf(e) ?? "that didn't go through").replace(/\.$/, "")}). Choose Parachute PIN under Confirm with to try again.`);
           return;
         }
         onDone("PIN set. This device now confirms with it.");
@@ -282,10 +289,10 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, on
       onDone(mode === "change" ? "PIN changed." : "PIN set. To confirm everything with it, choose Parachute PIN under Confirm with.");
     } catch (e) {
       const msg = messageOf(e) ?? String(e);
-      setNow(""); setAgain("");
-      // the PIN now was wrong: back to it; anything else, on the step it was said on
-      if (codeIs(e, ASKS_PIN) && steps.includes("current")) wrong(msg, steps.indexOf("current"));
-      else wrong(msg, at);
+      // the PIN now was wrong: back to it, empty; anything else (the unlock cancelled, storage), said on this step with
+      // what was typed kept, so a second Save never sends an empty PIN for Rust to count as a wrong one
+      if (codeIs(e, ASKS_PIN) && steps.includes("current")) { setNow(""); wrong(msg, steps.indexOf("current")); }
+      else { if (step === "again") setAgain(""); wrong(msg, at); }
     } finally { setBusy(false); }
   };
   const next = (e?: FormEvent) => {

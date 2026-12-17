@@ -155,7 +155,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
         </div>
       ))}
       {pending && !status.passcode && <form className="levels-confirm" onSubmit={(e) => { e.preventDefault(); run(lowerCall(pending, null), LOWERED); }}>
-        <span className="small"><strong>Less careful: {lessCareful(pending)}.</strong> Asks your unlock, and is signed for your other devices.</span>
+        <span className="small"><strong>Less careful: {lessCareful(pending)}.</strong> Asks {asks}, and is signed for your other devices.</span>
         <span className="row-buttons">
           <button type="submit" className="primary">Change</button>
           <button type="button" className="quiet-button" onClick={() => setPending(null)}>Cancel</button>

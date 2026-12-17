@@ -102,8 +102,10 @@ function IdleLock({ native }: { native: Native }) {
   useEffect(() => {
     const root = document.getElementById("root");
     if (!root) return;
-    if (locked) { root.setAttribute("inert", ""); (document.activeElement as HTMLElement | null)?.blur?.(); } else root.removeAttribute("inert");
-    return () => root.removeAttribute("inert");
+    // and so does any sheet put on the page beside it (a PIN sheet left open): all but the cover
+    const beside = locked ? [...document.body.children].filter((el) => el !== root && !el.querySelector(":scope > .idle-lock") && !el.classList.contains("idle-lock") && !el.hasAttribute("inert")) : [];
+    if (locked) { root.setAttribute("inert", ""); for (const el of beside) el.setAttribute("inert", ""); (document.activeElement as HTMLElement | null)?.blur?.(); } else root.removeAttribute("inert");
+    return () => { root.removeAttribute("inert"); for (const el of beside) el.removeAttribute("inert"); };
   }, [locked]);
 
   if (!locked || !status) return null;
