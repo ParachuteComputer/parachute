@@ -427,13 +427,14 @@ function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecor
     accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined, scope: token.scope ?? "",
     addedAt: before?.addedAt ?? new Date().toISOString(), ...(url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(p.door === "cloud" ? { door: "cloud" as const } : {}) });
   if (before?.refreshToken && before.refreshToken !== token.refresh_token) void revoke(before);
-  // signed in there again: a browser signed out of this hub's notifications may be registered there again (webPush.ts)
-  void import("../services/webPush").then((w) => w.liftWebPushOff(originOf(p.issuer))).catch(() => {});
   // whose it is (the sign-in said it of every vault it listed, before the consent): their answer on Add a Parachute,
   // for a vault this device still hasn't been told about. Signing in again never changes what they already said of a vault
   // (Settings does), and a trusted vault stays trusted.
   const to = said === null ? pending.whose : null;
   if (to && !(to === "theirs" && whoseOf(rec) === "trusted")) setWhose(rec, to);
+  // signed in again to a vault of their own there: a browser signed out of this hub's notifications may be registered
+  // there again (webPush.ts); a narrowing, an Allow or another's vault doesn't
+  if (pending.why === "signin" && whoseOf(rec) === "mine") void import("../services/webPush").then((w) => w.liftWebPushOff(originOf(p.issuer))).catch(() => {});
   return rec;
 }
 
