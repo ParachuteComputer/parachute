@@ -66,6 +66,8 @@ function createSwHarness(origin = "https://my.parachute.example") {
       return {
         match: vi.fn(async (req: string | FakeRequest) => bucket!.get(keyOf(req))?.clone()),
         put: vi.fn(async (req: string | FakeRequest, res: FakeResponse) => { bucket!.set(keyOf(req), res.clone()); }),
+        keys: vi.fn(async () => [...bucket!.keys()].map((k) => ({ url: `${origin}${k}` }))),
+        delete: vi.fn(async (req: string | FakeRequest) => bucket!.delete(keyOf(req))),
       };
     }),
     keys: vi.fn(async () => [...store.keys()]),
@@ -150,7 +152,10 @@ function createSwHarness(origin = "https://my.parachute.example") {
     for (const fn of listeners.get(type) ?? []) fn(ev);
     await Promise.all(waits);
     const rp = responsePromise as Promise<FakeResponse> | null;
-    return { handled: rp !== null, response: rp ? await rp : null };
+    const response = rp ? await rp : null;
+    // work a response hands to waitUntil (caching after answering) settles too
+    for (let n = 0; n < waits.length; n = waits.length) await Promise.all(waits.slice(n));
+    return { handled: rp !== null, response };
   }
 
   return {
@@ -177,7 +182,7 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
       const url = typeof input === "string" ? input : input.url;
       if (url === "/" || url === `${sw.origin}/`) {
         return makeResponse(
-          '<!doctype html><link rel="stylesheet" href="/assets/index-aaa.css"><script src="/assets/index-bbb.js"></script><script src="https://evil.example/assets/x.js"></script>',
+          '<!doctype html><meta name="parachute-shell" content="1"><link rel="stylesheet" href="/assets/index-aaa.css"><script src="/assets/index-bbb.js"></script><script src="https://evil.example/assets/x.js"></script>',
           { contentType: "text/html; charset=utf-8" },
         );
       }
@@ -210,14 +215,15 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
 
   it("serves navigation network-first and falls back to the cached shell when offline", async () => {
     const sw = createSwHarness();
-    sw.fetchMock.mockResolvedValueOnce(makeResponse("<html>v1</html>", { contentType: "text/html" }));
+    const v1 = '<html><meta name="parachute-shell" content="1">v1</html>';
+    sw.fetchMock.mockResolvedValueOnce(makeResponse(v1, { contentType: "text/html" }));
 
     // Online navigation to an SPA route updates the cached shell
     const online = await sw.dispatch("fetch", {
       request: makeRequest(`${sw.origin}/v/vault1/a/note1`, { mode: "navigate" }),
     });
     expect(online.handled).toBe(true);
-    expect(await online.response?.text()).toBe("<html>v1</html>");
+    expect(await online.response?.text()).toBe(v1);
 
     // Offline reload on another SPA route falls back to the cached shell
     sw.fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
@@ -225,7 +231,55 @@ describe("public/sw.js — legacy migration and offline app shell (F-06)", () =>
       request: makeRequest(`${sw.origin}/settings/notifications`, { mode: "navigate" }),
     });
     expect(offline.handled).toBe(true);
-    expect(await offline.response?.text()).toBe("<html>v1</html>");
+    expect(await offline.response?.text()).toBe(v1);
+  });
+
+  it("keeps only the app's own page as the shell, never another page the host serves", async () => {
+    const sw = createSwHarness();
+    sw.store.set("parachute-shell-v1", new Map([["/", makeResponse('<meta name="parachute-shell" content="1">app', { contentType: "text/html" })]]));
+    // a signed-in host page (an account page, a hub's front page) is answered, never kept
+    sw.fetchMock.mockResolvedValueOnce(makeResponse("<html>Account: a@b.example</html>", { contentType: "text/html" }));
+    const online = await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/billing`, { mode: "navigate" }) });
+    expect(await online.response?.text()).toBe("<html>Account: a@b.example</html>");
+    sw.fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    const offline = await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/`, { mode: "navigate" }) });
+    expect(await offline.response?.text()).toBe('<meta name="parachute-shell" content="1">app');
+  });
+
+  it("on a new build, drops the old build's files and fetches the new ones", async () => {
+    const sw = createSwHarness();
+    sw.store.set("parachute-shell-v1", new Map([
+      ["/", makeResponse('<meta name="parachute-shell" content="1"><script src="/assets/index-old.js"></script>', { contentType: "text/html" })],
+      ["/assets/index-old.js", makeResponse("old", { contentType: "text/javascript" })],
+      ["/assets/lazy-old.js", makeResponse("old lazy", { contentType: "text/javascript" })],
+    ]));
+    sw.fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/assets/index-new.js")) return makeResponse("new", { contentType: "text/javascript" });
+      return makeResponse('<meta name="parachute-shell" content="1"><script src="/assets/index-new.js"></script>', { contentType: "text/html" });
+    });
+    await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/`, { mode: "navigate" }) });
+    expect([...sw.store.get("parachute-shell-v1")!.keys()].sort()).toEqual(["/", "/assets/index-new.js"]);
+  });
+
+  it("never keeps an HTML page under a build file's address (a host's fallback during a deploy)", async () => {
+    const sw = createSwHarness();
+    sw.fetchMock.mockResolvedValueOnce(makeResponse("<html>index</html>", { contentType: "text/html" }));
+    const res = await sw.dispatch("fetch", { request: makeRequest(`${sw.origin}/assets/chunk-new.js`) });
+    expect(await res.response?.text()).toBe("<html>index</html>");
+    expect(sw.store.get("parachute-shell-v1")?.has("/assets/chunk-new.js") ?? false).toBe(false);
+  });
+
+  it("loads the older hosted app's open tabs again after dropping its caches, and only then", async () => {
+    const sw = createSwHarness();
+    const tab = { url: `${sw.origin}/old`, focus: vi.fn(), navigate: vi.fn(async () => {}), postMessage: vi.fn() };
+    sw.windowClients.push(tab);
+    sw.store.set("parachute-shell-v0", new Map());
+    await sw.dispatch("activate");
+    expect(tab.navigate).not.toHaveBeenCalled();
+    sw.store.set("parachute-app-v1", new Map());
+    await sw.dispatch("activate");
+    expect(tab.navigate).toHaveBeenCalledWith(`${sw.origin}/old`);
   });
 
   it("serves /assets/* cache-first and caches fresh 200 basic responses on miss", async () => {
@@ -373,7 +427,9 @@ describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)
       notification: { close, data: { url: "/v/hub%23uni/n/note42" } },
     });
     expect(close).toHaveBeenCalledTimes(1);
-    expect(client.navigate).toHaveBeenCalledWith(`${sw.origin}/v/hub%23uni/n/note42`);
+    // the open app goes there itself: no page load that would lose what is being typed
+    expect(client.navigate).not.toHaveBeenCalled();
+    expect(client.postMessage).toHaveBeenCalledWith({ type: "OPEN", path: "/v/hub%23uni/n/note42" });
     expect(client.focus).toHaveBeenCalledTimes(1);
     expect(sw.openWindow).not.toHaveBeenCalled();
 

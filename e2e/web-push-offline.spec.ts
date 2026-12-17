@@ -22,7 +22,8 @@ test("offline web reload serves the cached Parachute shell cleanly (F-06)", asyn
       await legacy.put("/legacy", new Response("old"));
     });
 
-    // Online visit: let /sw.js register, activate, purge legacy caches, and cache the shell + assets.
+    // Online visit: let /sw.js register, activate, purge legacy caches, and cache the shell + assets. The worker loads
+    // the tab again when it drops an old app's cache, as the older stub did.
     await page.goto(`${origin}/`, { waitUntil: "networkidle" });
 
     // Wait for the real service worker to be active and controlling the page.
@@ -30,7 +31,7 @@ test("offline web reload serves the cached Parachute shell cleanly (F-06)", asyn
       .poll(async () => page.evaluate(async () => {
         const reg = await navigator.serviceWorker.ready;
         return Boolean(reg.active && navigator.serviceWorker.controller);
-      }), { timeout: 15_000 })
+      }).catch(() => false), { timeout: 15_000 }) // (dropping the old app's cache loads its tab again: a navigation)
       .toBe(true);
 
     // Wait for the shell cache to hold `/` and at least one `/assets/*` bundle, with legacy cache purged.
@@ -45,7 +46,7 @@ test("offline web reload serves the cached Parachute shell cleanly (F-06)", asyn
           hasRoot: keys.includes("/"),
           assetCount: keys.filter((p) => p.startsWith("/assets/")).length,
         };
-      }), { timeout: 15_000 })
+      }).catch(() => null), { timeout: 15_000 })
       .toMatchObject({ hasLegacyCache: false, hasShellCache: true, hasRoot: true });
 
     const assetCount = await page.evaluate(async () => {
@@ -53,6 +54,22 @@ test("offline web reload serves the cached Parachute shell cleanly (F-06)", asyn
       return (await shell.keys()).map((r) => new URL(r.url).pathname).filter((p) => p.startsWith("/assets/")).length;
     });
     expect(assetCount).toBeGreaterThan(0);
+
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("main")).toBeVisible({ timeout: 10_000 });
+
+    // A notification tap with the app open: the worker asks the page to go there (sw.js posts OPEN), and the app routes
+    // in place, no page load (a marker on window survives) and Back returns.
+    const here = page.url();
+    await page.evaluate(() => {
+      (window as unknown as { kept?: number }).kept = 1;
+      navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "OPEN", path: "/settings/notifications" } }));
+    });
+    await expect(page.getByRole("heading", { name: "This device" })).toBeVisible({ timeout: 10_000 });
+    expect(new URL(page.url()).pathname).toBe("/settings/notifications");
+    expect(await page.evaluate(() => (window as unknown as { kept?: number }).kept)).toBe(1);
+    await page.goBack();
+    await expect.poll(() => page.url()).toBe(here);
 
     // 2. Go completely offline and reload the page!
     await context.setOffline(true);
@@ -79,6 +96,8 @@ test("Settings → Notifications browser Web Push renders cleanly across Light, 
   const hub = "https://hub.example";
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
+  // headless Chromium answers "denied" whatever the context grants: a browser that hasn't been asked yet shows Turn on
+  await page.addInitScript(() => { Object.defineProperty(Notification, "permission", { get: () => "default" }); });
 
   // Stub hub push routes so MyDevices / Mutes render alongside BrowserPush without needing external network.
   await page.route(`${hub}/account/push/**`, async (route) => {

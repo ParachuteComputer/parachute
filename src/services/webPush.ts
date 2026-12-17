@@ -8,7 +8,7 @@ import { findVault, listVaults, originOf, type VaultRecord } from "../vault/stor
 import { withCurrentToken } from "../vault/client";
 import { isMine } from "../vault/whose";
 import { deviceNotify, setDeviceNotify } from "./toasts";
-import { ensureServiceWorker, postToServiceWorker } from "./swRegister";
+import { ensureServiceWorker, existingServiceWorker, postToServiceWorker } from "./swRegister";
 import {
   capDetail,
   homesOf,
@@ -272,6 +272,17 @@ function hubErrorMessage(origin: string, status: number, body: unknown): string 
   return `${hostOf(origin)} refused (${status}).`;
 }
 
+/** One subscription holds one hub's VAPID key: keep it with the hub it already has (so a hub that is briefly
+ *  unreachable doesn't hand it to another and back), else the first. The hubs with that key share it. */
+async function pickHubs<H extends { origin: string; key: HubKey }>(reg: ServiceWorkerRegistration, valid: readonly H[]): Promise<{ primary: H; compatible: H[]; skipped: string[] }> {
+  const existing = await reg.pushManager.getSubscription().catch(() => null);
+  const held = existing?.options?.applicationServerKey;
+  const primary = (held && valid.find((h) => { try { return bytesEqual(held, vapidKeyToBytes(h.key.vapid)); } catch { return false; } })) || valid[0]!;
+  const compatible = valid.filter((h) => h.key.vapid === primary.key.vapid);
+  const skipped = valid.filter((h) => h.key.vapid !== primary.key.vapid).map((h) => h.origin);
+  return { primary, compatible, skipped };
+}
+
 async function subscribeWithVapid(reg: ServiceWorkerRegistration, vapid: string): Promise<PushSubscription> {
   const vapidBytes = vapidKeyToBytes(vapid);
   const existing = await reg.pushManager.getSubscription();
@@ -295,6 +306,7 @@ async function registerWithHomes(
   storage: WebPushEnv["storage"] | null,
   now: number,
   force = false,
+  others: readonly { origin: string; rec: VaultRecord }[] = [],
 ): Promise<{ kept: HubKept[]; registered: string[]; failed: { origin: string; why: string }[] }> {
   const prevKept = hubsKept(storage);
   const out: HubKept[] = [];
@@ -330,12 +342,14 @@ async function registerWithHomes(
     }
   }
 
-  // Keep any previously stored hub rows that were not targeted here only if still owned
+  // A hub not asked here keeps its row while it still points at this subscription; one left on an older endpoint (the
+  // subscription was replaced) gets no more pushes: it is taken off at that hub, best effort, and dropped here.
   const handled = new Set(homes.map((h) => h.origin));
   for (const k of prevKept) {
-    if (!handled.has(k.origin) && !out.some((x) => x.origin === k.origin)) {
-      out.push(k);
-    }
+    if (handled.has(k.origin) || out.some((x) => x.origin === k.origin)) continue;
+    if (k.endpoint === ep.endpoint) { out.push(k); continue; }
+    const rec = others.find((o) => o.origin === k.origin)?.rec;
+    if (rec) await f(rec, `/account/push/devices/${encodeURIComponent(k.id)}`, { method: "DELETE" }).catch(() => null);
   }
   keepHubs(out, storage);
   return { kept: out, registered, failed };
@@ -400,10 +414,7 @@ export async function enableWebPush(env: WebPushEnv = {}): Promise<EnableWebPush
     return { ok: false, error: "Couldn't start the background worker for notifications in this browser." };
   }
 
-  // A browser ServiceWorkerRegistration holds one PushSubscription bound to one VAPID public key.
-  const primary = valid[0]!;
-  const compatible = valid.filter((h) => h.key.vapid === primary.key.vapid);
-  const skipped = valid.filter((h) => h.key.vapid !== primary.key.vapid).map((h) => h.origin);
+  const { primary, compatible, skipped } = await pickHubs(reg, valid);
 
   let sub: PushSubscription;
   try {
@@ -423,7 +434,7 @@ export async function enableWebPush(env: WebPushEnv = {}): Promise<EnableWebPush
   const storage = env.storage ?? defaultStorage();
   const now = (env.now ?? Date.now)();
 
-  const { registered, failed } = await registerWithHomes(compatible, ep, detail, label, f, storage, now, true);
+  const { registered, failed } = await registerWithHomes(compatible, ep, detail, label, f, storage, now, true, homes);
   if (!registered.length) {
     const why = failed[0]?.why ?? "Registration failed.";
     return { ok: false, error: why };
@@ -497,8 +508,7 @@ export async function syncWebPush(env: WebPushEnv & { force?: boolean } = {}): P
   const valid = keys.filter((x): x is { origin: string; rec: VaultRecord; key: HubKey } => x.key !== "none" && x.key !== "unknown");
   if (!valid.length) return;
 
-  const primary = valid[0]!;
-  const compatible = valid.filter((h) => h.key.vapid === primary.key.vapid);
+  const { primary, compatible } = await pickHubs(reg, valid);
 
   let sub: PushSubscription | null = null;
   try {
@@ -511,7 +521,7 @@ export async function syncWebPush(env: WebPushEnv & { force?: boolean } = {}): P
 
   const label = env.label ? env.label() : browserDeviceLabel(env.userAgent);
   const now = (env.now ?? Date.now)();
-  await registerWithHomes(compatible, ep, detail, label, f, storage, now, Boolean(env.force));
+  await registerWithHomes(compatible, ep, detail, label, f, storage, now, Boolean(env.force), homes);
   listeners.forEach((fn) => fn());
 }
 
@@ -519,7 +529,8 @@ export async function syncWebPush(env: WebPushEnv & { force?: boolean } = {}): P
 export async function setWebPushDetail(detail: Detail, env: WebPushEnv = {}): Promise<void> {
   setDeviceNotify({ detail });
   try {
-    const ensureSw = env.ensureSw ?? (() => ensureServiceWorker());
+    // the worker as it is: a detail chosen while notifications are off registers none
+    const ensureSw = env.ensureSw ?? existingServiceWorker;
     const reg = await ensureSw();
     postToServiceWorker(reg, { type: "SET_DETAIL", detail });
   } catch { /* best effort */ }

@@ -10,6 +10,8 @@
 
 const SHELL_CACHE = "parachute-shell-v1";
 const SHELL_URL = "/";
+/** Only the app's own page (index.html carries this) is kept as the shell: never another page the host serves. */
+const SHELL_MARKER = '<meta name="parachute-shell"';
 const DETAIL_KEY = "/.parachute-sw-state/detail";
 
 const NEVER_CACHE_EXACT = new Set(["/sw.js", "/vault", "/oauth", "/mcp", "/login", "/health"]);
@@ -59,6 +61,12 @@ function isCacheableResponse(res) {
   return Boolean(res && res.ok && res.status === 200 && res.type === "basic");
 }
 
+/** A hashed build file: never an HTML page (a host answers a missing file with index.html, status 200). */
+function isCacheableAsset(res) {
+  if (!isCacheableResponse(res)) return false;
+  return !(res.headers.get("content-type") || "").toLowerCase().includes("text/html");
+}
+
 function isHtmlResponse(res) {
   if (!isCacheableResponse(res)) return false;
   const ct = (res.headers.get("content-type") || "").toLowerCase();
@@ -103,7 +111,7 @@ async function warmUrls(cache, urls) {
       const existing = await cache.match(key, { ignoreVary: true });
       if (existing) continue;
       const res = await fetch(key, { credentials: "same-origin" });
-      if (isCacheableResponse(res)) {
+      if (isCacheableAsset(res)) {
         await cache.put(key, res.clone());
       }
     } catch {
@@ -112,15 +120,29 @@ async function warmUrls(cache, urls) {
   }
 }
 
+/** Keep `html` as the shell when it is the app's own page. On a new build, drop the build files the new page doesn't
+ *  name (lazy chunks come back as they're used), then fetch the ones it names. */
 async function cacheShellAndAssets(cache, htmlResponse) {
-  await cache.put(SHELL_URL, htmlResponse.clone());
+  let html;
   try {
-    const html = await htmlResponse.clone().text();
-    const assets = extractShellAssets(html, self.location.origin);
-    if (assets.length) await warmUrls(cache, assets);
+    html = await htmlResponse.clone().text();
   } catch {
-    // ignore HTML parse errors
+    return;
   }
+  if (!html.includes(SHELL_MARKER)) return;
+  const prev = await cache.match(SHELL_URL, { ignoreVary: true });
+  const prevHtml = prev ? await prev.text().catch(() => null) : null;
+  if (prevHtml === html) return;
+  await cache.put(SHELL_URL, htmlResponse.clone());
+  const assets = extractShellAssets(html, self.location.origin);
+  if (prevHtml !== null) {
+    const keep = new Set(assets);
+    for (const req of await cache.keys()) {
+      const u = new URL(req.url);
+      if (isImmutableAssetPath(u.pathname) && !keep.has(`${u.pathname}${u.search}`)) await cache.delete(req);
+    }
+  }
+  if (assets.length) await warmUrls(cache, assets);
 }
 
 self.addEventListener("install", (event) => {
@@ -144,13 +166,21 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await self.caches.keys();
+      let legacy = false;
       for (const name of keys) {
         if (name !== SHELL_CACHE) {
+          if (!name.startsWith("parachute-shell-")) legacy = true;
           await self.caches.delete(name);
         }
       }
       if (self.clients && typeof self.clients.claim === "function") {
         await self.clients.claim();
+      }
+      // The older hosted app's tabs ran from the caches just dropped: load them again from the network.
+      if (legacy && self.clients && typeof self.clients.matchAll === "function") {
+        for (const client of await self.clients.matchAll({ type: "window" })) {
+          if (typeof client.navigate === "function") client.navigate(client.url).catch(() => {});
+        }
       }
     })(),
   );
@@ -175,14 +205,15 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
-        const cache = await self.caches.open(SHELL_CACHE);
         try {
           const res = await fetch(request);
           if (isHtmlResponse(res)) {
-            await cacheShellAndAssets(cache, res);
+            const copy = res.clone();
+            event.waitUntil(self.caches.open(SHELL_CACHE).then((cache) => cacheShellAndAssets(cache, copy)).catch(() => {}));
           }
           return res;
         } catch (err) {
+          const cache = await self.caches.open(SHELL_CACHE);
           const cached = await cache.match(SHELL_URL, { ignoreVary: true });
           if (cached) return cached;
           throw err;
@@ -201,8 +232,9 @@ self.addEventListener("fetch", (event) => {
         const cached = await cache.match(assetKey, { ignoreVary: true });
         if (cached) return cached;
         const res = await fetch(request);
-        if (isCacheableResponse(res)) {
-          await cache.put(assetKey, res.clone());
+        if (isCacheableAsset(res)) {
+          const copy = res.clone();
+          event.waitUntil(cache.put(assetKey, copy).catch(() => {}));
         }
         return res;
       })(),
@@ -477,8 +509,13 @@ self.addEventListener("notificationclick", (event) => {
       });
       const chosen = sameOrigin.find((w) => w.focused) || sameOrigin.find((w) => w.visibilityState === "visible") || sameOrigin[0];
       if (chosen) {
-        if (chosen.url !== targetUrl && typeof chosen.navigate === "function") {
-          await chosen.navigate(targetUrl).catch(() => null);
+        // the open app goes there itself (src/services/swRegister.ts): a page load would lose what is being typed or recorded
+        if (chosen.url !== targetUrl) {
+          try {
+            chosen.postMessage({ type: "OPEN", path: targetPath });
+          } catch {
+            // a closed client: focus below still brings the window forward
+          }
         }
         if (typeof chosen.focus === "function") {
           await chosen.focus().catch(() => null);

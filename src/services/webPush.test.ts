@@ -301,6 +301,38 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(sw.subscribe).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the subscription with the hub whose key it holds, and takes off a hub's row left on an old endpoint", async () => {
+    const a = "https://a.example", b = "https://b.example";
+    localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${a} kitchen`]: "mine", [`${b} kitchen`]: "mine" }, ask: [] }));
+    const held = makeFakeSub("https://push.browser.example/sub/held", VAPID_2);
+    const sw = makeFakeSw(held);
+    const storage = makeMemStorage();
+    const calls: string[] = [];
+    const fetchFn: HubFetch = async (r, path, init) => {
+      const o = new URL(r.issuer).origin, m = init?.method ?? "GET";
+      calls.push(`${m} ${o}${path}`);
+      if (path === "/account/push/key") return Response.json({ key_id: "k1", vapid: o === a ? VAPID : VAPID_2 });
+      if (m === "POST" && path === "/account/push/devices") return Response.json({ id: o === a ? "devA" : "devB" });
+      return new Response(null, { status: 204 });
+    };
+    const env: WebPushEnv = {
+      inShell: () => false, isSecureContext: true, userAgent: "Chrome", hasServiceWorker: true, hasPushManager: true,
+      notification: { permission: "granted", requestPermission: async () => "granted" },
+      ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => [rec(a), rec(b)], storage, now: () => 10_000, label: () => "x",
+    };
+    // a row A kept from an earlier subscription (another endpoint)
+    keepHubs([{ origin: a, id: "oldA", endpoint: "https://push.browser.example/sub/gone", hash: "h", at: 1 }], storage);
+
+    const res = await enableWebPush(env);
+    // B's key is the one the subscription holds: it stays, B is registered on it, A is said skipped
+    expect(res).toMatchObject({ ok: true, registered: [b], skipped: [a] });
+    expect(held.unsubscribed).toBe(false);
+    expect(sw.subscribe).not.toHaveBeenCalled();
+    // A's row pointed at a dead endpoint: taken off at A and dropped here
+    expect(calls).toContain(`DELETE ${a}/account/push/devices/oldA`);
+    expect(hubsKept(storage).map((k) => k.origin)).toEqual([b]);
+  });
+
   it("degrades gracefully when permission is denied, hub returns 404 (no push), or hub returns shell_required", async () => {
     const denied = baseEnv();
     denied.setPerm("denied");

@@ -8,7 +8,8 @@ Tauri app".) Until 11-27 the web build was only what the tests drove.
 ## What differs from the app on a device
 
 A browser tab holds no key. So in a browser there is no sign-in with your key, no approving Uni's cards, no Rooms, Mail,
-Calendar or Matrix (they sign with the key), no notifications while closed, no unlock. Vault, Capture (its long recording
+Calendar or Matrix (they sign with the key), no unlock. Notifications while closed come from a person's own Parachute
+by Web Push once they turn them on in Settings › Notifications (docs/design/SERVICES.md "Browser and Home Screen"). Vault, Capture (its long recording
 while its tab is in front), the Connect screen, applets your AI writes, Changes and Sharing all work. Sign-in is the hub's own page (on Cloud, an emailed
 link), and the sign-in is kept in the browser's storage for that address.
 
@@ -34,12 +35,14 @@ link), and the sign-in is kept in the browser's storage for that address.
 5. **Keep `/vault` and `/mcp` if it serves vaults there** (Cloud does, a hub does). `/vault` is also an older way in to
    Vault inside the app; nothing in the app leads to it by a page load, and it is not in `spa`.
 
-`dist/sw.js` is the web app's unified service worker (registered only in a browser, never inside the Tauri app). On
-activation it deletes every cache that does not match its current versioned shell cache (so browsers upgrading from the
-older hosted app still drop legacy `parachute-app` caches cleanly). It caches only the same-origin app shell (`index.html`,
-immutable hashed `/assets/*`, and manifest/icons) for offline reload — never API, vault, OAuth, or cross-origin
-requests — and handles Web Push (`push` and same-origin `notificationclick`) when the person turns on notifications on
-that device. A host serving the web build must serve this file at `/sw.js`.
+`dist/sw.js` is the web app's service worker (registered in a browser only, never in the app on a device), so a host
+must serve it at `/sw.js`. It keeps the app's own page (the one carrying `<meta name="parachute-shell">`, never another
+page the host serves) and the build's files, so the app opens with no network; a new build replaces the old one's
+files. It never keeps anything under `/api/`, `/vault`, `/oauth/`, `/account/`, `/mcp`, a request with a sign-in, or
+another origin's. It shows Web Push notifications and opens their taps on this origin only. When it finds the older
+hosted app's caches (`parachute-app`, whose worker answered every page load from its own copy), it drops them and
+loads those tabs again from the network. `dist/manifest.webmanifest` and `dist/icons/` make the page a Home Screen app
+(on an iPhone the only way Safari offers notifications).
 
 **What the policy leans on.** With `'unsafe-inline'` on the page, an injected script would run. So the page itself
 draws no HTML from a vault or a hub (everything such is drawn inside a sealed frame), and every frame is
@@ -73,7 +76,7 @@ shows (its consent page naming Parachute, vaults on a host apart from the sign-i
 
 ## Not yet
 
-- **Web app manifest (PWA install icon/metadata).** Offline shell reload and browser/Home Screen Web Push work via `/sw.js`; a full PWA manifest and icon bundle is a follow-up.
+- **Offline in a browser** the app opens (above), but a note typed while offline isn't kept.
 - **A hub's front page.** Core serves `@openparachute/app` (the older hosted app) at `/`, refuses `/oauth/…` there, and
   can't fetch this build as a package. Three things in parachute-core, none started here.
 - **A door on your own Cloudflare** sends no mail and a browser has no key, so the web build signs in there only after

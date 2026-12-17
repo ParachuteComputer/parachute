@@ -110,7 +110,7 @@ export function BrowserPush() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tests, setTests] = useState<Record<string, TestOutcome>>({});
-  const [testing, setTesting] = useState<string | null>(null);
+  const [testing, setTesting] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const refresh = () => setCap(detectWebPushCapability());
@@ -167,10 +167,10 @@ export function BrowserPush() {
   };
 
   const onSendTest = (origin: string) => {
-    setTesting(origin);
+    setTesting((prev) => ({ ...prev, [origin]: true }));
     void sendWebPushTest(origin).then((o) => {
       setTests((prev) => ({ ...prev, [origin]: o }));
-      setTesting(null);
+      setTesting((prev) => ({ ...prev, [origin]: false }));
     });
   };
 
@@ -223,8 +223,8 @@ export function BrowserPush() {
                   <div key={h.origin}>
                     <div className="row-buttons">
                       <span>{hostOf(h.origin)}</span>
-                      <button type="button" className="quiet-button" disabled={testing === h.origin || busy} onClick={() => onSendTest(h.origin)}>
-                        {testing === h.origin ? "Sending…" : "Send test"}
+                      <button type="button" className="quiet-button" disabled={testing[h.origin] || busy} onClick={() => onSendTest(h.origin)}>
+                        {testing[h.origin] ? "Sending…" : "Send test"}
                       </button>
                     </div>
                     {line ? <p className="small" role="status">{line}</p> : null}

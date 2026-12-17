@@ -66,6 +66,29 @@ export function postToServiceWorker(reg: ServiceWorkerRegistration | null | unde
   }
 }
 
+/** A notification tap with the app open (public/sw.js `notificationclick`): go there in the app, not by a page load
+ *  that would lose what is being typed or recorded. The entry is written as react-router writes its own (`idx` one on,
+ *  a new `key`) and the router told by a popstate, so Back returns to where the person was. (This sits here, not with
+ *  the router in shell/App.tsx, because that file was closed to this change; it can move there.) */
+export function openFromNotification(path: string, w: Window = window): void {
+  if (!path.startsWith("/") || path.startsWith("//")) return;
+  const here = `${w.location.pathname}${w.location.search}${w.location.hash}`;
+  if (here === path) return;
+  const idx = ((w.history.state as { idx?: number } | null)?.idx ?? 0) + 1;
+  w.history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx }, "", path);
+  w.dispatchEvent(new PopStateEvent("popstate", { state: w.history.state }));
+}
+
+let openWired = false;
+function wireOpen(sw: Pick<ServiceWorkerContainer, "addEventListener"> | undefined) {
+  if (openWired || !sw || typeof sw.addEventListener !== "function") return;
+  openWired = true;
+  sw.addEventListener("message", (event: MessageEvent) => {
+    const d = event.data as { type?: unknown; path?: unknown } | null;
+    if (d?.type === "OPEN" && typeof d.path === "string") openFromNotification(d.path);
+  });
+}
+
 /** Register `/sw.js` in a real browser without blocking startup. Resolves to the registration or null. */
 export function registerServiceWorker(opts: SwRegisterOptions = {}): Promise<ServiceWorkerRegistration | null> {
   if (!canRegisterServiceWorker(opts)) return Promise.resolve(null);
@@ -74,6 +97,7 @@ export function registerServiceWorker(opts: SwRegisterOptions = {}): Promise<Ser
   const getAssets = opts.env?.loadedAssets ?? (() => (origin ? loadedSameOriginAssets(origin) : []));
 
   const run = async (): Promise<ServiceWorkerRegistration | null> => {
+    if (!opts.env) wireOpen(sw as unknown as ServiceWorkerContainer);
     try {
       const reg = await sw.register(SW_URL, { scope: "/" });
       // Warm any already-loaded /assets/* chunks once a worker is available so immediate offline reload works.
@@ -113,13 +137,21 @@ export async function ensureServiceWorker(opts: SwRegisterOptions = {}): Promise
   if (!sw || typeof sw.register !== "function") return null;
   try {
     const existing = typeof sw.getRegistration === "function" ? await sw.getRegistration("/") : undefined;
-    if (existing) return existing;
-    const reg = await registerServiceWorker({ ...opts, force: true });
-    if (reg) return reg;
-    return sw.ready ? await sw.ready : null;
+    const reg = existing ?? await registerServiceWorker({ ...opts, force: true });
+    if (!reg) return null;
+    if (reg.active) return reg;
+    // PushManager.subscribe needs an active worker: wait for it (installing keeps the shell, which can take a moment)
+    if (!sw.ready) return reg;
+    return await Promise.race([sw.ready, new Promise<ServiceWorkerRegistration>((ok) => setTimeout(() => ok(reg), 15_000))]);
   } catch {
     return null;
   }
+}
+
+/** The registration already made, if any: never registers one (dev mode stays without a worker). */
+export async function existingServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (inShell() || typeof navigator === "undefined" || !navigator.serviceWorker?.getRegistration) return null;
+  try { return (await navigator.serviceWorker.getRegistration("/")) ?? null; } catch { return null; }
 }
 
 /** Reset cached singleton promise (tests only). */
