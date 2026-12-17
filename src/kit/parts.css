@@ -67,7 +67,7 @@ div.pa-row { cursor: default; }
 .pa-field-box { display: flex; align-items: stretch; flex: 1; min-width: 0; box-sizing: border-box; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); }
 .pa-field-box:focus-within { border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
 /* the box's ring is the line's focus; the toggle, focused, draws its own (one ring at a time where :has is known) */
-@supports selector(:has(a)) { .pa-field-box:focus-within:not(:has(input:focus)) { border-color: var(--field-border); background: var(--fill); box-shadow: none; } }
+@supports selector(:has(a)) { .pa-field-box:has(.pa-field-toggle:focus-visible) { border-color: var(--field-border); background: var(--fill); box-shadow: none; } }
 .pa-field-box input { min-height: calc(38px - 2 * var(--border-w)); border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .pa-field-box input:focus { border-color: transparent; background: transparent; box-shadow: none; }
 .pa-field-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; padding: 0 12px; border: 0; border-left: var(--divider-w) solid var(--line); border-radius: 0 calc(var(--radius-input) - var(--border-w)) calc(var(--radius-input) - var(--border-w)) 0; position: relative;
@@ -77,7 +77,7 @@ div.pa-row { cursor: default; }
 .pa-field-action { box-sizing: border-box; min-height: 38px; padding: 0 14px; border: var(--border-w) solid var(--accent-solid); border-radius: var(--radius-control); background: var(--accent-solid); color: var(--on-accent);
   font: 600 var(--fs-small) var(--sans); white-space: nowrap; cursor: pointer; }
 .pa-field-action:disabled { border-color: var(--line); background: var(--fill); color: var(--ink-muted); cursor: default; }
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .pa-field input { min-height: 44px; font-size: max(16px, var(--fs-body)); }
   .pa-field-box input { min-height: calc(44px - 2 * var(--border-w)); }
   .pa-field-action { min-height: 44px; }

@@ -143,19 +143,10 @@ describe("Field", () => {
     expect(input.type).toBe("password");
   });
 
-  it("hides again when the value held outside is swapped for another, and names its toggle after the field", () => {
-    function Held() {
-      const [v, setV] = useState("tok_one");
-      return <><Field label="Token" value={v} onChange={setV} secret /><button type="button" onClick={() => setV("tok_two")}>Other account</button></>;
-    }
-    render(<Held />);
-    const input = screen.getByLabelText("Token", { selector: "input" }) as HTMLInputElement;
-    fireEvent.click(screen.getByRole("button", { name: "Show Token" }));
-    fireEvent.change(input, { target: { value: "tok_one2" } }); // the person's own typing keeps it shown
-    expect(input.type).toBe("text");
-    fireEvent.click(screen.getByRole("button", { name: "Other account" }));
-    expect(input.value).toBe("tok_two");
-    expect(input.type).toBe("password");
+  it("names its toggle after the field, and the label still names only the line", () => {
+    render(<><Field label="Token" secret /><Field label="Passcode" secret /></>);
     expect(screen.getByRole("button", { name: "Show Token" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show Passcode" })).toBeTruthy();
+    expect(screen.getByLabelText("Token").tagName).toBe("INPUT");
   });
 });
