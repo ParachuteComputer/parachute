@@ -318,7 +318,7 @@ export function MyDevices() {
     const remove = async (id: string) => { out.res = await hubFetch(h.rec, `/account/push/devices/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null); return !!out.res?.ok; };
     // this browser: in turn with its push syncs, which could otherwise register it again (webPush.ts); its id as kept
     // when its turn comes (a sync may have renewed it meanwhile)
-    if (!inShell() && mine.get(h.origin) === d.id) await forgetWebPushHub(h.origin, () => remove(hubsKept().find((k) => k.origin === h.origin)?.id ?? d.id));
+    if (!inShell() && hubsKept().find((k) => k.origin === h.origin)?.id === d.id) await forgetWebPushHub(h.origin, () => remove(hubsKept().find((k) => k.origin === h.origin)?.id ?? d.id)).catch(() => {});
     else await remove(d.id);
     const res = out.res;
     if (!res) { setSaid(`${hostOf(h.origin)} couldn't be reached.`); return; }

@@ -40,6 +40,8 @@ export type WebPushState = {
   enabled: boolean;
   /** Unix timestamp (seconds) of the last push received by the service worker in this browser. */
   lastHeardAt?: number;
+  /** Hubs this browser was signed out of (sign-out, My devices): a sync doesn't register it there again; Turn on does. */
+  off?: string[];
 };
 
 export type WebPushEnv = {
@@ -96,6 +98,7 @@ function readState(s: Pick<Storage, "getItem"> | null = defaultStorage()): WebPu
     return {
       enabled: raw.enabled === true,
       ...(typeof raw.lastHeardAt === "number" && Number.isFinite(raw.lastHeardAt) ? { lastHeardAt: raw.lastHeardAt } : {}),
+      ...(Array.isArray(raw.off) ? { off: raw.off.filter((o): o is string => typeof o === "string").slice(0, 64) } : {}),
     };
   } catch {
     return { enabled: false };
@@ -248,9 +251,10 @@ export function browserDeviceLabel(ua?: string): string {
   return cloudOwnName(ua).slice(0, 80);
 }
 
-function ownedHomes(env: WebPushEnv): { origin: string; rec: VaultRecord }[] {
+function ownedHomes(env: WebPushEnv, skipOff = false): { origin: string; rec: VaultRecord }[] {
   const all = env.vaults ? env.vaults() : listVaults();
-  return homesOf(all.filter((r) => isMine(r) && !!r.accessToken));
+  const off = skipOff ? new Set(readState(env.storage ?? defaultStorage()).off ?? []) : null;
+  return homesOf(all.filter((r) => isMine(r) && !!r.accessToken)).filter((h) => !off?.has(h.origin));
 }
 
 function hubErrorMessage(origin: string, status: number, body: unknown): string {
@@ -457,7 +461,7 @@ async function enableRest(env: WebPushEnv): Promise<EnableWebPushResult> {
     return { ok: false, error: why };
   }
 
-  const cur = readState(storage);
+  const { off: _off, ...cur } = readState(storage);
   writeState({ ...cur, enabled: true }, storage);
   return { ok: true, registered, skipped, failed };
 }
@@ -518,7 +522,7 @@ async function syncNow(env: WebPushEnv & { force?: boolean }): Promise<void> {
     return;
   }
 
-  const homes = ownedHomes(env);
+  const homes = ownedHomes(env, true);
   if (!homes.length) return;
 
   const ensureSw = env.ensureSw ?? (() => ensureServiceWorker());
@@ -584,6 +588,8 @@ export function forgetWebPushHub(origin: string, del: () => Promise<boolean>, en
     // (the hub refused: the row stays, as the device does there)
     if (!(await del().catch(() => false))) return;
     keepHubs(hubsKept(storage).filter((k) => k.origin !== origin), storage);
+    const st = readState(storage);
+    writeState({ ...st, off: [...new Set([...(st.off ?? []), origin])] }, storage);
     await cleanupNow(env);
   });
 }

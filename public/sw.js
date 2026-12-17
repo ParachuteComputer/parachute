@@ -41,10 +41,10 @@ const SHELL_META_EXACT = new Set([
   "/apple-touch-icon.png",
 ]);
 
-/** A tab showing the app: every page this worker answers, and two the app takes past it (`/vault`, an older way in to
- *  Vault, and the sign-in's return). Not the host's own pages (its console, its sign-in, its vault API). */
+/** A tab showing the app: every page this worker answers, and `/vault` (an older way in to Vault). Not the host's own
+ *  pages (its console, its sign-in, its vault API), nor the sign-in's return, busy finishing a sign-in. */
 function isAppPage(pathname) {
-  return pathname === "/vault" || pathname === "/oauth/callback" || !isNeverCachePath(pathname);
+  return pathname === "/vault" || !isNeverCachePath(pathname);
 }
 
 function isNeverCachePath(pathname) {
@@ -126,8 +126,6 @@ async function warmUrls(cache, urls) {
   }
 }
 
-/** Keep `html` as the shell when it is the app's own page. On a new build, drop the build files the new page doesn't
- *  name (lazy chunks come back as they're used), then fetch the ones it names. */
 /** The page as kept: a redirected answer can't answer a page load later (Chrome refuses it), so it is kept as a plain
  *  one, its headers (the host's policy among them) without those of the transfer, which no longer fit the words. */
 function plainPage(html, res) {
@@ -137,7 +135,8 @@ function plainPage(html, res) {
   return new Response(html, { status: 200, headers });
 }
 
-/** `warm` false: the first install keeps the page alone, short (Turn on waits for it), and the page sends what it
+/** Keep `html` as the shell when it is the app's own page. On a new build, drop the build files the new page doesn't
+ *  name (lazy chunks come back as they're used). `warm` false: the first install keeps the page alone, short (Turn on waits for it), and the page sends what it
  *  loaded (WARM_ASSETS). Otherwise the files the page names are fetched when missing, after an update too. */
 async function cacheShellAndAssets(cache, htmlResponse, warm = true) {
   let html;

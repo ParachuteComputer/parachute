@@ -402,6 +402,34 @@ describe("enable, detail update, test, disable, sync, and sign-out flows", () =>
     expect(await enableWebPush(env)).toEqual({ ok: false, error: "Couldn't reach your Parachute to set up notifications just now." });
   });
 
+  it("a hub this browser was signed out of stays so through syncs; Turn on signs it in again", async () => {
+    const a = "https://a.example", b = "https://b.example";
+    localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${a} kitchen`]: "mine", [`${b} kitchen`]: "mine" }, ask: [] }));
+    const sw = makeFakeSw(null);
+    const storage = makeMemStorage();
+    const posted: string[] = [];
+    const fetchFn: HubFetch = async (r, path, init) => {
+      const o = new URL(r.issuer).origin;
+      if (path === "/account/push/key") return Response.json({ key_id: "k1", vapid: VAPID });
+      if (init?.method === "POST") { posted.push(o); return Response.json({ id: `dev-${o.slice(8, 9)}` }); }
+      return new Response(null, { status: 204 });
+    };
+    const env: WebPushEnv = {
+      inShell: () => false, isSecureContext: true, userAgent: "Chrome", hasServiceWorker: true, hasPushManager: true,
+      notification: { permission: "granted", requestPermission: async () => "granted" },
+      ensureSw: async () => sw.reg, fetch: fetchFn, vaults: () => [rec(a), rec(b)], storage, now: () => 10_000, label: () => "x",
+    };
+    expect(await enableWebPush(env)).toMatchObject({ ok: true, registered: [a, b] });
+    await forgetWebPushHub(a, async () => true, env);
+    posted.length = 0;
+    await syncWebPush({ ...env, force: true });
+    expect(posted).toEqual([b]);
+    expect(hubsKept(storage).map((k) => k.origin)).toEqual([b]);
+    posted.length = 0;
+    await enableWebPush(env);
+    expect(posted.sort()).toEqual([a, b]);
+  });
+
   it("degrades gracefully when permission is denied, hub returns 404 (no push), or hub returns shell_required", async () => {
     const denied = baseEnv();
     denied.setPerm("denied");
