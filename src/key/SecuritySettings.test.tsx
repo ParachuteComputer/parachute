@@ -201,7 +201,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     settings();
     await waitFor(() => expect(group("Confirm with")).toBeTruthy());
     expect(security().textContent).toContain("Set, from before Parachute PINs");
-    expect(security().textContent).toContain("Change it to 6 or more digits so it can confirm on its own.");
+    expect(security().textContent).toContain("Change it to one of 6 or more characters so it can confirm on its own.");
     fireEvent.click(within(group("Confirm with")).getByRole("button", { name: "Parachute PIN" }));
     const s = await screen.findByRole("dialog", { name: "Your Parachute PIN" });
     await waitFor(() => expect((within(s).getByLabelText("Your Parachute PIN") as HTMLInputElement).inputMode).toBe("text"));
@@ -233,7 +233,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     await screen.findByRole("region", { name: "Security" });
     const where1 = security().querySelector(".pin-where")!;
     expect(where1).toBeTruthy();
-    expect(where1.textContent).toContain("Asks for this PIN: a less careful setting.");
+    expect(where1.textContent).toContain("Asks for this PIN: your key (Back up, Pair, Remove) and a less careful setting.");
     expect(where1.textContent).toContain("Lock after is Off. The lock opens with this device's unlock");
     cleanup();
 
@@ -242,7 +242,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     render(<SecuritySettings join={false} />);
     await screen.findByRole("region", { name: "Security" });
     const where2 = security().querySelector(".pin-where")!;
-    expect(where2.textContent).toContain("Asks for this PIN: approval cards, applet code and a less careful setting.");
+    expect(where2.textContent).toContain("Asks for this PIN: approval cards, applet code, your key (Back up, Pair, Remove) and a less careful setting.");
     expect(where2.textContent).toContain("Lock after is Off.");
     cleanup();
 
@@ -251,7 +251,7 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     render(<SecuritySettings join={false} />);
     await screen.findByRole("region", { name: "Security" });
     const where3 = security().querySelector(".pin-where")!;
-    expect(where3.textContent).toContain("Asks for this PIN: approval cards, applet code, the lock and a less careful setting.");
+    expect(where3.textContent).toContain("Asks for this PIN: approval cards, applet code, the lock, your key (Back up, Pair, Remove) and a less careful setting.");
     expect(where3.textContent).toContain("Lock after is Off, so Parachute doesn't lock by itself.");
     expect(where3.textContent).toContain("Lock now");
     cleanup();

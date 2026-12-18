@@ -46,7 +46,7 @@ export function e2eNative(secretHex: string): Native {
   const kept = (): KeptLevels => { try { const k = JSON.parse(sessionStorage.getItem(LEVELS_KEPT) ?? "null") as KeptLevels | null; if (k) return k; } catch { /* fresh */ } return { levels: DEFAULTS, since: 0, passcode: null, last: Date.now(), locked: false }; };
   const confirmWith = () => kept().confirm ?? "unlock";
   const PIN_DIGITS = /^\d{6,32}$/;
-  const PIN_TEXT_OK = /^(?!\s+$)[^\x00-\x1f\x7f]{6,64}$/;
+  const PIN_TEXT_OK = /^(?!\s+$)[^\p{Cc}]{6,64}$/u;
   const PIN_OK = (s: string) => PIN_DIGITS.test(s) || PIN_TEXT_OK.test(s);
   // the PIN, as pin.rs checks it: none kept refuses a gate that needs one; a wrong one or none typed asks for it
   const checkPin = (typed: string | null | undefined, unset = "This asks your Parachute PIN, and this device has none yet: set one in Settings → This device → Security.") => {
@@ -323,7 +323,7 @@ export function e2eNative(secretHex: string): Native {
     async pinConfirmWith(to, code) {
       if (confirmWith() === to) return;
       const passcode = pinNow();
-      if (to === "pin" && passcode === null) throw { code: "refused", message: "First set a Parachute PIN of 6 digits or more." };
+      if (to === "pin" && passcode === null) throw { code: "refused", message: "First set a Parachute PIN of 6 characters or more." };
       if (to === "pin" && !PIN_OK(passcode!)) throw { code: "refused", message: "Change your PIN to one of 6 characters or more first." };
       gate("passcode", code, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "confirm with", "confirm-with");
       keep({ ...kept(), confirm: to });

@@ -63,7 +63,9 @@ const PIN_TEXT_MAX = 64;
 /** A numbers-only PIN: 6 to 32 ASCII digits (pin.rs `is_digits`). */
 export const PIN_OK = /^\d{6,32}$/;
 /** A letters & numbers PIN: 6 to 64 printable characters, not blank (pin.rs `new_ok`). */
-export const PIN_TEXT_OK = /^(?!\s+$)[^\x00-\x1f\x7f]{6,64}$/;
+export const PIN_TEXT_OK = /^(?!\s+$)[^\p{Cc}]{6,64}$/u;
+/** At most `PIN_TEXT_MAX` characters, never half of one. */
+export const textPinCut = (v: string) => Array.from(v).slice(0, PIN_TEXT_MAX).join("");
 export type PinKind = "numeric" | "text";
 const PIN_MIN = 6;
 const KEYPAD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
@@ -357,8 +359,8 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, nu
           </div>
         )}
         {step === "current" && <PinEntry key="current" value={now} onChange={(v) => { setNow(v); }} label="Your PIN now" short={currentText} placeholder="Your PIN now" error={error} shake={shake} hint={currentText ? "The PIN you use now" : " "} disabled={busy} />}
-        {step === "choose" && <PinEntry key={`choose-${kind}`} value={first} onChange={(v) => setFirst(isText ? v.slice(0, PIN_TEXT_MAX) : v)} label="New PIN" short={isText} placeholder="New PIN" error={error} shake={shake} hint={<span className={validNew ? "pin-ready" : undefined}>{chooseHint}</span>} disabled={busy} />}
-        {step === "again" && <PinEntry key={`again-${kind}`} value={again} onChange={(v) => setAgain(isText ? v.slice(0, PIN_TEXT_MAX) : v)} label="New PIN, again" short={isText} placeholder="New PIN, again" error={error} shake={shake} hint={isText ? "The same PIN once more" : "The same digits once more"} disabled={busy} />}
+        {step === "choose" && <PinEntry key={`choose-${kind}`} value={first} onChange={(v) => setFirst(isText ? textPinCut(v) : v)} label="New PIN" short={isText} placeholder="New PIN" error={error} shake={shake} hint={<span className={validNew ? "pin-ready" : undefined}>{chooseHint}</span>} disabled={busy} />}
+        {step === "again" && <PinEntry key={`again-${kind}`} value={again} onChange={(v) => setAgain(isText ? textPinCut(v) : v)} label="New PIN, again" short={isText} placeholder="New PIN, again" error={error} shake={shake} hint={isText ? "The same PIN once more" : "The same digits once more"} disabled={busy} />}
         <div className="pin-actions">
           <button type="submit" className={mode === "remove" ? "primary pin-go danger" : "primary pin-go"} disabled={!ready || busy}>{busy ? "Saving…" : go}</button>
           <span className="pin-actions-row">

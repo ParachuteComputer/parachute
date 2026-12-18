@@ -47,7 +47,7 @@ function pinWhereWords(status: LevelsStatus, showJoin: boolean): { asks: string;
   if (status.confirm === "pin") {
     gates.push(cur.approvals === "none" ? "powerful approval cards" : "approval cards", "applet code");
     if (showJoin && cur.join !== "none") gates.push("joining a network");
-    gates.push(cur.idle > 0 ? `the lock after ${idleWords(cur.idle).toLowerCase()}` : "the lock", "a less careful setting");
+    gates.push(cur.idle > 0 ? `the lock after ${idleWords(cur.idle).toLowerCase()}` : "the lock", "your key (Back up, Pair, Remove)", "a less careful setting");
     return {
       asks: `Asks for this PIN: ${joinList(gates)}.`,
       lock: cur.idle === 0 ? "Lock after is Off, so Parachute doesn't lock by itself. Lock now tries your PIN." : "Lock now tries your PIN.",
@@ -56,7 +56,7 @@ function pinWhereWords(status: LevelsStatus, showJoin: boolean): { asks: string;
   if (cur.approvals === "passcode") gates.push("approval cards");
   if (cur.code === "passcode") gates.push("applet code");
   if (showJoin && cur.join === "passcode") gates.push("joining a network");
-  gates.push("a less careful setting");
+  gates.push("your key (Back up, Pair, Remove)", "a less careful setting");
   return {
     asks: `Asks for this PIN: ${joinList(gates)}.`,
     lock: `${cur.idle === 0 ? "Lock after is Off. " : ""}The lock opens with this device's unlock; choose Parachute PIN above to open it with this PIN.`,
@@ -149,7 +149,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
     : !status.passcode
       ? "6 or more digits, or letters and numbers, of your own: not this device's screen lock. Choose Parachute PIN above to confirm with it."
       : status.pin_short
-        ? "Change it to 6 or more digits so it can confirm on its own."
+        ? "Change it to one of 6 or more characters so it can confirm on its own."
         : pin ? "It confirms everything on this device." : "Asked where a choice above says PIN. To confirm everything with it, choose Parachute PIN above.";
   const pinWhere = status.passcode && !status.pin_short ? pinWhereWords(status, showJoin) : null;
   const sheetDone = (msg: string) => { setSheet(null); setDone(msg); void refresh(native); levelsChanged(); };

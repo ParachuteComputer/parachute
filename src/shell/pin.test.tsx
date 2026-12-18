@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { askPin, PinDots, PinField, PinHost, pinInput, PinKeypad, PinSetupSheet, PIN_CANCELLED, withPin } from "./pin";
+import { askPin, PinDots, PinField, PinHost, pinInput, PinKeypad, PinSetupSheet, PIN_CANCELLED, PIN_TEXT_OK, textPinCut, withPin } from "./pin";
 import Security, { lockNow } from "./Security";
 import { DEFAULTS, type LevelsStatus } from "./levelRules";
 import type { Native } from "../services/native";
@@ -607,5 +607,18 @@ describe("Numbers only (default) vs Letters & numbers PIN mode", () => {
     fireEvent.click(within(lockDialog).getByRole("button", { name: "Unlock" }));
     await waitFor(() => expect(idleUnlock).toHaveBeenCalledWith("garden-gate"));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Parachute is locked" })).toBeNull());
+  });
+});
+
+describe("a Letters & numbers PIN, as pin.rs `new_ok` counts it", () => {
+  it("counts characters, not UTF-16 units, refuses control characters and a blank one, and is cut whole", () => {
+    expect(PIN_TEXT_OK.test("garden-gate")).toBe(true);
+    expect(PIN_TEXT_OK.test("😀😀😀")).toBe(false); // 3 characters, 6 units
+    expect(PIN_TEXT_OK.test("😀😀😀😀😀😀")).toBe(true);
+    expect(PIN_TEXT_OK.test("abc\u0085def")).toBe(false); // a C1 control: Rust's is_control
+    expect(PIN_TEXT_OK.test("      ")).toBe(false);
+    expect(PIN_TEXT_OK.test("a".repeat(65))).toBe(false);
+    expect(Array.from(textPinCut("😀".repeat(70)))).toHaveLength(64);
+    expect(textPinCut("😀".repeat(70)).endsWith("😀")).toBe(true);
   });
 });

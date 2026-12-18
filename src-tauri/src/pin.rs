@@ -9,7 +9,9 @@
 //!   secret held in the platform's secure storage (the pepper: Android Keystore through KeyPlugin.kt, the desktop's
 //!   keyring, Apple's Keychain), so the file copied off the device can't be guessed against on its own. Scheme 1 (no
 //!   pepper, any 4 to 64 characters) still checks, and is kept again as scheme 2 at its first right try.
-//! - **New PINs** are 6 to 32 digits. An older shorter one keeps working, marked `short` so Settings asks for a new one.
+//! - **New PINs** are 6 to 32 digits (Numbers only) or 6 to 64 characters (Letters & numbers); a `numeric` flag beside the
+//!   hash tells the prompts which keyboard to open. An older shorter one keeps working, marked `short` so Settings asks for
+//!   a new one.
 //! - **Wrong tries**: five free, then a wait that doubles with each wrong one (1 minute up to a day), counted until a
 //!   right one. Kept beside the PIN (`passcode.tries.json`) and timed by the time since the device started (CLOCK_BOOTTIME
 //!   on Android and Linux, which counts sleep and can't be set), never the wall clock: setting the clock back or forward
@@ -407,7 +409,8 @@ impl Pin<'_> {
         if right {
             *g = Tries::default();
             let _ = std::fs::remove_file(&tp);
-            if k.scheme == 1 {
+            // a scheme 1 one, or one marked short that a new PIN now may be (a passphrase, since Letters & numbers)
+            if k.scheme == 1 || (k.short && new_ok(code)) {
                 if let PepperRead::Held(p) = &self.pepper {
                     // kept again, keyed; still marked short when it wouldn't be taken as a new PIN
                     let _ = write(self.path, p, code, !new_ok(code));
@@ -513,7 +516,7 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
     if with == ConfirmWith::Pin && !kept_pin.as_ref().is_some_and(|k| if k.scheme == 1 { !typed_short } else { !k.short }) {
         // none kept: set one; one from before typed not as digits (unchecked): say what confirms alone; one kept short: change it
         return Err(match kept_pin {
-            None => no("refused", "First set a Parachute PIN of 6 digits or more."),
+            None => no("refused", "First set a Parachute PIN of 6 characters or more."),
             Some(k) if k.scheme == 1 => no("refused", OLD_NOT_DIGITS),
             Some(_) => too_short(),
         });
@@ -645,6 +648,13 @@ mod tests {
         legacy(&p3, "24681012");
         assert!(at(&p3, &s, &k, 0).check(Some("24681012")).is_ok());
         assert!(!short(&p3).unwrap() && numeric(&p3).unwrap());
+        // a passphrase an earlier build kept again marked short: its next right try clears the mark
+        let p4 = tmp();
+        write(&p4, &k, "garden-gate", true).unwrap();
+        assert!(short(&p4).unwrap());
+        assert!(at(&p4, &s, &k, 0).check(Some("garden-gate")).is_ok());
+        assert!(!short(&p4).unwrap() && !numeric(&p4).unwrap());
+        assert!(at(&p4, &s, &k, 0).check(Some("garden-gate")).is_ok(), "still the same code after the mark clears");
     }
 
     #[test]
