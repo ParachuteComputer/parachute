@@ -174,7 +174,10 @@ const kit: Record<string, unknown> = {
   onOpen: vi.fn(() => () => {}),
   vault, vaults,
 };
-(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice, onQueued };
+const freshSubs = new Set<() => void>();
+const onFresh = (cb: () => void) => { freshSubs.add(cb); return () => { freshSubs.delete(cb); }; };
+const triggerRefresh = async () => { await act(async () => { for (const f of [...freshSubs]) f(); await Promise.resolve(); }); };
+(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice, onQueued, onFresh };
 
 /** Capture's module, and its own files (applets/capture/), loaded as the sealed frame loads them. */
 async function load(file: string): Promise<Record<string, unknown>> {
@@ -986,6 +989,201 @@ describe("Capture's long recordings", () => {
 
     await waitFor(() => expect(vault.attach).toHaveBeenCalledWith(expect.any(String), { name: "whiteboard.jpg", type: "image/jpeg", size: 84_000, file: "f-wb" }));
     expect(await screen.findByText(/Saved to Inbox with 1 attachment\./)).toBeTruthy();
+  });
+});
+
+describe("Capture types vs tags resolution & Core 0.9 retry (T-685)", () => {
+  it("submits and queues Journal captures with types: ['journal'] (never tags: ['journal']) when journal is a vault type", async () => {
+    vaults.types.mockResolvedValue([
+      { name: "journal", kind: "type", count: 5, description: null, fields: {} },
+      { name: "task", kind: "type", count: 2, description: null, fields: {} },
+    ]);
+    // Even if Parachute/Settings/Capture already stored Journal with #journal tag (pre-graduation config)
+    make({
+      path: "Parachute/Settings/Capture",
+      body: "# Capture settings",
+      fields: {
+        defaultMode: "inbox",
+        modes: [
+          "inbox | Inbox | Inbox/",
+          "journal | Journal | Journal/{year}/{month}-{day}/ | #journal #morning",
+        ],
+      },
+    });
+    render(<Capture />);
+    await settle();
+    await waitFor(() => expect(vaults.types).toHaveBeenCalled());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Capture mode: Inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Online capture sends types: ["journal"], tags: ["morning"]
+    await capture("Morning pages");
+    const today = when.stamp(new Date()).slice(0, 10);
+    const [y, m, d] = today.split("-");
+    const online = recs.get(`Journal/${y}/${m}-${d}/Morning pages`)!;
+    expect(online).toBeTruthy();
+    expect(online.types).toEqual(["journal"]);
+    expect(online.tags).toEqual(["morning"]);
+
+    // Offline queued capture also sends types: ["journal"], tags: ["morning"]
+    vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
+    await capture("Offline journal entry");
+    await waitFor(() => expect(queuedItems).toHaveLength(1));
+    expect(queuedItems[0]).toMatchObject({
+      path: `Journal/${y}/${m}-${d}/Offline journal entry`,
+      types: ["journal"],
+      tags: ["morning"],
+    });
+  });
+
+  it("retries transparently when vaults.types() has not resolved yet and Core 0.9 rejects a type in tags", async () => {
+    // Keep initial vaults.types() unresolved to simulate instant capture race condition
+    let resolveTypes!: (v: { name: string; kind: string; count: number; description: null; fields: Record<string, unknown> }[]) => void;
+    vaults.types
+      .mockImplementationOnce(() => new Promise((res) => { resolveTypes = res; }))
+      .mockResolvedValue([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+
+    // Simulate Core 0.9 rejecting "journal" in tags with 422 tag_kind
+    vaults.create.mockImplementationOnce(async (_key, o) => {
+      if (o.tags?.includes("journal")) {
+        throw Object.assign(
+          new Error(`"journal" is a type, and tags holds plain labels only: pass it as types: ["journal"].`),
+          { status: 422 },
+        );
+      }
+      return out(make(o));
+    });
+
+    render(<Capture />);
+    await settle();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Capture mode: Inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await capture("Instant morning note");
+    const today = when.stamp(new Date()).slice(0, 10);
+    const [y, m, d] = today.split("-");
+    const created = recs.get(`Journal/${y}/${m}-${d}/Instant morning note`)!;
+    expect(created).toBeTruthy();
+    expect(created.types).toEqual(["journal"]);
+    expect(created.tags).toEqual([]);
+    expect(toasts.filter((t) => t.error)).toEqual([]);
+
+    resolveTypes([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+  });
+
+  it("retries applyModeMetadata transparently when moving a note to a mode whose tag is a vault type before types load", async () => {
+    let resolveTypes!: (v: { name: string; kind: string; count: number; description: null; fields: Record<string, unknown> }[]) => void;
+    vaults.types
+      .mockImplementationOnce(() => new Promise((res) => { resolveTypes = res; }))
+      .mockResolvedValue([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+
+    vaults.update.mockImplementationOnce(async (_key, _id, c) => {
+      if (c.tags?.add?.includes("journal")) {
+        throw Object.assign(
+          new Error(`"journal" is a type, and tags holds plain labels only: pass it as types: ["journal"].`),
+          { status: 422 },
+        );
+      }
+      return out(change(_id, c));
+    });
+
+    render(<Capture />);
+    await settle();
+    await capture("Move me to journal");
+    const note = recs.get("Inbox/Move me to journal")!;
+
+    fireEvent.click(within(await screen.findByRole("status")).getByRole("button", { name: /Move to mode/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Move me to journal" })).getByRole("button", { name: /Journal/ }));
+
+    const today = when.stamp(new Date()).slice(0, 10);
+    const [y, m, d] = today.split("-");
+    await waitFor(() => {
+      const moved = byId(note.id)!;
+      expect(moved.path).toBe(`Journal/${y}/${m}-${d}/Move me to journal`);
+      expect(moved.types).toEqual(["journal"]);
+      expect(moved.tags).toEqual([]);
+    });
+
+    resolveTypes([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+  });
+
+  it("submits voice captures in Journal mode with types: ['journal'] (and retries on type-in-tags before types load)", async () => {
+    let resolveTypes!: (v: { name: string; kind: string; count: number; description: null; fields: Record<string, unknown> }[]) => void;
+    vaults.types
+      .mockImplementationOnce(() => new Promise((res) => { resolveTypes = res; }))
+      .mockResolvedValue([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+
+    vaults.create.mockImplementationOnce(async (_key, o) => {
+      if (o.tags?.includes("journal")) {
+        throw Object.assign(
+          new Error(`"journal" is a type, and tags holds plain labels only: pass it as types: ["journal"].`),
+          { status: 422 },
+        );
+      }
+      return out(make(o));
+    });
+
+    render(<Capture />);
+    await settle();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Capture mode: Inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
+    await waitFor(() => {
+      const rec = [...recs.values()].find((r) => r.path.startsWith("Journal/"));
+      expect(rec).toBeTruthy();
+      expect(rec!.types).toEqual(["journal"]);
+      expect(rec!.tags).toEqual([]);
+    });
+
+    resolveTypes([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+  });
+
+  it("keeps a type learned from a 422 refusal across a Refresh even if vaults.types() does not list it", async () => {
+    // Hub's /types never includes `journal` (e.g. hidden or stale), yet rejects `journal` in tags with 422
+    vaults.types.mockResolvedValue([{ name: "task", kind: "type", count: 1, description: null, fields: {} }]);
+    let rejects = 0;
+    vaults.create.mockImplementation(async (_key, o) => {
+      if (o.tags?.includes("journal")) {
+        rejects++;
+        throw Object.assign(
+          new Error(`"journal" is a type, and tags holds plain labels only: pass it as types: ["journal"].`),
+          { status: 422 },
+        );
+      }
+      return out(make(o));
+    });
+
+    render(<Capture />);
+    await settle();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Capture mode: Inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // First capture learns `journal` from the 422 refusal
+    await capture("First entry");
+    expect(rejects).toBe(1);
+
+    // Trigger Page onRefresh (calls loadVaultTypes)
+    const callsBefore = vaults.types.mock.calls.length;
+    await triggerRefresh();
+    await waitFor(() => expect(vaults.types.mock.calls.length).toBeGreaterThan(callsBefore));
+
+    // Second capture must still send `types: ["journal"]` immediately (no second 422 refusal!)
+    await capture("Second entry after refresh");
+    expect(rejects).toBe(1);
+    const today = when.stamp(new Date()).slice(0, 10);
+    const [y, m, d] = today.split("-");
+    const second = recs.get(`Journal/${y}/${m}-${d}/Second entry after refresh`)!;
+    expect(second.types).toEqual(["journal"]);
+    expect(second.tags).toEqual([]);
   });
 });
 void act;

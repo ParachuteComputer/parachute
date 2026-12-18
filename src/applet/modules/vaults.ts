@@ -721,7 +721,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     const out: TypeRow[] = rowsOf(await get(path)).flatMap((r: unknown) => {
       if (!plain(r) || typeof r.name !== "string") return [];
       const fields = plain(r.fields) ? r.fields as TypeRow["fields"] : plain(r.schema) && plain((r.schema as Record<string, unknown>).fields) ? (r.schema as { fields: TypeRow["fields"] }).fields : {};
-      const kind = r.kind === "type" || (r.kind === undefined && Object.keys(fields).length > 0) ? "type" : "tag";
+      // Schema 34's /types lists types alone with no `kind` on each row (§8.4), even with empty fields; pre-34 /types
+      // carries explicit `kind: "tag"` on plain tags; 0.8 /tags has no `kind` and only schemas with fields are types.
+      const kind = r.kind === "type" || (r.kind === undefined && (door === "records" || Object.keys(fields).length > 0)) ? "type" : "tag";
       return [{ name: r.name, kind, count: typeof r.count === "number" ? r.count : 0, description: strOr(r.description), fields }];
     });
     // on schema 34 the types door may list types alone: the vault's plain #tags are /tags' (T-700), each name there that
