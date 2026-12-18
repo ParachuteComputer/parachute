@@ -933,6 +933,7 @@ export default function AppletScreen() {
   const backHold = useRef({ depth: 0, given: 0, closing: 0 });
   const [given, setGiven] = useState(0);
   const [heldLabel, setHeldLabel] = useState<string | null>(null);
+  const [pageTitle, setPageTitle] = useState<string | null>(null);
   // what the frame said of its run (applet/report.ts): kept in the applet's own vault on this device, best effort, never
   // for Parachute's own (no record of theirs to report beside)
   const onReport = (r: FrameReport) => {
@@ -944,7 +945,7 @@ export default function AppletScreen() {
   };
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
-    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); editing.current = false; }
+    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); setPageTitle(null); editing.current = false; }
     // a frame made again (or gone) leaves no live watch behind it (modules/vaults.ts): the new one asks for its own
     if (sessionNow.current && sessionNow.current !== s) { vaultsModule?.stop(); vaultModRef.current?.stop(); }
     sessionNow.current = s;
@@ -1096,8 +1097,8 @@ export default function AppletScreen() {
     // only while it is allowed, as saved state: a frame still going for a moment after Revoke says nothing
     createSignalsModule({ set: (id, count) => entry.signals.some((s) => s.id === id) && (officialRef.current || !!grants.record(subjectOf(rec.key, entry.noteId))) && setOwn(rec.key, entry.noteId, id, count) }),
     ...(entry.services.length ? [createServicesModule(async () => (brokerRef.current ? brokerRef.current.broker : null), () => servicesWhy.current)] : []),
-    // a page with embeds grows to its content, and they follow it (docs/design/EMBED.md)
-    ...(entry.embeds.length ? [createPageModule((l) => setHostHeight((h) => grow(h, l.height)))] : []),
+    // a page with embeds grows to its content (docs/design/EMBED.md); every page may report its title so the top bar avoids duplicating it
+    createPageModule(entry.embeds.length ? (l) => setHostHeight((h) => grow(h, l.height)) : null, undefined, setPageTitle),
     // whether the person has words typed in it: a newer version of it waits while they do (above); once the words are
     // gone (sent and cleared), a version that waited is taken
     createEditingModule((now) => { editing.current = now; if (!now && newerWaitsRef.current) takeNewerRef.current(); }),
@@ -1381,16 +1382,20 @@ export default function AppletScreen() {
   const shownName = entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : undefined;
   const shownGlyph = entry ? entry.manifest.glyph : loaded.state === "newer" ? loaded.entry.manifest.glyph : "·";
   // `full`: the running applet's own menu, drawn by that screen; any other screen's menu is Pin and Settings
-  const shell = (body: React.ReactNode, full = false) => <main className={`screen applet-screen${full && device.docked ? " applet-docked" : ""}`}><Bar title={shownName ? `${shownGlyph} ${shownName}${theirsLabel}` : "Applet"}
-    named={shownName} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={full || pinChoice ? () => setMenu(true) : undefined} />
-    {pinError && <p className="error" role="alert">{pinError}</p>}
-    {/* one the person's AI just made, on the bar as New: one quiet line answers it, Pin or Not now */}
-    {fresh && <p className="pick-line" role="status"><span>{madeLine(fresh)}</span>{pinName && !pinnedHere && <> · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Pin ${fresh.name} to the bar`} onClick={togglePin}>Pin</button></>} · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button></p>}
-    {atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}
-    {menu && kept.shown && !full && pinChoice && <AppletMenu glyph={shownGlyph} name={shownName ?? "Applet"} pin={pinChoice} onClose={closeMenu} />}
-    {/* offline (T-679 0.2): the version this device allowed runs from what it kept, and says so, once */}
-    {offlineSince && loaded.state === "ok" && <p className="pick-line" role="status"><span>Offline: using the version you allowed{dayOf(offlineSince.at) ? ` on ${dayOf(offlineSince.at)}` : ""}</span></p>}
-    {body}</main>;
+  const shell = (body: React.ReactNode, full = false) => {
+    const sameTitle = full && given === 0 && !theirsLabel && !!shownName && !!pageTitle && pageTitle.trim().toLowerCase() === shownName.trim().toLowerCase();
+    return <main className={`screen applet-screen${full && device.docked ? " applet-docked" : ""}`}><Bar title={shownName ? `${shownName}${theirsLabel}` : "Applet"}
+      glyph={shownName ? shownGlyph : undefined} quietTitle={sameTitle}
+      named={shownName} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={full || pinChoice ? () => setMenu(true) : undefined} />
+      {pinError && <p className="error" role="alert">{pinError}</p>}
+      {/* one the person's AI just made, on the bar as New: one quiet line answers it, Pin or Not now */}
+      {fresh && <p className="pick-line" role="status"><span>{madeLine(fresh)}</span>{pinName && !pinnedHere && <> · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Pin ${fresh.name} to the bar`} onClick={togglePin}>Pin</button></>} · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button></p>}
+      {atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}
+      {menu && kept.shown && !full && pinChoice && <AppletMenu glyph={shownGlyph} name={shownName ?? "Applet"} pin={pinChoice} onClose={closeMenu} />}
+      {/* offline (T-679 0.2): the version this device allowed runs from what it kept, and says so, once */}
+      {offlineSince && loaded.state === "ok" && <p className="pick-line" role="status"><span>Offline: using the version you allowed{dayOf(offlineSince.at) ? ` on ${dayOf(offlineSince.at)}` : ""}</span></p>}
+      {body}</main>;
+  };
 
   // Parachute's own run whatever the self-test found: it guards against code the person hasn't trusted, and this is the
   // app's own (docs/design/PARACHUTE-SOURCE.md). Nor do they wait while it runs (T-476 demo snag 12: a new vault's

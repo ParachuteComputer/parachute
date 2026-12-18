@@ -13,6 +13,8 @@ import { WorkingRuleRefusalError } from "../vault/manage";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import { when } from "../kit/when";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -173,7 +175,7 @@ describe("vaults module working-rules methods (T-641 A2)", () => {
 
 const toasts: { text: string; error: boolean }[] = [];
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, when,
   Note: ({ body }: { body: string }) => <div data-testid="rendered-markdown">{body}</div>,
   link: { parse: () => null, follow: vi.fn(async () => true) },
   app: { open: vi.fn(), copy: vi.fn() },

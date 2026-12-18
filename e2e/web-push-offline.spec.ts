@@ -167,10 +167,10 @@ test("Settings → Notifications browser Web Push renders cleanly across Light, 
       expect(metrics.scrollWidth, `${mode.name}: no horizontal overflow`).toBeLessThanOrEqual(metrics.innerWidth);
       if (mode.name === "light") {
         expect(metrics.daylight).toBe("false");
-        expect(metrics.bg).toBe("rgb(251, 247, 239)");
+        expect(metrics.bg).toBe("rgb(244, 240, 231)");
       } else if (mode.name === "dark") {
         expect(metrics.daylight).toBe("false");
-        expect(metrics.bg).not.toBe("rgb(251, 247, 239)");
+        expect(metrics.bg).not.toBe("rgb(244, 240, 231)");
       } else if (mode.name === "daylight") {
         expect(metrics.daylight).toBe("true");
         expect(metrics.bg).toBe("rgb(255, 255, 255)");

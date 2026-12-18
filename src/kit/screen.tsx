@@ -17,6 +17,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAtt
 import "./parts.css";
 import { createContext, useContext } from "react";
 import { createPortal } from "react-dom";
+import { Icon, type IconName } from "./icons";
 import { still, STILL_DRAG } from "./still";
 import { when } from "./when";
 
@@ -32,6 +33,7 @@ type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 type Reach = { offline: boolean; at: number | null };
 type DiarizeOption = boolean | "auto";
 type Kit = {
+  call?(ns: string, method: string, params?: unknown): Promise<unknown>;
   onFresh?(cb: (what: { vaults: boolean }) => void): () => void;
   reach?(): Reach;
   onReach?(cb: (r: Reach) => void): () => void;
@@ -82,6 +84,25 @@ const Dock = createContext<HTMLElement | null>(null);
 const sizedFrame = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-sized");
 /** Active Page count: marks `<html>` `pa-has-page` without `:has()` (Daylight DC-1 / Chromium <105). */
 let pageCount = 0;
+/** The titles of the Pages mounted now, by the order they were first drawn (an outer Page before the one inside it): the
+ *  shell is told the first one's, so its bar need not say the same name again right above it. */
+const pageTitles = new Map<number, string | null>();
+let pageSeq = 0;
+let pageTitleSent: string | null | undefined;
+let pageTitleQueued = false;
+function reportPageTitle() {
+  if (pageTitleQueued) return;
+  pageTitleQueued = true;
+  Promise.resolve().then(() => {
+    pageTitleQueued = false;
+    const first = [...pageTitles.keys()].sort((a, b) => a - b)[0];
+    const want = first === undefined ? null : pageTitles.get(first) ?? null;
+    if (want === pageTitleSent) return;
+    pageTitleSent = want;
+    // refused (busy, say): forget it was sent, so the next report tries again
+    kit()?.call?.("page", "title", { title: want })?.catch?.(() => { if (pageTitleSent === want) pageTitleSent = undefined; });
+  });
+}
 
 export function Page({ title, kicker, aside, back, onRefresh, wide, start, className, children }: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean;
   /** (every page scrolls now; kept for applets written when pages turned) */ scroll?: boolean;
@@ -149,6 +170,17 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
       if (pageCount === 0) document.documentElement.classList.remove("pa-has-page");
     };
   }, []);
+  // tell the shell our root `<Page title>` so the top bar does not duplicate an identical applet heading
+  const pageTitleText = !sized && typeof title === "string" ? title.trim() || null : null;
+  const pageId = useRef(0);
+  if (!pageId.current) pageId.current = ++pageSeq;
+  useEffect(() => {
+    if (sized) return;
+    const id = pageId.current;
+    pageTitles.set(id, pageTitleText);
+    reportPageTitle();
+    return () => { pageTitles.delete(id); reportPageTitle(); };
+  }, [sized, pageTitleText]);
   // the page ends above the strip, by its height (it grows as a line grows). Something in the strip marks the page
   // `pa-has-dock`: a class, not :has(), which a WebView older than Chromium 105 (the Daylight DC-1) doesn't read
   useLayoutEffect(() => {
@@ -267,15 +299,17 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & {
   small?: boolean;
   /** while its action runs: disabled, and says so to a screen reader */
   busy?: boolean;
+  /** optional leading SVG icon */
+  icon?: IconName;
 };
 /** A button in the app's look. */
-export function Button({ kind = "plain", small, busy, className, disabled, children, ...rest }: ButtonProps) {
-  return <button type="button" {...rest} className={`pa-button pa-${kind}${small ? " pa-small" : ""}${className ? ` ${className}` : ""}`} disabled={disabled || busy} aria-busy={busy || undefined}>{children}</button>;
+export function Button({ kind = "plain", small, busy, icon, className, disabled, children, ...rest }: ButtonProps) {
+  return <button type="button" {...rest} className={`pa-button pa-${kind}${small ? " pa-small" : ""}${className ? ` ${className}` : ""}`} disabled={disabled || busy} aria-busy={busy || undefined}>{icon && <Icon name={icon} size={small ? 14 : 16} />}{children}</button>;
 }
 
 // ── Tabs ──
 
-export type Tab = { key: string; label: ReactNode; count?: number };
+export type Tab = { key: string; label: ReactNode; count?: number; icon?: IconName };
 /** Places to switch between in one screen (a mailbox's Inbox, Later, Sent; a vault of several): the one shown is marked,
  *  a count follows a label ("Inbox · 3"). */
 export function Tabs({ label, tabs, current, onChange }: { label: string; tabs: readonly Tab[]; current: string; onChange: (key: string) => void }) {
@@ -339,7 +373,7 @@ export function Tabs({ label, tabs, current, onChange }: { label: string; tabs: 
   return (
     // a tab reached from the keyboard is kept clear of the fades too (a tap needs nothing: it chooses, and the row follows)
     <nav className="pa-tabs" aria-label={label} ref={nav} onScroll={scrolled} onFocus={(e) => { if (focused(e.target as HTMLElement)) keepClear(e.target as HTMLElement); }}>
-      {tabs.map((t) => <button key={t.key} type="button" className="pa-tab" aria-current={t.key === current ? "page" : undefined} onClick={() => onChange(t.key)}>{t.label}{t.count ? ` · ${t.count}` : ""}</button>)}
+      {tabs.map((t) => <button key={t.key} type="button" className="pa-tab" aria-current={t.key === current ? "page" : undefined} onClick={() => onChange(t.key)}>{t.icon && <Icon name={t.icon} size={16} />}{t.label}{t.count ? ` · ${t.count}` : ""}</button>)}
     </nav>
   );
 }
@@ -350,6 +384,7 @@ export function Tabs({ label, tabs, current, onChange }: { label: string; tabs: 
  *  is over). Keeps its own text unless `value` is given. */
 export function Search({ label, placeholder, value, onChange, onSearch, live }: { label: string; placeholder?: string; value?: string; onChange?: (v: string) => void; onSearch: (term: string) => void; live?: number }) {
   const [own, setOwn] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
   const text = value ?? own;
   const go = useRef(onSearch);
   go.current = onSearch;
@@ -362,9 +397,26 @@ export function Search({ label, placeholder, value, onChange, onSearch, live }: 
     return () => clearTimeout(t);
   }, [text, live]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (v: string) => { if (value === undefined) setOwn(v); onChange?.(v); if (!v.trim() && live === undefined && last.current) search(""); };
-  return <input className="pa-search" type="search" aria-label={label} placeholder={placeholder ?? label} value={text} enterKeyHint="search"
-    onChange={(e) => set(e.target.value)}
-    onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); search(text); } }} />;
+  const clear = () => {
+    if (value === undefined) setOwn("");
+    onChange?.("");
+    if (last.current) search("");
+    inputRef.current?.focus();
+  };
+  const clears = text !== "" && (value === undefined || !!onChange);
+  return (
+    <div className={clears ? "pa-search pa-search-clears" : "pa-search"}>
+      <Icon name="search" size={16} className="pa-search-icon" />
+      <input ref={inputRef} className="pa-search-input" type="search" aria-label={label} placeholder={placeholder ?? label} value={text} enterKeyHint="search"
+        onChange={(e) => set(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); search(text); } }} />
+      {clears && (
+        <button type="button" className="pa-search-clear" aria-label={`Clear ${label}`} onClick={clear}>
+          <Icon name="x" size={14} />
+        </button>
+      )}
+    </div>
+  );
 }
 
 // ── Write ──

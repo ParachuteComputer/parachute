@@ -67,7 +67,9 @@ export type CornerScale = {
 export type DerivedColors = {
   ground: string;
   surface: string;
+  surfaceRaised: string;
   fill: string;
+  track: string;
   tint: string;
   tintAlpha: number;
   accentFill: string;
@@ -81,6 +83,17 @@ export type DerivedColors = {
   onAccent: string;
   accentText: string;
   danger: string;
+  dangerFill: string;
+  dangerFillSolid: string;
+  success: string;
+  successFill: string;
+  successFillSolid: string;
+  warning: string;
+  warningFill: string;
+  warningFillSolid: string;
+  info: string;
+  infoFill: string;
+  infoFillSolid: string;
   line: string;
   lineAlpha: number;
   lineStrong: string;
@@ -93,8 +106,10 @@ export type DerivedColors = {
 export type DerivedSurfaces = {
   fieldBorder: string;
   cardBorder: string;
+  segTrack: string;
   segActiveBg: string;
   segActiveInk: string;
+  barBg: string;
   currentBg: string;
   currentInk: string;
   meterBorder: string;
@@ -493,45 +508,60 @@ export const CORNER_SCALES: Record<Corners, CornerScale> = {
   round: { control: "999px", input: "14px", card: "18px", pill: "999px", segOuter: "999px", segInner: "999px" },
 };
 
-// Look surface anchors in OKLCH (paper = warm linen/espresso; ink = crisp cool stone/slate-obsidian)
-const LOOK_SEEDS: Record<LookName, {
-  light: { ground: Oklch; surface: Oklch; fill: Oklch; ink: Oklch; muted: Oklch; subtle: Oklch };
-  dark:  { ground: Oklch; surface: Oklch; fill: Oklch; ink: Oklch; muted: Oklch; subtle: Oklch };
-}> = {
+// Look surface anchors in OKLCH (paper = warm linen/espresso-obsidian; ink = crisp cool stone/slate-obsidian)
+type LookPaletteSeed = {
+  ground: Oklch;
+  surface: Oklch;
+  surfaceRaised: Oklch;
+  fill: Oklch;
+  track: Oklch;
+  ink: Oklch;
+  muted: Oklch;
+  subtle: Oklch;
+};
+const LOOK_SEEDS: Record<LookName, { light: LookPaletteSeed; dark: LookPaletteSeed }> = {
   paper: {
     light: {
-      ground:  { l: 0.976, c: 0.011, h: 84 },
-      surface: { l: 0.996, c: 0.004, h: 84 },
-      fill:    { l: 0.946, c: 0.013, h: 82 },
-      ink:     { l: 0.235, c: 0.014, h: 58 },
-      muted:   { l: 0.475, c: 0.015, h: 66 },
-      subtle:  { l: 0.565, c: 0.014, h: 68 },
+      ground:        { l: 0.955, c: 0.012, h: 82 },
+      surface:       { l: 0.995, c: 0.004, h: 84 },
+      surfaceRaised: { l: 1.000, c: 0.000, h: 84 },
+      fill:          { l: 0.922, c: 0.013, h: 80 },
+      track:         { l: 0.915, c: 0.013, h: 80 },
+      ink:           { l: 0.235, c: 0.014, h: 58 },
+      muted:         { l: 0.455, c: 0.015, h: 66 },
+      subtle:        { l: 0.545, c: 0.014, h: 68 },
     },
     dark: {
-      ground:  { l: 0.195, c: 0.011, h: 65 },
-      surface: { l: 0.242, c: 0.012, h: 65 },
-      fill:    { l: 0.285, c: 0.013, h: 65 },
-      ink:     { l: 0.935, c: 0.013, h: 80 },
-      muted:   { l: 0.755, c: 0.014, h: 76 },
-      subtle:  { l: 0.640, c: 0.012, h: 72 },
+      ground:        { l: 0.145, c: 0.006, h: 65 },
+      surface:       { l: 0.205, c: 0.007, h: 65 },
+      surfaceRaised: { l: 0.255, c: 0.008, h: 65 },
+      fill:          { l: 0.238, c: 0.008, h: 65 },
+      track:         { l: 0.115, c: 0.005, h: 65 },
+      ink:           { l: 0.935, c: 0.010, h: 80 },
+      muted:         { l: 0.755, c: 0.011, h: 76 },
+      subtle:        { l: 0.640, c: 0.010, h: 72 },
     },
   },
   ink: {
     light: {
-      ground:  { l: 0.985, c: 0.003, h: 255 },
-      surface: { l: 1.000, c: 0.000, h: 255 },
-      fill:    { l: 0.950, c: 0.005, h: 255 },
-      ink:     { l: 0.205, c: 0.011, h: 255 },
-      muted:   { l: 0.460, c: 0.012, h: 255 },
-      subtle:  { l: 0.555, c: 0.010, h: 255 },
+      ground:        { l: 0.960, c: 0.004, h: 255 },
+      surface:       { l: 1.000, c: 0.000, h: 255 },
+      surfaceRaised: { l: 1.000, c: 0.000, h: 255 },
+      fill:          { l: 0.928, c: 0.005, h: 255 },
+      track:         { l: 0.915, c: 0.005, h: 255 },
+      ink:           { l: 0.205, c: 0.011, h: 255 },
+      muted:         { l: 0.450, c: 0.012, h: 255 },
+      subtle:        { l: 0.545, c: 0.010, h: 255 },
     },
     dark: {
-      ground:  { l: 0.175, c: 0.010, h: 258 },
-      surface: { l: 0.222, c: 0.011, h: 258 },
-      fill:    { l: 0.268, c: 0.012, h: 258 },
-      ink:     { l: 0.945, c: 0.005, h: 255 },
-      muted:   { l: 0.760, c: 0.010, h: 255 },
-      subtle:  { l: 0.635, c: 0.010, h: 255 },
+      ground:        { l: 0.135, c: 0.006, h: 258 },
+      surface:       { l: 0.205, c: 0.008, h: 258 },
+      surfaceRaised: { l: 0.255, c: 0.009, h: 258 },
+      fill:          { l: 0.238, c: 0.009, h: 258 },
+      track:         { l: 0.115, c: 0.005, h: 258 },
+      ink:           { l: 0.945, c: 0.005, h: 255 },
+      muted:         { l: 0.760, c: 0.010, h: 255 },
+      subtle:        { l: 0.635, c: 0.010, h: 255 },
     },
   },
 };
@@ -577,7 +607,9 @@ export function derive(input: DeriveInput): DerivedTheme {
     const colors: DerivedColors = {
       ground: white,
       surface: white,
+      surfaceRaised: white,
       fill: white,
+      track: white,
       tint: "transparent",
       tintAlpha: 0,
       accentFill: white,
@@ -591,6 +623,17 @@ export function derive(input: DeriveInput): DerivedTheme {
       onAccent: white,
       accentText: black,
       danger: black,
+      dangerFill: white,
+      dangerFillSolid: white,
+      success: black,
+      successFill: white,
+      successFillSolid: white,
+      warning: black,
+      warningFill: white,
+      warningFillSolid: white,
+      info: black,
+      infoFill: white,
+      infoFillSolid: white,
       line: black,
       lineAlpha: 1,
       lineStrong: black,
@@ -601,8 +644,10 @@ export function derive(input: DeriveInput): DerivedTheme {
     const surfaces: DerivedSurfaces = {
       fieldBorder: black,
       cardBorder: black,
+      segTrack: white,
       segActiveBg: black,
       segActiveInk: white,
+      barBg: white,
       currentBg: black,
       currentInk: white,
       meterBorder: black,
@@ -646,9 +691,11 @@ export function derive(input: DeriveInput): DerivedTheme {
 
   const groundRgb = oklchToRgb(seed.ground);
   const surfaceRgb = oklchToRgb(seed.surface);
+  const surfaceRaisedRgb = oklchToRgb(seed.surfaceRaised);
   const fillRgb = oklchToRgb(seed.fill);
+  const trackRgb = oklchToRgb(seed.track);
   const surfacePair = [groundRgb, surfaceRgb];
-  const allSurfaces = [groundRgb, surfaceRgb, fillRgb];
+  const allSurfaces = [groundRgb, surfaceRgb, surfaceRaisedRgb, fillRgb, trackRgb];
 
   const inkRgb = clamp
     ? clampOklchContrast(seed.ink, allSurfaces, 4.5, dir)
@@ -672,27 +719,54 @@ export function derive(input: DeriveInput): DerivedTheme {
     : oklchToRgb(accentRaw);
 
   // Solid accent for primary buttons / active controls: >= 3:1 against ground & surface, with >= 4.5:1 button text.
+  // In dark mode, keep rich accents (terracotta/slate/sage/plum/graphite) at L≈0.52–0.56 with crisp white (#ffffff)
+  // text; only flip to dark ink for genuinely bright yellow/ochre/light accents.
+  const whiteRgb: Rgb = { r: 1, g: 1, b: 1 };
+  const darkCandidate: Oklch = { l: 0.16, c: 0.010, h: seed.ink.h };
+  const darkOnAccent = oklchToRgb(darkCandidate);
+  const isBrightAccent = isDark && (
+    accentRaw.l >= 0.72 ||
+    (accentRaw.h >= 62 && accentRaw.h <= 112 && accentRaw.c >= 0.08 && accentRaw.l >= 0.54)
+  );
   const accentSolidSeed: Oklch = isDark
-    ? { l: Math.max(accentRaw.l, 0.64), c: Math.min(accentRaw.c, 0.16), h: accentRaw.h }
+    ? (isBrightAccent
+        ? { l: Math.max(accentRaw.l, 0.72), c: Math.min(accentRaw.c, 0.16), h: accentRaw.h }
+        : { l: Math.min(Math.max(accentRaw.l, 0.52), 0.56), c: Math.min(accentRaw.c, 0.16), h: accentRaw.h })
     : accentRaw;
-  const accentSolidRgb = clamp
+  let accentSolidRgb = clamp
     ? clampOklchContrast(accentSolidSeed, surfacePair, 3.0, dir)
     : oklchToRgb(accentRaw);
 
-  // Choose light or dark ink on solid accent — whichever achieves higher contrast — and clamp >= 4.5:1
-  const lightCandidate: Oklch = { l: 0.99, c: 0.004, h: seed.ground.h };
-  const darkCandidate: Oklch = { l: 0.16, c: 0.010, h: seed.ink.h };
-  const lightOnAccent = oklchToRgb(lightCandidate);
-  const darkOnAccent = oklchToRgb(darkCandidate);
-  const useLightOnAccent = contrastRatio(lightOnAccent, accentSolidRgb) >= contrastRatio(darkOnAccent, accentSolidRgb);
-  const onAccentRgb = clamp
-    ? clampOklchContrast(
-        useLightOnAccent ? lightCandidate : darkCandidate,
-        [accentSolidRgb],
-        4.5,
-        useLightOnAccent ? "lighter" : "darker",
-      )
-    : (useLightOnAccent ? lightOnAccent : darkOnAccent);
+  let onAccentRgb: Rgb;
+  if (isDark && !isBrightAccent) {
+    if (!clamp || contrastRatio(whiteRgb, accentSolidRgb) >= 4.5) {
+      onAccentRgb = whiteRgb;
+    } else {
+      // Nudge rich dark-mode solid slightly darker if needed to hold crisp #ffffff >= 4.5:1 while keeping >= 3:1 on surfaces
+      const nudged = clampOklchContrast(rgbToOklch(accentSolidRgb), [whiteRgb], 4.5, "darker");
+      if (surfacePair.every((bg) => contrastRatio(nudged, bg) >= 3.0) && contrastRatio(whiteRgb, nudged) >= 4.5) {
+        accentSolidRgb = nudged;
+        onAccentRgb = whiteRgb;
+      } else {
+        onAccentRgb = clampOklchContrast(darkCandidate, [accentSolidRgb], 4.5, "darker");
+      }
+    }
+  } else {
+    const useLightOnAccent = contrastRatio(whiteRgb, accentSolidRgb) >= contrastRatio(darkOnAccent, accentSolidRgb);
+    if (useLightOnAccent) {
+      if (clamp && contrastRatio(whiteRgb, accentSolidRgb) < 4.5) {
+        const nudged = clampOklchContrast(rgbToOklch(accentSolidRgb), [whiteRgb], 4.5, "darker");
+        if (surfacePair.every((bg) => contrastRatio(nudged, bg) >= 3.0) && contrastRatio(whiteRgb, nudged) >= 4.5) {
+          accentSolidRgb = nudged;
+        }
+      }
+      onAccentRgb = whiteRgb;
+    } else {
+      onAccentRgb = clamp
+        ? clampOklchContrast(darkCandidate, [accentSolidRgb], 4.5, "darker")
+        : darkOnAccent;
+    }
+  }
 
   // Quiet accent wash (`--accent-fill`) for "yours" chat bubbles, active rows/badges, and callouts
   const accentFillAlpha = isDark ? 0.18 : 0.11;
@@ -706,13 +780,41 @@ export function derive(input: DeriveInput): DerivedTheme {
     ? clampOklchContrast(seed.ink, [accentFillSolidRgb, groundRgb], 4.5, dir)
     : inkRgb;
 
-  // Semantic danger ink, contrast-clamped >= 4.5:1 against ground & surface
-  const dangerSeed: Oklch = isDark
-    ? { l: 0.72, c: 0.145, h: 25 }
-    : { l: 0.48, c: 0.165, h: 27 };
-  const dangerRgb = clamp
-    ? clampOklchContrast(dangerSeed, surfacePair, 4.5, dir)
-    : oklchToRgb(dangerSeed);
+  // WCAG-AA-clamped semantic status palette (danger, success, warning, info + soft fills)
+  const deriveStatus = (inkSeed: Oklch, fillSeed: Oklch, alpha: number) => {
+    const fillBase = oklchToRgb(fillSeed);
+    const fillOnGround = compositeOver(fillBase, alpha, groundRgb);
+    const fillOnSurface = compositeOver(fillBase, alpha, surfaceRgb);
+    const ink = clamp
+      ? clampOklchContrast(inkSeed, [...surfacePair, fillOnGround, fillOnSurface], 4.5, dir)
+      : oklchToRgb(inkSeed);
+    return {
+      ink: rgbToHex(ink),
+      fill: rgbaString(fillBase, alpha),
+      fillSolid: rgbToHex(fillOnGround),
+    };
+  };
+
+  const dangerStatus = deriveStatus(
+    isDark ? { l: 0.72, c: 0.145, h: 25 } : { l: 0.46, c: 0.165, h: 27 },
+    isDark ? { l: 0.62, c: 0.15, h: 25 } : { l: 0.56, c: 0.15, h: 26 },
+    isDark ? 0.18 : 0.12,
+  );
+  const successStatus = deriveStatus(
+    isDark ? { l: 0.74, c: 0.135, h: 152 } : { l: 0.43, c: 0.125, h: 152 },
+    isDark ? { l: 0.64, c: 0.13, h: 152 } : { l: 0.56, c: 0.12, h: 152 },
+    isDark ? 0.18 : 0.13,
+  );
+  const warningStatus = deriveStatus(
+    isDark ? { l: 0.78, c: 0.135, h: 76 } : { l: 0.44, c: 0.125, h: 68 },
+    isDark ? { l: 0.70, c: 0.13, h: 76 } : { l: 0.68, c: 0.13, h: 76 },
+    isDark ? 0.18 : 0.16,
+  );
+  const infoStatus = deriveStatus(
+    isDark ? { l: 0.75, c: 0.125, h: 242 } : { l: 0.44, c: 0.125, h: 245 },
+    isDark ? { l: 0.65, c: 0.12, h: 242 } : { l: 0.58, c: 0.12, h: 245 },
+    isDark ? 0.18 : 0.13,
+  );
 
   // Ink-alpha borders & hover tint
   const tintAlpha = isDark ? 0.08 : 0.05;
@@ -728,7 +830,9 @@ export function derive(input: DeriveInput): DerivedTheme {
   const colors: DerivedColors = {
     ground: rgbToHex(groundRgb),
     surface: rgbToHex(surfaceRgb),
+    surfaceRaised: rgbToHex(surfaceRaisedRgb),
     fill: rgbToHex(fillRgb),
+    track: rgbToHex(trackRgb),
     tint: rgbaString(inkRgb, tintAlpha),
     tintAlpha,
     accentFill: rgbaString(accentFillBase, accentFillAlpha),
@@ -741,7 +845,18 @@ export function derive(input: DeriveInput): DerivedTheme {
     accentSolid: rgbToHex(accentSolidRgb),
     onAccent: rgbToHex(onAccentRgb),
     accentText: rgbToHex(accentTextRgb),
-    danger: rgbToHex(dangerRgb),
+    danger: dangerStatus.ink,
+    dangerFill: dangerStatus.fill,
+    dangerFillSolid: dangerStatus.fillSolid,
+    success: successStatus.ink,
+    successFill: successStatus.fill,
+    successFillSolid: successStatus.fillSolid,
+    warning: warningStatus.ink,
+    warningFill: warningStatus.fill,
+    warningFillSolid: warningStatus.fillSolid,
+    info: infoStatus.ink,
+    infoFill: infoStatus.fill,
+    infoFillSolid: infoStatus.fillSolid,
     line: rgbaString(inkRgb, lineAlpha),
     lineAlpha,
     lineStrong: rgbaString(inkRgb, lineStrongAlpha),
@@ -750,12 +865,14 @@ export function derive(input: DeriveInput): DerivedTheme {
     lineStrongOnSurface: rgbToHex(lineStrongOnSurface),
   };
 
-  // Messaging bubbles (filled tinted bubble for yours, subtle tonal surface fill for theirs, no borders)
+  // Messaging bubbles & surface elevation roles (recessed track + raised active thumb in Dark; frosted bar in Light/Dark)
   const surfaces: DerivedSurfaces = {
     fieldBorder: "transparent",
     cardBorder: colors.line,
-    segActiveBg: colors.surface,
+    segTrack: colors.track,
+    segActiveBg: isDark ? colors.surfaceRaised : colors.surface,
     segActiveInk: colors.ink,
+    barBg: rgbaString(surfaceRgb, isDark ? 0.84 : 0.88),
     currentBg: colors.accentFill,
     currentInk: colors.accentText,
     meterBorder: "transparent",
@@ -786,14 +903,14 @@ export function derive(input: DeriveInput): DerivedTheme {
     borderWidth: "1px",
     dividerWidth: "1px",
     shadowCard: isDark
-      ? "0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px -12px rgb(0 0 0 / 0.55)"
-      : "0 1px 2px rgb(20 16 12 / 0.04), 0 8px 24px -14px rgb(20 16 12 / 0.10)",
+      ? "inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.40), 0 8px 24px -12px rgb(0 0 0 / 0.60)"
+      : "0 1px 2px rgb(20 16 12 / 0.05), 0 6px 18px -10px rgb(20 16 12 / 0.12)",
     shadowSheet: isDark
       ? "0 -1px 0 rgb(255 255 255 / 0.10), 0 -16px 40px -24px rgb(0 0 0 / 0.72)"
       : "0 -1px 0 rgb(20 16 12 / 0.08), 0 -16px 40px -24px rgb(20 16 12 / 0.30)",
     shadowSegment: isDark
-      ? "0 1px 2px rgb(0 0 0 / 0.45)"
-      : "0 1px 2px rgb(20 16 12 / 0.08)",
+      ? "inset 0 1px 0 rgb(255 255 255 / 0.10), 0 1px 3px rgb(0 0 0 / 0.50)"
+      : "0 1px 2px rgb(20 16 12 / 0.08), inset 0 0 0 1px rgb(20 16 12 / 0.06)",
     titleWeight: "500",
     measure: "760px",
     daylight: false,
@@ -803,29 +920,43 @@ export function derive(input: DeriveInput): DerivedTheme {
 /** Audit every text (>= 4.5:1) and control/border (>= 3.0:1) contrast pair in a DerivedTheme. */
 export function auditContrast(t: DerivedTheme): ContrastCheck[] {
   const c = t.colors;
+  const s = t.surfaces;
   const check = (name: string, kind: "text" | "control", fg: string, bg: string): ContrastCheck => {
     const min = kind === "text" ? 4.5 : 3.0;
     const ratio = Number(hexContrast(fg, bg).toFixed(2));
     return { name, kind, min, ratio, pass: ratio >= min, fg, bg };
   };
   return [
-    check("ink on ground",           "text",    c.ink,                 c.ground),
-    check("ink on surface",          "text",    c.ink,                 c.surface),
-    check("ink on fill",             "text",    c.ink,                 c.fill),
-    check("inkMuted on ground",      "text",    c.inkMuted,            c.ground),
-    check("inkMuted on surface",     "text",    c.inkMuted,            c.surface),
-    check("inkMuted on fill",        "text",    c.inkMuted,            c.fill),
-    check("accent on ground",        "text",    c.accent,              c.ground),
-    check("accent on surface",       "text",    c.accent,              c.surface),
-    check("onAccent on accentSolid", "text",    c.onAccent,            c.accentSolid),
-    check("accentText on accentFill","text",    c.accentText,          c.accentFillSolid),
-    check("danger on ground",        "text",    c.danger,              c.ground),
-    check("danger on surface",       "text",    c.danger,              c.surface),
-    check("accentSolid on ground",   "control", c.accentSolid,         c.ground),
-    check("accentSolid on surface",  "control", c.accentSolid,         c.surface),
-    check("lineStrong on ground",    "control", c.lineStrongOnGround,  c.ground),
-    check("lineStrong on surface",   "control", c.lineStrongOnSurface, c.surface),
-    check("inkSubtle on ground",     "control", c.inkSubtle,           c.ground),
-    check("inkSubtle on surface",    "control", c.inkSubtle,           c.surface),
+    check("ink on ground",            "text",    c.ink,                 c.ground),
+    check("ink on surface",           "text",    c.ink,                 c.surface),
+    check("ink on surfaceRaised",     "text",    c.ink,                 c.surfaceRaised),
+    check("ink on fill",              "text",    c.ink,                 c.fill),
+    check("inkMuted on ground",       "text",    c.inkMuted,            c.ground),
+    check("inkMuted on surface",      "text",    c.inkMuted,            c.surface),
+    check("inkMuted on fill",         "text",    c.inkMuted,            c.fill),
+    check("inkMuted on track",        "text",    c.inkMuted,            c.track),
+    check("segActiveInk on segActiveBg", "text", s.segActiveInk,        s.segActiveBg),
+    check("accent on ground",         "text",    c.accent,              c.ground),
+    check("accent on surface",        "text",    c.accent,              c.surface),
+    check("onAccent on accentSolid",  "text",    c.onAccent,            c.accentSolid),
+    check("accentText on accentFill", "text",    c.accentText,          c.accentFillSolid),
+    check("danger on ground",         "text",    c.danger,              c.ground),
+    check("danger on surface",        "text",    c.danger,              c.surface),
+    check("danger on dangerFill",     "text",    c.danger,              c.dangerFillSolid),
+    check("success on ground",        "text",    c.success,             c.ground),
+    check("success on surface",       "text",    c.success,             c.surface),
+    check("success on successFill",   "text",    c.success,             c.successFillSolid),
+    check("warning on ground",        "text",    c.warning,             c.ground),
+    check("warning on surface",       "text",    c.warning,             c.surface),
+    check("warning on warningFill",   "text",    c.warning,             c.warningFillSolid),
+    check("info on ground",           "text",    c.info,                c.ground),
+    check("info on surface",          "text",    c.info,                c.surface),
+    check("info on infoFill",         "text",    c.info,                c.infoFillSolid),
+    check("accentSolid on ground",    "control", c.accentSolid,         c.ground),
+    check("accentSolid on surface",   "control", c.accentSolid,         c.surface),
+    check("lineStrong on ground",     "control", c.lineStrongOnGround,  c.ground),
+    check("lineStrong on surface",    "control", c.lineStrongOnSurface, c.surface),
+    check("inkSubtle on ground",      "control", c.inkSubtle,           c.ground),
+    check("inkSubtle on surface",     "control", c.inkSubtle,           c.surface),
   ];
 }

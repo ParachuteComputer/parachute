@@ -161,13 +161,16 @@ export function useComponents(vault: string | undefined): FrameComponents | null
   useEffect(() => { if (vault) void readComponents(vault); }, [vault]);
   return got;
 }
-/** Put a component on the home applet's page (during a tap only). */
 /** Add a vault its Parachute offers (the shell opens the hub's consent), or stop offering it. */
 export const addVault = (hub: string, vault: string) => call("home.addVault", { hub, vault });
 export const dismissVault = (hub: string, vault: string) => call("home.dismissVault", { hub, vault }).then(() => home.load());
 /** Not now for an applet the person's AI made (during a tap only): off the bar and the list's New. */
 export const notNowApplet = (vault: string, noteId: string) => call("home.notNow", { vault, noteId }).then(() => home.load());
-export const addEmbed = (vault: string, noteId: string) => call("home.addEmbed", { vault, noteId }).then((r) => { void pointers.load(); return r; });
+/** Put a component on the home applet's page (during a tap only); `{ needsAdmin }` when the hub wants temporary admin
+ *  first (core #317), which addEmbedAdmin asks for and endAddEmbedManage ends unused. */
+export const addEmbed = (vault: string, noteId: string) => call("home.addEmbed", { vault, noteId, stepUp: true }).then((r) => { void pointers.load(); void home.load(); return r; });
+export const addEmbedAdmin = (vault: string, noteId: string) => call("home.addEmbedAdmin", { vault, noteId });
+export const endAddEmbedManage = () => call("home.endAddEmbedManage", {}).then(() => home.load());
 /** User-editable applet groups in the open setup (T-777; during a tap only). */
 export const createGroup = (name: string, places: { vault: string; noteId: string }[]) => call("home.groupCreate", { name, places }).then(() => home.load());
 export const addToGroup = (index: number, name: string, vault: string, noteId: string) => call("home.groupAdd", { index, name, vault, noteId }).then(() => home.load());

@@ -48,7 +48,7 @@ vi.mock("../data", () => ({
         applet("studio", "s1", "meal-plan", "Meal plan", "▦", "2026-12-04"),
         applet("studio", "s2", "clients", "Clients", "☺", "2026-12-01"),
       ] }),
-  addEmbed: vi.fn(), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
+  addEmbed: vi.fn(), addEmbedAdmin: vi.fn(), endAddEmbedManage: vi.fn(async () => {}), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
   createGroup: mocks.createGroup,
   addToGroup: mocks.addToGroup,
   removeFromGroup: mocks.removeFromGroup,
@@ -97,5 +97,18 @@ describe("Launcher grouped applets (T-777)", () => {
     const dialog = screen.getByRole("dialog", { name: "Recipe box" });
     expect(within(dialog).getByText(/This setup is shared by its owner/)).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: /Remove from/ })).toBeNull();
+  });
+
+  it("places Parts for building applets in a quiet footer below the lists and groups row actions in .entry-actions (T-685 PR1)", async () => {
+    const { container } = render(<MemoryRouter><Launcher /></MemoryRouter>);
+    await screen.findByRole("list", { name: "Applets" });
+    const footer = container.querySelector("footer.launcher-foot");
+    expect(footer).toBeTruthy();
+    expect(within(footer as HTMLElement).getByRole("link", { name: "Parts for building applets" })).toBeTruthy();
+    // Footer sits after the applet lists (never interrupting the middle of the consumer list)
+    const lists = container.querySelectorAll("ol.entries");
+    const lastList = lists[lists.length - 1];
+    expect(lastList.compareDocumentPosition(footer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelector(".entry-actions")).toBeTruthy();
   });
 });

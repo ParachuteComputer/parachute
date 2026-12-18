@@ -53,7 +53,7 @@ export function createSession(opts: SessionOptions) {
       };
       const onDevice = "uni" in raw && raw.ns === "storage";
       // the kit's own bookkeeping about its screen (LIMITS.maxKitRequests): its own 60, not the applet's
-      const kitOwn = "uni" in raw && (raw.ns === "back" || raw.ns === "editing");
+      const kitOwn = "uni" in raw && (raw.ns === "back" || raw.ns === "editing" || (raw.ns === "page" && raw.method === "title"));
       const limited = onDevice ? !device.take(now()) : kitOwn ? !kit.take(now()) : !requests.take(now()) && !(tapCall() && taps.take(now()));
       const env = parseEnvelope(data);
       const isPfr = !!data && typeof data === "object" && "pfr" in (data as object);

@@ -26,6 +26,8 @@ export const PART_LEVEL = {
   Attachments: 19, Attachment: 19, Gallery: 19, Player: 19, Attach: 19, useAttachments: 19,
   // lightweight GFM/CommonMark markdown renderer for chat, cards, and feeds (T-805)
   Markdown: 21,
+  // lean Kit v2 primitives & bundled SVG icons (T-888 PR 2)
+  Icon: 23, StatGrid: 23, Switch: 23, ChipGroup: 23, Split: 23, Mark: 23,
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;

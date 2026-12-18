@@ -7,7 +7,7 @@ import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
-const PAPER = "rgb(251, 247, 239)"; // OKLCH Paper light ground (#fbf7ef)
+const PAPER = "rgb(244, 240, 231)"; // OKLCH Paper light ground (#f4f0e7)
 const SAGE = "rgb(236, 238, 233)";  // custom bg override (#eceee9)
 const THEME = { colors: { bg: "#eceee9", accent: "#2f5470" }, density: "roomy" };
 
@@ -55,7 +55,7 @@ test("a running applet restyles too", async ({ page }) => {
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(applet(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
-  await expect.poll(() => appletVar(page, "--accent")).toBe("#bf4a2a");
+  await expect.poll(() => appletVar(page, "--accent")).toBe("#bc4727");
   const same = await notReloaded(page);
 
   await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: THEME } });
@@ -99,6 +99,7 @@ test("Settings → Look exposes 6 semantic dials, live kit parts preview, and Da
   await expect(preview.locator(".pa-card")).toBeVisible();
   await expect(preview.locator(".pa-search")).toBeVisible();
   await expect(preview.locator(".pa-list")).toBeVisible();
+  await look.getByText("Accessibility details").click();
   await expect(look.locator(".look-aa-badge")).toContainText("AA ·");
 
   // Corners dial: Sharp -> 4px, Soft -> 10px

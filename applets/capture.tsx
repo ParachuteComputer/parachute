@@ -9,20 +9,19 @@
 // Configured modes live in Parachute/Settings/Capture (reading legacy Settings/Capture and older folder/type/tag/chips, AI-legible).
 //
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
-import { useEffect, useRef, useState } from "react";
-import { app, Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { app, Button, ChipGroup, Drawer, Empty, Field, Icon, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
 import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
-  aOr, buildChoices, STARTER_MODES, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
+  aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
-  inModeFolder, resolveFolderTemplate, resolveModes, serializeMode, slugOf, Title,
+  inModeFolder, RESERVED_TYPE, resolveFolderTemplate, resolveModeLabels, resolveModes, serializeMode, slugOf, starterModesFor, Title, typeInTagsError,
 } from "./modes";
 
 export { folderOf };
 
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[]; waiting?: boolean; queuedId?: string };
 type PickedHandle = { name: string; type: string; size: number; file: string };
-const ATTACH_CSS = `.cap-picked{display:flex;flex-wrap:wrap;gap:var(--s2);margin:var(--s2) 0 0}.cap-picked-chip{display:inline-flex;align-items:center;gap:var(--s1);font-size:var(--fs-small);color:var(--muted)}`;
 /** How many captures the list shows at first, and adds with More. */
 const PAGE = 12;
 
@@ -55,33 +54,86 @@ async function make(create: (path: string) => Promise<Rec>, path: string, at = n
   throw new Error("no free name");
 }
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const firstOf = (r: Rec) => (r.body ?? r.preview ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, " ").replace(/[#*_`>]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80);
+const LEADING_DATE = /^(\d{4}-\d{2}-\d{2})\s+(.+)$/;
+/** Clean prose for capture snippets: strips image embeds (including truncated storage URLs), resolves wikilinks and links. */
+const cleanProse = (s: string) => s
+  .replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g, " ")
+  .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a)
+  .replace(/!?\[\[[^\]]*$/, " …")
+  .replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g, "$1")
+  .replace(/[#*_`>]/g, " ")
+  .replace(/\s+/g, " ")
+  .trim();
+/** Truncates text cleanly at a word boundary with an ellipsis (never mid-word). */
+const clipWords = (s: string, max = 140) => {
+  const clean = s.trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return `${(sp > Math.floor(max * 0.55) ? cut.slice(0, sp) : cut).replace(/[.,;:–—\s-]+$/, "")}…`;
+};
+const firstOf = (r: Rec) => cleanProse((r.body ?? r.preview ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, " ")).split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80);
 const nameOf = (r: Rec) => {
   const n = r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "");
   if (VOICE.test(n)) { const s = Number((r as { fields?: Record<string, unknown> }).fields?.seconds); return firstOf(r) || (s > 0 ? `Voice note · ${clockOf(s)}` : "Voice note"); }
   if (n && !ULID.test(n)) return n;
   return firstOf(r) || "Note";
 };
-/** A line as read, its markdown marks gone as firstOf takes them (a Meeting's `**Speaker 1:**` reads Speaker 1:). */
-const unmarked = (l: string) => l.replace(/[#*_`>]/g, " ").replace(/\s+/g, " ").trim();
+/** Unambiguous short date for capture rows: today's time ("Today" for date-only), "Yesterday", "Tomorrow",
+ *  or short month+day ("Dec 12" / "Dec 12, 2025") via `when.short` — never a bare weekday like "Sat". */
+export function captureWhen(t: string | null | undefined, now = new Date()): string {
+  if (t == null || t === "") return ""; // (when.ymd() with no moment is today)
+  const ymd = when.ymd(t);
+  if (!ymd) return "";
+  const rel = when.day(t, now);
+  if (rel === "Today" || rel === "Yesterday" || rel === "Tomorrow") return when.short(t, now);
+  const d = when.parse(ymd);
+  if (!d) return "";
+  // when.short says month and day for a day a week or more from its `now`, with the year when the years differ: so
+  // it is asked from a day weeks away in the same year, or from mid-year of this year for another year's day
+  const sameYear = ymd.slice(0, 4) === when.ymd(now).slice(0, 4);
+  // (the 15th of the next month for a day in Jan–Jun, of the month before for Jul–Dec: two weeks away at least)
+  const m = Number(ymd.slice(5, 7));
+  const ref = when.parse(sameYear ? `${ymd.slice(0, 4)}-${String(m <= 6 ? m + 1 : m - 1).padStart(2, "0")}-15` : `${when.ymd(now).slice(0, 4)}-07-01`);
+  return when.short(d, ref ?? now);
+}
+/** Clean scan-line title & timestamp for recent captures: strips a leading YYYY-MM-DD when the date beside it is that day. */
+const rowTitleAndWhen = (r: Rec): { raw: string; title: string; aside: string } => {
+  const raw = nameOf(r);
+  const dated = LEADING_DATE.exec(raw);
+  const stamp = r.createdAt ?? r.updatedAt ?? dated?.[1] ?? null;
+  const aside = captureWhen(stamp);
+  // the name's date goes only when the date beside it is that same day: an older date in a name stays in it
+  const title = dated && aside && dated[1] === when.ymd(stamp) ? Title(dated[2].trim()) : raw;
+  return { raw, title, aside };
+};
+/** A line as read, its markdown marks and image embeds gone (a Meeting's `**Speaker 1:**` reads Speaker 1:). */
+const unmarked = (l: string) => cleanProse(l);
 const metaOf = (r: Rec, text: string) => {
+  // a picture only: the hub writes every attachment (a voice note, a PDF) in the same ![name](…) form
+  const hasPhoto = /!\[[^\]]*\]\([^)]*\.(?:png|jpe?g|gif|webp|heic|heif|avif|svg)(?:[?#][^)]*)?(?:\)|$)/i.test(text);
   const lines = text.split("\n").map(unmarked).filter(Boolean);
   const name = nameOf(r);
   const all = flat(lines.join(" ")), said = flat(name);
-  if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) return (lines[0] ?? "").slice(0, 140);
-  // (counted as the lines' words are: their marks gone, so a name like snake_case is two)
-  let left = said.split(" ").filter(Boolean).length;
-  for (const [i, line] of lines.entries()) {
-    const words = line.split(/\s+/).filter(Boolean);
-    let k = 0;
-    while (k < words.length && left > 0) { left -= flat(words[k]).split(" ").filter(Boolean).length; k++; }
-    if (k < words.length) return (k ? words.slice(k).join(" ") : lines[i]).slice(0, 140);
+  let excerpt = "";
+  if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) {
+    excerpt = clipWords(lines[0] ?? "", 140);
+  } else {
+    // (counted as the lines' words are: their marks gone, so a name like snake_case is two)
+    let left = said.split(" ").filter(Boolean).length;
+    for (const [i, line] of lines.entries()) {
+      const words = line.split(/\s+/).filter(Boolean);
+      let k = 0;
+      while (k < words.length && left > 0) { left -= flat(words[k]).split(" ").filter(Boolean).length; k++; }
+      if (k < words.length) { excerpt = clipWords(k ? words.slice(k).join(" ") : lines[i], 140); break; }
+    }
   }
-  return "";
+  return [hasPhoto ? "Photo" : "", excerpt].filter(Boolean).join(" · ");
 };
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const filePart = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !/^(applet|component|view|capture|parachute|recording$)/.test(t.name)).map((t) => t.name);
+const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !RESERVED_TYPE.test(t.name)).map((t) => t.name);
+const vaultTypeNames = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && typeof t.name === "string" && t.name.length > 0).map((t) => t.name);
 
 export default function Capture() {
   const [items, setItems] = useState<Rec[] | null>(null);
@@ -98,11 +150,31 @@ export default function Capture() {
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
   const [here, setHere] = useState<string | null>(null);
   const [types, setTypes] = useState<string[]>([]);
-  // its record written the first time with the four modes it starts with (not an empty list), so the person sees them
-  const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices, initialSave: () => buildChoices(STARTER_MODES, "inbox", DEFAULTS) });
+  const [vaultTypes, setVaultTypes] = useState<string[]>([]);
+  const vaultTypesRef = useRef<string[]>([]);
+  const learnedTypesRef = useRef<string[]>([]);
+  const applyVaultTypes = (next: string[]) => {
+    vaultTypesRef.current = next;
+    setVaultTypes(next);
+  };
+  const mergeLearned = (names: string[]) => {
+    const out = [...names];
+    const seen = new Set(out.map((n) => n.toLowerCase()));
+    for (const learned of learnedTypesRef.current) {
+      if (!seen.has(learned.toLowerCase())) {
+        seen.add(learned.toLowerCase());
+        out.push(learned);
+      }
+    }
+    return out;
+  };
+  // its record written the first time with the four modes it starts with (not an empty list), so the person sees them;
+  // a starter tag that is a type in this vault (`journal`) is written as its type when the types are known by then, and
+  // is sent as a type at every write either way (T-685)
+  const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices, initialSave: () => buildChoices(starterModesFor(vaultTypesRef.current), "inbox", DEFAULTS) });
 
   // Resolved modes from Parachute/Settings/Capture (or starter modes / legacy Settings/Capture migration).
-  const resolved = here ? resolveModes(chosen, state.saved) : resolveModes(DEFAULTS, false);
+  const resolved = here ? resolveModes(chosen, state.saved, vaultTypes) : resolveModes(DEFAULTS, false);
   const modes = resolved.modes;
   const defaultModeId = resolved.defaultMode;
   const defaultMode: CaptureMode = modes.find((m) => m.id === defaultModeId) ?? modes[0];
@@ -142,14 +214,43 @@ export default function Capture() {
     const offs = [onLaunch(take), onOpen(given)];
     return () => offs.forEach((off) => off());
   }, []);
+  const loadVaultTypes = (h: string) =>
+    vaults.types(h).then((t: { name: string; kind: string }[]) => {
+      const names = mergeLearned(vaultTypeNames(t));
+      applyVaultTypes(names);
+      setTypes(kept(t));
+      return names;
+    }, () => vaultTypesRef.current);
+
+  /** Refreshes vault types and promotes any type name reported in a Core 0.9 `tag_kind` rejection. */
+  const learnVaultTypes = async (h: string, promoted: string): Promise<string[]> => {
+    if (promoted) {
+      if (!learnedTypesRef.current.some((n) => n.toLowerCase() === promoted.toLowerCase())) {
+        learnedTypesRef.current = [...learnedTypesRef.current, promoted];
+      }
+      const next = mergeLearned(vaultTypesRef.current);
+      applyVaultTypes(next);
+      void loadVaultTypes(h);
+      return next;
+    }
+    return await loadVaultTypes(h);
+  };
+
   useEffect(() => {
     if (!vaults?.list) return;
+    let alive = true;
     vaults.list().then((l: { key: string; here?: boolean; level: string | null }[]) => {
+      if (!alive) return;
       const h = l.find((v) => v.here);
       if (!h || h.level === "read") return;
       setHere(h.key);
-      vaults.types(h.key).then((t: { name: string; kind: string }[]) => setTypes(kept(t)), () => {});
+      vaults.types(h.key).then((t: { name: string; kind: string }[]) => {
+        if (!alive) return;
+        applyVaultTypes(mergeLearned(vaultTypeNames(t)));
+        setTypes(kept(t));
+      }, () => {});
     }, () => {});
+    return () => { alive = false; };
   }, []);
   useEffect(() => { if (state.ready) void start(); }, [state.ready, listed, shownN, here]);
 
@@ -167,42 +268,56 @@ export default function Capture() {
   }, [doneCount]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => (screen === "settings" ? onBack(() => setScreen("capture"), "Capture") : undefined), [screen]);
 
-  const plainInbox = (mode: CaptureMode, targetFolder: string, path: string, h = here) =>
-    !h || (targetFolder === INBOX && path.startsWith(INBOX) && !mode.type && !(mode.tags?.length));
+  const plainInbox = (mode: CaptureMode, targetFolder: string, path: string, h = here) => {
+    const { types: modeTypes, tags } = resolveModeLabels(mode, vaultTypesRef.current);
+    return !h || (targetFolder === INBOX && path.startsWith(INBOX) && !modeTypes.length && !tags.length);
+  };
 
   const canQueueFor = (mode: CaptureMode, targetFolder: string, path: string, h = here) =>
     plainInbox(mode, targetFolder, path, h)
       ? typeof vault.queue === "function"
       : typeof (vaults as { queue?: unknown } | undefined)?.queue === "function";
 
-  /** Queue a new capture in the shell Outbox, locking its folder, mode tags/type, and save-time timestamp immediately. */
+  /** Queue a new capture in the shell Outbox, locking its folder, resolved mode types/tags, and save-time timestamp immediately. */
   const queueCreate = async (mode: CaptureMode, body: string, targetFolder: string, path: string, at: Date, h = here): Promise<Rec> => {
-    const tags = mode.tags ?? [];
-    const type = mode.type ?? "";
+    const { types: modeTypes, tags } = resolveModeLabels(mode, vaultTypesRef.current);
     const madeAt = at.toISOString();
     const res = plainInbox(mode, targetFolder, path, h)
       ? await vault.queue!({ path, body }, { madeAt })
       : await (vaults as unknown as { queue: (v: string, r: Record<string, unknown>, o?: { madeAt?: string }) => Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }> })
-          .queue(h!, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) }, { madeAt });
+          .queue(h!, { path, body, ...(modeTypes.length ? { types: modeTypes } : {}), ...(tags.length ? { tags } : {}) }, { madeAt });
     return {
       id: res.id,
       path: res.path ?? path,
       updatedAt: null,
       createdAt: madeAt,
       body,
-      types: type ? [type] : [],
+      types: modeTypes,
       tags,
       waiting: true,
       queuedId: res.queuedId ?? res.id,
     };
   };
 
-  /** Makes a capture for a mode: plain Inbox/ notes use vault.createRecord; typed, tagged, or other folders use vaults.create. */
-  const creator = (mode: CaptureMode, body: string, targetFolder: string, h = here) => (path: string): Promise<Rec> => {
-    const tags = mode.tags ?? [];
-    const type = mode.type ?? "";
-    if (!h || (targetFolder === INBOX && path.startsWith(INBOX) && !type && !tags.length)) return vault.createRecord({ path, body });
-    return vaults.create(h, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) });
+  /** Makes a capture for a mode: plain Inbox/ notes use vault.createRecord; typed, tagged, or other folders use vaults.create.
+   *  Resolves mode tags against vault types and retries once transparently on a Core 0.9 type-in-tags rejection. */
+  const creator = (mode: CaptureMode, body: string, targetFolder: string, h = here) => async (path: string): Promise<Rec> => {
+    const run = (vt: readonly string[]) => {
+      const { types: modeTypes, tags } = resolveModeLabels(mode, vt);
+      if (!h || (targetFolder === INBOX && path.startsWith(INBOX) && !modeTypes.length && !tags.length)) return vault.createRecord({ path, body });
+      return vaults.create(h, { path, body, ...(modeTypes.length ? { types: modeTypes } : {}), ...(tags.length ? { tags } : {}) });
+    };
+    const before = resolveModeLabels(mode, vaultTypesRef.current);
+    try {
+      return await run(vaultTypesRef.current);
+    } catch (e) {
+      const promoted = h ? typeInTagsError(e) : null;
+      if (promoted === null) throw e;
+      const nextVt = await learnVaultTypes(h!, promoted);
+      const after = resolveModeLabels(mode, nextVt);
+      if (before.types.join() === after.types.join() && before.tags.join() === after.tags.join()) throw e;
+      return await run(nextVt);
+    }
   };
 
   /** Moves a note cleanly to targetFolder (with optional new name), retrying on version conflict and
@@ -237,9 +352,12 @@ export default function Capture() {
 
   /** Swaps previous mode's tag/type for target mode's tag/type cleanly, keeping all unrelated user tags and types. */
   const applyModeMetadata = async (id: string, fromMode: CaptureMode | null, toMode: CaptureMode, h = here): Promise<Rec> => {
-    for (let tries = 0; ; tries++) {
+    let clashes = 0;
+    let retriedType = false;
+    let currentVt = vaultTypesRef.current;
+    for (;;) {
       const was: Rec = await vaults.get(h!, id);
-      const diff = computeModeSwap(was, fromMode, toMode);
+      const diff = computeModeSwap(was, fromMode, toMode, currentVt);
       if (!diff.addTags.length && !diff.removeTags.length && !diff.addTypes.length && !diff.removeTypes.length) return was;
       const patch = {
         if_updated_at: was.updatedAt,
@@ -247,7 +365,19 @@ export default function Capture() {
         ...(diff.addTags.length || diff.removeTags.length ? { tags: { ...(diff.addTags.length ? { add: diff.addTags } : {}), ...(diff.removeTags.length ? { remove: diff.removeTags } : {}) } } : {}),
       };
       try { return await vaults.update(h!, id, patch); }
-      catch (e) { if (!clash(e) || tries >= 2) throw e; }
+      catch (e) {
+        const promoted = typeInTagsError(e);
+        if (promoted !== null && !retriedType) {
+          retriedType = true;
+          const nextVt = await learnVaultTypes(h!, promoted);
+          const nextDiff = computeModeSwap(was, fromMode, toMode, nextVt);
+          if (JSON.stringify(nextDiff) !== JSON.stringify(diff)) {
+            currentVt = nextVt;
+            continue;
+          }
+        }
+        if (!clash(e) || ++clashes > 2) throw e;
+      }
     }
   };
 
@@ -365,12 +495,12 @@ export default function Capture() {
 
   // Voice recording refs: Record captures its callbacks when recording starts, so reading from refs guarantees
   // that a mode picked while recording is the one the recording lands in.
-  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, voiceModes, setVoiceModes });
-  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, voiceModes, setVoiceModes };
+  const liveCtx = useRef({ activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, creator, voiceModes, setVoiceModes });
+  liveCtx.current = { activeMode, here, modes, tx, load, moveSafe, applyModeMetadata, keepSeconds, canQueueFor, queueCreate, creator, voiceModes, setVoiceModes };
   const voiceCreated = useRef<{ mode: CaptureMode; at: Date; asked: boolean } | null>(null);
 
   const voiced = async (body: string, at: Date): Promise<Rec> => {
-    const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate } = liveCtx.current;
+    const { activeMode: mode, here: h, canQueueFor: canQ, queueCreate: qCreate, creator: makeCreator } = liveCtx.current;
     // (its words were asked for when it starts with the pending line: the recorder writes none when not)
     voiceCreated.current = { mode, at, asked: body !== "" };
     const targetFolder = resolveFolderTemplate(mode.folder, at);
@@ -380,12 +510,7 @@ export default function Capture() {
       return qCreate(mode, body, targetFolder, offlinePath, at, h);
     }
     // Online: create in Inbox/ first so vault.attach is allowed while recording; recorded() moves it cleanly.
-    const createInInbox = (path: string): Promise<Rec> => {
-      const tags = mode.tags ?? [];
-      const type = mode.type ?? "";
-      if (!h || (!type && !tags.length)) return vault.createRecord({ path, body });
-      return vaults.create(h, { path, body, ...(type ? { types: [type] } : {}), ...(tags.length ? { tags } : {}) });
-    };
+    const createInInbox = makeCreator(mode, body, INBOX, h);
     try {
       const made = await make(createInInbox, voicePath(at), at, true);
       // (a week at most: one never sent again is let go)
@@ -411,7 +536,15 @@ export default function Capture() {
     ctx.setVoiceModes((was) => { if (!(r.note.id in was)) return was; const { [r.note.id]: _gone, ...rest } = was; return rest; });
     const at = created?.at ?? new Date();
     // (sent again with no mode kept for it, its kept word gone: the mode whose names it was made with, else Inbox)
-    const byNames = () => ctx.modes.find((m) => m.id !== "inbox" && ((!!m.type && !!r.note.types?.includes(m.type)) || (!!m.tags?.length && m.tags.every((t) => r.note.tags?.includes(t)))));
+    const byNames = () => {
+      const rLabels = new Set([...(r.note.types ?? []), ...(r.note.tags ?? [])].map((x) => x.toLowerCase()));
+      return ctx.modes.find((m) => {
+        if (m.id === "inbox") return false;
+        const { types: mTypes, tags: mTags } = resolveModeLabels(m, vaultTypesRef.current);
+        return (mTypes.length > 0 && mTypes.every((t) => rLabels.has(t.toLowerCase())))
+          || (mTags.length > 0 && mTags.every((t) => rLabels.has(t.toLowerCase())));
+      });
+    };
     const targetMode = r.again ? created?.mode ?? byNames() ?? ctx.modes.find((m) => m.id === "inbox") ?? ctx.activeMode : ctx.activeMode;
     const createdMode = created?.mode ?? (r.again ? targetMode : ctx.activeMode);
     const targetFolder = resolveFolderTemplate(targetMode.folder, at);
@@ -459,7 +592,7 @@ export default function Capture() {
   const routeNoteToMode = async (r: Rec, toMode: CaptureMode) => {
     if (!here) return;
     const was: Rec = await vaults.get(here, r.id);
-    const fromMode = modeOfRecord(was, modes);
+    const fromMode = modeOfRecord(was, modes, vaultTypesRef.current);
     const at = new Date();
     const targetFolder = resolveFolderTemplate(toMode.folder, at);
     let movedPath = was.path;
@@ -498,6 +631,7 @@ export default function Capture() {
         modes={modes}
         defaultId={defaultModeId}
         types={allTypes}
+        vaultTypes={vaultTypes}
         onSaveModes={saveModesConfig}
       />
     );
@@ -526,111 +660,153 @@ export default function Capture() {
     return [folder, status].filter(Boolean).join(" · ");
   };
 
+  const hasStream = !!(failed || waitingRows.length || rec.items?.length || (items && items.length > 0));
+  // what the mode sends, as #432 sends it: a name the vault has as a type is a type, the rest are tags
+  const activeLabels = resolveModeLabels(activeMode, vaultTypes);
+  const modeTagsSummary = [...activeLabels.types, ...activeLabels.tags.map((t) => `#${t}`)].join(" · ");
+
   return (
     <Page
       title="Capture"
-      onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx()])}
-      aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}
+      wide={hasStream}
+      onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx(), ...(here ? [loadVaultTypes(here)] : [])])}
+      aside={here ? (
+        <Button small kind="quiet" icon="sliders" className="cap-settings-btn" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>
+          Settings
+        </Button>
+      ) : undefined}
     >
-      <style>{`${RECORDING_CSS}${MODE_CSS}${ATTACH_CSS}`}</style>
+      <style>{`${RECORDING_CSS}${MODE_CSS}`}</style>
       <LiveRecording r={rec} />
-      <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} canSend={!!(text.trim() || picked.length)} send={busy ? "Saving…" : "Save"} busy={busy}>
-        <Record note={voiced} transcribe={tx.ask} diarize={activeMode.speakers} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
-        {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
-        {canPick && <Button small kind="quiet" disabled={busy} onClick={() => void pickFiles()} aria-label="Attach photo or file">Attach</Button>}
-        {here && (
-          <Button
-            small
-            kind="plain"
-            className={`cap-mode-pill${activeMode.id !== defaultMode.id ? " cap-mode-active" : ""}`}
-            aria-label={`Capture mode: ${activeMode.name}`}
-            aria-haspopup="dialog"
-            onClick={() => setModeSheet("pick")}
-          >
-            → {activeMode.name}
-          </Button>
-        )}
-      </Write>
-      {picked.length > 0 && (
-        <div className="cap-picked" role="list" aria-label="Pending attachments">
-          {picked.map((f) => (
-            <span key={f.file} className="cap-picked-chip" role="listitem">
-              <span>{f.name}</span>
-              <Button small kind="quiet" aria-label={`Remove ${f.name}`} onClick={() => setPicked((was) => was.filter((x) => x.file !== f.file))}>×</Button>
-            </span>
-          ))}
-        </div>
-      )}
-      {tx.notice && <Row quiet>{tx.notice}</Row>}
-      {just && !text && (() => {
-        const justQueued = unsentQueued.filter((q) => q.record === just.r.id || (just.r.queuedId && q.id === just.r.queuedId));
-        const liveSaid = just.waiting
-          ? (justQueued.length ? queuedNotice(justQueued) : just.said)
-          : just.recordingWaiting && justQueued.length
-            ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
-                justQueued.some((q) => q.state === "needs-sign-in")
-                  ? "goes once you sign in again with write access."
-                  : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
-                    ? "goes only once you choose what to do with it."
-                    : "goes to your vault when it can be reached."
-              }`
-            : just.said;
-        return (
-          <div className="cap-said-wrap">
-            <Said then={just.waiting ? undefined : (
-              <span className="cap-said-actions">
-                <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
-                {here && (
-                  <Button small kind="quiet" aria-label={`Move to mode (currently ${just.mode.name})`} onClick={() => setRouting(just.r)}>
-                    Move
+      {/* Two-column on desktop, stacked on phone (both composer and live stream remain visible together, unlike <Split>). */}
+      <div className={`cap-layout${hasStream ? " cap-split" : ""}`}>
+        <div className="cap-left">
+          <div className="cap-composer">
+            {here && (
+              <div className="cap-composer-head">
+                <span className="cap-composer-dest">
+                  <Button
+                    small
+                    kind="plain"
+                    icon="folder"
+                    className={`cap-mode-pill${activeMode.id !== defaultMode.id ? " cap-mode-active" : ""}`}
+                    aria-label={`Capture mode: ${activeMode.name}`}
+                    aria-haspopup="dialog"
+                    onClick={() => setModeSheet("pick")}
+                  >
+                    <span>{activeMode.name}</span>
+                    <Icon name="chevron-down" size={13} />
                   </Button>
-                )}
-              </span>
-            )}>{liveSaid}</Said>
+                  {modeTagsSummary && <span className="cap-composer-tags">{modeTagsSummary}</span>}
+                </span>
+                <span className="cap-kbd" aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl+Enter"} to save</span>
+              </div>
+            )}
+            <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} canSend={!!(text.trim() || picked.length)} send={busy ? "Saving…" : "Save"} busy={busy}>
+              <Record note={voiced} transcribe={tx.ask} diarize={activeMode.speakers} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">
+                <span className="cap-btn-inner"><Icon name="mic" size={15} /><span>Say it</span></span>
+              </Record>
+              {rec.has && !rec.live && (
+                <Button small kind="quiet" icon="radio" className="cap-tool-chip" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">
+                  <span>Long <span className="cap-tool-long-short">rec</span><span className="cap-tool-long-full">recording</span></span>
+                </Button>
+              )}
+              {canPick && (
+                <Button small kind="quiet" icon="paperclip" className="cap-tool-chip" disabled={busy} onClick={() => void pickFiles()} aria-label="Attach photo or file">
+                  Attach
+                </Button>
+              )}
+            </Write>
+            {picked.length > 0 && (
+              <div className="cap-picked" role="list" aria-label="Pending attachments">
+                {picked.map((f) => (
+                  <span key={f.file} className="cap-picked-chip" role="listitem">
+                    <Icon name="paperclip" size={13} />
+                    <span className="cap-picked-name">{f.name}</span>
+                    <Button small kind="quiet" aria-label={`Remove ${f.name}`} onClick={() => setPicked((was) => was.filter((x) => x.file !== f.file))}>×</Button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-        );
-      })()}
-      {waitingRows.length > 0 && (
-        <>
-          <List
-            label="Waiting"
-            rows={waitingRows.map((q) => ({
-              key: q.id,
-              title: waitingTitle(q),
-              aside: when.short(q.madeAt),
-              meta: waitingMeta(q),
-            }))}
-          />
-          {/* (said once: just after a Save it is said above) */}
-          {!(just?.waiting && !text) && <Row quiet>{queuedNotice(unsentQueued)}</Row>}
-        </>
-      )}
-      <RecordingList r={rec} />
-      {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {(listed || activeMode.name).replace(/\/$/, "")}</Problem>
-        : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (
-          <List
-            label={listLabel}
-            more={items.length > shownN ? { label: "More", onPress: () => setShownN((n) => n + PAGE) } : undefined}
-            rows={items.slice(0, shownN).map((r) => {
-              const typed = (r.types ?? []).filter((x) => x !== "capture");
-              const pending = words.say(r.body);
-              return {
-                key: r.id,
-                title: nameOf(r),
-                aside: when.short(r.createdAt ?? r.updatedAt),
-                onPress: () => void link.open(r),
-                ...(here ? { action: { label: "Move", aria: `Move ${nameOf(r)} to mode`, onPress: () => setRouting(r) } } : {}),
-                meta: pending ?? [typed.length ? Title(typed[0]) : "", metaOf(r, words.strip(r.body))].filter(Boolean).join(" · "),
-              };
-            })}
-          />
-        )}
-      {words.stalled && <Row quiet>A voice note has no words yet. <Button small kind="quiet" onClick={() => { words.again(); void load().catch(() => {}); }}>Check again</Button></Row>}
+          {tx.notice && <p className="cap-notice">{tx.notice}</p>}
+          {just && !text && (() => {
+            const justQueued = unsentQueued.filter((q) => q.record === just.r.id || (just.r.queuedId && q.id === just.r.queuedId));
+            const liveSaid = just.waiting
+              ? (justQueued.length ? queuedNotice(justQueued) : just.said)
+              : just.recordingWaiting && justQueued.length
+                ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
+                    justQueued.some((q) => q.state === "needs-sign-in")
+                      ? "goes once you sign in again with write access."
+                      : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
+                        ? "goes only once you choose what to do with it."
+                        : "goes to your vault when it can be reached."
+                  }`
+                : just.said;
+            return (
+              <div className="cap-said-wrap">
+                <Said then={just.waiting ? undefined : (
+                  <span className="cap-said-actions">
+                    <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
+                    {here && (
+                      <Button small kind="quiet" aria-label={`Move to mode (currently ${just.mode.name})`} onClick={() => setRouting(just.r)}>
+                        Move
+                      </Button>
+                    )}
+                  </span>
+                )}>{liveSaid}</Said>
+              </div>
+            );
+          })()}
+        </div>
+        <div className="cap-stream">
+          {waitingRows.length > 0 && (
+            <>
+              <List
+                label="Waiting"
+                rows={waitingRows.map((q) => ({
+                  key: q.id,
+                  title: waitingTitle(q),
+                  aside: captureWhen(q.madeAt),
+                  meta: waitingMeta(q),
+                }))}
+              />
+              {/* (said once: just after a Save it is said above) */}
+              {!(just?.waiting && !text) && <Row quiet>{queuedNotice(unsentQueued)}</Row>}
+            </>
+          )}
+          <RecordingList r={rec} />
+          {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {(listed || activeMode.name).replace(/\/$/, "")}</Problem>
+            : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (
+              <div className="cap-list-wrap" style={{ "--cap-count": `" · ${items.length > shownN ? `${shownN}+` : items.length}"` } as CSSProperties}>
+                <List
+                  label={listLabel}
+                  more={items.length > shownN ? { label: "More", onPress: () => setShownN((n) => n + PAGE) } : undefined}
+                  rows={items.slice(0, shownN).map((r) => {
+                    const typed = (r.types ?? []).filter((x) => x !== "capture" && x !== "note");
+                    const pending = words.say(r.body);
+                    const { raw, title, aside } = rowTitleAndWhen(r);
+                    return {
+                      key: r.id,
+                      title,
+                      aside,
+                      onPress: () => void link.open(r),
+                      ...(here ? { action: { label: "Move", aria: `Move ${raw} to mode`, onPress: () => setRouting(r) } } : {}),
+                      meta: pending ?? [typed.length ? Title(typed[0]) : "", metaOf(r, words.strip(r.body))].filter(Boolean).join(" · "),
+                    };
+                  })}
+                />
+              </div>
+            )}
+          {words.stalled && <Row quiet>A voice note has no words yet. <Button small kind="quiet" onClick={() => { words.again(); void load().catch(() => {}); }}>Check again</Button></Row>}
+        </div>
+      </div>
       {modeSheet === "pick" && here && (
         <ModePicker
           modes={modes}
           activeId={activeMode.id}
           defaultId={defaultModeId}
+          vaultTypes={vaultTypes}
           onSelect={(id) => setActiveModeId(id)}
           onAdd={() => setModeSheet("add")}
           onManage={() => setScreen("settings")}
@@ -645,6 +821,7 @@ export default function Capture() {
           canMoveUp={false}
           canMoveDown={false}
           types={allTypes}
+          vaultTypes={vaultTypes}
           onSave={addQuickMode}
           onClose={() => setModeSheet(null)}
         />
@@ -654,6 +831,7 @@ export default function Capture() {
           r={routing}
           modes={modes}
           types={allTypes}
+          vaultTypes={vaultTypes}
           close={() => setRouting(null)}
           toMode={(m) => routeNoteToMode(routing, m)}
           move={async (folder, name) => {
@@ -679,11 +857,12 @@ export default function Capture() {
 
 /** One capture, from the confirmation line or the list: 1-tap Move to mode, plus Open, custom Move to…, Make it a…. */
 function RouteSheet({
-  r, modes, types, close, toMode, move, type,
+  r, modes, types, vaultTypes = [], close, toMode, move, type,
 }: {
   r: Rec;
   modes: readonly CaptureMode[];
   types: string[];
+  vaultTypes?: readonly string[];
   close: () => void;
   toMode: (m: CaptureMode) => Promise<void>;
   move: (folder: string, name: string) => Promise<void>;
@@ -693,7 +872,7 @@ function RouteSheet({
   const [folder, setFolder] = useState(folderPart(r.path).replace(/\/$/, ""));
   const [name, setName] = useState(filePart(r.path));
   const [busy, setBusy] = useState(false);
-  const current = modeOfRecord(r, modes);
+  const current = modeOfRecord(r, modes, vaultTypes);
   const run = async (f: () => Promise<void>, failed: string) => {
     if (busy) return;
     setBusy(true);
@@ -715,7 +894,7 @@ function RouteSheet({
         rows={modes.map((m) => ({
           key: m.id,
           title: m.name,
-          meta: modeHint(m),
+          meta: modeHint(m, vaultTypes),
           check: current?.id === m.id,
           onPress: () => void run(() => toMode(m), "Not moved"),
         }))}
@@ -733,6 +912,7 @@ function RouteSheet({
         </section>
       )}
       {sub === "type" && (
+        // buttons, not a ChipGroup: each pick writes to the vault, and a radio group picks on every arrow key
         <div className="pa-actions" role="group" aria-label="Its type">
           {types.map((x) => <Button key={x} small kind={has.includes(x) ? "primary" : "quiet"} aria-pressed={has.includes(x)} disabled={busy} onClick={() => void run(() => type(x), "Not changed")}>{Title(x)}</Button>)}
           {has.length > 0 && <Button small kind="quiet" disabled={busy} onClick={() => void run(() => type(""), "Not changed")}>A plain note</Button>}

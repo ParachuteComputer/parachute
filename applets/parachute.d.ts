@@ -604,6 +604,20 @@ declare module "parachute" {
   };
 
   // ── Kit UI parts & helpers (matches PART_NAMES in src/applet/kits/partLevel.ts) ──
+  /** Bundled SVG icon names shipped in `<Icon />` (level 23). */
+  export type IconName =
+    | "plus" | "search" | "chevron-right" | "chevron-down" | "chevron-left" | "chevron-up"
+    | "arrow-left" | "arrow-right" | "arrow-up-right" | "more-horizontal" | "x" | "check" | "sliders" | "settings"
+    | "file-text" | "folder" | "folder-open" | "book-open" | "calendar" | "clock" | "tag" | "hash" | "link" | "paperclip"
+    | "image" | "mic" | "mic-off" | "play" | "pause" | "sparkles" | "star" | "flame" | "heart" | "home" | "inbox" | "mail"
+    | "edit" | "trash" | "share" | "copy" | "download" | "upload" | "pin" | "refresh" | "filter" | "sort"
+    | "eye" | "eye-off" | "lock" | "users" | "bot" | "radio" | "send" | "bell" | "bookmark" | "check-circle" | "alert-circle" | "info";
+  /** Semantic status tone; collapses cleanly to ink/outline in Daylight (level 23). */
+  export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
+  /** One KPI tile inside `<StatGrid />` (level 23). */
+  export interface StatItem { key?: string; label: ReactNode; value: ReactNode; delta?: ReactNode; icon?: IconName; tone?: Tone }
+  /** One option inside `<ChipGroup />` (level 23). */
+  export interface ChipOption<T extends string = string> { value: T; label: ReactNode; icon?: IconName; count?: number; disabled?: boolean }
   /** A List's row (the `rows` of `List`). Not the `Row` part, which lays things on one line: one import gives both. */
   export interface Row {
     key?: string;
@@ -611,6 +625,8 @@ declare module "parachute" {
     meta?: ReactNode;
     aside?: ReactNode;
     glyph?: string;
+    /** bundled SVG icon drawn in the mark slot (level 23) */
+    icon?: IconName;
     check?: boolean;
     onPress?: () => void;
     badge?: ReactNode;
@@ -631,8 +647,8 @@ declare module "parachute" {
   export function Card(props: { title?: ReactNode; children?: ReactNode }): ReactNode;
   /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 12). */
   export function Figure(props: { label: ReactNode; value: ReactNode; note?: ReactNode }): ReactNode;
-  /** A status as a word in a quiet box; `wants` for the one that wants the person. Never colour alone (level 12). */
-  export function Tag(props: { wants?: boolean; children?: ReactNode }): ReactNode;
+  /** A status as a word in a quiet box; `tone` sets a semantic tint, `wants` marks what wants the person. Always paired with words (level 12; `tone` level 23). */
+  export function Tag(props: { wants?: boolean; tone?: Tone; children?: ReactNode }): ReactNode;
   /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 12). */
   export function Meter(props: { value: number; of: number; label: string }): ReactNode;
   /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 12). */
@@ -645,12 +661,35 @@ declare module "parachute" {
   export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean; secret?: boolean }): ReactNode;
   export function Search(props: { label: string; placeholder?: string; value?: string; onChange?: (text: string) => void; onSearch: (text: string) => void; live?: number }): ReactNode;
   export function Write(props: { label: string; labelled?: boolean; value: string; onChange: (text: string) => void; onSend?: () => unknown; send?: ReactNode; sendLabel?: string; canSend?: boolean; busy?: boolean; enter?: "send" | "newline"; line?: boolean; dock?: boolean; maxLength?: number; placeholder?: string; inputRef?: Ref<HTMLTextAreaElement | null>; onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void; onEscape?: () => void; children?: ReactNode }): ReactNode;
-  export function Button(props: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & { kind?: "primary" | "plain" | "quiet"; small?: boolean; busy?: boolean }): ReactNode;
-  export function Tabs(props: { label: string; tabs: readonly { key: string; label: ReactNode; count?: number }[]; current: string; onChange: (key: string) => void }): ReactNode;
-  export function Table(props: { label: string; columns: readonly { key: string; label: ReactNode; align?: "start" | "end"; width?: number; sortable?: boolean }[]; rows?: readonly { key: string; cells: Record<string, ReactNode>; onPress?: () => void; current?: boolean; label?: string }[]; groups?: readonly { key: string; label: ReactNode; count?: number; rows: readonly { key: string; cells: Record<string, ReactNode>; onPress?: () => void; current?: boolean; label?: string }[] }[]; sort?: { by: string; dir: "asc" | "desc" }; onSort?: (key: string) => void; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
-  export function Fields(props: { label?: string; fields: readonly { name: string; label?: ReactNode; kind?: "text" | "number" | "yesno" | "choice" | "date" | "list" | "long"; choices?: readonly string[]; value: unknown; readOnly?: boolean }[]; onSave?: (name: string, value: unknown) => Promise<unknown> | void }): ReactNode;
+  /** One column inside `<Table />`. */
+  export interface TableColumn { key: string; label: ReactNode; align?: "start" | "end"; width?: number; sortable?: boolean }
+  /** One row inside `<Table />`. */
+  export interface TableRow { key: string; cells: Record<string, ReactNode>; onPress?: () => void; current?: boolean; label?: string }
+  /** One grouped section of rows inside `<Table />`. */
+  export interface TableGroup { key: string; label: ReactNode; count?: number; rows: readonly TableRow[] }
+  /** One editable or read-only field inside `<Fields />`. */
+  export interface FieldItem { name: string; label?: ReactNode; kind?: "text" | "number" | "yesno" | "choice" | "date" | "list" | "long"; choices?: readonly string[]; value: unknown; readOnly?: boolean }
+  /** One tab inside `<Tabs />`. */
+  export interface TabItem { key: string; label: ReactNode; count?: number; icon?: IconName }
+  export function Button(props: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & { kind?: "primary" | "plain" | "quiet"; small?: boolean; busy?: boolean; icon?: IconName }): ReactNode;
+  export function Tabs(props: { label: string; tabs: readonly TabItem[]; current: string; onChange: (key: string) => void }): ReactNode;
+  export function Table(props: { label: string; columns: readonly TableColumn[]; rows?: readonly TableRow[]; groups?: readonly TableGroup[]; sort?: { by: string; dir: "asc" | "desc" }; onSort?: (key: string) => void; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
+  export function Fields(props: { label?: string; fields: readonly FieldItem[]; onSave?: (name: string, value: unknown) => Promise<unknown> | void }): ReactNode;
   export function Drawer(props: { open: boolean; onClose: () => void; title?: ReactNode; label?: string; children?: ReactNode }): ReactNode;
-  export function Empty(props: { children?: ReactNode }): ReactNode;
+  export function Empty(props: { icon?: IconName; children?: ReactNode }): ReactNode;
+  /** Bundled 1.5px stroke SVG icon (1.75px in Daylight; level 23). Decorative by default; give `label` when standalone. */
+  export function Icon(props: { name: IconName; size?: number; strokeWidth?: number; label?: string; className?: string }): ReactNode;
+  /** Compact responsive KPI strip: 2–3-up horizontally on a phone, up to 4-up on desktop (level 23). */
+  export function StatGrid(props: { items: readonly StatItem[]; columns?: 2 | 3 | 4; label?: string }): ReactNode;
+  /** Accessible toggle switch (`role="switch"`, 44px touch target; level 23). */
+  export function Switch(props: { checked: boolean; onChange: (checked: boolean) => void; label?: ReactNode; says?: ReactNode; disabled?: boolean; busy?: boolean; id?: string }): ReactNode;
+  /** Selectable pill/chip group for filters, tags, and type pickers (single or multi-select; level 23). */
+  export function ChipGroup<T extends string>(props: { label: string; options: readonly ChipOption<T>[]; value: T; onChange: (value: T) => void; multiple?: false; wrap?: boolean }): ReactNode;
+  export function ChipGroup<T extends string>(props: { label: string; options: readonly ChipOption<T>[]; value: readonly T[]; onChange: (value: T[]) => void; multiple: true; wrap?: boolean }): ReactNode;
+  /** Responsive master-detail container: side-by-side on desktop (>= 960px), stack + back button on phone (level 23). */
+  export function Split(props: { list: ReactNode; detail?: ReactNode; open: boolean; onBack?: () => void; backLabel?: string; empty?: ReactNode; ratio?: "default" | "even"; className?: string }): ReactNode;
+  /** Tinted monogram or icon badge for Vaults, People, and Applets (level 23). */
+  export function Mark(props: { icon?: IconName; text?: string; tone?: Tone; size?: "sm" | "md" | "lg"; label?: string }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;
   /** `action`: buttons or links beside Try again (an older app leaves them out). */
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; action?: ReactNode; children?: ReactNode }): ReactNode;

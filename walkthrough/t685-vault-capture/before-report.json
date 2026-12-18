@@ -1,0 +1,182 @@
+{
+  "phase": "before",
+  "totalErrors": 0,
+  "shots": [
+    {
+      "shot": "before-capture-phone-light.png",
+      "applet": "capture",
+      "theme": "light",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-mode-picker-phone-light.png",
+      "applet": "capture",
+      "theme": "light",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-mode-editor-phone-light.png",
+      "applet": "capture",
+      "theme": "light",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-desktop-light.png",
+      "applet": "capture",
+      "theme": "light",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-phone-dark.png",
+      "applet": "capture",
+      "theme": "dark",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-mode-picker-phone-dark.png",
+      "applet": "capture",
+      "theme": "dark",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-mode-editor-phone-dark.png",
+      "applet": "capture",
+      "theme": "dark",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-desktop-dark.png",
+      "applet": "capture",
+      "theme": "dark",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-phone-daylight.png",
+      "applet": "capture",
+      "theme": "daylight",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-capture-desktop-daylight.png",
+      "applet": "capture",
+      "theme": "daylight",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-phone-light.png",
+      "applet": "vault",
+      "theme": "light",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-note-phone-light.png",
+      "applet": "vault",
+      "theme": "light",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-desktop-light.png",
+      "applet": "vault",
+      "theme": "light",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-table-desktop-light.png",
+      "applet": "vault",
+      "theme": "light",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-phone-dark.png",
+      "applet": "vault",
+      "theme": "dark",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-note-phone-dark.png",
+      "applet": "vault",
+      "theme": "dark",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-desktop-dark.png",
+      "applet": "vault",
+      "theme": "dark",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-table-desktop-dark.png",
+      "applet": "vault",
+      "theme": "dark",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-phone-daylight.png",
+      "applet": "vault",
+      "theme": "daylight",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-note-phone-daylight.png",
+      "applet": "vault",
+      "theme": "daylight",
+      "viewport": "phone",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-desktop-daylight.png",
+      "applet": "vault",
+      "theme": "daylight",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    },
+    {
+      "shot": "before-vault-table-desktop-daylight.png",
+      "applet": "vault",
+      "theme": "daylight",
+      "viewport": "desktop",
+      "errors": [],
+      "overflow": false
+    }
+  ]
+}

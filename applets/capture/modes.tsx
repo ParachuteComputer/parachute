@@ -2,7 +2,7 @@
 // with its optional type and tags. Stored in Parachute/Settings/Capture (backwards-compatible with legacy
 // Settings/Capture and folder/type/tag/chips) so both the person and their AI can read or edit modes cleanly.
 import { useEffect, useState } from "react";
-import { Button, Drawer, Field, List, Page, toast, when } from "parachute";
+import { Button, ChipGroup, Drawer, Field, List, Page, Switch, toast, when } from "parachute";
 
 export type SpeakersMode = boolean | "auto";
 
@@ -47,6 +47,8 @@ export const DEFAULTS: Choices = {
 /** The types offered beside the vault's own when choosing an optional note type. */
 export const OFFERED = ["task", "book", "idea", "event"];
 export const NAME = /^[a-z][a-z0-9-]{0,40}$/;
+/** The app's own names, never a mode's type: exact, so a person's own `viewpoint` or `captured` stays theirs; `parachute…` as a prefix. */
+export const RESERVED_TYPE = /^(?:applet|component|view|capture|recording|parachute.*)$/i;
 export const TAG = /^[\p{L}\p{N}][\p{L}\p{N}_/-]{0,40}$/u;
 const RESERVED_ROOT = /^(applets|parachute|\.parachute|settings)$/i;
 const VALID_TOKEN = /\{(?:year|month|day|date)\}/g;
@@ -246,8 +248,71 @@ export function sanitizeModes(raw: unknown): CaptureMode[] {
   return out;
 }
 
+/** Resolves a mode's configured type and tags against the vault's known types:
+ *  combines `mode.type` (if set) + any `mode.tags` entry present in `vaultTypes` into deduplicated `types`,
+ *  leaving only plain labels in `tags`. */
+export function resolveModeLabels(
+  mode: Pick<CaptureMode, "type" | "tags">,
+  vaultTypes: readonly string[],
+): { types: string[]; tags: string[] } {
+  const vaultTypeMap = new Map<string, string>();
+  for (const vt of vaultTypes) {
+    const trimmed = vt.trim();
+    if (trimmed && !vaultTypeMap.has(trimmed.toLowerCase())) vaultTypeMap.set(trimmed.toLowerCase(), trimmed);
+  }
+  const types: string[] = [];
+  const typeKeys = new Set<string>();
+  const addType = (name: string) => {
+    const key = name.toLowerCase();
+    if (!name || typeKeys.has(key)) return;
+    typeKeys.add(key);
+    types.push(name);
+  };
+  if (mode.type) addType(vaultTypeMap.get(mode.type.toLowerCase()) ?? mode.type);
+  const tags: string[] = [];
+  const tagKeys = new Set<string>();
+  for (const raw of mode.tags ?? []) {
+    const key = raw.toLowerCase();
+    const matched = vaultTypeMap.get(key);
+    if (matched) addType(matched);
+    else if (typeKeys.has(key)) continue;
+    else if (raw && !tagKeys.has(key)) { tagKeys.add(key); tags.push(raw); }
+  }
+  return { types, tags };
+}
+
+/** Extracts the type name from a hub's type-in-tags rejection (Core 0.9 `tag_kind`), returning `""` if the message
+ *  signals a type-in-tags rejection without a quoted name, or `null` for any other error. */
+export function typeInTagsError(e: unknown): string | null {
+  const msg = String((e as { message?: unknown })?.message ?? e ?? "");
+  const named = msg.match(/"([^"]+)"\s+is a type/i);
+  if (named) return named[1];
+  if (/is a type,\s*and tags holds plain labels only/i.test(msg)) return "";
+  return null;
+}
+
+/** Adapts one starter mode to a vault's known types: any starter tag matching a vault type (e.g. `journal`)
+ *  becomes `type` instead of a `#tag`. */
+export function starterModeFor(m: CaptureMode, vaultTypes: readonly string[] = []): CaptureMode {
+  const clean = serializeMode(m);
+  if (!vaultTypes.length) return clean;
+  const { types, tags } = resolveModeLabels(clean, vaultTypes);
+  const type = clean.type || types.find((t) => NAME.test(t) && !RESERVED_TYPE.test(t)) || "";
+  const extraTypes = types.filter((t) => t.toLowerCase() !== type.toLowerCase());
+  return serializeMode({ ...clean, type: type || undefined, tags: [...extraTypes, ...tags] });
+}
+
+/** Starter modes adapted to a vault's known types (e.g. Journal seeded with `type: "journal"` when `journal` is a type). */
+export function starterModesFor(vaultTypes: readonly string[] = []): CaptureMode[] {
+  return STARTER_MODES.map((m) => starterModeFor(m, vaultTypes));
+}
+
 /** Resolves effective modes + defaultMode from Parachute/Settings/Capture fields, preserving legacy folder/type/tag seamlessly. */
-export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: CaptureMode[]; defaultMode: string; legacy: { folder: string; type: string; tag: string } } {
+export function resolveModes(
+  raw: Partial<Choices>,
+  saved: boolean,
+  vaultTypes: readonly string[] = [],
+): { modes: CaptureMode[]; defaultMode: string; legacy: { folder: string; type: string; tag: string } } {
   const legacyFolder = typeof raw.folder === "string" ? (sanitizeFolderTemplate(raw.folder) ?? INBOX) : INBOX;
   const legacyType = typeof raw.type === "string" && NAME.test(raw.type) ? raw.type : "";
   const legacyTag = typeof raw.tag === "string" && TAG.test(raw.tag) ? raw.tag : "";
@@ -268,12 +333,13 @@ export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: Ca
     const used = new Set(modes.map((m) => m.id));
     return [...modes, ...chips.filter((c) => !used.has(c) && c !== legacyType).map((c) => serializeMode({ id: c, name: Title(c), folder: legacyFolder, type: c, tags: legacyTag ? [legacyTag] : [] }))];
   };
+  const starters = starterModesFor(vaultTypes);
   const hasLegacyCustom = saved && (legacyFolder !== INBOX || legacyType !== "" || legacyTag !== "" || chips.length > 0);
   if (hasLegacyCustom) {
     if (legacyFolder === INBOX) {
       const inboxMode = serializeMode({ id: "inbox", name: "Inbox", folder: INBOX, type: legacyType, tags: legacyTag ? [legacyTag] : [] });
       return {
-        modes: withChips([inboxMode, ...STARTER_MODES.slice(1).map(serializeMode)]),
+        modes: withChips([inboxMode, ...starters.slice(1)]),
         defaultMode: "inbox",
         legacy,
       };
@@ -283,14 +349,14 @@ export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: Ca
     const used = new Set<string>();
     const customId = slugOf(label, used);
     const customMode = serializeMode({ id: customId, name: label, folder: legacyFolder, type: legacyType, tags: legacyTag ? [legacyTag] : [] });
-    const rest = STARTER_MODES.filter((m) => m.id !== customId).map((m) => {
+    const rest = starters.filter((m) => m.id !== customId).map((m) => {
       used.add(m.id);
-      return serializeMode(m);
+      return m;
     });
     return { modes: withChips([customMode, ...rest]), defaultMode: customMode.id, legacy };
   }
 
-  return { modes: STARTER_MODES.map(serializeMode), defaultMode: "inbox", legacy };
+  return { modes: starters, defaultMode: "inbox", legacy };
 }
 
 /** Builds a Parachute/Settings/Capture Choices payload keeping legacy folder/type/tag in sync with the default mode.
@@ -335,13 +401,15 @@ export const inModeFolder = (path: string, m: CaptureMode) => {
   return new RegExp(`${templateRegex(m.folder).source}$`).test(dir);
 };
 
-/** Detects which configured mode a note currently belongs to (for showing its mode & swapping tags on move). */
+/** Detects which configured mode a note currently belongs to (for showing its mode & swapping tags/types on move).
+ *  Matches a mode's labels whether they are stored in `rec.types` or `rec.tags`. */
 export function modeOfRecord(
   rec: { path: string; types?: readonly string[]; tags?: readonly string[] },
   modes: readonly CaptureMode[],
+  vaultTypes: readonly string[] = [],
 ): CaptureMode | null {
-  const rTags = new Set(rec.tags ?? []);
-  const rTypes = new Set(rec.types ?? []);
+  const rLabelsLower = new Set([...(rec.types ?? []), ...(rec.tags ?? [])].map((x) => x.toLowerCase()));
+  const hasLabel = (label: string) => rLabelsLower.has(label.toLowerCase());
   let best: { mode: CaptureMode; score: number } | null = null;
   for (const m of modes) {
     const exact = templateRegex(m.folder).test(rec.path);
@@ -349,40 +417,67 @@ export function modeOfRecord(
     const prefixMatch = !!prefix && rec.path.startsWith(prefix);
     if (!exact && !prefixMatch) continue;
     let score = exact ? 100 + m.folder.length : 10 + prefix.length;
-    if (m.type && rTypes.has(m.type)) score += 30;
-    const mTags = m.tags ?? [];
-    if (mTags.length > 0 && mTags.every((t) => rTags.has(t))) score += 20 + mTags.length;
+    const { types: mTypes, tags: mTags } = resolveModeLabels(m, vaultTypes);
+    if (mTypes.length > 0 && mTypes.every(hasLabel)) score += 30 + mTypes.length;
+    if (mTags.length > 0 && mTags.every(hasLabel)) score += 20 + mTags.length;
     if (!best || score > best.score) best = { mode: m, score };
   }
   return best?.mode ?? null;
 }
 
-/** Computes the exact tag and type additions/removals when moving a note from `fromMode` to `toMode`.
- *  Preserves all unrelated user tags and types cleanly. */
+/** Computes the exact tag and type additions/removals when moving a note from `fromMode` to `toMode`, resolving types vs
+ *  tags against `vaultTypes`: takes off the old mode's labels (as a type or a tag) and keeps the person's own. */
 export function computeModeSwap(
   rec: { types?: readonly string[]; tags?: readonly string[] },
   fromMode: CaptureMode | null,
   toMode: CaptureMode,
+  vaultTypes: readonly string[] = [],
 ): { addTags: string[]; removeTags: string[]; addTypes: string[]; removeTypes: string[] } {
   const hasTags = rec.tags ?? [];
   const hasTypes = rec.types ?? [];
-  const toTags = toMode.tags ?? [];
-  const fromTags = fromMode?.tags ?? [];
-  const toType = toMode.type ?? "";
-  const fromType = fromMode?.type ?? "";
+  const to = resolveModeLabels(toMode, vaultTypes);
+  const from = fromMode ? resolveModeLabels(fromMode, vaultTypes) : { types: [], tags: [] };
 
-  const addTags = toTags.filter((t) => !hasTags.includes(t));
-  const removeTags = fromTags.filter((t) => !toTags.includes(t) && hasTags.includes(t));
-  const addTypes = toType && !hasTypes.includes(toType) ? [toType] : [];
-  const removeTypes = fromType && fromType !== toType && hasTypes.includes(fromType) ? [fromType] : [];
+  // (what is taken off is the old mode's own labels, matched exactly as before: the vault's spelling of a type once its
+  // types are read, so a person's own `Brainstorm` stays. A name the target mode sends as a type is never taken off as a
+  // tag: the hub holds one kind per name, so the note's tag is that type, and the host would send the removal as the
+  // type's own, undoing the add)
+  const fromAll = new Set([...(fromMode?.tags ?? []), ...(fromMode?.type ? [fromMode.type] : []), ...from.tags, ...from.types]);
+  const oldTypes = new Set(hasTypes.filter((t) => fromAll.has(t)));
+  const oldTags = new Set(hasTags.filter((t) => fromAll.has(t)));
+  const toTypesLower = new Set(to.types.map((x) => x.toLowerCase()));
+  const toTagsLower = new Set(to.tags.map((x) => x.toLowerCase()));
+  const hasTypesLower = new Set(hasTypes.map((x) => x.toLowerCase()));
+  const hasTagsLower = new Set(hasTags.map((x) => x.toLowerCase()));
+
+  const addTypes = to.types.filter((t) => !hasTypesLower.has(t.toLowerCase()));
+  const removeTypes = hasTypes.filter((t) => oldTypes.has(t) && !toTypesLower.has(t.toLowerCase()) && !toTagsLower.has(t.toLowerCase()));
+  const addTags = to.tags.filter((t) => !hasTagsLower.has(t.toLowerCase()));
+  const removeTags = hasTags.filter((t) => oldTags.has(t) && !toTagsLower.has(t.toLowerCase()) && !toTypesLower.has(t.toLowerCase()));
   return { addTags, removeTags, addTypes, removeTypes };
 }
 
-/** Subtle one-line hint for a mode row: folder template + optional type + tags + speakers. */
-export function modeHint(m: CaptureMode): string {
-  const parts = [m.folder];
-  if (m.type) parts.push(m.type);
-  if (m.tags?.length) parts.push(m.tags.map((t) => `#${t}`).join(" "));
+/** Human-friendly folder label for UI rows (hides raw `{year}/{month}-{day}` template syntax behind plain words). */
+export function humanFolder(template: string): string {
+  const clean = template.replace(/\/+$/, "");
+  if (!clean.includes("{")) return clean || "Inbox";
+  const prefix = modeFolderPrefix(template).replace(/\/+$/, "");
+  const daily = /\{day\}|\{date\}/.test(clean);
+  const monthly = !daily && /\{month\}/.test(clean);
+  const cadence = daily ? "by day" : monthly ? "by month" : "by year";
+  // a fixed folder after the date (Work/{year}/Meetings/) is said too: Work/…/Meetings
+  const parts = clean.split("/").filter(Boolean);
+  const after = parts.slice(parts.findIndex((p) => p.includes("{")) + 1).filter((p) => !p.includes("{"));
+  const base = prefix || "Dated folder";
+  return `${after.length ? `${base}/…/${after.join("/")}` : base} (${cadence})`;
+}
+
+/** Subtle one-line hint for a mode row: human-friendly folder + its types (the vault's own spelling, #432) + tags + speakers. */
+export function modeHint(m: CaptureMode, vaultTypes: readonly string[] = []): string {
+  const { types, tags } = resolveModeLabels(m, vaultTypes);
+  const parts = [humanFolder(m.folder)];
+  if (types.length) parts.push(types.join(", "));
+  if (tags.length) parts.push(tags.map((t) => `#${t}`).join(" "));
   if (m.speakers === true) parts.push("speakers");
   else if (m.speakers === "auto") parts.push("speakers: auto");
   return parts.join(" · ");
@@ -405,21 +500,90 @@ export function explainChoices(c: Choices): string {
 }
 
 export const MODE_CSS = `
-.cap-mode-pill { border-radius: var(--radius-pill); margin-inline-start: auto; border-color: var(--field-border); background: var(--fill); color: var(--ink); font-weight: 500; }
-.cap-mode-pill.cap-mode-active { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); font-weight: 600; }
-.cap-mode-form { display: grid; gap: var(--s2); }
-.cap-mode-hint { margin: 0 0 var(--s2); color: var(--ink-muted); font-size: var(--fs-small); }
+.cap-btn-inner { display: inline-flex; align-items: center; gap: var(--s1); }
+.pa-button.cap-settings-btn { box-sizing: border-box; min-height: 36px; gap: var(--s1); padding-inline: var(--s3); border: var(--border-w) solid var(--border-subtle, var(--line)); border-radius: var(--radius-pill); background: var(--surface-raised, var(--surface)); color: var(--ink); font-weight: 500; }
+.cap-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+@media (min-width: 960px) {
+  .cap-layout.cap-split { grid-template-columns: minmax(360px, 460px) minmax(0, 1fr); gap: var(--s6); }
+  .cap-layout.cap-split .cap-left { position: sticky; top: var(--s3); }
+}
+.cap-left { display: grid; gap: var(--s3); min-width: 0; }
+.cap-stream { min-width: 0; }
+.cap-composer { --cap-inset: var(--s3); border: var(--border-w) solid var(--border-subtle, var(--field-border)); border-radius: var(--radius-card, var(--radius-input)); background: var(--surface-raised, var(--surface)); overflow: hidden; }
+.cap-composer:focus-within { border-color: var(--accent); }
+.cap-composer-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s2) var(--cap-inset); border-bottom: var(--divider-w) solid var(--border-subtle, var(--line)); background: var(--surface); }
+.cap-composer-dest { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-width: 0; }
+.cap-composer-tags { font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }
+.cap-kbd { display: none; font: 500 var(--fs-label) var(--mono); color: var(--ink-muted); }
+@media (hover: hover) and (pointer: fine) { .cap-kbd { display: inline; } }
+.cap-composer .pa-write { margin: 0; gap: 0; }
+.cap-composer .pa-write-box { min-height: 7.5em; padding: var(--s3) var(--cap-inset) var(--s4); border: 0; border-radius: 0; background: transparent; resize: none; font: 400 var(--fs-lead)/1.6 var(--serif); color: var(--ink); }
+.cap-composer .pa-write-box:focus, .cap-composer .pa-write-box:focus-visible { outline: none; border: 0; box-shadow: none; background: transparent; }
+.cap-composer .pa-write-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; padding: var(--s2) var(--cap-inset); border-top: var(--divider-w) solid var(--border-subtle, var(--line)); background: var(--surface); }
+.cap-composer .pa-write-row .pa-button:not(.pa-write-send) { min-height: 36px; gap: var(--s1); padding-inline: var(--s3); border: var(--border-w) solid var(--border-subtle, var(--line)); border-radius: var(--radius-pill); background: transparent; color: var(--ink-muted); font-weight: 500; }
+@media (hover: hover) and (pointer: fine) {
+  .cap-composer .pa-write-row .pa-button:not(.pa-write-send):hover:not(:disabled) { border-color: var(--line-strong); background: var(--tint); color: var(--ink); }
+}
+.cap-composer .pa-write-row .pa-button.pa-record[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); font-weight: 600; box-shadow: none; }
+.cap-composer .pa-write-send { order: 99; margin-inline-start: auto; min-height: 36px; padding-inline: var(--s4); border-radius: var(--radius-control); font-weight: 600; transition: transform var(--t-quick) var(--ease-out); }
+.cap-composer .pa-write-send:not(:disabled) { border-color: var(--accent-solid); background: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
+.cap-composer .pa-write-send:disabled:not([aria-busy="true"]) { opacity: 1; border-color: var(--border-subtle, var(--line)); background: var(--fill); color: var(--ink-muted); font-weight: 500; }
+:root[data-daylight="true"] .cap-composer .pa-write-send:disabled:not([aria-busy="true"]) { border-style: dashed; border-color: var(--line-strong); background: var(--surface); color: var(--ink-muted); }
+:root[data-daylight="true"] .cap-composer .pa-write-row .pa-button:not(.pa-write-send) { border-color: var(--line); color: var(--ink); }
+.pa-button.cap-mode-pill { gap: var(--s1); border-radius: var(--radius-pill); border: var(--border-w) solid var(--line-strong); background: var(--fill); color: var(--ink); font-weight: 600; min-height: 32px; padding-inline: var(--s3); }
+.pa-button.cap-mode-pill.cap-mode-active { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); font-weight: 600; }
+.cap-picked { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) var(--cap-inset); border-top: var(--divider-w) solid var(--border-subtle, var(--line)); background: var(--fill); }
+.cap-picked-chip { display: inline-flex; align-items: center; gap: var(--s1); max-width: 100%; padding: 0 var(--s1) 0 var(--s2); border: var(--border-w) solid var(--border-subtle, var(--field-border)); border-radius: var(--radius-pill); background: var(--surface); font: 500 var(--fs-label) var(--sans); color: var(--ink); }
+.cap-picked-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16em; }
+.cap-mode-form { display: grid; gap: var(--s3); }
+.cap-mode-form .pa-chips { margin-bottom: 0; }
+.cap-mode-form .pa-switch-row { margin: 0; padding: var(--s2) var(--s3); border: var(--border-w) solid var(--border-subtle, var(--field-border)); border-radius: var(--radius-input); background: var(--surface); }
+.cap-field-group { display: grid; gap: var(--s2); }
+.cap-field-group .pa-list-label { margin: 0; }
+.cap-mode-hint { margin: 0; color: var(--ink-muted); font-size: var(--fs-small); }
 .cap-said-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
-.cap-said-wrap { margin-bottom: var(--s3); }
+.cap-said-wrap { margin: 0; }
+.cap-notice { font: 400 var(--fs-label) var(--sans); color: var(--ink-muted); }
+.cap-stream .pa-list-label { margin-top: 0; }
+.cap-list-wrap .pa-list-label { margin: 0 0 var(--s2); font: 600 var(--fs-small)/1.25 var(--sans); letter-spacing: -0.005em; color: var(--ink); }
+.cap-list-wrap .pa-list-label::after { content: var(--cap-count, ""); font-weight: 500; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.cap-stream .pa-row-meta { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cap-stream .pa-row-action { box-sizing: border-box; min-height: 36px; padding: 0 var(--s3); border: var(--border-w) solid var(--border-subtle, var(--line)); border-radius: var(--radius-pill); background: var(--surface-raised, var(--surface)); color: var(--ink); font: 500 var(--fs-label) var(--sans); }
+.cap-tool-long-short { display: none; }
+.cap-tool-long-full { display: inline; }
+@supports (color: light-dark(currentColor, currentColor)) and (color: color-mix(in oklab, currentColor 50%, transparent)) {
+  .cap-composer { border-color: light-dark(var(--border-subtle, var(--field-border)), color-mix(in oklab, var(--ink) 18%, var(--border-subtle, var(--field-border)))); }
+  .pa-button.cap-mode-pill { border-color: light-dark(color-mix(in oklab, var(--ink) 22%, var(--line)), color-mix(in oklab, var(--ink) 26%, var(--line))); }
+  .cap-composer .pa-write-row .pa-button:not(.pa-write-send) { border-color: light-dark(color-mix(in oklab, var(--ink) 12%, var(--line)), color-mix(in oklab, var(--ink) 18%, var(--line))); color: light-dark(color-mix(in oklab, var(--ink) 62%, var(--ink-muted)), color-mix(in oklab, var(--ink) 74%, var(--ink-muted))); }
+  .cap-stream .pa-row-meta { color: light-dark(color-mix(in oklab, var(--ink) 24%, var(--ink-muted)), color-mix(in oklab, var(--ink) 34%, var(--ink-muted))); }
+  .cap-stream .pa-row-aside { color: light-dark(color-mix(in oklab, var(--ink) 20%, var(--ink-muted)), color-mix(in oklab, var(--ink) 32%, var(--ink-muted))); }
+  .cap-stream .pa-row-action, .pa-button.cap-settings-btn { border-color: light-dark(color-mix(in oklab, var(--ink) 16%, var(--line)), color-mix(in oklab, var(--ink) 22%, var(--line))); }
+}
+@media (max-width: 959px), (pointer: coarse) {
+  .cap-composer .pa-write-row { gap: var(--s1); padding: var(--s2) var(--cap-inset); }
+  .cap-composer .pa-write-row .pa-button:not(.pa-write-send) { min-height: 44px; padding-inline: var(--s2); }
+  .cap-composer .pa-write-send { min-height: 44px; padding-inline: var(--s3); }
+  .pa-button.cap-mode-pill,
+  .pa-button.cap-settings-btn { min-height: 44px; min-width: 44px; }
+  .cap-stream .pa-row-action { min-height: 44px; min-width: 44px; padding: 0 var(--s4); }
+  .cap-said-actions .pa-button { min-height: 44px; min-width: 44px; padding-inline: var(--s2); }
+  .cap-composer .pa-write-box { min-height: 6.5em; }
+  .cap-tool-long-short { display: inline; }
+  .cap-tool-long-full { display: none; }
+}
+@media (min-width: 960px) {
+  .cap-composer .pa-write-box { min-height: 10em; }
+}
 `;
 
 /** Sheet opened by tapping Capture's Mode Pill: pick active mode for this sitting, or add/manage modes. */
 export function ModePicker({
-  modes, activeId, defaultId, onSelect, onAdd, onManage, onClose,
+  modes, activeId, defaultId, vaultTypes = [], onSelect, onAdd, onManage, onClose,
 }: {
   modes: readonly CaptureMode[];
   activeId: string;
   defaultId: string;
+  vaultTypes?: readonly string[];
   onSelect: (id: string) => void;
   onAdd: () => void;
   onManage: () => void;
@@ -433,7 +597,7 @@ export function ModePicker({
         rows={modes.map((m) => ({
           key: m.id,
           title: m.name,
-          meta: modeHint(m),
+          meta: modeHint(m, vaultTypes),
           badge: m.id === defaultId ? "default" : undefined,
           check: m.id === activeId,
           onPress: () => { onSelect(m.id); onClose(); },
@@ -451,7 +615,7 @@ export type ModeDraft = { name: string; folder: string; type: string; tags: stri
 
 /** Sheet for adding a new mode or editing an existing one (name, folder template, tags, optional type, optional speakers). */
 export function ModeEditorDrawer({
-  editing, isDefault, canRemove, canMoveUp, canMoveDown, types, onSave, onMakeDefault, onMove, onRemove, onClose,
+  editing, isDefault, canRemove, canMoveUp, canMoveDown, types, vaultTypes, onSave, onMakeDefault, onMove, onRemove, onClose,
 }: {
   editing: CaptureMode | null;
   isDefault: boolean;
@@ -459,6 +623,7 @@ export function ModeEditorDrawer({
   canMoveUp: boolean;
   canMoveDown: boolean;
   types: readonly string[];
+  vaultTypes?: readonly string[];
   onSave: (draft: ModeDraft) => Promise<void>;
   onMakeDefault?: () => Promise<void>;
   onMove?: (dir: -1 | 1) => Promise<void>;
@@ -481,6 +646,23 @@ export function ModeEditorDrawer({
   }, [editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const offered = [...new Set([...types, ...(type ? [type] : [])])];
+  const knownVaultTypes = vaultTypes ?? types;
+  const vaultTypeMap = new Map<string, string>();
+  for (const vt of knownVaultTypes) {
+    const trimmed = vt.trim();
+    if (trimmed && !vaultTypeMap.has(trimmed.toLowerCase())) vaultTypeMap.set(trimmed.toLowerCase(), trimmed);
+  }
+  const matchedVaultTypes: string[] = [];
+  const reservedVaultTypes: string[] = [];
+  for (const t of parseTags(tagsText)) {
+    const hit = vaultTypeMap.get(t.toLowerCase());
+    if (!hit) continue;
+    if (RESERVED_TYPE.test(hit)) {
+      if (!reservedVaultTypes.includes(hit)) reservedVaultTypes.push(hit);
+    } else if (!matchedVaultTypes.includes(hit)) {
+      matchedVaultTypes.push(hit);
+    }
+  }
 
   const submit = async () => {
     const cleanName = name.trim();
@@ -490,9 +672,26 @@ export function ModeEditorDrawer({
     if (!cleanFolder) { toast("That isn't a folder a note can go in.", { error: true }); return; }
     const cleanTags = validateTagsInput(tagsText);
     if (!cleanTags) { toast("A tag is one word.", { error: true }); return; }
+    let nextType = type;
+    const nextTags: string[] = [];
+    for (const tag of cleanTags) {
+      const matched = vaultTypeMap.get(tag.toLowerCase());
+      if (matched) {
+        if (RESERVED_TYPE.test(matched)) {
+          toast(`${matched} is reserved and can't be a mode's type.`, { error: true });
+          return;
+        }
+        if (!nextType && NAME.test(matched)) nextType = matched;
+        else if (nextType.toLowerCase() !== matched.toLowerCase() && !nextTags.some((x) => x.toLowerCase() === matched.toLowerCase())) nextTags.push(matched);
+      } else if (nextType && tag.toLowerCase() === nextType.toLowerCase()) {
+        continue;
+      } else if (!nextTags.some((x) => x.toLowerCase() === tag.toLowerCase())) {
+        nextTags.push(tag);
+      }
+    }
     setBusy(true);
     try {
-      await onSave({ name: cleanName, folder: cleanFolder, type, tags: cleanTags, ...(speakers !== undefined ? { speakers } : {}) });
+      await onSave({ name: cleanName, folder: cleanFolder, type: nextType, tags: nextTags, ...(speakers !== undefined ? { speakers } : {}) });
       onClose();
     } catch (e: any) {
       toast(`Not saved: ${e?.message ?? e}`, { error: true });
@@ -515,31 +714,37 @@ export function ModeEditorDrawer({
         <Field label="Folder" placeholder="e.g. Essays/ or Journal/{year}/{month}-{day}/" value={folder} onChange={setFolder} />
         <p className="cap-mode-hint">Supports {"{year}"}, {"{month}"}, {"{day}"}, {"{date}"} in local time.</p>
         <Field label="Tags" placeholder="Optional, comma-separated (e.g. essay)" value={tagsText} onChange={setTagsText} />
-        {offered.length > 0 && (
-          <>
-            <h3 className="pa-list-label" id="mode-type-label">Note type (optional)</h3>
-            <div className="pa-actions" role="group" aria-labelledby="mode-type-label">
-              {["", ...offered].map((t) => (
-                <Button key={t || "plain"} small kind={type === t ? "primary" : "quiet"} aria-pressed={type === t} onClick={() => setType(t)}>
-                  {t ? Title(t) : "Plain note"}
-                </Button>
-              ))}
-            </div>
-          </>
+        {matchedVaultTypes.length > 0 && (
+          <p className="cap-mode-hint" role="note">
+            {matchedVaultTypes.length === 1
+              ? `${matchedVaultTypes[0]} is a type in this vault — it will be saved as a type.`
+              : `${matchedVaultTypes.join(", ")} are types in this vault — they will be saved as types.`}
+          </p>
         )}
-        <div className="pa-actions">
-          <Button
-            small
-            kind={speakers === true || speakers === "auto" ? "plain" : "quiet"}
-            aria-pressed={speakers === true || speakers === "auto"}
-            aria-label="Ask for speakers"
-            // on (`true`, or the settings' "auto", kept until tapped) or off (none)
-            onClick={() => setSpeakers(speakers === true || speakers === "auto" ? (editing?.speakers === false ? false : undefined) : true)}
-          >
-            {speakers === true || speakers === "auto" ? "✓ Ask for speakers" : "Ask for speakers"}
-          </Button>
-        </div>
-        {speakers === "auto" && <p className="cap-mode-hint">On as your settings say: speakers auto.</p>}
+        {reservedVaultTypes.length > 0 && (
+          <p className="cap-mode-hint" role="note">
+            {reservedVaultTypes.length === 1
+              ? `${reservedVaultTypes[0]} is reserved and can't be a mode's type.`
+              : `${reservedVaultTypes.join(", ")} are reserved and can't be a mode's types.`}
+          </p>
+        )}
+        {offered.length > 0 && (
+          <div className="cap-field-group">
+            <h3 className="pa-list-label">Note type (optional)</h3>
+            <ChipGroup
+              label="Note type (optional)"
+              value={type}
+              onChange={setType}
+              options={["", ...offered].map((t) => ({ value: t, label: t ? Title(t) : "Plain note" }))}
+            />
+          </div>
+        )}
+        <Switch
+          label="Ask for speakers"
+          says={speakers === "auto" ? "On automatically per vault settings" : "Separate speakers in voice transcripts"}
+          checked={speakers === true || speakers === "auto"}
+          onChange={(next) => setSpeakers(next ? true : (editing?.speakers === false ? false : undefined))}
+        />
         <div className="pa-actions">
           <Button kind="primary" busy={busy} onClick={() => void submit()}>{editing ? "Save mode" : "Add mode"}</Button>
           <Button kind="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
@@ -559,11 +764,12 @@ export function ModeEditorDrawer({
 
 /** Settings / Manage modes screen: add, edit, reorder, remove modes, and pick the default mode. */
 export function ManageModesScreen({
-  modes, defaultId, types, onSaveModes,
+  modes, defaultId, types, vaultTypes = [], onSaveModes,
 }: {
   modes: readonly CaptureMode[];
   defaultId: string;
   types: readonly string[];
+  vaultTypes?: readonly string[];
   onSaveModes: (nextModes: CaptureMode[], nextDefaultId: string) => Promise<void>;
 }) {
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
@@ -609,7 +815,7 @@ export function ManageModesScreen({
         rows={modes.map((m) => ({
           key: m.id,
           title: m.name,
-          meta: modeHint(m),
+          meta: modeHint(m, vaultTypes),
           badge: m.id === defaultId ? "default" : undefined,
           go: true,
           onPress: () => setEditingId(m.id),
@@ -626,6 +832,7 @@ export function ManageModesScreen({
           canMoveUp={editingIdx > 0}
           canMoveDown={editingIdx >= 0 && editingIdx < modes.length - 1}
           types={types}
+          vaultTypes={vaultTypes}
           onSave={saveDraft}
           onMakeDefault={editing ? async () => { await onSaveModes([...modes], editing.id); toast(`${editing.name} is now the default mode.`); } : undefined}
           onMove={moveMode}

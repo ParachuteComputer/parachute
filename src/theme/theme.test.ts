@@ -434,6 +434,16 @@ describe("this screen's own choice (theme.ts onScreen)", () => {
     expect(k.motion).toBe("still");
     expect(onScreen(t, "theme")).toBe(t);
   });
+
+  it("safeTokensNow stays pure Daylight when the drawn theme is Daylight even without device screen override (T-685 PR1)", async () => {
+    const { safeTokensNow } = await import("./store");
+    const daylightNote = tokensOf(fromV1({ look: "paper", daylight: true }), false);
+    expect(daylightNote.daylight).toBe("true");
+    const safe = safeTokensNow(daylightNote);
+    expect(safe.daylight).toBe("true");
+    expect(safe.ground).toBe("#ffffff");
+    expect(safe.ink).toBe("#000000");
+  });
 });
 
 describe("hour & display font compatibility", () => {
@@ -503,7 +513,7 @@ describe("personal-theme color override contrast clamping (T-798)", () => {
         raw: {
           look: "paper",
           scheme: "light",
-          colors: { danger: "#fbf7ef" },
+          colors: { danger: "#f4f0e7" },
         },
       },
       {
@@ -535,7 +545,7 @@ describe("personal-theme color override contrast clamping (T-798)", () => {
     for (const c of cases) {
       const derived = deriveFromTheme(fromV1(c.raw), false);
       const checks = auditContrast(derived);
-      expect(checks).toHaveLength(18);
+      expect(checks).toHaveLength(31);
       const failures = checks.filter((x) => !x.pass);
       expect(
         failures.map((f) => `${f.name}: ${f.ratio}:1 < ${f.min}:1 (${f.fg} on ${f.bg})`),
@@ -665,5 +675,5 @@ describe("the clamp holds for any palette an agent might write (T-798)", () => {
       if (bad.length) failures.push(`${JSON.stringify({ look, scheme, systemDark, o })}: ${bad.map((b) => `${b.name} ${b.ratio}`).join(", ")}`);
     }
     expect({ count: failures.length, first: failures.slice(0, 4) }).toEqual({ count: 0, first: [] });
-  });
+  }, 20_000); // 6000 derives × 31 pairs: about 2 s alone, longer beside the whole suite
 });

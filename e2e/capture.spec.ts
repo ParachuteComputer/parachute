@@ -360,10 +360,10 @@ test("speakers hint: default Inbox omits transcription on audio attach; custom m
   await addSheet.getByLabel("Name").fill("Meeting");
   await addSheet.getByLabel("Folder").fill("Meetings/");
   await addSheet.getByLabel("Tags").fill("meeting");
-  const speakersBtn = addSheet.getByRole("button", { name: "Ask for speakers" });
-  await expect(speakersBtn).toHaveAttribute("aria-pressed", "false");
+  const speakersBtn = addSheet.getByRole("switch", { name: /Ask for speakers/ });
+  await expect(speakersBtn).toHaveAttribute("aria-checked", "false");
   await speakersBtn.click();
-  await expect(speakersBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(speakersBtn).toHaveAttribute("aria-checked", "true");
   await shot(page, "t701a2-01-ask-for-speakers");
   await addSheet.getByRole("button", { name: "Add mode" }).click();
   await expect(app.getByRole("button", { name: "Capture mode: Meeting" })).toBeVisible();
@@ -409,7 +409,7 @@ test("a voice note the vault refuses stays on the device (across a reload); Send
   await addSheet.getByLabel("Name").fill("Meeting");
   await addSheet.getByLabel("Folder").fill("Meetings/");
   await addSheet.getByLabel("Tags").fill("meeting");
-  await addSheet.getByRole("button", { name: "Ask for speakers" }).click();
+  await addSheet.getByRole("switch", { name: /Ask for speakers/ }).click();
   await addSheet.getByRole("button", { name: "Add mode" }).click();
   await expect(app.getByRole("button", { name: "Capture mode: Meeting" })).toBeVisible();
   const meetingsBefore = new Set((await under("Meetings/")).map((r) => r.id));
@@ -493,4 +493,46 @@ test("a voice note whose vault is out of reach (503) waits in the outbox and lan
   await expect.poll(async () => (await api(hub(), "GET", `${d}/${fresh[0].id}/attachments`) as unknown[]).length, { timeout: 60_000 }).toBeGreaterThan(0);
   expect(attachBodies.length).toBeGreaterThanOrEqual(1);
   expect("transcription" in attachBodies[attachBodies.length - 1]).toBe(false);
+});
+
+// T-685: a mode's tag that is a type in this vault (a morning `journal` on a vault where journal is a type) goes as a
+// type: the hub refuses a type among tags (422 tag_kind), and the morning entry was lost to it. The mode editor says so.
+test("a mode's tag that is a type in this vault is saved as its type, and the mode editor says it will be", async ({ page }) => {
+  test.skip((await door()) !== "records", "only a hub with the record door separates types from tags");
+  const kind = `dawn${stamp}`;
+  expect((await defineType(kind, { kind: "type" })).ok).toBe(true);
+  const s = await createRec({ path: "Parachute/Settings/Capture", body: "# Capture settings", fields: { defaultMode: "inbox", modes: ["inbox | Inbox | Inbox/", `dawn | Dawn | Journal/ | #${kind} #morning`] } });
+  made.add(s.id);
+  const app = await open(page);
+  await app.getByRole("button", { name: "Capture mode: Inbox" }).click();
+  const dawnBtn = app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: /Dawn/ });
+  await expect(dawnBtn).toContainText(kind);
+  await expect(dawnBtn).not.toContainText(`#${kind}`);
+  await dawnBtn.click();
+  await expect(app.getByRole("button", { name: "Capture mode: Dawn" })).toBeVisible();
+  await capture(page, `Sunrise over the ridge ${stamp}`);
+  await expect(app.getByRole("status").filter({ hasText: "Saved to Dawn." })).toBeVisible();
+  const row = await byPath(`Journal/Sunrise over the ridge ${stamp}`);
+  expect(row?.types ?? []).toContain(kind);
+  expect(row?.tags ?? []).not.toContain(kind);
+  expect(names(row)).toContain("morning");
+
+  // the editor: a tag typed that is a type here is named as one, and kept as the mode's type
+  await app.getByRole("button", { name: "Capture mode: Dawn" }).click();
+  await app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: "+ Add mode" }).click();
+  const addSheet = app.getByRole("dialog", { name: "Add mode" });
+  await addSheet.getByLabel("Name").fill("Dusk");
+  await addSheet.getByLabel("Folder").fill("Journal/");
+  await addSheet.getByLabel("Tags").fill(`${kind}, evening`);
+  await expect(addSheet.getByText(`${kind} is a type in this vault — it will be saved as a type.`)).toBeVisible();
+  await shot(page, "06-tag-is-a-type");
+  await addSheet.getByRole("button", { name: "Add mode" }).click();
+  await expect(app.getByRole("button", { name: "Capture mode: Dusk" })).toBeVisible();
+  const duskLine = async () => {
+    const r = await byPath("Parachute/Settings/Capture");
+    const modes = ((r?.fields ?? r?.metadata)?.modes ?? []) as string[];
+    return modes.find((m) => m.includes("Dusk")) ?? "";
+  };
+  await expect.poll(duskLine).toContain("Dusk");
+  expect(await duskLine()).not.toContain(`#${kind}`);
 });

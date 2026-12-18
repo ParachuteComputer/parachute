@@ -4,8 +4,8 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "./test";
-import { api, hubState, onV34, ORG_VAULT, record, techneState, VAULT } from "./hub";
-import { bundleOf, reviewUpdate, signInWithKey, ui, vaultRow, writeBundle } from "./helpers";
+import { api, appletsNeedAdmin, hubState, onV34, ORG_VAULT, record, techneState, VAULT } from "./hub";
+import { approveUntilBack, bundleOf, reviewUpdate, signInWithKey, ui, vaultRow, writeBundle } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -82,6 +82,22 @@ test("the worked example: Techne's Events, written as the doc says, put on the h
     await components(page).getByRole("button", { name: /Events/ }).click();
     const sheet = ui(page).getByRole("dialog", { name: "Events" });
     await sheet.getByRole("button", { name: "Add to home" }).click();
+    // a hub where an applet takes admin (core #317): the home applet's embeds take its vault's admin, so the sheet asks
+    // for it, the hub's page gives it (admin ticked), and back on the list with the sheet open one more tap finishes;
+    // elsewhere the one tap did it
+    if (await appletsNeedAdmin()) {
+      await expect(sheet).toContainText("temporary admin permission");
+      const appOrigin = new URL(page.url()).origin;
+      await sheet.getByRole("button", { name: "Confirm permission" }).click();
+      await page.waitForURL((u) => u.origin !== appOrigin || u.pathname === "/oauth/callback");
+      await approveUntilBack(page, new URL(hubState().origin).origin, appOrigin, undefined, "/applets", async (p) => {
+        const box = p.locator(`input[name="granted_scope"][value="vault:${VAULT}:admin"]`);
+        if (await box.count() && !(await box.isChecked())) await box.check();
+      });
+      await expect(sheet).toBeVisible({ timeout: 20_000 });
+      await expect(sheet).toContainText("Temporary permission is ready");
+      await sheet.getByRole("button", { name: "Add to home" }).click();
+    }
     await expect(sheet.getByRole("status")).toContainText("Added to your home.");
     // what it wrote: the doc's pointer, pinned to the code read, and the doc's embed in the home applet
     const pointer = one(await home("GET", `notes?tag=parachute-pointer&include_metadata=true`));

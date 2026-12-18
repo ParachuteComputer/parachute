@@ -3,6 +3,8 @@
 import "../../../src/kit/base.css";
 export { Card, Choice, Days, Empty, Field, List, Said, useSaved } from "../../../src/kit/parts.tsx";
 export { Figure, Meter, Row, Tag } from "../../../src/kit/parts-figures.tsx";
+export { Icon } from "../../../src/kit/icons.tsx";
+export { ChipGroup, Mark, Split, StatGrid, Switch } from "../../../src/kit/parts-v2.tsx";
 export { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../../../src/kit/screen.tsx";
 export { when } from "../../../src/kit/when.ts";
 export { settings, useSettings } from "../../../src/kit/settings.ts";

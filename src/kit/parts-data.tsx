@@ -1,6 +1,7 @@
 // The kit's parts for records with fields (T-476, the Vault applet): a table of records, and a record's fields read
 // and changed in place. Like every part: plain props, the theme's tokens (parts.css), nothing an applet must style.
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Switch } from "./parts-v2";
 import "./parts.css";
 
 export type Column = { key: string; label: ReactNode; /** numbers and dates line up at the right */ align?: "start" | "end"; /** ch, at least */ width?: number; /** false: its header doesn't sort */ sortable?: boolean };
@@ -133,10 +134,10 @@ function FieldLine({ f, onSave }: { f: FieldItem; onSave?: (name: string, value:
     try { await onSave(f.name, valueFrom(kind, next)); } catch { setText(was); } finally { setBusy(false); }
   };
   const name = <dt className="pa-fname"><label htmlFor={id}>{f.label ?? f.name.replace(/_/g, " ")}</label></dt>;
-  if (!onSave) return <>{name}<dd className="pa-fvalue" id={id}>{valueText(f.value)}</dd></>;
+  if (!onSave) return <div className="pa-fields-row">{name}<dd className="pa-fvalue" id={id}>{valueText(f.value)}</dd></div>;
   const common = { id, disabled: busy, className: "pa-finput", "aria-busy": busy || undefined };
   let input: ReactNode;
-  if (kind === "yesno") input = <input {...common} type="checkbox" className="pa-fcheck" checked={text === "true"} onChange={(e) => { const v = String(e.target.checked); setText(v); void save(v); }} />;
+  if (kind === "yesno") input = <Switch id={id} busy={busy} checked={text === "true"} onChange={(next) => { const v = String(next); setText(v); void save(v); }} />;
   else if (kind === "choice") input = (
     <select {...common} value={text} onChange={(e) => { setText(e.target.value); void save(e.target.value); }}>
       <option value="">–</option>
@@ -145,10 +146,10 @@ function FieldLine({ f, onSave }: { f: FieldItem; onSave?: (name: string, value:
   );
   else if (kind === "long") input = <textarea {...common} rows={3} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => void save(text)} />;
   else input = (
-    <input {...common} type={kind === "number" ? "number" : kind === "date" ? "date" : "text"} value={text} placeholder="–"
+    <input {...common} type={kind === "number" ? "number" : kind === "date" ? "date" : "text"} inputMode={kind === "number" ? "decimal" : undefined} value={text} placeholder="–"
       onChange={(e) => setText(e.target.value)}
       onBlur={() => void save(text)}
       onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === "Escape") { setText(was); } }} />
   );
-  return <>{name}<dd className="pa-fvalue">{input}</dd></>;
+  return <div className="pa-fields-row">{name}<dd className="pa-fvalue">{input}</dd></div>;
 }

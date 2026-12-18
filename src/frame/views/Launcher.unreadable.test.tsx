@@ -25,7 +25,7 @@ vi.mock("../data", () => ({
       { noteId: "c1", path: "Parachute/Applets/Recipes 2", name: "Recipes 2", reason: "another applet already uses the id recipes", duplicate: true },
     ],
   }),
-  addEmbed: vi.fn(), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
+  addEmbed: vi.fn(), addEmbedAdmin: vi.fn(), endAddEmbedManage: vi.fn(async () => {}), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
 }));
 
 afterEach(cleanup);

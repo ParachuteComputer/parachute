@@ -182,9 +182,6 @@ export default function ThemeSettings() {
                 : "The built-in theme."}
           </p>
         </div>
-        <span className="look-aa-badge" title="Live WCAG AA verification across all 18 color pairs">
-          {failingChecks ? `${failingChecks} below AA` : "AA"} · {minTextRatio.toFixed(1)}:1
-        </span>
       </div>
 
       <div className="look-grid">
@@ -329,19 +326,6 @@ export default function ThemeSettings() {
         <div className="look-live" role="group" aria-label="Live preview">
           <div className="look-live-head">
             <span className="pa-choice-label">Live preview</span>
-            <span className="look-live-ratios">
-              Text ≥ {minTextRatio.toFixed(1)}:1 · Controls ≥ {minControlRatio.toFixed(1)}:1
-            </span>
-          </div>
-
-          <div className="look-ladder" aria-label="Surface ladder">
-            <div className="look-ladder-chip" style={{ background: "var(--ground)" }}><span>ground</span></div>
-            <div className="look-ladder-chip" style={{ background: "var(--surface)" }}><span>surface</span></div>
-            <div className="look-ladder-chip" style={{ background: "var(--fill)" }}><span>fill</span></div>
-            <div className="look-ladder-chip" style={{ background: "var(--accent-fill)", color: "var(--accent-text)" }}><span>wash</span></div>
-            <div className="look-ladder-chip look-ladder-chip-solid" style={{ background: "var(--accent-solid)", color: "var(--on-accent)" }}>
-              <span>accent</span>
-            </div>
           </div>
 
           <Card>
@@ -378,6 +362,29 @@ export default function ThemeSettings() {
               <Tag wants>Needs review</Tag>
             </div>
           </Card>
+
+          <details className="look-a11y">
+            <summary>Accessibility details</summary>
+            <div className="look-a11y-body">
+              <div className="look-a11y-row">
+                <span className="look-aa-badge" title={`Live WCAG AA verification across all ${contrastChecks.length} color pairs`}>
+                  {failingChecks ? `${failingChecks} below AA` : "AA"} · {minTextRatio.toFixed(1)}:1
+                </span>
+                <span className="look-live-ratios">
+                  Text ≥ {minTextRatio.toFixed(1)}:1 · Controls ≥ {minControlRatio.toFixed(1)}:1
+                </span>
+              </div>
+              <div className="look-ladder" aria-label="Surface ladder">
+                <div className="look-ladder-chip" style={{ background: "var(--ground)" }}><span>ground</span></div>
+                <div className="look-ladder-chip" style={{ background: "var(--surface)" }}><span>surface</span></div>
+                <div className="look-ladder-chip" style={{ background: "var(--fill)" }}><span>fill</span></div>
+                <div className="look-ladder-chip" style={{ background: "var(--accent-fill)", color: "var(--accent-text)" }}><span>wash</span></div>
+                <div className="look-ladder-chip look-ladder-chip-solid" style={{ background: "var(--accent-solid)", color: "var(--on-accent)" }}>
+                  <span>accent</span>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     </section>

@@ -341,7 +341,9 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
       await endIt();
       throw new Error(pending.applet === MAKE_MINE_MANAGE && !words.includes(manageScope(vault))
         ? `Your Parachute didn't give admin of ${vault}, so nothing was copied. Try Make it mine again, and tick admin on your Parachute's page.`
-        : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
+        : pending.applet === ADD_TO_HOME_MANAGE && !words.includes(manageScope(vault))
+          ? `Your Parachute didn't give admin of ${vault}, so nothing was added to your home. Try Add to home again, and tick admin on your Parachute's page.`
+          : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
     return { pending, token, vault, level: null };
   }
@@ -361,6 +363,9 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
 
 /** The manage step Make it mine asks for (shell/makeMine.ts): the shell's own, never an applet's. */
 export const MAKE_MINE_MANAGE = "shell:make-mine";
+
+/** The manage step Add to home asks for (applet/addToHome.ts): the shell's own, never an applet's. */
+export const ADD_TO_HOME_MANAGE = "shell:add-to-home";
 
 /** The scope that lets the app manage who reaches one vault (its keys and AIs): that vault's admin, and only for as
  *  long as the person is managing it (vault/manage.ts). */
