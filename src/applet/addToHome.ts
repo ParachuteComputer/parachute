@@ -134,7 +134,7 @@ async function writeEmbed(vault: string, noteId: string): Promise<"added" | "alr
         // the hub asks for admin (again, when the held managing token expired: 401); any other 403 refusal of a held
         // managing token is reported plainly rather than looping back to the admin step
         const status = (e as { status?: unknown } | null)?.status;
-        maybeIn = typeof status !== "number" || status === 0 || status >= 500;
+        maybeIn = status === 0 || (typeof status === "number" && status >= 500);
         if (isAppletNeedsAdmin(e) || (held && status === 401)) throw new AddToHomeNeedsAdminError(host.vault);
         if (held && status === 403) throw new Error(`Your Parachute didn't update your home applet in ${host.vault}. Nothing was added.`);
         throw e;

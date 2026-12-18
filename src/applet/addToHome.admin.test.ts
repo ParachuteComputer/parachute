@@ -389,6 +389,13 @@ describe("addToHome admin step-up (T-685 / core #317)", () => {
     expect(hub.deletedIds.length).toBe(1);
   });
 
+  it("takes a newly written pointer back when the hub refuses the write with a 4xx the client gives no status (422)", async () => {
+    const hub = fakeHubs({ requireAdminForApplet: false, patchOverride: () => Response.json({ error: "Unprocessable" }, { status: 422 }) });
+    await bootHome(hub);
+    await expect(addToHome(org.key, "org-comp-1")).rejects.toThrow();
+    expect(hub.deletedIds.length).toBe(1);
+  });
+
   it("keeps a newly written pointer when the write's answer is lost (the embed may be in)", async () => {
     const hub = fakeHubs({ requireAdminForApplet: false, patchOverride: () => { throw new TypeError("Failed to fetch"); } });
     await bootHome(hub);

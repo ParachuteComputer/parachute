@@ -633,7 +633,7 @@ function ComponentSheet({ v, c, onClose }: { v: FrameVault; c: FrameComponent; o
       setSaid(res === "already" ? "It's on your home already." : "Added to your home. It shows under your home applet, and asks before it runs.");
       setBusy(false);
     }, (e: unknown) => {
-      endedRef.current = true;
+      // (a refused tap or a declined ask never reached the write: admin held stays held, and ends when the sheet goes)
       setError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap.");
       setBusy(false);
     });
