@@ -149,8 +149,8 @@ function TagExample() {
       <div className="pa-actions">
         <Tag tone="success">Active</Tag>
         <Tag tone="warning">Pending</Tag>
-        <Tag tone="danger">Overdue</Tag>
-        <Tag tone="info">Draft</Tag>
+        <Tag tone="danger">Blocked</Tag>
+        <Tag wants>Overdue</Tag>
         <Tag>Paused</Tag>
       </div>
     </>
@@ -446,7 +446,7 @@ const PARTS: Part[] = [
     props: [["label","ReactNode"],["value","ReactNode"],["note?","ReactNode"]],
     Example: FigureExample },
   { name: "Tag", group: "Showing things", level: 12, what: "A status as a word in a small tinted box.", use: "A record's state beside its name (Active, Paused, Overdue). `tone` tints it; `wants` marks the one that wants the person.", instead: "Never colour alone: the word says it. Something new is a row's `badge`.", detail: "A status as a word (level 12; `tone` 23): `tone` tints it (`success`, `warning`, `danger`, `info`, `accent`; ink and an outline in Daylight), `wants` draws it in the colour of what to do next. The word always says it.", why: "",
-    code: "<div className=\"pa-actions\">\n  <Tag tone=\"success\">Active</Tag>\n  <Tag tone=\"warning\">Pending</Tag>\n  <Tag tone=\"danger\">Overdue</Tag>\n  <Tag tone=\"info\">Draft</Tag>\n  <Tag>Paused</Tag>\n</div>",
+    code: "<div className=\"pa-actions\">\n  <Tag tone=\"success\">Active</Tag>\n  <Tag tone=\"warning\">Pending</Tag>\n  <Tag tone=\"danger\">Blocked</Tag>\n  <Tag wants>Overdue</Tag>\n  <Tag>Paused</Tag>\n</div>",
     props: [["wants?","boolean"],["tone?","Tone"],["children?","ReactNode"]],
     Example: TagExample },
   { name: "Meter", group: "Showing things", level: 12, what: "How far along, as a bar.", use: "Progress toward one number: 3 of 5 this week, 212 of 502 pages. `label` is what a screen reader says; say the numbers in words beside it too.", instead: "It shows; it is not a control. A run of days is `Days`; a choice of how much is `Fields` with a number.", detail: "How far along, as a bar (level 12): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.", why: "",

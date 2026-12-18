@@ -176,8 +176,8 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<div className="pa-actions">
   <Tag tone="success">Active</Tag>
   <Tag tone="warning">Pending</Tag>
-  <Tag tone="danger">Overdue</Tag>
-  <Tag tone="info">Draft</Tag>
+  <Tag tone="danger">Blocked</Tag>
+  <Tag wants>Overdue</Tag>
   <Tag>Paused</Tag>
 </div>` },
   { name: "Meter", group: "Showing things",

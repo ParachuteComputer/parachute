@@ -372,13 +372,14 @@ export function Search({ label, placeholder, value, onChange, onSearch, live }: 
     if (last.current) search("");
     inputRef.current?.focus();
   };
+  const clears = text !== "" && (value === undefined || !!onChange);
   return (
-    <div className="pa-search">
+    <div className={clears ? "pa-search pa-search-clears" : "pa-search"}>
       <Icon name="search" size={16} className="pa-search-icon" />
       <input ref={inputRef} className="pa-search-input" type="search" aria-label={label} placeholder={placeholder ?? label} value={text} enterKeyHint="search"
         onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); search(text); } }} />
-      {text !== "" && (value === undefined || onChange) && (
+      {clears && (
         <button type="button" className="pa-search-clear" aria-label={`Clear ${label}`} onClick={clear}>
           <Icon name="x" size={14} />
         </button>
