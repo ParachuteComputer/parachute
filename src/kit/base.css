@@ -70,6 +70,7 @@
   :where(fieldset):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { padding: 0; border: 0; min-width: 0; }
   :where(legend):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { padding: 0; margin-bottom: 4px; font: 600 var(--fs-label) var(--sans); color: var(--ink-muted); }
   :where(details > summary):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { cursor: pointer; color: var(--ink-muted); }
+  @media (pointer: coarse) { :where(details > summary):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { min-height: 44px; padding: 10px 0; box-sizing: border-box; } }
   :where(details[open] > summary):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin-bottom: 6px; }
   :where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *))::placeholder { color: var(--ink-muted); opacity: 1; }
 

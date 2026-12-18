@@ -616,7 +616,7 @@ declare module "parachute" {
   /** The one line that says what a tap just did, under the thing tapped; empty, it says nothing (level 10). */
   export function Said(props: { children?: ReactNode; then?: ReactNode }): ReactNode;
   export function Days(props: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean }): ReactNode;
-  export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean }): ReactNode;
+  export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean; secret?: boolean }): ReactNode;
   export function Search(props: { label: string; placeholder?: string; value?: string; onChange?: (text: string) => void; onSearch: (text: string) => void; live?: number }): ReactNode;
   export function Write(props: { label: string; labelled?: boolean; value: string; onChange: (text: string) => void; onSend?: () => unknown; send?: ReactNode; sendLabel?: string; canSend?: boolean; busy?: boolean; enter?: "send" | "newline"; line?: boolean; dock?: boolean; maxLength?: number; placeholder?: string; inputRef?: Ref<HTMLTextAreaElement | null>; onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void; onEscape?: () => void; children?: ReactNode }): ReactNode;
   export function Button(props: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & { kind?: "primary" | "plain" | "quiet"; small?: boolean; busy?: boolean }): ReactNode;
