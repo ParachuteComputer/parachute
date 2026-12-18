@@ -278,6 +278,23 @@ describe("A new note's words, offline", () => {
     await waitFor(() => expect(vaults.update).toHaveBeenCalledWith("home", "r-m", expect.objectContaining({ body: "Meeting\nmore" })));
     await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
   }, 20_000);
+
+  it("the same, but the vault refuses the words written meanwhile: no draft left to make a second note, and it says so", async () => {
+    let finish!: (r: R) => void;
+    vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((res) => { finish = res; }));
+    vaults.update.mockReset().mockRejectedValue(Object.assign(new Error("PATCH /api/notes → 500"), { status: 500 }));
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    const box = await screen.findByLabelText("The note's words");
+    fireEvent.change(box, { target: { value: "Meeting\n" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+    fireEvent.change(box, { target: { value: "Meeting\nmore" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Meeting\nmore"));
+    cleanup();
+    await act(async () => { finish(rec("r-m", "Notes/Meeting", "Meeting\n", 0)); });
+    await waitFor(() => expect(toasts.some((t) => t.startsWith("Your last words weren't kept"))).toBe(true));
+    expect(saved.has("draft:home:new")).toBe(false);
+  }, 20_000);
 });
 
 describe("A type's records on a phone", () => {
