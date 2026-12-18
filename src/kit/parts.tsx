@@ -291,13 +291,22 @@ export function useSaved<T>(key: string, initial: T): [T, (next: T | ((was: T) =
   const value = state.key === key ? state.value : read(key);
   if (state.key !== key) setState({ key, value });
   const initialText = JSON.stringify(initial);
-  // (written to the device here, not in a React updater: one set from a view already closed, a save that finished after
-  // Back, is kept too; and a change made from the value as it is saved, which another view of the same key may have set)
+  // this view's own value, and whether the kit failed to keep one (the web kit with storage full or off)
+  const mine = useRef<{ key: string; value: T }>({ key, value });
+  if (mine.current.key !== key) mine.current = { key, value };
+  const unkept = useRef(false);
+  // (written to the device here, not in a React updater: a set from a view already closed, a save that finished after
+  // Back, is kept too. A `(was) => …` starts from what is kept, which another view of the same key may have set; with
+  // no kit, or one that couldn't keep it, from this view's own)
   const set = useCallback((next: T | ((was: T) => T)) => {
     const kit = savedKit();
-    if (!kit) { setState((s) => ({ key, value: typeof next === "function" ? (next as (w: T) => T)(s.key === key ? s.value : initial) : next })); return; }
-    const v = typeof next === "function" ? (next as (w: T) => T)(read(key)) : next;
-    kit.set(key, JSON.stringify(v) === initialText ? null : v);
+    const was = kit && !unkept.current ? read(key) : mine.current.key === key ? mine.current.value : read(key);
+    const v = typeof next === "function" ? (next as (w: T) => T)(was) : next;
+    mine.current = { key, value: v };
+    if (kit) {
+      kit.set(key, JSON.stringify(v) === initialText ? null : v);
+      if (JSON.stringify(read(key)) !== JSON.stringify(v)) unkept.current = true;
+    }
     setState({ key, value: v });
   }, [key, initialText]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, set];
