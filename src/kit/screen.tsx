@@ -17,6 +17,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAtt
 import "./parts.css";
 import { createContext, useContext } from "react";
 import { createPortal } from "react-dom";
+import { Icon, type IconName } from "./icons";
 import { still, STILL_DRAG } from "./still";
 import { when } from "./when";
 
@@ -267,15 +268,17 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & {
   small?: boolean;
   /** while its action runs: disabled, and says so to a screen reader */
   busy?: boolean;
+  /** optional leading SVG icon */
+  icon?: IconName;
 };
 /** A button in the app's look. */
-export function Button({ kind = "plain", small, busy, className, disabled, children, ...rest }: ButtonProps) {
-  return <button type="button" {...rest} className={`pa-button pa-${kind}${small ? " pa-small" : ""}${className ? ` ${className}` : ""}`} disabled={disabled || busy} aria-busy={busy || undefined}>{children}</button>;
+export function Button({ kind = "plain", small, busy, icon, className, disabled, children, ...rest }: ButtonProps) {
+  return <button type="button" {...rest} className={`pa-button pa-${kind}${small ? " pa-small" : ""}${className ? ` ${className}` : ""}`} disabled={disabled || busy} aria-busy={busy || undefined}>{icon && <Icon name={icon} size={small ? 14 : 16} />}{children}</button>;
 }
 
 // ── Tabs ──
 
-export type Tab = { key: string; label: ReactNode; count?: number };
+export type Tab = { key: string; label: ReactNode; count?: number; icon?: IconName };
 /** Places to switch between in one screen (a mailbox's Inbox, Later, Sent; a vault of several): the one shown is marked,
  *  a count follows a label ("Inbox · 3"). */
 export function Tabs({ label, tabs, current, onChange }: { label: string; tabs: readonly Tab[]; current: string; onChange: (key: string) => void }) {
@@ -339,7 +342,7 @@ export function Tabs({ label, tabs, current, onChange }: { label: string; tabs: 
   return (
     // a tab reached from the keyboard is kept clear of the fades too (a tap needs nothing: it chooses, and the row follows)
     <nav className="pa-tabs" aria-label={label} ref={nav} onScroll={scrolled} onFocus={(e) => { if (focused(e.target as HTMLElement)) keepClear(e.target as HTMLElement); }}>
-      {tabs.map((t) => <button key={t.key} type="button" className="pa-tab" aria-current={t.key === current ? "page" : undefined} onClick={() => onChange(t.key)}>{t.label}{t.count ? ` · ${t.count}` : ""}</button>)}
+      {tabs.map((t) => <button key={t.key} type="button" className="pa-tab" aria-current={t.key === current ? "page" : undefined} onClick={() => onChange(t.key)}>{t.icon && <Icon name={t.icon} size={16} />}{t.label}{t.count ? ` · ${t.count}` : ""}</button>)}
     </nav>
   );
 }
@@ -350,6 +353,7 @@ export function Tabs({ label, tabs, current, onChange }: { label: string; tabs: 
  *  is over). Keeps its own text unless `value` is given. */
 export function Search({ label, placeholder, value, onChange, onSearch, live }: { label: string; placeholder?: string; value?: string; onChange?: (v: string) => void; onSearch: (term: string) => void; live?: number }) {
   const [own, setOwn] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
   const text = value ?? own;
   const go = useRef(onSearch);
   go.current = onSearch;
@@ -362,9 +366,26 @@ export function Search({ label, placeholder, value, onChange, onSearch, live }: 
     return () => clearTimeout(t);
   }, [text, live]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (v: string) => { if (value === undefined) setOwn(v); onChange?.(v); if (!v.trim() && live === undefined && last.current) search(""); };
-  return <input className="pa-search" type="search" aria-label={label} placeholder={placeholder ?? label} value={text} enterKeyHint="search"
-    onChange={(e) => set(e.target.value)}
-    onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); search(text); } }} />;
+  const clear = () => {
+    if (value === undefined) setOwn("");
+    onChange?.("");
+    if (last.current) search("");
+    inputRef.current?.focus();
+  };
+  const clears = text !== "" && (value === undefined || !!onChange);
+  return (
+    <div className={clears ? "pa-search pa-search-clears" : "pa-search"}>
+      <Icon name="search" size={16} className="pa-search-icon" />
+      <input ref={inputRef} className="pa-search-input" type="search" aria-label={label} placeholder={placeholder ?? label} value={text} enterKeyHint="search"
+        onChange={(e) => set(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); search(text); } }} />
+      {clears && (
+        <button type="button" className="pa-search-clear" aria-label={`Clear ${label}`} onClick={clear}>
+          <Icon name="x" size={14} />
+        </button>
+      )}
+    </div>
+  );
 }
 
 // ── Write ──
