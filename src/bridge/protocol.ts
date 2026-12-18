@@ -51,6 +51,8 @@ export type FrameSkippedApplet = { noteId: string; path: string; name: string; r
 export type FrameApplets = { ok: true; entries: FrameApplet[]; skipped: number; unreadable?: FrameSkippedApplet[] } | { ok: false; error: string; why?: "offline" | "refused" };
 /** An applet as the bar names it: its vault (this device's key) and its note. */
 export type FramePlace = { vault: string; noteId: string };
+/** A user-defined group of applets from the open setup, resolved to the applets this device holds (T-777). */
+export type FrameGroup = { index: number; name: string; glyph?: string; places: FramePlace[] };
 /** The bar and the home (docs/NAVIGATION.md): what this device can find of the person's settings note. */
 /** One of the person's Parachutes (docs/design/ONE-SIGN-IN.md): a hub this device is signed in to (its vaults are the
  *  ones whose `issuer` is `hub`), or one their list names that this device isn't (`signedIn` false). The home's first.
@@ -66,7 +68,10 @@ export type FrameParachute = { hub: string; host: string; name: string; home: bo
 /** Vault (applet/parachuteSource.ts) in the home vault: where it is, and whether it runs as allowed ("ok"), changed since
  *  ("updated"), not yet allowed ("none"), or applets don't run on this device ("off"); absent when it isn't there. */
 export type FrameViewer = { vault: string; noteId: string; status: "ok" | "updated" | "none" | "off" };
-export type FrameHome = { start: FramePlace | null; bar: FramePlace[]; parachutes?: FrameParachute[]; look?: "notes"; app?: "simple"; notice?: "bundle-record" | "bundle-newer"; noticeName?: string; viewer?: FrameViewer;
+export type FrameHome = { start: FramePlace | null; bar: FramePlace[];
+  /** User-defined applet groups from the open setup (T-777), resolved across all vaults on this device. */
+  groups?: FrameGroup[];
+  parachutes?: FrameParachute[]; look?: "notes"; app?: "simple"; notice?: "bundle-record" | "bundle-newer"; noticeName?: string; viewer?: FrameViewer;
   /** Pin: `barTheirs`, the open bundle is someone else's and its bar is theirs (nothing can be pinned); `barOwn`, Parachute's
    *  own applets on the bar as the bundle's own places (on it, but not pins) */
   barTheirs?: true; barOwn?: string[];
@@ -121,6 +126,14 @@ export type Calls = {
   "home.dismissVault": [{ hub: string; vault: string }, null];
   /** Not now for an applet the person's AI made: off the bar and the list's New (during a tap only) */
   "home.notNow": [{ vault: string; noteId: string }, null];
+  /** User-editable applet groups in the open setup (T-777; during a tap only). */
+  "home.groupCreate": [{ name: string; places: FramePlace[] }, null];
+  "home.groupAdd": [{ index: number; name: string; vault: string; noteId: string }, null];
+  "home.groupRemove": [{ index: number; name: string; vault: string; noteId: string }, null];
+  "home.groupRename": [{ index: number; name: string; to: string }, null];
+  "home.groupMove": [{ index: number; name: string; by: -1 | 1 }, null];
+  "home.groupMoveMember": [{ index: number; name: string; vault: string; noteId: string; by: -1 | 1 }, null];
+  "home.groupDelete": [{ index: number; name: string }, null];
   /** Go to an address in the app. `carryFrom`: the address a tap led to, which the app now sends on to `to`. */
   "nav.go": [{ to: string; replace?: boolean; carryFrom?: string }, null];
   "nav.back": [Record<string, never>, null];
@@ -134,7 +147,7 @@ export type Calls = {
 export type Method = keyof Calls;
 export type Params<M extends Method> = Calls[M][0];
 export type Result<M extends Method> = Calls[M][1];
-export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.saveFile", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
+export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.saveFile", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
 
 export type Events = { location: FrameLocation;
   /** what: "note": the hub's answer for a note the frame read from the copy (`vault.note` with `kept`) differs from it;
@@ -171,6 +184,12 @@ function paramsOk(m: Method, p: Record<string, unknown>): boolean {
   switch (m) {
     case "vaults.list": case "nav.back": case "home.get": case "pointers.list": return only(p, []);
     case "home.bringIn": case "home.addEmbed": case "home.notNow": return only(p, ["vault", "noteId"]) && str(p.vault, 120) && str(p.noteId);
+    case "home.groupCreate": return only(p, ["name", "places"]) && str(p.name, 60) && Array.isArray(p.places) && p.places.length >= 1 && p.places.length <= 50 && p.places.every((x) => plain(x) && only(x, ["vault", "noteId"]) && str(x.vault, 120) && str(x.noteId));
+    case "home.groupAdd": case "home.groupRemove": return only(p, ["index", "name", "vault", "noteId"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60) && str(p.vault, 120) && str(p.noteId);
+    case "home.groupRename": return only(p, ["index", "name", "to"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60) && str(p.to, 60);
+    case "home.groupMove": return only(p, ["index", "name", "by"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60) && (p.by === -1 || p.by === 1);
+    case "home.groupMoveMember": return only(p, ["index", "name", "vault", "noteId", "by"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60) && str(p.vault, 120) && str(p.noteId) && (p.by === -1 || p.by === 1);
+    case "home.groupDelete": return only(p, ["index", "name"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60);
     case "components.list": return only(p, ["vault"]) && str(p.vault, 120);
     case "home.addVault": case "home.dismissVault": return only(p, ["hub", "vault"]) && str(p.hub, 500) && str(p.vault, 120);
     case "home.pin": return only(p, ["vault", "noteId", "on"]) && str(p.vault, 120) && str(p.noteId) && typeof p.on === "boolean";

@@ -413,7 +413,8 @@ never mixes them: the relay list (`entries`) is what the fallback listener reads
   play?}`; a 404, 405 or 501 is an older hub and is said nowhere): `{kind: "hub", origin, gateway:
   "<origin>/account/push/", account_id, name, detail_ceiling: "preview", vapid, key_id, device_id?}`. Its routes go from
   the web side with the vault's own sign-in (as vault/words.ts): `POST /account/push/devices` `{endpoint, keys, key_id,
-  platform: "android", label, visible_only: 0, detail}` → `{id, expires_at}`, `DELETE /account/push/devices/<id>`, and
+  platform: "android", label, visible_only: 0, detail}` (from a browser `platform: "web"`, `visible_only: 1`: Browser,
+  below) → `{id, expires_at}`, `DELETE /account/push/devices/<id>`, and
   `POST /account/push/devices/<id>/test`. The device id is kept on the device (`parachute.push.hubs.v1`). `account_id`
   is the key response's when it names one, else the person's key. **To settle with core:** which id a home's pushes
   carry as `to`.
@@ -447,6 +448,19 @@ raises a native toast for each new one (src-tauri/src/toast.rs: `org.freedesktop
 none yet on a Mac or Windows), shaped by this device's detail, closed when `read_at` lands from any device; a click
 brings the window forward and opens the target. The desktop registers with no hub for these. Doors' counts still show
 on the bar and in the Inbox's *Elsewhere* line; `notify_set` stays Android only.
+
+**Browser and Home Screen** (T-668 3.2). In a browser (not the app), This device has **Turn on notifications on this
+device** (services/webPush.ts): a tap asks the browser's permission, subscribes the page's service worker (public/sw.js)
+with the home's VAPID key, and registers that subscription at each home that shares the key as above, `platform: "web"`,
+`visible_only: 1`, so the home sends declarative Web Push (`shapeWebPush`): no silent kinds, the browser decrypts it
+(RFC 8291) and the worker shows it, held again to the device's detail. A subscription holds one VAPID key: homes with
+another are said skipped. A tap focuses an open Parachute tab, which goes there in the app (no page load), else opens
+one; only an address on the app's own origin, never one a push names elsewhere. **Turn off**, and signing out of the
+last vault on a home, take the device off there and drop the subscription. On an iPhone, Safari offers push only to a
+page added to the Home Screen; the screen says so. The same worker keeps the app's own page and build files for an
+offline reload (docs/HOSTING.md). Not yet: Safari's declarative pushes (`mutable`) bypass the worker, so there only the
+detail registered at the home applies; and a browser that renews its subscription is registered again only when the
+app next opens (a worker can't sign in to the home).
 
 **Order (Aaron, 11-17: GrapheneOS first).** Built and proven now: UnifiedPush through ntfy against our own ntfy, and
 the app's own connection. Later, each one more sender in the gateway (`services/push-gateway/src/push.ts` sends to a
