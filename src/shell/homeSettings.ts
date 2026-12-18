@@ -42,7 +42,7 @@ import { parsePick, sortPick, type VaultRef } from "../applet/vaultPick";
 import { madeByOwnAi } from "./ownAi";
 import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
-import { adjacent, ANY_HUB, barEntryOf, barNames, entryKey, groupNameOf, groupsOf, recordOf, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, MAX_GROUPS, MAX_PLACES, NAMES, newerBundle, offersOwn, oldChoiceOver, openBundle, SETUP_FOLDERS, spotsOf, startingBundle, type AppPlace, type BarEntry, type BarGroup, type Bundle, type SetupNames, type Spot } from "./bundles";
+import { adjacent, ANY_HUB, barEntryOf, barNames, entryKey, groupNameOf, groupsOf, recordOf, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, MAX_GROUP_PLACES, MAX_GROUPS, MAX_PLACES, NAMES, newerBundle, offersOwn, oldChoiceOver, openBundle, SETUP_FOLDERS, spotsOf, startingBundle, withGroupsNeed, type AppPlace, type BarEntry, type BarGroup, type Bundle, type SetupNames, type Spot } from "./bundles";
 import { fromV34 } from "../vault/builtins";
 import { canWrite } from "../vault/writeAsk";
 
@@ -148,7 +148,8 @@ function findLive(p: Place): Found | null {
 /** Read the applets of every vault the choices name (once each), so `find` can answer. */
 export async function readPlaces(s: Settings): Promise<void> {
   const recs = new Map<string, VaultRecord>();
-  for (const p of [...applets(s.bar), ...(s.start ? [s.start] : [])]) { const r = vaultFor(p); if (r && appletsNow(r.key)?.state !== "ok") recs.set(r.key, r); }
+  const grouped = (s.groups ?? []).flatMap((g) => applets(g.places));
+  for (const p of [...applets(s.bar), ...(s.start ? [s.start] : []), ...grouped]) { const r = vaultFor(p); if (r && appletsNow(r.key)?.state !== "ok") recs.set(r.key, r); }
   await Promise.all([...recs.values()].map((r) => refreshApplets(r)));
 }
 
@@ -292,7 +293,8 @@ export async function readSettings(): Promise<void> {
     const before = was?.vault === home.key ? was.found : {};
     const found: Record<string, Found> = {};
     const eff = effective(settings, parseBundles(apps));
-    for (const p of [...applets(settings.bar), ...(settings.start ? [settings.start] : []), ...applets(eff.bar), ...(eff.start ? [eff.start] : [])]) {
+    const grouped = (eff.groups ?? []).flatMap((g) => applets(g.places));
+    for (const p of [...applets(settings.bar), ...(settings.start ? [settings.start] : []), ...applets(eff.bar), ...(eff.start ? [eff.start] : []), ...grouped]) {
       const rec = vaultFor(p);
       const f = rec && appletsNow(rec.key)?.state === "ok" ? findLive(p) : before[keyOf(p)];
       if (f) found[keyOf(p)] = f;
@@ -411,17 +413,26 @@ export const moveSpot = (ref: SpotRef, by: -1 | 1) => changeChoices((r) => {
 });
 /** Move a place left or right on the bar as drawn (with a group it is in, the group moves). */
 export const move = (p: Place, by: -1 | 1) => { const f = find(p); return moveSpot({ key: f ? `${f.vault}|${f.noteId}` : entryKey(p) }, by); };
-/** Move a group's member up or down among its members (its order on the bar). */
+/** Move a group's member up or down among its members on the bar (keeps its order in the group aligned too). */
 export const moveMember = (ref: GroupRef, key: string, by: -1 | 1) => changeChoices((r) => {
   const group = groupAt(r, ref);
   const sp = rawSpots(r).find((x) => x.kind === "group" && x.index === group);
   if (!sp || sp.kind !== "group") return r;
   const k = sp.members.findIndex((d) => d.key === key);
   if (k < 0 || k + by < 0 || k + by >= sp.members.length) return r;
-  const i = sp.members[k].i, j = sp.members[k + by].i;
+  const a = sp.members[k], b = sp.members[k + by];
   const bar = [...r.bar];
-  [bar[i], bar[j]] = [bar[j], bar[i]];
-  return { ...r, bar };
+  [bar[a.i], bar[b.i]] = [bar[b.i], bar[a.i]];
+  const g = r.groups[group];
+  const pa = g.places.findIndex((p) => groupKey(p) === a.key);
+  const pb = g.places.findIndex((p) => groupKey(p) === b.key);
+  const groups = pa >= 0 && pb >= 0 ? r.groups.map((x, idx) => {
+    if (idx !== group) return x;
+    const places = [...x.places];
+    [places[pa], places[pb]] = [places[pb], places[pa]];
+    return { ...x, places };
+  }) : r.groups;
+  return { ...r, bar, groups };
 });
 const notIn = (groups: readonly BarGroup[], key: string) => groups.map((g) => ({ ...g, places: g.places.filter((p) => groupKey(p) !== key) }));
 /** Group a place with an existing group, or with another place on the bar as a new group named `name` (the first
@@ -435,7 +446,7 @@ export const groupWith = (key: string, to: { group: GroupRef } | { key: string; 
   if ("group" in to) {
     const at = groupAt(r, to.group);
     const g = groups[at];
-    if (g.places.length >= MAX_PLACES) throw new Error(`A group holds ${MAX_PLACES} places.`);
+    if (g.places.length >= MAX_GROUP_PLACES) throw new Error(`A group holds ${MAX_GROUP_PLACES} applets.`);
     groups = groups.map((x, i) => (i === at ? { ...x, places: [...x.places, entry(me.i)] } : x));
   } else {
     const other = drawn.find((d) => d.key === to.key);
@@ -456,14 +467,14 @@ export const renameGroup = (ref: GroupRef, name: string) => changeChoices((r) =>
   const group = groupAt(r, ref);
   return { ...r, groups: r.groups.map((g, i) => (i === group ? { ...g, name: n } : g)) };
 });
-/** Ungroup: its places stay on the bar, in their order, each a spot of its own. */
+/** Ungroup: its places stay on the bar and in Applets, each on its own. */
 export const ungroup = (ref: GroupRef) => changeChoices((r) => { const group = groupAt(r, ref); return { ...r, groups: r.groups.filter((_, i) => i !== group) }; });
 /** Take a place out of its group: it stays on the bar, right after the group. */
 export const takeOut = (ref: GroupRef, key: string) => changeChoices((r) => {
   const group = groupAt(r, ref);
   const sp = rawSpots(r).find((x) => x.kind === "group" && x.index === group);
   const g = r.groups[group];
-  if (!g || !sp || sp.kind !== "group") return { ...r, groups: notIn(r.groups, key) };
+  if (!g || !sp || sp.kind !== "group") return { ...r, groups: notIn(r.groups, key).filter((x) => x.places.length > 0) };
   const me = sp.members.find((d) => d.key === key);
   const groups = notIn(r.groups, key).filter((x) => x.places.length > 0);
   if (!me) return { ...r, groups };
@@ -472,6 +483,133 @@ export const takeOut = (ref: GroupRef, key: string) => changeChoices((r) => {
   if (last < me.i) return { ...r, groups };
   const bar = r.bar.filter((_, i) => i !== me.i);
   bar.splice(last, 0, r.bar[me.i]);
+  return { ...r, bar, groups };
+});
+/** Resolve a group entry to an applet this device holds (vault key + noteId), including Parachute's own when offered. */
+export function resolveGroupEntry(e: BarEntry, bundle: Pick<Bundle, "look" | "parachute" | "own"> = openBundleNow(), home: VaultRecord | null = homeVault()): { vault: string; noteId: string } | null {
+  if (isAppPlace(e)) {
+    if (!home) return null;
+    if ("shipped" in e) return offersOwn(bundle, e.shipped) ? { vault: home.key, noteId: officialId(e.shipped) } : null;
+    if (e.screen === "home") return homeFace(bundle).vault ? { vault: home.key, noteId: officialId(SIMPLE_HOME) } : null;
+    return null;
+  }
+  const f = find(e);
+  return f && !f.sub ? { vault: f.vault, noteId: f.noteId } : null;
+}
+/** Whether a group entry refers to this applet on this device (matches both Place and Parachute's own AppPlace). */
+const entryMatchesApplet = (e: BarEntry, vault: string, noteId: string): boolean => {
+  const r = resolveGroupEntry(e);
+  return !!r && r.vault === vault && r.noteId === noteId;
+};
+/** The open setup's groups, resolved to the applets this device holds (deduped across groups, first group wins). */
+export function resolvedGroupsNow(s: Settings = effective(settingsNow(), bundlesNow()), bundle: Bundle = openBundleNow()): { index: number; name: string; glyph?: string; places: { vault: string; noteId: string }[] }[] {
+  const home = homeVault();
+  const seen = new Set<string>();
+  return (s.groups ?? []).map((g, index) => {
+    const places: { vault: string; noteId: string }[] = [];
+    for (const e of g.places) {
+      const r = resolveGroupEntry(e, bundle, home);
+      if (!r) continue;
+      const k = `${r.vault}|${r.noteId}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      places.push(r);
+    }
+    return { index, name: g.name, ...(g.glyph ? { glyph: g.glyph } : {}), places };
+  });
+}
+/** How a group stores an applet: its existing AppPlace on the bar when it is one (e.g. Vault as `{ screen: "home" }`),
+ *  otherwise its Place across any vault. */
+async function groupEntryFor(vault: string, noteId: string): Promise<BarEntry> {
+  const bar = effective(settingsNow(), bundlesNow()).bar;
+  const own = bar.find((e): e is AppPlace => isAppPlace(e) && entryMatchesApplet(e, vault, noteId));
+  return own ?? appletPlace(vault, noteId);
+}
+/** Create a new group across any vaults (T-777), moving the chosen applets out of any previous groups. */
+export async function createGroup(name: string, items: readonly { vault: string; noteId: string }[], glyph?: string): Promise<void> {
+  const n = groupNameOf(name);
+  if (!n) throw new Error("A group needs a name.");
+  const unique: { vault: string; noteId: string }[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const k = `${item.vault}|${item.noteId}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    unique.push(item);
+  }
+  if (!unique.length) throw new Error("Pick at least one applet for the group.");
+  if (unique.length > MAX_GROUP_PLACES) throw new Error(`A group holds ${MAX_GROUP_PLACES} applets.`);
+  const places = await Promise.all(unique.map((it) => groupEntryFor(it.vault, it.noteId)));
+  const cleanGlyph = glyph && line(glyph, 4) ? glyph : undefined;
+  await changeChoices((r) => {
+    const groups = r.groups
+      .map((g) => ({ ...g, places: g.places.filter((p) => !unique.some((it) => entryMatchesApplet(p, it.vault, it.noteId))) }))
+      .filter((g) => g.places.length > 0);
+    if (groups.length >= MAX_GROUPS) throw new Error(`A setup holds ${MAX_GROUPS} groups: ungroup one first.`);
+    return { ...r, groups: [...groups, { name: n, ...(cleanGlyph ? { glyph: cleanGlyph } : {}), places }] };
+  });
+}
+/** Add an applet from any vault to an existing group (moves it out of any previous group). */
+export async function addToGroup(ref: GroupRef, vault: string, noteId: string): Promise<void> {
+  const place = await groupEntryFor(vault, noteId);
+  await changeChoices((r) => {
+    const at = groupAt(r, ref);
+    if (r.groups[at].places.some((p) => entryMatchesApplet(p, vault, noteId))) return r;
+    if (r.groups[at].places.length >= MAX_GROUP_PLACES) throw new Error(`A group holds ${MAX_GROUP_PLACES} applets.`);
+    const groups = r.groups
+      .map((g, i) => (i === at
+        ? { ...g, places: [...g.places, place] }
+        : { ...g, places: g.places.filter((p) => !entryMatchesApplet(p, vault, noteId)) }))
+      .filter((g) => g.places.length > 0);
+    return { ...r, groups };
+  });
+}
+/** Remove an applet from its group (keeps it in Applets and, if pinned, on the bar right after the group). */
+export const removeFromGroup = (ref: GroupRef, vault: string, noteId: string) => changeChoices((r) => {
+  const group = groupAt(r, ref);
+  const g = r.groups[group];
+  const hit = g.places.find((p) => entryMatchesApplet(p, vault, noteId));
+  if (!hit) return r;
+  const hitKey = groupKey(hit);
+  const sp = rawSpots(r).find((x) => x.kind === "group" && x.index === group);
+  const groups = r.groups
+    .map((x, i) => (i === group ? { ...x, places: x.places.filter((p) => !entryMatchesApplet(p, vault, noteId)) } : x))
+    .filter((x) => x.places.length > 0);
+  if (!sp || sp.kind !== "group") return { ...r, groups };
+  const me = sp.members.find((d) => d.key === hitKey);
+  if (!me) return { ...r, groups };
+  const last = Math.max(...sp.members.filter((d) => d.key !== hitKey).map((d) => d.i), -1);
+  if (last < me.i) return { ...r, groups };
+  const bar = r.bar.filter((_, i) => i !== me.i);
+  bar.splice(last, 0, r.bar[me.i]);
+  return { ...r, bar, groups };
+});
+/** Move a group up or down in the setup's list of groups (changes its order in Applets and Settings). */
+export const moveGroup = (ref: GroupRef, by: -1 | 1) => changeChoices((r) => {
+  const i = groupAt(r, ref);
+  const j = i + by;
+  if (j < 0 || j >= r.groups.length) return r;
+  const groups = [...r.groups];
+  [groups[i], groups[j]] = [groups[j], groups[i]];
+  return { ...r, groups };
+});
+/** Move an applet up or down inside its group (moves past its visible neighbour; keeps bar order aligned if both are pinned). */
+export const moveGroupMember = (ref: GroupRef, vault: string, noteId: string, by: -1 | 1) => changeChoices((r) => {
+  const group = groupAt(r, ref);
+  const g = r.groups[group];
+  const visible = g.places.flatMap((p, idx) => (resolveGroupEntry(p) ? [idx] : []));
+  const pos = visible.findIndex((idx) => entryMatchesApplet(g.places[idx], vault, noteId));
+  if (pos < 0 || pos + by < 0 || pos + by >= visible.length) return r;
+  const ia = visible[pos], ib = visible[pos + by];
+  const places = [...g.places];
+  [places[ia], places[ib]] = [places[ib], places[ia]];
+  const groups = r.groups.map((x, idx) => (idx === group ? { ...x, places } : x));
+  const drawn = drawnRaw(r);
+  const ka = groupKey(g.places[ia]), kb = groupKey(g.places[ib]);
+  const da = drawn.find((d) => d.key === ka), db = drawn.find((d) => d.key === kb);
+  if (!da || !db) return { ...r, groups };
+  const bar = [...r.bar];
+  [bar[da.i], bar[db.i]] = [bar[db.i], bar[da.i]];
   return { ...r, bar, groups };
 });
 /** Put a Parachute on the person's list (after a sign-in to it), unless it is there; or take it off. No bundle is
@@ -853,6 +991,15 @@ const targetExists = (e: unknown) => {
   return x?.status === 409 || x?.name === "VaultConflictError" || x?.name === "VaultTargetExistsError" || /already exists|failed \(409\)/.test(String(x?.message ?? e));
 };
 
+/** A group's applet that its vault, read in full on this device now, no longer has (not one of Parachute's own, which
+ *  the setup may offer again; not one that can't be read just now, nor one a read left out without saying which). */
+const goneApplet = (e: BarEntry): boolean => {
+  if (isAppPlace(e) || officialOf(e.applet) || officialNowOf(e.applet)) return false;
+  const r = vaultFor(e), a = r ? appletsNow(r.key) : undefined;
+  if (a?.state !== "ok" || a.found.skipped > 0) return false;
+  const named = (x: { noteId: string; path: string }) => x.noteId === e.applet || stripExt(x.path) === stripExt(e.applet);
+  return !a.found.entries.some(named) && !a.found.unreadable.some(named);
+};
 /** A change to the bar or the home: to the open bundle's record, made the first time from what the person has now (a
  *  default's start of a bar, then the settings note's pins and home). The settings note's own are left as they were. */
 async function changeChoices(f: (raw: Raw) => Raw, again = true): Promise<void> {
@@ -861,13 +1008,14 @@ async function changeChoices(f: (raw: Raw) => Raw, again = true): Promise<void> 
   const e = effective(settingsNow(), bundlesNow());
   await changeBundle((was) => {
     const r = f({ bar: Array.isArray(was.bar) ? was.bar : e.bar, start: was.start === undefined ? e.start : was.start, groups: groupsOf(was.groups) });
-    // a group's members kept together after its first (bundles.ts adjacent), and a group none of the bar's places is in
-    // left out
-    const bar = r.groups.length ? adjacent(r.bar, r.groups, rawKey, groupKey) : r.bar;
-    const onBar = new Set(bar.map(rawKey).filter((k): k is string => k !== null));
-    const groups = r.groups.map((g) => ({ ...g, places: g.places.filter((p) => { const k = groupKey(p); return k !== null && onBar.has(k); }) })).filter((g) => g.places.length > 0);
+    // groups hold applets across all vaults (including unpinned ones, T-777); on the bar, each group's pinned members
+    // are kept together after its first (bundles.ts adjacent)
+    // (an applet gone from a vault this device has read leaves its groups: nothing would show it, and it held a place)
+    const groups = r.groups.map((g) => ({ ...g, places: g.places.filter((p) => !goneApplet(p)) })).filter((g) => g.places.length > 0);
+    const bar = groups.length ? adjacent(r.bar, groups, rawKey, groupKey) : r.bar;
+    const onBar = new Set(bar.map(rawKey));
     const { groups: _was, ...rest } = was;
-    return { ...rest, bar, start: r.start ?? null, ...(groups.length ? { groups } : {}) };
+    return withGroupsNeed({ ...rest, bar, start: r.start ?? null, ...(groups.length ? { groups } : {}) }, groups, (p) => onBar.has(groupKey(p)));
   }, homeVault(), again);
   await readSettings();
 }

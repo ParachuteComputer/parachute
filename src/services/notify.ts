@@ -216,10 +216,12 @@ export async function sendTest(s: Sender, detail: Detail): Promise<TestOutcome> 
 }
 
 let running: Promise<void> | null = null;
-/** Hand the list to the native side, then bring the gateways in line (the app on a device only). A second call while
- *  one runs waits for it, then runs. */
+/** Hand the list to the native side, then bring the gateways in line (or renew browser Web Push when already turned on).
+ *  A second call while one runs waits for it, then runs. */
 export function syncNotify(): Promise<void> {
-  if (!inShell()) return Promise.resolve();
+  if (!inShell()) {
+    return import("./webPush").then((w) => w.syncWebPush()).catch(() => {});
+  }
   const go = async () => {
     const failed: NotifyOutcome["failed"] = [];
     let read: Awaited<ReturnType<typeof notifyEntries>> | null = null;
@@ -292,11 +294,20 @@ export async function unregisterVaultNotifications(
 ): Promise<void> {
   const f = opts?.fetch ?? hubFetch;
   if (scope.isLastOwnedVaultOnHub) {
-    const kept = hubsKept();
-    const hit = kept.find((k) => k.origin === scope.origin);
-    if (hit) {
-      await f(rec, `/account/push/devices/${encodeURIComponent(hit.id)}`, { method: "DELETE" }).catch(() => null);
-      keepHubs(kept.filter((k) => k.origin !== scope.origin));
+    const off = async () => {
+      const hit = hubsKept().find((k) => k.origin === scope.origin);
+      if (hit) await f(rec, `/account/push/devices/${encodeURIComponent(hit.id)}`, { method: "DELETE" }).catch(() => null);
+      return true;
+    };
+    if (inShell()) {
+      const kept = hubsKept();
+      if (kept.some((k) => k.origin === scope.origin)) { await off(); keepHubs(kept.filter((k) => k.origin !== scope.origin)); }
+    } else {
+      // a browser: in turn with its push syncs (webPush.ts), and its subscription goes with the last hub; without that
+      // module (a build gone from the host) the hub is still told
+      const w = await import("./webPush").catch(() => null);
+      if (w) await w.forgetWebPushHub(scope.origin, off);
+      else { await off(); keepHubs(hubsKept().filter((k) => k.origin !== scope.origin)); }
     }
   }
   const call = opts?.invoke ?? (inShell()

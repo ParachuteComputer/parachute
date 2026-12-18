@@ -180,3 +180,107 @@ test("a page that gains its first embed while kept starts again, drawn at its co
     await api(hubState(), "DELETE", `notes/${comp.id}`).catch(() => {});
   }
 });
+
+// T-685: hiding a kept applet with data-kept-hidden + visibility: hidden (instead of display: none) preserves inner
+// overflow-y: auto scrollTop across tab switches (both partway and at the bottom, on mobile and desktop layouts),
+// while clearing focus on hide and blocking clicks / tappingIn / onScreen while hidden.
+test("a kept applet retains inner overflow-y scrollTop across tab switches, clears focus on hide, and blocks hidden taps", async ({ page }) => {
+  const SCROLL_CODE = `import { useEffect, useState } from "react";
+import { app, onShown } from "parachute";
+export default function ChatScroll() {
+  const [seen, setSeen] = useState<string[]>([]);
+  const [clicks, setClicks] = useState(0);
+  useEffect(() => onShown((on: boolean) => {
+    setSeen((s) => [...s, on ? "shown" : "hidden"]);
+    if (!on) Promise.resolve(app.open("/v/x/a/y")).then((r: unknown) => setSeen((s) => [...s, "open:" + String(r)]), () => setSeen((s) => [...s, "open:refused"]));
+  }), []);
+  return (
+    <main style={{ display: "flex", flexDirection: "column", height: "100vh", margin: 0 }}>
+      <p id="seen">{seen.join(",")}</p>
+      <p id="clicks">{clicks}</p>
+      <button id="tap-me" type="button" onClick={() => setClicks((c) => c + 1)}>Tap me</button>
+      <div id="scroller" style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
+        {Array.from({ length: 60 }, (_, i) => <p key={i} style={{ margin: "12px 0", lineHeight: "28px" }}>Message {i} — long enough to wrap and scroll cleanly in a chat view.</p>)}
+      </div>
+      <input id="composer" aria-label="Message" />
+    </main>
+  );
+}
+`;
+  const note = await record(hubState(), "create", {
+    path: "Applets/Chat scroll", extension: "tsx", tags: ["applet"], body: SCROLL_CODE,
+    fields: { applet: { contract: 2, id: "chat-scroll", name: "Chat scroll", glyph: "◇", note: "scroll test", access: [] }, app: ["open"] },
+  });
+  try {
+    await page.goto(`/v/${VAULT}?with=vault`);
+    await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Chat scroll/ }).click();
+    await page.getByRole("button", { name: "Allow" }).click();
+    const app = frame(page);
+    const scroller = app.locator("#scroller");
+    await expect(scroller).toBeVisible();
+
+    // Scroll partway down and focus an input inside the iframe
+    await scroller.evaluate((el) => { el.scrollTop = 420; });
+    const midBefore = await scroller.evaluate((el) => el.scrollTop);
+    expect(Math.abs(midBefore - 420)).toBeLessThanOrEqual(1);
+    await app.locator("#composer").focus();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+
+    // Switch away to Settings via the bar
+    await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+
+    // Security & layout invariants while hidden:
+    // 1. Focus cleared out of the hidden iframe
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("IFRAME");
+    // 2. Hidden via data-kept-hidden + visibility: hidden + inert (not display: none)
+    const hiddenState = await page.evaluate(() => {
+      const slot = document.querySelector<HTMLElement>(".kept-applet")!;
+      const cs = getComputedStyle(slot);
+      return {
+        hasHiddenAttr: slot.hasAttribute("hidden"),
+        hasKeptHidden: slot.hasAttribute("data-kept-hidden"),
+        ariaHidden: slot.getAttribute("aria-hidden"),
+        inert: slot.hasAttribute("inert") || (slot as HTMLElement & { inert?: boolean }).inert === true,
+        display: cs.display,
+        visibility: cs.visibility,
+        pointerEvents: cs.pointerEvents,
+      };
+    });
+    expect(hiddenState).toEqual({
+      hasHiddenAttr: false,
+      hasKeptHidden: true,
+      ariaHidden: "true",
+      inert: true,
+      display: "block",
+      visibility: "hidden",
+      pointerEvents: "none",
+    });
+    await expect(page.locator("iframe.applet-frame")).toBeHidden();
+
+    // Switch back: exact mid-scroll preserved, hidden app.open() refused (onScreen/tappingIn=false), no leaked clicks
+    await page.goBack();
+    await expect(scroller).toBeVisible();
+    const midAfter = await scroller.evaluate((el) => el.scrollTop);
+    expect(Math.abs(midAfter - midBefore)).toBeLessThanOrEqual(1);
+    await expect(app.locator("#seen")).toHaveText("hidden,open:false,shown");
+    await expect(app.locator("#clicks")).toHaveText("0");
+
+    // Now scroll all the way to the bottom and verify across a tab switch on mobile and desktop sidebar layouts
+    for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(vp);
+      const bottomBefore = await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+      expect(bottomBefore).toBeGreaterThan(200);
+      await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+      await expect(page).toHaveURL(/\/settings$/);
+      // Hidden kept applet never causes horizontal page overflow
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      await page.goBack();
+      await expect(scroller).toBeVisible();
+      const bottomAfter = await scroller.evaluate((el) => el.scrollTop);
+      expect(Math.abs(bottomAfter - bottomBefore)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});
+  }
+});

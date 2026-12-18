@@ -211,4 +211,25 @@ describe("the shell's approval sheet", () => {
     await expect(s().shell.approve(ask)).resolves.toBe("busy");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("refuses taps and sheets while inside a [data-kept-hidden] container even with non-empty client rects (T-685)", async () => {
+    const wrap = document.createElement("div");
+    wrap.className = "kept-applet";
+    wrap.setAttribute("data-kept-hidden", "");
+    document.body.append(wrap);
+    wrap.append(frame);
+    frame.getClientRects = () => [{}] as unknown as DOMRectList;
+    tapped();
+    try {
+      const s = mount();
+      expect(s().shell.tap()).toBe(false);
+      await expect(s().shell.approve(ask)).resolves.toBe("busy");
+      await expect(s().shell.secret({ requester: "Uni", rid: "r", name: "n", label: "l", purpose: "", store: "s", keep_days: 1, expires: 0 })).resolves.toBeNull();
+      await expect(s().confirm({ title: "t", body: "b", act: "Publish" })).resolves.toBe("no");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      document.body.append(frame);
+      wrap.remove();
+    }
+  });
 });

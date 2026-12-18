@@ -27,7 +27,7 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
  *  the update or recording line), or the screen's bottom inset where nothing is: negative where the frame runs under. */
 const gap = (page: Page, insetBottom: number) => page.evaluate((inset) => {
   const h = window.innerHeight, w = window.innerWidth;
-  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0);
+  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0 && !el.closest("[data-kept-hidden], [hidden]"));
   if (!frame) return NaN;
   const tops = [...document.querySelectorAll<HTMLElement>(".home-bar, .update-line")].map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0 && r.width > w / 2 && r.top > h / 2).map((r) => r.top);
@@ -36,7 +36,7 @@ const gap = (page: Page, insetBottom: number) => page.evaluate((inset) => {
 
 /** How far the frame's height is over its least, min(150px, 40% of the screen): never under it. */
 const tall = (page: Page) => page.evaluate(() => {
-  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0);
+  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0 && !el.closest("[data-kept-hidden], [hidden]"));
   return frame ? frame.getBoundingClientRect().height - Math.min(150, window.innerHeight * 0.4) : NaN;
 });
 
@@ -115,7 +115,7 @@ test("an open applet's frame never falls to nothing under lines that outgrow a s
   await page.setViewportSize({ width: 844, height: 195 });
   await page.evaluate(() => {
     document.documentElement.classList.add("keyboard-up");
-    const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame")].find((el) => el.getClientRects().length > 0)!;
+    const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame")].find((el) => el.getClientRects().length > 0 && !el.closest("[data-kept-hidden], [hidden]"))!;
     for (let i = 0; i < 3; i++) { const line = document.createElement("p"); line.className = "pick-line"; line.textContent = `A line above the frame ${i + 1}`; frame.before(line); }
   });
   await footLine(page, true);

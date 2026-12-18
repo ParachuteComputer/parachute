@@ -12,8 +12,13 @@ describe("Glyph", () => {
       expect(container.textContent, g).toBe("");
     }
   });
-  it("takes the character with its text selector too", () => {
+  it("takes the character with its text or emoji selector too, and draws Cook (♨) as a crisp line icon", () => {
     expect(render(<Glyph g={"▦︎"} />).container.querySelector("svg")).not.toBeNull();
+    for (const cook of ["♨", "♨\uFE0E", "♨\uFE0F"]) {
+      const { container } = render(<Glyph g={cook} />);
+      expect(container.querySelector("svg[aria-hidden='true']"), cook).not.toBeNull();
+      expect(container.textContent, cook).toBe("");
+    }
   });
   it("shows any other applet's character as text, never an emoji", () => {
     const { container } = render(<Glyph g="◇" />);
