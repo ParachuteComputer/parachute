@@ -1353,6 +1353,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
         ...(baseRev ? { if_body_rev: baseRev } : {}),
       });
       kept.current = text; queuedRef.current = true;
+      if (given === null) clearNewDraft(text);
       const cur = rRef.current;
       if (cur) {
         // keep base updatedAt / body_rev on rRef so any further offline edit uses the same base
@@ -1386,6 +1387,8 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
         ++seq.current; shownRef.current = n; rRef.current = n;
         if (!gone.current) setR(n);
         onSaved?.(n);
+        // (a new note left with more written while it was being made: the draft held those words, and the vault has them now)
+        if (given === null) clearNewDraft(text);
       }
       // (the vault has these words: the device's copy goes, or, with more written since, it is over the version now)
       if (!gone.current) { setState("saved"); const now = editingRef.current; if (text === now) setDraft(null); else if (idRef.current && now !== null) setDraft({ text: now, at: rRef.current?.updatedAt ?? null, bodyRev: rRef.current?.body_rev ?? null }); }
@@ -1405,8 +1408,12 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       }
       // (left meanwhile: the words as they were when the person left, not as this save began with them)
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
-      // (a new note not made: its words are kept on this device, in the next new note)
-      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : "Your new note isn't saved yet: its words come back in your next new note.", idRef.current ? { error: true } : undefined); }
+      // (a new note not made, its words still the device's draft: they come back in the next new note)
+      else if (gone.current) {
+        let held = false;
+        if (!idRef.current) setNewDraft((was) => { held = was === (editingRef.current ?? text); return was; });
+        if (!/not_confirmed/.test(m)) toast(held ? "Your new note isn't saved yet: its words come back in your next new note." : `Your last words weren't kept: ${plainSaid(e)}`, { error: true });
+      }
       else if (/not_confirmed|needs_tap/.test(m)) { setState(""); quiet(e, "Not saved"); }
       else { setWhy(plainSaid(e)); setState("failed"); }
       return false;

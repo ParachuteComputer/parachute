@@ -261,6 +261,23 @@ describe("A new note's words, offline", () => {
     await act(async () => { finishFirst(rec("r-first", "Notes/First thought", "First thought", 0)); });
     expect(saved.get("draft:home:new")).toBe("Second thought");
   }, 20_000);
+
+  it("a note left while its first save is on its way, with more written meanwhile: once the vault has it all, no draft is left", async () => {
+    let finish!: (r: R) => void;
+    vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((res) => { finish = res; }));
+    vaults.update.mockReset().mockImplementation(async (_k: string, id: string, o: { body: string }) => ({ ...rec(id, "Notes/Meeting", o.body, 0) }));
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    const box = await screen.findByLabelText("The note's words");
+    fireEvent.change(box, { target: { value: "Meeting\n" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+    fireEvent.change(box, { target: { value: "Meeting\nmore" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Meeting\nmore"));
+    cleanup();
+    await act(async () => { finish(rec("r-m", "Notes/Meeting", "Meeting\n", 0)); });
+    await waitFor(() => expect(vaults.update).toHaveBeenCalledWith("home", "r-m", expect.objectContaining({ body: "Meeting\nmore" })));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+  }, 20_000);
 });
 
 describe("A type's records on a phone", () => {
