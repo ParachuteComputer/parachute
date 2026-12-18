@@ -3,7 +3,7 @@
 // Make your key, Back up and Use an existing key as a person does. The same commands as key.rs, with its rules: one
 // key per device; the recovery key shows without the unlock only in the backup step within 10 minutes of the key being
 // made here; otherwise this
-// device's passcode when it keeps one (e2eNative's levels), then the unlock (`window.__parachuteE2EUnlock = "pass"`).
+// device's Parachute PIN when it keeps one (e2eNative's levels), then the unlock (with Confirm with the PIN, the PIN alone) (`window.__parachuteE2EUnlock = "pass"`).
 // Compiled in only when the build sets VITE_E2E_SIGNER=1 (key.ts), and CI checks the app's bundle has no trace of it
 // (scripts/no-test-signer.sh).
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
@@ -18,6 +18,9 @@ const read = (): Kept | null => { try { return JSON.parse(sessionStorage.getItem
 const write = (k: Kept | null) => { if (k) sessionStorage.setItem(KEPT, JSON.stringify(k)); else sessionStorage.removeItem(KEPT); };
 const info = (k: Kept) => ({ npub: npubEncode(getPublicKey(bytes(k.hex))) });
 const no = (code: string, message: string) => ({ code, message });
+
+/** e2eNative's levels for this tab: the Parachute PIN kept, and what confirms here. */
+const levelsKept = (): { passcode: string | null; confirm?: string } => { try { return (JSON.parse(sessionStorage.getItem("parachute.e2e.levels") ?? "null") as { passcode: string | null; confirm?: string } | null) ?? { passcode: null }; } catch { return { passcode: null }; } };
 
 /** The test device's key (64 hex), for its signer (native.ts). */
 export const storedKey = () => read()?.hex ?? null;
@@ -41,16 +44,28 @@ export async function e2eKeyCommand(cmd: string, args: Record<string, unknown> =
       if (!h) throw "That isn't a recovery key. Check you copied all of it.";
       return install(h, null);
     }
-    case "key_forget": write(null); return null;
+    // key.rs `key_forget`: what confirms here first (e2eNative's levels: the PIN when kept, then the unlock; with Confirm
+    // with the PIN, the PIN alone)
+    case "key_forget": {
+      const lv = levelsKept();
+      if (lv.passcode !== null && args.passcode !== lv.passcode) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+      if (lv.confirm !== "pin") {
+        const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
+        (w.__parachuteE2EUnlocks ??= []).push("remove key");
+        if (w.__parachuteE2EUnlock !== "pass") throw no("unlock", "The device unlock was cancelled, so your key stays.");
+      }
+      write(null); return null;
+    }
     case "key_backup": {
       if (!k) throw no("no_key", "This device has no key.");
       if (args.step !== true || k.made === null || Date.now() - k.made >= FRESH_MS) {
-        let passcode: string | null = null;
-        try { passcode = (JSON.parse(sessionStorage.getItem("parachute.e2e.levels") ?? "null") as { passcode?: string | null } | null)?.passcode ?? null; } catch { /* none */ }
-        if (passcode !== null && args.passcode !== passcode) throw no("passcode", args.passcode == null ? "Your passcode is needed for this." : "That passcode isn't it.");
-        const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
-        (w.__parachuteE2EUnlocks ??= []).push("key backup");
-        if (w.__parachuteE2EUnlock !== "pass") throw no("unlock", "The device unlock was cancelled, so nothing was shown.");
+        const lv = levelsKept();
+        if (lv.passcode !== null && args.passcode !== lv.passcode) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+        if (lv.confirm !== "pin") {
+          const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
+          (w.__parachuteE2EUnlocks ??= []).push("key backup");
+          if (w.__parachuteE2EUnlock !== "pass") throw no("unlock", "The device unlock was cancelled, so nothing was shown.");
+        }
       }
       return nsecEncode(bytes(k.hex));
     }

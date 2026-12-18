@@ -4,6 +4,7 @@
 // device sends it from the shell itself (`pairSendConfirm`): it never comes here. Only the
 // shell's own screens use this module; the frame and applets can't reach it (src/frame/boundary.test.ts,
 // src/key/keyBoundary.test.ts, and they have no bridge).
+import { withAppPin } from "../shell/pin";
 import { useSyncExternalStore } from "react";
 import { inShell } from "../vault/oauth";
 import { cleanVaultNames } from "../vault/address";
@@ -81,8 +82,10 @@ export async function createKey(): Promise<KeyInfo> {
   return k;
 }
 export const importKey = (secret: string) => changing<KeyInfo>("key_import", { secret });
-export const forgetKey = () => changing<void>("key_forget");
-/** The recovery key, for the person to keep: after this device's passcode (when it keeps one) and the device unlock,
+/** Remove the key from this device: what confirms here first (key.rs `key_forget`), the PIN on the app's sheet when
+ *  Rust asks for it. */
+export const forgetKey = () => withAppPin("Remove your key from this device", (passcode) => changing<void>("key_forget", { passcode }));
+/** The recovery key, for the person to keep: after this device's Parachute PIN (when it keeps one) and the device unlock,
  *  except right after the key was made here (key.rs `key_backup`). Show it, never keep it. */
 export const backupKey = (passcode: string | null, step = false) => invoke<string>("key_backup", { passcode, step });
 

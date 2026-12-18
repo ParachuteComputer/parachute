@@ -2,6 +2,7 @@
 // QR code); the other device scans or pastes it (Pair from another device, key/Pair.tsx); both show a 6-digit code; once
 // the person says they match and the device unlock passes, the shell sends the key itself, encrypted to the other device
 // (src-tauri/src/pairing.rs). This screen only ever sees the link, the code and the npub that went, never the key.
+import { PinField } from "../shell/pin";
 import { useEffect, useRef, useState } from "react";
 import { errorText, pairSendCancel, pairSendCode, pairSendConfirm, pairSendStart } from "./key";
 import { nativeNow } from "../services/native";
@@ -116,7 +117,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
         <p>Does the other device show this code?</p>
         <p className="sas" aria-label={`Code ${sas.split("").join(" ")}`}>{sas.slice(0, 3)} {sas.slice(3)}</p>
         <p className="quiet small">Send only if the codes are the same. The other device can then act as you.</p>
-        {passcodeKept && step === "code" && <label className="field"><span>Your passcode</span><input type="password" autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
+        {passcodeKept && step === "code" && <label className="field"><span>Your Parachute PIN</span><PinField value={passcode} onChange={setPasscode} label="Your Parachute PIN" /></label>}
         <button type="button" className="primary" disabled={step === "sending" || (passcodeKept && !passcode)} onClick={() => void send()}>{step === "sending" ? "Waiting for the other device…" : "The codes match: send my key"}</button>
         {step === "sending" && <p className="quiet small" role="status">Confirm the code on the other device too.</p>}
         {/* once the codes are confirmed the key may be on its way: Stop asks the shell to stop, and its answer (sent or

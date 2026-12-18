@@ -130,6 +130,11 @@ opt-level = 3
 [profile.release.package.opusic-sys]
 opt-level = 3
 
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))'.dependencies]
+# The clock since the device started (CLOCK_BOOTTIME; Apple's CLOCK_MONOTONIC), which times the Parachute PIN's waits
+# (pin.rs): one nothing in the app can set back. The version already in the lockfile.
+libc = "0.2"
+
 [dev-dependencies]
 # a mock app for the updater's dry run (updates.rs)
 tauri = { version = "=2.11.6", features = ["test"] }

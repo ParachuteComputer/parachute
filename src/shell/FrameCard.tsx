@@ -5,6 +5,7 @@
 // A frame reads every vault on the device, so on a device that holds the person's key Use it is a signed approval, as an
 // applet's Allow is (applet/approvalStore.ts): signed after the device unlock (and the passcode, when one is set), kept in
 // the main vault, and nothing runs when it can't be signed (T-721). The card says plainly that it can read all their vaults.
+import { PinField } from "./pin";
 import { useEffect, useState, type MouseEvent } from "react";
 import { Bar } from "../ui/Bar";
 import { fingerprint } from "../applet/grant";
@@ -26,7 +27,7 @@ export const FRAME_SCOPE = "parachute-frame:reads-every-vault:v1";
 
 /** Use it: on a device that holds the person's key, once the frame is known to run here (this record, this code, the
  *  gate open, its code compiles), sign the approval of this exact code; then allow it here. Nothing is allowed when it
- *  can't be signed (the unlock cancelled, a passcode wrong). */
+ *  can't be signed (the unlock cancelled, a PIN wrong). */
 export async function approveFrame(o: { vault: string; noteId: string; hash: string; passcode: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!(await signsHere())) return allowFrame(o.vault, o.noteId, o.hash);
   const home = homeVault();
@@ -75,7 +76,7 @@ export default function FrameCard({ vault, noteId, path, hash, changed }: { vaul
           ? <><strong>{approvedCodeLine(whereNow())}</strong> It never holds your sign-ins and can't allow an applet.</>
           : <><strong>Nothing else.</strong> It never holds your sign-ins, can't allow an applet, and can't reach the internet.</>}</p>
         <p className="grant-meta quiet">Code <code>{fingerprint(short)}</code></p>
-        {needsPasscode && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
+        {needsPasscode && <label className="line passcode-line"><span>Your Parachute PIN, to approve it</span> <PinField label="Your Parachute PIN" value={passcode} onChange={setPasscode} /></label>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="grant-actions">
           <button type="button" className="quiet-button" onClick={tap(() => declineFrame(vault, noteId, hash))}>Use the built-in frame</button>

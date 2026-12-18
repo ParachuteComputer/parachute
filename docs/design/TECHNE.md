@@ -113,7 +113,7 @@ signed, for any applet: default deny.
 | `read` | **Read what you see on Techne at techne.computer as you, and the circles you tick** | **`social.scenius.getProfile`**, `pub.techne.draft.query.listRecords`, `query.getRecords`, `query.countRecords`; in a circle ticked: **`social.scenius.listCirclePosts`**, `getCircleThread`, `listCircleProfiles` | on the card (Allow), circles ticked there |
 | `post` | Post as you in the circles you tick (and delete what it posted) | **`social.scenius.createCirclePost`**, **`social.scenius.deleteCirclePost`** (only a post this applet made: see Circles) | asked the first time |
 | `follow` | Follow people as you (anyone can see who you follow) | **`social.scenius.offerConnection`** | asked the first time |
-| `profile` | Change your Techne profile | `social.scenius.putProfile`, `putCircleProfile`, `deleteCircleProfile` | asked the first time; passcode each time, if set |
+| `profile` | Change your Techne profile | `social.scenius.putProfile`, `putCircleProfile`, `deleteCircleProfile` | asked the first time; Parachute PIN each time, if set |
 | `ask` | Post asks for help as you | `social.scenius.createAsk`, `deleteAsk` | asked the first time |
 | `private` | Keep its own private notes on Techne (its app space) | `permissioned.*` in its own space only | asked the first time |
 | `message` | Direct messages | none yet: Techne has no direct-message method (`list_methods` "message", 11-23) | |
@@ -124,7 +124,7 @@ tokens and phone holds, blocks, moderation and operator methods. Techne itself a
 program; the shell refuses all of them first.
 
 Only `read`, `post` and `follow` are in the spike. The rest are the plan; each needs its card words tested and, for
-`profile`'s passcode, a Rust gate keyed on the method (as `join` ops are keyed on a body field today).
+`profile`'s Parachute PIN, a Rust gate keyed on the method (as `join` ops are keyed on a body field today).
 
 ## Circles
 
@@ -175,7 +175,7 @@ file can't list each person's circles. So:
   Cancel refuses this call and asks again at the next tapped one.
 - **Allow signs an approval naming exactly that capability.** It is the same signed approval as an applet's
   ([APP-RECORD.md](APP-RECORD.md)): kind 30479, signed in Rust after this device's level for approving (the unlock by
-  default, the passcode if set), written to the home vault, read by every device, checked by `decide`. Its subject is
+  default, the Parachute PIN if set), written to the home vault, read by every device, checked by `decide`. Its subject is
   the applet's with the record `<record id>/Posting on Techne` (one name per capability), so it lives beside the
   applet's own approval (`Parachute/Approvals/<host>/<vault>/<record id>/Posting on Techne`) under a name Vault shows; its `code` is the applet's code hash and its `scope`
   is `techne:<capability>:<n>:<the applet's asks hash>`, where `n` is the number of the applet's own approval it was
@@ -195,7 +195,7 @@ file can't list each person's circles. So:
 ## Taking it back
 
 Settings → Applets → the applet: one line per capability it holds, *Posts as you on Techne · Take back*. Take back
-signs a taking back of that capability's approval (`approved: false`; the unlock, never the passcode) and drops the
+signs a taking back of that capability's approval (`approved: false`; the unlock, never the PIN) and drops the
 device's copy. The shell reads the grant at **every** call, not once per session, so the next write in a running
 applet asks again. Revoking the applet ends every capability with it (their code and asks no longer match an allowed
 grant, and the applet doesn't run). On Techne, the person can also turn *Programs can sign in with this key* off: that
@@ -225,7 +225,7 @@ other applets, a vault writer (an AI with a key to the home), someone holding th
 | `post` used to delete the person's other posts | Rust sends `deleteCirclePost` only for a post that applet made with that key (kept on disk); anything else is refused before it leaves. Test: `techne_program.rs` "deletes only what it posted". |
 | An applet reads or posts in a circle the person didn't tick | Its circle calls go on a token of their own, and Rust sends one only naming a ticked circle (`circle_ok`). The token itself reaches every circle (Techne's program door takes no narrower word), so this is the shell's gate alone. Tests: `techne_program.rs` "a token does only its capability's methods", `techne.test.ts` "a circle call goes only to a circle … ticked". |
 | The AppView, or something between, lies or listens | https only (http to this device for building); no redirect followed; no cookies; the token is asked for only at the server the challenge was asked of. A forged `getSession` misleads only what the applet shows. |
-| Someone with the unlocked phone grants a capability | The device unlock (or passcode) to sign it, as approving code. For `profile`, the passcode each time (planned). |
+| Someone with the unlocked phone grants a capability | The device unlock (or Parachute PIN) to sign it, as approving code. For `profile`, the Parachute PIN each time (planned). |
 | Every applet on a lost phone keeps acting on Techne | Turn *Programs can sign in with this key* off on Techne, from any device: one switch ends it. |
 | A compromised web side of the shell | Out of scope, as in SERVICES.md: it already holds vault tokens. Rust holds what it can: a program service's scope is sign-in and named platform methods of one AppView, and each request goes only to who am I or a method its token's scope names (`program.rs`; test: `techne_program.rs` "a token does only its capability's methods"). Which capabilities an applet has is still the web side's. |
 
@@ -255,7 +255,7 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
    an ES256 DPoP key kept in memory, one token per applet per capability, each request held to its token's scope, the
    token never crossing to the web side). Left: the capability table itself in Rust (which capability the person
    allowed is the web side's word); a probe that refuses an AppView origin as a plain service; the approval prompt in
-   words of the capability; the passcode gate for `profile`.
+   words of the capability; the Parachute PIN gate for `profile`.
 2. **Parachute's client metadata:** written and in review (parachute.computer#200, one file per instance); live once
    Aaron merges it. Until then a real sign-in's challenge answers 400 `invalid_client`.
 3. **Change which circles** from Settings and over the applet (a Change line, as a vault pick has), not only by Revoke
