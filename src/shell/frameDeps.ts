@@ -16,7 +16,7 @@ import { messageOf, reachedNoOne } from "../vault/hooks";
 import { inShell } from "../vault/oauth";
 import { confirmLinkOut, confirmWrite, homeVault, type WriteAsk } from "./frameSource";
 import { fullComponent, refreshComponents } from "../applet/useComponents";
-import { addToHome } from "../applet/addToHome";
+import { addToHome, AddToHomeNeedsAdminError, endAddToHomeManage, hasAddToHomeManage, startAddToHomeManage } from "../applet/addToHome";
 import { bringIn, readPointers } from "../applet/pointers";
 import { isMine, whoseOf } from "../vault/whose";
 import type { FrameComponents, FramePointer } from "../bridge/protocol";
@@ -60,7 +60,7 @@ export const homeNow = () => {
     }), ...(bundle.look === "notes" ? { look: "notes" as const, app: "simple" as const } : {}),
     ...(bundle.live ? { barTheirs: true as const } : {}), ...(() => { const own = barOwnIds(b.entries, bundle); return own.length ? { barOwn: own } : {}; })(), ...(missing ? (newer ? { notice: "bundle-newer" as const, noticeName: newer } : { notice: "bundle-record" as const }) : {}),
     ...(() => { const n = newPlaces(); return n.length ? { newApplets: n.map((x) => ({ vault: x.vault, noteId: x.noteId })) } : {}; })(),
-    ...viewerNow(), ...officialNow() };
+    ...viewerNow(), ...officialNow(), ...(hasAddToHomeManage() ? { addEmbedReady: true as const } : {}) };
 };
 /** A home's copy of one of Parachute's own (the old Add Capture wrote these), listed beside Parachute's own: said so. */
 function copyNote(rec: VaultRecord, manifestId: string): { note: string } | null {
@@ -104,7 +104,21 @@ const homeRead = async () => {
 const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
   get: homeRead,
   bringIn: async (vault, noteId) => { await confirmed(from, { title: "Bring this into your Parachute?", body: "Your frame asks to write a pointer to it in your main vault. Nothing of it runs until you allow it.", act: "Bring it in" }); await bringThingIn(vault, noteId); },
-  addEmbed: async (vault, noteId) => { await confirmed(from, { title: "Add this to your home?", body: "Your frame asks to put this component on your home applet's page. It asks before it runs.", act: "Add to home" }); return addToHome(vault, noteId); },
+  addEmbed: async (vault, noteId, stepUp) => {
+    await confirmed(from, { title: "Add this to your home?", body: "Your frame asks to put this component on your home applet's page. It asks before it runs.", act: "Add to home" });
+    try {
+      return await addToHome(vault, noteId);
+    } catch (e) {
+      // only a frame that can step up gets the answer; any other keeps "added" / "already" or an error, as before
+      if (e instanceof AddToHomeNeedsAdminError && stepUp) return { needsAdmin: e.vault };
+      throw e;
+    }
+  },
+  addEmbedAdmin: async (vault, noteId) => {
+    await confirmed(from, { title: "Allow temporary admin for Add to home?", body: "Your frame asks to open your Parachute for temporary admin permission so it can add this component to your home applet.", act: "Continue" });
+    await goTo(await startAddToHomeManage(vault, noteId));
+  },
+  endAddEmbedManage: () => { endAddToHomeManage(); },
   addVault: async (hub, vault) => {
     // only a vault the shell itself found on offer: the sheet below never words what a frame made up
     if (!newVaultsOn(hub).includes(vault)) throw new Error("not_allowed");

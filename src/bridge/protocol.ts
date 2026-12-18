@@ -79,7 +79,12 @@ export type FrameHome = { start: FramePlace | null; bar: FramePlace[];
    *  under New, with Pin and Not now */
   newApplets?: FramePlace[];
   /** Parachute's own applets (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, not from any vault's list */
-  official?: FrameApplet[] };
+  official?: FrameApplet[];
+  /** Temporary admin permission for Add to home is held and ready for the next tap (applet/addToHome.ts). */
+  addEmbedReady?: true };
+/** Result of `home.addEmbed`: `"added"`, `"already"`, or (only when the frame asked with `stepUp: true`) `{ needsAdmin }`
+ *  naming the home applet's vault that needs temporary admin; a frame that didn't ask gets an error in plain words. */
+export type AddEmbedResult = "added" | "already" | { needsAdmin: string };
 /** What a read of the vault may ask: a read-only subset of the vault's notes query. */
 export type Query = { search?: string; tag?: string; pathPrefix?: string; orderBy?: "updated_at" | "created_at"; sort?: "asc" | "desc"; limit?: number; offset?: number; includeContent?: boolean; includeMetadata?: boolean };
 /** `decided`: what the note's route already decided for this history entry (kept by the shell, which outlives the frame). */
@@ -117,8 +122,13 @@ export type Calls = {
   /** A vault's components. */
   "components.list": [{ vault: string }, FrameComponents];
   /** Put a component on the home applet's page (a pointer when it is from another vault, and the embed); only during a
-   *  tap. "already" when it is there. */
-  "home.addEmbed": [{ vault: string; noteId: string }, "added" | "already"];
+   *  tap. "already" when it is there; `{ needsAdmin }` when the hub requires temporary admin (core #317) and the frame
+   *  said it can step up (`stepUp: true`), else an error. */
+  "home.addEmbed": [{ vault: string; noteId: string; stepUp?: true }, AddEmbedResult];
+  /** Start temporary admin sign-in for Add to home, returning to Launcher with this component open; only during a tap. */
+  "home.addEmbedAdmin": [{ vault: string; noteId: string }, null];
+  /** End any unused temporary admin held for Add to home (e.g. sheet closed or cancelled). */
+  "home.endAddEmbedManage": [Record<string, never>, null];
   /** Add a vault the Parachute offers (FrameParachute.fresh): the shell opens the hub's consent for it; only during a
    *  tap. */
   "home.addVault": [{ hub: string; vault: string }, null];
@@ -147,7 +157,7 @@ export type Calls = {
 export type Method = keyof Calls;
 export type Params<M extends Method> = Calls[M][0];
 export type Result<M extends Method> = Calls[M][1];
-export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.saveFile", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
+export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.saveFile", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addEmbedAdmin", "home.endAddEmbedManage", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
 
 export type Events = { location: FrameLocation;
   /** what: "note": the hub's answer for a note the frame read from the copy (`vault.note` with `kept`) differs from it;
@@ -182,8 +192,9 @@ export function parseRequest(data: unknown): { id: string; method: Method; param
 
 function paramsOk(m: Method, p: Record<string, unknown>): boolean {
   switch (m) {
-    case "vaults.list": case "nav.back": case "home.get": case "pointers.list": return only(p, []);
-    case "home.bringIn": case "home.addEmbed": case "home.notNow": return only(p, ["vault", "noteId"]) && str(p.vault, 120) && str(p.noteId);
+    case "vaults.list": case "nav.back": case "home.get": case "pointers.list": case "home.endAddEmbedManage": return only(p, []);
+    case "home.addEmbed": return only(p, ["vault", "noteId", "stepUp"]) && str(p.vault, 120) && str(p.noteId) && (p.stepUp === undefined || p.stepUp === true);
+    case "home.bringIn": case "home.addEmbedAdmin": case "home.notNow": return only(p, ["vault", "noteId"]) && str(p.vault, 120) && str(p.noteId);
     case "home.groupCreate": return only(p, ["name", "places"]) && str(p.name, 60) && Array.isArray(p.places) && p.places.length >= 1 && p.places.length <= 50 && p.places.every((x) => plain(x) && only(x, ["vault", "noteId"]) && str(x.vault, 120) && str(x.noteId));
     case "home.groupAdd": case "home.groupRemove": return only(p, ["index", "name", "vault", "noteId"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60) && str(p.vault, 120) && str(p.noteId);
     case "home.groupRename": return only(p, ["index", "name", "to"]) && Number.isInteger(p.index) && (p.index as number) >= 0 && (p.index as number) <= 100 && str(p.name, 60) && str(p.to, 60);

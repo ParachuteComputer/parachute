@@ -37,7 +37,7 @@ export async function pointerFor(rec: Pick<VaultRecord, "issuer" | "vault">, rec
 
 /** Bring a record in: write a pointer to it in the home vault, pinned to `code` (the hash read now). One already there
  *  for it is re-pinned instead. */
-export async function bringIn(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string, what: { kind: Pointer["kind"]; id: string; name: string; code: string }): Promise<PointerNote> {
+export async function bringIn(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string, what: { kind: Pointer["kind"]; id: string; name: string; code: string }): Promise<PointerNote & { created?: true }> {
   const home = homeVault();
   if (!home || !isMine(home)) throw new Error("You have no main vault of your own to bring it into.");
   const c = clientFor(home);
@@ -56,7 +56,7 @@ export async function bringIn(rec: Pick<VaultRecord, "issuer" | "vault">, record
     return { ...stale, pointer };
   }
   const n = await c.createNote({ path, content: `${what.name}, from ${rec.vault} at ${host}. Brought in by the Parachute app; see docs/OTHER-PARACHUTES.md.`, tags: [POINTER_TAG], metadata: { pointer } } as Parameters<typeof c.createNote>[0]);
-  return { noteId: n.id, path: n.path ?? "", updatedAt: (n as { updatedAt?: string }).updatedAt ?? null, pointer };
+  return { noteId: n.id, path: n.path ?? "", updatedAt: (n as { updatedAt?: string }).updatedAt ?? null, pointer, created: true };
 }
 
 /** Pin a pointer to new code (the person allowed it): only its `code`, only if the note is as it was read. Whether the

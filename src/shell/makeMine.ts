@@ -4,26 +4,24 @@
 //   Make it mine   writes the copy (`Parachute/Applets/Vault`, or the next path free) with `copied_from`, then puts it where
 //                  Parachute's was on the open bundle's bar, and makes it the home applet when Parachute's was the home.
 //   Go back        puts Parachute's on the bar again where the copy was. The copy stays, unpinned, in Applets.
-import { VaultClient } from "@openparachute/surface-client";
 import { BUNDLED, officialId, officialNow, officialPath, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 import { copyFilesOf, copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { stripExt } from "../applet/contract";
 import { APPLETS_FOLDER } from "../applet/tiers";
+import { adminClientFor, isAppletNeedsAdmin } from "../vault/appletAdmin";
 import { clientFor } from "../vault/client";
 import { endManageFor, manageHeld } from "../vault/manage";
 import { markWritten } from "../vault/readCache";
-import { recordsFetch } from "../vault/records";
 import { askManage } from "../vault/signInFlow";
 import { MAKE_MINE_MANAGE } from "../vault/oauth";
-import { vaultUrlOf, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { homeFace, isAppPlace, type BarEntry } from "./bundles";
 import { find, NEW_PERSON_WRITES, newPersonView, openBundleNow, placeFor, swapOnBar, type Place } from "./homeSettings";
 import { homeVault } from "./frameSource";
 import { chooseStart, forgetStart } from "./start";
 
-export { MAKE_MINE_MANAGE };
+export { isAppletNeedsAdmin, MAKE_MINE_MANAGE };
 
 /** Thrown when the hub wants the home's admin (`applet_needs_admin`) to write the copy: the sheet asks for it. (A
  *  permission given without admin never comes back as one: the hub's return refuses it, vault/oauth.ts.) */
@@ -34,14 +32,6 @@ export class MakeMineNeedsAdminError extends Error {
     this.name = "MakeMineNeedsAdminError";
     this.vault = vault;
   }
-}
-
-/** Does this vault error say an applet takes admin (`applet_needs_admin`, core #317)? The client carries the hub's
- *  error_type, and names it in its message too. */
-export function isAppletNeedsAdmin(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  if ((err as { errorType?: unknown }).errorType === "applet_needs_admin") return true;
-  return err instanceof Error && /\bapplet_needs_admin\b/.test(err.message);
 }
 
 /** Is the admin asked for on the sheet held for the home now (MineSheet says the next tap finishes)? */
@@ -66,10 +56,6 @@ export async function startMakeMineManage(which: OfficialName, currentHref = win
     : `${officialPath(home.key, which)}?mine=1`;
   return askManage(home, back, MAKE_MINE_MANAGE);
 }
-
-/** One-shot client using a held temporary managing token (never refreshes or overwrites the vault's everyday token). */
-const adminClientFor = (rec: VaultRecord, accessToken: string) =>
-  new VaultClient({ vaultUrl: vaultUrlOf(rec), accessToken, fetchImpl: recordsFetch() });
 
 /** Does this bar entry stand for Parachute's own `name`: its place on the bar (`shipped`), the home screen when the
  *  home is it (Vault), Connect's own, or a pin of it. */

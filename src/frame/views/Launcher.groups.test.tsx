@@ -48,7 +48,7 @@ vi.mock("../data", () => ({
         applet("studio", "s1", "meal-plan", "Meal plan", "▦", "2026-12-04"),
         applet("studio", "s2", "clients", "Clients", "☺", "2026-12-01"),
       ] }),
-  addEmbed: vi.fn(), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
+  addEmbed: vi.fn(), addEmbedAdmin: vi.fn(), endAddEmbedManage: vi.fn(async () => {}), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
   createGroup: mocks.createGroup,
   addToGroup: mocks.addToGroup,
   removeFromGroup: mocks.removeFromGroup,

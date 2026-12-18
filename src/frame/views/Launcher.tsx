@@ -3,11 +3,11 @@ import { Glyph } from "../../ui/Glyph";
 import { Loading } from "../../kit/screen";
 import { siteOfHost } from "../../vault/site";
 import { useHold } from "../../ui/hold";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { updateLine } from "../../applet/level";
 import type { Note } from "@openparachute/surface-client";
 import type { FrameApplet, FrameApplets, FrameComponent, FrameGroup, FrameParachute, FramePointer, FrameVault } from "../../bridge/protocol";
-import { addEmbed, addToGroup, addVault, bringIn, createGroup, dismissVault, moveGroup, moveGroupMember, notNowApplet, pinApplet, readerFor, removeFromGroup, renameGroup, startApplet, ungroup, useApplets, useComponents, useHome, usePointers, useShownAgain, useVaultQuery, useVaults, useVaultsLoaded, useHomeLoaded } from "../data";
+import { addEmbed, addEmbedAdmin, addToGroup, addVault, bringIn, createGroup, dismissVault, endAddEmbedManage, moveGroup, moveGroupMember, notNowApplet, pinApplet, readerFor, removeFromGroup, renameGroup, startApplet, ungroup, useApplets, useComponents, useHome, usePointers, useShownAgain, useVaultQuery, useVaults, useVaultsLoaded, useHomeLoaded } from "../data";
 import { titleOf } from "../../vault/notes";
 import { Days } from "../../kit/parts";
 import { when } from "../../kit/when";
@@ -51,10 +51,35 @@ export default function Launcher() {
   const vaults = useVaults();
   const home = useHome();
   const pointers = usePointers();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [asked, setAsked] = useState<{ v: FrameVault; a: FrameApplet } | null>(null);
   const [askedGroup, setAskedGroup] = useState<FrameGroup | null>(null);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [part, setPart] = useState<{ v: FrameVault; c: FrameComponent } | null>(null);
+  // returning from temporary admin step-up (`?addEmbed=<vault>&addEmbedNote=<noteId>`): reopen that component's sheet
+  const returnVaultKey = searchParams.get("addEmbed");
+  const returnNoteId = searchParams.get("addEmbedNote");
+  const returnVault = returnVaultKey ? vaults.find((v) => v.key === returnVaultKey) ?? null : null;
+  const returnComponents = useComponents(returnVault?.key);
+  const returnOpened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!returnVault || !returnNoteId) { returnOpened.current = null; return; }
+    const targetKey = `${returnVault.key}|${returnNoteId}`;
+    if (returnOpened.current === targetKey) return;
+    const found = returnComponents?.ok ? returnComponents.entries.find((c) => c.noteId === returnNoteId) : undefined;
+    if (!found) return;
+    returnOpened.current = targetKey;
+    setPart({ v: returnVault, c: found });
+  }, [returnVault, returnNoteId, returnComponents]);
+  const closePart = useCallback(() => {
+    setPart(null);
+    if (searchParams.has("addEmbed") || searchParams.has("addEmbedNote")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("addEmbed");
+      next.delete("addEmbedNote");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   // per-vault applets gathered via useApplets so cross-vault groups can render members from any vault together
   const [vaultApplets, setVaultApplets] = useState<Record<string, FrameApplets | null>>({});
   const reportApplets = useCallback((key: string, data: FrameApplets | null) => {
@@ -234,7 +259,7 @@ export default function Launcher() {
       {asked && <AppletSheet v={asked.v} a={asked.a} onClose={() => setAsked(null)} />}
       {askedGroup && !home.barTheirs && <GroupManageSheet group={askedGroup} groups={setupGroups} eligible={eligible} many={many} onClose={() => setAskedGroup(null)} />}
       {creatingGroup && !home.barTheirs && <NewGroupSheet eligible={eligible} many={many} onClose={() => setCreatingGroup(false)} />}
-      {part && <ComponentSheet v={part.v} c={part.c} onClose={() => setPart(null)} />}
+      {part && <ComponentSheet key={`${part.v.key}|${part.c.noteId}`} v={part.v} c={part.c} onClose={closePart} />}
     </main>
   );
 }
@@ -523,31 +548,143 @@ function Brought({ p }: { p: FramePointer }) {
   );
 }
 
+/** Component sheets on screen (any unused Add to home admin permission ends when the last goes). */
+let openComponentSheets = 0;
+
 /** A component: put it on the home's page, or (from someone else's vault) bring it in. Each a tap here, which the shell
- *  writes; it asks on its own sheet before it runs. */
+ *  writes; it asks on its own sheet before it runs. On hubs enforcing core #317 (`applet_needs_admin`), Add to home
+ *  steps up to temporary admin permission and finishes on return, matching Make it mine (views/MineSheet.tsx). */
 function ComponentSheet({ v, c, onClose }: { v: FrameVault; c: FrameComponent; onClose: () => void }) {
+  const home = useHome();
+  const again = useShownAgain();
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
+  const [error, setError] = useState("");
+  const [needsAdmin, setNeedsAdmin] = useState("");
+  const ready = !!home.addEmbedReady && !needsAdmin;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+  const endedRef = useRef(false);
+  const seenAgain = useRef(again);
   const theirs = !!v.whose && v.whose !== "mine";
   const pointers = usePointers();
   const isBrought = pointers.some((p) => p.kind === "component" && p.at === v.key && p.record === c.noteId);
-  const act = (f: () => Promise<string | null>) => () => {
+
+  // the admin is held (back from the hub's page, whenever home says so): the next tap finishes
+  useEffect(() => {
+    if (home.addEmbedReady) { endedRef.current = false; setNeedsAdmin(""); }
+  }, [home.addEmbedReady]);
+
+  // if the sheet unmounts with unused temporary admin held, end it (microtask guards React StrictMode dev remount)
+  useEffect(() => {
+    openComponentSheets++;
+    return () => {
+      openComponentSheets--;
+      queueMicrotask(() => {
+        if (!openComponentSheets && readyRef.current && !endedRef.current) {
+          endedRef.current = true;
+          void endAddEmbedManage().catch(() => {});
+        }
+      });
+    };
+  }, []);
+
+  // back from the hub's page via bfcache: the sheet answers again
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false); };
+    addEventListener("pageshow", shown);
+    return () => removeEventListener("pageshow", shown);
+  }, []);
+
+  // kept frame shown again (e.g. returning from OAuth callback in-app): the sheet answers again
+  useEffect(() => {
+    if (seenAgain.current === again) return;
+    seenAgain.current = again;
+    setBusy(false);
+  }, [again]);
+
+  // not while a write is on its way: the admin it writes with would end under it
+  const close = useCallback(() => {
     if (busy) return;
-    setBusy(true); setSaid("");
-    f().then((done) => { if (done) { setSaid(done); setBusy(false); } else onClose(); }, (e: unknown) => { setSaid(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap."); setBusy(false); });
+    if (readyRef.current && !endedRef.current) {
+      endedRef.current = true;
+      void endAddEmbedManage().catch(() => {});
+    }
+    onClose();
+  }, [busy, onClose]);
+
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [close]);
+
+  const doAddEmbed = () => {
+    if (busy) return;
+    setBusy(true); setSaid(""); setError("");
+    addEmbed(v.key, c.noteId).then((res) => {
+      endedRef.current = true;
+      if (typeof res === "object" && res !== null && "needsAdmin" in res) {
+        setNeedsAdmin(res.needsAdmin);
+        setBusy(false);
+        return;
+      }
+      setNeedsAdmin("");
+      setSaid(res === "already" ? "It's on your home already." : "Added to your home. It shows under your home applet, and asks before it runs.");
+      setBusy(false);
+    }, (e: unknown) => {
+      // (a refused tap or a declined ask never reached the write: admin held stays held, and ends when the sheet goes)
+      setError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap.");
+      setBusy(false);
+    });
   };
-  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+
+  const confirmAdmin = () => {
+    if (busy) return;
+    setBusy(true); setError("");
+    // the shell leaves for the hub (or opens its window, in the desktop app): the sheet answers again once it has
+    addEmbedAdmin(v.key, c.noteId).then(() => setBusy(false), (e: unknown) => {
+      setError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap.");
+      setBusy(false);
+    });
+  };
+
+  const doBringIn = () => {
+    if (busy) return;
+    setBusy(true); setSaid(""); setError("");
+    bringIn(v.key, c.noteId).then(() => onClose(), (e: unknown) => {
+      setError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap.");
+      setBusy(false);
+    });
+  };
+
   return (
-    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={c.name}>
         <h2><span aria-hidden="true"><Glyph g={c.glyph} /></span> {c.name} <span className="quiet">in {v.vault}</span></h2>
-        {c.note && <p className="quiet">{c.note}</p>}
-        <ul className="plain sheet-list">
-          <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(async () => (await addEmbed(v.key, c.noteId)) === "already" ? "It's on your home already." : "Added to your home. It shows under your home applet, and asks before it runs.")}>Add to home</button></li>
-          {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(async () => { await bringIn(v.key, c.noteId); return null; })}>Bring into my Parachute</button></li>}
-        </ul>
+        {needsAdmin ? (
+          <>
+            <p>Adding {c.name} to your home updates your home applet in {needsAdmin}, which needs temporary admin permission on your Parachute.</p>
+            <p className="quiet">Nothing was added yet. On your Parachute's page, tick admin for {needsAdmin}; then tap Add to home again here.</p>
+          </>
+        ) : (
+          <>
+            {c.note && <p className="quiet">{c.note}</p>}
+            <ul className="plain sheet-list">
+              <li><button type="button" className="sheet-choice" disabled={busy} onClick={doAddEmbed}>Add to home</button></li>
+              {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={doBringIn}>Bring into my Parachute</button></li>}
+            </ul>
+            {ready && !said && <p className="quiet" role="status">Temporary permission is ready. Tap Add to home to finish.</p>}
+          </>
+        )}
         {said && <p role="status">{said}</p>}
-        <div className="grant-actions"><button type="button" className="quiet-button" onClick={onClose}>{said ? "Done" : "Cancel"}</button></div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="grant-actions">
+          {needsAdmin && (
+            <button type="button" className="primary" disabled={busy} onClick={confirmAdmin}>{busy ? "Opening your Parachute…" : "Confirm permission"}</button>
+          )}
+          <button type="button" className="quiet-button" disabled={busy} onClick={close}>{needsAdmin ? "Not now" : said ? "Done" : "Cancel"}</button>
+        </div>
       </section>
     </div>
   );
