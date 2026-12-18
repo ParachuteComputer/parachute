@@ -11,6 +11,7 @@ import { checkCard, deliveryWrap, forgetWrap, replyWrap, secretRequest, sealPub 
 import { originOf, RESPONSE_HEADERS, type Service } from "../applet/services";
 import { personName } from "../applet/modules/vaults";
 import { fromB64, toB64 } from "./broker";
+import { PIN_GONE } from "./e2eKeys";
 import { programSession, ProgramRefused, type SignedProof } from "./programSignIn";
 import { DEFAULTS, codeOf, floored, levelOf, parseCode, raise, type Level, type Levels, type LevelsStatus } from "../shell/levelRules";
 
@@ -55,7 +56,6 @@ export function e2eNative(secretHex: string): Native {
     if (passcode === null) throw { code: "passcode_unset", message: unset };
     if (typed !== passcode) throw { code: "passcode", message: typed == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it." };
   };
-  const PIN_GONE = "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security.";
   const keep = (k: KeptLevels) => { try { sessionStorage.setItem(LEVELS_KEPT, JSON.stringify(k)); } catch { /* this page */ } };
   // the PIN as kept for the tab, read each time: two signers made at once for one page (native.ts) see the same one
   const pinNow = () => kept().passcode;

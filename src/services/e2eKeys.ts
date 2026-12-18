@@ -2,16 +2,16 @@
 // test that sets `window.__parachuteE2EKeyStore = true` gets a device with a key store and no key, so it can walk
 // Make your key, Back up and Use an existing key as a person does. The same commands as key.rs, with its rules: one
 // key per device; the recovery key shows without the unlock only in the backup step within 10 minutes of the key being
-// made here; otherwise this
-// what confirms here (e2eNative's levels): the device unlock alone (`window.__parachuteE2EUnlock = "pass"`), a PIN kept
+// made here; otherwise what confirms here (e2eNative's levels): the device unlock alone (`window.__parachuteE2EUnlock = "pass"`), a PIN kept
 // here never asked; with Confirm with the PIN, the PIN alone.
 // Compiled in only when the build sets VITE_E2E_SIGNER=1 (key.ts), and CI checks the app's bundle has no trace of it
 // (scripts/no-test-signer.sh).
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { decode, nsecEncode, npubEncode } from "nostr-tools/nip19";
 
+/** levels.rs `PIN_GONE`: Confirm with the PIN, and none kept here (e2eNative uses it too). */
+export const PIN_GONE = "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security.";
 /** With Confirm with the PIN, the PIN alone, as levels.rs `pass` asks it: none kept is `passcode_unset`, never the unlock. */
-const PIN_GONE = "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security.";
 function pinHere(lv: { confirm?: string; passcode: string | null }, typed: unknown): void {
   if (lv.confirm !== "pin") return;
   if (lv.passcode === null) throw no("passcode_unset", PIN_GONE);
