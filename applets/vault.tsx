@@ -1405,8 +1405,13 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       }
       // (left meanwhile: the words as they were when the person left, not as this save began with them)
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
-      // (a new note not made: its words are the device's draft, and come back in the next new note)
-      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : "Your new note isn't saved yet: its words come back in your next new note.", { error: true }); }
+      // (a new note not made: its words are the device's draft, and come back in the next new note, unless a newer new
+      // note's words are the draft now; a closed view's (was) => … reads what is kept)
+      else if (gone.current) {
+        let held = false;
+        if (!idRef.current) setNewDraft((was) => { held = was === (editingRef.current ?? text); return was; });
+        if (!/not_confirmed/.test(m)) toast(held ? "Your new note isn't saved yet: its words come back in your next new note." : `Your last words weren't kept: ${plainSaid(e)}`, { error: true });
+      }
       else if (/not_confirmed|needs_tap/.test(m)) { setState(""); quiet(e, "Not saved"); }
       else { setWhy(plainSaid(e)); setState("failed"); }
       return false;

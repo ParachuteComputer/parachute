@@ -295,6 +295,26 @@ describe("A new note's words, offline", () => {
     await waitFor(() => expect(toasts.some((t) => t.startsWith("Your last words weren't kept"))).toBe(true));
     expect(saved.has("draft:home:new")).toBe(false);
   }, 20_000);
+
+  it("a note left while its first save is on its way, refused after a newer new note has other words: it says the words weren't kept", async () => {
+    let refuse!: (e: unknown) => void;
+    vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((_res, rej) => { refuse = rej; }))
+      .mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-second", o.path, o.body, 0); recs.push(r); return r; });
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "First thought" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("First thought"));
+    cleanup();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Second thought" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Second thought"));
+    await act(async () => { refuse(Object.assign(new Error("POST /api/notes → 502"), { status: 502 })); });
+    await waitFor(() => expect(toasts.some((t) => t.startsWith("Your last words weren't kept"))).toBe(true));
+    expect(toasts.some((t) => t.startsWith("Your new note isn't saved yet"))).toBe(false);
+    expect(saved.get("draft:home:new")).toBe("Second thought");
+  }, 20_000);
 });
 
 describe("A type's records on a phone", () => {

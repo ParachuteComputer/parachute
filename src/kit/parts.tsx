@@ -11,7 +11,7 @@
 //   Field   a line to write on, with one action (Enter does it too)
 //   Empty   what shows when there is nothing yet: a sprig and a line
 //   Note    in parts-note.tsx: a note's text drawn by surface-render, rich notes included (a heavier bundle)
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import "./parts.css";
 
 const DAY = 86_400_000;
@@ -295,15 +295,18 @@ export function useSaved<T>(key: string, initial: T): [T, (next: T | ((was: T) =
   const mine = useRef<{ key: string; value: T }>({ key, value });
   if (mine.current.key !== key) mine.current = { key, value };
   const open = useRef(false);
-  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  useLayoutEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   // (written to the device here, not in a React updater, which a view already closed runs only sometimes: a set from
   // it, a save that finished after Back, is kept every time. A `(was) => …` starts from this view's value; from a view
   // already closed, from what is kept, which a newer view may have set)
   const set = useCallback((next: T | ((was: T) => T)) => {
-    const was = open.current && mine.current.key === key ? mine.current.value : read(key);
+    // (a set for a key this view has since left, the draft of a room it was on: kept, and this view as it is)
+    const left = mine.current.key !== key;
+    const was = open.current && !left ? mine.current.value : read(key);
     const v = typeof next === "function" ? (next as (w: T) => T)(was) : next;
-    mine.current = { key, value: v };
     savedKit()?.set(key, JSON.stringify(v) === initialText ? null : v);
+    if (left) return;
+    mine.current = { key, value: v };
     setState({ key, value: v });
   }, [key, initialText]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, set];
