@@ -291,21 +291,19 @@ export function useSaved<T>(key: string, initial: T): [T, (next: T | ((was: T) =
   const value = state.key === key ? state.value : read(key);
   if (state.key !== key) setState({ key, value });
   const initialText = JSON.stringify(initial);
-  // this view's last value the kit didn't keep (the web kit with storage full or off): it goes on from it until a write
-  // holds
-  const unkept = useRef<{ key: string; value: T } | null>(null);
-  // (written to the device here, not in a React updater: a set from a view already closed, a save that finished after
-  // Back, is kept too. A `(was) => …` starts from what is kept, which another view of the same key may have set)
+  // this view's value as it goes, and whether it is still open
+  const mine = useRef<{ key: string; value: T }>({ key, value });
+  if (mine.current.key !== key) mine.current = { key, value };
+  const open = useRef(false);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  // (written to the device here, not in a React updater, which a view already closed runs only sometimes: a set from
+  // it, a save that finished after Back, is kept every time. A `(was) => …` starts from this view's value; from a view
+  // already closed, from what is kept, which a newer view may have set)
   const set = useCallback((next: T | ((was: T) => T)) => {
-    const kit = savedKit();
-    const f = (was: T): T => (typeof next === "function" ? (next as (w: T) => T)(was) : next);
-    if (!kit) { setState((s) => ({ key, value: f(s.key === key ? s.value : read(key)) })); return; }
-    const v = f(unkept.current?.key === key ? unkept.current.value : read(key));
-    const keep = JSON.stringify(v) === initialText ? null : v;
-    kit.set(key, keep);
-    const back = kit.get(key);
-    const held = keep === null ? back === null || back === undefined : back === keep || JSON.stringify(back) === JSON.stringify(keep);
-    unkept.current = held ? null : { key, value: v };
+    const was = open.current && mine.current.key === key ? mine.current.value : read(key);
+    const v = typeof next === "function" ? (next as (w: T) => T)(was) : next;
+    mine.current = { key, value: v };
+    savedKit()?.set(key, JSON.stringify(v) === initialText ? null : v);
     setState({ key, value: v });
   }, [key, initialText]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, set];

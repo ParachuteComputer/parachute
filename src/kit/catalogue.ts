@@ -336,7 +336,7 @@ export const CATALOGUE: readonly Entry[] = [
     use: "A draft, the tab it was on, the item open: anything that should be there when the applet opens again.",
     instead: "Never the browser's own storage: the frame has none. What should follow the person to another device is a field on a record.",
     setup: `const [count, setCount] = useSaved("catalogue-count", 0);`,
-    detail: "`useState` that the app keeps on this device: a draft, the box it was on, the item open. A set is kept at once, even from a view already closed; `(was) => …` starts from what is kept. See [Saved state](#saved-state).",
+    detail: "`useState` that the app keeps on this device: a draft, the box it was on, the item open. A set is kept at once, even from a view already closed (whose `(was) => …` starts from what is kept). See [Saved state](#saved-state).",
     code: `<div className="pa-actions">
   <Button onClick={() => setCount(count + 1)}>Count one more</Button>
   <span>{count} so far</span>

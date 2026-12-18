@@ -1,6 +1,6 @@
-// useSaved (src/kit/parts.tsx): a set is kept on the device at once, a (was) => … set starts from what is kept (two
-// views of one key don't undo each other), and a view whose kit can't keep it (the web kit with storage full or off)
-// still holds every change for this visit.
+// useSaved (src/kit/parts.tsx): a set is kept on the device at once, even from a view already closed (a save that
+// finished after Back), and a `(was) => …` from a closed view starts from what is kept, which a newer view may have
+// set; an open view goes on from its own value, so a kit that can't keep it (storage full or off) loses nothing.
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,9 +8,8 @@ import { useSaved } from "./parts";
 
 const store = new Map<string, unknown>();
 let full = false;
-let n = 0;
 beforeEach(() => {
-  store.clear(); full = false; key = `list-${++n}`;
+  store.clear(); full = false;
   (globalThis as unknown as { parachute: unknown }).parachute = { saved: {
     get: (k: string) => store.get(k),
     set: (k: string, v: unknown) => { if (full) return; if (v == null) store.delete(k); else store.set(k, v); },
@@ -19,32 +18,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); delete (globalThis as unknown as { parachute?: unknown }).parachute; });
 
 type Set = (next: string[] | ((was: string[]) => string[])) => void;
-let key = "";
 function View({ on }: { on: (s: Set, v: string[]) => void }) {
-  const [v, set] = useSaved<string[]>(key, []);
+  const [v, set] = useSaved<string[]>("list", []);
   on(set, v);
   return <p>{v.join(",")}</p>;
 }
 
 describe("useSaved", () => {
-  it("two views of one key: each (was) => … starts from what is kept", () => {
+  it("a set from a view already closed is kept, and its (was) => … starts from what a newer view kept", () => {
     let a!: Set, b!: Set;
-    render(<><View on={(s) => { a = s; }} /><View on={(s) => { b = s; }} /></>);
-    act(() => { a((was) => [...was, "A"]); });
-    act(() => { b((was) => [...was, "B"]); });
-    expect(store.get(key)).toEqual(["A", "B"]);
-  });
-
-  it("a set from a view already closed is kept", () => {
-    let a!: Set;
-    render(<View on={(s) => { a = s; }} />);
+    const first = render(<View on={(s) => { a = s; }} />);
     act(() => { a(["A"]); });
-    cleanup();
-    a((was) => was.filter((x) => x !== "A"));
-    expect(store.has(key)).toBe(false);
+    first.unmount();
+    render(<View on={(s) => { b = s; }} />);
+    act(() => { b(["B"]); });
+    a((was) => (was.includes("A") ? [] : was));
+    expect(store.get("list")).toEqual(["B"]);
+    a((was) => was.filter((x) => x !== "B"));
+    expect(store.has("list")).toBe(false);
   });
 
-  it("a kit that can't keep it (storage full or off): every change holds for this visit", () => {
+  it("a kit that can't keep it (storage full or off): an open view holds every change for this visit", () => {
     full = true;
     let a!: Set, shown: string[] = [];
     const { container } = render(<View on={(s, v) => { a = s; shown = v; }} />);
@@ -52,22 +46,5 @@ describe("useSaved", () => {
     act(() => { a((was) => [...was, "B"]); });
     expect(shown).toEqual(["A", "B"]);
     expect(container.textContent).toBe("A,B");
-  });
-
-  it("a kit that can't keep it, then keeps again: a forgotten value holds meanwhile, then the kit leads", () => {
-    let a!: Set, shown: string[] = [];
-    render(<View on={(s, v) => { a = s; shown = v; }} />);
-    act(() => { a(["A"]); });
-    full = true;
-    act(() => { a([]); });
-    act(() => { a((was) => [...was, "B"]); });
-    expect(shown).toEqual(["B"]);
-    expect(store.get(key)).toEqual(["A"]);
-    full = false;
-    act(() => { a((was) => [...was, "C"]); });
-    expect(store.get(key)).toEqual(["B", "C"]);
-    store.set(key, ["elsewhere"]);
-    act(() => { a((was) => [...was, "D"]); });
-    expect(store.get(key)).toEqual(["elsewhere", "D"]);
   });
 });
