@@ -9,7 +9,9 @@
 //!   LocalAuthentication on a Mac or an iPhone, elsewhere a native OK/Cancel dialog. Nothing from the web side can say "unlocked".
 //! - The grace: 300 seconds after a passing unlock, for routine approvals only, for the applet (grant subject) that
 //!   earned it, ended when the screen goes off (Android's screen-off count) and by the idle lock (levels.rs). Never on
-//!   desktop in this step. What an action asks before the unlock (nothing, the unlock, the passcode) is levels.rs's.
+//!   desktop in this step. What an action asks before the unlock (nothing, the unlock, the Parachute PIN) is levels.rs's.
+//! - With `Confirm with` the Parachute PIN (pin.rs), the device unlock is never asked: `ask` refuses before it, and
+//!   every gate (levels.rs) asks the PIN instead.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,6 +28,7 @@ use crate::approvals::{approval_role, ApprovalKeys};
 use crate::door::Refusal;
 use crate::key::store::{self, Stored, Which};
 use crate::key::{parse_secret, KeyState};
+use crate::levels::LevelsState;
 
 /// How long an unlock covers routine approvals for the applet that asked.
 pub const GRACE: Duration = Duration::from_secs(300);
@@ -147,6 +150,11 @@ impl KeyringState {
             return Err(no("refused", "That was just cancelled. Try again in a moment."));
         }
         let _one = self.unlocking.try_lock().map_err(|_| no("refused", "A device unlock is already showing."))?;
+        // with `Confirm with` the Parachute PIN (pin.rs), the device unlock is never asked here, whatever called: the
+        // gates ask the PIN instead (levels.rs `pass`), and a call that reached this anyway is refused
+        if crate::pin::confirm_with(app)? == crate::pin::ConfirmWith::Pin {
+            return Err(no(crate::pin::ASKS_PIN, "Your Parachute PIN is needed for this."));
+        }
         if let Some(covered) = covered(routine && self.graced(subject, platform::epoch(app).await), pressed) {
             return covered;
         }
@@ -377,10 +385,12 @@ pub async fn keyring_make_approval<R: Runtime>(app: AppHandle<R>, keys: State<'_
     status_of(&app, &keys, &ring).await
 }
 
-/// Remove the separate approval key (the everyday key is the approval key again), after the device unlock.
+/// Remove the separate approval key (the everyday key is the approval key again), after the device unlock (or the
+/// Parachute PIN, when it confirms here).
 #[tauri::command]
-pub async fn keyring_remove_approval<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>) -> Result<KeyringStatus, Refusal> {
-    ring.confirm(&app, "settings", "remove-approval-key", false, false, "Remove the approval key", "Remove this device's approval key. Everything Uni sealed to it must be sealed again.").await?;
+pub async fn keyring_remove_approval<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, passcode: Option<String>) -> Result<KeyringStatus, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
+    levels.confirm(&app, passcode.as_ref().map(|p| p.as_str()), |p| ring.confirm(&app, "settings", "remove-approval-key", false, p, "Remove the approval key", "Remove this device's approval key. Everything Uni sealed to it must be sealed again.")).await?;
     {
         let mut slot = ring.approval.lock().await;
         store::clear_which(&app, Which::Approval).await.map_err(|m| no("storage", m))?;
@@ -407,16 +417,19 @@ pub async fn keyring_enrollment<R: Runtime>(app: AppHandle<R>, keys: State<'_, K
 }
 
 #[tauri::command]
-pub async fn approvers_add<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, name: String, key: String) -> Result<Vec<Approver>, Refusal> {
+pub async fn approvers_add<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, name: String, key: String, passcode: Option<String>) -> Result<Vec<Approver>, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
     let k = parse_public(&key).ok_or_else(|| no("bad_params", "That isn't a public key (npub1… or 64 hex characters)."))?;
-    add_approver(&app, &ring, &name, &k).await
+    add_approver(&app, &ring, &levels, &name, &k, passcode.as_ref().map(|p| p.as_str())).await
 }
 
-/// `key` trusted under `name`, behind the device unlock: the one way a key joins the list (Settings, or a card's offer).
-pub async fn add_approver<R: Runtime>(app: &AppHandle<R>, ring: &KeyringState, name: &str, key: &PublicKey) -> Result<Vec<Approver>, Refusal> {
+/// `key` trusted under `name`, behind the device unlock (or the Parachute PIN, when it confirms here): the one way a key
+/// joins the list (Settings, or a card's offer).
+pub async fn add_approver<R: Runtime>(app: &AppHandle<R>, ring: &KeyringState, levels: &LevelsState, name: &str, key: &PublicKey, typed: Option<&str>) -> Result<Vec<Approver>, Refusal> {
     let list = with_approver(approvers(app)?, name, key)?;
     let npub = key.to_bech32().unwrap_or_else(|_| key.to_hex());
-    ring.confirm(app, "settings", "approvers", false, false, "Trust a key for approvals", &format!("Let {} ({npub}) ask this device for approvals and secrets.", name.trim())).await?;
+    let reason = format!("Let {} ({npub}) ask this device for approvals and secrets.", name.trim());
+    levels.confirm(app, typed, |p| ring.confirm(app, "settings", "approvers", false, p, "Trust a key for approvals", &reason)).await?;
     crate::services::write_json(&approvers_path(app)?, &list).map_err(|_| no("storage", "The list couldn't be kept."))?;
     Ok(list)
 }
@@ -427,14 +440,15 @@ pub fn trust_offer(from: &[String], list: &[Approver], author: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn approvers_remove<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, pubkey: String) -> Result<Vec<Approver>, Refusal> {
+pub async fn approvers_remove<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, pubkey: String, passcode: Option<String>) -> Result<Vec<Approver>, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
     let mut list = approvers(&app)?;
     let before = list.len();
     list.retain(|a| a.pubkey != pubkey);
     if list.len() == before {
         return Ok(list);
     }
-    ring.confirm(&app, "settings", "approvers", false, false, "Stop trusting a key", "Stop answering approvals and secret requests from this key.").await?;
+    levels.confirm(&app, passcode.as_ref().map(|p| p.as_str()), |p| ring.confirm(&app, "settings", "approvers", false, p, "Stop trusting a key", "Stop answering approvals and secret requests from this key.")).await?;
     crate::services::write_json(&approvers_path(&app)?, &list).map_err(|_| no("storage", "The list couldn't be kept."))?;
     ring.end_grace();
     Ok(list)

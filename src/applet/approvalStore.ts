@@ -3,6 +3,7 @@
 // key's public half, put here by the person) and the newest key list it signed. The approval is signed natively
 // (src-tauri/src/approve.rs) after the device unlock; a device without the person's key (a browser tab) has no
 // approvals and keeps its own Allow, as before.
+import { withAppPin } from "../shell/pin";
 import { nativeNow } from "../services/native";
 import { npubDecode } from "../services/npub";
 import { homeVault } from "../shell/frameSource";
@@ -155,7 +156,7 @@ export async function approvalFor(s: Subject, code: string, scope: string | ((pi
 }
 
 /** Sign (on this device, after its unlock) and write an approval of this exact code, or with `approved: false` the
- *  taking back of one. Throws when it can't be signed (no key, the unlock cancelled, a wrong passcode); `written`
+ *  taking back of one. Throws when it can't be signed (no key, the unlock cancelled, a wrong PIN); `written`
  *  says whether it reached the home vault. `signed` is told between the two: once it is, this never throws, so a
  *  caller that only needs the signature goes on from there and lets the write finish behind it (`allowSigned`). */
 export async function signApproval(o: { subject: Subject; name: string; approved: boolean; code: string; scope: string; face?: string[]; passcode?: string | null; runs?: "sealed" | "approved-code"; vaults?: readonly VaultRef[] | null; circles?: readonly string[] | null;
@@ -164,7 +165,9 @@ export async function signApproval(o: { subject: Subject; name: string; approved
   const native = await nativeNow();
   if (!home || !native) throw new Error("Approving for every device needs the Parachute app with your key.");
   const content = approvalContent({ subject: o.subject, approved: o.approved, code: o.code, scope: o.scope, now: Date.now(), seen: floorOf(o.subject), face: o.face, device: deviceName(), runs: o.runs, vaults: o.vaults, circles: o.circles });
-  const ev = await native.approvalSign(JSON.stringify(content), dOf(o.subject), o.name, o.passcode ?? null) as SignedEvent;
+  // a caller with no PIN box of its own (a taking back, Techne's): the app's PIN sheet, when Rust asks for it
+  const sign = (p: string | null) => native.approvalSign(JSON.stringify(content), dOf(o.subject), o.name, p);
+  const ev = await (o.passcode === undefined ? withAppPin(o.approved ? `Approve «${o.name}»` : `Stop «${o.name}»`, sign) : sign(o.passcode)) as SignedEvent;
   raiseFloor(o.subject, content.n + (o.approved ? 0 : 0.5));
   writeMap(MINE_KEY, { ...readMap(MINE_KEY), [dOf(o.subject)]: ev });
   o.signed?.(content);
@@ -188,7 +191,7 @@ export const ALLOW_NOT_KEPT = "Allowed on this device. Your other devices will a
 
 /** Revoke, wherever the person taps it (the applet's menu, Settings): whatever happens next, this device doesn't allow
  *  the applet again from an approval made before now; and on a device with the person's key the approval is taken back
- *  on every device (signed after the unlock, never the passcode). `applet`: its manifest id, or null when its note is
+ *  on every device (signed after the unlock, or with Confirm with the PIN, the PIN). `applet`: its manifest id, or null when its note is
  *  gone or unread, and the approval in the home vault says which it was. Returns what to tell the person when the
  *  taking back went no further than this device, else null. */
 export async function takeBack(rec: Pick<VaultRecord, "issuer" | "vault">, record: string, name: string, applet: string | null, seen: number | null = null): Promise<string | null> {
@@ -275,8 +278,9 @@ export function deviceName(ua: string = deviceAgent()): string {
   return /Android/i.test(ua) ? "Android" : /iPhone/i.test(ua) ? "iPhone" : /iPad/i.test(ua) ? "iPad" : /Mac/i.test(ua) ? "Mac" : /Linux/i.test(ua) ? "Linux" : /Windows/i.test(ua) ? "Windows" : "a device";
 }
 
-/** Whether approving code here asks the passcode (this device's level for it, src-tauri/src/levels.rs). */
-export async function passcodeHere(): Promise<boolean> { const n = await nativeNow(); return n ? n.levelsStatus().then((s) => s.levels.code === "passcode", () => false) : false; }
+/** Whether approving code here asks the Parachute PIN: this device's level for it, or Confirm with the PIN
+ *  (src-tauri/src/levels.rs, pin.rs). */
+export async function passcodeHere(): Promise<boolean> { const n = await nativeNow(); return n ? n.levelsStatus().then((s) => s.levels.code === "passcode" || s.confirm === "pin", () => false) : false; }
 
 // ── the main vault, signed (T-476, several vaults: DESIGN §2 "Your devices agree") ──
 // The person's choice of main vault is one signed approval, written into every vault of theirs this device may change:
@@ -297,7 +301,8 @@ export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, pass
   const native = await nativeNow();
   if (!native || !(await ownKey())) throw new Error("Your other devices follow this choice once it is signed with your key, which this device doesn't hold.");
   const content = approvalContent({ subject: MAIN_SUBJECT, approved: true, code: PICK_CODE, scope: PICK_CODE, now: Date.now(), seen: floorOf(MAIN_SUBJECT), vaults: [{ hub: originOf(main.issuer), vault: main.vault }] });
-  const ev = await native.approvalSign(JSON.stringify(content), dOf(MAIN_SUBJECT), MAIN_NAME, passcode ?? null) as SignedEvent;
+  const sign = (p: string | null) => native.approvalSign(JSON.stringify(content), dOf(MAIN_SUBJECT), MAIN_NAME, p);
+  const ev = await (passcode === undefined ? withAppPin(`Sign ${MAIN_NAME}`, sign) : sign(passcode)) as SignedEvent;
   raiseFloor(MAIN_SUBJECT, content.n);
   writeMap(MINE_KEY, { ...readMap(MINE_KEY), [dOf(MAIN_SUBJECT)]: ev });
   // never into a vault other people share (its door's words say `shared`); always into the main vault chosen, which

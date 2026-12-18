@@ -3,7 +3,7 @@
 //! keyring), held in memory here, and used only here: to sign the hub's sign-in (door.rs), and to sign and seal for an
 //! allowed applet's services (services.rs). One command hands its secret to the web side, and only to the app's own
 //! screens: `key_backup`, the person's recovery key, shown when they ask for it, after the device unlock (and this
-//! device's passcode when it keeps one), except right after it was made here. Applets never reach any of these commands:
+//! device's Parachute PIN when it keeps one), except right after it was made here. Applets never reach any of these commands:
 //! they have no Tauri bridge, and capabilities/app.json grants them to the main window's own origin alone.
 
 use nostr::nips::nip19::ToBech32;
@@ -183,7 +183,7 @@ pub const NOT_PUBLIC: &str = "That's your public key, which anyone may see. Past
 pub const NOT_RECOVERY: &str = "That isn't a recovery key. Check you copied all of it.";
 
 /// The person's recovery key, for them to keep: the app's own Settings and its backup step after Make your key.
-/// Asks this device's passcode (when it keeps one), then the device unlock, never covered by an earlier unlock. Only the
+/// Asks this device's Parachute PIN (when it keeps one), then the device unlock, never covered by an earlier unlock. Only the
 /// backup step itself (`step`) of a key made here under `FRESH` ago shows it without asking: Settings' Back up always
 /// asks. Refused while Parachute is idle-locked.
 #[tauri::command]
@@ -239,8 +239,8 @@ pub struct Unlock {
 }
 
 /// The gate before the secret key leaves the shell's keeping (Back up your key shows it; Pair another device sends it):
-/// refused while Parachute is idle-locked; this device's passcode when it keeps one; then the device unlock, never
-/// covered by an earlier unlock.
+/// refused while Parachute is idle-locked; this device's Parachute PIN when it keeps one; then the device unlock, never
+/// covered by an earlier unlock (with `Confirm with` the PIN, the PIN alone: levels.rs `pass`).
 pub async fn secret_gate<R: Runtime>(
     app: &AppHandle<R>,
     ring: &crate::keyring::KeyringState,
@@ -252,7 +252,7 @@ pub async fn secret_gate<R: Runtime>(
         return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
     }
     let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
-    let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
+    let level = if crate::pin::kept(&dir.join(crate::pin::PIN_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
     levels
         .gate(app, level, passcode, false, |p| ring.confirm(app, ask.subject, ask.subject, false, p, ask.title, &ask.reason))
         .await
@@ -267,11 +267,25 @@ const CANCELLED: [&str; 2] = ["The device unlock was cancelled or failed.", "Can
 /// The unlock's subject for showing the recovery key: never an applet's, so its grace covers no applet's card.
 const BACKUP_SUBJECT: &str = "key-backup";
 
-/// Remove the key from this device.
+/// Remove the key from this device: what confirms an action here first (this device's Parachute PIN when it keeps one,
+/// then the device unlock; with `Confirm with` the PIN, the PIN alone), as showing it does. A key not backed up is gone
+/// for good with it.
 #[tauri::command]
-pub async fn key_forget<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyState>) -> Result<(), String> {
-    state.forget(&app).await
+pub async fn key_forget<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, KeyState>,
+    ring: State<'_, crate::keyring::KeyringState>,
+    levels: State<'_, crate::levels::LevelsState>,
+    passcode: Option<String>,
+) -> Result<(), Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
+    let ask = Unlock { subject: FORGET_SUBJECT, title: "Remove your key", reason: "Parachute will remove your key from this device. Without your recovery key it can't come back.".into(), cancelled: "The device unlock was cancelled, so your key stays." };
+    secret_gate(&app, &ring, &levels, passcode.as_ref().map(|p| p.as_str()), ask).await?;
+    state.forget(&app).await.map_err(|m| Refusal { code: "storage", message: m })
 }
+
+/// The unlock's subject for removing the key: never an applet's, so its grace covers no applet's card.
+const FORGET_SUBJECT: &str = "key-forget";
 
 /// The platform's secure storage for the secrets this app keeps: the everyday key, and the approval key when the person
 /// made a separate one (keyring.rs).
@@ -284,6 +298,8 @@ pub(crate) mod store {
     pub enum Which {
         Everyday,
         Approval,
+        /// The key the Parachute PIN's hash is keyed with (pin.rs): 64 hex characters.
+        PinPepper,
     }
 
     impl Which {
@@ -292,13 +308,16 @@ pub(crate) mod store {
             match self {
                 Which::Everyday => "nostr_key",
                 Which::Approval => "approval_key",
+                Which::PinPepper => "pin_pepper",
             }
         }
         #[cfg(not(target_os = "android"))]
+        #[cfg_attr(test, allow(dead_code))]
         fn account(self) -> &'static str {
             match self {
                 Which::Everyday => desktop::ACCOUNT,
                 Which::Approval => desktop::APPROVAL_ACCOUNT,
+                Which::PinPepper => desktop::PIN_PEPPER_ACCOUNT,
             }
         }
     }
@@ -324,8 +343,12 @@ pub(crate) mod store {
         use zeroize::Zeroizing;
 
         pub const SERVICE: &str = "computer.parachute.app";
+        #[cfg_attr(test, allow(dead_code))]
         pub const ACCOUNT: &str = "nostr-key";
+        #[cfg_attr(test, allow(dead_code))]
         pub const APPROVAL_ACCOUNT: &str = "approval-key";
+        #[cfg_attr(test, allow(dead_code))]
+        pub const PIN_PEPPER_ACCOUNT: &str = "pin-pepper";
 
         fn entry(account: &str) -> Result<keyring::Entry, String> {
             keyring::Entry::new(SERVICE, account).map_err(|e| format!("This computer's keyring can't be used ({e})."))
@@ -379,8 +402,45 @@ pub(crate) mod store {
         clear_which(app, Which::Everyday).await
     }
 
+    /// For this crate's own unit tests: secrets kept in memory, per app (its identifier), never in the platform's store,
+    /// so a test of a command can't read or remove the key of the person running it. (The store's own tests below use
+    /// `desktop::` with their own items.)
+    #[cfg(test)]
+    pub(crate) mod memory {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        static KEPT: Mutex<Option<HashMap<(String, &'static str), String>>> = Mutex::new(None);
+        pub fn id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> String {
+            app.config().identifier.clone()
+        }
+        pub fn get(app: String, which: super::Which) -> Option<String> {
+            KEPT.lock().unwrap().as_ref().and_then(|m| m.get(&(app, which.name())).cloned())
+        }
+        pub fn put(app: String, which: super::Which, v: Option<&str>) {
+            let mut g = KEPT.lock().unwrap();
+            let m = g.get_or_insert_with(HashMap::new);
+            match v {
+                Some(v) => m.insert((app, which.name()), v.to_string()),
+                None => m.remove(&(app, which.name())),
+            };
+        }
+    }
+
+    impl Which {
+        #[cfg(test)]
+        fn name(self) -> &'static str {
+            match self {
+                Which::Everyday => "everyday",
+                Which::Approval => "approval",
+                Which::PinPepper => "pin-pepper",
+            }
+        }
+    }
+
     pub async fn load_which<R: Runtime>(_app: &AppHandle<R>, which: Which) -> Result<Stored, String> {
-        #[cfg(target_os = "android")]
+        #[cfg(test)]
+        return Ok(memory::get(memory::id(_app), which).map_or(Stored::Nothing, |s| Stored::Secret(Zeroizing::new(s))));
+        #[cfg(all(not(test), target_os = "android"))]
         {
             #[derive(serde::Deserialize)]
             struct Loaded {
@@ -398,14 +458,19 @@ pub(crate) mod store {
                 (None, _) => Stored::Nothing,
             })
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             tauri::async_runtime::spawn_blocking(move || desktop::load(which.account())).await.map_err(|e| e.to_string())?
         }
     }
 
     pub async fn save_which<R: Runtime>(_app: &AppHandle<R>, which: Which, nsec: &Zeroizing<String>) -> Result<(), String> {
-        #[cfg(target_os = "android")]
+        #[cfg(test)]
+        return {
+            memory::put(memory::id(_app), which, Some(nsec));
+            Ok(())
+        };
+        #[cfg(all(not(test), target_os = "android"))]
         {
             #[derive(serde::Serialize)]
             struct Args<'a> {
@@ -418,7 +483,7 @@ pub(crate) mod store {
                 .map_err(|_| "The key couldn't be kept on this device.".to_string())?;
             Ok(())
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             let nsec = nsec.clone();
             tauri::async_runtime::spawn_blocking(move || desktop::save(which.account(), &nsec)).await.map_err(|e| e.to_string())?
@@ -426,7 +491,12 @@ pub(crate) mod store {
     }
 
     pub async fn clear_which<R: Runtime>(_app: &AppHandle<R>, which: Which) -> Result<(), String> {
-        #[cfg(target_os = "android")]
+        #[cfg(test)]
+        return {
+            memory::put(memory::id(_app), which, None);
+            Ok(())
+        };
+        #[cfg(all(not(test), target_os = "android"))]
         {
             plugin(_app)?
                 .run_mobile_plugin_async::<serde_json::Value>("clearSecret", serde_json::json!({ "name": which.slot() }))
@@ -434,7 +504,7 @@ pub(crate) mod store {
                 .map_err(|_| "The key couldn't be removed.".to_string())?;
             Ok(())
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             tauri::async_runtime::spawn_blocking(move || desktop::clear(which.account())).await.map_err(|e| e.to_string())?
         }

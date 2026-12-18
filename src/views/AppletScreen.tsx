@@ -16,6 +16,7 @@
 // note is read again, and changed code or a changed grant waits for review over the version allowed (below).
 // Open, its note is watched (the vault's live query): code changed elsewhere (by the person's AI, say) is read at once, as
 // when it is shown again; while the person has words typed in it, the change waits behind a line until they take it.
+import { PinField } from "../shell/pin";
 import { approvalCoversSection } from "../applet/settingsSection";
 import { Glyph } from "../ui/Glyph";
 import { endManageFor } from "../vault/manage";
@@ -1484,7 +1485,7 @@ export default function AppletScreen() {
       {reviewing && <p className="pick-line" role="status"><span>The new version of {name}</span> · <button type="button" className="link-button" onClick={tap(keepCurrent)}>Keep current</button></p>}
       {note && <p className="quiet">{name} asks before it opens {titleOf(note)}.</p>}
       {hubError && <p className="error" role="alert">{hubError}</p>}
-      {needsPasscode && !approvedElsewhere && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
+      {needsPasscode && !approvedElsewhere && <label className="line passcode-line"><span>Your Parachute PIN, to approve it</span> <PinField label="Your Parachute PIN" value={passcode} onChange={setPasscode} /></label>}
       <GrantCard name={name} glyph={entry.manifest.glyph} vault={rec.vault} whose={whoseOf(rec)} host={hostOf(rec.issuer)} runs={mode === "approved-code" ? "approved-code" : "sealed"}
         grant={{ ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne, entry.offline ?? []), embedsFrom: loaded.state === "ok" ? loaded.from : [] }} ownFolder={ownFolder(entry.path)} keyring={lineOptions(keyring)}
         imports={loaded.state === "ok" ? loaded.imports : []} scope={keys.scope} code={keys.html} status={status} was={grants.record(subject)}

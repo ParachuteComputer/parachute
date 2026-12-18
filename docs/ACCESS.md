@@ -99,7 +99,7 @@ Connect and Home, and any applet asking `vaults`, `sharing`, `recent` or `change
 - **Changing it.** The applet's menu (⋯): **Vaults it reaches**; Settings → Applets: *Vault reaches kitchen and letters ·
   Change*, for each allowed applet that asks (Parachute's own have their own rows, below); and the applet itself, during a tap,
   `vaults.ask()` (Vault: **Choose which vaults Vault reaches**). Each change signs a new approval (after the unlock,
-  and the passcode where the levels ask it), so every device follows it; the applet starts again on the new pick.
+  and the Parachute PIN where the levels ask it), so every device follows it; the applet starts again on the new pick.
 - **Card words.** *every vault on this device* is gone from the cards: *in the vaults you give it*.
 
 **Since 11-30 Vault has no pick** (T-476 several vaults, Aaron's call 2 on 11-30: "Vault lists every vault you hold,

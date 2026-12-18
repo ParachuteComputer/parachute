@@ -104,3 +104,75 @@ test("approving one of Uni's cards shows the others: Approve all takes the routi
     await relay.close();
   }
 });
+
+// Confirm with the Parachute PIN (T-765 Phase 2): the same queue, every approval confirmed with the PIN on Parachute's
+// own sheet, and the device unlock never asked (the test's unlock would refuse every time).
+test("with Confirm with the Parachute PIN, a card, Approve all and a powerful card each ask the PIN, never the device unlock", async ({ page }) => {
+  test.setTimeout(120_000);
+  const relay = await startRelay();
+  const aliceSk = generateSecretKey();
+  const uniSk = generateSecretKey();
+  const stamp = Date.now().toString(36);
+  const room = crypto.randomUUID();
+  relay.events.push(finalizeEvent({ kind: 39000, created_at: Math.floor(Date.now() / 1000), tags: [["d", room], ["name", `Ops ${stamp}`]], content: "" }, generateSecretKey()));
+  const make = (credential: string, scope: string, cls: "routine" | "powerful") => makeCard({ uni: uniSk, sealPubHex: sealPub(aliceSk), room, credential, action: `job.${credential.split("-")[0]}`, scope: `${scope} ${stamp}`, payload: { v: 1 }, class: cls, ttl_s: 600 });
+  const cards = [make("mail-test", "Read the test inbox", "routine"), make("pages-deploy", "Deploy the site", "routine"), make("cloudflare-dns", "Change one DNS record", "powerful")];
+  for (const c of cards) relay.events.push(c.event as never);
+
+  await page.addInitScript(([k, u]) => {
+    if (window !== window.top) return;
+    // this device keeps a PIN and confirms with it (pin.rs; e2eNative keeps both for the tab)
+    if (!sessionStorage.getItem("parachute.e2e.levels")) sessionStorage.setItem("parachute.e2e.levels", JSON.stringify({ levels: { approvals: "unlock", code: "unlock", join: "passcode", idle: 0 }, since: 0, passcode: "135790", confirm: "pin", last: Date.now(), locked: false }));
+    Object.assign(window, { __parachuteE2EKey: k, __parachuteE2EApprovers: [{ name: "Uni", pubkey: u }], __parachuteE2EUnlock: "cancel" });
+  }, [hex(aliceSk), getPublicKey(uniSk)] as const);
+  const r = await record(hubState(), "create", {
+    path: `Applets/PIN rooms ${stamp}`, extension: "tsx", tags: ["applet"], body: PROBE,
+    fields: { applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [] }, services: [{ id: "rooms", kind: "nostr-relay", url: relay.url, publish: [9], approvals: { from: [getPublicKey(uniSk)] } }] },
+  });
+  const pinSheet = page.getByRole("dialog", { name: "Your Parachute PIN" });
+  const typePin = async (pin: string) => { await pinSheet.locator("input").fill(pin); await pinSheet.getByRole("button", { name: "Continue" }).click(); };
+  try {
+    await page.goto(`/v/${VAULT}?with=vault`);
+    await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /PIN rooms|Rooms/ }).last().click();
+    // approving its code asks the PIN on the card itself
+    await page.getByLabel("Your Parachute PIN", { exact: true }).fill("135790");
+    await page.getByRole("button", { name: "Allow" }).click();
+    const app = frame(page);
+    await app.getByRole("region", { name: "Your rooms" }).getByRole("button", { name: `Ops ${stamp}` }).click({ timeout: 30_000 });
+    const log = app.getByRole("log");
+    const cardOf = (text: string) => log.getByRole("group", { name: "Uni asks to use a credential" }).filter({ hasText: `${text} ${stamp}` });
+    for (const t of ["Read the test inbox", "Deploy the site", "Change one DNS record"]) await expect(cardOf(t)).toBeVisible({ timeout: 20_000 });
+
+    // a routine card: the sheet with Approve all, which says the PIN follows, once
+    await cardOf("Read the test inbox").getByRole("button", { name: "Approve", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "Rooms asks" });
+    await expect(sheet).toContainText("Approve all 2 takes this one and this routine request, with your PIN once:");
+    const all = sheet.getByRole("button", { name: "Approve all 2" });
+    await expect(all).toHaveAttribute("aria-disabled", "false");
+    await all.click();
+    // the PIN, on Parachute's own sheet: a wrong one asks again in Rust's words, the right one answers both
+    await expect(pinSheet).toContainText("Approve 2 of your agent's cards");
+    await expect(pinSheet).toContainText("Your PIN");
+    await expect(pinSheet).not.toContainText("unlock");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/03-approval-asks-pin.png`, animations: "disabled" });
+    await typePin("000000");
+    await expect(pinSheet.getByRole("alert")).toHaveText("That PIN isn't it.");
+    await typePin("135790");
+    for (const t of ["Read the test inbox", "Deploy the site"]) await expect(cardOf(t)).toContainText("Approved · open until", { timeout: 20_000 });
+
+    // the powerful card by itself: the press, then the PIN again (no grace with the PIN)
+    await cardOf("Change one DNS record").getByRole("button", { name: "Approve", exact: true }).click();
+    const one = sheet.getByRole("button", { name: "Approve", exact: true });
+    await expect(one).toHaveAttribute("aria-disabled", "false");
+    await one.click();
+    await expect(pinSheet).toContainText("Approve your agent's card");
+    await typePin("135790");
+    await expect(cardOf("Change one DNS record")).toContainText("Approved · open until", { timeout: 20_000 });
+    await expect.poll(() => relay.events.filter((e) => e.kind === 1059).length, { timeout: 15_000 }).toBe(3);
+    // and the device unlock was never asked
+    expect(await unlocks(page)).toEqual([]);
+  } finally {
+    await api(hubState(), "DELETE", `notes/${r.id}`).catch(() => {});
+    await relay.close();
+  }
+});
