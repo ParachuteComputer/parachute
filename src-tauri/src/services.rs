@@ -1944,8 +1944,8 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
             }
             Ok(res)
         }
-        // asking to join a private network: the person's key, behind this device's join level (the passcode, then the
-        // unlock, by default), never a grace
+        // asking to join a private network: the person's key, behind this device's join level (what confirms here, by
+        // default), never a grace
         Role::Join(ref op) => {
             let subject = broker.subject_of(&session)?;
             let host = broker.host_of(&session, &service)?;

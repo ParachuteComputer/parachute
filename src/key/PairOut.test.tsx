@@ -24,7 +24,8 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
   switch (cmd) {
     case "key_status": return held ? { npub: held } : null;
     case "key_forget": held = null; return undefined;
-    case "levels_status": return { levels: {}, passcode: passcodeKept, locked: false, left_ms: null };
+    // `passcodeKept`: the PIN confirms here (Confirm with the PIN)
+    case "levels_status": return { levels: {}, passcode: passcodeKept, confirm: passcodeKept ? "pin" : "unlock", locked: false, left_ms: null };
     case "pair_send_start": if (startFails) throw { code: "pairing", message: "The pairing relay couldn't be reached." }; return { id: asked.filter((a) => a.cmd === "pair_send_start").length, link: LINK, qr: "<svg xmlns='http://www.w3.org/2000/svg'/>" };
     case "pair_send_code": return new Promise<string>((r) => { answer = r; });
     case "pair_send_confirm":
@@ -152,7 +153,7 @@ describe("Pair another device", () => {
     expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
   });
 
-  it("asks this device's passcode when it keeps one", async () => {
+  it("asks this device's PIN when it confirms with it", async () => {
     passcodeKept = true;
     render(<PairOut onClose={() => {}} />);
     await flush();

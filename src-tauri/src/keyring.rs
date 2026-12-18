@@ -9,7 +9,7 @@
 //!   LocalAuthentication on a Mac or an iPhone, elsewhere a native OK/Cancel dialog. Nothing from the web side can say "unlocked".
 //! - The grace: 300 seconds after a passing unlock, for routine approvals only, for the applet (grant subject) that
 //!   earned it, ended when the screen goes off (Android's screen-off count) and by the idle lock (levels.rs). Never on
-//!   desktop in this step. What an action asks before the unlock (nothing, the unlock, the Parachute PIN) is levels.rs's.
+//!   desktop in this step. Whether an action confirms at all (a tap, or what confirms here) is levels.rs's.
 //! - With `Confirm with` the Parachute PIN (pin.rs), the device unlock is never asked: `ask` refuses before it, and
 //!   every gate (levels.rs) asks the PIN instead.
 

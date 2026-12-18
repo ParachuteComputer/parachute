@@ -127,26 +127,35 @@ per action, the idle lock, and the grace. The web side never says which level ho
 
 | Action | Choices | Default | What it covers |
 |---|---|---|---|
-| `approvals` | none, unlock, passcode | unlock | Uni's routine approval cards and held sends (KEYRING.md). A powerful card always asks at least the unlock, fresh |
-| `code` | unlock, passcode | unlock | approving an applet's code (above). Never below the unlock; taking an approval back asks only the unlock |
-| `join` | none, unlock, passcode | passcode | asking to join a private network: an http service's `join` op (KEYRING.md "Joining a network") |
+| `approvals` | none, unlock | unlock | Uni's routine approval cards and held sends (KEYRING.md). A powerful card always asks at least the unlock, fresh |
+| `code` | unlock | unlock | approving an applet's code (above). Never below the unlock; taking an approval back asks only the unlock |
+| `join` | none, unlock | unlock | asking to join a private network: an http service's `join` op (KEYRING.md "Joining a network") |
 | `idle` | minutes, 0 = off | off | untouched this long, Parachute is covered until the device unlock |
 
-**none** is the tap and a press on the shell's approval sheet (Rust refuses the approval until that press: KEYRING.md
-"Approving inside an applet"); **unlock** the device unlock (KEYRING.md "Unlock"); **passcode** this device's
-Parachute PIN, then the unlock. The Parachute PIN is a secret of the person's own, 6 digits or more (or, chosen so, 6 or more letters and numbers), not the phone's
-screen lock, set in Settings → This device → Security, kept only as a slow hash tied to this device and checked
-natively (KEYRING.md "The Parachute PIN"). The level's word in `levels.json` and the record stays `passcode`.
-A passcode level on a device with no PIN is refused, never passed with the unlock alone. Every leveled action
-asks it each time; no grace covers it.
+Two levels (T-765): **none** is the tap and a press on the shell's approval sheet (Rust refuses the approval until that
+press: KEYRING.md "Approving inside an applet"); **unlock** is *confirm*: what this device's **Confirm with** says (below),
+its own unlock (KEYRING.md "Unlock") or the Parachute PIN alone. The levels sync; how a device confirms never does.
+The Parachute PIN is a secret of the person's own, 6 digits or more (or, chosen so, 6 or more letters and numbers), not
+the phone's screen lock, set in Settings → This device → Security, kept only as a slow hash tied to this device and
+checked natively (KEYRING.md "The Parachute PIN").
+
+**The third level is gone.** An earlier build had `passcode` ("PIN + unlock": the PIN, then the device unlock). It
+synced like the others, so a PIN chosen for the Daylight put the PIN in front of the fingerprint on the phone and the
+laptop too, then asked the unlock after it (Aaron, 12-18). Wherever `passcode` still stands (`levels.json`, a setup
+record's `security`, a signed lowering's `levels:v1:` text) it reads as `unlock`: confirm, the way this device confirms.
+Never a tap, never an error, never the PIN and the unlock both, and no signed lowering is needed for it (`levels.rs`
+`a_legacy_pin_plus_unlock_level_confirms_once_the_way_this_device_does`, `levels.test.ts`). A device writes `unlock` the
+next time it keeps its levels.
 
 **Confirm with** (T-765 Phase 2, per device, Settings → This device → Security): **This device's unlock** (the
-default, everything above) or **Parachute PIN**. With the PIN, every gate that would ask the device unlock asks the
-PIN instead, typed on Parachute's own sheet every time; `unlock` and `passcode` both mean the PIN alone, the device's
-screen lock is never asked and no grace is given. `none` stays the tap and the press. Switching to the PIN needs a
-PIN of 6 characters or more kept here, and asks it (then, from the unlock, the unlock too); switching back asks the PIN.
-It is kept in `confirm.json` beside `levels.json`, never in the record: the record says how careful, each device says
-with what. On screen the levels read "Tap only / Parachute PIN" in this mode.
+default) or **Parachute PIN**. With the unlock, every gate asks the device unlock alone; a PIN kept here is not asked
+for anything but changing it, removing it, or choosing it here. With the PIN, every gate that would ask the device
+unlock asks the PIN instead, typed on Parachute's own sheet every time; the device's screen lock is never asked and no
+grace is given. `none` stays the tap and the press. Switching to the PIN needs a PIN of 6 characters or more kept here,
+and asks it (then, from the unlock, the unlock too, once); switching back asks the PIN. It is kept in `confirm.json`
+beside `levels.json`, never in the record: the record says how careful, each device says with what. On screen the
+levels read "Tap only / Unlock" or "Tap only / Parachute PIN"; approving code, which always confirms, is a plain line
+("Always unlock", "Always Parachute PIN").
 
 **The grace**: 5 minutes after an unlock, routine approvals in the applet that earned it go through without another
 (each one says so over the applet). It ends when the screen goes off (Android), when the idle lock engages, and when
@@ -166,17 +175,18 @@ has no key and no unlock to ask).
 **In the setup record**, `security` names any of them:
 
 ```json
-"security": { "approvals": "passcode", "code": "unlock", "join": "passcode", "idle": 10 }
+"security": { "approvals": "unlock", "code": "unlock", "join": "none", "idle": 10 }
 ```
 
 **A record only raises.** Each device keeps its own levels (`levels.json` in the app's data folder). Reading the open
 setup's record, it takes what is stricter (a shorter idle lock is stricter; off is the loosest) and nothing else. An
-unknown word is left out, never read as "none"; the record's older `approve` means `code`.
+unknown word is left out, never read as "none"; the record's older `approve` means `code`, and its older `passcode`
+means `unlock`.
 
 **Lowering takes the person's signed approval from an unlocked device**, the same as approving code. Settings →
 Security: a stricter choice is a tap (kept on the device at once and written to the record, so the person's other
-devices follow). A looser one, or the idle lock turned off, asks the Parachute PIN (when the device keeps one) and the
-unlock (confirming with the PIN: the PIN alone); then the key signs a kind 30479 approval of exactly the new levels (subject `security-<app id>`, applet
+devices follow). A looser one (`unlock` to `none`), or the idle lock turned off, asks what confirms here (the device
+unlock; confirming with the PIN, the PIN alone), never a tap; then the key signs a kind 30479 approval of exactly the new levels (subject `security-<app id>`, applet
 `security`, `code` = `levels:v1:approvals=…,code=…,join=…,idle=…`), kept at `Parachute/Approvals/<host>/<vault>/security-<app id>`,
 and the record's `security` is written. Another device whose levels are stricter than its record takes the record's
 only when that approval checks (`decide`, then Rust again: signed with the key this device holds, newer than its own
@@ -191,8 +201,8 @@ another setup's moved over).
 | | With the person's approval for another app | Not taken: the web side's `decide` checks the record names this app (`levels.test.ts`); Rust checks it is a lowering's record signed by the person |
 | | An old lowering put back after a raise | Refused on a device that applied the raise: dated before its last change (`levels.rs`). A device that never saw the raise (offline, or new) takes it: the person's older choice, said below |
 | | `approval_sign` (code's gate) used to sign a lowering | Refused: an applet's approval never names a `security-` record or levels (`approve.rs`); a lowering counts only with that record (`levels.rs`) |
-| Someone holding the unlocked phone | Approves at a PIN level with the unlock | Refused (`levels.rs` `a_passcode_level_refuses_the_device_unlock_alone`, `levels.spec.ts`) |
-| | Turns the idle lock off, or a level down | Needs the PIN (when kept) and the unlock |
+| Someone holding the unlocked phone | Turns the idle lock off, or a level down | Needs what confirms here (`levels.rs` `lowering_still_confirms_and_still_takes_a_signed_approval`, `pin.rs`) |
+| | On a device confirming with its unlock, approves with the unlock | Passes: the unlock is what this device confirms with; for more, choose Confirm with the PIN there (T-765 dropped the synced "PIN + unlock") |
 | | With Confirm with set to the PIN, uses the phone's own screen lock anywhere | Never asked: every gate wants the PIN (`levels.rs` `confirm_with_the_pin_never_asks_the_device_unlock_at_any_level`, `every_device_unlock_is_behind_a_gate_that_knows_confirm_with`, `pin.rs`, `levels.spec.ts`) |
 | | Resets a forgotten PIN with the phone's screen lock | Refused: only the recovery key sets a new one (`pin.rs` `a_forgotten_pin_is_set_again_with_the_recovery_key_and_nothing_else`) |
 | Someone picking up the phone later | Uses the app past the idle lock | Covered; a touch doesn't open it (`levels.rs`, `levels.spec.ts`) |
@@ -262,10 +272,11 @@ lists); the gateway then adds one per event. A mail server reporting its own cou
 | Simple and Everything as shell code (`BUILT_IN_APPS`, `builtInApp`, the bar's `SimplePlaces`, the `everything`-only `everywhere`, `look: notes` offering every applet) | two records the app ships (`src/shell/default-bundles.json`), read like any other | now (11-20) |
 | `simple` set at a new Cloud person's sign-in, `simple-here`, `more=1`; Simplified and Everything offered to everyone | one starting layout (`start`), nothing written at sign-in; the old ids read, offered to nobody new | now (11-30); the old ids are read until 2027-01-31 |
 | Draft PR #50 | this note | closed 11-19, when #66 merged |
-| `security.approve` in a record, and "a passcode set here means approving code asks it" | `security.code` and the levels (a device that kept a passcode before keeps `code: passcode`) | now: `approve` is still read as `code` until no record says it (Uni to check Aaron's, then drop the alias) |
+| `security.approve` in a record, and "a passcode set here means approving code asks it" | `security.code` and the levels | now: `approve` is still read as `code` until no record says it (Uni to check Aaron's, then drop the alias) |
 | The passcode under Settings → Approving code | Settings → Security | now |
 | "Passcode" on screen, 4 digits, a plain salted hash, a minute's wait after five wrong | the Parachute PIN: 6 to 32 digits, or 6 to 64 letters and numbers, for a new or changed one, a hash keyed by a secret in the OS store, a wait that doubles (T-765 Phase 2) | now; a 4-digit passcode kept before still opens and is rehashed on its first right try, and Settings asks for one of 6 or more before the PIN can confirm alone; the wire names (`passcode`, `passcode.json`, `passcode_set`) stay |
 | The grace ending when the app leaves the screen | ending when the screen goes off (Aaron, 11-18) | now |
+| The level `passcode` ("PIN + unlock"), synced across devices | two levels, `none` and `unlock`; the PIN only where a device's own Confirm with says so (T-765, Aaron 12-18) | now; `passcode` in `levels.json`, a record or a signed lowering reads as `unlock` (the wire word stays readable, never written) |
 | `src/shell/appFloor.ts` (#73: a web-side, per-home floor for `security.approve`, raised by every setup record in the home) | the native levels (device-wide, raise-only, lowered only by a signed approval), raised by the app a device opens: a record of an app this device doesn't open raises nothing here | now (its `parachute.app.floor.v2` key is no longer read; #73 was in no release) |
 | The app record (`Parachute/Apps/<id>`, `parachute-app`, `fields.app`) and the settings note's `app` | the bundle record (`Parachute/Bundles/<id>`, `parachute-bundle`, `fields.bundle`) and `bundle` (Aaron, 11-20: the Parachute app is the app) | read until 2026-12-20; the app writes the names the vault already uses (an older record stays older; a new one is older until a record is under the newer), and the settings note says both `bundle` and `app` (`app` read first), so builds from before 11-20 keep working; `scripts/migrate-bundles.ts` moves them all once none runs |
 | The bundle record (`Parachute/Bundles/<id>`, `Parachute/Apps/<id>`, `fields.bundle` / `fields.app`, and the settings note's `bundle` / `app`) | the setup record (`Parachute/Setups/<id>`, `parachute/setup` or `parachute-setup`, `fields.setup`) and `setup` (T-734: on screen the word is setup) | read until 2026-12-20; the app writes `parachute/setup`, and where the core refuses it (422 `reserved_namespace`) the older `parachute/bundle`, changing an existing record under its own names; the settings note says `setup`, `app` and `bundle`, read in that order; `scripts/migrate-bundles.ts` and `scripts/install-applets.ts` still write the older names |

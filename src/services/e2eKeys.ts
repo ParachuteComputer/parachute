@@ -44,11 +44,11 @@ export async function e2eKeyCommand(cmd: string, args: Record<string, unknown> =
       if (!h) throw "That isn't a recovery key. Check you copied all of it.";
       return install(h, null);
     }
-    // key.rs `key_forget`: what confirms here first (e2eNative's levels: the PIN when kept, then the unlock; with Confirm
-    // with the PIN, the PIN alone)
+    // key.rs `key_forget`: what confirms here first (e2eNative's levels: the unlock alone, a PIN kept here never asked;
+    // with Confirm with the PIN, the PIN alone)
     case "key_forget": {
       const lv = levelsKept();
-      if (lv.passcode !== null && args.passcode !== lv.passcode) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+      if (lv.confirm === "pin" && (lv.passcode === null || args.passcode !== lv.passcode)) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
       if (lv.confirm !== "pin") {
         const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
         (w.__parachuteE2EUnlocks ??= []).push("remove key");
@@ -60,7 +60,7 @@ export async function e2eKeyCommand(cmd: string, args: Record<string, unknown> =
       if (!k) throw no("no_key", "This device has no key.");
       if (args.step !== true || k.made === null || Date.now() - k.made >= FRESH_MS) {
         const lv = levelsKept();
-        if (lv.passcode !== null && args.passcode !== lv.passcode) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+        if (lv.confirm === "pin" && (lv.passcode === null || args.passcode !== lv.passcode)) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
         if (lv.confirm !== "pin") {
           const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
           (w.__parachuteE2EUnlocks ??= []).push("key backup");

@@ -74,36 +74,39 @@ describe("an unsigned bundle record", () => {
     expect(recordOf(app).publishers).toEqual([]);
   });
 
-  it("never asks less than the device unlock: any word for approving code but passcode leaves it at the unlock", () => {
+  it("never asks less than the device unlock: any word for approving code leaves it at the unlock", () => {
     for (const approve of ["nothing", "none", "", null, 0, false, "unlock", { level: "nothing" }]) {
       expect(fullOf(bundleOf({ ...HOSTILE, security: { approve } }, "Parachute/Bundles/uni", "n")!.security).code).toBe("unlock");
       expect(fullOf(bundleOf({ ...HOSTILE, security: { code: approve } }, "Parachute/Bundles/uni", "n")!.security).code).toBe("unlock");
     }
     expect(fullOf(bundleOf({ ...HOSTILE, security: undefined }, "Parachute/Bundles/uni", "n")!.security).code).toBe("unlock");
-    expect(bundleOf({ ...HOSTILE, security: { approve: "passcode" } }, "Parachute/Bundles/uni", "n")!.security).toEqual({ code: "passcode" });
+    // an earlier build's passcode ("PIN + unlock") is the unlock: confirm, the way each device confirms (T-765)
+    expect(bundleOf({ ...HOSTILE, security: { approve: "passcode" } }, "Parachute/Bundles/uni", "n")!.security).toEqual({ code: "unlock" });
   });
 
   // a device's levels are raised by the open bundle's record and never lowered by one (src-tauri/src/levels.rs `raise`;
   // the lowering it takes is the person's signature, levels.test.ts)
   it("can't lower the levels once this device has read them: they stay when a later record drops them", () => {
     const rec = (security: unknown) => bundleOf({ ...HOSTILE, security }, "Parachute/Bundles/uni", "n")!.security;
-    let device = DEFAULTS;
+    let device: typeof DEFAULTS = { ...DEFAULTS, approvals: "none", join: "none" };
     device = raise(device, rec({ approve: "unlock" }));
     expect(device.code).toBe("unlock");
-    device = raise(device, rec({ code: "passcode", approvals: "passcode", idle: 5 }));
+    // an earlier build's word raises as the unlock
+    device = raise(device, rec({ approvals: "passcode", idle: 5 }));
     for (const later of [{ approve: "unlock" }, { code: "unlock", approvals: "none", join: "none", idle: 0 }, undefined, { idle: 60 }]) {
-      expect(raise(device, rec(later))).toEqual({ ...DEFAULTS, code: "passcode", approvals: "passcode", idle: 5 });
+      expect(raise(device, rec(later))).toEqual({ ...DEFAULTS, approvals: "unlock", join: "none", idle: 5 });
     }
   });
 
   it("can't lower them by breaking the record, deleting it, or naming another app that says less", () => {
-    const strict = bundleOf({ ...HOSTILE, security: { code: "passcode" } }, "Parachute/Bundles/uni", "n")!;
-    const device = raise(DEFAULTS, strict.security);
+    const strict = bundleOf({ ...HOSTILE, security: { approvals: "unlock", idle: 5 } }, "Parachute/Bundles/uni", "n")!;
+    const device = raise({ ...DEFAULTS, approvals: "none" }, strict.security);
+    expect(device).toEqual({ ...DEFAULTS, idle: 5 });
     // the record broken or gone: the device opens the next app it can (what the settings note names, or Parachute's own
     // starting layout)
     const fallback = openBundle(bundlesFrom([]), "uni", null);
     expect(fallback.id).toBe("start");
-    expect(raise(device, fallback.security).code).toBe("passcode");
+    expect(raise(device, fallback.security)).toEqual(device);
     // a new record of the agent's, saying less, named in the settings note
     const other = bundleOf({ contract: 1, id: "uni2", name: "Uni 2", sources: [{ vault: "home", applet: "*" }], security: { code: "unlock", approvals: "none" } }, "Parachute/Bundles/uni2", "m")!;
     expect(raise(device, openBundle(bundlesFrom([other]), null, "uni2").security)).toEqual(device);
@@ -113,11 +116,12 @@ describe("an unsigned bundle record", () => {
     const own = bundleOf({ contract: 1, id: "techne", name: "Techne", live: { hub: "https://techne.example", vault: "techne", path: "Parachute/Bundles/techne" }, security: { approve: "passcode" } }, "Parachute/Bundles/techne", "01T")!;
     const theirs = { contract: 1, id: "techne", name: "Their name", sources: [{ vault: "techne", applet: "*" }], security: { approve: "unlock" } };
     const merged = bundleOf(followed(own, { name: "Techne" }, theirs), "Parachute/Bundles/techne", "01T")!;
-    expect(merged.security).toEqual({ code: "passcode" });
+    // an earlier build's passcode ("PIN + unlock") reads as unlock, the level that confirms (T-765)
+    expect(merged.security).toEqual({ code: "unlock" });
     // each level the stricter of the two: theirs may raise what the person's asks, never lower it
     const own2 = bundleOf({ contract: 1, id: "techne", name: "Techne", live: { hub: "https://techne.example", vault: "techne", path: "Parachute/Bundles/techne" }, security: { approvals: "passcode", idle: 15 } }, "Parachute/Bundles/techne", "01T")!;
     const theirs2 = { ...theirs, security: { approvals: "none", idle: 5, join: "passcode" } };
-    expect(bundleOf(followed(own2, {}, theirs2), "Parachute/Bundles/techne", "01T")!.security).toEqual({ approvals: "passcode", idle: 5, join: "passcode" });
+    expect(bundleOf(followed(own2, {}, theirs2), "Parachute/Bundles/techne", "01T")!.security).toEqual({ approvals: "unlock", idle: 5, join: "unlock" });
     expect(merged.name).toBe("Techne");
     expect(merged.sources).toEqual([{ vault: "techne", applet: "*" }]);
   });
@@ -192,7 +196,8 @@ describe("a setup record's groups, written by anyone", () => {
     const own = bundleOf({ contract: 1, id: "techne", name: "Techne", live: { hub: "https://techne.example", vault: "techne", path: "Parachute/Setups/techne" }, security: { approve: "passcode" } }, "Parachute/Setups/techne", "01T")!;
     const theirs = { contract: 1, id: "techne", name: "Theirs", sources: [{ vault: "techne", applet: "*" }], groups: HOSTILE_GROUPS, security: { approve: "unlock" } };
     const merged = bundleOf(followed(own, {}, theirs), "Parachute/Setups/techne", "01T")!;
-    expect(merged.security).toEqual({ code: "passcode" });
+    // an earlier build's passcode ("PIN + unlock") reads as unlock, the level that confirms (T-765)
+    expect(merged.security).toEqual({ code: "unlock" });
     expect(merged.groups).toEqual(record(HOSTILE_GROUPS).groups);
   });
 });

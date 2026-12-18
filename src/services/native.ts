@@ -46,8 +46,8 @@ export interface Native {
   /** NIP-42: kind 22242 for the session's declared relay and this challenge. */
   relayAuth(session: string, service: string, challenge: string): Promise<SignedEvent>;
   signEvent(session: string, service: string, template: Template): Promise<SignedEvent>;
-  /** `passcode`: typed on the shell's own sheet, when this device's level for the op asks it (a join op, or an approve
-   *  op at the passcode level); refused with code `passcode` until it is given. */
+  /** `passcode`: the Parachute PIN typed on the shell's own sheet, when it is what confirms here (Confirm with the PIN)
+   *  and the op's level confirms; refused with code `passcode` until it is given. */
   http(session: string, service: string, req: HttpReq, passcode?: string | null, pressed?: boolean): Promise<HttpRes>;
   /** The bytes as given (base64). `fit`: the applet asked to fit the server (ask it first, BUD-06; shrink a picture only
    *  when it says too large). */
@@ -84,8 +84,8 @@ export interface Native {
   secretSend(session: string, service: string, event: SignedEvent, value: string): Promise<SignedEvent>;
   secretForget(session: string, service: string, event: SignedEvent): Promise<SignedEvent>;
   keyring(): Promise<KeyringStatus>;
-  /** Sign an approval of an applet's exact code (applet/approvals.ts) with the person's key: the passcode when one is
-   *  set here, then the device unlock, always. `d`: hub|vault|record; `name`: the applet's, for the prompt. */
+  /** Sign an approval of an applet's exact code (applet/approvals.ts) with the person's key: what confirms here, always
+   *  (the device unlock, or with Confirm with the PIN, the PIN alone). `d`: hub|vault|record; `name`: the applet's, for the prompt. */
   approvalSign(content: string, d: string, name: string, passcode: string | null): Promise<SignedEvent>;
   /** Set, change or remove this device's Parachute PIN (whether it keeps one: `levelsStatus`): a new one is 6 to 32
    *  digits; changing or removing one asks it (src-tauri/src/pin.rs). */
@@ -98,8 +98,8 @@ export interface Native {
   levelsStatus(): Promise<LevelsStatus>;
   /** Raise to what a record (or the person) asks, where that is stricter. Never lowers; asks nothing. */
   levelsRaise(asked: Asked): Promise<Levels>;
-  /** Lower (or set) them: the person's approval of exactly these levels, signed here after the passcode (when this
-   *  device keeps one) and the unlock. The signed approval, for the home vault. */
+  /** Lower (or set) them: the person's approval of exactly these levels, signed here after what confirms here (the
+   *  device unlock, or the Parachute PIN alone). The signed approval, for the home vault. */
   levelsLower(content: string, d: string, passcode: string | null): Promise<SignedEvent>;
   /** Take another device's signed lowering: only one signed with this device's key, newer than its last change. */
   levelsAdopt(event: SignedEvent): Promise<Levels>;

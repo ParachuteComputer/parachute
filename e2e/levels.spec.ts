@@ -1,9 +1,10 @@
 // Security levels (docs/design/APP-RECORD.md "Security levels"): Settings → Security in plain words; the idle lock
 // covers the app after its minutes and only the device unlock opens it; a stricter level is a tap and goes to the app's
 // record; a looser one is signed and kept beside the applets' approvals; a record edited by someone without the key
-// raises a device but never lowers it; a PIN level refuses the unlock alone; and with Confirm with the Parachute PIN
-// (T-765 Phase 2) every gate asks the PIN alone, the idle lock opens with it, and a forgotten one is set again with the
-// recovery key, never the device unlock.
+// raises a device but never lowers it; two levels only (a tap, or confirm), so a PIN kept on a device that confirms with
+// its unlock is never asked, not even where an earlier build kept "PIN + unlock" (T-765); and with Confirm with the
+// Parachute PIN (T-765 Phase 2) every gate asks the PIN alone, the idle lock opens with it, and a forgotten one is set
+// again with the recovery key, never the device unlock.
 // The native side here is the test signer (src/services/e2eNative.ts), which mirrors src-tauri/src/levels.rs; the
 // device unlock passes only when the test says so (window.__parachuteE2EUnlock = "pass").
 import { devices, expect, test, type Browser, type Page } from "./test";
@@ -45,6 +46,10 @@ async function setPin(p: Page, code: string) {
 }
 const unlocksAsked = (p: Page) => p.evaluate(() => (window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ?? []);
 const unlockPasses = (p: Page, yes: boolean) => p.evaluate((y) => { (window as unknown as { __parachuteE2EUnlock?: string }).__parachuteE2EUnlock = y ? "pass" : "cancel"; }, yes);
+/** This device's levels, PIN and Confirm with as the test signer keeps them for the tab (src/services/e2eNative.ts),
+ *  set before the first page: what an earlier build left on a device, without walking Settings to it. */
+const keptBefore = (p: Page, kept: { levels: Record<string, unknown>; passcode: string | null; confirm: "unlock" | "pin" }) =>
+  p.addInitScript((k) => { if (window === window.top && !sessionStorage.getItem("parachute.e2e.levels")) sessionStorage.setItem("parachute.e2e.levels", JSON.stringify({ since: 0, last: Date.now(), locked: false, ...k })); }, kept);
 
 test.describe.configure({ mode: "serial" });
 test.afterEach(async () => {
@@ -66,7 +71,7 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     // stricter is a tap: kept here, and in the app's record for the other devices
     await group(page, "Lock after").getByRole("button", { name: "1 min", exact: true }).click();
     await expect(security(page).getByRole("status")).toContainText("Kept");
-    await expect.poll(async () => bodyOf(await appRecord())?.security).toEqual({ approvals: "unlock", code: "unlock", join: "passcode", idle: 1 });
+    await expect.poll(async () => bodyOf(await appRecord())?.security).toEqual({ approvals: "unlock", code: "unlock", join: "unlock", idle: 1 });
 
     // a minute untouched: locked, over everything
     await page.clock.runFor(30_000);
@@ -88,7 +93,7 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     await security(page).getByRole("button", { name: "Change", exact: true }).click();
     await expect(security(page).getByRole("status")).toContainText("signed for your other devices");
     const signed = (await tagged("parachute-approval")).find((n) => n.path.endsWith("/security-start"));
-    expect(JSON.parse(signed!.metadata.approval.content)).toMatchObject({ approved: true, code: "levels:v1:approvals=unlock,code=unlock,join=passcode,idle=0", subject: { vault: VAULT, record: "security-start", applet: "security" } });
+    expect(JSON.parse(signed!.metadata.approval.content)).toMatchObject({ approved: true, code: "levels:v1:approvals=unlock,code=unlock,join=unlock,idle=0", subject: { vault: VAULT, record: "security-start", applet: "security" } });
     await expect.poll(async () => bodyOf(await appRecord())?.security.idle).toBe(0);
 
     // someone who can write the vault, without the key: cards to a tap, joining to a tap. Nothing loosens here
@@ -97,7 +102,7 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     await page.goto("about:blank");
     await page.goto("/settings/device");
     await expect(group(page, "Approval cards").getByRole("button", { name: "Unlock", exact: true })).toHaveAttribute("aria-pressed", "true");
-    // join stayed at its default ("passcode"), so it was neither loosened nor shown as customized
+    // join stayed at its default (confirm), so it was neither loosened nor shown as customized
     await expect(group(page, "Joining a network")).toHaveCount(0);
     // and a stricter edit is taken at once
     const r2 = (await appRecord())!;
@@ -110,29 +115,43 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
   }
 });
 
-test("approving code at the PIN level refuses the unlock alone", async ({ browser }) => {
+test("a device an earlier build left at PIN + unlock, with a PIN kept but confirming with its unlock: two levels, and the unlock alone confirms (T-765)", async ({ browser }) => {
   test.setTimeout(90_000);
   const made = await record(hubState(), "create", appletRecord("journal"));
   const page = await device(browser, newKey());
+  await keptBefore(page, { levels: { approvals: "passcode", code: "passcode", join: "passcode", idle: 0 }, passcode: "246810", confirm: "unlock" });
   try {
     await page.goto("/settings/device");
-    await setPin(page, "246810");
-    await group(page, "Approving an applet's code").getByRole("button", { name: "PIN + unlock" }).click();
-    await expect(group(page, "Approving an applet's code").getByRole("button", { name: "PIN + unlock" })).toHaveAttribute("aria-pressed", "true");
+    // read as confirm, never a tap: two choices, no "PIN + unlock" anywhere
+    await expect(group(page, "Approval cards").getByRole("button")).toHaveText(["Tap only", "Unlock"]);
+    await expect(group(page, "Approval cards").getByRole("button", { name: "Unlock", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(group(page, "Approving an applet's code")).toHaveText("Always unlock");
+    await expect(security(page)).not.toContainText("PIN + unlock");
+    await expect(security(page).locator(".pin-where")).toContainText("Asks for this PIN: only changing it, removing it, or choosing it under Confirm with.");
 
+    // approving code: no PIN box on the card; the unlock alone signs it
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toBeVisible();
-    // the unlock would pass; without the PIN it isn't signed
-    await page.getByRole("button", { name: "Allow" }).click();
-    // an empty box is no PIN (not a wrong one, which would count toward the wait)
-    await expect(page.getByText(/Not approved/)).toHaveText("Not approved: Your Parachute PIN is needed for this.");
-    expect((await tagged("parachute-approval")).filter((n) => n.path.endsWith(`/${made.id}`))).toEqual([]);
-    await pin(page).fill("246810");
+    await expect(pin(page)).toHaveCount(0);
+    await unlockPasses(page, true);
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible();
     expect((await tagged("parachute-approval")).filter((n) => n.path.endsWith(`/${made.id}`))).toHaveLength(1);
+
+    // a less careful setting: the unlock alone, no PIN sheet, and still signed for the other devices
+    await page.goto("/settings/device");
+    await unlockPasses(page, true);
+    await group(page, "Approval cards").getByRole("button", { name: "Tap only" }).click();
+    await expect(security(page).locator(".levels-confirm")).toContainText("Asks your unlock");
+    await expect(pinSheet(page)).toHaveCount(0);
+    await security(page).getByRole("button", { name: "Change", exact: true }).click();
+    await expect(security(page).getByRole("status")).toContainText("signed for your other devices");
+    await expect(pinSheet(page)).toHaveCount(0);
+    expect(await unlocksAsked(page)).toContain("change your security");
+    const signed = (await tagged("parachute-approval")).find((n) => n.path.endsWith("/security-start"));
+    expect(JSON.parse(signed!.metadata.approval.content)).toMatchObject({ code: "levels:v1:approvals=none,code=unlock,join=unlock,idle=0" });
   } finally {
     await page.context().close();
     for (const n of await tagged("parachute-approval")) if (n.path.endsWith(`/${made.id}`)) await api(hubState(), "DELETE", `notes/${n.id}`);
@@ -147,14 +166,11 @@ test("the PIN typed for one card isn't left filled in for the next", async ({ br
   const made = await record(hubState(), "create", appletRecord("journal"));
   const base = String((await api(hubState(), "GET", `notes/${made.id}`)).content);
   const page = await device(browser, newKey());
+  // a device that confirms with its PIN (Daylight): the card asks it
+  await keptBefore(page, { levels: { approvals: "unlock", code: "unlock", join: "unlock", idle: 0 }, passcode: "246810", confirm: "pin" });
   const card = page.getByRole("region", { name: /asking for access/ });
   const journal = page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" });
   try {
-    await page.goto("/settings/device");
-    await setPin(page, "246810");
-    await group(page, "Approving an applet's code").getByRole("button", { name: "PIN + unlock" }).click();
-    await expect(group(page, "Approving an applet's code").getByRole("button", { name: "PIN + unlock" })).toHaveAttribute("aria-pressed", "true");
-
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     await pin(page).fill("246810");
@@ -284,6 +300,35 @@ test("Confirm with the Parachute PIN: set on its own sheet in one go, every gate
     await page.context().close();
     for (const n of await tagged("parachute-approval")) if (n.path.endsWith(`/${made.id}`)) await api(hubState(), "DELETE", `notes/${n.id}`);
     await api(hubState(), "DELETE", `notes/${made.id}`).catch(() => {});
+  }
+});
+
+// The walkthrough's screens for T-765 (SHOTS=walkthrough/t765-per-device-confirm): Settings → This device → Security at
+// 390 px, in Light, Dark and Daylight: a phone on its unlock with a PIN kept, then the same device confirming with the PIN
+test("per-device Confirm with screens, for the walkthrough", async ({ browser }) => {
+  test.skip(!process.env.SHOTS, "only when taking the walkthrough's screenshots");
+  test.setTimeout(180_000);
+  for (const look of ["light", "dark", "daylight"] as const) {
+    const page = await device(browser, newKey());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: look === "dark" ? "dark" : "light" });
+    await page.addInitScript((daylight) => { if (window === window.top) localStorage.setItem("parachute.screen.v1", daylight ? "daylight" : "theme"); }, look === "daylight");
+    const shot = (name: string) => security(page).screenshot({ path: `${process.env.SHOTS}/${name}-${look}.png`, animations: "disabled" });
+    try {
+      await page.goto("/settings/device");
+      await setPin(page, "246810");
+      await page.mouse.move(0, 0);
+      await shot("01-unlock-pin-kept");
+      await group(page, "Confirm with").getByRole("button", { name: "Parachute PIN" }).click();
+      await pinSheet(page).getByLabel("Your Parachute PIN", { exact: true }).fill("246810");
+      await pinSheet(page).getByRole("button", { name: "Continue" }).click();
+      await expect(security(page).getByRole("status")).toContainText("now confirms");
+      await page.mouse.move(0, 0);
+      await shot("02-confirm-with-pin");
+    } finally {
+      await page.context().close();
+      for (const t of SETUP_TAGS) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
+    }
   }
 });
 

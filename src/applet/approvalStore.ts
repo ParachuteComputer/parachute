@@ -278,9 +278,9 @@ export function deviceName(ua: string = deviceAgent()): string {
   return /Android/i.test(ua) ? "Android" : /iPhone/i.test(ua) ? "iPhone" : /iPad/i.test(ua) ? "iPad" : /Mac/i.test(ua) ? "Mac" : /Linux/i.test(ua) ? "Linux" : /Windows/i.test(ua) ? "Windows" : "a device";
 }
 
-/** Whether approving code here asks the Parachute PIN: this device's level for it, or Confirm with the PIN
- *  (src-tauri/src/levels.rs, pin.rs). */
-export async function passcodeHere(): Promise<boolean> { const n = await nativeNow(); return n ? n.levelsStatus().then((s) => s.levels.code === "passcode" || s.confirm === "pin", () => false) : false; }
+/** Whether approving code here asks the Parachute PIN: only with Confirm with the PIN (src-tauri/src/levels.rs, pin.rs);
+ *  no level asks it on a device that confirms with its own unlock (T-765). */
+export async function passcodeHere(): Promise<boolean> { const n = await nativeNow(); return n ? n.levelsStatus().then((s) => s.confirm === "pin", () => false) : false; }
 
 // ── the main vault, signed (T-476, several vaults: DESIGN §2 "Your devices agree") ──
 // The person's choice of main vault is one signed approval, written into every vault of theirs this device may change:

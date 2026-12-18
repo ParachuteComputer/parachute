@@ -1,12 +1,15 @@
 // Security levels (docs/design/APP-RECORD.md "Security levels"): how careful Parachute is per action, and the idle
-// lock. The gate is native (src-tauri/src/levels.rs): it keeps this device's levels and asks the passcode and the
-// unlock. This file is the web side's half: the bundle record's `security` (which may only raise them), the signed
-// approval that lowering takes, and what Settings shows.
+// lock. The gate is native (src-tauri/src/levels.rs): it keeps this device's levels and asks what confirms here (this
+// device's unlock, or with Confirm with the Parachute PIN, the PIN alone; pin.rs). This file is the web side's half: the
+// bundle record's `security` (which may only raise them), the signed approval that lowering takes, and what Settings shows.
 //
-//   approvals  the person's agent's routine approval cards and held sends: none (the tap), unlock, passcode. Powerful ones always unlock.
-//   code       approving an applet's code: unlock or passcode (never less).
-//   join       asking to join a private network (an http service's `join` op): none, unlock, passcode.
+//   approvals  the person's agent's routine approval cards and held sends: none (the tap) or unlock (confirm). Powerful ones always confirm.
+//   code       approving an applet's code: always unlock (confirm).
+//   join       asking to join a private network (an http service's `join` op): none or unlock (confirm).
 //   idle       minutes untouched before Parachute asks the unlock to open; 0: off.
+//
+// Two levels only (T-765): how an action confirms is each device's own Confirm with, never synced. An earlier build's
+// third level, `passcode` ("PIN + unlock"), reads as unlock wherever it still stands (levelRules.ts `levelOf`).
 //
 // A record's levels raise every device that opens its app. Lowering one, or turning the idle lock off, is signed: on
 // an unlocked device, with the person's key, as an approval of exactly the new levels (kind 30479, subject
@@ -17,7 +20,7 @@ import { approvalContent, decide, dOf, type SignedEvent, type Subject } from "..
 import { floorOf, raiseFloor, readApprovals, trustedNow, writeApprovalEvent, deviceName } from "../applet/approvalStore";
 import type { Native } from "../services/native";
 import { originOf, type VaultRecord } from "../vault/store";
-import { codeOf, fullOf, loosens, same, SECURITY_SUBJECT, type Asked, type Levels } from "./levelRules";
+import { codeOf, fullOf, loosens, parseCode, same, SECURITY_SUBJECT, type Asked, type Levels } from "./levelRules";
 
 export * from "./levelRules";
 
@@ -52,9 +55,15 @@ async function follow(app: { id: string; security: Asked }, home: Pick<VaultReco
   if (!loosens(now, wanted) || same(now, wanted)) return now;
   const s = subjectFor(home, app.id);
   const events = await deps.approvals(s).catch(() => [] as unknown[]);
-  const d = decide(events, s, codeOf(wanted), "", await deps.trusted(), deps.now ?? Date.now(), deps.floor(s));
+  let d = decide(events, s, codeOf(wanted), "", await deps.trusted(), deps.now ?? Date.now(), deps.floor(s));
+  // a lowering an earlier build signed may name `passcode` where these levels say unlock: the same levels (Rust reads it so)
+  if (!d.run && d.why === "other" && d.newest?.approved && d.newest.scope === "") {
+    const named = parseCode(d.newest.code);
+    if (named && same(named, wanted)) d = { run: true, content: d.newest };
+  }
   if (!d.run) return now;
-  const ev = events.find((e) => { try { const c = JSON.parse((e as SignedEvent).content) as { n?: unknown; code?: unknown }; return c.n === d.content.n && c.code === codeOf(wanted); } catch { return false; } });
+  const code = d.content.code;
+  const ev = events.find((e) => { try { const c = JSON.parse((e as SignedEvent).content) as { n?: unknown; code?: unknown }; return c.n === d.content.n && c.code === code; } catch { return false; } });
   if (!ev) return now;
   try { now = await deps.native.levelsAdopt(ev as SignedEvent); deps.raiseFloor(s, d.content.n); } catch { /* not for this device: it keeps its own */ }
   return now;
@@ -63,8 +72,8 @@ async function follow(app: { id: string; security: Asked }, home: Pick<VaultReco
 /** The live dependencies: the home vault's approvals, the keys that count, the floors this device keeps. */
 export const liveSyncDeps = (native: SyncDeps["native"]): SyncDeps => ({ native, approvals: readApprovals, trusted: trustedNow, floor: floorOf, raiseFloor });
 
-/** Sign a change of levels on this device (the Parachute PIN when it keeps one, then the unlock), keep it here, and write
- *  the signed approval to the home vault. `written`: whether it reached the vault. */
+/** Sign a change of levels on this device (what confirms here: its unlock, or the Parachute PIN alone), keep it here, and
+ *  write the signed approval to the home vault. `written`: whether it reached the vault. */
 export async function signLowering(native: Pick<Native, "levelsLower">, home: VaultRecord, appId: string, next: Levels, passcode: string | null, now = Date.now()): Promise<{ ev: SignedEvent; written: boolean }> {
   const s = subjectFor(home, appId);
   const content = approvalContent({ subject: s, approved: true, code: codeOf(next), scope: "", now, seen: floorOf(s), device: deviceName() });
@@ -75,7 +84,7 @@ export async function signLowering(native: Pick<Native, "levelsLower">, home: Va
   return { ev, written };
 }
 
-/** A level in plain words, for each action: with Confirm with the PIN, both levels that confirm ask the PIN alone. */
+/** A level in plain words, for each action: the one that confirms says what confirms on this device. */
 export const levelWords = (confirm: import("./levelRules").ConfirmWith): Record<import("./levelRules").Level, string> =>
-  confirm === "pin" ? { none: "Tap only", unlock: "Parachute PIN", passcode: "Parachute PIN" } : { none: "Tap only", unlock: "Unlock", passcode: "PIN + unlock" };
+  confirm === "pin" ? { none: "Tap only", unlock: "Parachute PIN" } : { none: "Tap only", unlock: "Unlock" };
 export const idleWords = (m: number) => (m === 0 ? "Off" : m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${Math.round(m / 60)} hours`);

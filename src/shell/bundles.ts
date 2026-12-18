@@ -82,7 +82,7 @@ export type Bundle = {
   groups: BarGroup[];
   opens: OpensChoice[]; keep: Keep;
   /** How careful the app is (docs/design/APP-RECORD.md "Security levels"; shell/levels.ts): per action (approvals,
-   *  code, join) none, unlock or passcode, and the idle lock's minutes. It only raises a device's levels: lowering one
+   *  code, join) none or unlock (an earlier build's passcode reads as unlock), and the idle lock's minutes. It only raises a device's levels: lowering one
    *  takes the person's signed approval. */
   security: Asked;
   /** Whether it offers Parachute's own applets (docs/design/PARACHUTE-SOURCE.md): its `publishers` name Parachute's

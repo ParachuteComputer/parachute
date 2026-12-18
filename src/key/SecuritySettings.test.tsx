@@ -56,10 +56,10 @@ describe("the Joining a network row (T-616)", () => {
   });
 
   it("shows, as set, when it was set away from its default", async () => {
-    status = { ...status, levels: { ...DEFAULTS, join: "unlock" } };
+    status = { ...status, levels: { ...DEFAULTS, join: "none" } };
     render(<SecuritySettings join={false} />);
     await waitFor(() => expect(joinRow()).toBeTruthy());
-    expect(joinRow()!.querySelector('button[aria-pressed="true"]')?.textContent).toBe("Unlock");
+    expect(joinRow()!.querySelector('button[aria-pressed="true"]')?.textContent).toBe("Tap only");
   });
 });
 
@@ -77,7 +77,13 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     render(<SecuritySettings join />);
     await waitFor(() => expect(group("Confirm with")).toBeTruthy());
     expect(pressed("Confirm with")).toEqual(["This device's unlock"]);
-    expect(within(group("Approval cards")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Tap only", "Unlock", "PIN + unlock"]);
+    // two levels: a tap, or this device's own way to confirm; no "PIN + unlock" (T-765)
+    expect(within(group("Approval cards")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Tap only", "Unlock"]);
+    expect(within(group("Joining a network")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Tap only", "Unlock"]);
+    // approving code always confirms: a plain line, not a one-button choice
+    expect(group("Approving an applet's code").textContent).toBe("Always unlock");
+    expect(within(group("Approving an applet's code")).queryByRole("button")).toBeNull();
+    expect(security().textContent).not.toContain("PIN + unlock");
     expect(security().textContent).toContain("Parachute PIN");
     expect(security().textContent?.toLowerCase()).not.toContain("passcode");
     // plain words: none of the old jargon
@@ -148,6 +154,18 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     expect(security().textContent).not.toContain("5 minutes");
     // and it can't be removed while it confirms
     expect(within(security()).queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("a PIN kept on a device that confirms with its unlock: a less careful choice asks the unlock alone, never the PIN sheet (T-765)", async () => {
+    status = { ...status, passcode: true, confirm: "unlock" };
+    settings();
+    await waitFor(() => expect(group("Approval cards")).toBeTruthy());
+    expect(security().querySelector(".security-intro")?.textContent).toContain("A looser one asks your unlock first.");
+    fireEvent.click(within(group("Approval cards")).getByRole("button", { name: "Tap only" }));
+    const form = await waitFor(() => security().querySelector(".levels-confirm") as HTMLElement);
+    expect(form.textContent).toContain("Less careful: Approval cards, tap only.");
+    expect(form.textContent).toContain("Asks your unlock, and is signed for your other devices.");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("a cancelled PIN sheet changes nothing and says nothing", async () => {
@@ -233,17 +251,18 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     await screen.findByRole("region", { name: "Security" });
     const where1 = security().querySelector(".pin-where")!;
     expect(where1).toBeTruthy();
-    expect(where1.textContent).toContain("Asks for this PIN: your key (Back up, Pair, Remove) and a less careful setting.");
+    expect(where1.textContent).toContain("Asks for this PIN: only changing it, removing it, or choosing it under Confirm with.");
     expect(where1.textContent).toContain("Lock after is Off. The lock opens with this device's unlock");
     cleanup();
 
-    // 2. PIN set with Confirm with = device unlock, specific gates set to PIN
-    status = { ...status, passcode: true, confirm: "unlock", levels: { ...DEFAULTS, approvals: "passcode", code: "passcode", idle: 0 } };
-    render(<SecuritySettings join={false} />);
+    // 2. the same, with every action confirming: still nothing routine asks the PIN here (no "PIN + unlock")
+    status = { ...status, passcode: true, confirm: "unlock", levels: { ...DEFAULTS, approvals: "unlock", code: "unlock", join: "unlock", idle: 0 } };
+    render(<SecuritySettings join />);
     await screen.findByRole("region", { name: "Security" });
     const where2 = security().querySelector(".pin-where")!;
-    expect(where2.textContent).toContain("Asks for this PIN: approval cards, applet code, your key (Back up, Pair, Remove) and a less careful setting.");
-    expect(where2.textContent).toContain("Lock after is Off.");
+    expect(where2.textContent).toContain("Asks for this PIN: only changing it, removing it, or choosing it under Confirm with.");
+    expect(security().textContent).toContain("Not asked while this device confirms with its own unlock.");
+    expect(security().textContent).not.toContain("PIN, then your unlock");
     cleanup();
 
     // 3. PIN set with Confirm with = Parachute PIN, idle Off

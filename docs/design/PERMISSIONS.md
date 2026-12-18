@@ -73,7 +73,7 @@ Now that row's Approve is the same button as a routine row's.
 
 | Flow | After the tap | Drawn by |
 |---|---|---|
-| The shell's card (an applet's page, a component's sheet) on a device with the person's key and home: Allow signs an approval for every device | the unlock, or the Parachute PIN then the unlock, at the `code` level (never less than the unlock; confirming with the PIN, the PIN alone) | the OS, the native dialog, the shell's PIN field |
+| The shell's card (an applet's page, a component's sheet) on a device with the person's key and home: Allow signs an approval for every device | the unlock at the `code` level, always (confirming with the PIN, the PIN alone) | the OS, the native dialog, the shell's PIN field |
 | The same card, where this exact version was approved on another device (Continue) | nothing more on this device, unless the hub's step | the shell's card |
 | The same card in the web app, or on a device without the person's key | nothing more, unless the hub's step | the shell's card itself: no frame of that applet runs before Allow |
 | The hub's step (the device doesn't hold the vault's level yet) | the hub's consent page, its password only when not signed in there | the hub, another origin |
