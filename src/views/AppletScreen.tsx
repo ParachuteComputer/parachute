@@ -51,6 +51,7 @@ import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
 import { createEditingModule } from "../applet/modules/editing";
 import { useSheetBack } from "../shell/nativeBack";
+import { useModalFocus } from "../shell/modalFocus";
 import { atFirstEntry, keyNow, offSteps, onSteps, stepNow, stepsTo } from "../ui/history";
 import { TOP_EVENT } from "../shell/BottomBar";
 import { PageEmbeds, PAGE_MAX } from "./Embeds";
@@ -446,7 +447,16 @@ export default function AppletScreen() {
         // what it imports (component:<id>), from the person's own vaults or ones they trust: its hash covers each
         const ownOf = o ?? shippedAs;
         const imp = kind === "html" ? { ok: true as const, imports: [] } : ownOf ? await officialImports({ ...ownOf, body: source }, rec) : await readImports(rec, source, a.entry.path);
-        if (!imp.ok) { refuse(imp.newer ? { state: "newer", entry: { ...a.entry, newerWhy: imp.error } } : { state: "refused", error: imp.error }); return; }
+        if (!imp.ok) {
+          // (a running applet a quiet recheck couldn't confirm stays as it is: refuse() below keeps it)
+          if (!holds() && !officialOf(appletId) && (unreachable(rec.key) || (typeof navigator !== "undefined" && navigator.onLine === false))) {
+            const off = await offlineRelease(rec, appletId, notMine, modeRef.current).catch(() => null);
+            if (!on) return;
+            if (off) { setSigned(null); setWaitedFor(null); setUpdate(null); setLoaded(off.loaded); setKeys(off.keys); setOfflineSince({ at: off.at }); return; }
+          }
+          refuse(imp.newer ? { state: "newer", entry: { ...a.entry, newerWhy: imp.error } } : { state: "refused", error: imp.error });
+          return;
+        }
         const imports = imp.imports;
         // code from someone else's vault, its own or imported, is transpiled only once it is allowed
         const late = notMine || imports.some((i) => i.whose !== "mine");
@@ -973,6 +983,7 @@ export default function AppletScreen() {
       // the shell's own picker, as `app.pick` opens it: only while the person taps in this applet
       // (a Notion export carries its images: up to the import's own limit, not an attachment's 25 MB)
       pick: (accept, multiple) => (tappingIn(() => frameEl.current) ? device.pick(accept, multiple, IMPORT_MAX, "Parachute reads it and writes it into this vault, under Notion/.") : Promise.reject(notTapped())),
+      files: (f) => chosen.current.get(f),
       // Parachute's own Vault draws a record again when told: it may be answered from the copies kept of its reads
       ...(officialOf(entry.noteId) === "vault" ? { read: (vault: string, read: string) => { let m = vaultsReads.current.get(vault); if (!m) vaultsReads.current.set(vault, m = new Set()); if (m.size < 1000) m.add(read); } } : {}) }))
     : null), [rec?.key, allowedKey, pickNow.key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1672,10 +1683,12 @@ function AppletMenu({ glyph, name, runs, note = null, pin, onStop = null, onRevo
   /** Journal and Capture work in one vault: "Where it works" (T-476) */ vaultsLabel?: string;
   onStop?: ((e: React.MouseEvent) => void) | null; onRevoke?: ((e: React.MouseEvent) => void) | null; onVaults?: ((e: React.MouseEvent) => void) | null;
   /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine?: ((e: React.MouseEvent) => void) | null; mineLabel?: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement>(null);
   useSheetBack(onClose);
+  useModalFocus(dialogRef, onClose);
   return (
     <div className="sheet-scrim sheet-over-frames" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
+      <section ref={dialogRef} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
         <h2><span aria-hidden="true"><Glyph g={glyph} /></span> {name}</h2>
         {runs && <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>}
         <ul className="plain sheet-list">

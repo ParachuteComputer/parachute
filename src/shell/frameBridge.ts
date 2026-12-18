@@ -3,6 +3,7 @@
 // activation (a tap inside the frame gives it to the shell too; a script's click doesn't): that is what lets an applet
 // start (open/mark.ts). Everything is injected, so tests can play a hostile frame against it.
 import { originOf, vaultUrlOf } from "../vault/store";
+import { reachedNoOne } from "../vault/readCache";
 import type { VaultClient } from "@openparachute/surface-client";
 import { RateLimiter } from "../applet/contract";
 import { allowedDestination, FRAME_LIMITS, parseRequest, PF, type Events, type FrameApplets, type FrameHome, type FrameComponents, type FramePointer, type FrameVault, type Decided, type Method, type Query } from "../bridge/protocol";
@@ -14,7 +15,7 @@ export type HostDeps = {
   client(rec: VaultRecord): Pick<VaultClient, "queryNotes" | "getNote">;
   /** Reads answered from the copy kept of them at once, the hub asked behind (vault/readCache.ts), and the reads made
    *  through it (its path and query, as `onFresh` names them: vault/client.ts `keptReaderFor`). */
-  kept(rec: VaultRecord): { client: Pick<VaultClient, "getNote">; reads: ReadonlySet<string> };
+  kept(rec: VaultRecord): { client: Pick<VaultClient, "getNote"> & Partial<Pick<VaultClient, "queryNotes">>; reads: ReadonlySet<string> };
   roles(rec: VaultRecord): Promise<string[]>;
   applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets>;
   /** `set` refuses (throws) a choice that names no applet of that vault, or one too many. */
@@ -28,7 +29,15 @@ export type HostDeps = {
     /** Open the hub's consent for a vault it offers (only ever called during a tap). */
     addVault(hub: string, vault: string): Promise<void>;
     /** Stop offering that vault on this device (only ever called during a tap). */
-    dismissVault(hub: string, vault: string): void; notNow(vault: string, noteId: string): Promise<void> };
+    dismissVault(hub: string, vault: string): void; notNow(vault: string, noteId: string): Promise<void>;
+    /** User-editable applet groups in the open setup (T-777; only ever called during a tap). */
+    groupCreate(name: string, places: { vault: string; noteId: string }[]): Promise<void>;
+    groupAdd(index: number, name: string, vault: string, noteId: string): Promise<void>;
+    groupRemove(index: number, name: string, vault: string, noteId: string): Promise<void>;
+    groupRename(index: number, name: string, to: string): Promise<void>;
+    groupMove(index: number, name: string, by: -1 | 1): Promise<void>;
+    groupMoveMember(index: number, name: string, vault: string, noteId: string, by: -1 | 1): Promise<void>;
+    groupDelete(index: number, name: string): Promise<void> };
   components(rec: VaultRecord): Promise<FrameComponents>;
   pointers(): Promise<FramePointer[]>;
   go(to: string, replace: boolean): void;
@@ -101,7 +110,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
   };
   // hidden behind a shell screen (an applet, Settings, a sign-in), the frame may still read, but it moves nothing: no
   // address, no Back, no decision for an entry, nothing a tap would do
-  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow"];
+  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete"];
   const run = async (method: Method, p: Record<string, unknown>): Promise<unknown> => {
     if (!deps.shown() && MOVES.includes(method)) {
       if (method === "clipboard.write" || method === "link.out") return false;
@@ -109,10 +118,23 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
     }
     switch (method) {
       case "vaults.list": return deps.vaults().map((r) => frameVault(r, deps.whose?.(r), deps.homeKey?.() === r.key, deps.level?.(r), deps.may?.(r), deps.cloud?.(r)));
-      case "vault.query": return (await deps.client(vault(p.vault as string)).queryNotes(p.query as Query)).map(frameNote);
+      case "vault.query": {
+        const rec = vault(p.vault as string);
+        const kept = reader(rec).client;
+        const c = kept.queryNotes ? kept : deps.client(rec);
+        return (await c.queryNotes!(p.query as Query)).map(frameNote);
+      }
       case "vault.note": {
         const rec = vault(p.vault as string);
-        try { return frameNote(await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string)); } catch (e) { if ((e as { status?: number } | null)?.status === 404) return null; throw e; }
+        try {
+          return frameNote(await (p.kept === true ? reader(rec).client : deps.client(rec)).getNote(p.id as string));
+        } catch (e) {
+          if ((e as { status?: number } | null)?.status === 404) return null;
+          if (p.kept !== true && reachedNoOne(e)) {
+            try { return frameNote(await reader(rec).client.getNote(p.id as string)); } catch (e2) { if ((e2 as { status?: number } | null)?.status === 404) return null; }
+          }
+          throw e;
+        }
       }
       case "vault.file": {
         const rec = vault(p.vault as string);
@@ -137,6 +159,13 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
       case "home.addVault": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.addVault(p.hub as string, p.vault as string); return null;
       case "home.dismissVault": if (!deps.tapNow()) throw new Error("not_allowed"); deps.home.dismissVault(p.hub as string, p.vault as string); return null;
       case "home.notNow": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.notNow(p.vault as string, p.noteId as string); return null;
+      case "home.groupCreate": { const places = p.places as { vault: string; noteId: string }[]; for (const pl of places) vault(pl.vault); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupCreate(p.name as string, places); return null; }
+      case "home.groupAdd": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupAdd(p.index as number, p.name as string, p.vault as string, p.noteId as string); return null;
+      case "home.groupRemove": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupRemove(p.index as number, p.name as string, p.vault as string, p.noteId as string); return null;
+      case "home.groupRename": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupRename(p.index as number, p.name as string, p.to as string); return null;
+      case "home.groupMove": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupMove(p.index as number, p.name as string, p.by as -1 | 1); return null;
+      case "home.groupMoveMember": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupMoveMember(p.index as number, p.name as string, p.vault as string, p.noteId as string, p.by as -1 | 1); return null;
+      case "home.groupDelete": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupDelete(p.index as number, p.name as string); return null;
       case "components.list": return deps.components(vault(p.vault as string));
       case "nav.go": {
         const to = p.to as string;
@@ -174,12 +203,13 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
     },
     event<E extends keyof Events>(event: E, data: Events[E]) { post({ pf: PF, event, data }); },
     /** The hub's answer to a read of `vault` (its path and query, readCache `onFresh`) differs from the copy: a read of a
-     *  note the frame made from the copy is told to it. */
+     *  note or query the frame made from the copy is told to it. */
     fresh(vault: string, read: string) {
       if (!readers.get(vault)?.reader.reads.has(read)) return;
       let id: string | null = null;
       try { id = new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id"); } catch { /* not a read of one note */ }
       if (id !== null) post({ pf: PF, event: "changed", data: { what: "note", vault, id } });
+      else post({ pf: PF, event: "changed", data: { what: "notes", vault } });
     },
   };
 }

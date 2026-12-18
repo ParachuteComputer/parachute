@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, MORE_VAULTS, noMainVault, onV34, VAULT } from "./hub";
+import { api, appletsNeedAdmin, hubState, mintToken, MORE_VAULTS, noMainVault, onV34, VAULT } from "./hub";
 import { approveUntilBack } from "./helpers";
 
 type Row = { id: string };
@@ -134,10 +134,11 @@ test("several vaults: the one holding the settings is offered as home, and Allow
   // so the sign-in decides by the settings (an older core has no such door)
   const noMain = async () => expect((await noMainVault()) || !(await onV34(hub)), "no main vault on a hub that keeps one").toBe(true);
   await noMain();
+  const appletAt = (await appletsNeedAdmin()) ? { origin: hub.origin, token: mintToken(`vault:${home}:admin`) } : at;
   const fixture = join(import.meta.dirname, "fixtures/vault/Applets/Recipes");
   const made: Row[] = [];
   try {
-    made.push(await api(at, "POST", "notes", { path: "Applets/Recipes", extension: "html", tags: ["applet"], content: readFileSync(`${fixture}.html`, "utf8"), metadata: JSON.parse(readFileSync(`${fixture}.json`, "utf8")) }, home) as Row);
+    made.push(await api(appletAt, "POST", "notes", { path: "Applets/Recipes", extension: "html", tags: ["applet"], content: readFileSync(`${fixture}.html`, "utf8"), metadata: JSON.parse(readFileSync(`${fixture}.json`, "utf8")) }, home) as Row);
     made.push(...await homeIn(at, home, { vault: home, applet: "Applets/Recipes" }, [{ vault: home, applet: "Applets/Recipes" }]));
     await signInToHome(page, home, true);
     expect(await page.evaluate(() => (JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string }[]).map((v) => v.vault))).toEqual([home]);

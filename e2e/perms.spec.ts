@@ -80,7 +80,7 @@ test("first run: four applets, four short cards; changed code says whether it as
     await expect(face(page)).toContainText("from Uni there. Powerful ones ask for your device unlock.");
     await expect(face(page)).toContainText("which gets your public key and where to reach this phone");
     await expect(face(page).locator("strong", { hasText: "Opens web addresses" })).toBeVisible();
-    await expect(card(page).getByText("Also: the microphone when you press record, files you pick, saving to Downloads, drafts and unsent files")).toBeVisible();
+    await expect(card(page).getByText("Also: the microphone when you press record, photos and files you pick, saving to Downloads, drafts and unsent files")).toBeVisible();
     // in a browser: said for a browser, after what it does, never as bold as what it does
     await expect(card(page).getByText("Only this version runs, since in a browser an applet could still send what it reads online.")).toBeVisible();
     await expect(card(page)).not.toContainText("Android");

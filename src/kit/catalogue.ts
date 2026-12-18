@@ -165,8 +165,9 @@ export const CATALOGUE: readonly Entry[] = [
     what: "One line to write on, with its one action.",
     use: "Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.",
     instead: "Never a raw input. Several values at once are `Fields`; more than a line is `Write`.",
-    detail: "A line to write on, and one action (its button, or Enter): `onAction(text)` gets what was written. It keeps its own text unless `value` is given, and clears after the action unless `clearOnAction` is false. `onAction` should catch its own errors and show them: a failed action leaves the text as it was.",
-    code: `<Field label="Add a book" placeholder="A title" action="Add" onAction={(title) => toast(\`Added \${title}\`)} />` },
+    detail: "A line to write on, and one action (its button, or Enter): `onAction(text)` gets what was written. It keeps its own text unless `value` is given, and clears after the action unless `clearOnAction` is false. `secret` hides what is typed (a token) behind Show. `onAction` should catch its own errors and show them: a failed action leaves the text as it was.",
+    code: `<Field label="Add a book" placeholder="A title" action="Add" onAction={(title) => toast(\`Added \${title}\`)} />
+<Field label="Token" secret action="Save" onAction={() => toast("Saved")} />` },
   { name: "Write", group: "Taking words",
     what: "A box to write in, and its action.",
     use: "A note, a message, a longer answer. `line` makes it one line that grows; `dock` pins it at the foot of the screen, as a chat's box.",

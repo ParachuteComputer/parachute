@@ -95,4 +95,4 @@ A person's bar, first screen and groups are their setup: one note in their main 
 }
 ```
 
-On a Parachute that doesn't declare `parachute/setup` yet (every released core today), write the same fields as `"types": ["parachute/bundle"]` at `Parachute/Bundles/start`. The bar stays a flat list; a group draws where its first member on the bar is, and a place in no group is drawn as it is. At most 8 groups, a name up to 24 characters. The rest is in [NAVIGATION.md](NAVIGATION.md#groups).
+On a Parachute that doesn't declare `parachute/setup` yet (every released core today), write the same fields as `"types": ["parachute/bundle"]` at `Parachute/Bundles/start`. The bar stays a flat list; a group draws where its first member on the bar is, and a place in no group is drawn as it is. At most 16 groups of 50 applets, a name up to 24 characters; groups past 8, past 12 in one, or with members not on the bar need `"needs": 22`. The rest is in [NAVIGATION.md](NAVIGATION.md#groups).

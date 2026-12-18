@@ -161,8 +161,14 @@ describe("what it never changes", () => {
   });
   it("a field's value is plain: no objects, nothing huge", async () => {
     const { call } = setup(["vaults"], { a: book });
-    for (const fields of [{ x: { nested: 1 } }, { "bad key": 1 }, { x: "y".repeat(10_001) }])
+    for (const fields of [{ x: { nested: 1 } }, { "bad key": 1 }, { x: "y".repeat(10_001) }, { x: [{ deep: { y: 1 } }] }, { days: Array.from({ length: 401 }, () => true) }])
       await expect(call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: "x", fields }) })).rejects.toMatchObject({ code: "bad_params" });
+  });
+  it("a record an AI wrote saves back as it was read: a list of small objects, a year of days (T-888)", async () => {
+    const { call, calls } = setup(["vaults"], { a: book });
+    const fields = { ingredients: [{ name: "flour", qty: "2 cups", checked: false }], days: Array.from({ length: 366 }, (_, i) => i % 2 === 0) };
+    await call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: book.updatedAt, fields }) });
+    expect(calls.at(-1)).toMatchObject({ method: "PATCH", path: "/records/a", body: { fields } });
   });
 });
 
@@ -1083,5 +1089,64 @@ describe("vaults.queue: a write kept for later is judged as vaults.create / upda
     const full = make();
     full.changed();
     expect(full.emitted).toEqual(["vaults.queued"]);
+  });
+});
+
+describe("vaults.attach: picked files online and offline via outbox (T-601)", () => {
+  it("uploads picked file handles online and queues them offline when unreachable (surfaced by vaults.attachments)", async () => {
+    const id = "01KQ0000000000000000000010";
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 4, 0, 0, 0, 3]);
+    const file = new File([png], "dish.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => png.buffer.slice(0) });
+    Object.defineProperty(file, "slice", { value: () => ({ arrayBuffer: async () => png.buffer.slice(0) }) });
+    const chosen = { name: "dish.png", type: "image/png", size: png.byteLength, file };
+    const rec = { id, path: "Recipes/Soup", body: "Broth", fields: {}, tags: [], types: [], updatedAt: "2026-12-15T00:00:00Z" };
+    let online = true;
+    const queued: Record<string, unknown>[] = [];
+    const deps = {
+      list: () => [{ key: "home", name: "home", host: "hub", mine: true, home: true, level: "write" as const }],
+      door: async () => "records" as const,
+      request: async (_v: string, _m: string, path: string) => {
+        if (!online) throw new TypeError("Failed to fetch");
+        if (path.startsWith(`/records/${id}/attachments`)) return [];
+        if (path.startsWith(`/records/${id}`)) return rec;
+        return [];
+      },
+      kept: async (_v: string, path: string) => (path.startsWith(`/records/${id}`) ? rec : null),
+      files: (h: string) => (h === "f1" ? chosen : undefined),
+      attachFile: async () => ({ name: "dish.png", type: "image/png", size: png.byteLength, parts: [{ path: "2026-12-15/dish.png", size: png.byteLength, sha256: "aa", id: "att-1" }] }),
+      outbox: {
+        queue: async (_v: string, w: Record<string, unknown>) => {
+          const row = {
+            id: "01KQ0000000000000000000099", vault: "home", record: id, kind: "attach" as const, path: rec.path, state: "waiting", madeAt: "2026-12-15T00:00:01Z", last: null,
+            attachment: { name: "dish.png", type: "image/png", kind: "image" as const, size: png.byteLength, width: 4, height: 3 },
+          };
+          queued.push({ ...w, row });
+          return row;
+        },
+        list: () => queued.map((q) => q.row),
+        subscribe: () => () => {},
+      },
+      watch: () => () => {},
+      access: async () => ({ level: "write", scope: "" }),
+      applets: async () => [],
+      revoke: async () => {},
+      readOnly: async () => {},
+      confirm: async () => "yes" as const,
+      emit() {},
+    } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    const ctx = { charge() {}, closed: () => false };
+
+    // Online upload
+    const up = await router.call("vaults", "attach", { vault: "home", id, file: "f1" }, {}, ctx) as Record<string, unknown>;
+    expect(up).toMatchObject({ id: "att-1", path: "2026-12-15/dish.png", name: "dish.png", kind: "image", width: 4, height: 3 });
+
+    // Offline fallback stages in outbox and shows up in vaults.attachments with waiting: true
+    online = false;
+    const off = await router.call("vaults", "attach", { vault: "home", id, file: "f1" }, {}, ctx) as Record<string, unknown>;
+    expect(off).toMatchObject({ name: "dish.png", kind: "image", waiting: true, queuedId: "01KQ0000000000000000000099", width: 4, height: 3 });
+    const listed = await router.call("vaults", "attachments", { vault: "home", id }, {}, ctx) as Record<string, unknown>[];
+    expect(listed).toEqual([expect.objectContaining({ name: "dish.png", waiting: true, queuedId: "01KQ0000000000000000000099" })]);
   });
 });

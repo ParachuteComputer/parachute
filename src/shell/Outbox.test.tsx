@@ -160,3 +160,86 @@ describe("queued attachments in the Outbox sheet (T-684)", () => {
     expect(sheet.textContent).toContain("on Soup");
   });
 });
+
+describe("user-facing outbox pill count (T-601)", () => {
+  it("counts 2 offline captures as '2 waiting to send' even with follow-up attach, change, follow-up kind, and housekeeping items", async () => {
+    const cap1 = item("waiting", "personal", "Inbox/First capture");
+    const cap2 = item("waiting", "personal", "Inbox/Voice note 2026-12-15 10-00");
+    // follow-up attach & field change on cap2's queued create
+    const cap2Attach: OutboxItem = {
+      id: ulid(), record: cap2.record, kind: "attach",
+      vault: cap2.vault, subject: cap2.subject, madeAt: cap2.madeAt,
+      payload: { path: cap2.payload.path }, after: [cap2.id],
+      blobs: [{ key: "file", type: "audio/ogg", size: 2048, name: "voice.ogg" }],
+      state: "waiting", tries: 0,
+    };
+    const cap2Seconds: OutboxItem = {
+      id: ulid(), record: cap2.record, kind: "change",
+      vault: cap2.vault, subject: cap2.subject, madeAt: cap2.madeAt,
+      payload: { path: cap2.payload.path, fields: { seconds: 12 } }, after: [cap2.id],
+      state: "waiting", tries: 0,
+    };
+    // internal bookkeeping: housekeeping settings record and follow-up item
+    const housekeeping = item("waiting", "personal", "Parachute/Settings/Capture");
+    const followUp: OutboxItem = { ...item("waiting", "personal", "Inbox/Internal"), kind: "follow-up" };
+    for (const x of [cap1, cap2, cap2Attach, cap2Seconds, housekeeping, followUp]) await store.put(x);
+
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    const pill = screen.getByRole("button", { name: "2 waiting to send" });
+    expect(pill).toBeTruthy();
+    fireEvent.click(pill);
+    const sheet = screen.getByRole("dialog", { name: "Waiting to send" });
+    const rows = sheet.querySelectorAll("section[aria-label='Waiting'] li");
+    expect(rows).toHaveLength(2);
+  });
+
+  it("collapses duplicate queued edits on the same existing note and hides pill for housekeeping-only items", async () => {
+    await store.put(item("waiting", "personal", "Parachute/Settings/Capture"));
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    expect(screen.queryByRole("complementary", { name: "Waiting to send" })).toBeNull();
+
+    const recId = ulid();
+    const edit1: OutboxItem = { ...item("waiting", "personal", "Notes/Plan"), record: recId, kind: "change" };
+    const edit2: OutboxItem = { ...item("waiting", "personal", "Notes/Plan"), record: recId, kind: "change" };
+    await act(async () => { await store.put(edit1); await store.put(edit2); });
+    expect(screen.getByRole("button", { name: "1 waiting to send" })).toBeTruthy();
+  });
+});
+
+describe("OutboxSheet modal focus trap and Escape handling (NEW-3)", () => {
+  it("marks background iframe inert, traps Tab inside the dialog, and closes on Escape restoring trigger focus", async () => {
+    await store.put(item("waiting"));
+    const { container } = render(
+      <MemoryRouter>
+        <div>
+          <iframe title="Applet frame" />
+          <OutboxLine />
+        </div>
+      </MemoryRouter>,
+    );
+    const trigger = screen.getByRole("button", { name: "1 waiting to send" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Waiting to send" });
+    const iframe = container.querySelector("iframe")!;
+    expect(iframe.hasAttribute("inert")).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const sendBtn = screen.getByRole("button", { name: "Send now" });
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    // Tab wraps from last button back to first inside dialog (never escaping to iframe)
+    closeBtn.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(sendBtn);
+    // Shift+Tab wraps from first back to last
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Escape closes sheet, clears inert, and restores focus to trigger
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Waiting to send" })).toBeNull();
+    expect(iframe.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+});

@@ -1,7 +1,7 @@
 // What an applet's note links cost: the same for every link, whatever it names, so the read budget can't tell an
 // applet which vault names the person holds.
 import { describe, expect, it, vi } from "vitest";
-import { MISS_MS, READ_MS, TAP_READ_MS, appDeps, noteFinder } from "./appDeps";
+import { MISS_MS, READ_MS, TAP_READ_MS, appDeps, noteFinder, onScreen, tappingIn } from "./appDeps";
 
 describe("app.links", () => {
   it("charges each link the same, read or not", async () => {
@@ -276,5 +276,58 @@ describe("app.open at a place", () => {
       // at the longest, it goes
       expect((await s.open({ href: APPLET, launch: { record: "a".repeat(200), thread: "z".repeat(200) } })).result).toBe(true);
     } finally { s.done(); }
+  });
+});
+
+// T-685: kept applets hide via data-kept-hidden + visibility: hidden (not display: none) so inner scrollTop survives
+// tab switches. onScreen() and tappingIn() must still treat them as off screen even though getClientRects().length > 0.
+describe("onScreen and tappingIn for hidden kept containers (T-685)", () => {
+  it("returns false for frames inside [data-kept-hidden], [hidden], [inert], or with visibility: hidden", () => {
+    const wrap = document.createElement("div");
+    wrap.className = "kept-applet";
+    const frame = document.createElement("iframe");
+    wrap.append(frame);
+    document.body.append(wrap);
+    frame.getClientRects = () => [{}] as unknown as DOMRectList;
+    frame.focus();
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true } });
+
+    try {
+      expect(onScreen(frame)).toBe(true);
+      expect(tappingIn(() => frame)).toBe(true);
+
+      // data-kept-hidden (even with non-empty client rects, as with visibility: hidden)
+      wrap.setAttribute("data-kept-hidden", "");
+      expect(onScreen(frame)).toBe(false);
+      expect(tappingIn(() => frame)).toBe(false);
+      wrap.removeAttribute("data-kept-hidden");
+      expect(onScreen(frame)).toBe(true);
+
+      // inert container alone
+      wrap.setAttribute("inert", "");
+      expect(onScreen(frame)).toBe(false);
+      expect(tappingIn(() => frame)).toBe(false);
+      wrap.removeAttribute("inert");
+      expect(onScreen(frame)).toBe(true);
+
+      // HTML hidden attribute
+      wrap.hidden = true;
+      expect(onScreen(frame)).toBe(false);
+      wrap.hidden = false;
+      expect(onScreen(frame)).toBe(true);
+
+      // CSS visibility: hidden without attribute
+      frame.style.visibility = "hidden";
+      expect(onScreen(frame)).toBe(false);
+      expect(tappingIn(() => frame)).toBe(false);
+      frame.style.visibility = "";
+      expect(onScreen(frame)).toBe(true);
+
+      // Disconnected frame
+      wrap.remove();
+      expect(onScreen(frame)).toBe(false);
+    } finally {
+      wrap.remove();
+    }
   });
 });

@@ -8,6 +8,7 @@
 // the app.
 import { useSettledPress } from "../ui/press";
 import { useEffect, useRef, useState } from "react";
+import { KeptHolder } from "./keptHolder";
 import { answerLinkOut, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed, frameHidden, frameShown, readFrameRecord, useFrameSource } from "./frameSource";
 import FrameHost from "./FrameHost";
 import FrameCard from "./FrameCard";
@@ -21,7 +22,7 @@ export function KeptFrame({ shown }: { shown: boolean }) {
   const [made, setMade] = useState(shown);
   useEffect(() => { if (shown) setMade(true); }, [shown]);
   if (!made && !shown) return null;
-  return <div className="kept-frame" hidden={!shown}><FrameArea shown={shown} /></div>;
+  return <KeptHolder className="kept-frame" shown={shown}><FrameArea shown={shown} /></KeptHolder>;
 }
 
 export default function FrameArea({ shown }: { shown: boolean }) {

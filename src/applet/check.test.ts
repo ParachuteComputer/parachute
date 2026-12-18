@@ -311,15 +311,21 @@ describe("applets/parachute.d.ts", () => {
     // and the folder door's words as WRITE-AN-APPLET.md gives them: an applet using them shows no error either
     const dir = mkdtempSync(join(tmpdir(), "dts-"));
     const probe = join(dir, "words.tsx");
-    writeFileSync(probe, `import { vault } from "parachute";
+    writeFileSync(probe, `import { vault, when } from "parachute";
 export async function words() {
   const rows = await vault.queryRecords({ pathPrefix: "Books/", orderBy: "rating", sort: "desc", offset: 50, fields: { rating: { gte: 4, lte: 5 }, genre: "sf", done: true }, includeLinks: true });
   const one = await vault.getRecord(rows[0]!.id, { includeLinks: true });
   const tags = await vault.listTags();
   const books = await vault.queryRecords({ type: "Book" }), either = await vault.queryRecords({ pathPrefix: "Books/", type: ["Book", "Film"], tag: "loved" });
-  const created = vault.createRecords ? await vault.createRecords([{ path: "Books/A", body: "", types: ["book"], fields: { rating: 5 } }]) : [];
+  const created = vault.createRecords ? await vault.createRecords([{ path: "Books/A", body: "", types: ["book"], fields: { rating: 5, highlights: [{ quote: "hi", page: 1, checked: false }] } }]) : [];
   const updated = vault.updateRecords ? await vault.updateRecords([{ id: created[0]!.id, if_updated_at: created[0]!.updatedAt ?? "", fields: { rating: 4 } }]) : [];
-  return [one?.links?.[0]?.targetNote?.path, one?.links?.[0]?.fields, tags[0]?.count, updated[0]?.id, books[0]?.path, either.length];
+  const total = vault.aggregate ? await vault.aggregate({ pathPrefix: "Books/", op: "count" }) : { value: 0 };
+  const grouped = vault.aggregate ? await vault.aggregate({ pathPrefix: "Books/", op: "count", groupBy: "status" }) : [];
+  const linked = vault.link ? await vault.link(created[0]!.id, rows[0]!.id, "references") : null;
+  const unlinked = vault.unlink ? await vault.unlink(created[0]!.id, rows[0]!.id) : null;
+  const todayKey: string = when.ymd();
+  const dateKey: string = when.ymd(new Date());
+  return [one?.links?.[0]?.targetNote?.path, one?.links?.[0]?.fields, tags[0]?.count, updated[0]?.id, books[0]?.path, either.length, total.value, grouped[0]?.group, linked?.id, unlinked?.id, todayKey, dateKey];
 }
 `);
     const files = [join(root, "applets", "parachute.d.ts"), join(root, "applets", "starter.tsx"), probe];

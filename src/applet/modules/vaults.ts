@@ -89,7 +89,9 @@
 import { CODE_PATH, isCodeExtension } from "../code.ts";
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
 import { canVaultsRead, canVaultsReadRecord, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type RecordRef, type SafeCreateExtension } from "../tiers.ts";
-import { attachedVaultsMedia, attachmentLists, checkListedAttachment, DEFAULT_TEXT_WINDOW, isSafeTextBytes, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment } from "../files.ts";
+import { attachedVaultsMedia, attachmentLists, bareName, checkListedAttachment, DEFAULT_TEXT_WINDOW, embedMarkdown, FILE_MAX, fileKind, imageDimensions, isSafeTextBytes, mediaType, normalizeAttachments, sliceTextWindow, storagePath, type Attachment } from "../files.ts";
+import type { ChosenFile } from "./app.ts";
+import type { Manifest, Progress } from "../upload.ts";
 export { storagePath };
 import { MAX_THUMB_WIDTH, MIN_THUMB_WIDTH, resizeImage, type MediaCache } from "../../vault/mediaCache";
 import { cappedBytes, MEDIA_MAX, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../shell/mediaViewerState";
@@ -104,7 +106,7 @@ import type { Words } from "../../vault/words";
 import type { WorkingRuleItem } from "../../vault/manage";
 import { isAppOwn, titleOf } from "../../vault/notes";
 import { linksOf, type LinkGroup } from "../../vault/links";
-import { isOfflineFailure, NOTE_DELETED } from "./vault.ts";
+import { ATTACH_OFFLINE, ATTACH_TOO_LARGE_OFFLINE, isOfflineFailure, neverLanded, NOTE_DELETED, validateFields } from "./vault.ts";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
@@ -244,6 +246,10 @@ export type VaultsDeps = {
   request(vault: string, method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT", path: string, body?: unknown): Promise<unknown>;
   /** Upload a file to the vault's storage (multipart, for Notion import attachments); absent: attachments are skipped. */
   upload?(vault: string, name: string, bytes: Uint8Array, mimeType: string): Promise<{ path: string; mimeType?: string }>;
+  /** Resolve a picked file handle from `app.pick({ bytes: false })` on this screen. */
+  files?(handle: string): ChosenFile | undefined;
+  /** Upload and attach a picked file handle onto a record in `vault` (same resumable path as `vault.upload`). */
+  attachFile?(vault: string, id: string, chosen: ChosenFile, progress: (p: Progress) => void, closed: () => boolean): Promise<Manifest>;
   /** This device's Parachute in that vault: the client id its key is named for (its writes are `key:<id>`, or
    *  `key:<id>-2` … for another sign-in), when it signed in as an app. */
   self?(vault: string): string | null;
@@ -309,7 +315,8 @@ export type VaultsDeps = {
   outbox?: {
     queue(vault: string, w:
       | { kind: "create"; path: string; body: string; types: string[]; tags: string[]; fields?: Record<string, unknown>; after: string[]; madeAt?: string }
-      | { kind: "change"; id: string; path: string | null; body?: string; fields?: Record<string, unknown>; types?: NameChange; tags?: NameChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] }): Promise<VaultsQueuedRow>;
+      | { kind: "change"; id: string; path: string | null; body?: string; fields?: Record<string, unknown>; types?: NameChange; tags?: NameChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] }
+      | { kind: "attach"; id: string; path: string | null; bytes: ArrayBuffer; type: string; name?: string; width?: number; height?: number; after: string[] }): Promise<VaultsQueuedRow>;
     ready?(): Promise<void>;
     /** Its own create to `vault` not sent yet, by the record's id: where it goes (null: none). */
     ownCreate?(vault: string, id: string): { path: string } | null;
@@ -332,6 +339,7 @@ export type VaultsQueuedRow = {
   madeAt: string;
   last: string | null;
   recording?: string | null;
+  attachment?: { name: string; type: string; kind: Attachment["kind"]; size: number; width?: number; height?: number; seconds?: number };
   copy?: { id: string; path: string; of: string } | null;
 };
 
@@ -534,10 +542,8 @@ const changeOf = (v: unknown): NameChange | null => {
   const add = v.add === undefined ? [] : namesOf(v.add), remove = v.remove === undefined ? [] : namesOf(v.remove);
   return add && remove ? { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } : null;
 };
-const fieldValue = (v: unknown): boolean => v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 10_000);
-/** Fields a change may set: at most 50, each a plain value or a list of them; null removes it. */
-const fieldsOf = (v: unknown): Record<string, unknown> | null => plain(v) && Object.keys(v).length <= 50
-  && Object.entries(v).every(([k, x]) => FIELD.test(k) && (fieldValue(x) || (Array.isArray(x) && x.length <= 100 && x.every((y) => y !== null && fieldValue(y))))) ? v : null;
+/** Fields a change may set: as an applet's (vault.ts validateFields, the shapes an AI writes), `published` too. */
+const fieldsOf = (v: unknown): Record<string, unknown> | null => { const r = validateFields(v, { published: true }); return r.ok ? r.fields : null; };
 const BODY_MAX = 1_000_000;
 const jsonOf = (bytes: unknown): Record<string, unknown> | null => {
   // an ArrayBuffer, from whichever realm made it
@@ -962,12 +968,177 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         validate: one((p) => (vaultOnly(["id"])(p) && typeof p.id === "string" && ID.test(p.id) ? p as { vault: string; id: string } : null)),
         async run({ vault, id }: { vault: string; id: string }, _s, ctx) {
           held(vault); ctx.charge(1);
+          // (after a restart, what waits is listed once the outbox has read the disk)
+          await deps.outbox?.ready?.().catch(() => {});
+          const pendingFor = (recordId: string): Attachment[] => {
+            if (!deps.outbox) return [];
+            const active = new Set(["waiting", "sending", "needs-sign-in"]);
+            return deps.outbox.list(vault)
+              .filter((r) => r.kind === "attach" && r.record === recordId && active.has(r.state) && !!r.attachment)
+              .map((r) => ({
+                id: null,
+                path: "",
+                name: r.attachment!.name,
+                type: r.attachment!.type,
+                kind: r.attachment!.kind,
+                size: r.attachment!.size,
+                embed: "",
+                recordId,
+                ...(r.attachment!.width !== undefined ? { width: r.attachment!.width } : {}),
+                ...(r.attachment!.height !== undefined ? { height: r.attachment!.height } : {}),
+                ...(r.attachment!.seconds !== undefined ? { seconds: r.attachment!.seconds } : {}),
+                waiting: true,
+                queuedId: r.id,
+                ...(r.state === "needs-sign-in" ? { waitingOn: "sign-in" as const } : {}),
+              }));
+          };
+          const own = deps.outbox?.ownCreate?.(vault, id);
+          if (own) {
+            if (!canVaultsRead(own.path)) throw refuse("this record is private to Parachute");
+            return pendingFor(id);
+          }
           let rec: Rec;
-          try { rec = await getRec(vault, id, false, true); } catch (e) { throw failed(e); }
+          try { rec = await getRec(vault, id, false, true); } catch (e) {
+            if (isOfflineFailure(e)) { const p = pendingFor(id); if (p.length) return p; }
+            throw failed(e);
+          }
           if (!canVaultsReadRecord(rec)) throw refuse("this record is private to Parachute");
           let list: unknown[];
-          try { list = await attachmentsOf(vault, rec.id, ctx); } catch (e) { throw failed(e); }
-          return normalizeAttachments(list, { id: rec.id, fields: rec.fields });
+          try { list = await attachmentsOf(vault, rec.id, ctx); } catch (e) {
+            if (isOfflineFailure(e)) { const p = pendingFor(rec.id); if (p.length) return p; }
+            throw failed(e);
+          }
+          const listed = normalizeAttachments(list, { id: rec.id, fields: rec.fields });
+          // (one sent but not yet marked done is the hub's now: listed once)
+          return [...listed, ...pendingFor(rec.id).filter((p) => !listed.some((a) => a.name === p.name && a.size === p.size))];
+        },
+      },
+      attach: {
+        cap: null,
+        validate: one((p) => {
+          if (!vaultOnly(["id", "file", "uploadId"])(p) || typeof p.id !== "string" || !ID.test(p.id)) return null;
+          if (typeof p.file !== "string" || !p.file || p.file.length > 80) return null;
+          if (p.uploadId !== undefined && (typeof p.uploadId !== "string" || !p.uploadId || p.uploadId.length > 40)) return null;
+          return { vault: p.vault as string, id: p.id, file: p.file, ...(p.uploadId ? { uploadId: p.uploadId as string } : {}) };
+        }),
+        async run({ vault, id, file, uploadId }: { vault: string; id: string; file: string; uploadId?: string }, _s, ctx) {
+          const v = held(vault); ctx.charge(1);
+          if (!deps.attachFile || !deps.files) throw new ContractError(ERROR_CODES.notGranted, "this screen takes no files here");
+          const chosen = deps.files(file);
+          if (!chosen) throw refuse("only a file picked on this screen");
+          await deps.outbox?.ready?.().catch(() => {});
+          const offlineNow = () => typeof navigator !== "undefined" && navigator.onLine === false;
+          const queuePicked = async (targetId: string, targetPath: string | null, after: string[]): Promise<Attachment> => {
+            if (!deps.outbox) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+            if (chosen.size > FILE_MAX || (chosen.file && chosen.file.size > FILE_MAX)) {
+              throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+            }
+            if (!chosen.file || typeof chosen.file.arrayBuffer !== "function") {
+              throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+            }
+            const bytes = await chosen.file.arrayBuffer();
+            if (bytes.byteLength > FILE_MAX) throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+            if (!bytes.byteLength) throw new ContractError(ERROR_CODES.badParams, "empty files can't be queued offline");
+            const cleanName = bareName(chosen.name);
+            const type = mediaType(chosen.type) ?? mediaType(chosen.file.type) ?? "application/octet-stream";
+            const kind = fileKind({ mimeType: type, name: cleanName, bytes });
+            const dims = kind === "image" ? imageDimensions(bytes) : null;
+            if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+            let row: VaultsQueuedRow;
+            try {
+              row = await deps.outbox.queue(vault, {
+                kind: "attach",
+                id: targetId,
+                path: targetPath,
+                bytes,
+                type,
+                name: cleanName,
+                ...(dims ? { width: dims.width, height: dims.height } : {}),
+                after,
+              });
+            } catch (e) {
+              if (e instanceof ContractError) throw e;
+              const msg = e instanceof Error ? e.message : String(e);
+              if (/at most|too large/i.test(msg)) throw new ContractError(ERROR_CODES.tooLarge, ATTACH_TOO_LARGE_OFFLINE);
+              throw new ContractError(ERROR_CODES.failed, msg || ATTACH_OFFLINE);
+            }
+            return {
+              id: null,
+              path: "",
+              name: cleanName,
+              type,
+              kind,
+              size: bytes.byteLength,
+              embed: "",
+              recordId: targetId,
+              ...(dims ? { width: dims.width, height: dims.height } : {}),
+              waiting: true,
+              queuedId: row.id,
+              ...(row.state === "needs-sign-in" ? { waitingOn: "sign-in" as const } : {}),
+            };
+          };
+          const resolveOffline = async (): Promise<{ targetId: string; path: string | null; after: string[] }> => {
+            const own = deps.outbox?.ownCreate?.(vault, id);
+            if (own) {
+              if (!canVaultsWrite(own.path)) throw refuse("this record is the app's own: no applet changes it");
+              return { targetId: id, path: own.path, after: [] };
+            }
+            let keptRec: Rec | null = null;
+            if (deps.kept) {
+              try {
+                const door = await deps.door(vault);
+                const raw = await deps.kept(vault, `/${door}/${encodeURIComponent(id)}`);
+                keptRec = recOf(raw, await namesFor(vault));
+              } catch { keptRec = null; }
+            }
+            if (!keptRec) throw new ContractError(ERROR_CODES.failed, ATTACH_OFFLINE);
+            if (guarded(keptRec) || !canVaultsWrite(keptRec.path)) throw refuse("this record is the app's own: no applet changes it");
+            if (isPublic(keptRec)) throw refuse("a published record can be changed only while your vault can be reached");
+            return { targetId: keptRec.id, path: keptRec.path, after: [] };
+          };
+          if (deps.outbox && (deps.outbox.ownCreate?.(vault, id) || offlineNow())) {
+            const t = await resolveOffline();
+            return queuePicked(t.targetId, t.path, t.after);
+          }
+          let now: Rec;
+          try { now = await getRec(vault, id, false); } catch (e) {
+            if (deps.outbox && isOfflineFailure(e)) {
+              const t = await resolveOffline();
+              return queuePicked(t.targetId, t.path, t.after);
+            }
+            throw failed(e);
+          }
+          if (guarded(now) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
+          if (isPublic(now)) await askFirst(deps, { title: `Attach to “${sheetText(now.path)}”?`, body: `It is published from ${sheetText(v.name)} (${sheetText(v.host)}): anyone with its link reads what is attached there.`, act: "Attach it" });
+          if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+          const dims = fileKind({ mimeType: chosen.type, name: chosen.name }) === "image" && chosen.file && typeof chosen.file.slice === "function"
+            ? await chosen.file.slice(0, 262144).arrayBuffer().then((b) => imageDimensions(b)).catch(() => null)
+            : null;
+          const say = (pr: Progress) => { if (uploadId && !ctx.closed()) deps.emit("vaults.upload", { id: uploadId, sent: pr.sent, size: pr.size }); };
+          try {
+            const manifest = await deps.attachFile(vault, now.id, chosen, say, ctx.closed);
+            const first = manifest.parts[0];
+            const path = first?.path ?? "";
+            const name = bareName(manifest.name || chosen.name);
+            const type = manifest.type || chosen.type || "application/octet-stream";
+            return {
+              id: first?.id ?? null,
+              path,
+              name,
+              type,
+              kind: fileKind({ mimeType: type, name, path }),
+              size: manifest.size,
+              embed: path && manifest.parts.length === 1 ? embedMarkdown(name, path) : "",
+              recordId: now.id,
+              ...(dims ? { width: dims.width, height: dims.height } : {}),
+              ...(manifest.parts.length > 1 ? { parts: manifest.parts.length } : {}),
+            };
+          } catch (e) {
+            if (deps.outbox && neverLanded(e)) return queuePicked(now.id, now.path, []);
+            throw failed(e);
+          } finally {
+            lists.forget(JSON.stringify([vault, now.id]));
+          }
         },
       },
       file: {

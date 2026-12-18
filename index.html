@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- the service worker keeps only this page as the offline shell (public/sw.js) -->
+    <meta name="parachute-shell" content="1" />
+    <!-- a Home Screen app (iPhone: the only way Safari offers notifications), and its icon -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>Parachute</title>
   </head>
   <body>

@@ -23,6 +23,10 @@ const CODE = "const x = 1;\nconsole.log(x);";
 const BODY = `# Design\n\nWords.\n\n\`\`\`ts\n${CODE}\n\`\`\`\n\n![Mockup](/api/storage/2026/mockup.png)\n`;
 let current = { id: "r-1", path: "Design/Design", extension: "md", title: "Design", createdAt: at, updatedAt: at, types: [] as string[], tags: [] as string[], fields: {}, body: BODY, links: [] as unknown[] };
 const copyFn = vi.fn(async (_t: string) => true);
+const pickFn = vi.fn(async () => [] as { name: string; type: string; size: number; file: string }[]);
+const attachFn = vi.fn(async (_vault: string, _id: string, _f: { file: string }) => ({
+  id: "a-new", path: "2026/photo.png", name: "photo.png", type: "image/png", kind: "image" as const, size: 1024, embed: "", recordId: "r-1",
+}));
 const viewFn = vi.fn(async () => null);
 const attachmentsFn = vi.fn(async () => [
   { id: "a1", path: "2026/mockup.png", name: "mockup.png", type: "image/png", kind: "image", size: 48_200, embed: "" },
@@ -52,7 +56,7 @@ const kit = {
   ...KitParts, ...KitScreen, ...KitData, when,
   Note: NoteStandIn,
   link: { parse: () => null, follow: vi.fn() },
-  app: { open: vi.fn(), copy: copyFn },
+  app: { open: vi.fn(), copy: copyFn, pick: (...a: unknown[]) => (pickFn as (...x: unknown[]) => unknown)(...a) },
   toast: () => {},
   ready: vi.fn(async () => ({ launch: { vault: "home", record: current.id } })),
   onLaunch: () => () => {},
@@ -70,6 +74,7 @@ const kit = {
     history: vi.fn(async () => []),
     applets: vi.fn(async () => []),
     attachments: (...a: unknown[]) => (attachmentsFn as (...x: unknown[]) => unknown)(...a),
+    attach: (...a: unknown[]) => (attachFn as (...x: unknown[]) => unknown)(...a),
     file: vi.fn(async () => new Blob([])),
     view: (...a: unknown[]) => (viewFn as (...x: unknown[]) => unknown)(...a),
     watch: () => () => {},
@@ -92,7 +97,7 @@ URL.revokeObjectURL ??= () => {};
 const page = (wide: boolean) => { (window as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: wide, media: q, addEventListener() {}, removeEventListener() {} }); };
 
 describe("Vault: reading a note", () => {
-  beforeEach(() => { saved.clear(); copyFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY }; });
+  beforeEach(() => { saved.clear(); copyFn.mockClear(); pickFn.mockClear(); attachFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY, fields: {} }; });
   afterEach(() => { cleanup(); delete (window as { matchMedia?: unknown }).matchMedia; });
 
   it("frames a picture with its name and size, and lists the files its words don't show", async () => {
@@ -182,5 +187,50 @@ describe("Vault: reading a note", () => {
     act(() => tellQueue([]));
     await waitFor(() => expect(attachmentsFn.mock.calls.length).toBeGreaterThan(before));
     queue = [];
+  });
+
+  it("exposes an Attach button on the note view that picks files, calls vaults.attach, and refreshes attachments (including offline waiting)", async () => {
+    const waitingAtt = { id: null, path: "", name: "receipt.png", type: "image/png", kind: "image", size: 4200, embed: "", recordId: "r-1", waiting: true, queuedId: "q-att-1" };
+    let attached = false;
+    pickFn.mockResolvedValueOnce([{ name: "receipt.png", type: "image/png", size: 4200, file: "f1" }]);
+    attachFn.mockImplementationOnce(async () => { attached = true; return waitingAtt as never; });
+    attachmentsFn.mockImplementation(async () => [
+      { id: "a1", path: "2026/mockup.png", name: "mockup.png", type: "image/png", kind: "image", size: 48_200, embed: "" },
+      ...(attached ? [waitingAtt as never] : []),
+    ]);
+
+    try {
+      render(<Vault />);
+      const btn = await screen.findByRole("button", { name: "Attach photo or file" });
+      fireEvent.click(btn);
+
+      await waitFor(() => expect(pickFn).toHaveBeenCalledWith({ bytes: false, multiple: true }));
+      await waitFor(() => expect(attachFn).toHaveBeenCalledWith("home", "r-1", { name: "receipt.png", type: "image/png", size: 4200, file: "f1" }));
+      expect(await screen.findByText("receipt.png")).toBeTruthy();
+      expect(screen.getByText(/Waiting to send/)).toBeTruthy();
+    } finally {
+      attachmentsFn.mockReset();
+    }
+  });
+
+  it("filters internal raw upload / uploaded JSON bookkeeping from Vault's Fields table and fieldRows while keeping user fields", async () => {
+    const { fieldRows } = await import("../vault/fields");
+    const uploadManifest = { name: "scan.pdf", type: "application/pdf", size: 9_000_000, parts: [{ path: "2026/part1.part", size: 9_000_000, sha256: "abc" }] };
+    const metadata = {
+      status: "open",
+      upload: uploadManifest,
+      uploaded: [uploadManifest],
+    };
+    expect(fieldRows(metadata)).toEqual([{ name: "status", label: "status", value: "open" }]);
+
+    current = { ...current, fields: metadata };
+    render(<Vault />);
+    await screen.findByRole("button", { name: "View Mockup" });
+    const details = screen.getByText("Fields, links, history, sharing").closest("details")!;
+    expect(details.textContent).toContain("status");
+    expect(screen.getByDisplayValue("open")).toBeTruthy();
+    expect(details.textContent).not.toContain("upload");
+    expect(details.textContent).not.toContain("2026/part1.part");
+    expect(details.textContent).not.toContain('"parts"');
   });
 });

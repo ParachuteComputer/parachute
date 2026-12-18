@@ -15,11 +15,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, SearchProblem, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, plainSaid, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
-import { Attached, AttachedPictures, picturesOf, ReadingExtras, storageOf } from "./reading";
+import { Attached, AttachedPictures, isUploadField, picturesOf, ReadingExtras, storageOf } from "./reading";
 import { StructuredView, formatJsonText, isCodeRec, structuredBadge, structuredFormatOf, validateStructured } from "./structured";
 import "./styles.css";
 
@@ -144,17 +144,31 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   }, [list]);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<{ v: Held; r: Rec }[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState<unknown>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchTry, setSearchTry] = useState(0);
   const [showHidden, setShowHidden] = useState(false);
   const [hiding, setHiding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const shown = list.filter((v) => !v.hidden);
   useEffect(() => {
-    if (!term) { setFound(null); return; }
+    if (!term) { setFound(null); setSearchFailed(null); setSearching(false); return; }
     let on = true;
-    Promise.all(shown.map((v) => vaults.query(v.key, { search: term, limit: 20 }).then((x: { records: Rec[] }) => x.records.filter((r) => !r.own).map((r) => ({ v, r })), () => [])))
-      .then((all) => { if (on) setFound(all.flat()); });
+    // (a new term's search shows Searching…, never the last term's results)
+    setFound(null);
+    setSearchFailed(null);
+    setSearching(true);
+    Promise.allSettled(shown.map((v) => vaults.query(v.key, { search: term, limit: 20 }).then((x: { records: Rec[] }) => x.records.filter((r) => !r.own).map((r) => ({ v, r })))))
+      .then((results) => {
+        if (!on) return;
+        const ok = results.filter((r): r is PromiseFulfilledResult<{ v: Held; r: Rec }[]> => r.status === "fulfilled");
+        const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        setSearching(false);
+        if (!ok.length && firstErr) { setFound(null); setSearchFailed(firstErr.reason); }
+        else { setFound(ok.flatMap((r) => r.value)); setSearchFailed(null); }
+      });
     return () => { on = false; };
-  }, [term, shown.map((v) => v.key).join("|")]);
+  }, [term, shown.map((v) => v.key).join("|"), searchTry]);
   const main = list.find((v) => v.home && v.mine) ?? null;
   // Parachute's own Vault marks what the person hid on every row; a copy of it (Make it mine) keeps a pick instead
   const canHide = list.some((v) => typeof v.hidden === "boolean");
@@ -191,7 +205,9 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   return (
     <Page title="Vaults" className="vlt" aside={main ? <Button kind="primary" onClick={() => write(main.key)}>New note</Button> : undefined}>
       <Search label="Search all vaults" placeholder="Search all vaults" onSearch={setTerm} live={300} />
-      {found ? (found.length
+      {term ? (searchFailed ? <SearchProblem error={searchFailed} onRetry={() => setSearchTry((n) => n + 1)} />
+        : searching && !found ? <Loading>Searching…</Loading>
+        : found && found.length
         ? <List label="Found" rows={found.map(({ v, r }) => ({ key: `${v.key}|${r.id}`, title: r.title, meta: [v.name, ...r.types.map((t) => typeLabel(t, r))].join(" · "), aside: when.short(r.updatedAt), onPress: () => onRecord(v.key, r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
         : <>
@@ -357,6 +373,9 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<Rec[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState<unknown>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchTry, setSearchTry] = useState(0);
   // the folders that hold notes of no type, as the vault itself lists them (one read: never missing because its notes are
   // old). Null until read; empty when the vault can't say (the notes are then one list, as they were)
   const [folders, setFolders] = useState<{ name: string; count: number }[] | null>(null);
@@ -551,12 +570,19 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
     return () => { stop(); off?.(); if (soon) clearTimeout(soon); };
   }, [v.key, listed]);
   useEffect(() => {
-    if (!term) { setFound(null); return; }
+    if (!term) { setFound(null); setSearchFailed(null); setSearching(false); return; }
     let on = true;
+    // (a new term's search shows Searching…, never the last term's results)
+    setFound(null);
+    setSearchFailed(null);
+    setSearching(true);
     // (each found note says who made it, as the list's rows do)
-    query(v.key, { search: term, limit: 50 }).then((x: { records: Rec[] }) => { if (on) setFound(x.records.filter((r) => !r.own)); }, (e: unknown) => toast(`Search failed: ${said(e)}`, { error: true }));
+    query(v.key, { search: term, limit: 50 }).then(
+      (x: { records: Rec[] }) => { if (on) { setFound(x.records.filter((r) => !r.own)); setSearchFailed(null); setSearching(false); } },
+      (e: unknown) => { if (on) { setFound(null); setSearchFailed(e); setSearching(false); } },
+    );
     return () => { on = false; };
-  }, [term, v.key]);
+  }, [term, v.key, searchTry]);
   // the older notes come as the list's end scrolls into view (the button under it does the same): watched wherever
   // the list's end is drawn (it leaves and comes back with the list on a phone)
   const olderRef = useRef(older);
@@ -581,7 +607,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   const lead = pick ? byMade?.rows[0] : rows?.[0] ?? inFolders[0];
   const leadIn = pick ? byMade?.rows ?? [] : (rows ?? []).concat(inFolders);
   useEffect(() => { if (lead && !(newest && leadIn.some((r) => r.id === newest))) setNewest(lead.id); }, [rows, parts, newest, byMade, pick?.key]);
-  const shown = record ?? (wide && fresh === null && !found ? newest : null);
+  const shown = record ?? (wide && fresh === null && !term ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const note = openNow
     ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} side={wide ? { hidden: listHidden, toggle: () => setListHidden((was) => !was) } : undefined} openRules={openRules && shown === record} clearRules={clearRules} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null}
@@ -647,11 +673,13 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
           <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
             {/* one vault: the list of vaults isn't shown, so a second one starts here (T-476) */}
             {alone && typeof (vaults as any).newVault === "function" && <Button small kind="quiet" onClick={() => { (vaults as any).newVault().catch(() => {}); }}>New vault</Button>}</div>
-          {!found && choices.length > 1 && <div className="madeby" role="group" aria-label="Made by">
+          {!term && choices.length > 1 && <div className="madeby" role="group" aria-label="Made by">
             <span className="madeby-label" aria-hidden="true">Made by</span>
             {[null, ...choices].map((c) => <Button key={c?.key ?? "all"} small kind={(pick?.key ?? null) === (c?.key ?? null) ? "primary" : "plain"} aria-pressed={(pick?.key ?? null) === (c?.key ?? null)} onClick={() => setPick(c)}>{c ? c.label : "Everyone"}</Button>)}
           </div>}
-          {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
+          {term ? (searchFailed ? <SearchProblem error={searchFailed} onRetry={() => setSearchTry((n) => n + 1)} />
+            : searching && !found ? <Loading>Searching…</Loading>
+            : found && found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : pick ? (!byMade ? <Loading>Reading {pick.you && !pick.ai ? "your" : `${pick.label}'s`} notes…</Loading>
               : byMade.failed ? <ReadProblem error={byMade.failed} v={v} onRetry={() => { setByMade(null); void readMade(pick); }}>{`${pick.label}'s notes couldn't be read`}</ReadProblem>
               : !byMade.rows.length ? <Empty>{pick.you && !pick.ai ? "Nothing here was made by you yet." : `Nothing here was made by ${pick.label} yet.`}</Empty>
@@ -770,6 +798,9 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
   const [failed, setFailed] = useState<unknown>(null);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<Rec[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState<unknown>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchTry, setSearchTry] = useState(0);
   // "Parachute's own": the records the app keeps for itself here (settings, bundles, saved views; never its approvals and
   // keys, which no applet reads: src/applet/tiers.ts), in place of Lately,
   // and in search; out of both otherwise
@@ -795,11 +826,18 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
     return () => { stop(); if (soon) clearTimeout(soon); };
   }, [v.key]);
   useEffect(() => {
-    if (!term) { setFound(null); return; }
+    if (!term) { setFound(null); setSearchFailed(null); setSearching(false); return; }
     let on = true;
-    vaults.query(v.key, { search: term, limit: 50 }).then((x: { records: Rec[] }) => { if (on) setFound(own ? x.records : x.records.filter((r) => !r.own)); }, (e: unknown) => toast(`Search failed: ${said(e)}`, { error: true }));
+    // (a new term's search shows Searching…, never the last term's results)
+    setFound(null);
+    setSearchFailed(null);
+    setSearching(true);
+    vaults.query(v.key, { search: term, limit: 50 }).then(
+      (x: { records: Rec[] }) => { if (on) { setFound(own ? x.records : x.records.filter((r) => !r.own)); setSearchFailed(null); setSearching(false); } },
+      (e: unknown) => { if (on) { setFound(null); setSearchFailed(e); setSearching(false); } },
+    );
     return () => { on = false; };
-  }, [term, v.key, own]);
+  }, [term, v.key, own, searchTry]);
   const typed = (types ?? []).filter((t) => t.kind === "type" && !t.name.startsWith("parachute")).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   // the app's own names (an applet's, a component's) aren't the person's tags
   const tags = (types ?? []).filter((t) => t.kind === "tag" && t.count > 0 && !t.name.startsWith("parachute") && !["applet", "component"].includes(t.name)).sort((a, b) => b.count - a.count);
@@ -817,7 +855,9 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
   return (
     <Page title="Types and tables" wide className="vlt" onRefresh={load}>
       <Search label={`Search ${v.name}`} placeholder={`Search ${v.name}`} onSearch={setTerm} live={300} />
-      {found ? (found.length
+      {term ? (searchFailed ? <SearchProblem error={searchFailed} onRetry={() => setSearchTry((n) => n + 1)} />
+        : searching && !found ? <Loading>Searching…</Loading>
+        : found && found.length
         ? <List label="Found" rows={found.map((r) => ({ key: r.id, title: r.title, meta: [...r.types.map((t) => typeLabel(t, r)), whereOf(r)].filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
         : failed ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
@@ -917,7 +957,7 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
   const cols = useMemo(() => {
     const declared = Object.keys(spec?.fields ?? {});
     const seen = new Set(declared);
-    for (const r of rows ?? []) for (const k of Object.keys(r.fields)) if (!seen.has(k) && (typeof r.fields[k] !== "object" || Array.isArray(r.fields[k]))) seen.add(k);
+    for (const r of rows ?? []) for (const k of Object.keys(r.fields)) if (!seen.has(k) && !isUploadField(k, r.fields[k]) && (typeof r.fields[k] !== "object" || Array.isArray(r.fields[k]))) seen.add(k);
     return [...seen].slice(0, 10);
   }, [spec, rows]);
   const sortBy = (key: string) => setView((w: View) => ({ ...w, group: null, sort: w.sort?.by === key ? { by: key, dir: w.sort.dir === "asc" ? "desc" : "asc" } : { by: key, dir: "asc" } }));
@@ -1148,7 +1188,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
-  const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).length > 0)));
+  const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).some((k) => !isUploadField(k, r.fields[k])))));
   useEffect(() => { setOpened(null); if (id && moreOpen && editing === null) void readHistory(); }, [v.key, id, r?.updatedAt, moreOpen, editing === null]);
   // (only once the person taps to see its history: each is two of the frame's reads, and a record opened beside a busy table, or
   // just made, must not wait behind them: an applet has 60 calls in 10 s, contract.ts LIMITS)
@@ -1259,7 +1299,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       if (canQ && isOffline(e)) { try { return await queueIt(); } catch { /* fall through */ } }
       if (/not_confirmed|needs_tap/.test(said(e))) { quiet(e, "Not saved"); throw e; }
       if (/not_found/.test(said(e))) { toast("Not saved.", { error: true }); void load(); throw e; }
-      toast(/conflict/.test(said(e)) ? "It changed meanwhile. It's read again: try once more." : `Not saved: ${said(e)}`, { error: true });
+      toast(/conflict/.test(said(e)) ? "It changed meanwhile. It's read again: try once more." : `Not saved: ${plainSaid(e)}`, { error: true });
       if (/conflict/.test(said(e))) void load(c.body === undefined && editingRef.current !== null);
       throw e;
     }
@@ -1362,9 +1402,9 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       }
       // (left meanwhile: the words as they were when the person left, not as this save began with them)
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
-      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(`Your last words weren't kept: ${m}`, { error: true }); }
+      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(`Your last words weren't kept: ${plainSaid(e)}`, { error: true }); }
       else if (/not_confirmed|needs_tap/.test(m)) { setState(""); quiet(e, "Not saved"); }
-      else { setWhy(m); setState("failed"); }
+      else { setWhy(plainSaid(e)); setState("failed"); }
       return false;
     }
   };
@@ -1584,6 +1624,8 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   // the files attached to it (a Parachute before vaults.attachments has none to list): its pictures' sizes, and the files
   // its words don't show, read again when it changes
   const [files, setFiles] = useState<Attachment[] | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const [attTick, setAttTick] = useState(0);
   // (a file attached while offline and sent since changes neither its words nor when it changed: the outbox says so)
   const sending = queued.filter((q) => q.kind === "attach" && q.record === id).map((q) => `${q.id}:${q.state}`).join(" ");
   useEffect(() => {
@@ -1592,7 +1634,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     let live = true;
     list(v.key, id).then((a) => { if (live) setFiles(Array.isArray(a) ? a : null); }, () => { if (live) setFiles(null); });
     return () => { live = false; };
-  }, [v.key, id, r?.updatedAt, sending]);
+  }, [v.key, id, r?.updatedAt, sending, attTick]);
   // its pictures: those attached that its words don't show are drawn under the words; a tap on any picture opens the
   // app's viewer on it, among all of them in the order they are read (T-762)
   const wordsNow = pendingChange?.body ?? r?.body ?? "";
@@ -1613,7 +1655,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
-  const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
+  const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])].filter((n) => !isUploadField(n, r.fields[n]));
   const links = r.links ?? [];
   /** A reference to many as the list it is (one held as a single string is a list of one), or null for any other field. */
   const refList = (x: unknown, many: boolean): unknown[] | null => (!many ? null : Array.isArray(x) ? x : typeof x === "string" && x ? [x] : null);
@@ -1675,6 +1717,42 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     try { const x = await keepAsNew(text); toast("Saved as a new note."); open(x.id); } catch (e) { orphanRef.current = text; toast(`Not saved: ${said(e)}`, { error: true }); }
     setBusy(false);
   };
+  const canAttach = canEdit && !!id && !deleted
+    && typeof (app as { pick?: unknown }).pick === "function"
+    && typeof (vaults as { attach?: unknown }).attach === "function";
+  const attachFiles = async () => {
+    if (!id || attaching) return;
+    const picker = (app as unknown as { pick?: (o: { bytes: false; multiple: true }) => Promise<{ name: string; type: string; size: number; file: string }[]> }).pick;
+    const attacher = (vaults as unknown as { attach?: (vault: string, recId: string, file: { file: string }) => Promise<Attachment> }).attach;
+    if (typeof picker !== "function" || typeof attacher !== "function") return;
+    let chosen: { name: string; type: string; size: number; file: string }[];
+    try { chosen = await picker({ bytes: false, multiple: true }); } catch (e) { quiet(e, "Couldn't pick a file"); return; }
+    if (!Array.isArray(chosen) || !chosen.length) return;
+    setAttaching(true);
+    let sent = 0, queuedN = 0;
+    try {
+      for (const f of chosen) {
+        try {
+          const res = await attacher(v.key, id, f);
+          if (res?.waiting) queuedN++; else sent++;
+        } catch (e) {
+          toast(`Couldn't attach ${f.name}: ${said(e)}`, { error: true });
+        }
+      }
+      if (sent > 0 || queuedN > 0) {
+        setAttTick((n) => n + 1);
+        // the hub's attach moves the record's updated_at, not its words: read it again (keeping the words being
+        // written), so the next save isn't a "changed since" against the person's own attachment
+        if (sent > 0) void load(editing !== null);
+        if (queuedN > 0 && !sent) toast(queuedN === 1 ? "Kept attachment to send when your vault can be reached." : `Kept ${queuedN} attachments to send when your vault can be reached.`);
+        else if (sent > 0 && !queuedN) toast(sent === 1 ? "Attached." : `Attached ${sent} files.`);
+        else toast(`Attached ${sent}, kept ${queuedN} to send later.`);
+      }
+    } finally {
+      setAttaching(false);
+    }
+  };
+  const attachBtn = canAttach ? <Button small kind="quiet" busy={attaching} disabled={busy || attaching} aria-label="Attach photo or file" onClick={() => void attachFiles()}>Attach</Button> : null;
   const acts = deleted
     ? (orphan !== null
         ? <><Button small kind="primary" busy={busy} disabled={busy} onClick={() => void keepOrphan()}>Save as a new note</Button>
@@ -1682,11 +1760,11 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
             <Button small kind="quiet" disabled={busy} onClick={() => { orphanRef.current = null; setDraft(null); open(null); }}>Discard</Button></>
         : <Button small onClick={() => open(null)}>Close</Button>)
     : !canEdit ? null
-    : editing === null ? <Button small onClick={write}>Edit</Button>
+    : editing === null ? <>{attachBtn}<Button small onClick={write}>Edit</Button></>
     : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
-    : !auto ? <>{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
-    : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
+    : !auto ? <>{attachBtn}{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
+    : <>{attachBtn}{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
   // (working rules hidden: a `skill` note is a note of that type, as any other, SHOW_WORKING_RULES_UI)
   const workingRule = SHOW_WORKING_RULES_UI && isWorkingRule(r);
   // the person deletes a note of theirs here: the app's own sheet asks first (vaults.remove)

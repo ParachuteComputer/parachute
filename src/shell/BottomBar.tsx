@@ -111,7 +111,7 @@ export default function BottomBar() {
   const openGroup = opened ? bar.spots.find((x) => x.kind === "group" && x.index === opened.index) : undefined;
   return (
     <>
-      <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => {
+      <nav ref={nav} className={`home-bar${openGroup ? " home-bar-group-open" : ""}`} aria-label="Bar" onClickCapture={(e) => {
         const tab = (e.target as Element).closest(".home-bar-place");
         // a group's spot opens its panel, the bell its sheet: no place of their own to be at the top of
         if (!tab || tab.classList.contains("home-bar-groupspot") || tab.classList.contains("home-bar-inbox")) return;
@@ -136,7 +136,7 @@ export default function BottomBar() {
                 {sp.members.map((m, j) => <Member key={itemKey(m)} entry={m} face={faceOf(m)} current={isHere(m)} className="home-bar-place home-bar-member"
                   onHold={() => setAskedMember({ entry: m, index: sp.index, group: sp.group.name, first: j === 0, last: j === sp.members.length - 1 })} />)}
               </div>
-            : <GroupSpot key={`g${sp.index}`} group={sp.group} members={sp.members} here={isHere} open={opened?.index === sp.index} faceOf={faceOf}
+            : <GroupSpot key={`g${sp.index}`} group={sp.group} members={sp.members} here={isHere} open={opened?.index === sp.index} dimmed={!!openGroup && opened?.index !== sp.index} faceOf={faceOf}
                 onOpen={(el) => setOpened((o) => (o?.index === sp.index ? null : { index: sp.index, anchor: el }))}
                 onHold={() => setAskedGroup({ index: sp.index, first: k === 0, last: k === bar.spots.length - 1 })} />))}
         {fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}

@@ -18,10 +18,12 @@
 // so it can't be sent, but it can be saved or let go.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bareName, FILE_MAX, mediaType, PICK_MAX } from "../applet/files";
+import { bytesOf, CANT_STRIP, strippedFile } from "../applet/stripExif";
 import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
 import { isPhone, saveFileOut } from "../shell/device";
+import { useModalFocus } from "../shell/modalFocus";
 import { keepSent, onSheetSendFailed } from "../shell/recorder/forApplet";
 import { sendingNow } from "../shell/recorder/send";
 import { clock } from "../shell/RecordingLine";
@@ -382,14 +384,55 @@ function HeldSheet({ name, held: h, more, resend, onGone }: { name: string; held
   );
 }
 
-/** `done` with the bytes read (`app.pick`), or with `chosen` the files as they are, unread (`app.pick({bytes: false})`:
- *  the app uploads them itself, in pieces, so they may be as large as UPLOAD_MAX). */
+const IMAGE_ACCEPT_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".avif"]);
+
+/** True when the pick accepts photos (unrestricted pick, camera hint, or any image MIME/extension). */
+function acceptsPhotos(accept: readonly string[], camera?: boolean): boolean {
+  if (camera || accept.length === 0) return true;
+  return accept.some((a) => {
+    const lower = a.toLowerCase();
+    return lower.startsWith("image/") || IMAGE_ACCEPT_EXTS.has(lower);
+  });
+}
+
+/** Unified one-shot Attach sheet (T-765 Phase 1): presents Take photo, Choose photo, and Choose file when photos are
+ *  allowed, stripping photo EXIF location and timestamp metadata by default unless the person turns on "Keep where and
+ *  when it was taken". `done` with the bytes read (`app.pick`), or with `chosen` the files as handles
+ *  (`app.pick({bytes: false})`: the app uploads them itself, in pieces, up to UPLOAD_MAX). */
 function PickSheet({ name, accept, multiple, max, note, camera, done, chosen: keep }: { name: string; accept: string[]; multiple: boolean; max: number; note?: string; camera?: boolean; done: (files: PickedFile[]) => void; chosen?: (files: ChosenFile[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
+  const [keepMetadata, setKeepMetadata] = useState(false);
+  const keepMetaRef = useRef(keepMetadata);
+  keepMetaRef.current = keepMetadata;
+  useModalFocus(dialogRef, () => { if (!busy) done([]); });
+
+  const photosAllowed = acceptsPhotos(accept, camera);
+  const onlyPhotos = accept.length > 0 && accept.every((a) => a.toLowerCase().startsWith("image/") || IMAGE_ACCEPT_EXTS.has(a.toLowerCase()));
+  const phone = isPhone();
   const what = camera ? (multiple ? "photos" : "a photo") : (multiple ? "files" : "a file");
   const effectiveAccept = accept.join(",") || (camera ? "image/*" : undefined);
+  const imageAccept = accept.filter((a) => a.toLowerCase().startsWith("image/") || IMAGE_ACCEPT_EXTS.has(a.toLowerCase())).join(",") || "image/*";
+
+  const triggerPick = (mode: "camera" | "photo" | "file") => {
+    const el = input.current;
+    if (!el || busy) return;
+    if (mode === "camera") {
+      el.accept = "image/*";
+      el.setAttribute("capture", "environment");
+    } else if (mode === "photo") {
+      el.accept = imageAccept;
+      el.removeAttribute("capture");
+    } else {
+      if (accept.length) el.accept = accept.join(",");
+      else el.removeAttribute("accept");
+      el.removeAttribute("capture");
+    }
+    el.click();
+  };
+
   const chosen = async (list: FileList | null) => {
     const files = Array.from(list ?? []);
     if (!files.length) return;
@@ -398,24 +441,53 @@ function PickSheet({ name, accept, multiple, max, note, camera, done, chosen: ke
     if (big) { setWhy(`${big.name} is over ${size(max)}. Choose a smaller one.`); return; }
     const empty = files.find((f) => !f.size);
     if (empty) { setWhy(`${empty.name} is empty. Choose another.`); return; }
-    if (keep) { keep(files.map((f) => ({ name: bareName(f.name), type: mediaType(f.type) ?? BY_ENDING[f.name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream", size: f.size, file: f }))); return; }
+    const keepMeta = keepMetaRef.current;
+    const resolveType = (f: File) => mediaType(f.type) ?? BY_ENDING[f.name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+
     setBusy(true);
     try {
-      done(await Promise.all(files.map(async (f) => ({ name: bareName(f.name), type: mediaType(f.type) ?? "application/octet-stream", bytes: await f.arrayBuffer() }))));
-    } catch { setBusy(false); setWhy("That file couldn't be read. Choose it again."); }
+      // a photo goes without where and when it was taken unless the switch keeps them; a HEIC turned JPEG may come out
+      // larger, so the limit is asked again
+      const out: File[] = [];
+      for (const f of files) out.push(keepMeta ? f : await strippedFile(f)); // one at a time: a photo is read whole
+      const grown = out.find((f) => f.size > max);
+      if (grown) { setBusy(false); setWhy(`${grown.name} is over ${size(max)} once cleaned. Choose a smaller one.`); return; }
+      if (keep) { keep(out.map((f) => ({ name: bareName(f.name), type: resolveType(f), size: f.size, file: f }))); return; }
+      done(await Promise.all(out.map(async (f): Promise<PickedFile> => ({ name: bareName(f.name), type: resolveType(f), bytes: await bytesOf(f) }))));
+    } catch (e) { setBusy(false); setWhy(e instanceof Error && e.message === CANT_STRIP ? `${CANT_STRIP} Turn on Keep where and when it was taken to send it as it is.` : "That file couldn't be read. Choose it again."); }
   };
+
   return (
-    <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet device-sheet" role="dialog" aria-modal="true" aria-label={`${name} asks for ${what}`}>
+    <div className="sheet-scrim sheet-over-frames" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !busy) done([]); }}>
+      <section ref={dialogRef} tabIndex={-1} className="sheet device-sheet" role="dialog" aria-modal="true" aria-label={`${name} asks for ${what}`}>
         <h2>{name} asks for {what}</h2>
         <p className="quiet">{note ? `${note} At most ${size(max)}.` : keep ? `Parachute puts what you choose here into your vault, at most ${size(max)}${multiple ? ` a file, up to ${PICK_MAX} files` : ""}. ${name} gets its name and where it went, not the file itself.` : `It gets only what you choose here${multiple ? `, up to ${PICK_MAX} files` : ""}, each at most ${size(max)}.`}</p>
         {why && <p role="alert">{why}</p>}
         <input ref={input} type="file" hidden data-shell-pick="" aria-label={`Choose ${what} for ${name}`} accept={effectiveAccept} capture={camera ? "environment" : undefined} multiple={multiple}
           onChange={(e) => { void chosen(e.target.files); e.target.value = ""; }} />
-        <div className="grant-actions">
-          <button type="button" className="quiet-button" onClick={() => done([])}>Cancel</button>
-          <button type="button" className="primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Reading…" : camera ? (multiple ? "Take photos" : "Take a photo") : multiple ? "Choose files" : "Choose a file"}</button>
-        </div>
+        {photosAllowed ? (
+          <>
+            <ul className="plain sheet-list attach-choices">
+              {/* a computer's browser ignores `capture`: there Take photo would only open the same chooser */}
+              {phone && <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => triggerPick("camera")}>Take photo</button></li>}
+              <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => triggerPick("photo")}>{multiple ? "Choose photos" : "Choose photo"}</button></li>
+              {!onlyPhotos && <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => triggerPick("file")}>{multiple ? "Choose files" : "Choose file"}</button></li>}
+            </ul>
+            {busy && <p className="quiet">Reading…</p>}
+            <label className="sheet-always attach-meta-toggle">
+              <input type="checkbox" role="switch" checked={keepMetadata} disabled={busy} onChange={(e) => setKeepMetadata(e.target.checked)} />
+              <span>Keep where and when it was taken</span>
+            </label>
+            <div className="grant-actions">
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => done([])}>Cancel</button>
+            </div>
+          </>
+        ) : (
+          <div className="grant-actions">
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => done([])}>Cancel</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => triggerPick("file")}>{busy ? "Reading…" : multiple ? "Choose files" : "Choose a file"}</button>
+          </div>
+        )}
       </section>
     </div>
   );

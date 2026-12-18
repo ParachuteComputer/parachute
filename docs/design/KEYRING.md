@@ -122,7 +122,7 @@ each one's unlock prompt says "Approve this request to mail.example (send.approv
 a note under it: "It sees what each card asks (the job, never a key), and that could reach the servers it uses".
 `reach: voice`: "Record from your microphone when you press record, until you stop it (the app shows that it is recording)". `links`: "Open
 web addresses in your browser: what it reads could leave in an address it opens" (stressed). `save`: "Save files to
-your device's Downloads". `attach`: "Ask you to pick a file or picture to give it". `storage`: "Keep up to 256 KB on
+your device's Downloads". `attach`: "Ask you to take or pick a photo or a file to give it (a photo goes without where and when it was taken, unless you keep them)". `storage`: "Keep up to 256 KB on
 this device for itself (drafts, what it last showed), and files it holds until they are sent (up to 100 MB)".
 
 ## Approving inside an applet
@@ -395,11 +395,7 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
   card.
 - **Save** (`save`): `app.save(name, bytes, type)`: Android MediaStore Downloads; desktop the Downloads folder, a free
   name. At most 25 MB.
-- **Attach** (`attach`): `app.pick({accept, multiple})` shows the shell's own file picker; the applet gets the files the
-  person picked (`{name, type, bytes}`, at most 25 MB each; 200 MB for sound or video, or an open pick, in an applet that
-  declared `media` on a relay, for `services.upload`: 3 hours of 128 kbps AAC is about 173 MB). With
-  `bytes: false` it gets no bytes: `{name, type, size, file}`, `file` a handle only the shell resolves (up to 2 GB),
-  for `vault.upload` ([UPLOADS.md](UPLOADS.md)).
+- **Attach** (`attach`): `app.pick({accept, multiple, camera?})` shows Parachute's own Attach sheet (**Take photo** on a phone, **Choose photo**, **Choose file**); the applet never reaches the camera or the device's picker itself. A photo loses where and when it was taken (EXIF/XMP/IPTC, losslessly: `src/applet/stripExif.ts`) unless the person turns on **Keep where and when it was taken** on the sheet (off by default). The applet gets the files the person picked (`{name, type, bytes}`, at most 25 MB each; 200 MB for sound or video, or an open pick, in an applet that declared `media` on a relay, for `services.upload`: 3 hours of 128 kbps AAC is about 173 MB). With `bytes: false` it gets no bytes: `{name, type, size, file}`, `file` a handle only the shell resolves (up to 2 GB), for `vault.upload` ([UPLOADS.md](UPLOADS.md)).
 - **Storage** (`storage`): `storage.get(key)` / `storage.set(key, value)`, kept by the shell per applet on this device,
   256 KB in all; a value goes as JSON text in bytes (`params.bytes`, read only once it is within the 256 KB), so one
   call keeps a whole list. Why not the two places that already keep an applet's state: drafts are written at every pause in

@@ -139,7 +139,7 @@ export const FRAME_KIT = String.raw`(function () {
       return typeof item.recordId === "string" && item.recordId ? { recordId: item.recordId, path: path } : path;
     }).filter(function (x) { return x !== null; });
   }
-  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vault.attachments": 30000, "vault.detach": 30000, "vault.text": 120000, "vault.view": 60000, "vaults.view": 60000, "audio.play": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vaults.attachments": 30000, "vault.file": 120000, "vault.attachFrom": 120000,
+  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vault.attachments": 30000, "vault.detach": 30000, "vault.text": 120000, "vault.view": 60000, "vaults.view": 60000, "vaults.attach": 120000, "audio.play": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vaults.attachments": 30000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
     "vault.upload": 8 * 3600000,
     // a long recording sent part by part (hours of sound over a slow line); the microphone's first ask, a part read
@@ -224,7 +224,7 @@ export const FRAME_KIT = String.raw`(function () {
       var id = "k" + (++n);
       // a server can take a while (an upload, a relay's history): services calls wait longer; so do the person (a
       // recording for as long as the person speaks, a file being chosen) and a file going out
-      var longAttach = ns === "vault" && method === "attach" && params && (params.file || params.recording);
+      var longAttach = (ns === "vault" && method === "attach" && params && (params.file || params.recording)) || (ns === "vaults" && method === "attach" && params && params.file);
       // (cleanImage longest: a voice note in Opus is converted to AAC there, and three hours of it take minutes on a phone)
       var ms = ns === "services" ? (method === "cleanImage" ? 3600000 : 120000) : longAttach ? 8 * 3600000 : WAITS[ns + "." + method] || 20000;
       send(pending, id, { uni: 1, id: id, ns: ns, method: method, params: params || {} }, ms, res, rej, FIRST[ns + "." + method] === 1, loose ? null : LANE[ns + "." + method]);
@@ -394,7 +394,7 @@ export const FRAME_KIT = String.raw`(function () {
       if (readied) {
         Object.keys(pending).forEach(function (id) {
           var j = pending[id], what = j.msg.ns + "." + j.msg.method;
-          var isFileUpload = what === "vault.upload" || (what === "vault.attach" && j.msg.params && j.msg.params.file);
+          var isFileUpload = what === "vault.upload" || ((what === "vault.attach" || what === "vaults.attach") && j.msg.params && j.msg.params.file);
           if (!j.out || (what !== "voice.record" && what !== "app.pick" && !isFileUpload)) return;
           delete pending[id]; free(j); j.out = false; out--;
           // an upload the old session was carrying stopped with it: what landed is on the record, for a resume
@@ -448,7 +448,7 @@ export const FRAME_KIT = String.raw`(function () {
       if (rc) { try { rc({ sent: rd.sent, parts: rd.parts }); } catch (e) {} }
       return;
     }
-    if (m.event === "vault.upload") {
+    if (m.event === "vault.upload" || m.event === "vaults.upload") {
       var ud = m.data || {}, uc = uploadCbs[ud.id];
       if (uc) { try { uc({ sent: ud.sent, size: ud.size }); } catch (e) {} }
       return;
@@ -880,6 +880,16 @@ export const FRAME_KIT = String.raw`(function () {
       },
       // attachments listed on a record (collapsing legacy .part upload manifests into one entry)
       attachments: function (vault, id) { return call("vaults", "attachments", { vault: vault, id: id }); },
+      // attach a picked file handle (app.pick({ bytes: false })) onto a record in vault (queues offline via outbox)
+      attach: function (vault, id, file, o) {
+        var handle = typeof file === "string" ? file : (file && typeof file === "object" && typeof file.file === "string" ? file.file : "");
+        if (!handle) return Promise.reject(new TypeError("vaults.attach takes a file handle from app.pick({ bytes: false })"));
+        var p = { vault: vault, id: id, file: handle };
+        var upId = o && typeof o.onProgress === "function" ? "v" + (++n) : null;
+        if (upId) { p.uploadId = upId; uploadCbs[upId] = o.onProgress; }
+        var done = function () { if (upId) delete uploadCbs[upId]; };
+        return call("vaults", "attach", p).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+      },
       // a file attached to the record, as a Blob (to draw its pictures: the kit's Note takes it as fetchBlob);
       // accepts an Attachment or storage path, and optional { width } for on-device thumbnails
       file: function (vault, id, file, o) {
@@ -959,6 +969,18 @@ export const FRAME_KIT = String.raw`(function () {
     var said = function (e) {
       if (e && (e.status === 403 || e.status === 502 || e.status === 503) && typeof e.body === "string") {
         try { var b = JSON.parse(e.body); if (b && typeof b.error === "string" && typeof b.message === "string" && b.message) { e.message = b.message; e.code = b.error; } } catch (err) {}
+      } else if (e && typeof e.message === "string") {
+        var m = /\bfailed \((400|413|422)\):\s*(\{[\s\S]*\})\s*$/.exec(e.message);
+        if (m) {
+          try {
+            var b4 = JSON.parse(m[2]);
+            if (b4 && typeof b4.error === "string" && typeof b4.message === "string" && b4.message) {
+              e.message = b4.message;
+              e.code = b4.error;
+              if (e.status === undefined) e.status = Number(m[1]);
+            }
+          } catch (err) {}
+        }
       }
       throw e;
     };
@@ -1048,6 +1070,23 @@ export const FRAME_KIT = String.raw`(function () {
     vc.updateRecords = function (list) {
       if (!Array.isArray(list)) return Promise.reject(new TypeError("updateRecords takes an array"));
       return vc.updateNotes(list.map(function (o) { return renamed(o || {}, IN); })).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; });
+    };
+    // Folder-scoped aggregation over records in a folder this applet may read
+    vc.aggregate = function (q) {
+      var p = {};
+      if (q && typeof q === "object") {
+        Object.keys(q).forEach(function (k) { if (q[k] !== undefined) p[k] = q[k]; });
+      }
+      return call("vault", "aggregate", p);
+    };
+    // Typed links between records (source must be writable, target must be readable)
+    vc.link = function (sourceId, targetId, relationship) {
+      return call("vault", "link", { sourceId: sourceId, targetId: targetId, relationship: relationship }).then(rec);
+    };
+    vc.unlink = function (sourceId, targetId, relationship) {
+      var p = { sourceId: sourceId, targetId: targetId };
+      if (relationship !== undefined) p.relationship = relationship;
+      return call("vault", "unlink", p).then(rec);
     };
     // Normalized attachments on a record (collapsing legacy .part upload manifests into one entry)
     vc.attachments = function (id) { return call("vault", "attachments", { id: id }); };

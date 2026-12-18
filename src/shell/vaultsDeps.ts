@@ -33,9 +33,11 @@ import { revokeAppletKept } from "../vault/kept/lifecycle";
 import { officialCopyOf } from "../applet/parachuteSource";
 import { changeQueuedCreate, queueWrite, unsentFor } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
-import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "../vault/outbox/types";
+import { DONE_KEEP_MS, recordingIdsOf, type OutboxBlob, type OutboxItem } from "../vault/outbox/types";
 import { downloadVault, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
-import { bareName } from "../applet/files";
+import { bareName, extensionFor, fileKind } from "../applet/files";
+import { vaultDeps } from "../applet/vaultDeps";
+import type { ChosenFile } from "../applet/modules/app";
 import { deviceMediaCache } from "../vault/mediaCache";
 import { openMediaViewer, type MediaViewerSession } from "./mediaViewerState";
 import { refKey } from "../applet/vaultPick";
@@ -133,6 +135,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   /** The shell's own sheet that shows a key's secret once, never handing it to the applet. */ reveal?(k: { name: string; vault: string; token: string; address: string; until: string }): Promise<void>;
   /** Each read made from the kept copies (the vault, the read's path and query as readCache names it). */ read?(vault: string, read: string): void;
   /** The shell's own picker over the applet, during a tap (Import from Notion). */ pick?: VaultsDeps["pick"];
+  /** Resolve a picked file handle from `app.pick({ bytes: false })` on this screen. */ files?: (handle: string) => ChosenFile | undefined;
   /** The vaults the applet was given (docs/ACCESS.md proposal 5), by this device's key: every call that names another
    *  is refused, and `list` and `hubs` name none of the others. Asked at each call, so a change of pick holds at once. */
   given: (key: string) => boolean;
@@ -173,6 +176,11 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     ?? req(key).request("/api/vault").then((v) => shapeOfVersion((v as { schema_version?: unknown } | null)?.schema_version), () => null);
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
+    ...(opts.files ? { files: opts.files } : {}),
+    attachFile: (key, id, chosen, progress, closed) => {
+      const v = rec(key);
+      return vaultDeps(clientFor(v), keptClientFor(v)).upload!(id, chosen, progress, closed);
+    },
     shape: shapeOfKey,
     ...(opts.ask ? { ask: opts.ask } : {}),
     list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined).map((v) => (v.key === opts.here ? { ...v, here: true } : v)),
@@ -374,6 +382,9 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       void store.ready().catch(() => {});
       const rowOf = (i: OutboxItem): VaultsQueuedRow => {
         const rid = recordingIdsOf(i)[0];
+        const fileBlob = i.kind === "attach" ? (i.blobs ?? []).find((b): b is Extract<OutboxBlob, { key: string }> => "key" in b) : undefined;
+        const fallbackName = fileBlob ? `${fileBlob.type.startsWith("audio/") ? "voice" : "file"}${extensionFor(fileBlob.type) ? `.${extensionFor(fileBlob.type)}` : ""}` : "";
+        const shownName = fileBlob ? (fileBlob.name ? bareName(fileBlob.name) : fallbackName) : "";
         return {
           id: i.id,
           vault: i.vault.key,
@@ -385,6 +396,17 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
           madeAt: i.madeAt,
           last: i.last ?? null,
           ...(rid ? { recording: rid } : {}),
+          ...(fileBlob ? {
+            attachment: {
+              name: shownName,
+              type: fileBlob.type,
+              kind: fileKind({ mimeType: fileBlob.type, name: shownName }),
+              size: fileBlob.size,
+              ...(fileBlob.width !== undefined ? { width: fileBlob.width } : {}),
+              ...(fileBlob.height !== undefined ? { height: fileBlob.height } : {}),
+              ...(fileBlob.seconds !== undefined ? { seconds: fileBlob.seconds } : {}),
+            },
+          } : {}),
           ...(i.copy ? { copy: i.copy } : {}),
         };
       };
@@ -409,6 +431,25 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
               madeAt: w.madeAt,
               after: w.after,
               payload: { path: w.path, body: w.body, tags: w.tags, ...(w.types.length ? { types: w.types } : {}), ...(w.fields && Object.keys(w.fields).length ? { fields: w.fields } : {}), naming: "time" },
+            }, store);
+            return rowOf(item);
+          }
+          if (w.kind === "attach") {
+            const pending = ownCreate(v.key, w.id);
+            const path = w.path ?? pending?.payload.path;
+            const item = await queueWrite(v, who, {
+              kind: "attach",
+              record: w.id,
+              after: [...new Set([...w.after, ...(pending ? [pending.id] : [])])],
+              payload: path ? { path } : {},
+              staged: [{
+                key: "file",
+                bytes: w.bytes,
+                type: w.type,
+                ...(w.name !== undefined ? { name: w.name } : {}),
+                ...(w.width !== undefined ? { width: w.width } : {}),
+                ...(w.height !== undefined ? { height: w.height } : {}),
+              }],
             }, store);
             return rowOf(item);
           }

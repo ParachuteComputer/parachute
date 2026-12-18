@@ -82,7 +82,7 @@ export function faceOf(g: Grant, ownFolder: string | null, opts: LineOptions = {
   for (const l of importLines(imports)) if (l.stress) lines.push({ lead: l.text, rest: "", risky: true });
 
   if (g.reach?.includes("voice")) also.push("the microphone when you press record");
-  if (g.app.includes("attach")) also.push("files you pick");
+  if (g.app.includes("attach")) also.push("photos and files you pick");
   if (g.app.includes("save")) also.push("saving to Downloads");
   if (g.app.includes("storage")) also.push("drafts and unsent files");
   if (g.app.includes("pins")) also.push("sees what is on your bar");

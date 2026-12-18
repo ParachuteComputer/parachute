@@ -65,6 +65,24 @@ describe("the website's parachute", () => {
     expect(seen[2]).toMatchObject({ method: "PATCH", body: { if_updated_at: "x", content: "more spice" } });
   });
 
+  // T-888: core's rollup, answered as the frame's kit answers it, and a link as the hub's links.add
+  it("counts a folder as core's rollup and links two records", async () => {
+    const seen = hub((s) => (s.url.searchParams.get("aggregate[group_by]") ? [{ group: "read", value: 4 }, { group: null, value: 1 }]
+      : s.url.searchParams.has("aggregate[op]") ? [{ group: null, value: 5 }]
+      : { id: s.url.searchParams.get("id") ?? decodeURIComponent(s.url.pathname.split("/").pop()!), path: "Reading/Dune", updatedAt: "u1", metadata: {} }));
+    expect(await vault.aggregate({ pathPrefix: "Reading/", type: "Book" })).toEqual({ value: 5 });
+    expect([seen[0].url.searchParams.get("path_prefix"), seen[0].url.searchParams.get("aggregate[op]"), seen[0].url.searchParams.get("tag")]).toEqual(["Reading/", "count", "Book"]);
+    expect(await vault.aggregate({ pathPrefix: "Reading/", groupBy: "status" })).toEqual([{ group: "read", value: 4 }, { group: null, value: 1 }]);
+    await expect(vault.aggregate({})).rejects.toThrow(/needs a pathPrefix/);
+    await vault.link("n1", "n2", "mentions");
+    expect(seen.at(-1)).toMatchObject({ method: "PATCH", body: { if_updated_at: "u1", links: { add: [{ target: "n2", relationship: "mentions" }] } } });
+  });
+
+  it("says a hub before the rollup can't count, rather than handing back its records", async () => {
+    hub(() => [{ id: "n1", path: "Reading/Dune" }]);
+    await expect(vault.aggregate({ pathPrefix: "Reading/" })).rejects.toThrow(/can't count records yet/);
+  });
+
   // the note door has no `type`: it goes as core folds it (tag-kind.ts foldTypeFilter), a type's tag taking in its subtypes
   it("asks for a type as the hub's tag words: one, several (any), or with a tag (both)", async () => {
     const seen = hub(() => []);

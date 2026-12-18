@@ -13,11 +13,12 @@
 // A notification's tap (room, message) reaches an applet already running at its own address, shown or kept, as a
 // `launch` event without a new tap: it was started by one, and a launch carries only a room id and a message id. A grant
 // that expires while hidden is seen when shown.
-// While hidden an applet gets no tap (shell/appDeps.ts `tappingIn` and views/ShellSheets.tsx `useTaps` need its frame
+// Hidden, it keeps its box and where its lists were scrolled (KeptHolder). While hidden an applet gets no tap (shell/appDeps.ts `tappingIn` and views/ShellSheets.tsx `useTaps` need its frame
 // on screen), its picker is closed (a recorder stays live and docks in RecordingLine with Pause/Resume, Return, and Send: views/DeviceSheets.tsx, shell/RecordingLine.tsx), and it is told (`shown` event, kit `onShown`) so it can hold what
 // only a person looking may do (a room marks nothing read). Shown again, its record is read again: changed code or a
 // changed grant shows the card, as on any open.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { KeptHolder } from "./keptHolder";
 import { Route, Routes, useLocation, type Location } from "react-router";
 import { LAUNCH_SLOTS } from "../services/notifyLink";
 import AppletScreen from "../views/AppletScreen";
@@ -68,6 +69,18 @@ export function stays(entries: readonly Entry[], current: string | null, keep = 
   return entries.filter((e) => e.id === current || held(e) || hidden.includes(e));
 }
 
+function KeptSlot({ shown, keepable, location }: { shown: boolean; keepable: (yes: boolean) => void; location: Location }) {
+  return (
+    <KeptHolder className="kept-applet" shown={shown}>
+      <KeptContext.Provider value={{ shown, keepable }}>
+        <Routes location={location}>
+          <Route path="/v/:vault/a/:applet" element={<AppletScreen />} />
+        </Routes>
+      </KeptContext.Provider>
+    </KeptHolder>
+  );
+}
+
 /** Every applet screen at its own address: the one at the address now, shown, and the kept ones, hidden. Rendered only
  *  on the shell's screens; `active` says whether the address now is one of them. */
 export function KeptApplets({ active }: { active: boolean }) {
@@ -98,12 +111,6 @@ export function KeptApplets({ active }: { active: boolean }) {
   const list = (current && !entries.some((e) => e.id === current) ? [...entries, { id: current, location, keepable: false, at: Infinity }] : entries).filter((e) => e.id !== fresh);
   return <>{list.map((e) => {
     const shown = e.id === current;
-    return <div key={e.id} className="kept-applet" hidden={!shown}>
-      <KeptContext.Provider value={{ shown, keepable: keepable(e.id) }}>
-        <Routes location={shown ? location : e.location}>
-          <Route path="/v/:vault/a/:applet" element={<AppletScreen />} />
-        </Routes>
-      </KeptContext.Provider>
-    </div>;
+    return <KeptSlot key={e.id} shown={shown} keepable={keepable(e.id)} location={shown ? location : e.location} />;
   })}</>;
 }

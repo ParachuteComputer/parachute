@@ -18,7 +18,7 @@
     "reach": ["voice"],
     "needs": 18,
     "pick": "one",
-    "app": ["open", "vaults"],
+    "app": ["open", "vaults", "attach"],
     "opens": [{ "type": "recording", "path": "Recordings/" }]
   }
 }
