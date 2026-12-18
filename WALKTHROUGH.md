@@ -1,18 +1,31 @@
-# Make it mine on a hub where an applet takes admin (T-685)
+# Notifications in a browser, and the app opening offline (T-668 3.2, F-06)
 
-**What is judged:** on a Parachute where making an applet takes admin of the whole vault (core #317), **Make it mine**
-asks once for temporary permission in plain words, goes to the hub, comes back to the same sheet, and one more tap
-finishes the copy. On an older Parachute it is one tap, as before.
+**What is judged:** that Settings › Notifications in a browser offers one plain **Turn on notifications on this
+device**, says clearly when the browser blocks them or when an iPhone needs Parachute on its Home Screen first, and,
+once on, shows the same detail choice and Send test as the phone; and that the web app opens with no network instead
+of the browser's offline page.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core next, #317 or later> WALKTHROUGH_DIR=$PWD/walkthrough/t685 npx playwright test e2e/mine.spec.ts:15 --project=phone`
-(throwaway hubs on loopback; the pictures below come from that run, phone size).
+## How to run it
 
-1. **The sheet** (`walkthrough/t685/04-make-it-mine.png`). From Applets, *Make Vault mine*. *"Make it mine opens the same
-   sheet as before: a copy goes into your vault as your own applet."*
-2. **Permission asked** (`04b-needs-admin.png`). After the tap, this Parachute refuses the copy from the everyday
-   sign-in. The sheet says why, plainly, with **Confirm permission**. *"This Parachute wants admin for a new applet.
-   Nothing was copied. One button asks for it."*
-3. **Back with permission** (`04c-permission-ready.png`). The hub gives the admin and the app lands back on the sheet:
-   *Temporary permission is ready.* *"Back on the same sheet. One more tap."*
-4. **Done** (`b1-make-it-mine.png`). The copy runs on the bar in Vault's place; the admin is ended at once. *"The
-   copy is yours, and the app no longer holds admin."*
+```
+npm run build && npx vite preview --port 4391
+```
+
+Open `http://localhost:4391/settings/notifications` after signing in to a Parachute of your own. The screenshots were
+taken from that build with one owned vault on a stand-in hub (`walkthrough/t668-*.png`). The offline reload is
+`e2e/web-push-offline.spec.ts` (Chromium: online visit, then offline, reload).
+
+## Steps
+
+1. **Turn on** (`walkthrough/t668-01-turn-on.png`). "In a browser, Parachute can now reach you while it's closed. One
+   button turns it on for this device; the browser asks once."
+2. **On** (`walkthrough/t668-02-on.png`). "Once on, it names the Parachute that sends, keeps the same three detail
+   choices as the phone, and Send test says when this browser last heard from it. My devices lists this browser too."
+3. **Blocked** (`walkthrough/t668-03-blocked.png`). "If the browser blocks notifications, the screen says so and where
+   to allow them, with no button that can't work."
+4. **iPhone** (`walkthrough/t668-04-iphone.png`). "Safari offers notifications only to a page on the Home Screen, so
+   that's what the iPhone is told, in two short lines."
+5. **Daylight** (`walkthrough/t668-05-on-daylight.png`). "On a Daylight screen it's the same page, flat, no shadows or
+   motion."
+6. **Offline.** "Reload with the network off: Parachute opens, not the browser's offline page. A tap on a notification
+   with Parachute open goes there inside the app, so nothing being typed is lost."

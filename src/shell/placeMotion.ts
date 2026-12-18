@@ -18,8 +18,8 @@ export function arrivePlace(how: "PUSH" | "POP" | "REPLACE") {
   if (tapped || how === "REPLACE" || still()) return;
   requestAnimationFrame(() => {
     // the screen now shown: a running applet's, the frame's (a fixed iframe: moved itself, its holder has no box), or one of the shell's
-    const el = [...document.querySelectorAll<HTMLElement>(".kept-applet:not([hidden]) .applet-screen, .kept-frame:not([hidden]) .app-frame, main.screen")]
-      .find((x) => x.getClientRects().length > 0 && !x.closest("[hidden]"));
+    const el = [...document.querySelectorAll<HTMLElement>(".kept-applet:not([data-kept-hidden]):not([hidden]) .applet-screen, .kept-frame:not([data-kept-hidden]):not([hidden]) .app-frame, main.screen")]
+      .find((x) => x.getClientRects().length > 0 && !x.closest("[data-kept-hidden], [hidden]"));
     if (!el || typeof el.animate !== "function") return;
     const root = getComputedStyle(document.documentElement);
     const ms = parseFloat(root.getPropertyValue("--t-state")) || 0;

@@ -52,10 +52,10 @@ function Sheet({ label, title, children, error, onClose }: { label: string; titl
 }
 
 /** A group's spot on a phone's bar: one button that opens its panel. */
-export function GroupSpot({ group, members, here, open, faceOf, onOpen, onHold }: { group: BarGroup; members: Entry[]; here: (e: Entry) => boolean; open: boolean; faceOf: (e: Entry) => Face; onOpen: (el: HTMLButtonElement) => void; onHold: () => void }) {
+export function GroupSpot({ group, members, here, open, dimmed, faceOf, onOpen, onHold }: { group: BarGroup; members: Entry[]; here: (e: Entry) => boolean; open: boolean; dimmed?: boolean; faceOf: (e: Entry) => Face; onOpen: (el: HTMLButtonElement) => void; onHold: () => void }) {
   const hold = useHold(onHold, clearMark);
-  // lit while one of its members is in front; its count is its members', but for the one in front (as a place's is)
-  const lit = members.some(here);
+  // lit while one of its members is in front (suppressed while another group's panel is open to avoid dual highlight)
+  const lit = members.some(here) && !dimmed;
   const count = useBadges(members.filter((m): m is Pin => "href" in m && !here(m)));
   const glyph = group.glyph ?? faceOf(members[0]).glyph;
   return (

@@ -457,6 +457,9 @@ function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecor
   // (Settings does), and a trusted vault stays trusted.
   const to = said === null ? pending.whose : null;
   if (to && !(to === "theirs" && whoseOf(rec) === "trusted")) setWhose(rec, to);
+  // signed in again to a vault of their own there: a browser signed out of this hub's notifications may be registered
+  // there again (webPush.ts); a narrowing, an Allow or another's vault doesn't
+  if (pending.why === "signin" && whoseOf(rec) === "mine") void import("../services/webPush").then((w) => w.liftWebPushOff(originOf(p.issuer))).catch(() => {});
   return rec;
 }
 

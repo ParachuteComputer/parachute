@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NotifySettings, { SenderTests, testLine } from "./NotifySettings";
 import { hubSender, keepHubs } from "../services/senders";
+import { _resetWebPushStateForTests, bytesToBase64Url, vapidKeyToBytes } from "../services/webPush";
 import { saveVault } from "../vault/store";
 
 const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
@@ -172,5 +173,169 @@ describe("one screen on every platform (T-668 1.5)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("checkbox", { name: /Show new notifications on this device/ })); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send test" })); });
     await screen.findByText("Refused: notifications are off on this device.");
+  });
+});
+
+describe("Browser & Home Screen Web Push (T-668 3.2)", () => {
+  const issuer = "https://hub.example";
+  const VAPID = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+
+  const mineVault = () => {
+    saveVault({ issuer, vault: "kitchen", tokenEndpoint: `${issuer}/oauth/token`, clientId: "c", accessToken: "tok", scope: "vault:kitchen:write", addedAt: "2026-12-16T00:00:00Z" });
+    localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${issuer} kitchen`]: "mine" }, ask: [] }));
+  };
+
+  function stubBrowserPush(opts: {
+    permission?: NotificationPermission;
+    requestResult?: NotificationPermission;
+    hasPush?: boolean;
+    userAgent?: string;
+    standalone?: boolean;
+    pushKeyStatus?: number;
+    devicesStatus?: number;
+  } = {}) {
+    delete (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__;
+    _resetWebPushStateForTests();
+    let perm: NotificationPermission = opts.permission ?? "default";
+    const p256dh = new Uint8Array(65).fill(4);
+    const auth = new Uint8Array(16).fill(7);
+    let currentSub: PushSubscription | null = null;
+    const reg = {
+      active: { postMessage: vi.fn() },
+      pushManager: {
+        getSubscription: vi.fn(async () => currentSub),
+        subscribe: vi.fn(async () => {
+          currentSub = {
+            endpoint: "https://push.browser.example/sub/1",
+            options: { userVisibleOnly: true, applicationServerKey: vapidKeyToBytes(VAPID).buffer },
+            getKey: (k: PushEncryptionKeyName) => (k === "p256dh" ? p256dh.buffer : k === "auth" ? auth.buffer : null),
+            toJSON: () => ({ endpoint: "https://push.browser.example/sub/1", keys: { p256dh: bytesToBase64Url(p256dh), auth: bytesToBase64Url(auth) } }),
+            unsubscribe: vi.fn(async () => { currentSub = null; return true; }),
+          } as unknown as PushSubscription;
+          return currentSub;
+        }),
+      },
+    } as unknown as ServiceWorkerRegistration;
+
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    if (opts.hasPush === false) {
+      vi.stubGlobal("PushManager", undefined);
+      delete (window as unknown as Record<string, unknown>).PushManager;
+      vi.stubGlobal("Notification", undefined);
+      delete (window as unknown as Record<string, unknown>).Notification;
+    } else {
+      vi.stubGlobal("PushManager", function PushManager() {});
+      vi.stubGlobal("Notification", {
+        get permission() { return perm; },
+        requestPermission: vi.fn(async () => { perm = opts.requestResult ?? "granted"; return perm; }),
+      });
+    }
+    if (opts.userAgent) {
+      Object.defineProperty(navigator, "userAgent", { value: opts.userAgent, configurable: true });
+    }
+    Object.defineProperty(navigator, "standalone", { value: opts.standalone ?? false, configurable: true });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: {
+        register: vi.fn(async () => reg),
+        getRegistration: vi.fn(async () => reg),
+        ready: Promise.resolve(reg),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const devices: { id: string; platform: string; label: string; last_ok_at: number | null; fail_count: number; detail: string }[] = [];
+    const seen: { method: string; path: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      seen.push({ method, path, ...(body ? { body } : {}) });
+      if (path === "/account/push/key") {
+        if (opts.pushKeyStatus && opts.pushKeyStatus !== 200) return new Response("", { status: opts.pushKeyStatus });
+        return Response.json({ key_id: "k1", vapid: VAPID, account_id: "acct_1" });
+      }
+      if (path === "/account/push/devices" && method === "GET") return Response.json({ devices });
+      if (path === "/account/push/devices" && method === "POST") {
+        if (opts.devicesStatus && opts.devicesStatus !== 200) return Response.json({ error: "shell_required" }, { status: opts.devicesStatus });
+        devices.push({ id: "web1", platform: body.platform, label: body.label, last_ok_at: null, fail_count: 0, detail: body.detail });
+        return Response.json({ id: "web1" });
+      }
+      if (path === "/account/push/devices/web1" && method === "DELETE") {
+        devices.length = 0;
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/account/push/devices/web1/test" && method === "POST") {
+        return Response.json({ status: "sent" });
+      }
+      if (path === "/account/push/mutes") return Response.json({ mutes: [] });
+      return new Response("{}", { status: 404 });
+    }));
+    return { seen, reg };
+  }
+
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).standalone;
+  });
+
+  it("shows unsupported message when browser lacks PushManager", async () => {
+    stubBrowserPush({ hasPush: false, userAgent: "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/120.0" });
+    render(<NotifySettings />);
+    expect(await screen.findByText(/doesn't support push notifications/)).toBeTruthy();
+  });
+
+  it("shows iOS Add to Home Screen guidance in non-standalone iOS Safari", async () => {
+    stubBrowserPush({
+      hasPush: false,
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      standalone: false,
+    });
+    render(<NotifySettings />);
+    expect(await screen.findByText(/Add Parachute to your Home Screen to turn on notifications on this device/)).toBeTruthy();
+    expect(screen.getByText(/Tap Share, then Add to Home Screen/)).toBeTruthy();
+  });
+
+  it("shows permission-denied guidance when notifications are blocked in browser", async () => {
+    stubBrowserPush({ permission: "denied" });
+    render(<NotifySettings />);
+    expect(await screen.findByText(/Notifications for Parachute are blocked in this browser/)).toBeTruthy();
+    expect(screen.getByText(/Allow notifications for this site in your browser's site settings/)).toBeTruthy();
+  });
+
+  it("turns on web push, sends test, updates detail, and turns off cleanly", async () => {
+    mineVault();
+    const { seen } = stubBrowserPush({ permission: "default", requestResult: "granted" });
+    render(<NotifySettings />);
+
+    const turnOn = await screen.findByRole("button", { name: "Turn on notifications on this device" });
+    await act(async () => { fireEvent.click(turnOn); });
+
+    await screen.findByText(/On for this device \(hub\.example\)/);
+    expect(seen.some((c) => c.method === "POST" && c.path === "/account/push/devices" && (c.body as { platform?: string })?.platform === "web")).toBe(true);
+
+    // Send test
+    const send = screen.getByRole("button", { name: "Send test" });
+    await act(async () => { fireEvent.click(send); });
+    await screen.findByText("Sent. It shows on this device in a moment.");
+    expect(seen.some((c) => c.method === "POST" && c.path === "/account/push/devices/web1/test")).toBe(true);
+
+    // Change detail level
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: /Sender & preview/ })); });
+    await waitFor(() => expect(seen.some((c) => c.method === "POST" && c.path === "/account/push/devices" && (c.body as { detail?: string })?.detail === "preview")).toBe(true));
+
+    // Turn off
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Turn off" })); });
+    await screen.findByRole("button", { name: "Turn on notifications on this device" });
+    expect(seen.some((c) => c.method === "DELETE" && c.path === "/account/push/devices/web1")).toBe(true);
+  });
+
+  it("shows a calm error when the hub does not support web push yet", async () => {
+    mineVault();
+    stubBrowserPush({ permission: "default", requestResult: "granted", pushKeyStatus: 404 });
+    render(<NotifySettings />);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Turn on notifications on this device" })); });
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert").textContent).toContain("doesn't support web push notifications yet");
   });
 });
