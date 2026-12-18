@@ -3,7 +3,7 @@
 import type { Note } from "@openparachute/surface-client";
 import { describe, expect, it, vi } from "vitest";
 import { createFrameHost, FRAME_LIMITS, type HostDeps } from "./frameBridge";
-import { METHODS, PF } from "../bridge/protocol";
+import { METHODS, PF, type AddEmbedResult } from "../bridge/protocol";
 import type { VaultRecord } from "../vault/store";
 
 const REC: VaultRecord = { key: "kitchen", issuer: "https://hub.example", vault: "kitchen", tokenEndpoint: "https://hub.example/oauth/token", clientId: "CLIENT-ID-SECRET",
@@ -22,7 +22,7 @@ function setup(tap = false, shown = true) {
     roles: async () => ["pinned"],
     applets: async () => ({ ok: true as const, skipped: 0, entries: [] }),
     defaults: { get: vi.fn(() => ({ recipe: "vault" })), set: vi.fn() },
-    home: { get: vi.fn(() => ({ start: null, bar: [{ vault: "kitchen", noteId: "a1" }] })), pin: vi.fn(async () => {}), start: vi.fn(async () => {}), bringIn: vi.fn(async () => {}), addEmbed: vi.fn(async () => "added" as const), addVault: vi.fn(async () => {}), dismissVault: vi.fn(), notNow: vi.fn(async () => {}), groupCreate: vi.fn(async () => {}), groupAdd: vi.fn(async () => {}), groupRemove: vi.fn(async () => {}), groupRename: vi.fn(async () => {}), groupMove: vi.fn(async () => {}), groupMoveMember: vi.fn(async () => {}), groupDelete: vi.fn(async () => {}) },
+    home: { get: vi.fn(() => ({ start: null, bar: [{ vault: "kitchen", noteId: "a1" }] })), pin: vi.fn(async () => {}), start: vi.fn(async () => {}), bringIn: vi.fn(async () => {}), addEmbed: vi.fn<HostDeps["home"]["addEmbed"]>(async () => "added" as AddEmbedResult), addEmbedAdmin: vi.fn(async () => {}), endAddEmbedManage: vi.fn(), addVault: vi.fn(async () => {}), dismissVault: vi.fn(), notNow: vi.fn(async () => {}), groupCreate: vi.fn(async () => {}), groupAdd: vi.fn(async () => {}), groupRemove: vi.fn(async () => {}), groupRename: vi.fn(async () => {}), groupMove: vi.fn(async () => {}), groupMoveMember: vi.fn(async () => {}), groupDelete: vi.fn(async () => {}) },
     pointers: async () => [],
     components: async () => ({ ok: true as const, entries: [] }),
     go: vi.fn(), back: vi.fn(), decide: vi.fn(), here: () => "/v/kitchen/n/n1",
@@ -45,7 +45,7 @@ const PARAMS: Record<string, unknown> = {
   "defaults.set": { vault: "kitchen", type: "recipe", choice: null }, "nav.go": { to: "/v/kitchen" }, "nav.back": {}, "nav.decided": { key: "abc", kind: "vault" },
   "clipboard.write": { text: "x" }, "link.out": { url: "https://example.com" },
   "home.get": {}, "home.pin": { vault: "kitchen", noteId: "a1", on: true }, "home.start": { vault: "kitchen", noteId: null },
-  "pointers.list": {}, "home.bringIn": { vault: "kitchen", noteId: "a1" }, "components.list": { vault: "kitchen" }, "home.addEmbed": { vault: "kitchen", noteId: "c1" },
+  "pointers.list": {}, "home.bringIn": { vault: "kitchen", noteId: "a1" }, "components.list": { vault: "kitchen" }, "home.addEmbed": { vault: "kitchen", noteId: "c1" }, "home.addEmbedAdmin": { vault: "kitchen", noteId: "c1" }, "home.endAddEmbedManage": {},
   "home.addVault": { hub: "https://hub.example", vault: "playground" }, "home.dismissVault": { hub: "https://hub.example", vault: "playground" },
   "home.notNow": { vault: "kitchen", noteId: "a1" },
   "home.groupCreate": { name: "Kitchen", places: [{ vault: "kitchen", noteId: "a1" }] },
@@ -58,7 +58,7 @@ const PARAMS: Record<string, unknown> = {
   "vault.file": { vault: "kitchen", id: "n1", path: "2026-11-23/a.png" },
   "vault.saveFile": { vault: "kitchen", id: "n1", path: "2026-11-23/doc.pdf" },
 };
-const TAP_ONLY = ["defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "vault.saveFile"];
+const TAP_ONLY = ["defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addEmbedAdmin", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "vault.saveFile"];
 
 describe("a frame's calls", () => {
   it("every call answers without a token, a client id or a refresh token", async () => {
@@ -180,6 +180,24 @@ describe("the bar and the home", () => {
     expect((await on.ask("home.start", { vault: "kitchen", noteId: null }))?.error).toBeUndefined();
     expect(on.deps.home.start).toHaveBeenCalledWith("kitchen", null);
   });
+  it("Add to home step-up: home.addEmbed returns { needsAdmin } only when asked with stepUp, home.addEmbedAdmin is tap-only, and home.endAddEmbedManage works without a tap", async () => {
+    const off = setup(false);
+    expect((await off.ask("home.addEmbedAdmin", { vault: "kitchen", noteId: "c1" }))?.error).toBe("not_allowed");
+    expect(off.deps.home.addEmbedAdmin).not.toHaveBeenCalled();
+    expect((await off.ask("home.endAddEmbedManage", {}))?.error).toBeUndefined();
+    expect(off.deps.home.endAddEmbedManage).toHaveBeenCalledTimes(1);
+
+    const on = setup(true);
+    on.deps.home.addEmbed.mockResolvedValueOnce({ needsAdmin: "kitchen" });
+    expect((await on.ask("home.addEmbed", { vault: "kitchen", noteId: "c1", stepUp: true }))?.result).toEqual({ needsAdmin: "kitchen" });
+    expect(on.deps.home.addEmbed).toHaveBeenLastCalledWith("kitchen", "c1", true);
+    await on.ask("home.addEmbed", { vault: "kitchen", noteId: "c1" });
+    expect(on.deps.home.addEmbed).toHaveBeenLastCalledWith("kitchen", "c1", false);
+    expect((await on.ask("home.addEmbed", { vault: "kitchen", noteId: "c1", stepUp: false }))?.error).toBeTruthy();
+    expect((await on.ask("home.addEmbedAdmin", { vault: "elsewhere", noteId: "c1" }))?.error).toBe("This device doesn't hold that vault.");
+    expect((await on.ask("home.addEmbedAdmin", { vault: "kitchen", noteId: "c1" }))?.error).toBeUndefined();
+    expect(on.deps.home.addEmbedAdmin).toHaveBeenCalledWith("kitchen", "c1");
+  });
 });
 
 describe("a note read from the copy", () => {
@@ -205,11 +223,11 @@ describe("a frame kept hidden behind a shell screen", () => {
     const { ask, deps } = setup(true, false);
     for (const [method, params] of [["nav.go", { to: "/v/kitchen" }], ["nav.back", {}], ["nav.decided", { key: "k1", kind: "vault" }], ["defaults.set", { vault: "kitchen", type: "recipe", choice: "vault" }],
       ["home.pin", { vault: "kitchen", noteId: "a1", on: true }], ["home.start", { vault: "kitchen", noteId: "a1" }], ["home.bringIn", { vault: "kitchen", noteId: "a1" }],
-      ["home.addEmbed", { vault: "kitchen", noteId: "a1" }], ["home.addVault", { hub: "https://hub.example", vault: "x" }], ["home.dismissVault", { hub: "https://hub.example", vault: "x" }]] as const)
+      ["home.addEmbed", { vault: "kitchen", noteId: "a1" }], ["home.addEmbedAdmin", { vault: "kitchen", noteId: "a1" }], ["home.endAddEmbedManage", {}], ["home.addVault", { hub: "https://hub.example", vault: "x" }], ["home.dismissVault", { hub: "https://hub.example", vault: "x" }]] as const)
       expect((await ask(method, params))?.error, method).toBe("not_allowed");
     expect((await ask("clipboard.write", { text: "x" }))?.result).toBe(false);
     expect((await ask("link.out", { url: "https://example.com/" }))?.result).toBe(false);
-    for (const f of [deps.go, deps.back, deps.decide, deps.defaults.set, deps.home.pin, deps.home.start, deps.home.bringIn, deps.home.addEmbed, deps.home.addVault, deps.home.dismissVault, deps.copy, deps.openOut]) expect(f).not.toHaveBeenCalled();
+    for (const f of [deps.go, deps.back, deps.decide, deps.defaults.set, deps.home.pin, deps.home.start, deps.home.bringIn, deps.home.addEmbed, deps.home.addEmbedAdmin, deps.home.endAddEmbedManage, deps.home.addVault, deps.home.dismissVault, deps.copy, deps.openOut]) expect(f).not.toHaveBeenCalled();
   });
   it("still reads, so it is ready when it is shown again", async () => {
     const { ask } = setup(false, false);

@@ -322,7 +322,11 @@ data, and only the person's own tap should do that. Settings shows it beside eac
 - **Add to home** (a component, from its long-press sheet): on a tap the shell writes the pointer, in the home vault,
   if the component is in another vault than the home applet's, then appends `{name, record}` to the home applet's
   `fields.embeds` with `if_updated_at` (a conflict reads again and tries once more). No home applet: the sheet says so
-  and writes nothing.
+  and writes nothing. On a hub where an applet takes admin (core #317, `applet_needs_admin`), the pointer it just wrote
+  is taken back and the sheet says the home applet needs temporary admin permission, with **Confirm permission**, as
+  Make it mine does ([PARACHUTE-SOURCE.md](PARACHUTE-SOURCE.md)). The hub's page gives that vault's admin and comes
+  back to the list with the sheet open (`?addEmbed=<vault>&addEmbedNote=<id>`, *Temporary permission is ready*); **Add
+  to home** then writes with it and ends it ([SCOPES.md](SCOPES.md)).
 - From a frame of the person's own (a `parachute-frame` record), these bridge calls are tap-gated and the shell asks
   once more on its own sheet before it writes, as it does for links out.
 - **The bar** names a brought-in applet as it names any applet in another vault (its vault, hub and record, as
@@ -339,7 +343,11 @@ data, and only the person's own tap should do that. Settings shows it beside eac
 `vaults.list` gains `whose: "mine" | "trusted" | "theirs"` per vault (and `home: true` on the home); `components.list
 {vault}` → the vault's components with their status; `pointers.list {}` → the home vault's pointers, each resolved
 (its target's status, or why not); `home.bringIn {vault, noteId}` and `home.addEmbed {vault, noteId}`, both tap-gated.
-A custom frame that ignores them keeps working.
+`home.addEmbed` answers `"added"` or `"already"`; on a core #317 hub a frame that asks with `stepUp: true` gets
+`{needsAdmin: <vault>}` instead of an error, then `home.addEmbedAdmin {vault, noteId}` (tap-gated) opens the hub for
+that admin and `home.endAddEmbedManage {}` (refused while the frame is hidden) ends an unused one. `home.get` carries
+`addEmbedReady: true` while it is held. A custom frame that ignores them keeps working: without `stepUp` it gets a
+plain error, never an answer it could read as added.
 
 ## Other rules
 

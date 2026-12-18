@@ -27,7 +27,7 @@ vi.mock("../data", () => ({
     applet("s1", "stats", "Stats", "Parachute/Applets/Reading/Stats", "2026-12-03", { noteId: "r1", name: "Reading" }),
     applet("c1", "recipes", "Recipes", "Parachute/Applets/Recipes", "2026-12-02"),
   ] }),
-  addEmbed: vi.fn(), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
+  addEmbed: vi.fn(), addEmbedAdmin: vi.fn(), endAddEmbedManage: vi.fn(async () => {}), addVault: vi.fn(), bringIn: vi.fn(), dismissVault: vi.fn(), notNowApplet: vi.fn(), pinApplet: vi.fn(), startApplet: vi.fn(),
 }));
 
 afterEach(() => { cleanup(); shared.newApplets = []; });

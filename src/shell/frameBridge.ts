@@ -6,7 +6,7 @@ import { originOf, vaultUrlOf } from "../vault/store";
 import { reachedNoOne } from "../vault/readCache";
 import type { VaultClient } from "@openparachute/surface-client";
 import { RateLimiter } from "../applet/contract";
-import { allowedDestination, FRAME_LIMITS, parseRequest, PF, type Events, type FrameApplets, type FrameHome, type FrameComponents, type FramePointer, type FrameVault, type Decided, type Method, type Query } from "../bridge/protocol";
+import { allowedDestination, FRAME_LIMITS, parseRequest, PF, type AddEmbedResult, type Events, type FrameApplets, type FrameHome, type FrameComponents, type FramePointer, type FrameVault, type Decided, type Method, type Query } from "../bridge/protocol";
 import type { VaultRecord } from "../vault/store";
 export { FRAME_LIMITS };
 
@@ -25,7 +25,11 @@ export type HostDeps = {
     /** Write a pointer to that applet or component in the home vault (only ever called during a tap). */
     bringIn(vault: string, noteId: string): Promise<void>;
     /** Put that component on the home applet's page (only ever called during a tap). */
-    addEmbed(vault: string, noteId: string): Promise<"added" | "already">;
+    addEmbed(vault: string, noteId: string, stepUp: boolean): Promise<AddEmbedResult>;
+    /** Start temporary admin sign-in for Add to home (only ever called during a tap). */
+    addEmbedAdmin(vault: string, noteId: string): Promise<void>;
+    /** End any unused temporary admin held for Add to home. */
+    endAddEmbedManage(): void;
     /** Open the hub's consent for a vault it offers (only ever called during a tap). */
     addVault(hub: string, vault: string): Promise<void>;
     /** Stop offering that vault on this device (only ever called during a tap). */
@@ -110,7 +114,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
   };
   // hidden behind a shell screen (an applet, Settings, a sign-in), the frame may still read, but it moves nothing: no
   // address, no Back, no decision for an entry, nothing a tap would do
-  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete"];
+  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addEmbedAdmin", "home.endAddEmbedManage", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete"];
   const run = async (method: Method, p: Record<string, unknown>): Promise<unknown> => {
     if (!deps.shown() && MOVES.includes(method)) {
       if (method === "clipboard.write" || method === "link.out") return false;
@@ -155,7 +159,9 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
       case "home.start": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.start(p.vault as string, p.noteId as string | null); return null;
       case "pointers.list": return deps.pointers();
       case "home.bringIn": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.bringIn(p.vault as string, p.noteId as string); return null;
-      case "home.addEmbed": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); return deps.home.addEmbed(p.vault as string, p.noteId as string);
+      case "home.addEmbed": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); return deps.home.addEmbed(p.vault as string, p.noteId as string, p.stepUp === true);
+      case "home.addEmbedAdmin": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.addEmbedAdmin(p.vault as string, p.noteId as string); return null;
+      case "home.endAddEmbedManage": deps.home.endAddEmbedManage(); return null;
       case "home.addVault": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.addVault(p.hub as string, p.vault as string); return null;
       case "home.dismissVault": if (!deps.tapNow()) throw new Error("not_allowed"); deps.home.dismissVault(p.hub as string, p.vault as string); return null;
       case "home.notNow": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.notNow(p.vault as string, p.noteId as string); return null;

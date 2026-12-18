@@ -14,6 +14,7 @@ import FrameHost from "./FrameHost";
 import FrameCard from "./FrameCard";
 import { readSettings } from "./homeSettings";
 import { readTheme } from "../theme/store";
+import { endAddToHomeManage } from "../applet/addToHome";
 
 type Code = { js: string; hash: string; from: "built-in" | "vault" };
 
@@ -30,7 +31,7 @@ export default function FrameArea({ shown }: { shown: boolean }) {
   const [code, setCode] = useState<Code | null>(null);
   // the person's frame, settings and theme notes, read again each time the frame area is shown (the theme is also
   // followed live; this is for when the live query is down)
-  useEffect(() => { if (shown) { void readFrameRecord(); void readSettings(); void readTheme(); } else answerLinkOut(false); }, [shown]);
+  useEffect(() => { if (shown) { void readFrameRecord(); void readSettings(); void readTheme(); } else { answerLinkOut(false); endAddToHomeManage(); } }, [shown]);
   const want = choice.run === "vault" ? `vault:${choice.hash}` : "built-in";
   useEffect(() => {
     let on = true;
