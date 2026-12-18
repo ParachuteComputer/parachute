@@ -207,11 +207,11 @@ test.describe("Vault", () => {
     await v.getByLabel("author", { exact: true }).fill("THOR 2");
     await v.getByLabel("author", { exact: true }).press("Enter");
     // Books 02, 06, 10, 14, 18, 22, 26: all of them by Author 2, and no other
-    await expect.poll(async () => (await table.getByRole("row").locator(".pa-tcell:nth-child(2)").allTextContents()).filter((x) => x !== "author")).toEqual(Array(7).fill("Author 2"));
+    await expect.poll(async () => (await table.getByRole("row").locator(".pa-tcell:nth-child(2)").allTextContents()).filter((x) => x.toLowerCase() !== "author")).toEqual(Array(7).fill("Author 2"));
     // the filter is cleared: every book again
     await v.getByLabel("author", { exact: true }).fill("");
     await v.getByLabel("author", { exact: true }).press("Enter");
-    await expect.poll(async () => (await table.getByRole("row").locator(".pa-tcell:nth-child(2)").allTextContents()).filter((x) => x !== "author").length).toBeGreaterThan(7);
+    await expect.poll(async () => (await table.getByRole("row").locator(".pa-tcell:nth-child(2)").allTextContents()).filter((x) => x.toLowerCase() !== "author").length).toBeGreaterThan(7);
   });
 
   test("a record's words, a tag, a field and its history; a saved view; a new type; Revoke on the app's sheet", async ({ page }) => {
@@ -226,7 +226,7 @@ test.describe("Vault", () => {
     await v.getByRole("button", { name: /^Filter/ }).click();
     await v.getByLabel("shelf status").selectOption("read");
     // only "read" (not to-read, not reading) in the status column
-    await expect.poll(async () => [...new Set(await table.getByRole("row").locator(".pa-tcell:nth-child(3)").allTextContents())].filter((x) => x !== "shelf status")).toEqual(["read"]);
+    await expect.poll(async () => [...new Set(await table.getByRole("row").locator(".pa-tcell:nth-child(3)").allTextContents())].filter((x) => x.toLowerCase() !== "shelf status")).toEqual(["read"]);
     await v.getByLabel("Save this view").fill("Read ones");
     await v.getByRole("button", { name: "Save", exact: true }).click();
     await expect(v.getByRole("button", { name: "Read ones" })).toBeVisible();

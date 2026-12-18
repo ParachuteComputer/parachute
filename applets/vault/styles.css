@@ -56,8 +56,9 @@
 .vlt .np { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--gap) * 2); }
 @media (min-width: 900px) {
   .vlt .np.pair { grid-template-columns: minmax(280px, 23rem) minmax(0, 1fr); gap: var(--s5); align-items: start; }
-  .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px - var(--pad) * 4); max-height: calc(100vh - 16px - var(--pad) * 4); overflow: auto; overscroll-behavior: contain; padding: var(--s3) var(--s5) var(--s6); border: var(--border-w) solid var(--vlt-border); border-radius: var(--radius-card, var(--radius-input)); background: var(--surface-raised, var(--surface)); }
-  .vlt .np.pair > .paper .rbar { background: var(--surface-raised, var(--surface)); }
+  .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px - var(--pad) * 4); max-height: calc(100vh - 16px - var(--pad) * 4); overflow: auto; overscroll-behavior: contain; padding: 0 var(--s5) var(--s6); border: var(--border-w) solid var(--vlt-border); border-radius: var(--radius-card, var(--radius-input)); background: var(--surface-raised, var(--surface)); }
+  /* (the card's top space is the bar's own: a sticky bar sticks inside its scroller's padding, so padding there would hold it 13px down) */
+  .vlt .np.pair > .paper .rbar { padding-top: calc(var(--s3) + 4px); background: var(--surface-raised, var(--surface)); }
 }
 .vlt .vlt-row-title { display: inline-flex; align-items: flex-start; gap: var(--s2); min-width: 0; }
 .vlt .vlt-row-ico { flex: none; margin-top: 0.18em; color: var(--vlt-muted); }
