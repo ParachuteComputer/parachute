@@ -50,4 +50,37 @@ describe("when", () => {
     expect(when.short("2026-11-20", now)).toBe("Yesterday");
     expect(when.short(new Date(2026, 10, 21, 9, 41), now)).not.toBe("Today");
   });
+  it("names Tomorrow in day() and short() alongside Today and Yesterday", () => {
+    expect(when.day(at(20, 0, 5), now)).toBe("Tomorrow");
+    expect(when.day(at(20, 23, 59), now)).toBe("Tomorrow");
+    expect(when.day("2026-11-20", now)).toBe("Tomorrow");
+    expect(when.short(at(20, 9, 0), now)).toBe("Tomorrow");
+    expect(when.short("2026-11-20", now)).toBe("Tomorrow");
+    // Two days ahead formats as a regular date, never Tomorrow
+    expect(when.day(at(21, 9, 0), now)).toMatch(/Saturday/);
+    expect(when.short(at(21, 9, 0), now)).toMatch(/Nov/);
+    // Across a month/year boundary (Dec 31 -> Jan 1)
+    const nye = new Date(2026, 11, 31, 22, 30);
+    expect(when.day(new Date(2027, 0, 1, 0, 15), nye)).toBe("Tomorrow");
+    expect(when.short("2027-01-01", nye)).toBe("Tomorrow");
+  });
+  it("ymd() formats local YYYY-MM-DD with zero UTC off-by-one bug", () => {
+    // Late-night & early-morning local times stay on their local calendar day
+    expect(when.ymd(new Date(2026, 0, 5, 23, 59, 59))).toBe("2026-01-05");
+    expect(when.ymd(new Date(2026, 0, 5, 0, 0, 1))).toBe("2026-01-05");
+    expect(when.ymd(new Date(2024, 1, 29, 23, 45))).toBe("2024-02-29");
+    // Date-only strings stay on that exact calendar day locally
+    expect(when.ymd("2026-11-17")).toBe("2026-11-17");
+    expect(when.ymd("2026-01-01")).toBe("2026-01-01");
+    // Accepts milliseconds and relay seconds
+    const d = at(7, 8, 5);
+    expect(when.ymd(d.getTime())).toBe("2026-11-07");
+    expect(when.ymd(Math.floor(d.getTime() / 1000))).toBe("2026-11-07");
+    // Omitted argument defaults to today's local YYYY-MM-DD
+    const today = new Date();
+    const expectedToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    expect(when.ymd()).toBe(expectedToday);
+    // Invalid inputs return ""
+    for (const bad of [null, "", "soon", NaN, new Date("x")]) expect(when.ymd(bad)).toBe("");
+  });
 });

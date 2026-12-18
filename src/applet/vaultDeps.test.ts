@@ -746,3 +746,97 @@ describe("long_audio single-file upload on sendRecordingTo (T-701)", () => {
     localStorage.removeItem("parachute.recordings.tidy.v1");
   });
 });
+
+describe("vaultDeps.aggregate and vault.link/unlink wire contract (T-888)", () => {
+  it("sends aggregate[...] params over /api/records via recordsFetch and detects 404/501 unsupported cores", async () => {
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    const { recordsFetch, forgetDoors } = await import("../vault/records");
+    forgetDoors();
+    const urls: URL[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const u = new URL(String(input));
+      urls.push(u);
+      if (u.pathname.endsWith("/vault")) {
+        return new Response(JSON.stringify({ name: "home", schema_version: 35 }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (u.pathname.endsWith("/records") && u.searchParams.get("limit") === "1") {
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (u.pathname.endsWith("/records") && u.searchParams.get("aggregate[op]")) {
+        if (u.searchParams.get("aggregate[group_by]") === "status") {
+          return new Response(JSON.stringify([{ group: "read", value: 4 }, { group: "reading", value: 2 }]), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (u.searchParams.get("aggregate[group_by]") === "mood") {
+          return new Response(JSON.stringify({ error: "field \"mood\" is not indexed", code: "FIELD_NOT_INDEXED" }), { status: 400, headers: { "content-type": "application/json" } });
+        }
+        if (u.searchParams.get("path_prefix") === "Old/") return new Response("not found", { status: 404 });
+        return new Response(JSON.stringify([{ group: null, value: 6 }]), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const c = new VaultClient({ vaultUrl: "https://hub.example/vault/home", accessToken: "t", fetchImpl: recordsFetch(fetchImpl) });
+    const router = createRouter([createVaultModule(vaultDeps(c))]);
+    const grant = { "vault.read": ["Books/", "Old/"] };
+    const ctx = { charge() {}, closed: () => false };
+
+    const total = await router.call("vault", "aggregate", { pathPrefix: "Books/", op: "count", type: "book", fields: { rating: { gte: 4 } } }, grant, ctx);
+    expect(total).toEqual({ value: 6 });
+    const aggUrl = urls.find((u) => u.searchParams.get("aggregate[op]") === "count" && !u.searchParams.has("aggregate[group_by]"))!;
+    expect(aggUrl.pathname).toBe("/vault/home/api/records");
+    expect(aggUrl.searchParams.get("path_prefix")).toBe("Books/");
+    expect(aggUrl.searchParams.get("tag")).toBe("book");
+    expect(aggUrl.searchParams.get("meta[rating][gte]")).toBe("4");
+    // the app's own records are left out by the hub
+    expect(aggUrl.searchParams.toString()).toMatch(/exclude_(tag|type)=[^&]*applet/);
+
+    const grouped = await router.call("vault", "aggregate", { pathPrefix: "Books/", op: "count", groupBy: "status" }, grant, ctx);
+    expect(grouped).toEqual([{ group: "read", value: 4 }, { group: "reading", value: 2 }]);
+    // core's refusal is said in its words; a hub with no such read says it can't count
+    await expect(router.call("vault", "aggregate", { pathPrefix: "Books/", groupBy: "mood" }, grant, ctx)).rejects.toMatchObject({ code: "bad_params", message: expect.stringMatching(/"mood" is not indexed/) });
+    await expect(router.call("vault", "aggregate", { pathPrefix: "Old/" }, grant, ctx)).rejects.toMatchObject({ code: "failed", message: expect.stringMatching(/can't count records yet/) });
+  });
+
+  it("sends PATCH /api/records/:id with links.add and links.remove through recordsFetch", async () => {
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    const { recordsFetch, forgetDoors } = await import("../vault/records");
+    forgetDoors();
+    const patches: { path: string; body: Record<string, unknown> }[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(String(input));
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (u.pathname.endsWith("/vault")) {
+        return new Response(JSON.stringify({ name: "home", schema_version: 35 }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (u.pathname.endsWith("/records") && u.searchParams.get("limit") === "1") {
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (method === "GET" && (u.pathname.endsWith("/records/s1") || (u.pathname.endsWith("/records") && u.searchParams.get("id") === "s1"))) {
+        const rec = { id: "s1", path: "Clients/Ada", body: "", types: ["client"], tags: [], fields: {}, updatedAt: "t1" };
+        return new Response(JSON.stringify(u.pathname.endsWith("/records") ? [rec] : rec), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (method === "GET" && (u.pathname.endsWith("/records/t1") || (u.pathname.endsWith("/records") && u.searchParams.get("id") === "t1"))) {
+        const rec = { id: "t1", path: "Sessions/S1", body: "", types: ["session"], tags: [], fields: {}, updatedAt: "t1" };
+        return new Response(JSON.stringify(u.pathname.endsWith("/records") ? [rec] : rec), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (method === "PATCH" && u.pathname.endsWith("/records/s1")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patches.push({ path: u.pathname, body });
+        return new Response(JSON.stringify({ id: "s1", path: "Clients/Ada", types: ["client"], tags: [], fields: {}, updatedAt: "t2" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const c = new VaultClient({ vaultUrl: "https://hub.example/vault/home", accessToken: "t", fetchImpl: recordsFetch(fetchImpl) });
+    const router = createRouter([createVaultModule(vaultDeps(c))]);
+    const grant = { "vault.update": ["Clients/"], "vault.read": ["Clients/", "Sessions/"] };
+    const ctx = { charge() {}, closed: () => false };
+
+    await router.call("vault", "link", { sourceId: "s1", targetId: "t1", relationship: "has_session" }, grant, ctx);
+    await router.call("vault", "unlink", { sourceId: "s1", targetId: "t1", relationship: "has_session" }, grant, ctx);
+    expect(patches).toEqual([
+      { path: "/vault/home/api/records/s1", body: { if_updated_at: "t1", links: { add: [{ target: "t1", relationship: "has_session" }] } } },
+      { path: "/vault/home/api/records/s1", body: { if_updated_at: "t1", links: { remove: [{ target: "t1", relationship: "has_session" }] } } },
+    ]);
+  });
+});

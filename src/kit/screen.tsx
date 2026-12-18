@@ -53,7 +53,7 @@ export const said = (e: unknown) => String((e as { message?: unknown })?.message
 /** "10:42 AM" today, else "Dec 4, 10:42 AM" ("yesterday, 10:42 PM"): when what shows was read. */
 function readAt(at: number, now = new Date()): string {
   const t = when.time(at), d = when.short(at, now);
-  return d === t ? t : `${d === "Yesterday" ? "yesterday" : d}, ${t}`;
+  return d === t ? t : `${d === "Yesterday" || d === "Tomorrow" ? d.toLowerCase() : d}, ${t}`;
 }
 /** The shell's reach, as it changes: offline, and the age of the copies a page is drawn from (an app before 12-10 says
  *  nothing: online). */

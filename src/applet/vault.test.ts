@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createRouter } from "./router";
 import { createSession } from "./session";
 import { VaultNotFoundError } from "@openparachute/surface-client";
-import { createVaultModule, isAppletCode, RECORD_GONE, type VaultDeps, type VaultNote } from "./modules/vault";
+import { createVaultModule, isAppletCode, RECORD_GONE, validateFields, type AggregateDepsQuery, type VaultDeps, type VaultNote } from "./modules/vault";
 import { createThemeModule } from "./modules/theme";
 import { parseManifest } from "./manifest";
 import { resolvedOf } from "./discovery";
@@ -1402,5 +1402,348 @@ describe("an applet's settings record (T-568): a rule may name Settings/<Name>, 
     expect((await f.fetch("POST", "/api/notes", { path: "Settings/Recipes box 2", content: "x" })).status).toBe(403);
     expect((await f.fetch("POST", "/api/notes", { path: "Settings/Recipes/x", content: "x" })).status).toBe(403);
     expect((await f.fetch("PATCH", "/api/notes/s4", { if_updated_at: "2026-11-04", content: "x" })).status).not.toBe(200);
+  });
+});
+
+describe("fieldsOf AI-parity & descriptive validation errors (T-888)", () => {
+  it("accepts 1-level plain-object arrays and 366/400-item scalar arrays on POST and PATCH", async () => {
+    const f = frame();
+    const highlights = [
+      { quote: "Fear is the mind-killer", page: 8, note: "Litany", starred: true, chapter: null },
+      { quote: "Plans within plans", page: 42, note: null, starred: false },
+    ];
+    const days366 = Array.from({ length: 366 }, (_, i) => `2026-${String(Math.floor(i / 31) + 1).padStart(2, "0")}-${String((i % 31) + 1).padStart(2, "0")}`);
+    const days400 = Array.from({ length: 400 }, (_, i) => `d-${i}`);
+    const obj200 = Array.from({ length: 200 }, (_, i) => ({ name: `item-${i}`, qty: i, checked: i % 2 === 0 }));
+
+    const r1 = await f.fetch("POST", "/api/notes", {
+      path: "Recipes/Habit",
+      content: "# Habit",
+      metadata: { highlights, days: days366 },
+    });
+    expect(r1.status).toBe(201);
+    expect(created.at(-1)?.metadata).toEqual({ highlights, days: days366 });
+
+    // Send >4 KB write as pfr bytes beside envelope, matching FRAME_KIT's transport for long writes
+    const id2 = "f-large-fields";
+    const patchPayload = JSON.stringify({
+      if_updated_at: "2026-11-02",
+      metadata: { days: days400, ingredients: obj200 },
+    });
+    f.session.handle({
+      pfr: 1, channel: "vault", id: id2, method: "PATCH", path: "/api/notes/r1", headers: {},
+      body: null, bytes: new TextEncoder().encode(patchPayload).buffer,
+    });
+    for (let i = 0; i < 50 && !f.out.some((m) => "id" in m && m.id === id2); i++) await new Promise((r) => setTimeout(r, 1));
+    const r2 = f.out.find((m) => "id" in m && m.id === id2) as { status: number; body: string };
+    expect(r2.status).toBe(200);
+    expect(saved.at(-1)?.metadata).toEqual({ days: days400, ingredients: obj200 });
+  });
+
+  it("rejects 2-level nested objects, nested arrays, mixed arrays, and top-level nested objects with field-named errors", async () => {
+    const f = frame();
+    const nested2 = await f.fetch("PATCH", "/api/notes/r1", {
+      if_updated_at: "2026-11-02",
+      metadata: { highlights: [{ quote: "hi", meta: { page: 1 } }] },
+    });
+    expect(nested2.status).toBe(400);
+    expect(nested2.body.error).toBe("bad_params");
+    expect(nested2.body.message).toContain("highlights[0].meta");
+    expect(nested2.body.message).toMatch(/1 level deep/);
+
+    const nestedArr = await f.fetch("PATCH", "/api/notes/r1", {
+      if_updated_at: "2026-11-02",
+      metadata: { highlights: [{ quote: "hi", tags: ["a"] }] },
+    });
+    expect(nestedArr.status).toBe(400);
+    expect(nestedArr.body.message).toContain("highlights[0].tags");
+
+    const topNested = await f.fetch("PATCH", "/api/notes/r1", {
+      if_updated_at: "2026-11-02",
+      metadata: { a: { nested: 1 } },
+    });
+    expect(topNested.status).toBe(400);
+    expect(topNested.body.message).toContain('field "a"');
+
+    const mixed = await f.fetch("PATCH", "/api/notes/r1", {
+      if_updated_at: "2026-11-02",
+      metadata: { mix: [{ name: "a" }, "plain"] },
+    });
+    expect(mixed.status).toBe(400);
+    expect(mixed.body.message).toContain("mix[1]");
+    expect(saved).toEqual([]);
+  });
+
+  it("rejects __proto__, constructor, prototype, and published at top-level and inside array objects", async () => {
+    const f = frame();
+    for (const badKey of ["__proto__", "constructor", "prototype"]) {
+      // JSON.parse creates own enumerable __proto__ keys (as a real frame postMessage JSON body does)
+      const topObj = JSON.parse(`{"${badKey}": "evil"}`) as Record<string, unknown>;
+      const topRes = validateFields(topObj);
+      expect(topRes.ok, `top ${badKey}`).toBe(false);
+      if (!topRes.ok) expect(topRes.error).toContain(badKey);
+
+      const nestedObj = JSON.parse(`{"items": [{"${badKey}": "evil"}]}`) as Record<string, unknown>;
+      const nestedRes = validateFields(nestedObj);
+      expect(nestedRes.ok, `nested ${badKey}`).toBe(false);
+      if (!nestedRes.ok) {
+        expect(nestedRes.error).toContain(`items[0].${badKey}`);
+        expect(nestedRes.error).toContain("forbidden");
+      }
+
+      // Also verify over frame-fetch JSON wire
+      const id = `proto-${badKey}`;
+      f.session.handle({
+        pfr: 1, channel: "vault", id, method: "PATCH", path: "/api/notes/r1", headers: {},
+        body: `{"if_updated_at":"2026-11-02","metadata":{"items":[{"${badKey}":"evil"}]}}`,
+      });
+      for (let i = 0; i < 50 && !f.out.some((m) => "id" in m && m.id === id); i++) await new Promise((r) => setTimeout(r, 1));
+      const resp = f.out.find((m) => "id" in m && m.id === id) as { status: number; body: string };
+      expect(resp.status).toBe(400);
+      expect(JSON.parse(resp.body).message).toContain(`items[0].${badKey}`);
+    }
+
+    const pub = await f.fetch("PATCH", "/api/notes/r1", { if_updated_at: "2026-11-02", metadata: { published: true } });
+    expect(pub.status).toBe(400);
+    expect(pub.body.message).toContain("published");
+    expect(saved).toEqual([]);
+  });
+
+  it("rejects >400 scalar items, >200 object items, >24 keys per object, and >64 KB payloads with descriptive errors", async () => {
+    const overScalar = validateFields({ days: Array.from({ length: 401 }, (_, i) => i) });
+    expect(overScalar.ok).toBe(false);
+    if (!overScalar.ok) {
+      expect(overScalar.error).toContain('field "days"');
+      expect(overScalar.error).toContain("400");
+    }
+
+    const overObj = validateFields({ rows: Array.from({ length: 201 }, (_, i) => ({ id: i })) });
+    expect(overObj.ok).toBe(false);
+    if (!overObj.ok) {
+      expect(overObj.error).toContain('field "rows"');
+      expect(overObj.error).toContain("200");
+    }
+
+    const bigItem = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`k${i}`, i]));
+    const overKeys = validateFields({ rows: [bigItem] });
+    expect(overKeys.ok).toBe(false);
+    if (!overKeys.ok) {
+      expect(overKeys.error).toContain('field "rows[0]"');
+      expect(overKeys.error).toContain("24");
+    }
+
+    // lists of objects past 64 KB together (two lists of 200 items of ~200 bytes each)
+    const rows = Array.from({ length: 200 }, (_, i) => ({ text: "x".repeat(180), n: i }));
+    const overSize = validateFields({ a: rows, b: rows });
+    expect(overSize.ok).toBe(false);
+    if (!overSize.ok) expect(overSize.error).toContain("64 KB");
+    // what was written before T-888 still is: 7 text fields of 10,000 characters (~70 KB)
+    expect(validateFields(Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`big_${i}`, "x".repeat(10_000)]))).ok).toBe(true);
+  });
+});
+
+describe("folder-scoped vault.aggregate (T-888)", () => {
+  function aggRouter(aggregateImpl?: VaultDeps["aggregate"]) {
+    const deps: VaultDeps = { ...vault, ...(aggregateImpl ? { aggregate: aggregateImpl } : {}) };
+    return createRouter([createVaultModule(deps, { opens: [{ type: "recipe", path: "Recipes/" }] })]);
+  }
+  const ctx = { charge() {}, closed: () => false };
+  const unsupported = { code: "failed", message: expect.stringMatching(/can't count records yet/) };
+
+  // the hub answers as core does: rows of { group, value }, one { group: null, value } without a groupBy
+  it("counts and sums in a folder it may read, the app's own names left out, and says only groups it may see", async () => {
+    const asked: { prefix: string; q: AggregateDepsQuery }[] = [];
+    const r = aggRouter(async (prefix, q) => {
+      asked.push({ prefix, q });
+      if (q.groupBy === "folder") {
+        return [
+          { group: null, value: 2 },
+          { group: "Recipes/Soups", value: 4 },
+          { group: "recipes/Secret", value: 9 },
+          { group: "Journal", value: 12 },
+          { group: "Parachute/Approvals", value: 3 },
+        ];
+      }
+      if (q.groupBy === "tag") return [{ group: "recipe", value: 5 }, { group: "parachute/keys", value: 1 }, { group: "applet", value: 2 }];
+      if (q.groupBy === "status") return q.op === "sum" ? [{ group: "cooked", value: 42 }] : [{ group: "cooked", value: 3 }, { group: null, value: 7 }];
+      return [{ group: null, value: 10 }];
+    });
+    const grant = { "vault.read": ["Recipes/"] };
+
+    expect(await r.call("vault", "aggregate", { pathPrefix: "Recipes/" }, grant, ctx)).toEqual({ value: 10 });
+    expect(await r.call("vault", "aggregate", { pathPrefix: "Recipes/", op: "sum", field: "serves", groupBy: "status", tag: "recipe", fields: { course: "dinner" } }, grant, ctx)).toEqual([{ group: "cooked", value: 42 }]);
+    expect(asked[1]).toEqual({
+      prefix: "Recipes/",
+      q: { op: "sum", field: "serves", groupBy: "status", tag: "recipe", type: null, meta: [["meta[course]", "dinner"]], exclude: expect.arrayContaining(["applet", "parachute/approval", "parachute/view"]) },
+    });
+    expect(await r.call("vault", "aggregate", { pathPrefix: "Recipes/", groupBy: "status" }, grant, ctx)).toEqual([{ group: "cooked", value: 3 }, { group: null, value: 7 }]);
+    // the records right in the folder (null) and the folders in it; never a sibling, another case's, or the app's own
+    expect(await r.call("vault", "aggregate", { pathPrefix: "Recipes/", groupBy: "folder" }, grant, ctx)).toEqual([{ group: null, value: 2 }, { group: "Recipes/Soups", value: 4 }]);
+    expect(await r.call("vault", "aggregate", { pathPrefix: "Recipes/", groupBy: "tag" }, grant, ctx)).toEqual([{ group: "recipe", value: 5 }]);
+  });
+
+  it("refuses the whole vault, a folder it can't read, no read grant, and what core can't do, before asking the hub", async () => {
+    let called = 0;
+    const r = aggRouter(async () => { called++; return [{ group: null, value: 99 }]; });
+    const folderGrant = { "vault.read": ["Recipes/"] };
+    for (const q of [{}, { pathPrefix: "" }]) {
+      await expect(r.call("vault", "aggregate", q, folderGrant, ctx)).rejects.toMatchObject({ code: "bad_params", message: expect.stringMatching(/needs a pathPrefix/) });
+      // a grant of the whole vault too: its top holds the app's own folders, which a rollup can't leave out
+      await expect(r.call("vault", "aggregate", q, { "vault.read": [""] }, ctx)).rejects.toMatchObject({ code: "bad_params" });
+    }
+    for (const badPrefix of ["Journal/", "Parachute/", ".parachute/", "Settings/", "Applets/"]) {
+      await expect(r.call("vault", "aggregate", { pathPrefix: badPrefix }, folderGrant, ctx), badPrefix).rejects.toMatchObject({ code: "out_of_scope" });
+      if (badPrefix !== "Journal/") await expect(r.call("vault", "aggregate", { pathPrefix: badPrefix }, { "vault.read": [""] }, ctx), badPrefix).rejects.toMatchObject({ code: "out_of_scope" });
+    }
+    await expect(r.call("vault", "aggregate", { pathPrefix: "Recipes/" }, { "vault.create": ["Recipes/"] }, ctx)).rejects.toMatchObject({ code: "not_granted" });
+    await expect(r.call("vault", "aggregate", { pathPrefix: "Recipes/" }, {}, ctx)).rejects.toMatchObject({ code: "not_granted" });
+    for (const q of [{ op: "sum", field: "serves" }, { op: "sum", groupBy: "status" }, { op: "avg", field: "serves", groupBy: "status" }, { groupBy: "parachute/view" }, { field: "__proto__" }]) {
+      await expect(r.call("vault", "aggregate", { pathPrefix: "Recipes/", ...q }, folderGrant, ctx), JSON.stringify(q)).rejects.toMatchObject({ code: "bad_params" });
+    }
+    expect(called).toBe(0);
+  });
+
+  it("a hub without the rollup (it answers the records themselves, or 404s) says so; one that refuses says why", async () => {
+    const grant = { "vault.read": ["Recipes/"] };
+    const before = aggRouter(async () => [{ id: "r1", path: "Recipes/Toast", updatedAt: "2026-11-02" }]);
+    await expect(before.call("vault", "aggregate", { pathPrefix: "Recipes/" }, grant, ctx)).rejects.toMatchObject(unsupported);
+    await expect(before.call("vault", "aggregate", { pathPrefix: "Recipes/", groupBy: "status" }, grant, ctx)).rejects.toMatchObject(unsupported);
+    const gone = aggRouter(async () => { throw Object.assign(new Error("no aggregate on this hub"), { unsupported: true }); });
+    await expect(gone.call("vault", "aggregate", { pathPrefix: "Recipes/" }, grant, ctx)).rejects.toMatchObject(unsupported);
+    await expect(aggRouter().call("vault", "aggregate", { pathPrefix: "Recipes/" }, grant, ctx)).rejects.toMatchObject(unsupported);
+    const refused = aggRouter(async () => { throw Object.assign(new Error("your Parachute refused the aggregate query: field \"status\" is not indexed"), { status: 400 }); });
+    await expect(refused.call("vault", "aggregate", { pathPrefix: "Recipes/", groupBy: "status" }, grant, ctx)).rejects.toMatchObject({ code: "bad_params", message: expect.stringMatching(/not indexed/) });
+  });
+});
+
+describe("folder-scoped vault.link and vault.unlink (T-888)", () => {
+  const ctx = { charge() {}, closed: () => false };
+
+  function linkRouter(customNotes: VaultNote[]) {
+    const savedCalls: { id: string; at: string; more?: unknown }[] = [];
+    const deps: VaultDeps = {
+      ...vault,
+      async getNote(ref) {
+        const hit = customNotes.find((n) => n.id === ref || n.path === ref);
+        if (!hit) throw new Error("not found");
+        return hit;
+      },
+      async save(id, _content, ifUpdatedAt, more) {
+        savedCalls.push({ id, at: ifUpdatedAt, more });
+        const hit = customNotes.find((n) => n.id === id)!;
+        return { ...hit, updatedAt: "2026-12-17T00:00:00Z" };
+      },
+    };
+    return { router: createRouter([createVaultModule(deps, { opens: [{ type: "recipe", path: "Recipes/" }] })]), savedCalls };
+  }
+
+  it("links and unlinks when source is writable and target is readable (including unlink without relationship on hydrated and v35 links)", async () => {
+    const list: VaultNote[] = [
+      {
+        id: "r1", path: "Recipes/Toast", tags: ["recipe"], updatedAt: "2026-11-02",
+        links: [
+          { sourceId: "r1", targetId: "i1", relationship: "uses", targetNote: { id: "i1", path: "Ingredients/Bread", tags: [] } },
+          { sourceId: "r1", targetId: "i1", relationship: "featured", targetNote: { id: "i1", path: "Ingredients/Bread", tags: [] } },
+          // the body's [[Ingredients/Bread]]: it stays while the words do
+          { sourceId: "r1", targetId: "i1", relationship: "wikilink", targetNote: { id: "i1", path: "Ingredients/Bread", tags: [] } },
+        ],
+      },
+      { id: "i1", path: "Ingredients/Bread", tags: ["ingredient"], updatedAt: "2026-11-01" },
+      {
+        id: "r2", path: "Recipes/Soup", tags: ["recipe"], updatedAt: "2026-11-03", links_shape: "v35",
+        links: { out: [
+          { relationship: "pairs_with", via: "direct", count: 1, items: [{ id: "i1", path: "Ingredients/Bread", title: "Bread" }] },
+          // a group shows 5 of its links: i1 may be the 6th
+          { relationship: "has", via: "direct", count: 6, more: true, items: ["a", "b", "c", "d", "e"].map((x) => ({ id: x, path: `Ingredients/${x}` })) },
+          // every link of this one shown, none to i1
+          { relationship: "garnish", via: "direct", count: 1, items: [{ id: "x", path: "Ingredients/x" }] },
+          { relationship: "wikilink", via: "body", count: 1, items: [{ id: "i1", path: "Ingredients/Bread" }] },
+        ], in: [] },
+      },
+      // more relationships than schema 35 names (12 groups, then `also`)
+      { id: "r3", path: "Recipes/Stew", tags: ["recipe"], updatedAt: "2026-11-04", links_shape: "v35", links: { out: [], in: [], also: { out: { relationships: 3 } } } },
+    ];
+    const { router, savedCalls } = linkRouter(list);
+    // Writable on Recipes/, read-only on Ingredients/
+    const grant = { "vault.update": ["Recipes/"], "vault.read": ["Recipes/", "Ingredients/"] };
+
+    await router.call("vault", "link", { sourceId: "r1", targetId: "i1", relationship: "uses" }, grant, ctx);
+    expect(savedCalls[0]).toEqual({ id: "r1", at: "2026-11-02", more: { links: { add: [{ target: "i1", relationship: "uses" }] } } });
+
+    await router.call("vault", "unlink", { sourceId: "r1", targetId: "i1", relationship: "uses" }, grant, ctx);
+    expect(savedCalls[1]).toEqual({ id: "r1", at: "2026-11-02", more: { links: { remove: [{ target: "i1", relationship: "uses" }] } } });
+
+    // Unlink without relationship removes all outbound relationships to target (hydrated)
+    await router.call("vault", "unlink", { sourceId: "r1", targetId: "i1" }, grant, ctx);
+    expect(savedCalls[2]).toEqual({
+      id: "r1", at: "2026-11-02",
+      more: { links: { remove: [{ target: "i1", relationship: "uses" }, { target: "i1", relationship: "featured" }] } },
+    });
+
+    // Unlink without relationship on schema 35 grouped links
+    await router.call("vault", "unlink", { sourceId: "r2", targetId: "i1" }, grant, ctx);
+    expect(savedCalls[3]).toEqual({
+      id: "r2", at: "2026-11-03",
+      more: { links: { remove: [{ target: "i1", relationship: "pairs_with" }, { target: "i1", relationship: "has" }] } },
+    });
+    // past what it names, all of them can't be known: the applet is asked to name one, nothing is sent
+    await expect(router.call("vault", "unlink", { sourceId: "r3", targetId: "i1" }, grant, ctx)).rejects.toMatchObject({ code: "bad_params", message: expect.stringMatching(/name the relationship/) });
+    expect(savedCalls).toHaveLength(4);
+  });
+
+  it("refuses when source lacks write, when target lacks read (no existence oracle), or when source is a protected parachute/* record", async () => {
+    const list: VaultNote[] = [
+      { id: "r1", path: "Recipes/Toast", tags: ["recipe"], updatedAt: "2026-11-02" },
+      { id: "i1", path: "Ingredients/Bread", tags: [], updatedAt: "2026-11-01" },
+      { id: "j1", path: "Journal/Secret", tags: [], updatedAt: "2026-11-03" },
+      { id: "pk", path: "Recipes/Keys", types: ["parachute/keys"], tags: [], updatedAt: "2026-11-04" },
+      { id: "pa", path: "Recipes/Skill", types: ["parachute/skill"], tags: [], updatedAt: "2026-11-04" },
+      { id: "ps", path: "Parachute/Settings/Recipes", types: ["parachute/applet-settings"], tags: [], updatedAt: "2026-11-04" },
+      { id: "pl", path: "Recipes/LegacySettings", tags: ["parachute-settings"], updatedAt: "2026-11-04" },
+      { id: "code", path: "Recipes/Widget.html", extension: "html", tags: ["applet"], updatedAt: "2026-11-04" },
+    ];
+    const { router, savedCalls } = linkRouter(list);
+    const grant = { "vault.update": ["Recipes/", "Parachute/Settings/Recipes"], "vault.read": ["Recipes/", "Ingredients/", "Parachute/Settings/Recipes"] };
+
+    // Read-only grant (no vault.update) -> not_granted
+    await expect(router.call("vault", "link", { sourceId: "r1", targetId: "i1", relationship: "uses" }, { "vault.read": ["Recipes/", "Ingredients/"] }, ctx))
+      .rejects.toMatchObject({ code: "not_granted" });
+    // Write-only grant (no vault.read) -> not_granted
+    await expect(router.call("vault", "link", { sourceId: "r1", targetId: "i1", relationship: "uses" }, { "vault.update": ["Recipes/"] }, ctx))
+      .rejects.toMatchObject({ code: "not_granted" });
+    // Source in read-only folder (Ingredients/ lacks write) -> out_of_scope
+    await expect(router.call("vault", "link", { sourceId: "i1", targetId: "r1", relationship: "used_by" }, grant, ctx))
+      .rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(router.call("vault", "unlink", { sourceId: "i1", targetId: "r1", relationship: "used_by" }, grant, ctx))
+      .rejects.toMatchObject({ code: "out_of_scope" });
+
+    // Protected parachute/* records, legacy parachute-* tag, and code notes as source -> refused
+    for (const srcId of ["pk", "pa", "ps", "pl", "code"]) {
+      await expect(router.call("vault", "link", { sourceId: srcId, targetId: "i1", relationship: "uses" }, grant, ctx), `link ${srcId}`)
+        .rejects.toMatchObject({ code: "out_of_scope" });
+      await expect(router.call("vault", "unlink", { sourceId: srcId, targetId: "i1", relationship: "uses" }, grant, ctx), `unlink ${srcId}`)
+        .rejects.toMatchObject({ code: "out_of_scope" });
+    }
+
+    // Target lacks read — MUST produce identical error code + message across existing private, protected, and nonexistent targets (no existence oracle!)
+    const captureErr = async (fn: () => Promise<unknown>) => fn().then(() => null, (e: { code?: string; message?: string }) => ({ code: e.code, message: e.message }));
+    const errMissing = await captureErr(() => router.call("vault", "link", { sourceId: "r1", targetId: "does-not-exist", relationship: "uses" }, grant, ctx));
+    const errPrivate = await captureErr(() => router.call("vault", "link", { sourceId: "r1", targetId: "j1", relationship: "uses" }, grant, ctx));
+    const errProtected = await captureErr(() => router.call("vault", "link", { sourceId: "r1", targetId: "pk", relationship: "uses" }, grant, ctx));
+    const errCode = await captureErr(() => router.call("vault", "link", { sourceId: "r1", targetId: "code", relationship: "uses" }, grant, ctx));
+    const errTier1Path = await captureErr(() => router.call("vault", "link", { sourceId: "r1", targetId: "Parachute/Approvals/x", relationship: "uses" }, grant, ctx));
+    expect(errMissing).toEqual({ code: "out_of_scope", message: "target record is not in a folder this applet may read" });
+    expect(errPrivate).toEqual(errMissing);
+    expect(errProtected).toEqual(errMissing);
+    expect(errCode).toEqual(errMissing);
+    expect(errTier1Path).toEqual(errMissing);
+
+    // Same no-existence-oracle guarantee on unlink
+    const unlinkMissing = await captureErr(() => router.call("vault", "unlink", { sourceId: "r1", targetId: "does-not-exist", relationship: "uses" }, grant, ctx));
+    const unlinkPrivate = await captureErr(() => router.call("vault", "unlink", { sourceId: "r1", targetId: "j1", relationship: "uses" }, grant, ctx));
+    expect(unlinkMissing).toEqual(errMissing);
+    expect(unlinkPrivate).toEqual(errMissing);
+
+    expect(savedCalls).toEqual([]);
   });
 });
