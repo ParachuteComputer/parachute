@@ -27,6 +27,7 @@ import {
 } from "../../../src/applet/files.ts";
 import { diarizeHint, parseTranscribeProgress, parseTranscriptionCapability, toVaultTranscriptionInfo, type DiarizeOption } from "../../../src/vault/transcription.ts";
 import { createMediaCache, MAX_THUMB_WIDTH, MIN_THUMB_WIDTH } from "../../../src/vault/mediaCache.ts";
+import { ownLinksTo } from "../../../src/vault/links.ts";
 import { cappedBytes, closeMediaViewer, MEDIA_MAX, openMediaViewer, TOO_LARGE, type MediaViewerItem, type MediaViewerSession } from "../../../src/shell/mediaViewerState.ts";
 import { audioSegmentPaths, playableAudioMagicType, shellAudio, type AudioActiveState } from "../../../src/shell/audioPlayer.ts";
 
@@ -207,6 +208,49 @@ export const vault = {
     return out;
   },
   listTags: async () => need().listTags(),
+  // core's rollup over a folder, in the frame kit's shape: { value }, or [{ group, value }] with a groupBy (the visitor's
+  // own vault, so nothing of it is left out)
+  aggregate: async (q: Rec = {}) => {
+    const c = need();
+    if (typeof q.pathPrefix !== "string" || !q.pathPrefix.endsWith("/")) throw Object.assign(new Error("vault.aggregate needs a pathPrefix: a folder, ending in /"), { status: 400 });
+    const p = new URLSearchParams({ path_prefix: q.pathPrefix, "aggregate[op]": typeof q.op === "string" ? q.op : "count" });
+    if (typeof q.field === "string") p.set("aggregate[field]", q.field);
+    if (typeof q.groupBy === "string") p.set("aggregate[group_by]", q.groupBy);
+    const names = [q.type, q.tag].filter((x): x is string => typeof x === "string" && !!x);
+    if (names.length) p.set("tag", names.join(","));
+    if (names.length > 1) p.set("tag_match", "all");
+    for (const [k, v] of Object.entries((q.fields && typeof q.fields === "object" ? q.fields : {}) as Rec)) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        for (const [op, ov] of Object.entries(v as Rec)) {
+          if (Array.isArray(ov)) for (const item of ov) p.append(`meta[${k}][${op}][]`, String(item));
+          else if (ov !== undefined) p.append(`meta[${k}][${op}]`, String(ov));
+        }
+      } else if (v !== undefined) p.append(`meta[${k}]`, String(v));
+    }
+    const raw = (await c.queryNotes(p)) as unknown;
+    const rows = Array.isArray(raw) && raw.every((r) => r && typeof r === "object" && !("id" in r) && "value" in r) ? raw as { group: string | null; value: number | null }[] : null;
+    if (!rows) throw new Error("this Parachute hub can't count records yet (vault.aggregate)");
+    return typeof q.groupBy === "string" ? rows.map((r) => ({ group: r.group ?? null, value: r.value })) : { value: rows[0]?.value ?? 0 };
+  },
+  link: async (sourceId: string, targetId: string, relationship: string) => {
+    const c = need();
+    const src = await c.getNote(sourceId);
+    if (!src) throw new Error("source record not found");
+    // core skips a link to a record it can't find: said here rather than a link that isn't there
+    const target = await c.getNote(targetId);
+    if (!target) throw new Error("target record not found");
+    return toRecord(await c.updateNote(src.id, { if_updated_at: src.updatedAt ?? "", links: { add: [{ target: target.id, relationship }] } }));
+  },
+  unlink: async (sourceId: string, targetId: string, relationship?: string) => {
+    const c = need();
+    const src = await c.getNote(sourceId, { includeLinks: !relationship });
+    if (!src) throw new Error("source record not found");
+    const target = relationship ? targetId : (await c.getNote(targetId))?.id;
+    const rels = relationship ? [relationship] : target ? ownLinksTo(src as unknown as Rec, target, Array.isArray(src.links) ? "hydrated" : "v35") : [];
+    if (!rels) throw Object.assign(new Error("this record has more kinds of link than can be read at once: name the relationship to take away"), { status: 400 });
+    if (!target || !rels.length) return toRecord(src);
+    return toRecord(await c.updateNote(src.id, { if_updated_at: src.updatedAt ?? "", links: { remove: rels.map((r) => ({ target, relationship: r })) } }));
+  },
   // as the app answers it: whether it transcribes in the one vocabulary, with its notice; none when the hub doesn't say
   vaultInfo: async (includeStats = false) => {
     const { transcription: _raw, ...info } = (await need().vaultInfo(includeStats)) as unknown as Rec;

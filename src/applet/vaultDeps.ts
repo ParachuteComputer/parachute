@@ -29,7 +29,7 @@ const originalName = (r: unknown): { original_name?: string } => {
 };
 
 /** The reads, on a client. */
-const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query"> => ({
+const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query" | "aggregate"> => ({
   listPaths: async (prefix, limit = 500) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), orderBy: "updated_at", sort: "desc", limit })).map((n) => row(n as never)),
   getNote: async (ref, o) => {
     const opts: Record<string, unknown> = {};
@@ -61,6 +61,29 @@ const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "searc
     try { return (await c.queryNotes(p)).map((n) => n as VaultNote); } catch (e) {
       // the hub refusing the words (0.8 orders only by an indexed field): said as a 400, for the module to pass on
       if (/\bfailed \(400\)/.test(String((e as Error)?.message))) throw Object.assign(new Error("your Parachute refused the query"), { status: 400 });
+      throw e;
+    }
+  },
+  // a folder's rollup (core's aggregate[...] on the records read: /api/notes, /api/records on a 0.9 hub), the app's own
+  // names left out; a hub before it answers the records themselves (the module says so), one that refuses says why
+  aggregate: async (prefix, q) => {
+    const p = new URLSearchParams({ path_prefix: prefix, "aggregate[op]": q.op });
+    if (q.field) p.set("aggregate[field]", q.field);
+    if (q.groupBy) p.set("aggregate[group_by]", q.groupBy);
+    if (q.type || q.tag) p.set("tag", [q.type, q.tag].filter(Boolean).join(","));
+    if (q.type && q.tag) p.set("tag_match", "all");
+    if (q.exclude.length) p.set("exclude_tag", q.exclude.join(","));
+    for (const [k, v] of q.meta) p.append(k, v);
+    try { return await c.queryNotes(p) as unknown; } catch (e) {
+      const m = /\bfailed \((\d{3})\):\s*([\s\S]*)$/.exec(String((e as Error)?.message ?? ""));
+      const status = (e as { status?: unknown })?.status ?? (m ? Number(m[1]) : undefined);
+      if (status === 404 || status === 405 || status === 501) throw Object.assign(new Error("this Parachute can't count records yet"), { unsupported: true });
+      if (m?.[1] === "400") {
+        let said = "";
+        // core says why in `error` (its QueryError's words); a door that gives a code there says why in `message`
+        try { const b = JSON.parse(m[2]) as { error?: unknown; message?: unknown }; said = typeof b.message === "string" ? b.message : typeof b.error === "string" ? b.error : ""; } catch { /* not JSON */ }
+        throw Object.assign(new Error(said ? `your Parachute refused the aggregate query: ${said}` : "your Parachute refused the aggregate query"), { status: 400 });
+      }
       throw e;
     }
   },

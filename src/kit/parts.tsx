@@ -11,7 +11,7 @@
 //   Field   a line to write on, with one action (Enter does it too)
 //   Empty   what shows when there is nothing yet: a sprig and a line
 //   Note    in parts-note.tsx: a note's text drawn by surface-render, rich notes included (a heavier bundle)
-import { useCallback, useId, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import "./parts.css";
 
 const DAY = 86_400_000;
@@ -194,29 +194,65 @@ export function Card({ title, children }: { title?: ReactNode; children?: ReactN
 }
 
 /** A line to write on, and its one action (a tap, or Enter). Keeps its own text unless `value` is given, and clears it
- *  after the action unless `clearOnAction` is false. `onAction` should catch its own errors and say so: a rejection
- *  leaves the text as it was. */
-export function Field({ label, value, onChange, placeholder, action, onAction, clearOnAction = true }: {
+ *  after the action unless `clearOnAction` is false. `secret` masks the input for tokens or passcodes with a Show/Hide
+ *  toggle that hides it again whenever the field is emptied (a holder
+ *  swapping in another secret clears it first, or gives the Field a new `key`). `onAction` should catch its own errors and say so: a
+ *  rejection leaves the text as it was. */
+export function Field({ label, value, onChange, placeholder, action, onAction, clearOnAction = true, secret }: {
   label: ReactNode; value?: string; onChange?: (v: string) => void; placeholder?: string;
   action?: string; onAction?: (v: string) => void | Promise<unknown>; clearOnAction?: boolean;
+  /** mask the input for credentials, tokens or passcodes, with a calm Show/Hide toggle */ secret?: boolean;
 }) {
   const id = useId();
   const [own, setOwn] = useState("");
   const [busy, setBusy] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const text = value ?? own;
+  const shown = Boolean(secret) && revealed;
+  // emptied (by the action, or by whoever holds `value`), a secret is hidden again: the next one starts unseen. (Not on
+  // any other change of `value`: a holder that trims or lags what's typed would hide it mid-word.)
+  useEffect(() => { if (!text) setRevealed(false); }, [text]);
   const set = (v: string) => { if (value === undefined) setOwn(v); onChange?.(v); };
   // no <form> here (the kit's own part): a sealed frame (no allow-forms) drops a form's submit, which the kit then sends
   // itself (frameKit.ts); this part needs none of that
   const submit = async () => {
     if (!onAction || busy || !text.trim()) return;
     setBusy(true);
-    try { await onAction(text.trim()); if (clearOnAction) set(""); } catch { /* the text stays, to try again */ } finally { setBusy(false); }
+    try {
+      await onAction(text.trim());
+      if (clearOnAction) set("");
+    } catch { /* the text stays, to try again */ } finally { setBusy(false); }
   };
+  const input = (
+    <input
+      id={id}
+      type={secret ? (shown ? "text" : "password") : undefined}
+      autoComplete={secret ? "off" : undefined}
+      spellCheck={secret ? false : undefined}
+      autoCapitalize={secret ? "off" : undefined}
+      autoCorrect={secret ? "off" : undefined}
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => set(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void submit(); } }}
+      enterKeyHint={action ? "done" : undefined}
+    />
+  );
   return (
     <div className="pa-field">
-      <label className="pa-field-label" htmlFor={id}>{label}</label>
+      <label className="pa-field-label" id={`${id}-label`} htmlFor={id}>{label}</label>
       <span className="pa-field-row">
-        <input id={id} value={text} placeholder={placeholder} onChange={(e) => set(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void submit(); } }} enterKeyHint={action ? "done" : undefined} />
+        {secret ? (
+          <span className="pa-field-box">
+            {input}
+            {/* read as "Show API token" (a label in words), so two secrets on one screen are told apart;
+                a press keeps the focus, and a phone's keyboard, in the line */}
+            <button type="button" className="pa-field-toggle" aria-controls={id} aria-describedby={`${id}-label`}
+              onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => setRevealed((r) => !r)}>
+              {shown ? "Hide" : "Show"}{typeof label === "string" && <span className="pa-unseen"> {label}</span>}
+            </button>
+          </span>
+        ) : input}
         {action && <button type="button" className="pa-field-action" disabled={busy || !text.trim()} onClick={() => void submit()}>{action}</button>}
       </span>
     </div>

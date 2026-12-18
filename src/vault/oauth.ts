@@ -339,7 +339,9 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
     const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
     if (!words.includes(manageScope(vault)) || words.some((w) => !mine.has(w)) || aud !== vault) {
       await endIt();
-      throw new Error(`Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
+      throw new Error(pending.applet === MAKE_MINE_MANAGE && !words.includes(manageScope(vault))
+        ? `Your Parachute didn't give admin of ${vault}, so nothing was copied. Try Make it mine again, and tick admin on your Parachute's page.`
+        : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
     return { pending, token, vault, level: null };
   }
@@ -356,6 +358,9 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
   return { pending, token, vault, level };
 }
+
+/** The manage step Make it mine asks for (shell/makeMine.ts): the shell's own, never an applet's. */
+export const MAKE_MINE_MANAGE = "shell:make-mine";
 
 /** The scope that lets the app manage who reaches one vault (its keys and AIs): that vault's admin, and only for as
  *  long as the person is managing it (vault/manage.ts). */

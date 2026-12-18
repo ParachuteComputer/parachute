@@ -338,6 +338,7 @@ export function embedVaultDeps(deps: VaultDeps, watch: <A extends unknown[], R>(
     listFields: deps.listFields && watch(deps.listFields),
     list: deps.list && watch(deps.list),
     query: deps.query && watch(deps.query),
+    aggregate: deps.aggregate && watch(deps.aggregate),
     create: deps.create && watch(deps.create),
     save: deps.save && watch(deps.save),
     attachments: deps.attachments,

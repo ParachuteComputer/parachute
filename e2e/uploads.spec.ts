@@ -34,7 +34,7 @@ async function openProbe(page: Page, made: string[]) {
   await page.goto(`/v/${VAULT}/a/${applet.id}`);
   const card = page.getByRole("region", { name: /asking for access/ });
   await expect(card).toContainText("Uploads/");
-  await expect(card).toContainText(/pick a file/i);
+  await expect(card).toContainText(/photos and files you pick|pick a photo or a file/i);
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(frame(page).getByRole("heading", { name: "Uploads" })).toBeVisible({ timeout: 30_000 });
 }

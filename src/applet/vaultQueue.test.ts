@@ -120,6 +120,138 @@ describe("vault.queue", () => {
   });
 });
 
+describe("F-01: vault.queue offline update baseline for kept records read via queryRecords({ includeBody: true })", () => {
+  it("succeeds offline after queryRecords({ includeBody: true }) even when getNote fails offline", async () => {
+    stopOutbox();
+    const backend = memoryBackend();
+    const store = createOutboxStore(backend);
+    let offline = false;
+    const mod = createVaultModule(
+      {
+        ...deps,
+        getNote: async (ref) => {
+          if (offline) throw Object.assign(new TypeError("Failed to fetch"), { status: 0 });
+          const n = notes[ref];
+          if (!n) throw new Error("not found");
+          return n;
+        },
+        query: async () => {
+          if (offline) throw Object.assign(new TypeError("Failed to fetch"), { status: 0 });
+          return [notes.r1];
+        },
+        list: async () => {
+          if (offline) throw Object.assign(new TypeError("Failed to fetch"), { status: 0 });
+          return [notes.r1];
+        },
+      },
+      { outbox: appletOutbox(REC, SUBJECT, "Soup", store) },
+    );
+    const router = createRouter([mod]);
+
+    // Applet reads records ONLY via queryRecords({ pathPrefix: "Recipes/", includeBody: true }) — never calling getRecord
+    const listed = await router.call(
+      "vault",
+      "fetch",
+      { method: "GET", path: "/api/notes?path_prefix=Recipes%2F&include_content=true&include_metadata=true", headers: {}, body: null },
+      GRANT,
+      ctx,
+    ) as { status: number; body: string };
+    expect(listed.status).toBe(200);
+    expect(JSON.parse(listed.body)).toMatchObject([{ id: "r1", path: "Recipes/Soup", content: "Leeks." }]);
+
+    // Now go offline and update r1 through vault.queue
+    offline = true;
+    const queued = await router.call(
+      "vault",
+      "queue",
+      { bytes: bytes({ record: { id: "r1", body: "Leeks and garlic.", if_updated_at: AT } }) },
+      GRANT,
+      ctx,
+    ) as { id: string; waiting: boolean };
+    expect(queued).toMatchObject({ id: "r1", waiting: true });
+    const item = [...backend.items.values()][0];
+    expect(item).toMatchObject({
+      kind: "change",
+      record: "r1",
+      payload: { body: "Leeks and garlic.", path: "Recipes/Soup", base: { updatedAt: AT, bodyRev: "abcd" } },
+    });
+  });
+
+  it("succeeds offline on complete parachute-kept-v1 records read through queryRecords({ includeBody: true }) and rejects locked/unread records", async () => {
+    stopOutbox();
+    const { createKeptStore, memoryKeptBackend } = await import("../vault/kept/store");
+    const { localVaultReads } = await import("../vault/kept/localReads");
+    const { originOf } = await import("../vault/store");
+
+    const outboxBackend = memoryBackend();
+    const outboxStore = createOutboxStore(outboxBackend);
+    await outboxStore.ready();
+
+    const keptStore = createKeptStore(memoryKeptBackend());
+    await keptStore.ready();
+    const who = originOf(REC.issuer);
+    await keptStore.keepFolder({ vault: REC.key, who, pathPrefix: "Recipes/", filesMode: "none", keeper: SUBJECT });
+    await keptStore.putRecordChecked({
+      vault: REC.key,
+      who,
+      id: "r1",
+      path: "Recipes/Soup",
+      extension: "md",
+      bodyRev: "kept-rev-1",
+      tags: [],
+      types: ["recipe"],
+      fields: { serves: 2 },
+      content: "Leeks.",
+      attachments: [],
+      createdAt: AT,
+      updatedAt: AT,
+      byteSize: 64,
+      syncedAt: Date.now(),
+    });
+    await keptStore.updateFolder(REC.key, "Recipes/", { state: "ready", complete: true, syncedAt: Date.now(), itemCount: 1 });
+
+    let isOffline = true;
+    const local = localVaultReads(REC, keptStore, outboxStore, { isOffline: () => isOffline });
+    const offlineFail = async () => { throw Object.assign(new TypeError("Failed to fetch"), { status: 0 }); };
+    const mod = createVaultModule(
+      { ...deps, getNote: offlineFail, query: offlineFail, list: offlineFail },
+      { outbox: appletOutbox(REC, SUBJECT, "Soup", outboxStore), local },
+    );
+    const router = createRouter([mod]);
+
+    // Read offline from parachute-kept-v1 via queryRecords({ includeBody: true })
+    const res = await router.call(
+      "vault",
+      "fetch",
+      { method: "GET", path: "/api/notes?path_prefix=Recipes%2F&include_content=true&include_metadata=true", headers: {}, body: null },
+      GRANT,
+      ctx,
+    ) as { status: number; body: string; headers: Record<string, string> };
+    expect(res.status).toBe(200);
+    expect(res.headers["x-parachute-local"]).toBe("1");
+
+    // Offline vault.queue update succeeds against the kept baseline (no getRecord call ever made)
+    const queued = await router.call(
+      "vault",
+      "queue",
+      { bytes: bytes({ record: { id: "r1", body: "Leeks, updated offline." } }) },
+      GRANT,
+      ctx,
+    ) as { id: string; waiting: boolean };
+    expect(queued).toMatchObject({ id: "r1", waiting: true });
+    expect([...outboxBackend.items.values()][0]).toMatchObject({
+      kind: "change",
+      record: "r1",
+      payload: { body: "Leeks, updated offline.", path: "Recipes/Soup", base: { updatedAt: AT, bodyRev: "kept-rev-1" } },
+    });
+
+    // An unread record not in kept store still fails with the offline baseline message
+    await expect(
+      router.call("vault", "queue", { bytes: bytes({ record: { id: "missing-id", body: "nope" } }) }, GRANT, ctx),
+    ).rejects.toThrow(/can be changed offline only once it has been read on this device/);
+  });
+});
+
 describe("what follows a create queued through vaults (Capture's typed modes, T-679)", () => {
   it("a change queued beside it while it is sending goes as that create went: judged as a vaults write, not by the applet's folders", async () => {
     const s = setup();

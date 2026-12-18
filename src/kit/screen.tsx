@@ -53,7 +53,7 @@ export const said = (e: unknown) => String((e as { message?: unknown })?.message
 /** "10:42 AM" today, else "Dec 4, 10:42 AM" ("yesterday, 10:42 PM"): when what shows was read. */
 function readAt(at: number, now = new Date()): string {
   const t = when.time(at), d = when.short(at, now);
-  return d === t ? t : `${d === "Yesterday" ? "yesterday" : d}, ${t}`;
+  return d === t ? t : `${d === "Yesterday" || d === "Tomorrow" ? d.toLowerCase() : d}, ${t}`;
 }
 /** The shell's reach, as it changes: offline, and the age of the copies a page is drawn from (an app before 12-10 says
  *  nothing: online). */
@@ -208,16 +208,24 @@ export function Pages({ start = "first", handle, className, children }: { start?
     if (!el) return;
     // following the foot: from the start for a conversation, and again whenever the person scrolls back down to it
     let follow = start === "last";
-    const end = () => { el.scrollTop = el.scrollHeight; };
-    const opening = () => { follow = start === "last"; if (follow) end(); else el.scrollTop = 0; };
+    let lastTop = 0;
+    const end = () => { el.scrollTop = el.scrollHeight; lastTop = el.scrollTop; };
+    const opening = () => { follow = start === "last"; if (follow) end(); else { el.scrollTop = 0; lastTop = el.scrollTop; } };
     opening();
     const h: PagesHandle = {
-      toElement: (t) => { follow = false; const r = t.getBoundingClientRect(), b = el.getBoundingClientRect(); el.scrollTop += r.top - b.top - el.clientHeight / 3; },
+      toElement: (t) => { follow = false; const r = t.getBoundingClientRect(), b = el.getBoundingClientRect(); el.scrollTop += r.top - b.top - el.clientHeight / 3; lastTop = el.scrollTop; },
       toEnd: () => { follow = true; end(); },
       toStart: opening,
     };
     if (typeof handle === "function") handle(h); else if (handle) (handle as { current: PagesHandle | null }).current = h;
-    const scrolled = () => { follow = el.scrollHeight - el.scrollTop - el.clientHeight < 48; };
+    const scrolled = () => {
+      const atFoot = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      // Ignore a queued scroll event from our own `end()` when content grew (late image/batch) or the viewport shrank
+      // (keyboard) before ResizeObserver ran: scrollTop hasn't moved away from where we put it, so keep following.
+      if (!atFoot && follow && Math.abs(el.scrollTop - lastTop) <= 1) return;
+      follow = atFoot;
+      lastTop = el.scrollTop;
+    };
     el.addEventListener("scroll", scrolled, { passive: true });
     // what grows under it (a line arriving, a picture loading, the box shrinking as the keyboard comes up) keeps the foot
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (follow) end(); }) : null;

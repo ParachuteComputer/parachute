@@ -6,7 +6,7 @@
 //   at the hub, and what the app holds reads only.
 // Runs last (signs-in project): signing in again retires the shared sign-in.
 import { expect, test, type Page } from "./test";
-import { api, cli, hubState, MORE_VAULTS, mintToken, ORG_VAULT, record, techneState, VAULT, type HubState } from "./hub";
+import { api, cli, hubState, MORE_VAULTS, mintToken, appletsNeedAdmin, ORG_VAULT, record, techneState, VAULT, type HubState } from "./hub";
 import { approveUntilBack, fromAppletMenu, held, moreVaults, openVault, signIn, signInWithKey, ui } from "./helpers";
 import { appletRecord } from "./applets.ts";
 
@@ -69,7 +69,8 @@ test("a fresh sign-in asks for the list of vaults and the home at write; Journal
 
   // ── Journal, in another vault ──
   const there = { origin: hub.origin, token: mintToken(`vault:${OTHER}:write`) };
-  const journal = await record(there, "create", appletRecord("journal"), OTHER);
+  const thereApplet = (await appletsNeedAdmin()) ? { origin: hub.origin, token: mintToken(`vault:${OTHER}:admin`) } : there;
+  const journal = await record(thereApplet, "create", appletRecord("journal"), OTHER);
   try {
     asks.length = 0; consents.length = 0;
     expect(await openVault(page, OTHER, onConsent)).toBe(1);
@@ -148,7 +149,8 @@ test("signing in again keeps what the person let the app do: the home stays writ
 test("someone else's vault where the person may only read: an applet that writes there isn't allowed, and says why", async ({ page }) => {
   const org = techneState();
   const there = { origin: org.origin, token: cliToken(org, `vault:${ORG_VAULT}:write`) };
-  const journal = await record(there, "create", appletRecord("journal"), ORG_VAULT);
+  const thereApplet = (await appletsNeedAdmin()) ? { origin: org.origin, token: cliToken(org, `vault:${ORG_VAULT}:admin`) } : there;
+  const journal = await record(thereApplet, "create", appletRecord("journal"), ORG_VAULT);
   try {
     await signInWithKey(page, org, ORG_VAULT);
     await page.goto("/settings/applets");
@@ -174,7 +176,8 @@ test("a link from outside to an applet that needs write: Allow, the hub's yes, a
   test.setTimeout(120_000);
   const hub = hubState();
   const there = { origin: hub.origin, token: mintToken(`vault:${OTHER}:write`) };
-  const journal = await record(there, "create", appletRecord("journal"), OTHER);
+  const thereApplet = (await appletsNeedAdmin()) ? { origin: hub.origin, token: mintToken(`vault:${OTHER}:admin`) } : there;
+  const journal = await record(thereApplet, "create", appletRecord("journal"), OTHER);
   try {
     await signIn(page);
     await openVault(page, OTHER);

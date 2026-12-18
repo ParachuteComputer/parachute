@@ -366,6 +366,7 @@ One line to write on, with its one action.
 
 ```tsx
 <Field label="Add a book" placeholder="A title" action="Add" onAction={(title) => toast(`Added ${title}`)} />
+<Field label="Token" secret action="Save" onAction={() => toast("Saved")} />
 ```
 
 | Prop | Type |
@@ -377,6 +378,7 @@ One line to write on, with its one action.
 | `value?` | `string` |
 | `onChange?` | `(text: string) => void` |
 | `clearOnAction?` | `boolean` |
+| `secret?` | `boolean` |
 
 ### Write
 

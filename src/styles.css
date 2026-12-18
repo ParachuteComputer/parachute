@@ -235,6 +235,12 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .sheet-choice { width: 100%; text-align: left; border: 0; background: none; font: inherit; cursor: pointer; }
 .sheet-choice:disabled { opacity: .5; }
 .sheet-always { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: var(--fs-body); }
+/* a sheet takes focus itself on opening (src/shell/modalFocus.ts): no ring round the whole sheet */
+.sheet[tabindex="-1"]:focus { outline: none; }
+.attach-choices { margin: 8px 0 4px; border-top: var(--divider-w) solid var(--line); border-bottom: var(--divider-w) solid var(--line); }
+.attach-choices .sheet-choice { min-height: 44px; padding: 11px 2px; font-weight: 500; }
+.attach-meta-toggle { margin: 12px 0 2px; cursor: pointer; min-height: 36px; }
+.attach-meta-toggle input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
 .settings-sub { margin: 12px 0 4px; font: 600 var(--fs-label)/1.25 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .link-raw code { font: var(--fs-label)/1.4 var(--mono); overflow-wrap: anywhere; color: var(--ink-muted); }
 
@@ -251,9 +257,9 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .home-bar-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 959px) {
   .home-bar { gap: 2px; justify-content: start; }
-  .home-bar-held { gap: 2px; }
+  .home-bar-held { gap: 2px; margin-left: auto; padding-left: 4px; border-left: var(--divider-w) solid var(--line); }
   :root .home-bar-place, :root .home-bar-place[aria-current="page"] { flex: 1 1 auto; min-width: min-content; max-width: 96px; padding: 5px 4px; font-size: var(--fs-label); line-height: 1.1; white-space: normal; }
-  .home-bar .home-bar-settings { flex: 0 0 auto; min-width: 54px; }
+  :root .home-bar .home-bar-applets, :root .home-bar .home-bar-settings { flex: 0 0 auto; min-width: 54px; padding: 5px 4px; }
   .home-bar-glyph { height: 20px; }
   .home-bar-glyph .glyph { width: 18px; height: 18px; }
   .home-bar-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; }
@@ -262,6 +268,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .home-bar-glyph { display: grid; place-items: center; height: 22px; font: var(--fs-head)/1 var(--sans); }
 .home-bar-glyph .glyph { width: 20px; height: 20px; }
 .glyph { flex: none; vertical-align: -.22em; }
+:root[data-daylight="true"] .glyph { stroke-width: 1.75; }
 :root.keyboard-up { --bar-h: 0px; }
 :root.keyboard-up .home-bar { display: none; }
 .home-bar-glyph, .entry-glyph, .grant-glyph { filter: grayscale(1); }
@@ -327,7 +334,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 /* a newer version of a pinned applet waits for review (T-625): a quiet dot, no number */
 .home-bar-dot { position: absolute; top: 4px; left: calc(50% + 9px); width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); }
 .home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--ground); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
-.home-bar-held { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 2px; background: var(--ground); padding-left: 2px; }
+.home-bar-held { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 2px; background: var(--ground); padding-left: 4px; }
 .home-bar .home-bar-settings { flex: none; }
 /* the inbox's bell (shell/InboxSheet.tsx): a button among the shell's own places; on a phone the mark alone */
 .home-bar .home-bar-inbox { flex: none; background: var(--ground); cursor: pointer; }
@@ -355,6 +362,8 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
    screen behind it (a tap outside lands on a catcher that draws nothing). The sidebar's: below, an open heading. */
 button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .home-bar-groupspot.lit, .home-bar-groupspot[aria-expanded="true"] { background: var(--current-bg); color: var(--current-ink); font-weight: 600; }
+/* a group's panel open on a phone: only its spot is lit, not the place in front too (BarGroups.tsx dims another group's) */
+.home-bar.home-bar-group-open .home-bar-place[aria-current="page"] { background: transparent; color: var(--ink-muted); font-weight: 500; }
 .group-catch { position: fixed; inset: 0; z-index: 6; background: transparent; }
 .group-panel { position: fixed; z-index: 7; bottom: calc(var(--foot-h) + env(safe-area-inset-bottom) + 8px); width: min(calc(100vw - 24px), 344px); box-sizing: border-box; padding: 8px 8px 10px; color: var(--ink); background: var(--ground); border: var(--border-w) solid var(--card-border); border-radius: max(var(--radius-card), 10px); box-shadow: var(--shadow-sheet); }
 .group-panel-2 { width: min(calc(100vw - 24px), 264px); }
@@ -402,7 +411,14 @@ button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); backgrou
 
 /* Launcher (src/frame/views/Launcher.tsx): Fraunces place heading, sans list rows, clean marks, indented dividers */
 .launcher { max-width: 880px; padding-top: 14px; }
+.launcher-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .launcher-title { margin: 6px 0 10px; font: var(--title-weight) var(--fs-title)/1.06 var(--display, var(--serif)); letter-spacing: -.02em; }
+.launcher-new-group { flex: none; }
+.launcher-group { margin: 4px 0 8px; }
+.launcher-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 4px; }
+.launcher-group-head .launcher-group-title { margin: 0; }
+.launcher-group-edit { flex: none; min-height: 28px; padding: 2px 10px; font-size: var(--fs-label); color: var(--ink-muted); }
+.group-pick-list { max-height: 40vh; overflow: auto; margin: 4px 0 8px; border-top: var(--divider-w) solid var(--line); border-bottom: var(--divider-w) solid var(--line); }
 .launcher-notice { margin: 10px 0 4px; font: 400 var(--fs-small)/1.45 var(--sans); color: var(--ink-muted); }
 .launcher-notice a { margin-left: 6px; font: 500 var(--fs-small) var(--sans); color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .entry-glyph { font-variant-emoji: text; }
@@ -584,6 +600,8 @@ button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); backgrou
 .bar-group-members { margin: 0 0 4px; padding-inline-start: 22px; border-inline-start: var(--divider-w) solid var(--line); margin-inline-start: 8px; }
 .bar-inline { margin: 2px 0 8px 22px; }
 .bar-inline > p { margin: 0 0 2px; }
+.applet-groups-settings { margin-top: 12px; }
+.bar-create-group { margin: 8px 0 10px; padding: 10px 12px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background: var(--surface); }
 /* Your setup (views/BundleChoice.tsx): the main vault first, plainly */
 .setup-main { margin: 0 0 10px; padding: 10px 12px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background: var(--surface); }
 .setup-main > p { margin: 0; }
@@ -771,5 +789,34 @@ main.settings-page.settings-look { max-width: 920px; }
 :root[data-theme-source="vault"] .home-bar-settings[aria-current="page"] {
   background: var(--safe-current-bg);
   color: var(--safe-current-ink);
+}
+:root[data-theme-source="bundle"] .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"],
+:root[data-theme-source="vault"] .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"] {
+  background: var(--safe-ground);
+  color: var(--safe-ink);
+  font-weight: 500;
+}
+}
+
+/* A kept applet or frame, hidden (shell/kept.tsx KeptHolder): not display: none, which in Chromium and Android's webview
+   puts every scroller in its frame back at the top. It keeps a box the size of the shown one (so nothing in it resizes),
+   behind everything, unseen and untouchable, even in a webview without `inert` (T-685). */
+@layer parachute.app {
+.kept-applet[data-kept-hidden],
+.kept-frame[data-kept-hidden] {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  right: env(safe-area-inset-right, 0px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--update-h));
+  left: env(safe-area-inset-left, 0px);
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+}
+@media (min-width: 960px) {
+  .with-bar > .kept-applet[data-kept-hidden] {
+    left: calc(var(--index-w) + env(safe-area-inset-left, 0px));
+  }
 }
 }

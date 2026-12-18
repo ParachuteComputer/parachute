@@ -77,7 +77,7 @@ test("nostr relay + component import + cleanImage upload: card lists component, 
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText("Includes «Relay box», a component from this vault");
     await expect(card).toContainText("only in «Room A» (room-a), named by the applet");
-    await expect(card).toContainText("files you pick");
+    await expect(card).toContainText("photos and files you pick");
     await page.getByRole("button", { name: "Allow" }).click();
 
     const f = frame(page);

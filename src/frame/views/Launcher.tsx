@@ -6,8 +6,8 @@ import { useHold } from "../../ui/hold";
 import { Link } from "react-router";
 import { updateLine } from "../../applet/level";
 import type { Note } from "@openparachute/surface-client";
-import type { FrameApplet, FrameComponent, FrameParachute, FramePointer, FrameVault } from "../../bridge/protocol";
-import { addEmbed, addVault, bringIn, dismissVault, notNowApplet, pinApplet, readerFor, startApplet, useApplets, useComponents, useHome, usePointers, useShownAgain, useVaultQuery, useVaults, useVaultsLoaded, useHomeLoaded } from "../data";
+import type { FrameApplet, FrameApplets, FrameComponent, FrameGroup, FrameParachute, FramePointer, FrameVault } from "../../bridge/protocol";
+import { addEmbed, addToGroup, addVault, bringIn, createGroup, dismissVault, moveGroup, moveGroupMember, notNowApplet, pinApplet, readerFor, removeFromGroup, renameGroup, startApplet, ungroup, useApplets, useComponents, useHome, usePointers, useShownAgain, useVaultQuery, useVaults, useVaultsLoaded, useHomeLoaded } from "../data";
 import { titleOf } from "../../vault/notes";
 import { Days } from "../../kit/parts";
 import { when } from "../../kit/when";
@@ -18,38 +18,54 @@ import { signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 /** Parachute's own that Make it mine copies into the home (applet/mine.ts MINE_NAMES, written out: the frame imports
  *  nothing of the shell's applet code, src/frame/boundary.test.ts). */
 const MINE = ["parachute:vault", "parachute:capture"];
+/** Group name character cap (mirrors bundles.ts GROUP_NAME_MAX without importing shell code). */
+const GROUP_NAME_MAX = 24;
+/** The most applets in one group (bundles.ts MAX_GROUP_PLACES, and the bridge's own check). */
+const MAX_GROUP_PLACES = 50;
 
 /** A day inside a line of words: "today", "yesterday", "Monday, November 17". */
 const inLine = (day: string) => (day === "Today" || day === "Yesterday" ? day.toLowerCase() : day);
 
 const updated = (n: Note) => (n as { updatedAt?: string }).updatedAt ?? null;
+const appletKey = (vault: string, noteId: string) => `${vault}|${noteId}`;
+
+type CatalogEntry = {
+  v: FrameVault;
+  a: FrameApplet;
+  official: boolean;
+  where: string;
+  subs: { a: FrameApplet; depth: number }[];
+};
 
 /**
- * Applets (T-476, 11-30): every applet the person has, one tap from every screen (the bar's Applets, `/applets`). First
- * what their AI just made (New, listed there only), then theirs, newest first, whatever vault each is in, then Parachute's own under From
- * Parachute, each with Pin and Make it mine. The open bundle decides which are listed (shell/bundles.ts); listing runs
- * nothing. It is also where Back from a first screen lands in a bundle whose home is the list.
- * Vaults are in Settings (and in a Vault applet, when the app lists one); the person's vaults this device doesn't read yet,
- * which the bundle draws applets from, end the list, a tap each to open (T-476: Library sat in one, unseen). Each applet's
- * Pin puts it on the bar or takes it off; a long-press (or a right-click) offers opening it on start.
+ * Applets (T-476, 11-30; T-777 groups): every applet the person has, one tap from every screen (the bar's Applets,
+ * `/applets`). First what their AI just made (New, listed there only), then user-defined groups across all vaults
+ * (synced via the open setup), then ungrouped applets, newest first, whatever vault each is in, then Parachute's own
+ * under From Parachute, each with Pin and Make it mine. The open setup decides which are listed (shell/bundles.ts);
+ * listing runs nothing. It is also where Back from a first screen lands in a setup whose home is the list.
+ * Vaults are in Settings (and in a Vault applet, when the app lists one); the person's vaults this device doesn't read
+ * yet, which the setup draws applets from, end the list, a tap each to open. Each applet's Pin puts it on the bar or
+ * takes it off; a long-press (or a right-click) offers opening it on start and organising it into groups.
  */
 export default function Launcher() {
   const vaults = useVaults();
   const home = useHome();
+  const pointers = usePointers();
   const [asked, setAsked] = useState<{ v: FrameVault; a: FrameApplet } | null>(null);
+  const [askedGroup, setAskedGroup] = useState<FrameGroup | null>(null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [part, setPart] = useState<{ v: FrameVault; c: FrameComponent } | null>(null);
-  // how many each vault lists, once read: the list says when there is nothing in it at all
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const count = useCallback((key: string, n: number) => setCounts((c) => (c[key] === n ? c : { ...c, [key]: n })), []);
-  // only the vaults held now count (one signed out of while the list shows leaves with its count)
-  const read = vaults.every((v) => counts[v.key] !== undefined);
-  // what the person's AI just made is listed once, under New, until Pin or Not now: not again under Yours (T-476 walk)
+  // per-vault applets gathered via useApplets so cross-vault groups can render members from any vault together
+  const [vaultApplets, setVaultApplets] = useState<Record<string, FrameApplets | null>>({});
+  const reportApplets = useCallback((key: string, data: FrameApplets | null) => {
+    setVaultApplets((prev) => (prev[key] === data ? prev : { ...prev, [key]: data }));
+  }, []);
+  const read = vaults.every((v) => vaultApplets[v.key] !== undefined && vaultApplets[v.key] !== null);
+  // what the person's AI just made is listed once, under New, until Pin or Not now: not again under Yours or groups
   const newOnes = home.newApplets ?? [];
-  const newIn = (key: string) => new Set(newOnes.filter((p) => p.vault === key).map((p) => p.noteId));
-  const anyApplets = !!home.official?.length || newOnes.length > 0 || vaults.some((v) => (counts[v.key] ?? 0) > 0);
-  // nothing of theirs but what is under New: no Yours over an empty list
-  const onlyNew = read && newOnes.length > 0 && vaults.every((v) => (counts[v.key] ?? 0) === 0);
+  const newSet = new Set(newOnes.map((p) => appletKey(p.vault, p.noteId)));
   const many = vaults.length > 1;
+  const otherHome = vaults.some((x) => !x.home && (x.whose ?? "mine") === "mine");
   // Start here, above the list: known before the list draws (and kept per vault), so it never pushes the list down
   const homeVault = vaults.find((v) => v.home);
   // (the home record too: Start here's rows are its applets, so nothing is drawn above the list after it)
@@ -64,12 +80,103 @@ export default function Launcher() {
     pinApplet(v.key, a.noteId, on).then(() => setPinning(false), (e: unknown) => { setPinError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap."); setPinning(false); });
   };
   const toOpen = (home.parachutes ?? []).filter((p) => p.fresh?.length);
-  // Parachute's own, in the home vault: listed after the person's own (Connect is in Settings; Notes is Vault's now)
+  // Parachute's own, in the home vault: listed after the person's own (unless placed in a user-defined group)
   const h0 = vaults.find((v) => v.home);
   const ownOnes = h0 ? (home.official ?? []) : [];
+
+  // Build per-vault lists and cross-vault catalog
+  const byKey = new Map<string, CatalogEntry>();
+  const perVault = vaults.map((v) => {
+    const res = vaultApplets[v.key];
+    const all = res?.ok ? [...res.entries].sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+    const skip = (noteId: string) => newSet.has(appletKey(v.key, noteId));
+    const here = new Set(all.filter((a) => !skip(a.noteId)).map((a) => a.noteId));
+    const shown = all.filter((a) => !skip(a.noteId) && (!a.parent || !here.has(a.parent.noteId)));
+    const subsOf = (noteId: string, depth = 0): { a: FrameApplet; depth: number }[] =>
+      all.filter((x) => x.parent?.noteId === noteId && !skip(x.noteId)).flatMap((a) => [{ a, depth: depth + 1 }, ...(depth < 4 ? subsOf(a.noteId, depth + 1) : [])]);
+    const unreadable = res?.ok ? (res.unreadable ?? []) : [];
+    const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
+    const where = many || (v.whose && v.whose !== "mine") ? [v.vault, whoseLine(v, false)].filter(Boolean).join(" · ") : "";
+    const entries: CatalogEntry[] = shown.map((a) => {
+      const entry: CatalogEntry = {
+        v, a, official: false,
+        where: a.parent ? [where, `part of ${a.parent.name}`].filter(Boolean).join(" · ") : where,
+        subs: subsOf(a.noteId),
+      };
+      byKey.set(appletKey(v.key, a.noteId), entry);
+      return entry;
+    });
+    const count = shown.length + unreadable.length + brought.length + (res && !res.ok ? 1 : 0);
+    return { v, res, entries, unreadable, brought, where, count };
+  });
+  const officialEntries: CatalogEntry[] = h0 ? ownOnes.map((a) => {
+    const entry: CatalogEntry = { v: h0, a, official: true, where: "", subs: [] };
+    if (!byKey.has(appletKey(h0.key, a.noteId))) byKey.set(appletKey(h0.key, a.noteId), entry);
+    return entry;
+  }) : [];
+
+  const anyUserCount = perVault.some((pv) => pv.count > 0);
+  const anyApplets = ownOnes.length > 0 || newOnes.length > 0 || anyUserCount;
+  // nothing of theirs but what is under New: no Yours over an empty list
+  const onlyNew = read && newOnes.length > 0 && !anyUserCount;
+
+  // User-defined groups across all vaults (first group wins if an applet appears twice)
+  const setupGroups = home.groups ?? [];
+  const groupedKeys = new Set<string>();
+  const visibleGroups = setupGroups.map((group) => {
+    const members: CatalogEntry[] = [];
+    for (const p of group.places) {
+      const k = appletKey(p.vault, p.noteId);
+      const item = byKey.get(k);
+      if (!item || groupedKeys.has(k)) continue;
+      groupedKeys.add(k);
+      members.push(item);
+    }
+    return { group, members };
+  }).filter((g) => g.members.length > 0);
+  const hasVisibleGroups = visibleGroups.length > 0;
+
+  const ungroupedVaults = perVault.map((pv) => ({
+    ...pv,
+    entries: pv.entries.filter((e) => !groupedKeys.has(appletKey(e.v.key, e.a.noteId))),
+  }));
+  const hasUngroupedUser = ungroupedVaults.some((pv) => pv.entries.length > 0 || pv.unreadable.length > 0 || pv.brought.length > 0 || (pv.res && !pv.res.ok));
+  const ungroupedOwn = officialEntries.filter((e) => !groupedKeys.has(appletKey(e.v.key, e.a.noteId)));
+  // Top-level applets eligible for grouping (no sub-applets)
+  const eligible: CatalogEntry[] = [
+    ...perVault.flatMap((pv) => pv.entries.filter((e) => !e.a.parent)),
+    ...officialEntries,
+  ];
+
+  const renderEntry = (item: CatalogEntry) => {
+    const { v, a, official, where, subs } = item;
+    const isHome = home.start?.vault === v.key && home.start.noteId === a.noteId;
+    const pinned = home.bar.some((p) => p.vault === v.key && p.noteId === a.noteId);
+    const onPin = official
+      ? (home.barTheirs || home.barOwn?.includes(a.noteId) ? null : (on: boolean) => pin(v, a, on))
+      : (a.parent || home.barTheirs ? null : (on: boolean) => pin(v, a, on));
+    const after = official && (v.whose ?? "mine") === "mine" && MINE.includes(a.noteId)
+      ? <Link className="quiet-button entry-mine" to={`${appletPath(v.key, a.noteId)}?mine=1`} aria-label={`Make ${a.manifest.name} mine`}>Make it mine</Link>
+      : null;
+    return (
+      <Fragment key={appletKey(v.key, a.noteId)}>
+        <Entry v={v} a={a} where={where} home={isHome} pinned={pinned} busy={pinning} onPin={onPin} onHold={() => setAsked({ v, a })} after={after} />
+        {subs.map(({ a: s, depth }) => (
+          <Entry key={s.noteId} v={v} a={s} where={`part of ${s.parent?.name ?? a.manifest.name}`} home={false} pinned={false} busy={pinning} onPin={null} onHold={() => setAsked({ v, a: s })} depth={depth} />
+        ))}
+      </Fragment>
+    );
+  };
+
   return (
     <main className="screen launcher">
-      <h1 className="launcher-title">Applets</h1>
+      {vaults.map((v) => <VaultAppletsReader key={v.key} vaultKey={v.key} onData={reportApplets} />)}
+      <div className="launcher-head">
+        <h1 className="launcher-title">Applets</h1>
+        {!home.barTheirs && eligible.length > 0 && (
+          <button type="button" className="quiet-button launcher-new-group" onClick={() => setCreatingGroup(true)}>New group</button>
+        )}
+      </div>
       {home.notice === "bundle-record" && <p className="launcher-notice" role="status">Your setup didn't load, so here is every applet. <Link to="/settings/you">Settings</Link></p>}
       {home.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(home.noticeName ?? "your setup")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       {fresh === undefined ? <Loading /> : <>
@@ -84,21 +191,33 @@ export default function Launcher() {
       </>}
       {fresh && homeVault && <StartHere v={homeVault} />}
       {pinError && <p className="error" role="alert">{pinError}</p>}
-      {ownOnes.length > 0 && !onlyNew && <h2 className="lately-label">Yours</h2>}
-      <ol className="entries" aria-label="Applets">
-        {vaults.map((v) => <VaultEntries key={v.key} v={v} skip={newIn(v.key)} many={many} otherHome={vaults.some((x) => !x.home && (x.whose ?? "mine") === "mine")} onCount={count} busy={pinning} onPin={home.barTheirs ? null : (a, on) => pin(v, a, on)} onHold={(a) => setAsked({ v, a })} />)}
-        {read && !anyApplets && <li className="entry-quiet">No applets here yet.</li>}
-        {read && anyApplets && ownOnes.length > 0 && !newOnes.length && vaults.every((v) => (counts[v.key] ?? 0) === 0) && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
-      </ol>
+      {hasVisibleGroups && visibleGroups.map(({ group, members }) => (
+        <GroupSection key={`g${group.index}`} group={group} canEdit={!home.barTheirs} onEdit={() => setAskedGroup(group)}>
+          {members.map(renderEntry)}
+        </GroupSection>
+      ))}
+      {hasVisibleGroups
+        ? (hasUngroupedUser && <>
+            <h2 className="lately-label">Other applets</h2>
+            <ol className="entries" aria-label="Applets">
+              {ungroupedVaults.map((pv) => <UngroupedVaultRows key={pv.v.key} pv={pv} otherHome={otherHome} renderEntry={renderEntry} />)}
+            </ol>
+          </>)
+        : <>
+            {ownOnes.length > 0 && !onlyNew && <h2 className="lately-label">Yours</h2>}
+            <ol className="entries" aria-label="Applets">
+              {ungroupedVaults.map((pv) => <UngroupedVaultRows key={pv.v.key} pv={pv} otherHome={otherHome} renderEntry={renderEntry} />)}
+              {read && !anyApplets && <li className="entry-quiet">No applets here yet.</li>}
+              {read && anyApplets && ownOnes.length > 0 && !newOnes.length && !anyUserCount && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
+            </ol>
+          </>}
       {/* what an applet is built from, beside asking for one (T-476 appletkit, Aaron's yes to call b) */}
       {read && <p className="entry-quiet">Your AI builds applets from these, in your look: <Link to="/parts">Parts for building applets</Link></p>}
       {/* Parachute's own (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, each with Pin and Make it mine */}
-      {ownOnes.length > 0 && h0 && <>
+      {ungroupedOwn.length > 0 && h0 && <>
         <h2 className="lately-label">From Parachute</h2>
         <ol className="entries" aria-label="From Parachute">
-          {ownOnes.map((a) => <Entry key={a.noteId} v={h0} a={a} where="" home={home.start?.vault === h0.key && home.start.noteId === a.noteId} pinned={home.bar.some((p) => p.vault === h0.key && p.noteId === a.noteId)} busy={pinning}
-            onPin={home.barTheirs || home.barOwn?.includes(a.noteId) ? null : (on) => pin(h0, a, on)} onHold={() => setAsked({ v: h0, a })}
-            after={(h0.whose ?? "mine") === "mine" && MINE.includes(a.noteId) ? <Link className="quiet-button entry-mine" to={`${appletPath(h0.key, a.noteId)}?mine=1`} aria-label={`Make ${a.manifest.name} mine`}>Make it mine</Link> : null} />)}
+          {ungroupedOwn.map(renderEntry)}
         </ol>
       </>}
       {toOpen.length > 0 && <section className="launcher-closed" aria-label="Your vaults not open here">
@@ -109,9 +228,68 @@ export default function Launcher() {
       <Components vaults={vaults} onPart={(v, c) => setPart({ v, c })} />
       </>}
       {asked && <AppletSheet v={asked.v} a={asked.a} onClose={() => setAsked(null)} />}
+      {askedGroup && !home.barTheirs && <GroupManageSheet group={askedGroup} groups={setupGroups} eligible={eligible} many={many} onClose={() => setAskedGroup(null)} />}
+      {creatingGroup && !home.barTheirs && <NewGroupSheet eligible={eligible} many={many} onClose={() => setCreatingGroup(false)} />}
       {part && <ComponentSheet v={part.v} c={part.c} onClose={() => setPart(null)} />}
     </main>
   );
+}
+
+/** Subscribes to one vault's applets via `useApplets` and reports them up to Launcher for cross-vault grouping. */
+function VaultAppletsReader({ vaultKey, onData }: { vaultKey: string; onData: (key: string, data: FrameApplets | null) => void }) {
+  const data = useApplets(vaultKey);
+  const sig = JSON.stringify(data);
+  const last = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (last.current === sig) return;
+    last.current = sig;
+    onData(vaultKey, data);
+  }, [vaultKey, sig, onData]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+/** A user-defined group section on /applets (T-777): calm heading, Edit button (when editable), and member entries. */
+function GroupSection({ group, canEdit, onEdit, children }: { group: FrameGroup; canEdit: boolean; onEdit: () => void; children: React.ReactNode }) {
+  const hold = useHold(canEdit ? onEdit : () => {});
+  return (
+    <section className="launcher-group" aria-label={group.name}>
+      <div className="launcher-group-head">
+        <h2 className="lately-label launcher-group-title" {...(canEdit ? hold : {})}>
+          {group.glyph && <span aria-hidden="true"><Glyph g={group.glyph} /> </span>}
+          {group.name}
+        </h2>
+        {canEdit && (
+          <button type="button" className="quiet-button launcher-group-edit" aria-label={`Edit group ${group.name}`} onClick={onEdit}>Edit</button>
+        )}
+      </div>
+      <ol className="entries" aria-label={group.name}>{children}</ol>
+    </section>
+  );
+}
+
+/** One vault's ungrouped rows, unreadable applets, brought-in pointers, and offline/refused status line. */
+function UngroupedVaultRows({ pv, otherHome, renderEntry }: {
+  pv: { v: FrameVault; res: FrameApplets | null | undefined; entries: CatalogEntry[]; unreadable: { noteId: string; name: string; reason: string; duplicate?: true }[]; brought: FramePointer[]; where: string };
+  otherHome: boolean;
+  renderEntry: (e: CatalogEntry) => React.ReactNode;
+}) {
+  const { v, res, entries, unreadable, brought, where } = pv;
+  return <>
+    {entries.map(renderEntry)}
+    {unreadable.map((u) => (
+      <li key={u.noteId} className="entry-row entry-unreadable">
+        <div className="entry">
+          <span className="entry-glyph" aria-hidden="true"><Glyph g="!" /></span>
+          <span className="entry-name">{u.name}</span>
+          <span className="entry-life">{where && <span className="entry-where">{where} · </span>}{u.duplicate ? "Not shown" : "Can't be read"}: {u.reason}</span>
+        </div>
+      </li>
+    ))}
+    {brought.map((p) => <Brought key={p.noteId} p={p} />)}
+    {/* plain words for what is wrong (vault/failure.ts): a Parachute that isn't reached is a line, not an error */}
+    {res && !res.ok && <li className="entry-quiet">{res.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings/vaults">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
+      : res.why === "refused" ? <>{signInEndedText(v.vault, (v.whose ?? "mine") === "mine")} <Link to={signInAgainHref(v.key)}>Sign in again</Link></> : `The applets in ${v.vault} couldn't be read.`}</li>}
+  </>;
 }
 
 /** A record of the person's own, not one Parachute or a hub put there (the hub's #guide notes, the app's settings,
@@ -228,47 +406,6 @@ function StartHere({ v }: { v: FrameVault }) {
   );
 }
 
-/** One vault's applets in the list (and, in the home, the ones brought in from other Parachutes), but those under New
- *  (`skip`). */
-function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }: { v: FrameVault; skip: ReadonlySet<string>; many: boolean; otherHome: boolean; onCount: (key: string, n: number) => void; busy: boolean; onPin: ((a: FrameApplet, on: boolean) => void) | null; onHold: (a: FrameApplet) => void }) {
-  const applets = useApplets(v.key);
-  const home = useHome();
-  const pointers = usePointers();
-  // newest first (when the hub says when each was made); the rest after, as listed
-  const all = applets?.ok ? [...applets.entries].sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
-  // a sub-applet (docs/SUB-APPLETS.md) is listed under its parent, not on its own; one whose parent isn't in this list
-  // (under New, or not offered by the bundle) is listed on its own, saying whose part it is
-  const here = new Set(all.filter((a) => !skip.has(a.noteId)).map((a) => a.noteId));
-  const shown = all.filter((a) => !skip.has(a.noteId) && (!a.parent || !here.has(a.parent.noteId)));
-  const subsOf = (noteId: string, depth = 0): { a: FrameApplet; depth: number }[] => all.filter((x) => x.parent?.noteId === noteId && !skip.has(x.noteId)).flatMap((a) => [{ a, depth: depth + 1 }, ...(depth < 4 ? subsOf(a.noteId, depth + 1) : [])]);
-  const unreadable = applets?.ok ? (applets.unreadable ?? []) : [];
-  const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
-  useEffect(() => { if (applets) onCount(v.key, shown.length + unreadable.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, unreadable.length, brought.length, v.key, onCount]);
-  const where = many || (v.whose && v.whose !== "mine") ? [v.vault, whoseLine(v, false)].filter(Boolean).join(" · ") : "";
-  return <>
-    {shown.map((a) => {
-      const isHome = home.start?.vault === v.key && home.start.noteId === a.noteId;
-      const pinned = home.bar.some((p) => p.vault === v.key && p.noteId === a.noteId);
-      return <Fragment key={a.noteId}>
-        <Entry v={v} a={a} where={a.parent ? [where, `part of ${a.parent.name}`].filter(Boolean).join(" · ") : where} home={isHome} pinned={pinned} busy={busy} onPin={a.parent ? null : onPin && ((on) => onPin(a, on))} onHold={() => onHold(a)} />
-        {subsOf(a.noteId).map(({ a: s, depth }) => <Entry key={s.noteId} v={v} a={s} where={`part of ${s.parent?.name ?? a.manifest.name}`} home={false} pinned={false} busy={busy} onPin={null} onHold={() => onHold(s)} depth={depth} />)}
-      </Fragment>;
-    })}
-    {unreadable.map((u) => (
-      <li key={u.noteId} className="entry-row entry-unreadable">
-        <div className="entry">
-          <span className="entry-glyph" aria-hidden="true"><Glyph g="!" /></span>
-          <span className="entry-name">{u.name}</span>
-          <span className="entry-life">{where && <span className="entry-where">{where} · </span>}{u.duplicate ? "Not shown" : "Can't be read"}: {u.reason}</span>
-        </div>
-      </li>
-    ))}
-    {brought.map((p) => <Brought key={p.noteId} p={p} />)}
-    {/* plain words for what is wrong (vault/failure.ts): a Parachute that isn't reached is a line, not an error */}
-    {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings/vaults">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
-      : applets.why === "refused" ? <>{signInEndedText(v.vault, (v.whose ?? "mine") === "mine")} <Link to={signInAgainHref(v.key)}>Sign in again</Link></> : `The applets in ${v.vault} couldn't be read.`}</li>}
-  </>;
-}
 
 /** Components (docs/OTHER-PARACHUTES.md): what can be put on the home applet's page, a tap each. Shown only when there are some. */
 function Components({ vaults, onPart }: { vaults: FrameVault[]; onPart: (v: FrameVault, c: FrameComponent) => void }) {
@@ -407,16 +544,22 @@ function ComponentSheet({ v, c, onClose }: { v: FrameVault; c: FrameComponent; o
   );
 }
 
-/** Open on start (and, for someone else's, bring it in): each a tap here, which the shell writes into the open bundle's
- *  record. Pinning is the row's own Pin. */
+/** Open on start, group management (T-777), and (for someone else's) bring it in: each a tap here, which the shell
+ *  writes into the open setup's record. Pinning is the row's own Pin. */
 function AppletSheet({ v, a, onClose }: { v: FrameVault; a: FrameApplet; onClose: () => void }) {
   const home = useHome();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [step, setStep] = useState<"menu" | "pick" | "create">("menu");
+  const [groupName, setGroupName] = useState("");
   const isHome = home.start?.vault === v.key && home.start.noteId === a.noteId;
   const pointers = usePointers();
   const theirs = !!v.whose && v.whose !== "mine";
   const isBrought = pointers.some((p) => p.kind === "applet" && p.at === v.key && p.record === a.noteId);
+  const groups = home.groups ?? [];
+  const inGroup = !a.parent ? groups.find((g) => g.places.some((p) => p.vault === v.key && p.noteId === a.noteId)) : undefined;
+  const memberIndex = inGroup ? inGroup.places.findIndex((p) => p.vault === v.key && p.noteId === a.noteId) : -1;
+  const otherGroups = groups.filter((g) => !inGroup || g.index !== inGroup.index);
   const act = (f: () => Promise<unknown>) => () => {
     if (busy) return;
     setBusy(true); setError("");
@@ -427,14 +570,159 @@ function AppletSheet({ v, a, onClose }: { v: FrameVault; a: FrameApplet; onClose
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={a.manifest.name}>
         <h2><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> {a.manifest.name} <span className="quiet">in {v.vault}</span></h2>
-        <ul className="plain sheet-list">
-          {/* (a sub-applet opens from its parent: never on start, docs/SUB-APPLETS.md) */}
-          {!theirs && !a.parent && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
-          {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => bringIn(v.key, a.noteId))}>Bring into my Parachute</button></li>}
-          {theirs && isBrought && <li className="quiet sheet-note">Brought into your Parachute.</li>}
-        </ul>
+        {step === "create" ? (
+          <div className="group-name-form">
+            <label className="field-label" htmlFor="applet-new-group">Name the group</label>
+            <input id="applet-new-group" autoFocus maxLength={GROUP_NAME_MAX} value={groupName} onChange={(e) => setGroupName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && groupName.trim()) { e.preventDefault(); act(() => createGroup(groupName, [{ vault: v.key, noteId: a.noteId }]))(); } }} />
+            <button type="button" className="sheet-choice" disabled={busy || !groupName.trim()} onClick={act(() => createGroup(groupName, [{ vault: v.key, noteId: a.noteId }]))}>Create group</button>
+          </div>
+        ) : step === "pick" ? (
+          <ul className="plain sheet-list" aria-label="Choose a group">
+            {otherGroups.map((g) => (
+              <li key={`g${g.index}`}>
+                <button type="button" className="sheet-choice" disabled={busy} onClick={act(() => addToGroup(g.index, g.name, v.key, a.noteId))}>
+                  {g.glyph && <span aria-hidden="true"><Glyph g={g.glyph} /> </span>}{g.name} <span className="quiet">· {g.places.length}</span>
+                </button>
+              </li>
+            ))}
+            <li>
+              <button type="button" className="sheet-choice" disabled={busy} onClick={() => { setGroupName(""); setStep("create"); }}>New group…</button>
+            </li>
+          </ul>
+        ) : (
+          <ul className="plain sheet-list">
+            {/* (a sub-applet opens from its parent: never on start, docs/SUB-APPLETS.md) */}
+            {!theirs && !a.parent && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
+            {!a.parent && !home.barTheirs && !inGroup && (
+              <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => setStep(groups.length ? "pick" : "create")}>Add to group…</button></li>
+            )}
+            {!a.parent && !home.barTheirs && inGroup && <>
+              {memberIndex > 0 && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveGroupMember(inGroup.index, inGroup.name, v.key, a.noteId, -1))}>Move up in {inGroup.name}</button></li>}
+              {memberIndex >= 0 && memberIndex < inGroup.places.length - 1 && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveGroupMember(inGroup.index, inGroup.name, v.key, a.noteId, 1))}>Move down in {inGroup.name}</button></li>}
+              <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => setStep("pick")}>Move to another group…</button></li>
+              <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => removeFromGroup(inGroup.index, inGroup.name, v.key, a.noteId))}>Remove from {inGroup.name}</button></li>
+            </>}
+            {!a.parent && home.barTheirs && (
+              <li className="quiet sheet-note">This setup is shared by its owner. <Link to="/settings/you" onClick={onClose}>Make it mine</Link> in Settings to change groups.</li>
+            )}
+            {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => bringIn(v.key, a.noteId))}>Bring into my Parachute</button></li>}
+            {theirs && isBrought && <li className="quiet sheet-note">Brought into your Parachute.</li>}
+          </ul>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="grant-actions"><button type="button" className="quiet-button" onClick={onClose}>Cancel</button></div>
+        <div className="grant-actions">
+          {step !== "menu" && <button type="button" className="quiet-button" onClick={() => { setError(""); setStep("menu"); }}>Back</button>}
+          <button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** Edit a group directly from /applets (T-777): Rename, Add an applet, Move up/down, Ungroup. */
+function GroupManageSheet({ group, groups, eligible, many, onClose }: { group: FrameGroup; groups: FrameGroup[]; eligible: CatalogEntry[]; many: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [mode, setMode] = useState<"menu" | "rename" | "add">("menu");
+  const [name, setName] = useState(group.name);
+  const pos = groups.findIndex((g) => g.index === group.index);
+  const inThis = new Set(group.places.map((p) => appletKey(p.vault, p.noteId)));
+  const addable = eligible.filter((e) => !inThis.has(appletKey(e.v.key, e.a.noteId)));
+  const act = (f: () => Promise<unknown>) => () => {
+    if (busy) return;
+    setBusy(true); setError("");
+    f().then(onClose, (e: unknown) => { setError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap."); setBusy(false); });
+  };
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  return (
+    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section className="sheet" role="dialog" aria-modal="true" aria-label={group.name}>
+        <h2>{group.glyph && <span aria-hidden="true"><Glyph g={group.glyph} /> </span>}{group.name} <span className="quiet">· group</span></h2>
+        {mode === "rename" ? (
+          <div className="group-name-form">
+            <label className="field-label" htmlFor="launcher-rename-group">Name</label>
+            <input id="launcher-rename-group" autoFocus maxLength={GROUP_NAME_MAX} value={name} onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) { e.preventDefault(); act(() => renameGroup(group.index, group.name, name))(); } }} />
+            <button type="button" className="sheet-choice" disabled={busy || !name.trim()} onClick={act(() => renameGroup(group.index, group.name, name))}>Rename</button>
+          </div>
+        ) : mode === "add" ? (
+          <ul className="plain sheet-list" aria-label={`Add an applet to ${group.name}`}>
+            {addable.map((e) => (
+              <li key={appletKey(e.v.key, e.a.noteId)}>
+                <button type="button" className="sheet-choice" disabled={busy} onClick={act(() => addToGroup(group.index, group.name, e.v.key, e.a.noteId))}>
+                  <span aria-hidden="true"><Glyph g={e.a.manifest.glyph} /></span> {e.a.manifest.name}
+                  {many && !e.official && <span className="quiet"> in {e.v.vault}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="plain sheet-list">
+            <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => setMode("rename")}>Rename</button></li>
+            {addable.length > 0 && <li><button type="button" className="sheet-choice" disabled={busy} onClick={() => setMode("add")}>Add an applet…</button></li>}
+            {pos > 0 && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveGroup(group.index, group.name, -1))}>Move up</button></li>}
+            {pos >= 0 && pos < groups.length - 1 && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => moveGroup(group.index, group.name, 1))}>Move down</button></li>}
+            <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => ungroup(group.index, group.name))}>Ungroup</button></li>
+          </ul>
+        )}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="grant-actions">
+          {mode !== "menu" && <button type="button" className="quiet-button" onClick={() => { setError(""); setMode("menu"); }}>Back</button>}
+          <button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** Create a new group from /applets (T-777): pick a name and one or more applets across any vault. */
+function NewGroupSheet({ eligible, many, onClose }: { eligible: CatalogEntry[]; many: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [name, setName] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const toggle = (k: string) => setPicked((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
+  const submit = () => {
+    if (busy || !name.trim() || !picked.length) return;
+    const places = picked.map((k) => { const item = eligible.find((x) => appletKey(x.v.key, x.a.noteId) === k); return item ? { vault: item.v.key, noteId: item.a.noteId } : null; }).filter((x): x is { vault: string; noteId: string } => !!x);
+    if (!places.length) return;
+    if (places.length > MAX_GROUP_PLACES) { setError(`A group holds ${MAX_GROUP_PLACES} applets.`); return; }
+    setBusy(true); setError("");
+    createGroup(name, places).then(onClose, (err: unknown) => { setError(err instanceof Error && err.message !== "not_allowed" ? err.message : "That needs a tap."); setBusy(false); });
+  };
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  return (
+    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section className="sheet" role="dialog" aria-modal="true" aria-label="New group">
+        <h2>New group</h2>
+        <div className="group-name-form">
+          <label className="field-label" htmlFor="launcher-create-group-name">Group name</label>
+          <input id="launcher-create-group-name" autoFocus maxLength={GROUP_NAME_MAX} value={name} onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
+          <p className="quiet small">Choose applets for this group:</p>
+          <ul className="plain group-pick-list" aria-label="Applets to include">
+            {eligible.map((item) => {
+              const k = appletKey(item.v.key, item.a.noteId);
+              return (
+                <li key={k}>
+                  <label className="line">
+                    <span className="check">
+                      <input type="checkbox" checked={picked.includes(k)} onChange={() => toggle(k)} disabled={busy} />
+                      <span aria-hidden="true"><Glyph g={item.a.manifest.glyph} /></span> {item.a.manifest.name}
+                      {many && !item.official && <span className="quiet small"> in {item.v.vault}</span>}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="grant-actions">
+            <button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
+            <button type="button" className="primary" disabled={busy || !name.trim() || !picked.length} onClick={submit}>Create group</button>
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -161,8 +161,14 @@ describe("what it never changes", () => {
   });
   it("a field's value is plain: no objects, nothing huge", async () => {
     const { call } = setup(["vaults"], { a: book });
-    for (const fields of [{ x: { nested: 1 } }, { "bad key": 1 }, { x: "y".repeat(10_001) }])
+    for (const fields of [{ x: { nested: 1 } }, { "bad key": 1 }, { x: "y".repeat(10_001) }, { x: [{ deep: { y: 1 } }] }, { days: Array.from({ length: 401 }, () => true) }])
       await expect(call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: "x", fields }) })).rejects.toMatchObject({ code: "bad_params" });
+  });
+  it("a record an AI wrote saves back as it was read: a list of small objects, a year of days (T-888)", async () => {
+    const { call, calls } = setup(["vaults"], { a: book });
+    const fields = { ingredients: [{ name: "flour", qty: "2 cups", checked: false }], days: Array.from({ length: 366 }, (_, i) => i % 2 === 0) };
+    await call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: book.updatedAt, fields }) });
+    expect(calls.at(-1)).toMatchObject({ method: "PATCH", path: "/records/a", body: { fields } });
   });
 });
 
