@@ -290,14 +290,15 @@ export function useSaved<T>(key: string, initial: T): [T, (next: T | ((was: T) =
   // another key (the draft of another room): what that one holds
   const value = state.key === key ? state.value : read(key);
   if (state.key !== key) setState({ key, value });
-  const setValue = (f: (was: T) => T) => setState((s) => ({ key, value: f(s.key === key ? s.value : read(key)) }));
   const initialText = JSON.stringify(initial);
+  // (written to the device here, not in a React updater: one set from a view already closed, a save that finished after
+  // Back, is kept too; and a change made from the value as it is saved, which another view of the same key may have set)
   const set = useCallback((next: T | ((was: T) => T)) => {
-    setValue((was) => {
-      const v = typeof next === "function" ? (next as (w: T) => T)(was) : next;
-      savedKit()?.set(key, JSON.stringify(v) === initialText ? null : v);
-      return v;
-    });
+    const kit = savedKit();
+    if (!kit) { setState((s) => ({ key, value: typeof next === "function" ? (next as (w: T) => T)(s.key === key ? s.value : initial) : next })); return; }
+    const v = typeof next === "function" ? (next as (w: T) => T)(read(key)) : next;
+    kit.set(key, JSON.stringify(v) === initialText ? null : v);
+    setState({ key, value: v });
   }, [key, initialText]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, set];
 }

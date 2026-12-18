@@ -210,8 +210,12 @@ describe("A new note's words, offline", () => {
     // (a new note is made once its first line is finished: T-601)
     fireEvent.change(box, { target: { value: "Words written on the train\n" } });
     await waitFor(() => expect(saved.get("draft:home:new")).toBe("Words written on the train\n"));
-    await waitFor(() => expect(vaults.create).toHaveBeenCalled());
+    await screen.findByText(/Not saved yet/);
+    // (leaving tries once more, still offline: refused too)
     cleanup();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(toasts).toContain("Your new note isn't saved yet: its words come back in your next new note."));
+    expect(saved.get("draft:home:new")).toBe("Words written on the train\n");
 
     // the next new note starts with them, and says so
     vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-new", o.path, o.body, 0); recs.push(r); return r; });
@@ -221,6 +225,41 @@ describe("A new note's words, offline", () => {
     expect(screen.getByText("Restored unsaved draft")).toBeTruthy();
     await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Words written on the train\n" })));
     await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+  }, 20_000);
+
+  it("its first save fails, and the network is back as it is left: leaving makes it, and the next new note starts empty", async () => {
+    vaults.create.mockReset().mockRejectedValueOnce(Object.assign(new Error("POST /api/notes → 502"), { status: 502 }))
+      .mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-new", o.path, o.body, 0); recs.push(r); return r; });
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Words written on the train\n" } });
+    await screen.findByText(/Not saved yet/);
+    cleanup();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+
+    render(<Vault />);
+    expect(await screen.findByLabelText("The note's words")).toHaveProperty("value", "");
+    expect(screen.queryByText("Restored unsaved draft")).toBeNull();
+  }, 20_000);
+
+  it("a note left while its first save is on its way, made after a newer new note has other words: that one keeps them", async () => {
+    let finishFirst!: (r: R) => void;
+    vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((res) => { finishFirst = res; }))
+      .mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-second", o.path, o.body, 0); recs.push(r); return r; });
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    // (one line, not yet made: leaving makes it)
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "First thought" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("First thought"));
+    cleanup();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Second thought" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Second thought"));
+    await act(async () => { finishFirst(rec("r-first", "Notes/First thought", "First thought", 0)); });
+    expect(saved.get("draft:home:new")).toBe("Second thought");
   }, 20_000);
 });
 

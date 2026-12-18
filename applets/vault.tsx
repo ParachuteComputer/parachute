@@ -1101,6 +1101,9 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   // a new note's words, kept on this device until the vault has them (its first save failed: offline): they come back in
   // the next new note, never lost
   const [newDraft, setNewDraft] = useSaved<string | null>(`draft:${v.key}:new`, null);
+  // (once the vault has these words: the draft is this note's, as made or, still open, as written since. Left, words
+  // written after this save began stay until the vault has them too; a newer new note's own words stay)
+  const clearNewDraft = (made: string) => setNewDraft((was) => (was === made || (!gone.current && was === editingRef.current) ? null : was));
   const [editing, setEditing] = useState<string | null>(given === null ? newDraft ?? "" : null);
   const [busy, setBusy] = useState(false);
   // the words as you write them are kept as you go (a new note is made with its first words): what the vault has now,
@@ -1336,7 +1339,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
         const n: Rec = { ...NEW_NOTE, id: q.id, path: q.path ?? `Notes/${q.id}`, title: pathTitle(q.path ?? ""), body: text, updatedAt: new Date().toISOString() };
         // (the note it will be: later saves are changes laid on this queued create, never a second note)
         idRef.current = q.id; kept.current = text; queuedRef.current = true; ++seq.current; shownRef.current = n; rRef.current = n;
-        setNewDraft(null);
+        clearNewDraft(text);
         if (!gone.current) { setR(n); setState("queued"); setMadeId(q.id); onMade?.(q.id); } else onSaved?.(n);
         return true;
       }
@@ -1374,7 +1377,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
         idRef.current = x.id; kept.current = text; ++seq.current; shownRef.current = n; rRef.current = n;
         // left before it was made (Back within a moment of typing): it is in the vault, and the list shows it; nothing
         // here opens it again
-        setNewDraft(null);
+        clearNewDraft(text);
         if (!gone.current) { setR(n); setMadeId(x.id); onMade?.(x.id); } else onSaved?.(n);
       } else {
         const x: Rec = await vaults.update(v.key, idRef.current, { if_updated_at: rRef.current?.updatedAt, ...(rRef.current?.body_rev ? { if_body_rev: rRef.current.body_rev } : {}), body: text });
@@ -1402,7 +1405,8 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       }
       // (left meanwhile: the words as they were when the person left, not as this save began with them)
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
-      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(`Your last words weren't kept: ${plainSaid(e)}`, { error: true }); }
+      // (a new note not made: its words are kept on this device, in the next new note)
+      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : "Your new note isn't saved yet: its words come back in your next new note.", idRef.current ? { error: true } : undefined); }
       else if (/not_confirmed|needs_tap/.test(m)) { setState(""); quiet(e, "Not saved"); }
       else { setWhy(plainSaid(e)); setState("failed"); }
       return false;
