@@ -235,6 +235,12 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .sheet-choice { width: 100%; text-align: left; border: 0; background: none; font: inherit; cursor: pointer; }
 .sheet-choice:disabled { opacity: .5; }
 .sheet-always { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: var(--fs-body); }
+/* a sheet takes focus itself on opening (src/shell/modalFocus.ts): no ring round the whole sheet */
+.sheet[tabindex="-1"]:focus { outline: none; }
+.attach-choices { margin: 8px 0 4px; border-top: var(--divider-w) solid var(--line); border-bottom: var(--divider-w) solid var(--line); }
+.attach-choices .sheet-choice { min-height: 44px; padding: 11px 2px; font-weight: 500; }
+.attach-meta-toggle { margin: 12px 0 2px; cursor: pointer; min-height: 36px; }
+.attach-meta-toggle input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
 .settings-sub { margin: 12px 0 4px; font: 600 var(--fs-label)/1.25 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .link-raw code { font: var(--fs-label)/1.4 var(--mono); overflow-wrap: anywhere; color: var(--ink-muted); }
 

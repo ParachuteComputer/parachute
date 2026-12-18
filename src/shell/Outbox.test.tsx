@@ -205,3 +205,41 @@ describe("user-facing outbox pill count (T-601)", () => {
     expect(screen.getByRole("button", { name: "1 waiting to send" })).toBeTruthy();
   });
 });
+
+describe("OutboxSheet modal focus trap and Escape handling (NEW-3)", () => {
+  it("marks background iframe inert, traps Tab inside the dialog, and closes on Escape restoring trigger focus", async () => {
+    await store.put(item("waiting"));
+    const { container } = render(
+      <MemoryRouter>
+        <div>
+          <iframe title="Applet frame" />
+          <OutboxLine />
+        </div>
+      </MemoryRouter>,
+    );
+    const trigger = screen.getByRole("button", { name: "1 waiting to send" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Waiting to send" });
+    const iframe = container.querySelector("iframe")!;
+    expect(iframe.hasAttribute("inert")).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const sendBtn = screen.getByRole("button", { name: "Send now" });
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    // Tab wraps from last button back to first inside dialog (never escaping to iframe)
+    closeBtn.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(sendBtn);
+    // Shift+Tab wraps from first back to last
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Escape closes sheet, clears inert, and restores focus to trigger
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Waiting to send" })).toBeNull();
+    expect(iframe.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+});

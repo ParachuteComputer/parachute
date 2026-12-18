@@ -50,6 +50,7 @@ import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
 import { createEditingModule } from "../applet/modules/editing";
 import { useSheetBack } from "../shell/nativeBack";
+import { useModalFocus } from "../shell/modalFocus";
 import { atFirstEntry, keyNow, offSteps, onSteps, stepNow, stepsTo } from "../ui/history";
 import { TOP_EVENT } from "../shell/BottomBar";
 import { PageEmbeds, PAGE_MAX } from "./Embeds";
@@ -1681,10 +1682,12 @@ function AppletMenu({ glyph, name, runs, note = null, pin, onStop = null, onRevo
   /** Journal and Capture work in one vault: "Where it works" (T-476) */ vaultsLabel?: string;
   onStop?: ((e: React.MouseEvent) => void) | null; onRevoke?: ((e: React.MouseEvent) => void) | null; onVaults?: ((e: React.MouseEvent) => void) | null;
   /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine?: ((e: React.MouseEvent) => void) | null; mineLabel?: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement>(null);
   useSheetBack(onClose);
+  useModalFocus(dialogRef, onClose);
   return (
     <div className="sheet-scrim sheet-over-frames" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
+      <section ref={dialogRef} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
         <h2><span aria-hidden="true"><Glyph g={glyph} /></span> {name}</h2>
         {runs && <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>}
         <ul className="plain sheet-list">
