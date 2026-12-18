@@ -13,6 +13,7 @@ import { firstWords, folderOf, noteHref } from "../vault/notes";
 import { askVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
 import { saveFileOut } from "./device";
+import { useModalFocus } from "./modalFocus";
 import { draftsFor, type Draft } from "../vault/drafts";
 import { keptRecordingsFor, type KeptRecording } from "./recorder/forApplet";
 import { appletsNow } from "../applet/useApplets";
@@ -113,11 +114,12 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
   const items = useOutbox();
   const waiting = userWaiting(items), needs = items.filter(needsYou), sent = items.filter((i) => i.state === "done").reverse();
   const [busy, setBusy] = useState(false);
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, onClose);
   const sendNow = () => { setBusy(true); void outboxSender().sendNow().finally(() => setBusy(false)); };
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="sheet outbox-sheet" role="dialog" aria-modal="true" aria-label="Waiting to send">
+      <section ref={dialogRef} tabIndex={-1} className="sheet outbox-sheet" role="dialog" aria-modal="true" aria-label="Waiting to send">
         <h2>Waiting to send</h2>
         <p className="quiet">{outboxHeader(waiting, needs)}</p>
         {needs.length > 0 && (
@@ -266,6 +268,8 @@ const draftFile = (d: Draft) => ({ name: `${(d.words || d.what).replace(/[\\/:*?
 function SignOutAsk({ vs, name, drafts, recordings, onClose, signOut }: { vs: VaultRecord[]; name: string; drafts: Draft[]; recordings: KeptRecording[]; onClose: () => void; signOut: (removeRecordings?: boolean) => void }) {
   const items = vs.flatMap((v) => unsentFor(v.key));
   const [said, setSaid] = useState("");
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, onClose);
   const asFiles = async () => {
     try {
       for (const i of items) { const f = fileOf(i); await saveFileOut(f.name, f.bytes, f.type); }
@@ -277,7 +281,7 @@ function SignOutAsk({ vs, name, drafts, recordings, onClose, signOut }: { vs: Va
   const rCount = recordings.length;
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${name}`}>
+      <section ref={dialogRef} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${name}`}>
         {n > 0 ? (
           <>
             <h2>{count(n, "thing hasn't", "things haven't")} reached {name} yet</h2>

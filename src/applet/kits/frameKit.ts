@@ -969,6 +969,18 @@ export const FRAME_KIT = String.raw`(function () {
     var said = function (e) {
       if (e && (e.status === 403 || e.status === 502 || e.status === 503) && typeof e.body === "string") {
         try { var b = JSON.parse(e.body); if (b && typeof b.error === "string" && typeof b.message === "string" && b.message) { e.message = b.message; e.code = b.error; } } catch (err) {}
+      } else if (e && typeof e.message === "string") {
+        var m = /\bfailed \((400|413|422)\):\s*(\{[\s\S]*\})\s*$/.exec(e.message);
+        if (m) {
+          try {
+            var b4 = JSON.parse(m[2]);
+            if (b4 && typeof b4.error === "string" && typeof b4.message === "string" && b4.message) {
+              e.message = b4.message;
+              e.code = b4.error;
+              if (e.status === undefined) e.status = Number(m[1]);
+            }
+          } catch (err) {}
+        }
       }
       throw e;
     };
@@ -1058,6 +1070,23 @@ export const FRAME_KIT = String.raw`(function () {
     vc.updateRecords = function (list) {
       if (!Array.isArray(list)) return Promise.reject(new TypeError("updateRecords takes an array"));
       return vc.updateNotes(list.map(function (o) { return renamed(o || {}, IN); })).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; });
+    };
+    // Folder-scoped aggregation over records in a folder this applet may read
+    vc.aggregate = function (q) {
+      var p = {};
+      if (q && typeof q === "object") {
+        Object.keys(q).forEach(function (k) { if (q[k] !== undefined) p[k] = q[k]; });
+      }
+      return call("vault", "aggregate", p);
+    };
+    // Typed links between records (source must be writable, target must be readable)
+    vc.link = function (sourceId, targetId, relationship) {
+      return call("vault", "link", { sourceId: sourceId, targetId: targetId, relationship: relationship }).then(rec);
+    };
+    vc.unlink = function (sourceId, targetId, relationship) {
+      var p = { sourceId: sourceId, targetId: targetId };
+      if (relationship !== undefined) p.relationship = relationship;
+      return call("vault", "unlink", p).then(rec);
     };
     // Normalized attachments on a record (collapsing legacy .part upload manifests into one entry)
     vc.attachments = function (id) { return call("vault", "attachments", { id: id }); };

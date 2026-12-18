@@ -106,7 +106,7 @@ import type { Words } from "../../vault/words";
 import type { WorkingRuleItem } from "../../vault/manage";
 import { isAppOwn, titleOf } from "../../vault/notes";
 import { linksOf, type LinkGroup } from "../../vault/links";
-import { ATTACH_OFFLINE, ATTACH_TOO_LARGE_OFFLINE, isOfflineFailure, neverLanded, NOTE_DELETED } from "./vault.ts";
+import { ATTACH_OFFLINE, ATTACH_TOO_LARGE_OFFLINE, isOfflineFailure, neverLanded, NOTE_DELETED, validateFields } from "./vault.ts";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
@@ -542,10 +542,8 @@ const changeOf = (v: unknown): NameChange | null => {
   const add = v.add === undefined ? [] : namesOf(v.add), remove = v.remove === undefined ? [] : namesOf(v.remove);
   return add && remove ? { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } : null;
 };
-const fieldValue = (v: unknown): boolean => v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 10_000);
-/** Fields a change may set: at most 50, each a plain value or a list of them; null removes it. */
-const fieldsOf = (v: unknown): Record<string, unknown> | null => plain(v) && Object.keys(v).length <= 50
-  && Object.entries(v).every(([k, x]) => FIELD.test(k) && (fieldValue(x) || (Array.isArray(x) && x.length <= 100 && x.every((y) => y !== null && fieldValue(y))))) ? v : null;
+/** Fields a change may set: as an applet's (vault.ts validateFields, the shapes an AI writes), `published` too. */
+const fieldsOf = (v: unknown): Record<string, unknown> | null => { const r = validateFields(v, { published: true }); return r.ok ? r.fields : null; };
 const BODY_MAX = 1_000_000;
 const jsonOf = (bytes: unknown): Record<string, unknown> | null => {
   // an ArrayBuffer, from whichever realm made it

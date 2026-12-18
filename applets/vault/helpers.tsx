@@ -97,6 +97,34 @@ export const placeOf = (v: Held, list: Held[]) => {
  *  access was taken back, or the account is gone. Said in words, never as the code (T-476 walk: `no_reach` on screen). */
 export const refused = (e: any) => /no_reach/.test(String(e?.message ?? e ?? ""));
 export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access. Sign in again in Settings › Vaults." : String(e?.message ?? e ?? "it failed").slice(0, 200));
+/** Calm plain-English message for a failed request, never showing raw HTTP methods, paths, or status codes (NEW-6). */
+export function plainSaid(e: any, fallback = "Your Parachute couldn't answer right now. Try again in a moment."): string {
+  if (refused(e)) return said(e);
+  const raw = String(e?.message ?? e ?? "").trim();
+  const matchedStatus = /(?:\bfailed\s*\((\d{3})\)|→\s*(\d{3}))\b/.exec(raw);
+  const status = typeof e?.status === "number" && e.status > 0
+    ? e.status
+    : matchedStatus ? Number(matchedStatus[1] ?? matchedStatus[2]) : null;
+  const hasRawHttp = /\b(?:GET|POST|PUT|PATCH|DELETE)\s+(?:https?:\/\/|\/)\S*/i.test(raw) || !!matchedStatus;
+  if (status !== null && status >= 500) return "Your Parachute couldn't answer right now. Try again in a moment.";
+  if (status === 413) return "That is too large for your vault.";
+  if (status === 408 || status === 429) return "Your Parachute is busy right now. Try again in a moment.";
+  if (status === 401 || status === 403) return "Your vault didn't allow that.";
+  if (status === 404 || status === 410) return "That could no longer be found in your vault.";
+  if (hasRawHttp || !raw) return fallback;
+  return raw.slice(0, 200);
+}
+/** Calm inline error with Retry when a search query fails, replacing unfiltered results instead of hiding behind them. */
+export function SearchProblem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const msg = refused(error)
+    ? said(error)
+    : "Couldn't search right now. Your Parachute may be busy or out of reach.";
+  return (
+    <Problem action={<Button small onClick={onRetry}>Retry</Button>}>
+      {msg}
+    </Problem>
+  );
+}
 /** A read that failed: a vault whose Parachute refused this device's sign-in in its own words (someone else's: they may
  *  have ended your access; yours: sign in again), with a real working Sign in again action. The words match the app's
  *  (src/copy/signInEnded.ts), copied here because an applet can't import app code: keep the two the same. */
@@ -117,7 +145,7 @@ export function ReadProblem({ error, v, onRetry, children }: { error: unknown; v
 export const quiet = (e: unknown, what: string) => {
   const m = said(e);
   if (/not_confirmed/.test(m)) return;
-  toast(/needs_tap/.test(m) ? "Tap it again." : `${what}: ${m}`, { error: !/needs_tap/.test(m) });
+  toast(/needs_tap/.test(m) ? "Tap it again." : `${what}: ${plainSaid(e)}`, { error: !/needs_tap/.test(m) });
 };
 export const clean = (s: string) => s.replace(/[#*`>\[\]\\:?"<>|^]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 
