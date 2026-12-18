@@ -3,11 +3,20 @@
 // Make your key, Back up and Use an existing key as a person does. The same commands as key.rs, with its rules: one
 // key per device; the recovery key shows without the unlock only in the backup step within 10 minutes of the key being
 // made here; otherwise this
-// device's Parachute PIN when it keeps one (e2eNative's levels), then the unlock (with Confirm with the PIN, the PIN alone) (`window.__parachuteE2EUnlock = "pass"`).
+// what confirms here (e2eNative's levels): the device unlock alone (`window.__parachuteE2EUnlock = "pass"`), a PIN kept
+// here never asked; with Confirm with the PIN, the PIN alone.
 // Compiled in only when the build sets VITE_E2E_SIGNER=1 (key.ts), and CI checks the app's bundle has no trace of it
 // (scripts/no-test-signer.sh).
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { decode, nsecEncode, npubEncode } from "nostr-tools/nip19";
+
+/** With Confirm with the PIN, the PIN alone, as levels.rs `pass` asks it: none kept is `passcode_unset`, never the unlock. */
+const PIN_GONE = "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security.";
+function pinHere(lv: { confirm?: string; passcode: string | null }, typed: unknown): void {
+  if (lv.confirm !== "pin") return;
+  if (lv.passcode === null) throw no("passcode_unset", PIN_GONE);
+  if (typed !== lv.passcode) throw no("passcode", typed == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+}
 
 const KEPT = "parachute.e2e.keystore";
 const FRESH_MS = 10 * 60_000;
@@ -48,7 +57,7 @@ export async function e2eKeyCommand(cmd: string, args: Record<string, unknown> =
     // with Confirm with the PIN, the PIN alone)
     case "key_forget": {
       const lv = levelsKept();
-      if (lv.confirm === "pin" && (lv.passcode === null || args.passcode !== lv.passcode)) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+      pinHere(lv, args.passcode);
       if (lv.confirm !== "pin") {
         const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
         (w.__parachuteE2EUnlocks ??= []).push("remove key");
@@ -60,7 +69,7 @@ export async function e2eKeyCommand(cmd: string, args: Record<string, unknown> =
       if (!k) throw no("no_key", "This device has no key.");
       if (args.step !== true || k.made === null || Date.now() - k.made >= FRESH_MS) {
         const lv = levelsKept();
-        if (lv.confirm === "pin" && (lv.passcode === null || args.passcode !== lv.passcode)) throw no("passcode", args.passcode == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it.");
+        pinHere(lv, args.passcode);
         if (lv.confirm !== "pin") {
           const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
           (w.__parachuteE2EUnlocks ??= []).push("key backup");

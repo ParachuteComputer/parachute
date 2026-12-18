@@ -1,7 +1,7 @@
 // Settings → Approving code (docs/design/APP-RECORD.md): what an Allow does on a device with the person's key, and, for
 // someone who keeps a root key, its public half (the anchor): then only the keys on the list it signed count. The
 // anchor is a public key kept on this device (it can only narrow which keys count). What approving asks (the unlock, or
-// the Parachute PIN too) is Settings → This device → Security's (SecuritySettings.tsx).
+// with Confirm with the PIN, the PIN alone) is Settings → This device → Security's (SecuritySettings.tsx).
 import { useEffect, useState } from "react";
 import { nativeNow, type Native } from "../services/native";
 import { anchorNow, forgetOwnKey, ownKey, setAnchor } from "../applet/approvalStore";
