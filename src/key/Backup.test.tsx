@@ -1,5 +1,5 @@
 // Back up your key (DESIGN-t570.md B): the recovery key shows only when asked, after what the device asks (its
-// passcode, when it keeps one); it goes from the screen after two minutes; a copy leaves the clipboard after one, and
+// Parachute PIN, when that is what confirms here; a PIN kept on a device that confirms with its unlock isn't asked); it goes from the screen after two minutes; a copy leaves the clipboard after one, and
 // only if it is still the key there; it never reaches storage. The device's native side is faked here (the Tauri
 // bridge): its own gate has Rust tests (key.rs).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,12 +9,14 @@ import { nsecEncode } from "nostr-tools/nip19";
 import { BackUp, CLIPBOARD_MS, SHOWN_MS } from "./Backup";
 
 const SECRET = nsecEncode(generateSecretKey());
+// the PIN confirms here (Confirm with the PIN); `pinKept`: one kept on a device that confirms with its unlock
 let passcodeKept = false;
+let pinKept = false;
 const asked: { cmd: string; args: unknown }[] = [];
 const fake = async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
   asked.push({ cmd, args });
   if (cmd === "screen_private") return undefined;
-  if (cmd === "levels_status") return { levels: {}, passcode: passcodeKept, locked: false, left_ms: null };
+  if (cmd === "levels_status") return { levels: {}, passcode: passcodeKept || pinKept, confirm: passcodeKept ? "pin" : "unlock", locked: false, left_ms: null };
   if (cmd === "key_backup") {
     if (passcodeKept && args?.passcode !== "2468") throw { code: "passcode", message: "That passcode isn't it." };
     return SECRET;
@@ -27,7 +29,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args?: Record<str
 let clip = "";
 beforeEach(() => {
   (window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ = {};
-  passcodeKept = false; asked.length = 0; clip = "";
+  passcodeKept = false; pinKept = false; asked.length = 0; clip = "";
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { clip = t; }, readText: async () => clip } });
   localStorage.clear(); sessionStorage.clear();
 });
@@ -84,7 +86,20 @@ describe("Back up your key", () => {
     expect(clip).toBe("a shopping list");
   });
 
-  it("asks this device's passcode when it keeps one, and says when it's wrong", async () => {
+  it("a PIN kept on a device that confirms with its unlock isn't asked: the unlock alone (T-765)", async () => {
+    pinKept = true;
+    render(<BackUp />);
+    await flush();
+    expect(screen.queryByLabelText("Your Parachute PIN")).toBeNull();
+    const button = screen.getByRole("button", { name: "Show my recovery key" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await flush();
+    expect(asked.find((a) => a.cmd === "key_backup")?.args).toEqual({ passcode: null, step: false });
+    expect(shown()?.textContent).toBe(SECRET);
+  });
+
+  it("asks this device's PIN when it confirms with it, and says when it's wrong", async () => {
     passcodeKept = true;
     render(<BackUp />);
     await flush();

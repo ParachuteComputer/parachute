@@ -85,8 +85,8 @@ export const importKey = (secret: string) => changing<KeyInfo>("key_import", { s
 /** Remove the key from this device: what confirms here first (key.rs `key_forget`), the PIN on the app's sheet when
  *  Rust asks for it. */
 export const forgetKey = () => withAppPin("Remove your key from this device", (passcode) => changing<void>("key_forget", { passcode }));
-/** The recovery key, for the person to keep: after this device's Parachute PIN (when it keeps one) and the device unlock,
- *  except right after the key was made here (key.rs `key_backup`). Show it, never keep it. */
+/** The recovery key, for the person to keep: after what confirms here (the device unlock, or with Confirm with the PIN,
+ *  the PIN alone), except right after the key was made here (key.rs `key_backup`). Show it, never keep it. */
 export const backupKey = (passcode: string | null, step = false) => invoke<string>("key_backup", { passcode, step });
 
 // A key made here and not yet backed up: its npub (public), kept so the reminder outlives a restart. Set only by Make
@@ -124,8 +124,8 @@ export const pairConfirm = (id: number) => changing<KeyInfo>("pair_confirm", { i
 export const pairCancel = (id: number, codesDiffer: boolean) => invoke<void>("pair_cancel", { id, codesDiffer }).catch(() => undefined);
 
 // Pair another device (pairing.rs, the sending side): the shell opens a pairing and gives this screen its link (and the
-// link as a QR code), then the code both devices show; once the codes match and the device unlock passes (this device's
-// passcode first, when it keeps one), the shell sends the key itself. This side only ever sees the npub that went.
+// link as a QR code), then the code both devices show; once the codes match and what confirms here passes (the device unlock,
+// or with Confirm with the PIN, the PIN alone), the shell sends the key itself. This side only ever sees the npub that went.
 export type SendStarted = { id: number; link: string; qr: string };
 export const pairSendStart = () => invoke<SendStarted>("pair_send_start");
 export const pairSendCode = (id: number) => invoke<string>("pair_send_code", { id });

@@ -33,11 +33,12 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   const [check, setCheck] = useState("");
   const tail = useRef("");
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // this device's passcode, when it keeps one (key.rs `key_backup`): asked from the start in Settings; in the step after
-  // Make your key only once the shell asks for it (its 10 minutes over), and always when the shell says it's needed
-  const [passcodeKept, setPasscodeKept] = useState(false);
-  useEffect(() => { void nativeNow().then((n) => n?.levelsStatus()).then((s) => setPasscodeKept(!!s?.passcode), () => undefined); }, []);
-  useEffect(() => { if (!fresh && passcodeKept) setAsksPasscode(true); }, [fresh, passcodeKept]);
+  // this device's Parachute PIN, when it confirms here (key.rs `key_backup`; a PIN kept on a device that confirms with its
+  // unlock isn't asked): asked from the start in Settings; in the step after Make your key only once the shell asks for it
+  // (its 10 minutes over), and always when the shell says it's needed
+  const [pinConfirms, setPinConfirms] = useState(false);
+  useEffect(() => { void nativeNow().then((n) => n?.levelsStatus()).then((s) => setPinConfirms(s?.confirm === "pin"), () => undefined); }, []);
+  useEffect(() => { if (!fresh && pinConfirms) setAsksPasscode(true); }, [fresh, pinConfirms]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(hideTimer.current); }; }, []);
 

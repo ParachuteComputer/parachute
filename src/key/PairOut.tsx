@@ -24,8 +24,8 @@ export function PairOut({ onClose }: { onClose: () => void }) {
   // Stop was pressed for the send under way: whatever the shell answers, that pairing is over
   const stopped = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  // this device's passcode, when it keeps one (asked before the device unlock, as Back up does)
-  const [passcodeKept, setPasscodeKept] = useState(false);
+  // this device's Parachute PIN, when it confirms here (asked instead of the device unlock, as Back up does)
+  const [pinAsked, setPinAsked] = useState(false);
   const [passcode, setPasscode] = useState("");
   const live = useRef(true);
   // the pairing this screen started; leaving the screen mid-pairing stops it
@@ -57,7 +57,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     live.current = true;
-    void nativeNow().then((n) => n?.levelsStatus()).then((s) => { if (live.current) setPasscodeKept(!!s?.passcode); }, () => undefined);
+    void nativeNow().then((n) => n?.levelsStatus()).then((s) => { if (live.current) setPinAsked(s?.confirm === "pin"); }, () => undefined);
     void begin();
     return () => { live.current = false; run.current++; if (pairing.current !== null) void pairSendCancel(pairing.current, false); };
   }, []);
@@ -68,7 +68,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
     const mine = run.current;
     setError(null); setStopping(false); stopped.current = false; setStep("sending");
     try {
-      await pairSendConfirm(id, passcodeKept && passcode ? passcode : null);
+      await pairSendConfirm(id, pinAsked && passcode ? passcode : null);
       if (!live.current || run.current !== mine) return;
       pairing.current = null;
       setPasscode(""); setStep("done");
@@ -80,7 +80,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
       // the gate said no (the unlock, the passcode, the idle lock, an unlock already showing, storage): the shell keeps
       // the pairing waiting, so the person can try again. Anything else ended it; the shell is told, in case it didn't.
       if (RETRY.has(code) && !stopped.current) {
-        if (code === "passcode") { setPasscodeKept(true); setPasscode(""); }
+        if (code === "passcode") { setPinAsked(true); setPasscode(""); }
         setStep("code");
       } else { pairing.current = null; void pairSendCancel(id, false); setStep("failed"); }
     }
@@ -117,8 +117,8 @@ export function PairOut({ onClose }: { onClose: () => void }) {
         <p>Does the other device show this code?</p>
         <p className="sas" aria-label={`Code ${sas.split("").join(" ")}`}>{sas.slice(0, 3)} {sas.slice(3)}</p>
         <p className="quiet small">Send only if the codes are the same. The other device can then act as you.</p>
-        {passcodeKept && step === "code" && <label className="field"><span>Your Parachute PIN</span><PinField value={passcode} onChange={setPasscode} label="Your Parachute PIN" /></label>}
-        <button type="button" className="primary" disabled={step === "sending" || (passcodeKept && !passcode)} onClick={() => void send()}>{step === "sending" ? "Waiting for the other device…" : "The codes match: send my key"}</button>
+        {pinAsked && step === "code" && <label className="field"><span>Your Parachute PIN</span><PinField value={passcode} onChange={setPasscode} label="Your Parachute PIN" /></label>}
+        <button type="button" className="primary" disabled={step === "sending" || (pinAsked && !passcode)} onClick={() => void send()}>{step === "sending" ? "Waiting for the other device…" : "The codes match: send my key"}</button>
         {step === "sending" && <p className="quiet small" role="status">Confirm the code on the other device too.</p>}
         {/* once the codes are confirmed the key may be on its way: Stop asks the shell to stop, and its answer (sent or
             not) is what the screen says, never a silent close */}

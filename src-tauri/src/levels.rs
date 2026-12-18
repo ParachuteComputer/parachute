@@ -6,11 +6,14 @@
 //!   unlock). `code`: approving an applet's code (never below the unlock). `join`: an http service's join op, asking to
 //!   join a private network with the person's key. `idle`: minutes untouched before Parachute asks the unlock to open
 //!   (0: off).
-//! - **Levels.** `none` (the tap alone), `unlock` (the device unlock), `passcode` (this device's passcode, then the
-//!   unlock). A grace (keyring.rs) may cover a routine unlock; it never covers the passcode.
+//! - **Levels.** Two: `none` (the tap alone) and `unlock` (confirm: what this device's `Confirm with` says, pin.rs: the
+//!   device unlock, or the Parachute PIN alone). A grace (keyring.rs) may cover a routine unlock. How an action is
+//!   confirmed is this device's alone; the synced levels only say whether it is (T-765). The third level an earlier
+//!   build had, `passcode` ("PIN + unlock"), is read as `unlock` wherever it still stands (`levels.json`, a record, a
+//!   signed lowering), never as `none` and never as the PIN on top of the unlock.
 //! - **Kept** in the app's data folder (`levels.json`). The bundle record's `security` only raises them (`raise`).
-//!   Lowering anything takes the person's signed approval from an unlocked device: signed here (`levels_lower`: the
-//!   passcode when this device has one, then the unlock, then the key signs it), or another device's, signed with the
+//!   Lowering anything takes the person's signed approval from an unlocked device: signed here (`levels_lower`: what
+//!   confirms here, then the key signs it), or another device's, signed with the
 //!   key this device holds and dated after the last change here (`levels_adopt`). A vault edit alone changes nothing
 //!   but upward.
 //! - **The idle lock.** The last touch is kept here (the web side reports real input; Android's activity reports every
@@ -50,12 +53,15 @@ fn no(code: &'static str, message: impl Into<String>) -> Refusal {
     Refusal { code, message: message.into() }
 }
 
+/// Whether an action confirms (`Unlock`, with what this device's `Confirm with` says) or goes through with a tap.
+/// `passcode`, the "PIN + unlock" an earlier build wrote, reads as `Unlock`: legacy `levels.json`, records and signed
+/// lowerings keep working, and confirm the way this device does.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     None,
+    #[serde(alias = "passcode")]
     Unlock,
-    Passcode,
 }
 
 impl Level {
@@ -63,14 +69,13 @@ impl Level {
         match self {
             Level::None => "none",
             Level::Unlock => "unlock",
-            Level::Passcode => "passcode",
         }
     }
     fn of(w: &str) -> Option<Level> {
         match w {
             "none" => Some(Level::None),
-            "unlock" => Some(Level::Unlock),
-            "passcode" => Some(Level::Passcode),
+            // "passcode": an earlier build's "PIN + unlock", now the one level that confirms
+            "unlock" | "passcode" => Some(Level::Unlock),
             _ => None,
         }
     }
@@ -85,8 +90,8 @@ pub struct Levels {
     pub idle: u32,
 }
 
-/// Aaron's defaults (11-18): approvals and approving code take the unlock, joining a network the passcode, no idle lock.
-pub const DEFAULTS: Levels = Levels { approvals: Level::Unlock, code: Level::Unlock, join: Level::Passcode, idle: 0 };
+/// Aaron's defaults (11-18): approvals, approving code and joining a network confirm; no idle lock.
+pub const DEFAULTS: Levels = Levels { approvals: Level::Unlock, code: Level::Unlock, join: Level::Unlock, idle: 0 };
 
 /// What a record (or a person) asks: a field left out leaves that one as it is.
 #[derive(Deserialize, Serialize, Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,14 +164,12 @@ pub struct Kept {
     pub since: u64,
 }
 
-/// What is kept at `path`; missing is the defaults (approving code at the passcode on a device that already asked one
-/// before levels existed, as it did then); unreadable is an error, so nothing quietly drops to the defaults.
-pub fn read_kept(path: &Path, passcode_kept: bool) -> Result<Kept, Refusal> {
+/// What is kept at `path`; missing is the defaults; unreadable is an error, so nothing quietly drops to the defaults.
+/// A file an earlier build wrote with `passcode` reads as `unlock` (`Level`), and is written so at the next change.
+pub fn read_kept(path: &Path) -> Result<Kept, Refusal> {
     match std::fs::read(path) {
         Ok(b) => serde_json::from_slice::<Kept>(&b).map(|k| Kept { levels: floored(k.levels), ..k }).map_err(|_| no("storage", "This device's security levels can't be read.")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Ok(Kept { levels: if passcode_kept { Levels { code: Level::Passcode, ..DEFAULTS } } else { DEFAULTS }, since: 0 })
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Kept { levels: DEFAULTS, since: 0 }),
         Err(_) => Err(no("storage", "This device's security levels can't be read.")),
     }
 }
@@ -211,11 +214,9 @@ pub fn code_level(l: &Levels, approved: bool) -> Level {
     if approved { l.code.max(Level::Unlock) } else { Level::Unlock }
 }
 
-/// What changing the levels asks: the PIN when this device keeps one (a PIN level can't be lowered with the unlock
-/// alone), else the unlock.
-pub fn lowering_level(passcode_kept: bool) -> Level {
-    if passcode_kept { Level::Passcode } else { Level::Unlock }
-}
+/// What changing the levels asks: what confirms here (the device unlock, or with `Confirm with` the PIN, the PIN
+/// alone), never a tap, whether or not a PIN is kept here.
+pub const LOWERING_LEVEL: Level = Level::Unlock;
 
 /// The refusal of an approval that would otherwise pass with nothing on screen (level `none`, or inside a grace),
 /// when no press on Parachute's own sheet confirmed it (T-765 T3). The shell opens its approval sheet on this code and
@@ -227,12 +228,14 @@ pub fn needs_press() -> Refusal {
     no(NEEDS_PRESS, "Press Approve on Parachute's sheet first.")
 }
 
-/// What an action at `level` asks, in order, with `Confirm with` the unlock (pin.rs): this device's Parachute PIN
-/// (checked here, every time), then the device unlock (`unlock`: keyring.rs `confirm`, where a grace may cover a
-/// routine one). With `Confirm with` the PIN, both `unlock` and `passcode` ask the PIN alone: the device unlock is never
-/// asked, and no grace covers anything. `none` shows nothing, so it passes only with `pressed` (the person's press on
-/// the shell's own sheet), else `needs_press`. A level that asks the PIN on a device with none is refused: the unlock
-/// alone never stands in for it. `unlock` is told whether a deliberate act came first (`pressed`, or the PIN just typed)
+const PIN_GONE: &str = "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security.";
+
+/// What an action at `level` asks: `unlock` is what this device's `Confirm with` says (pin.rs), one thing, never two.
+/// With `Confirm with` the unlock, the device unlock alone (`unlock`: keyring.rs `confirm`, where a grace may cover a
+/// routine one); a PIN kept here is never asked. With `Confirm with` the PIN, this device's Parachute PIN alone (checked
+/// here, every time): the device unlock is never asked, and no grace covers anything; a device with none kept is
+/// refused, the unlock never standing in for it. `none` shows nothing, so it passes only with `pressed` (the person's
+/// press on the shell's own sheet), else `needs_press`. `unlock` is told whether a deliberate act came first (`pressed`)
 /// so a grace covers it only then. Whether a grace covered it.
 pub async fn pass<F, Fut>(level: Level, with: ConfirmWith, pin: &Pin<'_>, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
 where
@@ -242,22 +245,36 @@ where
     match (level, with) {
         (Level::None, _) if pressed => Ok(false),
         (Level::None, _) => Err(needs_press()),
-        (Level::Unlock | Level::Passcode, ConfirmWith::Pin) => {
+        (Level::Unlock, ConfirmWith::Pin) => {
             if !crate::pin::kept(pin.path)? {
-                return Err(no("passcode_unset", "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security."));
+                return Err(no("passcode_unset", PIN_GONE));
             }
             pin.check(typed)?;
             Ok(false)
         }
         (Level::Unlock, ConfirmWith::Unlock) => unlock(pressed).await,
-        (Level::Passcode, ConfirmWith::Unlock) => {
-            if !crate::pin::kept(pin.path)? {
-                return Err(no("passcode_unset", "This asks your Parachute PIN, and this device has none yet: set one in Settings → This device → Security."));
-            }
-            pin.check(typed)?;
-            // the PIN typed on the shell's sheet is the deliberate act: a grace on the unlock then doesn't ask more
-            unlock(true).await
-        }
+    }
+}
+
+/// What managing the PIN itself asks (changing or removing it, or choosing it as what confirms here: pin.rs), never a
+/// level and never synced: the PIN kept here (checked every time), then what confirms here (with `Confirm with` the
+/// PIN, that is all; with the unlock, the device unlock after it). A device with none kept is refused.
+pub async fn pass_pin<F, Fut>(with: ConfirmWith, pin: &Pin<'_>, typed: Option<&str>, unlock: F) -> Result<bool, Refusal>
+where
+    F: FnOnce(bool) -> Fut,
+    Fut: Future<Output = Result<bool, Refusal>>,
+{
+    if !crate::pin::kept(pin.path)? {
+        return Err(no("passcode_unset", match with {
+            ConfirmWith::Pin => PIN_GONE,
+            ConfirmWith::Unlock => "This asks your Parachute PIN, and this device has none yet: set one in Settings → This device → Security.",
+        }));
+    }
+    pin.check(typed)?;
+    match with {
+        ConfirmWith::Pin => Ok(false),
+        // the PIN typed on the shell's sheet is the deliberate act: a grace on the unlock then doesn't ask more
+        ConfirmWith::Unlock => unlock(true).await,
     }
 }
 
@@ -387,8 +404,7 @@ impl LevelsState {
             return Ok(k);
         }
         let dir = data_dir(app)?;
-        // a PIN file that can't be read counts as kept here (the stricter default); its gates refuse it themselves
-        let k = read_kept(&dir.join(LEVELS_FILE), crate::pin::kept(&dir.join(crate::pin::PIN_FILE)).unwrap_or(true))?;
+        let k = read_kept(&dir.join(LEVELS_FILE))?;
         inner.kept = Some(k);
         Ok(k)
     }
@@ -463,7 +479,7 @@ impl LevelsState {
     }
 
     /// The gate every leveled action goes through: refused while Parachute is locked, then `pass` (the PIN this device
-    /// keeps, when the level or `Confirm with` asks it; else `unlock`). Whether a grace covered the unlock.
+    /// keeps, when `Confirm with` asks it; else `unlock`). Whether a grace covered the unlock.
     pub async fn gate<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, level: Level, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
     where
         F: FnOnce(bool) -> Fut,
@@ -473,6 +489,24 @@ impl LevelsState {
             return Err(no("locked", "Parachute is locked. Unlock it first."));
         }
         self.pass_here(app, level, typed, pressed, unlock).await
+    }
+
+    /// The gate for managing the PIN itself (pin.rs: changing or removing it, choosing what confirms here): refused while
+    /// Parachute is locked, then `pass_pin`. No level, synced or not, ever asks this.
+    pub async fn pin_gate<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, typed: Option<&str>, unlock: F) -> Result<(), Refusal>
+    where
+        F: FnOnce(bool) -> Fut,
+        Fut: Future<Output = Result<bool, Refusal>>,
+    {
+        if self.locked(app).await? {
+            return Err(no("locked", "Parachute is locked. Unlock it first."));
+        }
+        let dir = data_dir(app)?;
+        let path = dir.join(crate::pin::PIN_FILE);
+        let pins = app.try_state::<PinState>().ok_or_else(|| no("storage", "The Parachute PIN isn't ready."))?;
+        let with = crate::pin::confirm_with_at(&dir)?;
+        let pin = crate::pin::pin_for(app, &pins, &path).await?;
+        pass_pin(with, &pin, typed, unlock).await.map(|_| ())
     }
 
     /// A confirmation that isn't leveled (a key trusted, the approval key removed, this device's key removed): the
@@ -549,9 +583,9 @@ pub async fn levels_raise<R: Runtime>(app: AppHandle<R>, levels: State<'_, Level
 }
 
 /// Lower (or set) this device's levels, with the person's signed approval: `content` is the approval (src/shell/levels.ts
-/// `lowering`), naming the levels in its `code`. The passcode when this device has one, then the device unlock, then
-/// the key signs it; the levels are kept here and the signed approval handed back for the vault, where the person's
-/// other devices find it.
+/// `lowering`), naming the levels in its `code`. What confirms here (the device unlock; with `Confirm with` the PIN, the
+/// PIN alone), then the key signs it; the levels are kept here and the signed approval handed back for the vault, where
+/// the person's other devices find it.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn levels_lower<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, content: String, d: String, passcode: Option<String>) -> Result<Event, Refusal> {
@@ -565,9 +599,8 @@ pub async fn levels_lower<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyStat
     }
     let next = c.get("code").and_then(Value::as_str).and_then(parse_code).ok_or_else(|| no("bad_request", "That names no security levels."))?;
     let passcode = passcode.map(Zeroizing::new);
-    let level = lowering_level(crate::pin::kept(&data_dir(&app)?.join(crate::pin::PIN_FILE))?);
     let reason = format!("Change how careful Parachute is on every device of yours: {}", plain(next));
-    levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "settings", "levels", false, p, "Change your security", &reason)).await?;
+    levels.gate(&app, LOWERING_LEVEL, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "settings", "levels", false, p, "Change your security", &reason)).await?;
     let k = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key."))?;
     let ev = crate::services::sign_template(&k, APPROVAL_KIND, &content, &[vec!["d".into(), d]])?;
     levels.set(&app, next, ev.created_at.as_secs(), None).await?;
@@ -641,8 +674,7 @@ pub async fn idle_lock_now<R: Runtime>(app: AppHandle<R>, ring: State<'_, Keyrin
 fn plain(l: Levels) -> String {
     let w = |x: Level| match x {
         Level::None => "a tap",
-        Level::Unlock => "your unlock",
-        Level::Passcode => "your Parachute PIN",
+        Level::Unlock => "a confirmation",
     };
     let idle = if l.idle == 0 { "never locks".to_string() } else { format!("locks after {} min", l.idle) };
     format!("approvals take {}, approving code {}, joining a network {}; Parachute {idle}.", w(l.approvals), w(l.code), w(l.join))
@@ -682,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_record_raises_a_device_and_never_lowers_it() {
-        let strict = Levels { approvals: Level::Passcode, code: Level::Passcode, join: Level::Passcode, idle: 5 };
+        let strict = Levels { approvals: Level::Unlock, code: Level::Unlock, join: Level::Unlock, idle: 5 };
         // everything a record could say that is looser leaves the device as it is
         for asked in [
             Asked { approvals: Some(Level::None), code: Some(Level::None), join: Some(Level::None), idle: Some(0) },
@@ -693,13 +725,15 @@ mod tests {
             assert_eq!(raise(strict, &asked), strict, "{asked:?}");
         }
         // stricter is taken, field by field
-        let r = raise(DEFAULTS, &Asked { approvals: Some(Level::Passcode), idle: Some(10), ..Asked::default() });
-        assert_eq!(r, Levels { approvals: Level::Passcode, code: Level::Unlock, join: Level::Passcode, idle: 10 });
+        let loose = Levels { approvals: Level::None, join: Level::None, ..DEFAULTS };
+        let r = raise(loose, &Asked { approvals: Some(Level::Unlock), idle: Some(10), ..Asked::default() });
+        assert_eq!(r, Levels { approvals: Level::Unlock, code: Level::Unlock, join: Level::None, idle: 10 });
         assert_eq!(raise(r, &Asked { idle: Some(3), ..Asked::default() }).idle, 3, "a shorter idle lock is stricter");
         assert_eq!(raise(r, &Asked { idle: Some(30), ..Asked::default() }).idle, 10);
         // a record naming "none" for code still leaves the unlock
         assert_eq!(raise(Levels { code: Level::None, ..DEFAULTS }, &Asked::default()).code, Level::Unlock);
         assert!(loosens(strict, DEFAULTS));
+        assert!(loosens(DEFAULTS, loose));
         assert!(loosens(Levels { idle: 5, ..DEFAULTS }, Levels { idle: 0, ..DEFAULTS }), "turning the idle lock off loosens");
         assert!(loosens(Levels { idle: 5, ..DEFAULTS }, Levels { idle: 10, ..DEFAULTS }));
         assert!(!loosens(DEFAULTS, Levels { idle: 5, ..DEFAULTS }));
@@ -710,17 +744,20 @@ mod tests {
 
     #[test]
     fn the_levels_text_reads_back_exactly() {
-        let l = Levels { approvals: Level::None, code: Level::Passcode, join: Level::Unlock, idle: 15 };
+        let l = Levels { approvals: Level::None, code: Level::Unlock, join: Level::Unlock, idle: 15 };
         // the web side writes the same text (src/shell/levels.test.ts has this line)
-        assert_eq!(code_of(l), "levels:v1:approvals=none,code=passcode,join=unlock,idle=15");
+        assert_eq!(code_of(l), "levels:v1:approvals=none,code=unlock,join=unlock,idle=15");
         assert_eq!(parse_code(&code_of(l)), Some(l));
         assert_eq!(parse_code(&code_of(DEFAULTS)), Some(DEFAULTS));
+        // a lowering an earlier build signed, naming its "PIN + unlock": read as the level that confirms
+        assert_eq!(parse_code("levels:v1:approvals=none,code=passcode,join=passcode,idle=15"), Some(l));
         for bad in [
             "levels:v1:approvals=none,code=none,join=unlock,idle=15", // code below the unlock
             "levels:v1:approvals=none,code=unlock,join=unlock,idle=99999",
             "levels:v1:approvals=none,code=unlock,join=unlock,idle=15,extra=1",
             "levels:v1:code=unlock,approvals=none,join=unlock,idle=15",
             "levels:v1:approvals=none,code=unlock,join=unlock,idle=-1",
+            "levels:v1:approvals=none,code=unlock,join=pin,idle=15",
             "levels:v2:approvals=none,code=unlock,join=unlock,idle=1",
             "tsx:abc",
         ] {
@@ -749,12 +786,9 @@ mod tests {
         assert_eq!(told.get(), Some(false));
         pass(Level::Unlock, ConfirmWith::Unlock, &pin(&none, &s), None, true, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
         assert_eq!(told.get(), Some(true));
-        // a passcode typed on the shell's sheet is the deliberate act: the unlock after it is told so
-        let (p, s2) = passcode_at(Some("garden-gate"));
-        pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s2), Some("garden-gate"), false, |x| { told.set(Some(x)); yes(&asked) }).await.unwrap();
-        assert_eq!(told.get(), Some(true));
-        // and a press never stands in for the passcode
-        assert_eq!(pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s2), None, true, |_| yes(&asked)).await.unwrap_err().code, "passcode");
+        // a press never stands in for the unlock: a refused one refuses
+        let e = pass(Level::Unlock, ConfirmWith::Unlock, &pin(&none, &s), None, true, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
+        assert_eq!(e.code, "unlock");
     }
 
     fn passcode_at(code: Option<&str>) -> (PathBuf, PinState) {
@@ -776,32 +810,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_passcode_level_refuses_the_device_unlock_alone() {
+    async fn a_pin_kept_here_is_never_asked_while_this_device_confirms_with_its_unlock() {
+        // a phone or laptop on its fingerprint, with a PIN set here once: no level asks the PIN, or the PIN and then the
+        // unlock; the device unlock alone confirms
         let (p, s) = passcode_at(Some("garden-gate"));
-        let unlocked = std::cell::Cell::new(false);
-        // the unlock would pass; without the passcode, or with a wrong one, it isn't even asked
-        let e = pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), None, false, |_| yes(&unlocked)).await.unwrap_err();
-        assert_eq!(e.code, "passcode");
-        assert!(!unlocked.get());
-        assert_eq!(pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gat"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode");
-        assert!(!unlocked.get());
-        // the passcode, then the unlock
-        pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gate"), false, |_| yes(&unlocked)).await.unwrap();
-        assert!(unlocked.get());
-        // the passcode alone isn't enough either: a refused unlock refuses
-        let e = pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gate"), false, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
-        assert_eq!(e.code, "unlock");
-        // a device with no passcode can't pass a passcode level with its unlock
+        for level in [Level::Unlock, Level::of("passcode").unwrap()] {
+            let unlocked = std::cell::Cell::new(false);
+            let told = std::cell::Cell::new(None);
+            pass(level, ConfirmWith::Unlock, &pin(&p, &s), None, false, |x| { told.set(Some(x)); yes(&unlocked) }).await.unwrap();
+            assert!(unlocked.get(), "{level:?}: the device unlock confirms");
+            assert_eq!(told.get(), Some(false), "nothing typed counts as a press");
+            // a PIN typed anyway (an older sheet) changes nothing: it is neither checked nor needed
+            pass(level, ConfirmWith::Unlock, &pin(&p, &s), Some("wrong"), false, |_| yes(&unlocked)).await.unwrap();
+            // and a refused unlock refuses
+            let e = pass(level, ConfirmWith::Unlock, &pin(&p, &s), None, false, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
+            assert_eq!(e.code, "unlock");
+        }
+        // with no PIN kept: the same
         let (none, s2) = passcode_at(None);
         let unlocked = std::cell::Cell::new(false);
-        assert_eq!(pass(Level::Passcode, ConfirmWith::Unlock, &pin(&none, &s2), Some("anything"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode_unset");
-        assert!(!unlocked.get());
-        // the unlock level asks only the unlock; none asks nothing
         pass(Level::Unlock, ConfirmWith::Unlock, &pin(&none, &s2), None, false, |_| yes(&unlocked)).await.unwrap();
         assert!(unlocked.get());
-        let asked = std::cell::Cell::new(false);
-        pass(Level::None, ConfirmWith::Unlock, &pin(&none, &s2), None, true, |_| yes(&asked)).await.unwrap();
-        assert!(!asked.get());
+    }
+
+    #[tokio::test]
+    async fn managing_the_pin_asks_the_pin_then_what_confirms_here() {
+        let (p, s) = passcode_at(Some("garden-gate"));
+        let unlocked = std::cell::Cell::new(false);
+        // with the unlock: without the PIN, or a wrong one, the unlock isn't even asked
+        assert_eq!(pass_pin(ConfirmWith::Unlock, &pin(&p, &s), None, |_| yes(&unlocked)).await.unwrap_err().code, crate::pin::ASKS_PIN);
+        assert_eq!(pass_pin(ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gat"), |_| yes(&unlocked)).await.unwrap_err().code, crate::pin::ASKS_PIN);
+        assert!(!unlocked.get());
+        // the PIN, then the unlock, told the PIN was the deliberate act
+        let told = std::cell::Cell::new(None);
+        pass_pin(ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gate"), |x| { told.set(Some(x)); yes(&unlocked) }).await.unwrap();
+        assert_eq!(told.get(), Some(true));
+        let e = pass_pin(ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gate"), |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
+        assert_eq!(e.code, "unlock");
+        // with the PIN: the PIN alone
+        let unlocked = std::cell::Cell::new(false);
+        pass_pin(ConfirmWith::Pin, &pin(&p, &s), Some("garden-gate"), |_| yes(&unlocked)).await.unwrap();
+        assert!(!unlocked.get());
+        // none kept: refused, never the unlock in its place
+        let (none, s2) = passcode_at(None);
+        for with in [ConfirmWith::Unlock, ConfirmWith::Pin] {
+            assert_eq!(pass_pin(with, &pin(&none, &s2), Some("anything"), |_| yes(&unlocked)).await.unwrap_err().code, "passcode_unset");
+        }
+        assert!(!unlocked.get());
     }
 
     #[tokio::test]
@@ -809,7 +864,7 @@ mod tests {
         let (p, s) = passcode_at(Some("246810"));
         let unlocked = std::cell::Cell::new(false);
         let pin = pin(&p, &s);
-        for level in [Level::Unlock, Level::Passcode] {
+        for level in [Level::Unlock, Level::of("passcode").unwrap()] {
             // missing or wrong: refused with the code that opens the PIN sheet, the unlock never asked
             for typed in [None, Some("000000")] {
                 let e = pass(level, ConfirmWith::Pin, &pin, typed, false, |_| yes(&unlocked)).await.unwrap_err();
@@ -833,7 +888,7 @@ mod tests {
     }
 
     /// Every call that can show the device unlock (keyring.rs `confirm` and `ask`, outside keyring.rs itself) is the
-    /// `unlock` of a gate here (`gate`, `confirm`, `pass_here`), so `Confirm with` the PIN reaches each one (T-765 Phase 2:
+    /// `unlock` of a gate here (`gate`, `confirm`, `pass_here`, `pin_gate`), so `Confirm with` the PIN reaches each one (T-765 Phase 2:
     /// approving code, cards and Approve all, held sends and joins, the recovery key, removing the key, pairing, trusting
     /// keys, the approval key, the PIN itself, lowering levels, the idle lock).
     #[test]
@@ -954,26 +1009,89 @@ mod tests {
         let none = Levels { approvals: Level::None, code: Level::Unlock, join: Level::None, idle: 0 };
         assert_eq!(approvals_level(&none, false), Level::None);
         assert_eq!(approvals_level(&none, true), Level::Unlock, "a powerful row asks the unlock whatever the level");
-        let strict = Levels { approvals: Level::Passcode, code: Level::Passcode, join: Level::Passcode, idle: 0 };
-        assert_eq!(approvals_level(&strict, true), Level::Passcode);
-        assert_eq!(code_level(&strict, true), Level::Passcode);
+        let strict = Levels { approvals: Level::Unlock, code: Level::Unlock, join: Level::Unlock, idle: 0 };
+        assert_eq!(approvals_level(&strict, true), Level::Unlock);
+        assert_eq!(code_level(&strict, true), Level::Unlock);
         assert_eq!(code_level(&strict, false), Level::Unlock, "taking back only stops code");
         assert_eq!(code_level(&Levels { code: Level::None, ..none }, true), Level::Unlock);
-        assert_eq!(lowering_level(true), Level::Passcode, "with a passcode kept, lowering never passes on the unlock alone");
-        assert_eq!(lowering_level(false), Level::Unlock);
+        assert_eq!(LOWERING_LEVEL, Level::Unlock, "lowering always confirms, never a tap");
+    }
+
+    #[tokio::test]
+    async fn lowering_still_confirms_and_still_takes_a_signed_approval() {
+        // unlock → none is looser: a record saying it changes nothing here
+        let tap = Levels { approvals: Level::None, ..DEFAULTS };
+        assert!(loosens(DEFAULTS, tap));
+        assert_eq!(raise(DEFAULTS, &Asked { approvals: Some(Level::None), ..Asked::default() }), DEFAULTS);
+        // signed here: the gate asks what confirms here, and a press never stands in for it
+        let (p, s) = passcode_at(Some("246810"));
+        let e = pass(LOWERING_LEVEL, ConfirmWith::Unlock, &pin(&p, &s), None, true, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
+        assert_eq!(e.code, "unlock");
+        assert_eq!(pass(LOWERING_LEVEL, ConfirmWith::Pin, &pin(&p, &s), None, true, |_| async { Ok(false) }).await.unwrap_err().code, crate::pin::ASKS_PIN);
+        // signed elsewhere: only the person's own signed approval, dated after this device's last change
+        let me = Keys::generate();
+        let now = 1_800_000_000u64;
+        let kept = Kept { levels: DEFAULTS, since: now - 100 };
+        assert_eq!(adoptable(&approval(&me, &code_of(tap), now - 10, SECURITY_SUBJECT), &me.public_key(), &kept, now).unwrap(), tap);
+        assert!(adoptable(&approval(&Keys::generate(), &code_of(tap), now - 10, SECURITY_SUBJECT), &me.public_key(), &kept, now).is_err());
+    }
+
+    /// T-765: a device that had "PIN + unlock" (`passcode`) from an earlier build, in its own `levels.json` or from a
+    /// record or a signed lowering, confirms once, the way this device does: the unlock alone on a phone or laptop on its
+    /// fingerprint, the PIN alone on one that confirms with its PIN. Never a tap, never both, never an error.
+    #[tokio::test]
+    async fn a_legacy_pin_plus_unlock_level_confirms_once_the_way_this_device_does() {
+        let d = std::env::temp_dir().join(format!("parachute-levels-legacy-{}-{}", std::process::id(), nostr::secp256k1::rand::random::<u64>()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join(LEVELS_FILE);
+        std::fs::write(&file, br#"{"levels":{"approvals":"passcode","code":"passcode","join":"passcode","idle":5},"since":7}"#).unwrap();
+        let k = read_kept(&file).unwrap();
+        assert_eq!(k, Kept { levels: Levels { approvals: Level::Unlock, code: Level::Unlock, join: Level::Unlock, idle: 5 }, since: 7 });
+        // written back, it says the one word
+        assert!(serde_json::to_string(&k).unwrap().contains(r#""approvals":"unlock""#));
+        assert!(!serde_json::to_string(&k).unwrap().contains("passcode"));
+        // a record still saying it: nothing to raise (no write, no loop) on a device already confirming, and a device at
+        // a tap is raised to confirm, never left at it
+        let asked: Asked = serde_json::from_str(r#"{"approvals":"passcode","code":"passcode","join":"passcode"}"#).unwrap();
+        assert_eq!(asked, Asked { approvals: Some(Level::Unlock), code: Some(Level::Unlock), join: Some(Level::Unlock), idle: None });
+        assert_eq!(raise(k.levels, &asked), k.levels);
+        assert_eq!(raise(DEFAULTS, &asked), DEFAULTS);
+        assert_eq!(raise(Levels { approvals: Level::None, join: Level::None, ..DEFAULTS }, &asked), DEFAULTS);
+        // a lowering an earlier build signed with it: adopted as the level that confirms
+        let me = Keys::generate();
+        let now = 1_800_000_000u64;
+        let signed = approval(&me, "levels:v1:approvals=none,code=passcode,join=passcode,idle=0", now - 10, SECURITY_SUBJECT);
+        let adopted = adoptable(&signed, &me.public_key(), &Kept { levels: k.levels, since: now - 100 }, now).unwrap();
+        assert_eq!(adopted, Levels { approvals: Level::None, code: Level::Unlock, join: Level::Unlock, idle: 0 });
+
+        let (p, s) = passcode_at(Some("246810"));
+        for level in [approvals_level(&k.levels, false), code_level(&k.levels, true), k.levels.join, adopted.join] {
+            assert_eq!(level, Level::Unlock);
+            // fingerprint device (a PIN kept here too): the unlock alone, nothing typed
+            let unlocked = std::cell::Cell::new(false);
+            pass(level, ConfirmWith::Unlock, &pin(&p, &s), None, false, |_| yes(&unlocked)).await.unwrap();
+            assert!(unlocked.get(), "the device unlock confirms");
+            // never a tap: without the unlock it doesn't pass
+            assert_eq!(pass(level, ConfirmWith::Unlock, &pin(&p, &s), None, true, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err().code, "unlock");
+            // PIN device: the PIN alone, the device unlock never asked
+            let unlocked = std::cell::Cell::new(false);
+            assert_eq!(pass(level, ConfirmWith::Pin, &pin(&p, &s), None, true, |_| yes(&unlocked)).await.unwrap_err().code, crate::pin::ASKS_PIN);
+            pass(level, ConfirmWith::Pin, &pin(&p, &s), Some("246810"), false, |_| yes(&unlocked)).await.unwrap();
+            assert!(!unlocked.get(), "the device unlock was asked after the PIN");
+        }
     }
 
     #[test]
     fn an_unsigned_or_old_or_foreign_lowering_weakens_nothing() {
         let me = Keys::generate();
         let now = 1_800_000_000u64;
-        let kept = Kept { levels: Levels { idle: 5, join: Level::Passcode, ..DEFAULTS }, since: now - 100 };
-        let off = Levels { idle: 0, join: Level::Unlock, ..DEFAULTS };
+        let kept = Kept { levels: Levels { idle: 5, ..DEFAULTS }, since: now - 100 };
+        let off = Levels { idle: 0, join: Level::None, ..DEFAULTS };
         let good = approval(&me, &code_of(off), now - 10, SECURITY_SUBJECT);
         assert_eq!(adoptable(&good, &me.public_key(), &kept, now).unwrap(), off);
         // its levels edited after signing: the signature breaks
         let mut edited = good.clone();
-        edited.content = edited.content.replace("join=unlock", "join=none");
+        edited.content = edited.content.replace("approvals=unlock", "approvals=none");
         assert!(adoptable(&edited, &me.public_key(), &kept, now).is_err());
         // signed by someone else's key (a vault writer, an agent)
         let other = approval(&Keys::generate(), &code_of(off), now - 10, SECURITY_SUBJECT);
@@ -994,14 +1112,16 @@ mod tests {
     }
 
     #[test]
-    fn missing_levels_are_the_defaults_and_a_device_that_asked_a_passcode_keeps_asking_it() {
+    fn missing_levels_are_the_defaults_and_unreadable_is_an_error() {
         let d = std::env::temp_dir().join(format!("parachute-levels-read-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join(LEVELS_FILE);
         let _ = std::fs::remove_file(&p);
-        assert_eq!(read_kept(&p, false).unwrap().levels, DEFAULTS);
-        assert_eq!(read_kept(&p, true).unwrap().levels.code, Level::Passcode);
+        assert_eq!(read_kept(&p).unwrap().levels, DEFAULTS);
         std::fs::write(&p, b"not json").unwrap();
-        assert!(read_kept(&p, false).is_err(), "unreadable is an error, never the defaults");
+        assert!(read_kept(&p).is_err(), "unreadable is an error, never the defaults");
+        // an unknown word is unreadable too, never read as "none"
+        std::fs::write(&p, br#"{"levels":{"approvals":"pin","code":"unlock","join":"unlock","idle":0},"since":0}"#).unwrap();
+        assert!(read_kept(&p).is_err());
     }
 }

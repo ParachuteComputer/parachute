@@ -364,8 +364,8 @@ pub async fn pair_cancel(pairing: State<'_, PairState>, id: u64, codes_differ: b
 // ── Sending: this device has the key and gives it to another (Settings → Your key → Pair another device) ──
 //
 // The Uni app's "Pair a device", run here: this device shows a pairing link (a QR code), the other device scans or pastes
-// it and answers with an offer, both show a 6-digit code, the person checks they match, the device unlock (and this
-// device's passcode when it keeps one) passes, and only then is the key read from the store and sent, encrypted to the
+// it and answers with an offer, both show a 6-digit code, the person checks they match, what confirms here (the device
+// unlock, or with `Confirm with` the Parachute PIN, the PIN alone) passes, and only then is the key read from the store and sent, encrypted to the
 // other device, as a bare nsec (NIP-AB's own payload; pairing.rs's receiving side above takes it). The web side gets the
 // link, the code and how it went, never the key.
 
@@ -828,7 +828,7 @@ pub async fn pair_send_code(sending: State<'_, SendState>, id: u64) -> Result<St
     sending.code(id).await
 }
 
-/// The codes match: after this device's passcode (when it keeps one) and the device unlock, send the key. Returns the
+/// The codes match: after what confirms here (the device unlock, or the Parachute PIN alone), send the key. Returns the
 /// public key that went; the key itself never comes to the web side.
 #[tauri::command]
 pub async fn pair_send_confirm<R: Runtime>(

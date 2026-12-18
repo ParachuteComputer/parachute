@@ -11,8 +11,9 @@ import { checkCard, deliveryWrap, forgetWrap, replyWrap, secretRequest, sealPub 
 import { originOf, RESPONSE_HEADERS, type Service } from "../applet/services";
 import { personName } from "../applet/modules/vaults";
 import { fromB64, toB64 } from "./broker";
+import { PIN_GONE } from "./e2eKeys";
 import { programSession, ProgramRefused, type SignedProof } from "./programSignIn";
-import { DEFAULTS, codeOf, floored, raise, type Level, type Levels, type LevelsStatus } from "../shell/levelRules";
+import { DEFAULTS, codeOf, floored, levelOf, parseCode, raise, type Level, type Levels, type LevelsStatus } from "../shell/levelRules";
 
 export const E2E_SIGNER_MARK = "parachute-e2e-test-signer";
 
@@ -43,7 +44,8 @@ export function e2eNative(secretHex: string): Native {
   // confirms here (pin.rs: `confirm`, "unlock" or "pin"). The PIN's wrong-try waits are Rust's alone (cargo's tests).
   const LEVELS_KEPT = "parachute.e2e.levels";
   type KeptLevels = { levels: Levels; since: number; passcode: string | null; confirm?: "unlock" | "pin"; last: number | null; locked: boolean };
-  const kept = (): KeptLevels => { try { const k = JSON.parse(sessionStorage.getItem(LEVELS_KEPT) ?? "null") as KeptLevels | null; if (k) return k; } catch { /* fresh */ } return { levels: DEFAULTS, since: 0, passcode: null, last: Date.now(), locked: false }; };
+  // levels kept by an earlier build (or a test seeding them) may say `passcode`: read as unlock, as levels.rs reads them
+  const kept = (): KeptLevels => { try { const k = JSON.parse(sessionStorage.getItem(LEVELS_KEPT) ?? "null") as KeptLevels | null; if (k) return { ...k, levels: floored({ ...k.levels, approvals: levelOf(k.levels.approvals) ?? "unlock", code: levelOf(k.levels.code) ?? "unlock", join: levelOf(k.levels.join) ?? "unlock" }) }; } catch { /* fresh */ } return { levels: DEFAULTS, since: 0, passcode: null, last: Date.now(), locked: false }; };
   const confirmWith = () => kept().confirm ?? "unlock";
   const PIN_DIGITS = /^\d{6,32}$/;
   const PIN_TEXT_OK = /^(?!\s+$)[^\p{Cc}]{6,64}$/u;
@@ -54,7 +56,6 @@ export function e2eNative(secretHex: string): Native {
     if (passcode === null) throw { code: "passcode_unset", message: unset };
     if (typed !== passcode) throw { code: "passcode", message: typed == null ? "Your Parachute PIN is needed for this." : "That PIN isn't it." };
   };
-  const PIN_GONE = "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security.";
   const keep = (k: KeptLevels) => { try { sessionStorage.setItem(LEVELS_KEPT, JSON.stringify(k)); } catch { /* this page */ } };
   // the PIN as kept for the tab, read each time: two signers made at once for one page (native.ts) see the same one
   const pinNow = () => kept().passcode;
@@ -63,16 +64,17 @@ export function e2eNative(secretHex: string): Native {
   // `service:op` for an approve or join op, the card's id, "levels". (Trusting a key and the idle lock's own unlock
   // aren't kept here: levels.spec runs a paused clock.)
   const cancelled = new Map<string, number>();
-  /** The gate (levels.rs `gate`): locked refuses; with Confirm with the PIN, the PIN alone (no unlock); else the PIN
-   *  when the level asks it, then the unlock (the test's hook, `window.__parachuteE2EUnlock = "pass"`, else cancelled).
+  /** The gate (levels.rs `gate`): locked refuses; with Confirm with the PIN, the PIN alone (no unlock); else the unlock
+   *  alone, a PIN kept here never asked (the test's hook, `window.__parachuteE2EUnlock = "pass"`, else cancelled).
+   *  `pinFirst`: managing the PIN itself (levels.rs `pin_gate`): the PIN, then with the unlock the unlock.
    *  `what` goes on the test's list of unlocks asked; `key` is Rust's. */
   // level none shows nothing, so it passes only after a press on the shell's approval sheet (`pressed`), else the
   // typed refusal that opens it (levels.rs NEEDS_PRESS). No grace here (desktop has none)
-  const gate = (level: Level, typed: string | null | undefined, unlocks: string[] | null, what: string, key: string, pressed = false) => {
+  const gate = (level: Level | "pinFirst", typed: string | null | undefined, unlocks: string[] | null, what: string, key: string, pressed = false) => {
     if (idle(false).locked) throw { code: "locked", message: "Parachute is locked. Unlock it first." };
     if (level === "none") { if (!pressed) throw { code: "needs_press", message: "Press Approve on Parachute's sheet first." }; return; }
     if (confirmWith() === "pin") { checkPin(typed, PIN_GONE); return; }
-    if (level === "passcode") checkPin(typed);
+    if (level === "pinFirst") checkPin(typed);
     if (Date.now() - (cancelled.get(key) ?? -Infinity) < 5000) throw { code: "refused", message: "That was just cancelled. Try again in a moment." };
     unlocks?.push(what);
     if (unlockHook() !== "pass") { cancelled.set(key, Date.now()); throw { code: "unlock", message: "The device unlock was cancelled or failed." }; }
@@ -303,7 +305,6 @@ export function e2eNative(secretHex: string): Native {
       const hook = window as unknown as { __parachuteE2EApprove?: string; __parachuteE2EApprovals?: string[]; __parachuteE2EApprovalContents?: string[] };
       // Confirm with the PIN: the PIN alone, for approving and stopping alike; no unlock
       if (confirmWith() === "pin") checkPin(code, PIN_GONE);
-      else if (kept().levels.code === "passcode" && (JSON.parse(content) as { approved?: boolean }).approved) checkPin(code);
       (hook.__parachuteE2EApprovals ??= []).push(name);
       (hook.__parachuteE2EApprovalContents ??= []).push(content);
       if (confirmWith() !== "pin" && hook.__parachuteE2EApprove === "cancel") throw { code: "unlock", message: "The device unlock was cancelled or failed." };
@@ -316,7 +317,7 @@ export function e2eNative(secretHex: string): Native {
     async passcodeSet(old, next) {
       if (next !== null && !PIN_OK(next)) throw { code: "bad_request", message: "A Parachute PIN is 6 to 32 digits, or 6 to 64 characters." };
       if (next === null && confirmWith() === "pin") throw { code: "refused", message: "Actions here are confirmed with your Parachute PIN. Set Confirm with to this device's unlock first." };
-      gate(pinNow() !== null ? "passcode" : "unlock", old, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "your Parachute PIN", "passcode");
+      gate(pinNow() !== null ? "pinFirst" : "unlock", old, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "your Parachute PIN", "passcode");
       keep({ ...kept(), passcode: next });
     },
     // pin.rs pin_confirm_with
@@ -325,7 +326,7 @@ export function e2eNative(secretHex: string): Native {
       const passcode = pinNow();
       if (to === "pin" && passcode === null) throw { code: "refused", message: "First set a Parachute PIN of 6 characters or more." };
       if (to === "pin" && !PIN_OK(passcode!)) throw { code: "refused", message: "Change your PIN to one of 6 characters or more first." };
-      gate("passcode", code, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "confirm with", "confirm-with");
+      gate("pinFirst", code, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "confirm with", "confirm-with");
       keep({ ...kept(), confirm: to });
     },
     // pin.rs `pin_reset`: this device's recovery key (nsec1… or 64 hex) sets a new PIN; nothing else is asked
@@ -341,20 +342,21 @@ export function e2eNative(secretHex: string): Native {
     async levelsRaise(asked) { const k = kept(); const next = raise(k.levels, asked); return codeOf(next) === codeOf(k.levels) ? k.levels : setLevels(next, now()); },
     async levelsLower(content, d, code) {
       const c = JSON.parse(content) as { subject?: { applet?: string }; code?: string };
-      const m = /^levels:v1:approvals=(none|unlock|passcode),code=(unlock|passcode),join=(none|unlock|passcode),idle=(\d{1,4})$/.exec(c.code ?? "");
-      if (c.subject?.applet !== "security" || !m) throw { code: "bad_request", message: "That isn't a change of security levels." };
+      const next = parseCode(c.code ?? "");
+      if (c.subject?.applet !== "security" || !next) throw { code: "bad_request", message: "That isn't a change of security levels." };
       const hook = window as unknown as { __parachuteE2EUnlocks?: string[] };
-      gate(pinNow() !== null ? "passcode" : "unlock", code, (hook.__parachuteE2EUnlocks ??= []), "change your security", "levels");
+      // levels.rs LOWERING_LEVEL: what confirms here, a PIN kept on a device that confirms with its unlock never asked
+      gate("unlock", code, (hook.__parachuteE2EUnlocks ??= []), "change your security", "levels");
       const ev = finalizeEvent({ kind: 30479, created_at: now(), tags: [["d", d]], content }, sk) as SignedEvent;
-      setLevels({ approvals: m[1] as Level, code: m[2] as Level, join: m[3] as Level, idle: Number(m[4]) }, ev.created_at);
+      setLevels(next, ev.created_at);
       return ev;
     },
     async levelsAdopt(ev) {
       const c = JSON.parse(ev.content) as { subject?: { applet?: string }; code?: string; approved?: boolean };
-      const m = /^levels:v1:approvals=(none|unlock|passcode),code=(unlock|passcode),join=(none|unlock|passcode),idle=(\d{1,4})$/.exec(c.code ?? "");
-      if (ev.kind !== 30479 || ev.pubkey !== pubkey || !verifyEvent({ ...ev } as Parameters<typeof verifyEvent>[0]) || c.subject?.applet !== "security" || c.approved !== true || !m || ev.created_at <= kept().since)
+      const next = parseCode(c.code ?? "");
+      if (ev.kind !== 30479 || ev.pubkey !== pubkey || !verifyEvent({ ...ev } as Parameters<typeof verifyEvent>[0]) || c.subject?.applet !== "security" || c.approved !== true || !next || ev.created_at <= kept().since)
         throw { code: "refused", message: "That change of security levels doesn't count here." };
-      return setLevels({ approvals: m[1] as Level, code: m[2] as Level, join: m[3] as Level, idle: Number(m[4]) }, ev.created_at);
+      return setLevels(next, ev.created_at);
     },
     async idleTouch() { return idle(true); },
     async idleLockNow() {

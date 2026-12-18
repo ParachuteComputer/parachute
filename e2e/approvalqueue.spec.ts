@@ -122,7 +122,7 @@ test("with Confirm with the Parachute PIN, a card, Approve all and a powerful ca
   await page.addInitScript(([k, u]) => {
     if (window !== window.top) return;
     // this device keeps a PIN and confirms with it (pin.rs; e2eNative keeps both for the tab)
-    if (!sessionStorage.getItem("parachute.e2e.levels")) sessionStorage.setItem("parachute.e2e.levels", JSON.stringify({ levels: { approvals: "unlock", code: "unlock", join: "passcode", idle: 0 }, since: 0, passcode: "135790", confirm: "pin", last: Date.now(), locked: false }));
+    if (!sessionStorage.getItem("parachute.e2e.levels")) sessionStorage.setItem("parachute.e2e.levels", JSON.stringify({ levels: { approvals: "unlock", code: "unlock", join: "unlock", idle: 0 }, since: 0, passcode: "135790", confirm: "pin", last: Date.now(), locked: false }));
     Object.assign(window, { __parachuteE2EKey: k, __parachuteE2EApprovers: [{ name: "Uni", pubkey: u }], __parachuteE2EUnlock: "cancel" });
   }, [hex(aliceSk), getPublicKey(uniSk)] as const);
   const r = await record(hubState(), "create", {

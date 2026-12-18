@@ -4,7 +4,9 @@
 // and it is in the frame's bundle too.
 import { plain } from "../applet/contract";
 
-export type Level = "none" | "unlock" | "passcode";
+/** Whether an action confirms (`unlock`: what this device's Confirm with says, its unlock or the Parachute PIN alone) or
+ *  goes through with a tap (`none`). How it confirms is each device's own (`ConfirmWith`), never synced. */
+export type Level = "none" | "unlock";
 export type Levels = { approvals: Level; code: Level; join: Level; idle: number };
 /** What a record asks: a field left out leaves that one as it is. */
 export type Asked = Partial<Levels>;
@@ -15,8 +17,8 @@ export type ConfirmWith = "unlock" | "pin";
  *  when absent), so unlock/confirm prompts open the numeric keypad or full keyboard without leaking the PIN. */
 export type LevelsStatus = { levels: Levels; passcode: boolean; confirm: ConfirmWith; pin_short: boolean; pin_numeric?: boolean; locked: boolean; left_ms: number | null };
 
-export const LEVELS: readonly Level[] = ["none", "unlock", "passcode"];
-export const DEFAULTS: Levels = { approvals: "unlock", code: "unlock", join: "passcode", idle: 0 };
+export const LEVELS: readonly Level[] = ["none", "unlock"];
+export const DEFAULTS: Levels = { approvals: "unlock", code: "unlock", join: "unlock", idle: 0 };
 export const IDLE_MAX = 24 * 60;
 /** The idle locks Settings offers, in minutes (0: off). */
 export const IDLE_CHOICES = [0, 1, 5, 15, 60] as const;
@@ -24,7 +26,9 @@ export const SECURITY_SUBJECT = "security";
 
 const rank = (l: Level) => LEVELS.indexOf(l);
 const max = (a: Level, b: Level): Level => (rank(a) >= rank(b) ? a : b);
-const levelOf = (x: unknown): Level | undefined => (x === "none" || x === "unlock" || x === "passcode" ? x : undefined);
+/** A level's word as kept or sent. `passcode`, the "PIN + unlock" an earlier build wrote (records, levels kept, signed
+ *  lowerings), is the level that confirms: never a tap, never the PIN on top of the unlock (src-tauri/src/levels.rs). */
+export const levelOf = (x: unknown): Level | undefined => (x === "none" ? "none" : x === "unlock" || x === "passcode" ? "unlock" : undefined);
 const idleOf = (x: unknown): number | undefined => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? Math.min(x, IDLE_MAX) : undefined);
 
 /** A bundle record's `security`, read strictly: an unknown word is left out (it can't be read as "none"). The record's
@@ -72,4 +76,14 @@ export const fullOf = (asked: Asked): Levels => floored({ ...DEFAULTS, ...asked 
 /** The levels as an approval names them: the same text Rust reads back (`code_of`). */
 export const codeOf = (l: Levels) => `levels:v1:approvals=${l.approvals},code=${l.code},join=${l.join},idle=${l.idle}`;
 export const same = (a: Levels, b: Levels) => codeOf(a) === codeOf(b);
+/** The levels a lowering's approval names, read as Rust reads them (`parse_code`): an earlier build's `passcode` is
+ *  `unlock`; anything else malformed, or below the floor, is null. */
+export function parseCode(s: string): Levels | null {
+  const m = /^levels:v1:approvals=([a-z]+),code=([a-z]+),join=([a-z]+),idle=(\d{1,4})$/.exec(s);
+  if (!m) return null;
+  const approvals = levelOf(m[1]), code = levelOf(m[2]), join = levelOf(m[3]), idle = Number(m[4]);
+  if (!approvals || !code || !join) return null;
+  const l: Levels = { approvals, code, join, idle };
+  return same(floored(l), l) ? l : null;
+}
 

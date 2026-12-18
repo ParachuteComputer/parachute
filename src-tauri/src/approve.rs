@@ -37,15 +37,16 @@ pub fn check_content(content: &str, d: &str) -> Result<(), Refusal> {
 }
 
 /// Whether an approval's content is a change of security levels (levels.rs): its record is `security-<app id>` or its
-/// code names levels. `approval_sign` never signs one: that takes `levels_lower`'s gate (the PIN when kept).
+/// code names levels. `approval_sign` never signs one: that takes `levels_lower`'s gate and the signed change.
 pub fn is_security(content: &str) -> bool {
     let v: Value = serde_json::from_str(content).unwrap_or(Value::Null);
     v.pointer("/subject/record").and_then(Value::as_str).is_some_and(|r| r.starts_with(crate::levels::SECURITY_RECORD))
         || v.get("code").and_then(Value::as_str).is_some_and(|c| c.starts_with("levels:"))
 }
 
-/// Sign an approval (or a taking back) of an applet's exact code and asks: this device's level for approving code (the
-/// PIN, when it says so, then the device unlock; levels.rs), the unlock alone for a taking back.
+/// Sign an approval (or a taking back) of an applet's exact code and asks: this device's level for approving code (always
+/// what confirms here: the device unlock, or with `Confirm with` the PIN, the PIN alone; levels.rs), the same for a
+/// taking back.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn approval_sign<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, KeyringState>, levels: State<'_, crate::levels::LevelsState>, content: String, d: String, name: String, passcode: Option<String>) -> Result<Event, Refusal> {

@@ -36,8 +36,8 @@ export type RelayService = { id: string; kind: "nostr-relay"; url: string; publi
 /** A request whose JSON body's `field` is one of `ops` is signed with the approval key, and only with it; the everyday
  *  key signs only a JSON body whose `field` is a string not in `ops` (docs/design/KEYRING.md). */
 export type Approve = { field: string; ops: string[] };
-/** `join`: ops that ask to join a private network, signed as you only after this device's join level (the passcode
- *  and the unlock, by default: docs/design/KEYRING.md "Joining a network"). `methods`: the only methods it may send
+/** `join`: ops that ask to join a private network, signed as you only after this device's join level (what confirms
+ *  here, by default: docs/design/KEYRING.md "Joining a network"). `methods`: the only methods it may send
  *  (upper case, each once, sorted); absent, any of METHODS. */
 export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program; notify?: HttpNotify };
 export type Service = RelayService | HttpService;
@@ -358,7 +358,7 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
         : s.auth === "token" ? { text: s.methods ? `Use a token you give it for ${requests} to ${at}${under}` : `Use a token you give it for ${at}`, stress: true }
         : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });
-      if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → This device → Security asks for joining (your Parachute PIN and unlock, unless you changed it)`, stress: true });
+      if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → This device → Security asks for joining (its unlock or its Parachute PIN, unless you changed it to a tap)`, stress: true });
       if (s.notify) {
         const gw = hostWords({ kind: "http", url: s.notify.gateway });
         const says = s.notify.detail === "none" ? "only that something is new, no words" : s.notify.detail === "sender" ? "who it's from, no words of the message" : "who it's from and the first words";

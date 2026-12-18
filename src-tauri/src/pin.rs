@@ -64,7 +64,7 @@ fn hex(b: &[u8]) -> String {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ConfirmWith {
-    /// The device's own unlock (and the PIN first, where a level asks it).
+    /// The device's own unlock, alone: a PIN kept here is asked only to change it or to choose it here.
     #[default]
     Unlock,
     /// The Parachute PIN alone, every time.
@@ -484,8 +484,12 @@ pub async fn passcode_set<R: Runtime>(app: AppHandle<R>, ring: State<'_, Keyring
     if new.is_none() && confirm_with_at(&dir)? == ConfirmWith::Pin {
         return Err(no("refused", "Actions here are confirmed with your Parachute PIN. Set Confirm with to this device's unlock first."));
     }
-    let level = if had { Level::Passcode } else { Level::Unlock };
-    levels.gate(&app, level, old.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "passcode", "passcode", false, p, "Your Parachute PIN", "Change the Parachute PIN this device asks")).await?;
+    // changing or removing one asks it (then, with Confirm with the unlock, the unlock); the first one, what confirms here
+    if had {
+        levels.pin_gate(&app, old.as_ref().map(|p| p.as_str()), |p| ring.confirm(&app, "passcode", "passcode", false, p, "Your Parachute PIN", "Change the Parachute PIN this device asks")).await?;
+    } else {
+        levels.gate(&app, Level::Unlock, None, false, |p| ring.confirm(&app, "passcode", "passcode", false, p, "Your Parachute PIN", "Change the Parachute PIN this device asks")).await?;
+    }
     match new {
         None => remove(&path),
         Some(n) => {
@@ -525,7 +529,7 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
         ConfirmWith::Pin => "Confirm everything on this device with your Parachute PIN, never this device's unlock",
         ConfirmWith::Unlock => "Confirm everything on this device with this device's unlock again",
     };
-    levels.gate(&app, Level::Passcode, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "passcode", "confirm-with", false, p, "Confirm with", reason)).await?;
+    levels.pin_gate(&app, passcode.as_ref().map(|p| p.as_str()), |p| ring.confirm(&app, "passcode", "confirm-with", false, p, "Confirm with", reason)).await?;
     if with == ConfirmWith::Pin {
         match read(&path)? {
             // checked right, but not kept again keyed (the secure store didn't answer): say that, not "too short"
@@ -925,6 +929,36 @@ mod tests {
         assert!(keys.get(&app).await.unwrap().is_some());
         crate::key::key_forget(app.clone(), keys.clone(), ring.clone(), levels.clone(), Some("246810".into())).await.unwrap();
         assert!(keys.get(&app).await.unwrap().is_none());
+    }
+
+    /// T-765: a phone or laptop that set a PIN once (for Daylight's sake, or before) but confirms with its fingerprint:
+    /// nothing but managing the PIN asks it. Each gate goes straight to the device unlock (the mock has none to show, so
+    /// it fails with `unlock`): never `passcode` first, never the PIN and then the unlock.
+    #[tokio::test]
+    async fn a_pin_kept_on_a_device_that_confirms_with_its_unlock_is_asked_only_to_manage_it() {
+        let a = mock();
+        let (app, dir) = (a.0.handle().clone(), a.1.clone());
+        let k = with_key(&app).await;
+        let (ring, levels, keys, pins) = (app.state::<KeyringState>(), app.state::<LevelsState>(), app.state::<KeyState>(), app.state::<PinState>());
+        write(&dir.join(PIN_FILE), &pepper(), "246810", false).unwrap();
+        assert_eq!(confirm_with_at(&dir).unwrap(), ConfirmWith::Unlock);
+        // levels an earlier build kept, at its "PIN + unlock"
+        std::fs::write(dir.join("levels.json"), br#"{"levels":{"approvals":"passcode","code":"passcode","join":"passcode","idle":0},"since":1}"#).unwrap();
+        let st = crate::levels::levels_status(app.clone(), levels.clone()).await.unwrap();
+        assert_eq!((st.levels.approvals, st.levels.code, st.levels.join), (Level::Unlock, Level::Unlock, Level::Unlock));
+        // removing the key, trusting a key, the approval key: the device unlock alone
+        assert_eq!(crate::key::key_forget(app.clone(), keys.clone(), ring.clone(), levels.clone(), None).await.unwrap_err().code, "unlock");
+        let key = Keys::generate().public_key().to_hex();
+        assert_eq!(crate::keyring::approvers_add(app.clone(), ring.clone(), levels.clone(), "Uni".into(), key, None).await.unwrap_err().code, "unlock");
+        // a less careful setting, signed: the device unlock alone, and still asked (never a tap)
+        let content = serde_json::json!({ "v": 1, "subject": { "hub": "https://hub.example", "vault": "home", "record": "security-start", "applet": "security" }, "n": 5, "approved": true, "code": "levels:v1:approvals=none,code=unlock,join=unlock,idle=0", "scope": "" }).to_string();
+        let d = "https://hub.example|home|security-start".to_string();
+        let e = crate::levels::levels_lower(app.clone(), keys.clone(), ring.clone(), levels.clone(), content, d, None).await.unwrap_err();
+        assert_eq!(e.code, "unlock", "{}", e.message);
+        assert_eq!(crate::levels::levels_status(app.clone(), levels.clone()).await.unwrap().levels.approvals, Level::Unlock, "nothing lowered without it");
+        // changing the PIN itself still asks it first
+        assert_eq!(passcode_set(app.clone(), ring.clone(), levels.clone(), pins.clone(), None, Some("135790".into())).await.unwrap_err().code, ASKS_PIN);
+        let _ = k;
     }
 
     #[tokio::test]

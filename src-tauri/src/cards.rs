@@ -190,8 +190,8 @@ pub async fn svc_card_answer<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyS
     let mut graced = false;
     let mut summary = String::new();
     if decision == Decision::Approve {
-        // the device unlock, in the shell's words from the checked card (with the passcode first when this device's
-        // level says so); a grace only for routine rows, and only for the applet that earned it
+        // what confirms here (the device unlock, in the shell's words from the checked card; or with `Confirm with` the
+        // Parachute PIN, the PIN alone); a grace only for routine rows, and only for the applet that earned it
         let seal = seal_key(&r.approval).map_err(refused)?;
         let answers = Answers::load(&r.dir).map_err(refused)?;
         let v = view(&r.ev, &r.trusted, &seal, &answers, now());

@@ -19,20 +19,22 @@ import PinReset from "./PinReset";
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
 const cancelled = (e: unknown) => Boolean(e && typeof e === "object" && "code" in e && (e as { code: unknown }).code === PIN_CANCELLED);
 
-/** What a level asks, in words: `pin` with Confirm with the PIN. */
-const asksOf = (l: Level, pin: boolean) => (l === "none" ? "a tap" : pin ? "your Parachute PIN" : l === "unlock" ? "your unlock" : "your Parachute PIN, then your unlock");
+/** What a level asks, in words: `pin` with Confirm with the PIN. One thing, never two: how this device confirms is its
+ *  own (Confirm with); the levels, synced, say only whether an action confirms (T-765). */
+const asksOf = (l: Level, pin: boolean) => (l === "none" ? "a tap" : pin ? "your Parachute PIN" : "your unlock");
 
+/** `choices`: what the row offers; none for approving code, which always confirms (shown as a plain line). */
 type Row = { key: "approvals" | "code" | "join"; label: string; note: (l: Level, pin: boolean) => string; choices: Level[] };
 const ROWS: Row[] = [
-  { key: "approvals", label: "Approval cards", choices: ["none", "unlock", "passcode"],
+  { key: "approvals", label: "Approval cards", choices: ["none", "unlock"],
     note: (l, pin) => l === "none"
       ? `Your agent's routine approval cards go through with a tap. Powerful ones still ask ${asksOf("unlock", pin)}.`
       : l === "unlock" && !pin
         ? "Your agent's approval cards ask your unlock. After one, routine cards in that applet go through for 5 minutes, until the screen locks."
         : `Your agent's approval cards ask ${asksOf(l, pin)}, every time.` },
-  { key: "code", label: "Approving an applet's code", choices: ["unlock", "passcode"],
+  { key: "code", label: "Approving an applet's code", choices: [],
     note: (l, pin) => `New or changed applet code asks ${asksOf(l, pin)}${pin ? ", every time" : ""}.` },
-  { key: "join", label: "Joining a network", choices: ["none", "unlock", "passcode"],
+  { key: "join", label: "Joining a network", choices: ["none", "unlock"],
     note: (l, pin) => `Joining a private network asks ${asksOf(l, pin)}; your key signs the request.` },
 ];
 const CONFIRM: { c: ConfirmWith; label: string }[] = [{ c: "unlock", label: "This device's unlock" }, { c: "pin", label: "Parachute PIN" }];
@@ -40,7 +42,8 @@ const CONFIRM: { c: ConfirmWith; label: string }[] = [{ c: "unlock", label: "Thi
 const joinList = (items: string[]) => (items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
 /** What asks for the PIN kept here now, in words, and how to try it: the Lock after row says whether Parachute locks by
- *  itself, and Lock now tries it at once (with Confirm with the PIN; otherwise the lock opens with the device unlock). */
+ *  itself, and Lock now tries it at once (with Confirm with the PIN; otherwise the lock opens with the device unlock).
+ *  With Confirm with this device's unlock, nothing routine asks it: only changing it, removing it, or choosing it. */
 function pinWhereWords(status: LevelsStatus, showJoin: boolean): { asks: string; lock: string } {
   const cur = status.levels;
   const gates: string[] = [];
@@ -53,12 +56,8 @@ function pinWhereWords(status: LevelsStatus, showJoin: boolean): { asks: string;
       lock: cur.idle === 0 ? "Lock after is Off, so Parachute doesn't lock by itself. Lock now tries your PIN." : "Lock now tries your PIN.",
     };
   }
-  if (cur.approvals === "passcode") gates.push("approval cards");
-  if (cur.code === "passcode") gates.push("applet code");
-  if (showJoin && cur.join === "passcode") gates.push("joining a network");
-  gates.push("your key (Back up, Pair, Remove)", "a less careful setting");
   return {
-    asks: `Asks for this PIN: ${joinList(gates)}.`,
+    asks: "Asks for this PIN: only changing it, removing it, or choosing it under Confirm with.",
     lock: `${cur.idle === 0 ? "Lock after is Off. " : ""}The lock opens with this device's unlock; choose Parachute PIN above to open it with this PIN.`,
   };
 }
@@ -82,8 +81,10 @@ export default function SecuritySettings({ join }: { join: boolean }) {
   const cur = status.levels;
   const pin = status.confirm === "pin";
   const words = levelWords(status.confirm);
-  // what a looser change, or a change of Confirm with, asks here (levels.rs `lowering_level`, pin.rs)
-  const asks = pin ? "your PIN" : status.passcode ? "your PIN, then your unlock" : "your unlock";
+  // what a looser change asks here (levels.rs `LOWERING_LEVEL`: what confirms here, one thing)
+  const asks = pin ? "your PIN" : "your unlock";
+  // confirming with a PIN kept here: the PIN sheet says what changes and asks it; else the line below, then the unlock
+  const pinSheet = pin && status.passcode;
 
   const say = () => { setError(null); setDone(null); };
   const run = (f: () => Promise<unknown>, ok: string) => { say(); f().then(() => { setDone(ok); void refresh(native); levelsChanged(); }, (e: unknown) => { if (!cancelled(e)) setError(said(e)); void refresh(native); }); };
@@ -106,8 +107,8 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       run(async () => { await native.levelsRaise(l); levelsChanged(); await changeSecurity(l).catch(() => undefined); }, "Kept. Your other devices follow when they read your settings.");
       return;
     }
-    if (!status.passcode) { setPending(l); return; }
-    // with a PIN kept: the PIN sheet itself says what changes, and asks it
+    if (!pinSheet) { setPending(l); return; }
+    // with the PIN: the PIN sheet itself says what changes, and asks it
     setPending(l);
     run(async () => {
       try {
@@ -138,8 +139,6 @@ export default function SecuritySettings({ join }: { join: boolean }) {
   const shown = pending ?? cur;
   const showJoin = join || cur.join !== DEFAULTS.join || (!!pending && pending.join !== DEFAULTS.join);
   const rows = showJoin ? ROWS : ROWS.filter((r) => r.key !== "join");
-  // with the PIN, the two levels that confirm ask the same: one choice, pressed for either
-  const choicesOf = (r: Row) => (pin ? r.choices.filter((c) => c !== (shown[r.key] === "passcode" ? "unlock" : "passcode")) : r.choices);
   const canLock = (status.passcode || cur.idle > 0) && !(pin && !status.passcode);
   const pinStatus = !status.passcode
     ? (pin ? "Not kept here" : "Not set")
@@ -150,7 +149,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       ? "6 or more digits, or letters and numbers, of your own: not this device's screen lock. Choose Parachute PIN above to confirm with it."
       : status.pin_short
         ? "Change it to one of 6 or more characters so it can confirm on its own."
-        : pin ? "It confirms everything on this device." : "Asked where a choice above says PIN. To confirm everything with it, choose Parachute PIN above.";
+        : pin ? "It confirms everything on this device." : "Not asked while this device confirms with its own unlock. To confirm everything with it, choose Parachute PIN above.";
   const pinWhere = status.passcode && !status.pin_short ? pinWhereWords(status, showJoin) : null;
   const sheetDone = (msg: string) => { setSheet(null); setDone(msg); void refresh(native); levelsChanged(); };
   return (
@@ -173,15 +172,15 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       </div>
       {rows.map((r) => (
         <div className="levels-row" key={r.key}>
-          <div className="levels-label"><span>{r.label}</span><span className="small quiet">{r.note(shown[r.key], pin)}{shown[r.key] === "passcode" && !status.passcode ? " Needs a Parachute PIN: set one below." : ""}</span></div>
-          {pin && r.key === "code"
-            ? <span className="levels-always" role="group" aria-label={r.label}>Always Parachute PIN</span>
+          <div className="levels-label"><span>{r.label}</span><span className="small quiet">{r.note(shown[r.key], pin)}</span></div>
+          {!r.choices.length
+            ? <span className="levels-always" role="group" aria-label={r.label}>{pin ? "Always Parachute PIN" : "Always unlock"}</span>
             : <span className="levels-choices" role="group" aria-label={r.label}>
-              {choicesOf(r).map((c) => <button key={c} type="button" aria-pressed={shown[r.key] === c} onClick={() => choose({ ...cur, [r.key]: c })}>{words[c]}</button>)}
+              {r.choices.map((c) => <button key={c} type="button" aria-pressed={shown[r.key] === c} onClick={() => choose({ ...cur, [r.key]: c })}>{words[c]}</button>)}
             </span>}
         </div>
       ))}
-      {pending && !status.passcode && <form className="levels-confirm" onSubmit={(e) => { e.preventDefault(); run(lowerCall(pending, null), LOWERED); }}>
+      {pending && !pinSheet && <form className="levels-confirm" onSubmit={(e) => { e.preventDefault(); run(lowerCall(pending, null), LOWERED); }}>
         <span className="small"><strong>Less careful: {lessCareful(pending)}.</strong> Asks {asks}, and is signed for your other devices.</span>
         <span className="row-buttons">
           <button type="submit" className="primary">Change</button>

@@ -2,15 +2,15 @@
 //! stays in the shell: kept in the platform's secure storage (Android Keystore through `KeyPlugin.kt`, the desktop's
 //! keyring), held in memory here, and used only here: to sign the hub's sign-in (door.rs), and to sign and seal for an
 //! allowed applet's services (services.rs). One command hands its secret to the web side, and only to the app's own
-//! screens: `key_backup`, the person's recovery key, shown when they ask for it, after the device unlock (and this
-//! device's Parachute PIN when it keeps one), except right after it was made here. Applets never reach any of these commands:
+//! screens: `key_backup`, the person's recovery key, shown when they ask for it, after what confirms on this device (its
+//! unlock, or with `Confirm with` the Parachute PIN, the PIN alone), except right after it was made here. Applets never reach any of these commands:
 //! they have no Tauri bridge, and capabilities/app.json grants them to the main window's own origin alone.
 
 use nostr::nips::nip19::ToBech32;
 use nostr::Keys;
 use serde::Serialize;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Runtime, State};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -183,7 +183,8 @@ pub const NOT_PUBLIC: &str = "That's your public key, which anyone may see. Past
 pub const NOT_RECOVERY: &str = "That isn't a recovery key. Check you copied all of it.";
 
 /// The person's recovery key, for them to keep: the app's own Settings and its backup step after Make your key.
-/// Asks this device's Parachute PIN (when it keeps one), then the device unlock, never covered by an earlier unlock. Only the
+/// Asks what confirms here (the device unlock, never covered by an earlier unlock; with `Confirm with` the PIN, the PIN
+/// alone). Only the
 /// backup step itself (`step`) of a key made here under `FRESH` ago shows it without asking: Settings' Back up always
 /// asks. Refused while Parachute is idle-locked.
 #[tauri::command]
@@ -216,6 +217,7 @@ pub async fn key_backup<R: Runtime>(
 pub async fn screen_private<R: Runtime>(app: AppHandle<R>, on: bool) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
+        use tauri::Manager;
         let h = app.try_state::<crate::android::UnlockPluginHandle<R>>().map(|h| h.0.clone()).ok_or_else(|| "The screen can't be made private yet.".to_string())?;
         h.run_mobile_plugin_async::<serde_json::Value>("screenPrivate", serde_json::json!({ "on": on }))
             .await
@@ -239,8 +241,9 @@ pub struct Unlock {
 }
 
 /// The gate before the secret key leaves the shell's keeping (Back up your key shows it; Pair another device sends it):
-/// refused while Parachute is idle-locked; this device's Parachute PIN when it keeps one; then the device unlock, never
-/// covered by an earlier unlock (with `Confirm with` the PIN, the PIN alone: levels.rs `pass`).
+/// refused while Parachute is idle-locked; then what confirms here: the device unlock, never covered by an earlier
+/// unlock, or with `Confirm with` the PIN, the PIN alone (levels.rs `pass`). A PIN kept on a device that confirms with
+/// its unlock isn't asked (T-765).
 pub async fn secret_gate<R: Runtime>(
     app: &AppHandle<R>,
     ring: &crate::keyring::KeyringState,
@@ -251,10 +254,8 @@ pub async fn secret_gate<R: Runtime>(
     if levels.locked(app).await? {
         return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
     }
-    let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
-    let level = if crate::pin::kept(&dir.join(crate::pin::PIN_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
     levels
-        .gate(app, level, passcode, false, |p| ring.confirm(app, ask.subject, ask.subject, false, p, ask.title, &ask.reason))
+        .gate(app, crate::levels::Level::Unlock, passcode, false, |p| ring.confirm(app, ask.subject, ask.subject, false, p, ask.title, &ask.reason))
         .await
         // the unlock's own words are for approvals ("nothing was sent"): say what didn't happen here
         .map(|_| ())
@@ -267,8 +268,8 @@ const CANCELLED: [&str; 2] = ["The device unlock was cancelled or failed.", "Can
 /// The unlock's subject for showing the recovery key: never an applet's, so its grace covers no applet's card.
 const BACKUP_SUBJECT: &str = "key-backup";
 
-/// Remove the key from this device: what confirms an action here first (this device's Parachute PIN when it keeps one,
-/// then the device unlock; with `Confirm with` the PIN, the PIN alone), as showing it does. A key not backed up is gone
+/// Remove the key from this device: what confirms an action here first (the device unlock; with `Confirm with` the
+/// PIN, the PIN alone), as showing it does. A key not backed up is gone
 /// for good with it.
 #[tauri::command]
 pub async fn key_forget<R: Runtime>(
