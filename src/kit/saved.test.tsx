@@ -1,6 +1,6 @@
 // useSaved (src/kit/parts.tsx): a set is kept on the device at once, a (was) => … set starts from what is kept (two
-// views of one key don't undo each other), and a kit that can't keep it (the web kit with storage full or off) still
-// holds every change for this visit.
+// views of one key don't undo each other), and a view whose kit can't keep it (the web kit with storage full or off)
+// still holds every change for this visit.
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,7 +19,6 @@ beforeEach(() => {
 afterEach(() => { cleanup(); delete (globalThis as unknown as { parachute?: unknown }).parachute; });
 
 type Set = (next: string[] | ((was: string[]) => string[])) => void;
-// (each test its own key: what a kit couldn't keep is held for the visit, the module's life)
 let key = "";
 function View({ on }: { on: (s: Set, v: string[]) => void }) {
   const [v, set] = useSaved<string[]>(key, []);
@@ -55,17 +54,20 @@ describe("useSaved", () => {
     expect(container.textContent).toBe("A,B");
   });
 
-  it("a kit that can't keep it, two views: neither undoes the other; once it keeps again, the kit leads", () => {
+  it("a kit that can't keep it, then keeps again: a forgotten value holds meanwhile, then the kit leads", () => {
+    let a!: Set, shown: string[] = [];
+    render(<View on={(s, v) => { a = s; shown = v; }} />);
+    act(() => { a(["A"]); });
     full = true;
-    let a!: Set, b!: Set;
-    render(<><View on={(s) => { a = s; }} /><View on={(s) => { b = s; }} /></>);
-    act(() => { a((was) => [...was, "A"]); });
-    act(() => { b((was) => [...was, "B"]); });
+    act(() => { a([]); });
+    act(() => { a((was) => [...was, "B"]); });
+    expect(shown).toEqual(["B"]);
+    expect(store.get(key)).toEqual(["A"]);
     full = false;
     act(() => { a((was) => [...was, "C"]); });
-    expect(store.get(key)).toEqual(["A", "B", "C"]);
+    expect(store.get(key)).toEqual(["B", "C"]);
     store.set(key, ["elsewhere"]);
-    act(() => { b((was) => [...was, "D"]); });
+    act(() => { a((was) => [...was, "D"]); });
     expect(store.get(key)).toEqual(["elsewhere", "D"]);
   });
 });

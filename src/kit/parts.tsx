@@ -278,9 +278,6 @@ export function Empty({ children }: { children?: ReactNode }) {
 type SavedKit = { saved?: { get(key: string): unknown; set(key: string, value: unknown): void } };
 const savedKit = () => (globalThis as unknown as { parachute?: SavedKit }).parachute?.saved;
 
-/** What a kit couldn't keep this visit (the web kit with storage full or off), by key: every view of the key holds it. */
-const unkeptThisVisit = new Map<string, unknown>();
-
 /**
  * useState that the app keeps on this device: a draft, the tab it was on, the item open. What it holds comes back when
  * the applet starts again, after it was hidden, unloaded, the app closed or the phone restarted. Setting it back to
@@ -288,27 +285,27 @@ const unkeptThisVisit = new Map<string, unknown>();
  *   const [draft, setDraft] = useSaved("draft", "");
  */
 export function useSaved<T>(key: string, initial: T): [T, (next: T | ((was: T) => T)) => void] {
-  const read = (k: string): T => {
-    if (unkeptThisVisit.has(k)) return unkeptThisVisit.get(k) as T;
-    const kept = savedKit()?.get(k); return kept === null || kept === undefined ? initial : (kept as T);
-  };
+  const read = (k: string): T => { const kept = savedKit()?.get(k); return kept === null || kept === undefined ? initial : (kept as T); };
   const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: read(key) }));
   // another key (the draft of another room): what that one holds
   const value = state.key === key ? state.value : read(key);
   if (state.key !== key) setState({ key, value });
   const initialText = JSON.stringify(initial);
+  // this view's last value the kit didn't keep (the web kit with storage full or off): it goes on from it until a write
+  // holds
+  const unkept = useRef<{ key: string; value: T } | null>(null);
   // (written to the device here, not in a React updater: a set from a view already closed, a save that finished after
   // Back, is kept too. A `(was) => …` starts from what is kept, which another view of the same key may have set)
   const set = useCallback((next: T | ((was: T) => T)) => {
     const kit = savedKit();
     const f = (was: T): T => (typeof next === "function" ? (next as (w: T) => T)(was) : next);
-    if (!kit) { setState((s) => ({ key, value: f(s.key === key ? s.value : initial) })); return; }
-    const v = f(read(key));
+    if (!kit) { setState((s) => ({ key, value: f(s.key === key ? s.value : read(key)) })); return; }
+    const v = f(unkept.current?.key === key ? unkept.current.value : read(key));
     const keep = JSON.stringify(v) === initialText ? null : v;
     kit.set(key, keep);
     const back = kit.get(key);
-    if (keep === null ? back === null || back === undefined : back === keep || JSON.stringify(back) === JSON.stringify(keep)) unkeptThisVisit.delete(key);
-    else unkeptThisVisit.set(key, v);
+    const held = keep === null ? back === null || back === undefined : back === keep || JSON.stringify(back) === JSON.stringify(keep);
+    unkept.current = held ? null : { key, value: v };
     setState({ key, value: v });
   }, [key, initialText]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, set];
