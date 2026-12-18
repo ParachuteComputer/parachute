@@ -42,6 +42,18 @@ describe("transpile", () => {
     expect(c.ok).toBe(false);
     if (!c.ok) expect(c.error).not.toContain("\n");
   });
+  it("the compiler is in the app's bundle, never a chunk fetched later (offline it white-screened, T-679 NEW-1)", () => {
+    const src = readFileSync(`${process.cwd()}/src/applet/code.ts`, "utf8");
+    expect(src).toMatch(/^import \{[^}]*\btransform\b[^}]*\} from "sucrase";$/m);
+    expect(src).not.toMatch(/import\(\s*["']sucrase["']\s*\)/);
+  });
+  it("a failed compile resolves with why, and isn't cached", async () => {
+    const mem = new Mem();
+    const cache = createCompileCache(mem);
+    const bad = await prepare(`export default function App() { return <p>; }`, "tsx", cache);
+    expect(bad.compiled?.ok).toBe(false);
+    expect(mem.getItem(COMPILED_KEY)).toBeNull();
+  });
 });
 
 describe("prepare: one transpile per code hash", () => {

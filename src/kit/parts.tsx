@@ -11,7 +11,7 @@
 //   Field   a line to write on, with one action (Enter does it too)
 //   Empty   what shows when there is nothing yet: a sprig and a line
 //   Note    in parts-note.tsx: a note's text drawn by surface-render, rich notes included (a heavier bundle)
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import "./parts.css";
 
@@ -326,14 +326,24 @@ export function useSaved<T>(key: string, initial: T): [T, (next: T | ((was: T) =
   // another key (the draft of another room): what that one holds
   const value = state.key === key ? state.value : read(key);
   if (state.key !== key) setState({ key, value });
-  const setValue = (f: (was: T) => T) => setState((s) => ({ key, value: f(s.key === key ? s.value : read(key)) }));
   const initialText = JSON.stringify(initial);
+  // this view's value as it goes, and whether it is still open
+  const mine = useRef<{ key: string; value: T }>({ key, value });
+  if (mine.current.key !== key) mine.current = { key, value };
+  const open = useRef(false);
+  useLayoutEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  // (written to the device here, not in a React updater, which a view already closed runs only sometimes: a set from
+  // it, a save that finished after Back, is kept every time. A `(was) => …` starts from this view's value; from a view
+  // already closed, from what is kept, which a newer view may have set)
   const set = useCallback((next: T | ((was: T) => T)) => {
-    setValue((was) => {
-      const v = typeof next === "function" ? (next as (w: T) => T)(was) : next;
-      savedKit()?.set(key, JSON.stringify(v) === initialText ? null : v);
-      return v;
-    });
+    // (a set for a key this view has since left, the draft of a room it was on: kept, and this view as it is)
+    const left = mine.current.key !== key;
+    const was = open.current && !left ? mine.current.value : read(key);
+    const v = typeof next === "function" ? (next as (w: T) => T)(was) : next;
+    savedKit()?.set(key, JSON.stringify(v) === initialText ? null : v);
+    if (left) return;
+    mine.current = { key, value: v };
+    setState({ key, value: v });
   }, [key, initialText]); // eslint-disable-line react-hooks/exhaustive-deps
   return [value, set];
 }

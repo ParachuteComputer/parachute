@@ -1,7 +1,7 @@
 // Conflict Compare screen (T-679 §3.5): shown when an offline edit was saved as an offline copy because the original
 // note changed meanwhile. Displays both versions clearly (with an LCS line diff and side-by-side option) and the three
 // resolution actions: Keep mine, Use theirs, Keep both.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useNavigate, useParams } from "react-router";
 import { VaultConflictError, type Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
@@ -9,11 +9,80 @@ import { useVault } from "../vault/hooks";
 import { clientFor } from "../vault/client";
 import { bodyRev } from "../vault/bodyRev";
 import { diffLines } from "../vault/diff";
+import { fieldLabel, fieldText, isUploadField } from "../vault/fields";
 import { noteHref, titleOf } from "../vault/notes";
 import { resolveConflictItem } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
 import type { OutboxItem } from "../vault/outbox/types";
 import { when } from "../kit/when";
+
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isUnset = (v: unknown): boolean => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+
+function sameFieldValue(a: unknown, b: unknown): boolean {
+  if (isUnset(a) && isUnset(b)) return true;
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameFieldValue(x, b[i]));
+  if (isPlain(a) && isPlain(b)) {
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameFieldValue(a[k], b[k]));
+  }
+  return false;
+}
+
+/** A field's value as the Fields box shows it: the shell's upload bookkeeping by its files' names, never its raw JSON. */
+const shown = (name: string, v: unknown): string => {
+  if (!isUploadField(name, v)) return fieldText(v);
+  const files = (Array.isArray(v) ? v : [v]) as { name: string }[];
+  return `attachments: ${files.map((f) => f.name).join(", ")}`;
+};
+
+export type FieldDiff = {
+  name: string;
+  label: string;
+  theirs: string;
+  mine: string;
+  kind: "added" | "removed" | "changed";
+};
+
+/** Differing fields between the current note (`theirsMeta`) and the queued offline field changes (`mineFields`).
+ *  Identical values and untouched fields are omitted so the comparison stays calm and uncluttered. */
+export function diffFields(theirsMeta: unknown, mineFields: unknown): FieldDiff[] {
+  if (!isPlain(mineFields)) return [];
+  const theirs = isPlain(theirsMeta) ? theirsMeta : {};
+  const out: FieldDiff[] = [];
+  for (const [name, mineVal] of Object.entries(mineFields)) {
+    if (name === "offline_copy_of") continue;
+    const theirsVal = theirs[name];
+    // a value that reads the same either side (3 and "3", true and "yes": the editor's inputs give their own types) isn't
+    // a change the person could see or mean
+    if (sameFieldValue(theirsVal, mineVal) || shown(name, theirsVal) === shown(name, mineVal)) continue;
+    const theirsEmpty = isUnset(theirsVal);
+    const mineEmpty = isUnset(mineVal);
+    const kind: FieldDiff["kind"] = theirsEmpty && !mineEmpty ? "added" : !theirsEmpty && mineEmpty ? "removed" : "changed";
+    out.push({
+      name,
+      label: fieldLabel(name),
+      theirs: theirsEmpty ? "–" : shown(name, theirsVal),
+      mine: mineEmpty ? "(removed)" : shown(name, mineVal),
+      kind,
+    });
+  }
+  return out;
+}
+
+const ACTION_BTN_STYLE: CSSProperties = { minHeight: 44, padding: "10px 18px" };
+const tabStyle = (active: boolean): CSSProperties => ({
+  minHeight: 44,
+  padding: "0 16px",
+  border: 0,
+  borderRadius: "var(--radius-seg-inner)",
+  background: active ? "var(--seg-active-bg)" : "transparent",
+  color: active ? "var(--seg-active-ink)" : "var(--ink-muted)",
+  font: `${active ? 600 : 500} var(--fs-small)/1 var(--sans)`,
+  boxShadow: active ? "var(--shadow-seg), inset 0 0 0 1px var(--line)" : "none",
+  cursor: "pointer",
+});
 
 const isNotFound = (e: unknown) => {
   const err = e as { status?: unknown; name?: unknown; message?: unknown } | null;
@@ -90,6 +159,7 @@ export default function ConflictCompare() {
   const hasMine = mine !== null || typeof item?.payload.body === "string";
   const diff = useMemo(() => diffLines(theirsBody, mineBody), [theirsBody, mineBody]);
   const sameBody = theirsBody === mineBody;
+  const fieldDiffs = useMemo(() => diffFields(theirs?.metadata, item?.payload.fields), [theirs?.metadata, item?.payload.fields]);
 
   const doneToNote = () => {
     if (rec && theirs) nav(noteHref(rec.key, theirs.id), { replace: true });
@@ -180,7 +250,7 @@ export default function ConflictCompare() {
       {loadState === "error" && (
         <div className="error" role="alert">
           <p>{error}</p>
-          {item?.copy && <button type="button" className="secondary" onClick={() => void loadNotes(item)}>Try again</button>}
+          {item?.copy && <button type="button" className="secondary" style={ACTION_BTN_STYLE} onClick={() => void loadNotes(item)}>Try again</button>}
         </div>
       )}
       {loadState === "ready" && theirs && item?.copy && (
@@ -193,10 +263,92 @@ export default function ConflictCompare() {
             <span><strong>Your offline edit</strong> · written {when.short(Date.parse(item.madeAt))}</span>
           </div>
 
-          <div className="conflict-view-toggle" role="tablist" aria-label="Comparison view">
-            <button type="button" role="tab" aria-selected={view === "diff"} className={view === "diff" ? "secondary" : "quiet-button"} onClick={() => setView("diff")}>Changes</button>
-            <button type="button" role="tab" aria-selected={view === "sides"} className={view === "sides" ? "secondary" : "quiet-button"} onClick={() => setView("sides")}>Both versions</button>
+          <div
+            className="conflict-view-toggle"
+            role="tablist"
+            aria-label="Comparison view"
+            style={{
+              display: "inline-flex",
+              gap: 2,
+              padding: 3,
+              border: "var(--border-w) solid var(--field-border)",
+              borderRadius: "var(--radius-seg)",
+              background: "var(--fill)",
+            }}
+          >
+            <button type="button" role="tab" aria-selected={view === "diff"} style={tabStyle(view === "diff")} onClick={() => setView("diff")}>Changes</button>
+            <button type="button" role="tab" aria-selected={view === "sides"} style={tabStyle(view === "sides")} onClick={() => setView("sides")}>Both versions</button>
           </div>
+
+          {fieldDiffs.length > 0 && (
+            <section
+              className="conflict-fields"
+              aria-label="Field differences"
+              style={{
+                margin: "0 0 14px",
+                padding: "10px 12px",
+                border: "var(--border-w) solid var(--card-border)",
+                borderRadius: "var(--radius-input)",
+                background: "var(--surface)",
+              }}
+            >
+              <h3 style={{ margin: "0 0 8px", font: "600 var(--fs-small)/1.3 var(--sans)", color: "var(--ink)" }}>
+                Fields
+              </h3>
+              <dl style={{ margin: 0, display: "grid", gap: "8px" }}>
+                {fieldDiffs.map((f) => (
+                  <div
+                    key={f.name}
+                    style={{
+                      display: "grid",
+                      gap: "3px",
+                      paddingTop: "6px",
+                      borderTop: "var(--divider-w) solid var(--line)",
+                    }}
+                  >
+                    <dt style={{ font: "600 var(--fs-label)/1.25 var(--sans)", color: "var(--ink-muted)" }}>
+                      {f.label}
+                    </dt>
+                    <dd
+                      style={{
+                        margin: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "2px",
+                        font: "var(--fs-small)/1.45 var(--sans)",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "flex",
+                          gap: "6px",
+                          color: "var(--ink-muted)",
+                          textDecoration: f.kind === "added" ? "none" : "line-through",
+                        }}
+                      >
+                        <span aria-hidden="true" style={{ fontFamily: "var(--mono, monospace)", flex: "none" }}>−</span>
+                        <span><span className="sr-only">Current version: </span>{f.theirs}</span>
+                      </span>
+                      <span
+                        style={{
+                          display: "flex",
+                          gap: "6px",
+                          color: "var(--ink)",
+                          fontWeight: 500,
+                          borderLeft: "3px solid var(--accent)",
+                          paddingLeft: "6px",
+                        }}
+                      >
+                        <span aria-hidden="true" style={{ fontFamily: "var(--mono, monospace)", color: "var(--accent)", flex: "none" }}>+</span>
+                        <span><span className="sr-only">Your offline edit: </span>{f.mine}</span>
+                      </span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
 
           {view === "diff" && diff && !sameBody ? (
             <section className="conflict-diff" aria-label="Differences">
@@ -233,18 +385,20 @@ export default function ConflictCompare() {
           {error && <div className="error" role="alert"><p>{error}</p></div>}
 
           <div className="conflict-actions">
-            <button type="button" className="primary" disabled={busy !== null || !hasMine} onClick={() => void keepMine()}>
+            <button type="button" className="primary" style={ACTION_BTN_STYLE} disabled={busy !== null || !hasMine} onClick={() => void keepMine()}>
               {busy === "mine" ? "Keeping mine…" : "Keep mine"}
             </button>
-            <button type="button" className="secondary" disabled={busy !== null} onClick={() => void useTheirs()}>
+            <button type="button" className="secondary" style={ACTION_BTN_STYLE} disabled={busy !== null} onClick={() => void useTheirs()}>
               {busy === "theirs" ? "Using theirs…" : "Use theirs"}
             </button>
-            <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => void keepBoth()}>
+            <button type="button" className="quiet-button" style={ACTION_BTN_STYLE} disabled={busy !== null} onClick={() => void keepBoth()}>
               {busy === "both" ? "Keeping both…" : "Keep both"}
             </button>
           </div>
           <p className="quiet small conflict-hint">
-            Keep mine writes your offline edit onto the note and removes the copy. Use theirs keeps the current version and removes the copy. Keep both leaves both notes in your vault.
+            {fieldDiffs.length > 0
+              ? "Keep mine writes your words and field changes onto the note and removes the copy. Use theirs keeps the current version's words and fields and removes the copy. Keep both leaves both notes in your vault, each with its own fields."
+              : "Keep mine writes your offline edit onto the note and removes the copy. Use theirs keeps the current version and removes the copy. Keep both leaves both notes in your vault."}
           </p>
         </>
       )}

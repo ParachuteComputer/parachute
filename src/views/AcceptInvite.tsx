@@ -140,13 +140,16 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
+      let targetVault = invite.vault;
       if (!accepted) {
         const done = await acceptWithKey(invite.hub, invite.code);
         if (!done) { setBusy(false); setError("Accepting is signed with your key: open Parachute on your phone or Mac and accept it there."); return; }
+        targetVault = done.vault || invite.vault;
         setAccepted(true);
       }
-      // in: now the usual sign-in to their Parachute, as someone else's, with the key when this device has one
-      const next = await startSignIn(invite.hub, "theirs", !!key);
+      // in: now the usual sign-in to their Parachute, as someone else's, with the key when this device has one,
+      // targeting the invited vault directly so multi-vault hubs open it instead of whichever vault sorts first
+      const next = await startSignIn(invite.hub, "theirs", !!key, targetVault);
       if ("pick" in next) { window.location.assign(`/add?hub=${encodeURIComponent(invite.hub)}`); return; }
       await goTo(next.go);
     } catch (x) {

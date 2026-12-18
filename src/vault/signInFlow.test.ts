@@ -3,7 +3,7 @@
 // The hub is answered here (the app doesn't control it); the app's own sign-in code runs as it is.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveVault } from "./store";
-import { finishStep, SignInEnded, startShared, type FirstVault } from "./signInFlow";
+import { finishStep, SignInEnded, startShared, startSignIn, type FirstVault } from "./signInFlow";
 import { HubRefused, type Parachute } from "./parachute";
 import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
 import { noteRan, opensAs, resetNewVaults, runsHub } from "./newVaults";
@@ -391,5 +391,131 @@ describe("native shell Cloud shared-only account and startShared (P0-1 & P0-2)",
     await startShared(HUB, "recipes", "read");
     const pending = JSON.parse(localStorage.getItem(PENDING)!) as { back?: string };
     expect(pending.back).toBe("/vault?vault=recipes");
+  });
+});
+
+describe("multi-vault invite target (NEW-4)", () => {
+  it("opens the invited vault directly instead of alphabetically first across a page sign-in list step", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${SELF_HUB}/.well-known/parachute-account`) return json({ issuer: SELF_HUB, account_mcp_endpoint: `${SELF_HUB}/account/mcp`, vault_url_template: `${SELF_HUB}/vault/{name}` });
+      if (url === `${SELF_HUB}/.well-known/oauth-authorization-server`) return json({ issuer: SELF_HUB, authorization_endpoint: `${SELF_HUB}/oauth/authorize`, token_endpoint: `${SELF_HUB}/oauth/token`, registration_endpoint: `${SELF_HUB}/oauth/register`, revocation_endpoint: `${SELF_HUB}/oauth/revoke`, code_challenge_methods_supported: ["S256"] });
+      if (url === `${SELF_HUB}/oauth/register`) return json({ client_id: "c2" }, 201);
+      if (url === `${SELF_HUB}/oauth/token`) return json({ access_token: "acc", refresh_token: "ref", scope: "account:vaults", token_type: "Bearer" });
+      if (url === `${SELF_HUB}/oauth/revoke`) return new Response("", { status: 200 });
+      if (url === `${SELF_HUB}/account/mcp`) {
+        const call = JSON.parse(String(init?.body)) as { params: { name: string } };
+        if (call.params.name === "list-vaults") {
+          return json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ covered: "listed", vaults: [{ name: "handbook" }, { name: "studio" }] }) }] } });
+        }
+      }
+      return new Response("not here", { status: 404 });
+    }));
+
+    const firstStep = await startSignIn(SELF_HUB, "theirs", false, "studio");
+    expect("go" in firstStep).toBe(true);
+    const listPendingNow = JSON.parse(localStorage.getItem(PENDING)!) as { state: string };
+
+    const secondStep = await finishStep("code", listPendingNow.state);
+    expect("pick" in secondStep).toBe(false);
+    expect("go" in secondStep).toBe(true);
+    if (!("go" in secondStep)) return;
+    const authUrl = new URL(secondStep.go);
+    expect(authUrl.searchParams.get("vault")).toBe("studio");
+    const openPending = JSON.parse(localStorage.getItem(PENDING)!) as { vault?: string; back?: string };
+    expect(openPending.vault).toBe("studio");
+    expect(openPending.back).toBe("/vault?vault=studio");
+
+    const done = await completeOpen(SELF_P);
+    expect("done" in done).toBe(true);
+    if (!("done" in done)) return;
+    expect(done.done.vault).toBe("studio");
+    expect(done.back).toBe("/vault?vault=studio");
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "studio" })).toBe("theirs");
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "handbook" })).toBe("theirs");
+  });
+
+  it("opens the invited vault when the hub lists it as shared beside vaults of the person's own", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${SELF_HUB}/.well-known/parachute-account`) return json({ issuer: SELF_HUB, account_mcp_endpoint: `${SELF_HUB}/account/mcp`, vault_url_template: `${SELF_HUB}/vault/{name}` });
+      if (url === `${SELF_HUB}/.well-known/oauth-authorization-server`) return json({ issuer: SELF_HUB, authorization_endpoint: `${SELF_HUB}/oauth/authorize`, token_endpoint: `${SELF_HUB}/oauth/token`, registration_endpoint: `${SELF_HUB}/oauth/register`, revocation_endpoint: `${SELF_HUB}/oauth/revoke`, code_challenge_methods_supported: ["S256"] });
+      if (url === `${SELF_HUB}/oauth/register`) return json({ client_id: "c2" }, 201);
+      if (url === `${SELF_HUB}/oauth/token`) return json({ access_token: "acc", refresh_token: "ref", scope: "account:vaults", token_type: "Bearer" });
+      if (url === `${SELF_HUB}/oauth/revoke`) return new Response("", { status: 200 });
+      if (url === `${SELF_HUB}/account/mcp`) {
+        const call = JSON.parse(String(init?.body)) as { params: { name: string } };
+        if (call.params.name === "list-vaults") {
+          return json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ covered: "listed", vaults: [{ name: "notes" }], shared: [{ name: "studio", level: "write" }] }) }] } });
+        }
+      }
+      return new Response("not here", { status: 404 });
+    }));
+
+    const firstStep = await startSignIn(SELF_HUB, "theirs", false, "studio");
+    expect("go" in firstStep).toBe(true);
+    const listPendingNow = JSON.parse(localStorage.getItem(PENDING)!) as { state: string };
+
+    const secondStep = await finishStep("code", listPendingNow.state);
+    expect("pick" in secondStep).toBe(false);
+    expect("go" in secondStep).toBe(true);
+    if (!("go" in secondStep)) return;
+    const authUrl = new URL(secondStep.go);
+    expect(authUrl.searchParams.get("vault")).toBe("studio");
+    expect(authUrl.searchParams.get("scope")).toContain("vault:studio:write");
+    const openPending = JSON.parse(localStorage.getItem(PENDING)!) as { vault?: string; back?: string };
+    expect(openPending.vault).toBe("studio");
+    expect(openPending.back).toBe("/vault?vault=studio");
+
+    const done = await completeOpen(SELF_P);
+    expect("done" in done).toBe(true);
+    if (!("done" in done)) return;
+    expect(done.done.vault).toBe("studio");
+    expect(done.back).toBe("/vault?vault=studio");
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "studio" })).toBe("theirs");
+  });
+
+  it("opens the invited vault directly with a key on a multi-vault hub and disambiguates colliding vault keys", async () => {
+    // Existing vault named "studio" on another hub forces keyFor() to disambiguate SELF_HUB's "studio"
+    saveVault({
+      issuer: "https://other.example",
+      vault: "studio",
+      tokenEndpoint: "https://other.example/oauth/token",
+      clientId: "c0",
+      accessToken: "t0",
+      scope: "vault:studio:read",
+      addedAt: "2026-12-01T00:00:00Z",
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${SELF_HUB}/.well-known/parachute-account`) return json({ issuer: SELF_HUB, account_mcp_endpoint: `${SELF_HUB}/account/mcp`, vault_url_template: `${SELF_HUB}/vault/{name}` });
+      if (url === `${SELF_HUB}/.well-known/oauth-authorization-server`) return json({ issuer: SELF_HUB, authorization_endpoint: `${SELF_HUB}/oauth/authorize`, token_endpoint: `${SELF_HUB}/oauth/token`, registration_endpoint: `${SELF_HUB}/oauth/register`, code_challenge_methods_supported: ["S256"] });
+      if (url === `${SELF_HUB}/oauth/register`) return json({ client_id: "c2" }, 201);
+      return new Response("not here", { status: 404 });
+    }));
+    (window as unknown as { __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "hub_vaults") return { vaults: ["handbook", "studio"], all: false };
+        if (cmd === "key_sign_in") return { go: String(args?.next ?? "") };
+        throw new Error(`unexpected invoke ${cmd}`);
+      },
+    };
+
+    try {
+      const next = await startSignIn(SELF_HUB, "theirs", true, "studio");
+      expect("pick" in next).toBe(false);
+      expect("go" in next).toBe(true);
+      if (!("go" in next)) return;
+      const authUrl = new URL(next.go);
+      expect(authUrl.searchParams.get("vault")).toBe("studio");
+      const openPending = JSON.parse(localStorage.getItem(PENDING)!) as { vault?: string; back?: string };
+      expect(openPending.vault).toBe("studio");
+      expect(openPending.back).toBe(`/vault?${new URLSearchParams({ vault: "studio@self.example" })}`);
+    } finally {
+      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    }
   });
 });

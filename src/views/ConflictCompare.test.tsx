@@ -30,9 +30,9 @@ const COPY_ID = "01M8R3VP7P9XW17EQQFZ6BS05C";
 
 type Stored = { id: string; path: string; body: string; updatedAt: string; createdAt: string; tags: string[]; types: string[]; fields: Record<string, unknown> };
 
-function makeHub(theirsBody: string, mineBody: string) {
+function makeHub(theirsBody: string, mineBody: string, theirsFields: Record<string, unknown> = {}) {
   const rows = new Map<string, Stored>([
-    [ORIG_ID, { id: ORIG_ID, path: "Garden/Plan", body: theirsBody, updatedAt: "2026-12-10T10:05:00.000Z", createdAt: "2026-12-10T09:00:00.000Z", tags: [], types: [], fields: {} }],
+    [ORIG_ID, { id: ORIG_ID, path: "Garden/Plan", body: theirsBody, updatedAt: "2026-12-10T10:05:00.000Z", createdAt: "2026-12-10T09:00:00.000Z", tags: [], types: [], fields: { ...theirsFields } }],
     [COPY_ID, { id: COPY_ID, path: "Garden/Plan (offline copy 12-10 10-06)", body: mineBody, updatedAt: "2026-12-10T10:06:00.000Z", createdAt: "2026-12-10T10:06:00.000Z", tags: [], types: [], fields: { offline_copy_of: ORIG_ID } }],
   ]);
   const deleted: string[] = [];
@@ -74,11 +74,16 @@ function makeHub(theirsBody: string, mineBody: string) {
 let store: OutboxStore;
 let conflictId: string;
 
-async function setup(theirsBody = "Squash first.\nThen beans.", mineBody = "Beans first.\nThen peas.") {
+async function setup(
+  theirsBody = "Squash first.\nThen beans.",
+  mineBody = "Beans first.\nThen peas.",
+  opts?: { theirsFields?: Record<string, unknown>; mineFields?: Record<string, unknown> | null },
+) {
   store = createOutboxStore(memoryBackend());
   await store.ready();
   setDeviceOutbox(store);
   conflictId = ulid();
+  const mineFields = opts && "mineFields" in opts ? opts.mineFields : { status: "done" };
   const item: OutboxItem = {
     id: conflictId,
     record: ORIG_ID,
@@ -86,14 +91,14 @@ async function setup(theirsBody = "Squash first.\nThen beans.", mineBody = "Bean
     vault: { origin: "https://hub.example", name: "kitchen", key: "kitchen", account: null },
     subject: { kind: "shell", name: "Parachute" },
     madeAt: "2026-12-10T10:02:00.000Z",
-    payload: { path: "Garden/Plan", body: mineBody, fields: { status: "done" }, base: { updatedAt: "2026-12-10T09:00:00.000Z" } },
+    payload: { path: "Garden/Plan", body: mineBody, ...(mineFields ? { fields: mineFields } : {}), base: { updatedAt: "2026-12-10T09:00:00.000Z" } },
     state: "conflict",
     tries: 1,
     last: "It changed elsewhere while you were offline. Your version is saved beside it.",
     copy: { id: COPY_ID, path: "Garden/Plan (offline copy 12-10 10-06)", of: ORIG_ID },
   };
   await store.put(item);
-  const hub = makeHub(theirsBody, mineBody);
+  const hub = makeHub(theirsBody, mineBody, opts?.theirsFields ?? {});
   vi.stubGlobal("fetch", hub.fetchImpl);
   render(
     <MemoryRouter initialEntries={[`/v/kitchen/compare/${conflictId}`]}>
@@ -166,5 +171,44 @@ describe("ConflictCompare (§3.5)", () => {
     expect(hub.deleted).toEqual([]);
     expect(store.get(conflictId)?.state).toBe("done");
     expect(store.get(conflictId)?.last).toBe("Kept both.");
+  });
+
+  it("renders differing fields (changed, added, removed) visibly while hiding identical and untouched fields (NEW-2)", async () => {
+    await setup("Same body.", "Same body.", {
+      theirsFields: { status: "in-progress", due_date: "2026-12-20", owner: "Alice", category: "garden", shipped: "yes", uploaded: [{ name: "a.jpg", size: 10, parts: [] }, { name: "b.jpg", size: 10, parts: [] }] },
+      mineFields: { status: "done", priority: "high", due_date: null, owner: "Alice", shipped: true, uploaded: [{ name: "a.jpg", size: 10, parts: [] }] },
+    });
+    const fields = screen.getByRole("region", { name: "Field differences" });
+    expect(fields.textContent).toContain("status");
+    expect(fields.textContent).toContain("in-progress");
+    expect(fields.textContent).toContain("done");
+    expect(fields.textContent).toContain("priority");
+    expect(fields.textContent).toContain("high");
+    expect(fields.textContent).toContain("due date");
+    expect(fields.textContent).toContain("2026-12-20");
+    expect(fields.textContent).toContain("(removed)");
+    // true and "yes" read alike: nothing the person could see differs
+    expect(fields.textContent).not.toContain("shipped");
+    // attachments that differ show by their files' names, never as raw JSON
+    expect(fields.textContent).toContain("attachments: a.jpg, b.jpg");
+    expect(fields.textContent).not.toContain("parts");
+    // identical and untouched fields stay uncluttered
+    expect(fields.textContent).not.toContain("owner");
+    expect(fields.textContent).not.toContain("Alice");
+    expect(fields.textContent).not.toContain("category");
+    expect(fields.textContent).not.toContain("garden");
+    // hint explains what each action does with the fields
+    expect(screen.getByText(/field changes/i)).toBeTruthy();
+    // fields remain visible in Both versions tab too
+    fireEvent.click(screen.getByRole("tab", { name: "Both versions" }));
+    expect(screen.getByRole("region", { name: "Field differences" }).textContent).toContain("in-progress");
+  });
+
+  it("omits the Fields section when local and remote fields are identical or none were changed", async () => {
+    await setup("Squash first.", "Beans first.", {
+      theirsFields: { status: "done", priority: "high", estimate: "3", shipped: "yes", upload: { name: "a.jpg", size: 10, parts: [1] } },
+      mineFields: { status: "done", estimate: 3, shipped: true, upload: { name: "a.jpg", size: 10, parts: [1, 2] } },
+    });
+    expect(screen.queryByRole("region", { name: "Field differences" })).toBeNull();
   });
 });
