@@ -18,14 +18,20 @@ describe("ThemeSettings (Settings → Look)", () => {
     _resetThemeStoreForTest();
   });
 
-  it("without a main vault: only this screen's Daylight can change (the theme lives in the vault), with the AA badge and a preview from real kit parts", () => {
+  it("without a main vault: only this screen's Daylight can change, with contrast telemetry folded inside Accessibility details", () => {
     const { container } = render(<ThemeSettings />);
     // the dials write the vault's theme note: none to write to, so none shown (and nothing kept on the side)
     expect(screen.queryByRole("radiogroup", { name: "Look" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Accent" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Daylight" })).toBeTruthy();
 
-    expect(container.querySelector(".look-aa-badge")?.textContent).toMatch(/^AA · \d+\.\d:1$/);
+    // Developer contrast telemetry & swatch names live inside a collapsed <details> disclosure
+    const details = container.querySelector<HTMLDetailsElement>("details.look-a11y");
+    expect(details).toBeTruthy();
+    expect(details!.open).toBe(false);
+    expect(details!.querySelector("summary")?.textContent).toBe("Accessibility details");
+    expect(details!.querySelector(".look-aa-badge")?.textContent).toMatch(/^AA · \d+\.\d:1$/);
+    expect(details!.querySelector(".look-ladder")).toBeTruthy();
 
     const live = screen.getByRole("group", { name: "Live preview" });
     expect(live.querySelector(".pa-card")).toBeTruthy();

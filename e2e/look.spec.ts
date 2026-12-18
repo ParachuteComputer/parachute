@@ -6,8 +6,8 @@ import { api, hubState, record } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
-const PAPER = "rgb(251, 247, 239)"; // the built-in --bg (Paper, light), #fbf7ef
-const SURFACE = "rgb(255, 254, 251)"; // --surface, #fffefb
+const PAPER = "rgb(244, 240, 231)"; // the built-in --bg (Paper, light), #f4f0e7
+const SURFACE = "rgb(255, 253, 250)"; // --surface, #fffdfa
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const style = (page: Page, sel: string, prop: string) => frame(page).locator(sel).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 
@@ -134,7 +134,7 @@ test("a theme note restyles an applet while it runs, an older (v1) note too; del
     expect(await style(page, "#part", "border-top-left-radius")).toBe("10px");
     // as an agent writes it today: Ink, Sharp corners
     await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "ink", corners: "sharp" } } });
-    await expect.poll(() => style(page, "body", "background-color")).toBe("rgb(249, 250, 252)"); // Ink's ground, #f9fafc
+    await expect.poll(() => style(page, "body", "background-color")).toBe("rgb(240, 242, 244)"); // Ink's ground, #f0f2f4
     expect(await style(page, "#part", "border-top-left-radius")).toBe("4px");
     await clear();
     await expect.poll(() => style(page, "body", "background-color")).toBe(PAPER);

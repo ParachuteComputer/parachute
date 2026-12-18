@@ -130,8 +130,10 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | Token | Role |
 |---|---|
 | `--ground`, `--bg` | Page canvas ground (`--bg` is the public alias for `--ground`). |
-| `--surface` | Elevated surface (cards, sheets, active segment thumb). |
+| `--surface` | Elevated surface (cards, sheets, active light-mode segment thumb). |
+| `--surface-raised` | Higher elevated surface (active dark-mode segment thumb, popovers). |
 | `--fill` | Quiet tonal surface fill (search fields, inputs, marks, secondary surfaces). |
+| `--track` | Recessed control track (segmented control background). |
 | `--tint` | Subtle ink-alpha hover/pointer wash. |
 | `--accent-fill` | Tinted accent wash (active badges, callouts, quotes, tinted bubbles). |
 | `--ink`, `--text` | Primary text ink (`--text` is the public alias for `--ink`, ≥ 4.5:1). |
@@ -141,7 +143,10 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | `--accent-solid`, `--primary` | Solid accent fill for primary actions (`--primary` is the public alias, ≥ 3:1). |
 | `--on-accent`, `--on-primary` | Ink on solid accent (`--on-primary` is the public alias, ≥ 4.5:1). |
 | `--accent-text` | Text ink on `--accent-fill` (≥ 4.5:1). |
-| `--danger` | Destructive/error ink (≥ 4.5:1). |
+| `--danger`, `--danger-fill` | Destructive/error ink (≥ 4.5:1) and soft wash (collapses in Daylight). |
+| `--success`, `--success-fill` | Positive/completed status ink (≥ 4.5:1) and soft wash (collapses in Daylight). |
+| `--warning`, `--warning-fill` | Caution/pending status ink (≥ 4.5:1) and soft wash (collapses in Daylight). |
+| `--info`, `--info-fill` | Informational status ink (≥ 4.5:1) and soft wash (collapses in Daylight). |
 | `--line` | Subtle ink-alpha hairline divider. |
 | `--line-strong` | Control/focus border (≥ 3:1; solid black in Daylight). |
 
@@ -153,7 +158,9 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | `--bubble-theirs`, `--bubble-theirs-ink` | Subtle tonal fill for incoming messages and its ink. |
 | `--bubble-border` | Bubble border (`transparent` in light/dark, solid ink in Daylight). |
 | `--field-border`, `--card-border` | Input and card border color (collapses to solid ink in Daylight). |
-| `--seg-active-bg`, `--seg-active-ink` | Active segmented control fill and ink (inverts in Daylight). |
+| `--seg-track` | Recessed segmented control track (`--track`, solid paper in Daylight). |
+| `--seg-active-bg`, `--seg-active-ink` | Active segmented control fill (`--surface-raised` in dark, `--surface` in light) and ink (inverts in Daylight). |
+| `--bar-bg` | Translucent bottom navigation bar surface in light/dark (solid opaque paper in Daylight). |
 | `--current-bg`, `--current-ink` | Active navigation/row highlight fill and ink (inverts in Daylight). |
 | `--meter-border` | Meter track outline (`transparent` in light/dark, solid ink in Daylight). |
 | `--tag-wants-bg`, `--tag-wants-ink` | Attention tag fill and ink (inverts in Daylight). |

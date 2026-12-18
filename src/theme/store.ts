@@ -134,7 +134,7 @@ export const effectiveThemeNow = (): Theme => {
  *  the light or dark of the ground as drawn (`scheme` follows it): a dark theme, or a dark `bg` under a light scheme,
  *  gets dark safe cards, and a light one light. */
 export const safeTokensNow = (drawn: Tokens = tokensNow()): Tokens =>
-  safeTokensOf(drawn.scheme === "dark", screenNow() === "daylight", hourHere);
+  safeTokensOf(drawn.scheme === "dark", drawn.daylight === "true" || screenNow() === "daylight", hourHere);
 
 /** The full derived OKLCH theme model now (for contrast auditing & Settings → Look live readouts). */
 export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(), !!darkQuery()?.matches);
@@ -156,10 +156,11 @@ function bump() {
 }
 
 const SAFE_TOKEN_KEYS = [
-  "ground", "surface", "fill", "tint", "ink", "ink-muted", "line", "line-strong",
-  "card-border", "field-border", "accent", "accent-solid", "on-accent", "danger",
+  "ground", "surface", "surface-raised", "fill", "track", "tint", "ink", "ink-muted", "line", "line-strong",
+  "card-border", "field-border", "accent", "accent-solid", "on-accent",
+  "danger", "danger-fill", "success", "success-fill", "warning", "warning-fill", "info", "info-fill",
   "current-bg", "current-ink", "sans", "serif", "display", "mono",
-  "accent-fill", "accent-text", "ink-subtle", "seg-active-bg", "seg-active-ink", "meter-border",
+  "accent-fill", "accent-text", "ink-subtle", "seg-track", "seg-active-bg", "seg-active-ink", "bar-bg", "meter-border",
   "scheme", "tag-wants-bg", "tag-wants-ink", "bubble-mine", "bubble-mine-ink", "bubble-theirs", "bubble-theirs-ink", "bubble-border",
 ] as const;
 
