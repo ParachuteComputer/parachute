@@ -258,17 +258,21 @@ open the idle lock. No grace is given in this mode. Rust enforces it at the two 
 a gate that knows Confirm with (`levels.rs` `every_device_unlock_is_behind_a_gate_that_knows_confirm_with`). The web
 side's PIN sheet (`src/shell/pin.tsx`) only collects the PIN when Rust answers `passcode`; it decides nothing.
 The sheet, the idle-lock cover and the PIN's own Set / Change / Remove sheet (Settings → Security; set twice to
-confirm, and set from Confirm with → Parachute PIN it confirms with the new PIN on Save) show dots over a hidden box and
-type it on their own 0–9 keypad (on a touch screen the phone's keyboard stays down; a hardware keyboard, a screen reader
-and the tests type into the hidden box). Settings has no PIN box of its own but the recovery-key form's new PIN (Forgot PIN?):
-switching Confirm with or loosening a level asks the PIN on the sheet. Every other PIN box (an approval card's, the
-recovery-key form's) is a masked `tel` box, since Android's WebView opens
-its full keyboard for a password box. A PIN kept from before PINs were digits (`pin_short`) gets a plain password box
-and no keypad.
-Switching to the PIN needs one of 6 digits or more kept here and asks it (from the unlock, the unlock too); switching
+confirm, and set from Confirm with → Parachute PIN it confirms with the new PIN on Save) default to **Numbers only**
+(dots over a hidden `inputMode="numeric"` `pattern="[0-9]*"` box and a 0–9 keypad, with the phone's keyboard kept down
+on touch screens; a hardware keyboard, a screen reader and the tests type into the hidden box), and also offer
+**Letters & numbers** for a passphrase (plain password box, `inputMode="text"`, no 0–9 keypad). Settings has no PIN box
+of its own but the recovery-key form's new PIN (Forgot PIN?): switching Confirm with or loosening a level asks the PIN
+on the sheet. Every other numeric PIN box (an approval card's, the recovery-key form's) is a masked `tel` box with
+`inputMode="numeric"` and `pattern="[0-9]*"`, since Android's WebView opens its full keyboard for a password box. A
+letters & numbers PIN (`pin_numeric: false`) or a legacy short passcode (`pin_short`) gets a plain password box and no
+keypad.
+Switching to the PIN needs one of 6 characters or more kept here and asks it (from the unlock, the unlock too); switching
 back asks the PIN. No fingerprint shortcut in this phase (a biometric-bound key is later work).
 
-**The PIN itself.** 6 to 32 digits for a new or changed one. Kept in `passcode.json` (the name stays) as **scheme 2**:
+**The PIN itself.** 6 to 32 digits (Numbers only, default) or 6 to 64 printable characters (Letters & numbers) for a
+new or changed one. Kept in `passcode.json` (the name stays) as **scheme 2** along with a `numeric` boolean (telling
+unlock/confirm prompts whether to open the numeric keypad without leaking the PIN):
 120,000 rounds of salted SHA-256, then HMAC-SHA256 keyed with a 32-byte **pepper** made on first use and kept in the
 platform's secure store, never in the data folder, so the file copied off the device can't be tried offline without
 that secret. Where the pepper lives:
@@ -289,8 +293,8 @@ the recovery key; its reset mends both (after the recovery key checks: the new P
 with no key held has no recovery key to check: there, a PIN lost while the PIN confirms means signing out and in again.
 
 **A passcode kept before** (scheme 1: the same rounds, no pepper, often 4 digits) still opens. Choosing it as what confirms
-refuses one typed that isn't 6 to 32 digits before anything is checked. On its first right try at any gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
-isn't 6 digits or more; until that try it counts as short. A short one can't be made what confirms: Settings asks for a
+refuses one typed that is under 6 characters before anything is checked. On its first right try at any gate it is kept again as scheme 2 (the pepper is made then, if this device has none yet), marked `short` when it
+isn't 6 characters or more (and `numeric` when it is 6 to 32 digits); until that try it counts as short. A short one can't be made what confirms: Settings asks for a
 PIN of 6 or more first. The level's wire word (`passcode` in `levels.json` and the record's
 `levels:v1:`), the command `passcode_set` and the refusal code `passcode` don't change.
 

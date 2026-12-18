@@ -37,6 +37,32 @@ const ROWS: Row[] = [
 ];
 const CONFIRM: { c: ConfirmWith; label: string }[] = [{ c: "unlock", label: "This device's unlock" }, { c: "pin", label: "Parachute PIN" }];
 
+const joinList = (items: string[]) => (items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+/** What asks for the PIN kept here now, in words, and how to try it: the Lock after row says whether Parachute locks by
+ *  itself, and Lock now tries it at once (with Confirm with the PIN; otherwise the lock opens with the device unlock). */
+function pinWhereWords(status: LevelsStatus, showJoin: boolean): { asks: string; lock: string } {
+  const cur = status.levels;
+  const gates: string[] = [];
+  if (status.confirm === "pin") {
+    gates.push(cur.approvals === "none" ? "powerful approval cards" : "approval cards", "applet code");
+    if (showJoin && cur.join !== "none") gates.push("joining a network");
+    gates.push(cur.idle > 0 ? `the lock after ${idleWords(cur.idle).toLowerCase()}` : "the lock", "a less careful setting");
+    return {
+      asks: `Asks for this PIN: ${joinList(gates)}.`,
+      lock: cur.idle === 0 ? "Lock after is Off, so Parachute doesn't lock by itself. Lock now tries your PIN." : "Lock now tries your PIN.",
+    };
+  }
+  if (cur.approvals === "passcode") gates.push("approval cards");
+  if (cur.code === "passcode") gates.push("applet code");
+  if (showJoin && cur.join === "passcode") gates.push("joining a network");
+  gates.push("a less careful setting");
+  return {
+    asks: `Asks for this PIN: ${joinList(gates)}.`,
+    lock: `${cur.idle === 0 ? "Lock after is Off. " : ""}The lock opens with this device's unlock; choose Parachute PIN above to open it with this PIN.`,
+  };
+}
+
 /** `join`: an applet here asks to join a private network (settingsShown.ts usesJoin). Without one, that row shows only
  *  when it was set away from its default (T-616); what the shell enforces is the same either way (levels.rs). */
 export default function SecuritySettings({ join }: { join: boolean }) {
@@ -117,14 +143,15 @@ export default function SecuritySettings({ join }: { join: boolean }) {
   const canLock = (status.passcode || cur.idle > 0) && !(pin && !status.passcode);
   const pinStatus = !status.passcode
     ? (pin ? "Not kept here" : "Not set")
-    : status.pin_short ? "Set, from before Parachute PINs" : "PIN set";
+    : status.pin_short ? "Set, from before Parachute PINs" : status.pin_numeric === false ? "PIN set · Letters & numbers" : "PIN set";
   const pinNote = pin && !status.passcode
     ? "This device confirms with a Parachute PIN, and none is kept here now. Set a new one with your recovery key."
     : !status.passcode
-      ? "6 or more digits of your own, not this device's screen lock. Choose Parachute PIN above to confirm with it."
+      ? "6 or more digits, or letters and numbers, of your own: not this device's screen lock. Choose Parachute PIN above to confirm with it."
       : status.pin_short
         ? "Change it to 6 or more digits so it can confirm on its own."
         : pin ? "It confirms everything on this device." : "Asked where a choice above says PIN. To confirm everything with it, choose Parachute PIN above.";
+  const pinWhere = status.passcode && !status.pin_short ? pinWhereWords(status, showJoin) : null;
   const sheetDone = (msg: string) => { setSheet(null); setDone(msg); void refresh(native); levelsChanged(); };
   return (
     <section className="card security" aria-labelledby="s-security">
@@ -163,6 +190,12 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       </form>}
       <div className="levels-row pin-row">
         <div className="levels-label"><span>Parachute PIN <span className={status.passcode ? "pin-badge on" : "pin-badge"}>{pinStatus}</span></span><span className="small quiet">{pinNote}</span></div>
+        {pinWhere && (
+          <div className="pin-where">
+            <p className="small"><strong>{pinWhere.asks}</strong></p>
+            <p className="small quiet">{pinWhere.lock}</p>
+          </div>
+        )}
         {pin && !status.passcode
           ? <PinReset native={native} onDone={() => { setDone("New PIN kept."); void refresh(native); }} />
           : <span className="row-buttons">
@@ -180,7 +213,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
         {done && <p className="small" role="status">{done}</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </div>
-      {sheet && <PinSetupSheet native={native} mode={sheet.mode} confirm={sheet.confirm} short={status.pin_short}
+      {sheet && <PinSetupSheet native={native} mode={sheet.mode} confirm={sheet.confirm} short={status.pin_short} numeric={status.pin_numeric !== false}
         onDone={sheetDone} onCancel={() => setSheet(null)} />}
     </section>
   );

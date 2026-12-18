@@ -1,10 +1,13 @@
 # The Parachute PIN, made whole: its own sheet, dots and keypad, Lock now (T-765 Phase 2)
 
-**What is judged:** that setting a PIN is a guided two-step sheet with dots and a 0–9 keypad (no phone keyboard, no
-box in Settings); that tapping Parachute PIN under Confirm with, with no PIN yet, sets one and switches to it in one go;
-that every PIN screen (a gate's sheet, the lock screen) uses the same dots and keypad; that Lock now shows the lock
-screen at once; and that Settings → Security reads in plain words, every row laid out the same. Look at: the dots
-filling, the mismatch message, the disabled buttons (grey, still legible), and each screen in Light, Dark and Daylight.
+**What is judged:** that setting a PIN is a guided two-step sheet defaulting to **Numbers only** (`inputMode="numeric"`,
+`pattern="[0-9]*"`, dots and a 0–9 keypad) with a one-tap **Letters & numbers** toggle for a passphrase; that tapping
+Parachute PIN under Confirm with, with no PIN yet, sets one and switches to it in one go; that every PIN screen (a
+gate's sheet, the lock screen) opens the matching keypad for the kept PIN; that Security Settings explicitly names what
+gates ask for the PIN and whether Idle lock is Off, with a calm **Lock now** button to try it right away; and that
+Settings → Security reads in plain words, every row laid out the same. Look at: the Numbers only / Letters & numbers
+toggle, the dots filling, the mismatch message, the PIN gates summary, the disabled buttons (grey, still legible), and
+each screen in Light, Dark and Daylight.
 
 **Run it:** `PARACHUTE_CORE=<parachute-core> E2E_PORT=4637 SHOTS=walkthrough/t765-phase2 npx playwright test
 e2e/levels.spec.ts e2e/approvalqueue.spec.ts --project=phone`. It starts a throwaway hub and the web build with a test

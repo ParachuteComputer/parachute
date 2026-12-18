@@ -45,7 +45,9 @@ export function e2eNative(secretHex: string): Native {
   type KeptLevels = { levels: Levels; since: number; passcode: string | null; confirm?: "unlock" | "pin"; last: number | null; locked: boolean };
   const kept = (): KeptLevels => { try { const k = JSON.parse(sessionStorage.getItem(LEVELS_KEPT) ?? "null") as KeptLevels | null; if (k) return k; } catch { /* fresh */ } return { levels: DEFAULTS, since: 0, passcode: null, last: Date.now(), locked: false }; };
   const confirmWith = () => kept().confirm ?? "unlock";
-  const PIN_OK = /^\d{6,32}$/;
+  const PIN_DIGITS = /^\d{6,32}$/;
+  const PIN_TEXT_OK = /^(?!\s+$)[^\x00-\x1f\x7f]{6,64}$/;
+  const PIN_OK = (s: string) => PIN_DIGITS.test(s) || PIN_TEXT_OK.test(s);
   // the PIN, as pin.rs checks it: none kept refuses a gate that needs one; a wrong one or none typed asks for it
   const checkPin = (typed: string | null | undefined, unset = "This asks your Parachute PIN, and this device has none yet: set one in Settings → This device → Security.") => {
     const passcode = pinNow();
@@ -81,7 +83,7 @@ export function e2eNative(secretHex: string): Native {
     if (!k.locked && lapsed(k.last)) k.locked = true;
     else if (!k.locked && touched) k.last = t;
     keep(k);
-    return { levels: k.levels, passcode: k.passcode !== null, confirm: k.confirm ?? "unlock", pin_short: k.passcode !== null && !PIN_OK.test(k.passcode), locked: k.locked, left_ms: min > 0 && !k.locked && k.last !== null ? Math.max(0, k.last + min * 60_000 - t) : null };
+    return { levels: k.levels, passcode: k.passcode !== null, confirm: k.confirm ?? "unlock", pin_short: k.passcode !== null && !PIN_OK(k.passcode), pin_numeric: k.passcode === null || PIN_DIGITS.test(k.passcode), locked: k.locked, left_ms: min > 0 && !k.locked && k.last !== null ? Math.max(0, k.last + min * 60_000 - t) : null };
   };
   const setLevels = (levels: Levels, since: number) => { const k = kept(); const turnedOn = k.levels.idle === 0 && levels.idle > 0; keep({ ...k, levels: floored(levels), since: Math.max(since, k.since), last: turnedOn ? Date.now() : k.last }); return floored(levels); };
   const sign = (kind: number, content: string, tags: string[][]): SignedEvent => finalizeEvent({ kind, content, tags, created_at: now() }, sk) as SignedEvent;
@@ -312,7 +314,7 @@ export function e2eNative(secretHex: string): Native {
     // pin.rs `passcode_set`: a new PIN is 6 to 32 digits; changing or removing one asks it (with Confirm with the unlock,
     // the unlock after it; the first one, the unlock alone); it can't be removed while it confirms
     async passcodeSet(old, next) {
-      if (next !== null && !PIN_OK.test(next)) throw { code: "bad_request", message: "A Parachute PIN is 6 to 32 digits." };
+      if (next !== null && !PIN_OK(next)) throw { code: "bad_request", message: "A Parachute PIN is 6 to 32 digits, or 6 to 64 characters." };
       if (next === null && confirmWith() === "pin") throw { code: "refused", message: "Actions here are confirmed with your Parachute PIN. Set Confirm with to this device's unlock first." };
       gate(pinNow() !== null ? "passcode" : "unlock", old, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "your Parachute PIN", "passcode");
       keep({ ...kept(), passcode: next });
@@ -322,13 +324,13 @@ export function e2eNative(secretHex: string): Native {
       if (confirmWith() === to) return;
       const passcode = pinNow();
       if (to === "pin" && passcode === null) throw { code: "refused", message: "First set a Parachute PIN of 6 digits or more." };
-      if (to === "pin" && !PIN_OK.test(passcode!)) throw { code: "refused", message: "Change your PIN to one of 6 digits or more first." };
+      if (to === "pin" && !PIN_OK(passcode!)) throw { code: "refused", message: "Change your PIN to one of 6 characters or more first." };
       gate("passcode", code, ((window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ??= []), "confirm with", "confirm-with");
       keep({ ...kept(), confirm: to });
     },
     // pin.rs `pin_reset`: this device's recovery key (nsec1… or 64 hex) sets a new PIN; nothing else is asked
     async pinReset(recovery, next) {
-      if (!PIN_OK.test(next)) throw { code: "bad_request", message: "A Parachute PIN is 6 to 32 digits." };
+      if (!PIN_OK(next)) throw { code: "bad_request", message: "A Parachute PIN is 6 to 32 digits, or 6 to 64 characters." };
       let h: string | null = /^[0-9a-f]{64}$/i.test(recovery.trim()) ? recovery.trim().toLowerCase() : null;
       if (!h) { try { const d = nip19.decode(recovery.trim()); if (d.type === "nsec") h = [...d.data].map((x) => x.toString(16).padStart(2, "0")).join(""); } catch { /* not one */ } }
       if (!h) throw { code: "bad_request", message: "That isn't a recovery key. Check you copied all of it." };

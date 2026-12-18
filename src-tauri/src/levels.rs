@@ -372,8 +372,10 @@ pub struct Status {
     pub passcode: bool,
     /// What confirms an action here (pin.rs): `unlock` or `pin`.
     pub confirm: ConfirmWith,
-    /// The PIN kept is from before 6 digits were asked: Settings asks for a new one.
+    /// The PIN kept is from before 6 characters were asked: Settings asks for a new one.
     pub pin_short: bool,
+    /// Whether the kept PIN is numbers-only (digits), so prompts know whether to open the numeric keypad.
+    pub pin_numeric: bool,
     /// Whether Parachute is locked (the idle lock), and how long until it locks with no touch (ms).
     pub locked: bool,
     pub left_ms: Option<u64>,
@@ -445,15 +447,16 @@ impl LevelsState {
         let pin = dir.join(crate::pin::PIN_FILE);
         // shown, never trusted: a PIN or a choice that can't be read shows as the PIN with none kept (every gate refuses
         // meanwhile), so the lock's cover and Settings still draw, offering the recovery key, which mends both
-        let (passcode, confirm, pin_short) = match (crate::pin::kept(&pin), crate::pin::confirm_with_at(&dir), crate::pin::short(&pin)) {
-            (Ok(p), Ok(c), Ok(s)) => (p, c, s),
-            _ => (false, ConfirmWith::Pin, false),
+        let (passcode, confirm, pin_short, pin_numeric) = match (crate::pin::kept(&pin), crate::pin::confirm_with_at(&dir), crate::pin::short(&pin), crate::pin::numeric(&pin)) {
+            (Ok(p), Ok(c), Ok(s), Ok(n)) => (p, c, s, n),
+            _ => (false, ConfirmWith::Pin, false, true),
         };
         Ok(Status {
             levels: self.kept(app, &mut g).await?.levels,
             passcode,
             confirm,
             pin_short,
+            pin_numeric,
             locked,
             left_ms: g.idle.left(min, now),
         })

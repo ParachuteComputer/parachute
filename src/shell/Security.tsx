@@ -13,7 +13,7 @@ import { nativeNow, type Native } from "../services/native";
 import { homeVault } from "./frameSource";
 import { useSettings } from "./homeSettings";
 import { idleWords, levelsChanged, liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
-import { PinEntry } from "./pin";
+import { isPinTextMode, PinEntry } from "./pin";
 import { holdNativeBack } from "./nativeBack";
 import PinReset from "../key/PinReset";
 
@@ -130,9 +130,9 @@ function IdleLock({ native }: { native: Native }) {
         {/* after the idle time, how long; locked by hand, the heading says it all */}
         {!lockedByHand && min > 0 && <p className="quiet idle-lock-when">Locked after {idleWords(min)}</p>}
         {pin ? (forgot
-          ? <><PinReset native={native} onDone={() => { setForgot(false); setError(null); }} onCancel={() => setForgot(false)} /></>
-          : <form className="idle-lock-pin" onSubmit={(e) => { e.preventDefault(); if (code) unlock(); }}>
-            <PinEntry value={code} onChange={setCode} label="Your Parachute PIN" short={status.pin_short} placeholder="Your Parachute PIN"
+          ? <><PinReset native={native} onDone={() => { setForgot(false); setError(null); levelsChanged(); }} onCancel={() => setForgot(false)} /></>
+          : <form className="idle-lock-pin" onSubmit={(e) => { e.preventDefault(); if (code) unlock(); }} noValidate>
+            <PinEntry value={code} onChange={setCode} label="Your Parachute PIN" short={isPinTextMode(status)} placeholder="Your Parachute PIN"
               error={error} shake={wrong} hint="Enter your PIN to unlock" disabled={asking} />
             <button type="submit" className="primary pin-go" disabled={asking || !code}>Unlock</button>
             <button type="button" className="link-button idle-lock-forgot" onClick={() => { setError(null); setForgot(true); }}>Forgot your PIN?</button>

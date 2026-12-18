@@ -39,14 +39,16 @@ const ROUNDS: u32 = 120_000;
 const SCHEME: u32 = 2;
 pub const MIN_DIGITS: usize = 6;
 const MAX_DIGITS: usize = 32;
+const MAX_TEXT: usize = 64;
 /// Wrong tries before the first wait.
 pub const FREE_TRIES: u32 = 5;
 const FIRST_WAIT_MS: u64 = 60_000;
 const MAX_WAIT_MS: u64 = 24 * 60 * 60_000;
 /// The refusal that asks for the PIN (the shell's PIN sheet opens on it). Its old name on the wire.
 pub const ASKS_PIN: &str = "passcode";
-const CHANGE_SHORT: &str = "Change your PIN to one of 6 digits or more first.";
-const OLD_NOT_DIGITS: &str = "A PIN that confirms alone is 6 to 32 digits: type yours if it is, or change it first.";
+const BAD_NEW: &str = "A Parachute PIN is 6 to 32 digits, or 6 to 64 characters.";
+const CHANGE_SHORT: &str = "Change your PIN to one of 6 characters or more first.";
+const OLD_NOT_DIGITS: &str = "A PIN that confirms alone is 6 or more characters: type yours if it is, or change it first.";
 
 fn no(code: &'static str, message: impl Into<String>) -> Refusal {
     Refusal { code, message: message.into() }
@@ -158,6 +160,10 @@ fn one() -> u32 {
     1
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize)]
 struct Kept {
     /// 1: the slow hash alone (before the PIN); 2: keyed with the pepper.
@@ -166,9 +172,13 @@ struct Kept {
     salt: String,
     hash: String,
     rounds: u32,
-    /// Kept from before a PIN was 6+ digits (shorter, or not digits): works, and Settings asks for a new one.
+    /// Kept from before a PIN was 6+ characters: works, and Settings asks for a new one.
     #[serde(default)]
     short: bool,
+    /// Whether the kept PIN is numbers-only (digits), so unlock/confirm prompts know which keypad to open without
+    /// leaking the PIN itself. Defaults to true for scheme 2 files written before this field existed.
+    #[serde(default = "yes")]
+    numeric: bool,
 }
 
 fn read(path: &Path) -> Result<Option<Kept>, Refusal> {
@@ -184,21 +194,36 @@ pub fn kept(path: &Path) -> Result<bool, Refusal> {
     Ok(read(path)?.is_some())
 }
 
-/// Whether the PIN kept at `path` is from before 6 digits were asked: marked so, or kept before the PIN and not yet
+/// Whether the PIN kept at `path` is from before 6 characters were asked: marked so, or kept before the PIN and not yet
 /// seen typed (its length is unknown until then).
 pub fn short(path: &Path) -> Result<bool, Refusal> {
     Ok(read(path)?.is_some_and(|k| k.short || k.scheme == 1))
 }
 
-/// A new PIN: 6 to 32 digits.
-pub fn new_ok(code: &str) -> bool {
+/// Whether the PIN kept at `path` is numbers-only (true when none is kept, as the default for new PINs; false for a
+/// letters-and-numbers passphrase, a legacy short passcode, or an unupgraded scheme 1 file).
+pub fn numeric(path: &Path) -> Result<bool, Refusal> {
+    Ok(read(path)?.map_or(true, |k| !k.short && k.scheme != 1 && k.numeric))
+}
+
+/// Whether `code` is a valid numbers-only PIN (6 to 32 ASCII digits).
+pub fn is_digits(code: &str) -> bool {
     (MIN_DIGITS..=MAX_DIGITS).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A new PIN: 6 to 32 ASCII digits (numbers only) or 6 to 64 printable characters (letters & numbers).
+pub fn new_ok(code: &str) -> bool {
+    is_digits(code)
+        || ((MIN_DIGITS..=MAX_TEXT).contains(&code.chars().count())
+            && !code.chars().any(|c| c.is_control())
+            && !code.trim().is_empty())
 }
 
 /// Keep `code` as the PIN at `path`, keyed with `pepper` (its wrong tries start again).
 pub(crate) fn write(path: &Path, pepper: &Pepper, code: &str, short: bool) -> Result<(), Refusal> {
     let salt = hex(&nostr::secp256k1::rand::random::<[u8; 16]>());
-    let k = Kept { scheme: SCHEME, hash: keyed(pepper, &rounds_of(&salt, code, ROUNDS)), salt, rounds: ROUNDS, short };
+    let numeric = !short && is_digits(code);
+    let k = Kept { scheme: SCHEME, hash: keyed(pepper, &rounds_of(&salt, code, ROUNDS)), salt, rounds: ROUNDS, short, numeric };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|_| no("storage", "The app's data folder can't be written."))?;
     }
@@ -412,7 +437,7 @@ fn recovered(held: &PublicKey, recovery: &str) -> Result<(), Refusal> {
 /// (`held`). Nothing else is asked, and nothing else (the device unlock least of all) can do this.
 pub fn reset(path: &Path, state: &PinState, pepper: &Pepper, held: &PublicKey, recovery: &str, new: &str) -> Result<(), Refusal> {
     if !new_ok(new) {
-        return Err(no("bad_request", "A Parachute PIN is 6 to 32 digits."));
+        return Err(no("bad_request", BAD_NEW));
     }
     recovered(held, recovery)?;
     write(path, pepper, new, false)?;
@@ -450,7 +475,7 @@ pub async fn passcode_set<R: Runtime>(app: AppHandle<R>, ring: State<'_, Keyring
     let dir = data_dir(&app)?;
     let path = dir.join(PIN_FILE);
     if new.as_ref().is_some_and(|n| !new_ok(n)) {
-        return Err(no("bad_request", "A Parachute PIN is 6 to 32 digits."));
+        return Err(no("bad_request", BAD_NEW));
     }
     let had = kept(&path)?;
     if new.is_none() && confirm_with_at(&dir)? == ConfirmWith::Pin {
@@ -517,7 +542,7 @@ pub async fn pin_confirm_with<R: Runtime>(app: AppHandle<R>, ring: State<'_, Key
 pub async fn pin_reset<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, pins: State<'_, PinState>, recovery: String, new: String) -> Result<(), Refusal> {
     let (recovery, new) = (Zeroizing::new(recovery), Zeroizing::new(new));
     if !new_ok(&new) {
-        return Err(no("bad_request", "A Parachute PIN is 6 to 32 digits."));
+        return Err(no("bad_request", BAD_NEW));
     }
     let held = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key, so there is no recovery key to check."))?.public_key();
     let pepper = held_pepper(pins.pepper(&app, true).await)?;
@@ -569,11 +594,16 @@ mod tests {
     }
 
     #[test]
-    fn a_new_pin_is_six_to_thirty_two_digits() {
+    fn a_new_pin_is_six_to_thirty_two_digits_or_a_six_to_sixty_four_char_passphrase() {
         for ok in ["123456", "0000000", &"9".repeat(32)] {
+            assert!(is_digits(ok), "{ok}");
             assert!(new_ok(ok), "{ok}");
         }
-        for bad in ["", "1234", "12345", "garden-gate", "12345a", "123 456", "١٢٣٤٥٦", &"9".repeat(33)] {
+        for ok_text in ["garden-gate", "12345a", "123 456", "sunshine99", &"a".repeat(64)] {
+            assert!(!is_digits(ok_text), "{ok_text}");
+            assert!(new_ok(ok_text), "{ok_text}");
+        }
+        for bad in ["", "1234", "12345", "      ", "123\n456", &"a".repeat(65)] {
             assert!(!new_ok(bad), "{bad}");
         }
         let (p, s, k) = (tmp(), PinState::default(), pepper());
@@ -581,6 +611,12 @@ mod tests {
         let rec = held.secret_key().to_bech32().unwrap();
         assert_eq!(reset(&p, &s, &k, &held.public_key(), &rec, "1234").unwrap_err().code, "bad_request");
         assert!(!kept(&p).unwrap());
+        // numeric metadata follows the saved PIN without leaking it
+        write(&p, &k, "246810", false).unwrap();
+        assert!(numeric(&p).unwrap());
+        write(&p, &k, "garden-gate", false).unwrap();
+        assert!(!numeric(&p).unwrap());
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("garden-gate"));
     }
 
     #[test]
@@ -592,22 +628,23 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         assert_eq!(v["scheme"], 2);
         assert_eq!(v["short"], true);
+        assert_eq!(v["numeric"], false);
         assert!(short(&p).unwrap());
+        assert!(!numeric(&p).unwrap());
         assert!(at(&p, &s, &k, 0).check(Some("4321")).is_ok(), "still the same code after the upgrade");
         assert!(at(&p, &s, &k, 0).check(Some("4322")).is_err());
-        // a long old one isn't short; with no pepper to hand it checks but stays scheme 1
+        // a long old passphrase isn't short, and keeps numeric=false so unlock opens the full keyboard
         let p2 = tmp();
         legacy(&p2, "garden-gate");
         assert!(Pin { path: &p2, state: &s, pepper: PepperRead::Unreachable("away".into()), boot: 0 }.check(Some("garden-gate")).is_ok());
         assert!(std::fs::read_to_string(&p2).unwrap().find("scheme").is_none());
         assert!(at(&p2, &s, &k, 0).check(Some("garden-gate")).is_ok());
-        // letters were never digits: kept, and asked to be changed too
-        assert!(short(&p2).unwrap() && std::fs::read_to_string(&p2).unwrap().contains("\"scheme\":2"));
-        // an old one that is already 6+ digits isn't asked again
+        assert!(!short(&p2).unwrap() && !numeric(&p2).unwrap() && std::fs::read_to_string(&p2).unwrap().contains("\"scheme\":2"));
+        // an old one that is already 6+ digits isn't asked again and opens the numeric keypad
         let p3 = tmp();
         legacy(&p3, "24681012");
         assert!(at(&p3, &s, &k, 0).check(Some("24681012")).is_ok());
-        assert!(!short(&p3).unwrap());
+        assert!(!short(&p3).unwrap() && numeric(&p3).unwrap());
     }
 
     #[test]

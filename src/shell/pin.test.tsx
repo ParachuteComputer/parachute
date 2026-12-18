@@ -9,10 +9,10 @@ import Security, { lockNow } from "./Security";
 import { DEFAULTS, type LevelsStatus } from "./levelRules";
 import type { Native } from "../services/native";
 
-let status: LevelsStatus = { levels: { ...DEFAULTS }, passcode: true, confirm: "pin", pin_short: false, locked: false, left_ms: null };
+let status: LevelsStatus = { levels: { ...DEFAULTS }, passcode: true, confirm: "pin", pin_short: false, pin_numeric: true, locked: false, left_ms: null };
 let pendingStatus: (() => Promise<LevelsStatus>) | null = null;
 const idleUnlock = vi.fn(async (pin: string | null) => {
-  if (pin !== "135790") throw { code: "passcode", message: "That PIN isn't it." };
+  if (pin !== kept) throw { code: "passcode", message: "That PIN isn't it." };
   status = { ...status, locked: false };
   return status;
 });
@@ -33,7 +33,7 @@ const fakeNative = {
     calls.push(["set", old, next]);
     if (kept !== null && old !== kept) throw { code: "passcode", message: "That PIN isn't it." };
     kept = next;
-    status = { ...status, passcode: next !== null, pin_short: false };
+    status = { ...status, passcode: next !== null, pin_short: false, pin_numeric: next === null || /^\d{6,32}$/.test(next) };
   }),
   pinConfirmWith: vi.fn(async (c: string, pin: string | null) => {
     calls.push(["confirm", c, pin]);
@@ -65,7 +65,7 @@ afterEach(() => {
   idleUnlock.mockClear();
   calls.length = 0;
   kept = "135790";
-  status = { levels: { ...DEFAULTS }, passcode: true, confirm: "pin", pin_short: false, locked: false, left_ms: null };
+  status = { levels: { ...DEFAULTS }, passcode: true, confirm: "pin", pin_short: false, pin_numeric: true, locked: false, left_ms: null };
   Object.defineProperty(globalThis, "CSS", { configurable: true, value: origCSS });
   Object.defineProperty(window, "matchMedia", { configurable: true, value: origMatchMedia });
 });
@@ -405,19 +405,21 @@ describe("setting, changing and removing the PIN on its own sheet", () => {
 describe("pinInput and PinField", () => {
   it("uses tel + numeric + pin-masked when -webkit-text-security is supported, and falls back to password for short or unsupported browsers", () => {
     stubTextSecurity(true);
-    expect(pinInput(false, "text-input")).toMatchObject({ type: "tel", inputMode: "numeric", maxLength: 32, className: "text-input pin-masked" });
+    expect(pinInput(false, "text-input")).toMatchObject({ type: "tel", inputMode: "numeric", pattern: "[0-9]*", maxLength: 32, className: "text-input pin-masked" });
     expect(pinInput(true, "text-input")).toMatchObject({
       type: "password",
       inputMode: "text",
       autoComplete: "off",
       className: "text-input",
     });
+    expect("pattern" in pinInput(true, "text-input")).toBe(false);
 
     stubTextSecurity(false);
     const fallback = pinInput(false, "text-input");
     expect(fallback).toMatchObject({
       type: "password",
       inputMode: "numeric",
+      pattern: "[0-9]*",
       autoComplete: "off",
       className: "text-input",
     });
@@ -498,5 +500,112 @@ describe("the idle lock's cover", () => {
     status = { ...status, passcode: false, locked: false };
     await expect(lockNow(fakeNative as unknown as Native)).rejects.toMatchObject({ code: "passcode_unset" });
     expect(status.locked).toBe(false);
+  });
+});
+
+describe("Numbers only (default) vs Letters & numbers PIN mode", () => {
+  it("numeric-only mode sets inputMode='numeric' and pattern='[0-9]*' on setup, unlock/confirm sheet, and idle-lock prompts", async () => {
+    kept = null;
+    status = { ...status, passcode: false, confirm: "unlock", pin_numeric: true };
+    const { onDone } = setupSheet({ mode: "set" });
+    const setup = sheetIn("Set a Parachute PIN");
+    const kindGroup = within(setup).getByRole("group", { name: "PIN type" });
+    expect(within(kindGroup).getByRole("button", { name: "Numbers only" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(kindGroup).getByRole("button", { name: "Letters & numbers" }).getAttribute("aria-pressed")).toBe("false");
+    const step1 = within(setup).getByLabelText("New PIN") as HTMLInputElement;
+    expect(step1.inputMode).toBe("numeric");
+    expect(step1.getAttribute("pattern")).toBe("[0-9]*");
+    enter(setup, "New PIN", "246810");
+    press(setup, "Next");
+    const step2 = within(setup).getByLabelText("New PIN, again") as HTMLInputElement;
+    expect(step2.inputMode).toBe("numeric");
+    expect(step2.getAttribute("pattern")).toBe("[0-9]*");
+    enter(setup, "New PIN, again", "246810");
+    press(setup, "Save PIN");
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    cleanup();
+
+    // Unlock / confirm sheet
+    status = { ...status, passcode: true, confirm: "pin", pin_short: false, pin_numeric: true, locked: false };
+    render(<PinHost />);
+    let typed: Promise<string | null> = Promise.resolve(null);
+    act(() => { typed = askPin({ what: "Confirm action", wrong: null }); });
+    const confirmSheet = await screen.findByRole("dialog", { name: "Your Parachute PIN" });
+    await within(confirmSheet).findByRole("group", { name: "PIN keypad" });
+    const confirmInput = typed_(confirmSheet);
+    expect(confirmInput.inputMode).toBe("numeric");
+    expect(confirmInput.getAttribute("pattern")).toBe("[0-9]*");
+    fireEvent.click(within(confirmSheet).getByRole("button", { name: "Cancel" }));
+    await expect(typed).resolves.toBeNull();
+    cleanup();
+
+    // Idle-lock cover (desktop / fine pointer)
+    status = { ...status, passcode: true, confirm: "pin", pin_short: false, pin_numeric: true, locked: true };
+    render(<Security />);
+    const lockDialog = await screen.findByRole("dialog", { name: "Parachute is locked" });
+    const lockInput = within(lockDialog).getByLabelText("Your Parachute PIN") as HTMLInputElement;
+    expect(lockInput.inputMode).toBe("numeric");
+    expect(lockInput.getAttribute("pattern")).toBe("[0-9]*");
+  });
+
+  it("Letters & numbers toggle switches cleanly on setup, clears partial input, and prompts with full keyboard on unlock and idle lock", async () => {
+    kept = null;
+    status = { ...status, passcode: false, confirm: "unlock", pin_numeric: true };
+    const { onDone } = setupSheet({ mode: "set" });
+    const setup = sheetIn("Set a Parachute PIN");
+    enter(setup, "New PIN", "123");
+    const kindGroup = within(setup).getByRole("group", { name: "PIN type" });
+    fireEvent.click(within(kindGroup).getByRole("button", { name: "Letters & numbers" }));
+    expect(within(kindGroup).getByRole("button", { name: "Letters & numbers" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(kindGroup).getByRole("button", { name: "Numbers only" }).getAttribute("aria-pressed")).toBe("false");
+    expect(within(setup).queryByRole("group", { name: "PIN keypad" })).toBeNull();
+    const box1 = within(setup).getByLabelText("New PIN") as HTMLInputElement;
+    expect(box1.value).toBe("");
+    expect([box1.type, box1.inputMode]).toEqual(["password", "text"]);
+    expect(box1.getAttribute("pattern")).toBeNull();
+
+    // Switching back to Numbers only restores numeric input and keypad
+    fireEvent.click(within(kindGroup).getByRole("button", { name: "Numbers only" }));
+    expect(within(setup).getByRole("group", { name: "PIN keypad" })).toBeTruthy();
+    expect((within(setup).getByLabelText("New PIN") as HTMLInputElement).inputMode).toBe("numeric");
+
+    // Switch back to Letters & numbers and save a passphrase
+    fireEvent.click(within(kindGroup).getByRole("button", { name: "Letters & numbers" }));
+    enter(setup, "New PIN", "garden-gate");
+    press(setup, "Next");
+    const box2 = within(setup).getByLabelText("New PIN, again") as HTMLInputElement;
+    expect([box2.type, box2.inputMode]).toEqual(["password", "text"]);
+    expect(box2.getAttribute("pattern")).toBeNull();
+    enter(setup, "New PIN, again", "garden-gate");
+    press(setup, "Save PIN");
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(calls).toEqual([["set", null, "garden-gate"]]);
+    expect(status.pin_numeric).toBe(false);
+    cleanup();
+
+    // Confirm sheet opens full text keyboard for stored Letters & numbers PIN
+    status = { ...status, passcode: true, confirm: "pin", pin_short: false, pin_numeric: false, locked: false };
+    render(<PinHost />);
+    let typed: Promise<string | null> = Promise.resolve(null);
+    act(() => { typed = askPin({ what: "Confirm passphrase", wrong: null }); });
+    const sheet = await screen.findByRole("dialog", { name: "Your Parachute PIN" });
+    await waitFor(() => expect(typed_(sheet).inputMode).toBe("text"));
+    expect(within(sheet).queryByRole("group", { name: "PIN keypad" })).toBeNull();
+    fireEvent.change(typed_(sheet), { target: { value: "garden-gate" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Continue" }));
+    await expect(typed).resolves.toBe("garden-gate");
+    cleanup();
+
+    // Idle-lock cover opens full text keyboard and unlocks with the passphrase
+    status = { ...status, passcode: true, confirm: "pin", pin_short: false, pin_numeric: false, locked: true };
+    render(<Security />);
+    const lockDialog = await screen.findByRole("dialog", { name: "Parachute is locked" });
+    expect(within(lockDialog).queryByRole("group", { name: "PIN keypad" })).toBeNull();
+    const lockInput = within(lockDialog).getByLabelText("Your Parachute PIN") as HTMLInputElement;
+    expect([lockInput.type, lockInput.inputMode]).toEqual(["password", "text"]);
+    fireEvent.change(lockInput, { target: { value: "garden-gate" } });
+    fireEvent.click(within(lockDialog).getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(idleUnlock).toHaveBeenCalledWith("garden-gate"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Parachute is locked" })).toBeNull());
   });
 });

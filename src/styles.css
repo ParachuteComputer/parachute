@@ -124,6 +124,10 @@ label.line > span.check > * { text-indent: 0; }
 .pin-setup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .pin-step { font-size: var(--fs-label); white-space: nowrap; }
 .pin-step-what { margin: 10px 0 0; text-align: center; font: 600 var(--fs-body)/1.3 var(--sans); }
+.pin-kind { margin: 10px auto 2px; max-width: 320px; }
+.pin-reset .pin-kind { margin: 2px 0; max-width: 100%; }
+.pin-where { display: grid; gap: 3px; padding: 9px 12px; border-left: 3px solid var(--accent); background: var(--fill); border-radius: var(--radius-control); }
+.pin-where p { margin: 0; line-height: 1.4; }
 .pin-actions { display: grid; gap: 8px; margin-top: 14px; }
 .pin-actions-row { display: flex; gap: 8px; }
 .pin-actions-row > * { flex: 1; }

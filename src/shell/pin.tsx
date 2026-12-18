@@ -59,24 +59,33 @@ export function useLevelsStatus(): LevelsStatus | null {
 }
 
 const PIN_MAX = 32;
-/** A new PIN: 6 to 32 digits (pin.rs `new_ok`). */
+const PIN_TEXT_MAX = 64;
+/** A numbers-only PIN: 6 to 32 ASCII digits (pin.rs `is_digits`). */
 export const PIN_OK = /^\d{6,32}$/;
+/** A letters & numbers PIN: 6 to 64 printable characters, not blank (pin.rs `new_ok`). */
+export const PIN_TEXT_OK = /^(?!\s+$)[^\x00-\x1f\x7f]{6,64}$/;
+export type PinKind = "numeric" | "text";
 const PIN_MIN = 6;
 const KEYPAD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
 const LONG_PRESS_MS = 550;
+
+/** Whether the kept PIN needs the full text keyboard (a letters & numbers PIN, or a legacy short passcode). */
+export const isPinTextMode = (s: LevelsStatus | null) => Boolean(s && (s.pin_short || s.pin_numeric === false));
 
 const supportsTextSecurity = () => typeof CSS !== "undefined" && Boolean(CSS.supports?.("-webkit-text-security", "disc"));
 /** Touch / coarse-pointer devices (phones, tablets, Daylight): suppress OS keyboard when the on-sheet keypad is active. */
 export const isCoarsePointer = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
 
-/** The PIN's field. Digits: `type="tel"` masked with `-webkit-text-security`, since Android's WebView opens its full
- *  keyboard for a password box whatever its inputMode. A PIN kept from before PINs were digits (`short`), or a browser
- *  that can't mask a tel box (Firefox): a password box. No `pattern`: it would stop the form without a word. */
-export function pinInput(short: boolean, className?: string) {
-  if (!short && supportsTextSecurity()) {
+/** The PIN's field. Digits: `type="tel"` masked with `-webkit-text-security` with `inputMode="numeric"` and
+ *  `pattern="[0-9]*"`, so Android/Daylight/iOS open the numeric keypad instead of a full QWERTY keyboard. Letters &
+ *  numbers (`textMode`), or a browser that can't mask a tel box (Firefox): a password box. Forms set `noValidate` so
+ *  `pattern` guides the mobile keypad without silent browser validation popups. */
+export function pinInput(textMode: boolean, className?: string) {
+  if (!textMode && supportsTextSecurity()) {
     return {
       type: "tel" as const,
       inputMode: "numeric" as const,
+      pattern: "[0-9]*",
       maxLength: PIN_MAX,
       autoComplete: "off" as const,
       autoCorrect: "off" as const,
@@ -87,8 +96,8 @@ export function pinInput(short: boolean, className?: string) {
   }
   return {
     type: "password" as const,
-    inputMode: (short ? "text" : "numeric") as "text" | "numeric",
-    ...(short ? {} : { maxLength: PIN_MAX }),
+    inputMode: (textMode ? "text" : "numeric") as "text" | "numeric",
+    ...(textMode ? {} : { pattern: "[0-9]*", maxLength: PIN_MAX }),
     autoComplete: "off" as const,
     autoCorrect: "off" as const,
     spellCheck: false,
@@ -188,10 +197,11 @@ export function PinEntry(p: {
 }
 
 /** A box the PIN this device keeps is typed in: defaults to numeric before `levelsStatus()` resolves so `autoFocus`
- *  never locks in full-text mode, switching to `text` only when the kept PIN is a legacy `pin_short` passphrase. */
+ *  never locks in full-text mode, switching to `text` when the kept PIN uses letters & numbers or is a legacy `pin_short`
+ *  passcode. */
 export function PinField(p: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; className?: string; autoFocus?: boolean }) {
   const s = useLevelsStatus();
-  return <input {...pinInput(Boolean(s?.pin_short), p.className)} aria-label={p.label} placeholder={p.placeholder} value={p.value} onChange={(e) => p.onChange(e.target.value)} autoFocus={p.autoFocus} />;
+  return <input {...pinInput(isPinTextMode(s), p.className)} aria-label={p.label} placeholder={p.placeholder} value={p.value} onChange={(e) => p.onChange(e.target.value)} autoFocus={p.autoFocus} />;
 }
 
 /** A bottom sheet over everything (the applet's frame and the bar too): Escape cancels it and goes no further. */
@@ -218,19 +228,19 @@ function Sheet({ label, onCancel, children, className }: { label: string; onCanc
 export function PinSheet({ c }: { c: Asking }) {
   const [code, setCode] = useState("");
   const s = useLevelsStatus();
-  const short = Boolean(s?.pin_short);
+  const textMode = isPinTextMode(s);
   const cancel = () => { setCode(""); c.done(null); };
   const submit = (e?: FormEvent) => { e?.preventDefault(); if (!code) return; const x = code; setCode(""); c.done(x); };
   return (
     <Sheet label="Your Parachute PIN" onCancel={cancel}>
       <h2>Your Parachute PIN</h2>
       <p className="pin-sheet-what">{c.what}</p>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <p className="pin-step-what">{s && s.confirm === "unlock" ? "Your PIN, then this device's unlock" : "Your PIN"}</p>
         {/* a wrong PIN: the dots again, empty and in focus, the sheet itself staying where it is */}
-        <PinEntry key={c.wrong ?? ""} value={code} onChange={setCode} label="Your Parachute PIN" short={short}
-          // the keypad once the PIN is known to be digits: a kept letter passcode never meets a keypad with no keyboard
-          keypad={s !== null} placeholder="Your PIN"
+        <PinEntry key={c.wrong ?? ""} value={code} onChange={setCode} label="Your Parachute PIN" short={textMode}
+          // the keypad once the PIN is known to be digits: a letters & numbers PIN never meets a keypad with no keyboard
+          keypad={s !== null && !textMode} placeholder="Your PIN"
           error={c.wrong} shake={c.wrong ? 1 : 0} />
         <div className="pin-actions">
           <button type="submit" className="primary pin-go" disabled={!code}>Continue</button>
@@ -257,12 +267,15 @@ const STEPS: Record<PinSetup, Step[]> = { set: ["choose", "again"], change: ["cu
 const codeIs = (e: unknown, c: string) => codeOf(e) === c;
 
 /** Set a PIN (choose it, then again), change it (the one now, a new one, again), or remove it (the one now). `confirm`:
- *  set from Confirm with → Parachute PIN, so on Save this device confirms with it too, in one go. `short`: the PIN kept
- *  is from before PINs were digits, so the one now is typed in a plain password box. Rust checks and keeps it all. */
-export function PinSetupSheet({ native, mode, confirm = false, short = false, onDone, onCancel }: {
-  native: Native; mode: PinSetup; confirm?: boolean; short?: boolean; onDone: (said: string) => void; onCancel: () => void;
+ *  set from Confirm with → Parachute PIN, so on Save this device confirms with it too, in one go. `short` / `numeric`:
+ *  whether the PIN kept now uses a full text keyboard. Users choose Numbers only (default) or Letters & numbers when
+ *  setting a new PIN. Rust checks and keeps it all. */
+export function PinSetupSheet({ native, mode, confirm = false, short = false, numeric = true, onDone, onCancel }: {
+  native: Native; mode: PinSetup; confirm?: boolean; short?: boolean; numeric?: boolean; onDone: (said: string) => void; onCancel: () => void;
 }) {
   const steps = STEPS[mode];
+  const currentText = Boolean(short) || numeric === false;
+  const [kind, setKind] = useState<PinKind>(() => (mode === "change" && numeric === false && !short ? "text" : "numeric"));
   const [at, setAt] = useState(0);
   const [now, setNow] = useState("");
   const [first, setFirst] = useState("");
@@ -272,6 +285,15 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, on
   const [busy, setBusy] = useState(false);
   const step = steps[at];
   const last = at === steps.length - 1;
+  const isText = kind === "text";
+  const validNew = isText ? PIN_TEXT_OK.test(first) : PIN_OK.test(first);
+  const switchKind = (nextKind: PinKind) => {
+    if (busy || nextKind === kind) return;
+    setKind(nextKind);
+    setFirst("");
+    setAgain("");
+    setError(null);
+  };
   const wrong = (msg: string, to: number) => { setAt(to); setError(msg); setShake((n) => n + 1); };
   const save = async () => {
     setBusy(true); setError(null);
@@ -299,7 +321,7 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, on
     e?.preventDefault();
     if (busy) return;
     if (step === "current" && !now) return;
-    if (step === "choose" && !PIN_OK.test(first)) return;
+    if (step === "choose" && !validNew) return;
     if (step === "again") {
       if (!again) return;
       if (again !== first) { setAgain(""); wrong("Those didn't match. Try again.", at); return; }
@@ -310,14 +332,15 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, on
   const back = () => { setError(null); if (step === "again") { setAgain(""); setFirst(""); } if (step === "choose") setFirst(""); setAt(at - 1); };
   const title = mode === "remove" ? "Remove your PIN" : mode === "change" ? "Change your PIN" : "Set a Parachute PIN";
   const n = first.length;
-  const chooseHint = n === 0 ? "6 or more digits" : n < PIN_MIN ? `${n} of 6 digits` : `${n} digits — tap Next, or keep adding`;
+  const unit = isText ? "characters" : "digits";
+  const chooseHint = n === 0 ? `6 or more ${unit}` : n < PIN_MIN ? `${n} of 6 ${unit}` : n > (isText ? PIN_TEXT_MAX : PIN_MAX) ? `At most ${isText ? PIN_TEXT_MAX : PIN_MAX} ${unit}` : `${n} ${unit} — tap Next, or keep adding`;
   const what: Record<Step, string> = {
     current: mode === "remove" ? "Enter your PIN to remove it" : "Enter your PIN now",
     choose: mode === "change" ? "Choose a new PIN" : "Choose a Parachute PIN",
     again: "Enter it again",
   };
   const go = step === "current" ? (last ? "Remove PIN" : "Next") : step === "choose" ? "Next" : "Save PIN";
-  const ready = step === "current" ? Boolean(now) : step === "choose" ? PIN_OK.test(first) : Boolean(again);
+  const ready = step === "current" ? Boolean(now) : step === "choose" ? validNew : Boolean(again);
   return (
     <Sheet label={title} onCancel={onCancel} className="pin-setup">
       <div className="pin-setup-head">
@@ -325,11 +348,17 @@ export function PinSetupSheet({ native, mode, confirm = false, short = false, on
         {steps.length > 1 && <span className="pin-step quiet">Step {at + 1} of {steps.length}</span>}
       </div>
       {confirm && at === 0 && <p className="pin-sheet-what">This device will confirm actions with this PIN instead of its screen lock.</p>}
-      <form onSubmit={next}>
+      <form onSubmit={next} noValidate>
         <p className="pin-step-what" aria-live="polite">{what[step]}</p>
-        {step === "current" && <PinEntry key="current" value={now} onChange={(v) => { setNow(v); }} label="Your PIN now" short={short} placeholder="Your PIN now" error={error} shake={shake} hint={short ? "The PIN you use now" : " "} disabled={busy} />}
-        {step === "choose" && <PinEntry key="choose" value={first} onChange={setFirst} label="New PIN" error={error} shake={shake} hint={<span className={n >= PIN_MIN ? "pin-ready" : undefined}>{chooseHint}</span>} disabled={busy} />}
-        {step === "again" && <PinEntry key="again" value={again} onChange={setAgain} label="New PIN, again" error={error} shake={shake} hint="The same digits once more" disabled={busy} />}
+        {step === "choose" && (
+          <div className="levels-choices pin-kind" role="group" aria-label="PIN type">
+            <button type="button" aria-pressed={kind === "numeric"} onClick={() => switchKind("numeric")} disabled={busy}>Numbers only</button>
+            <button type="button" aria-pressed={kind === "text"} onClick={() => switchKind("text")} disabled={busy}>Letters &amp; numbers</button>
+          </div>
+        )}
+        {step === "current" && <PinEntry key="current" value={now} onChange={(v) => { setNow(v); }} label="Your PIN now" short={currentText} placeholder="Your PIN now" error={error} shake={shake} hint={currentText ? "The PIN you use now" : " "} disabled={busy} />}
+        {step === "choose" && <PinEntry key={`choose-${kind}`} value={first} onChange={(v) => setFirst(isText ? v.slice(0, PIN_TEXT_MAX) : v)} label="New PIN" short={isText} placeholder="New PIN" error={error} shake={shake} hint={<span className={validNew ? "pin-ready" : undefined}>{chooseHint}</span>} disabled={busy} />}
+        {step === "again" && <PinEntry key={`again-${kind}`} value={again} onChange={(v) => setAgain(isText ? v.slice(0, PIN_TEXT_MAX) : v)} label="New PIN, again" short={isText} placeholder="New PIN, again" error={error} shake={shake} hint={isText ? "The same PIN once more" : "The same digits once more"} disabled={busy} />}
         <div className="pin-actions">
           <button type="submit" className={mode === "remove" ? "primary pin-go danger" : "primary pin-go"} disabled={!ready || busy}>{busy ? "Saving…" : go}</button>
           <span className="pin-actions-row">

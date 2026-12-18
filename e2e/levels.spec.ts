@@ -196,6 +196,7 @@ test("Confirm with the Parachute PIN: set on its own sheet in one go, every gate
     await confirmWith.getByRole("button", { name: "Parachute PIN" }).click();
     const setup = page.getByRole("dialog", { name: "Set a Parachute PIN" });
     await expect(setup).toContainText("This device will confirm actions with this PIN instead of its screen lock.");
+    await expect(setup.getByRole("group", { name: "PIN type" }).getByRole("button", { name: "Numbers only" })).toHaveAttribute("aria-pressed", "true");
     await expect(setup.getByRole("group", { name: "PIN keypad" })).toBeVisible();
     await setup.getByLabel("New PIN", { exact: true }).fill("2468");
     await expect(setup.getByRole("button", { name: "Next" })).toBeDisabled();
@@ -214,6 +215,8 @@ test("Confirm with the Parachute PIN: set on its own sheet in one go, every gate
     // the levels that confirm read as the PIN, one choice; approving code, a plain line
     await expect(group(page, "Approval cards").getByRole("button")).toHaveText(["Tap only", "Parachute PIN"]);
     await expect(group(page, "Approving an applet's code")).toHaveText("Always Parachute PIN");
+    await expect(security(page).locator(".pin-where")).toContainText("Asks for this PIN:");
+    await expect(security(page).locator(".pin-where")).toContainText("Lock after is Off");
     // from here the device unlock refuses (a page loaded later has no hook: refused too), and nothing may ask it
     await unlockPasses(page, false);
 

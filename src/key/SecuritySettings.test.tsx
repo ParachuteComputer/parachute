@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SecuritySettings from "./SecuritySettings";
 import { PinHost } from "../shell/pin";
+import Security from "../shell/Security";
 import { DEFAULTS, type LevelsStatus } from "../shell/levelRules";
 import type { Native } from "../services/native";
 
-let status: LevelsStatus = { levels: { ...DEFAULTS }, passcode: false, confirm: "unlock", pin_short: false, locked: false, left_ms: null };
+let status: LevelsStatus = { levels: { ...DEFAULTS }, passcode: false, confirm: "unlock", pin_short: false, pin_numeric: true, locked: false, left_ms: null };
 
 // the native shell (its levels) is the one thing faked: the app's own modules are real
 // The Parachute PIN's commands as pin.rs answers them, in short: what each was called with is kept
@@ -14,18 +15,31 @@ const calls: unknown[][] = [];
 vi.mock("../services/native", () => ({
   nativeNow: vi.fn(async () => ({
     levelsStatus: vi.fn(async () => status),
-    passcodeSet: vi.fn(async (old: string | null, next: string | null) => { calls.push(["set", old, next]); status = { ...status, passcode: next !== null, pin_short: false }; }),
+    idleTouch: vi.fn(async () => status),
+    passcodeSet: vi.fn(async (old: string | null, next: string | null) => {
+      calls.push(["set", old, next]);
+      status = { ...status, passcode: next !== null, pin_short: false, pin_numeric: next === null || /^\d{6,32}$/.test(next) };
+    }),
     pinConfirmWith: vi.fn(async (c: string, pin: string | null) => {
       calls.push(["confirm", c, pin]);
       if (pin !== "135790") throw { code: "passcode", message: "That PIN isn't it." };
       status = { ...status, confirm: c as LevelsStatus["confirm"] };
     }),
-    pinReset: vi.fn(async (recovery: string, next: string) => { calls.push(["reset", recovery, next]); }),
+    pinReset: vi.fn(async (recovery: string, next: string) => {
+      calls.push(["reset", recovery, next]);
+      status = { ...status, passcode: true, pin_short: false, pin_numeric: /^\d{6,32}$/.test(next) };
+    }),
     idleLockNow: vi.fn(async () => { calls.push(["lock"]); status = { ...status, locked: true }; return status; }),
+    idleUnlock: vi.fn(async (pin: string | null) => {
+      calls.push(["unlock", pin]);
+      if (status.confirm === "pin" && pin !== "135790") throw { code: "passcode", message: "That PIN isn't it." };
+      status = { ...status, locked: false };
+      return status;
+    }),
   }) as unknown as Native),
 }));
 
-afterEach(() => { cleanup(); calls.length = 0; status = { levels: { ...DEFAULTS }, passcode: false, confirm: "unlock", pin_short: false, locked: false, left_ms: null }; });
+afterEach(() => { cleanup(); calls.length = 0; status = { levels: { ...DEFAULTS }, passcode: false, confirm: "unlock", pin_short: false, pin_numeric: true, locked: false, left_ms: null }; });
 
 const joinRow = () => screen.queryByRole("group", { name: "Joining a network" });
 
@@ -210,5 +224,78 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     fireEvent.change(within(form).getByLabelText("New PIN"), { target: { value: "975310" } });
     fireEvent.click(within(form).getByRole("button", { name: "Set new PIN" }));
     await waitFor(() => expect(calls).toEqual([["reset", "nsec1example", "975310"]]));
+  });
+
+  it("shows clearly what asks for the PIN and whether Lock after is Off, updating with enabled gates", async () => {
+    // 1. PIN set with Confirm with = device unlock, idle Off
+    status = { ...status, passcode: true, confirm: "unlock", levels: { ...DEFAULTS, idle: 0 } };
+    render(<SecuritySettings join={false} />);
+    await screen.findByRole("region", { name: "Security" });
+    const where1 = security().querySelector(".pin-where")!;
+    expect(where1).toBeTruthy();
+    expect(where1.textContent).toContain("Asks for this PIN: a less careful setting.");
+    expect(where1.textContent).toContain("Lock after is Off. The lock opens with this device's unlock");
+    cleanup();
+
+    // 2. PIN set with Confirm with = device unlock, specific gates set to PIN
+    status = { ...status, passcode: true, confirm: "unlock", levels: { ...DEFAULTS, approvals: "passcode", code: "passcode", idle: 0 } };
+    render(<SecuritySettings join={false} />);
+    await screen.findByRole("region", { name: "Security" });
+    const where2 = security().querySelector(".pin-where")!;
+    expect(where2.textContent).toContain("Asks for this PIN: approval cards, applet code and a less careful setting.");
+    expect(where2.textContent).toContain("Lock after is Off.");
+    cleanup();
+
+    // 3. PIN set with Confirm with = Parachute PIN, idle Off
+    status = { ...status, passcode: true, confirm: "pin", levels: { ...DEFAULTS, idle: 0 } };
+    render(<SecuritySettings join={false} />);
+    await screen.findByRole("region", { name: "Security" });
+    const where3 = security().querySelector(".pin-where")!;
+    expect(where3.textContent).toContain("Asks for this PIN: approval cards, applet code, the lock and a less careful setting.");
+    expect(where3.textContent).toContain("Lock after is Off, so Parachute doesn't lock by itself.");
+    expect(where3.textContent).toContain("Lock now");
+    cleanup();
+
+    // 4. PIN set with Confirm with = Parachute PIN, idle 5 min, and Letters & numbers badge
+    status = { ...status, passcode: true, confirm: "pin", pin_numeric: false, levels: { ...DEFAULTS, idle: 5 } };
+    render(<SecuritySettings join={false} />);
+    await screen.findByRole("region", { name: "Security" });
+    expect(security().textContent).toContain("PIN set · Letters & numbers");
+    const where4 = security().querySelector(".pin-where")!;
+    expect(where4.textContent).toContain("the lock after 5 min");
+    expect(where4.textContent).not.toContain("Lock after is Off");
+  });
+
+  it("Lock now in Security Settings immediately locks the app and unlocks cleanly with the PIN", async () => {
+    status = { ...status, passcode: true, confirm: "pin", pin_numeric: true, levels: { ...DEFAULTS, idle: 0 }, locked: false };
+    render(<><Security /><PinHost /><SecuritySettings join={false} /></>);
+    await screen.findByRole("region", { name: "Security" });
+    fireEvent.click(within(security()).getByRole("button", { name: "Lock now" }));
+    const lockDialog = await screen.findByRole("dialog", { name: "Parachute is locked" });
+    const input = within(lockDialog).getByLabelText("Your Parachute PIN") as HTMLInputElement;
+    expect(input.inputMode).toBe("numeric");
+    expect(input.getAttribute("pattern")).toBe("[0-9]*");
+    fireEvent.change(input, { target: { value: "135790" } });
+    fireEvent.click(within(lockDialog).getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Parachute is locked" })).toBeNull());
+    expect(calls).toEqual([["lock"], ["unlock", "135790"]]);
+  });
+
+  it("Forgot PIN? defaults to Numbers only (inputMode='numeric', pattern='[0-9]*') and switches cleanly to Letters & numbers", async () => {
+    status = { ...status, passcode: true, confirm: "pin" };
+    render(<SecuritySettings join={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Forgot PIN?" }));
+    const form = screen.getByRole("form", { name: "Set a new PIN with your recovery key" });
+    const pinBox = within(form).getByLabelText("New PIN") as HTMLInputElement;
+    expect(pinBox.inputMode).toBe("numeric");
+    expect(pinBox.getAttribute("pattern")).toBe("[0-9]*");
+    fireEvent.click(within(form).getByRole("button", { name: "Letters & numbers" }));
+    expect(pinBox.type).toBe("password");
+    expect(pinBox.inputMode).toBe("text");
+    expect(pinBox.getAttribute("pattern")).toBeNull();
+    fireEvent.change(within(form).getByLabelText("Your recovery key"), { target: { value: "nsec1example" } });
+    fireEvent.change(pinBox, { target: { value: "garden-gate" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Set new PIN" }));
+    await waitFor(() => expect(calls).toEqual([["reset", "nsec1example", "garden-gate"]]));
   });
 });
