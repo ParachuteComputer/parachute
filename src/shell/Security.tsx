@@ -1,5 +1,6 @@
 // The shell's half of the security levels (shell/levels.ts; the gate is src-tauri/src/levels.rs): the open bundle's record
-// raises this device's levels as soon as it is read, and the idle lock covers everything until the device unlock.
+// raises this device's levels as soon as it is read, and the idle lock covers everything until the device unlock (with
+// Confirm with the Parachute PIN: the PIN, typed on the cover, or a new one set with the recovery key).
 //
 // The idle clock is native. The web side tells it of real touches only: the shell's own input (trusted events), and an
 // applet's or the frame's message while the browser says the person is acting (user activation reaches the shell's
@@ -11,10 +12,22 @@ import { createPortal } from "react-dom";
 import { nativeNow, type Native } from "../services/native";
 import { homeVault } from "./frameSource";
 import { useSettings } from "./homeSettings";
-import { liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
+import { idleWords, levelsChanged, liveSyncDeps, onLevels, syncLevels, type LevelsStatus } from "./levels";
+import { isPinTextMode, PinEntry } from "./pin";
+import { holdNativeBack } from "./nativeBack";
+import PinReset from "../key/PinReset";
 
 const TOUCH_EVERY_MS = 30_000;
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
+
+/** Locked by hand (Settings → Security, Lock now), so the cover says "Locked", not after how long. */
+let lockedByHand = false;
+/** Lock Parachute now: the idle lock's cover at once, opened as after the idle time. */
+export async function lockNow(native: Pick<Native, "idleLockNow">): Promise<void> {
+  lockedByHand = true;
+  try { await native.idleLockNow(); } catch (e) { lockedByHand = false; throw e; }
+  levelsChanged();
+}
 
 /** Raise this device to what the open bundle's record asks (and take a lowering only with the person's signed approval). */
 function LevelsSync({ native }: { native: Native }) {
@@ -31,6 +44,9 @@ function IdleLock({ native }: { native: Native }) {
   const [status, setStatus] = useState<LevelsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [code, setCode] = useState("");
+  const [forgot, setForgot] = useState(false);
+  const [wrong, setWrong] = useState(0);
   const sent = useRef(-Infinity);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const later = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -83,19 +99,27 @@ function IdleLock({ native }: { native: Native }) {
   }, [native]);
 
   const locked = status?.locked === true;
+  // locked: Android's Back does nothing (a sheet left under the cover never hears it)
+  useEffect(() => (locked ? holdNativeBack(() => undefined) : undefined), [locked]);
   // locked: the app under the cover takes no input and no focus
   useEffect(() => {
     const root = document.getElementById("root");
     if (!root) return;
-    if (locked) { root.setAttribute("inert", ""); (document.activeElement as HTMLElement | null)?.blur?.(); } else root.removeAttribute("inert");
-    return () => root.removeAttribute("inert");
+    // and so does any sheet put on the page beside it (a PIN sheet left open): all but the cover
+    const beside = locked ? [...document.body.children].filter((el) => el !== root && !el.querySelector(":scope > .idle-lock") && !el.classList.contains("idle-lock") && !el.hasAttribute("inert")) : [];
+    if (locked) { root.setAttribute("inert", ""); for (const el of beside) el.setAttribute("inert", ""); const at = document.activeElement as HTMLElement | null; if (at && !at.closest(".idle-lock")) at.blur?.(); } else root.removeAttribute("inert");
+    return () => { root.removeAttribute("inert"); for (const el of beside) el.removeAttribute("inert"); };
   }, [locked]);
 
   if (!locked || !status) return null;
+  const pin = status.confirm === "pin";
   const unlock = () => {
+    if (asking) return;
     setError(null);
     setAsking(true);
-    native.idleUnlock().then((s) => { setAsking(false); setStatus(s); }, (e: unknown) => { setAsking(false); setError(said(e)); });
+    const typed = pin ? code : null;
+    setCode("");
+    native.idleUnlock(typed).then((s) => { lockedByHand = false; setAsking(false); setStatus(s); }, (e: unknown) => { setAsking(false); setError(said(e)); setWrong((n) => n + 1); });
   };
   const min = status.levels.idle;
   return createPortal(
@@ -103,9 +127,20 @@ function IdleLock({ native }: { native: Native }) {
       <div className="idle-lock-inner">
         <p className="idle-lock-glyph" aria-hidden="true">⁂</p>
         <h1>Parachute is locked</h1>
-        <p className="quiet">Untouched for {min === 1 ? "a minute" : min < 60 ? `${min} minutes` : min === 60 ? "an hour" : `${Math.round(min / 60)} hours`}.</p>
-        <button type="button" className="primary" onClick={unlock} disabled={asking} autoFocus>Unlock</button>
-        {error && <p className="error" role="alert">{error}</p>}
+        {/* after the idle time, how long; locked by hand, the heading says it all */}
+        {!lockedByHand && min > 0 && <p className="quiet idle-lock-when">Locked after {idleWords(min)}</p>}
+        {pin ? (forgot
+          ? <><PinReset native={native} onDone={() => { setForgot(false); setError(null); levelsChanged(); }} onCancel={() => setForgot(false)} /></>
+          : <form className="idle-lock-pin" onSubmit={(e) => { e.preventDefault(); if (code) unlock(); }} noValidate>
+            <PinEntry value={code} onChange={setCode} label="Your Parachute PIN" short={isPinTextMode(status)} placeholder="Your Parachute PIN"
+              error={error} shake={wrong} hint="Enter your PIN to unlock" disabled={asking} />
+            <button type="submit" className="primary pin-go" disabled={asking || !code}>Unlock</button>
+            <button type="button" className="link-button idle-lock-forgot" onClick={() => { setError(null); setForgot(true); }}>Forgot your PIN?</button>
+          </form>)
+          : <>
+            <button type="button" className="primary pin-go" onClick={unlock} disabled={asking} autoFocus>Unlock</button>
+            {error && <p className="error" role="alert">{error}</p>}
+          </>}
       </div>
     </div>,
     document.body,

@@ -8,6 +8,7 @@
 //   Meter   how far along, as a bar; said in words to a screen reader; it shows, it is not a control
 //   Row     things on one line, apart, wrapping when there is no room
 import { useId, type ReactNode } from "react";
+import type { Tone } from "./parts-v2";
 import "./parts.css";
 
 /** A figure that matters, with its name (a count, a total), in a block that stands apart. Several side by side go in a
@@ -23,10 +24,12 @@ export function Figure({ label, value, note }: { label: ReactNode; value: ReactN
   );
 }
 
-/** A status as a word in a quiet box ("Active", "Paused"). `wants`: the one that wants the person ("Overdue"), drawn
- *  in the colour of what to do next. The word always says it: a tag never means something by colour alone. */
-export function Tag({ wants, children }: { wants?: boolean; children?: ReactNode }) {
-  return <span className={wants ? "pa-tag pa-tag-wants" : "pa-tag"}>{children}</span>;
+/** A status as a word in a quiet box ("Active", "Paused"). `tone` gives a semantic tint (`success`, `warning`,
+ *  `danger`, `info`, `accent`, `neutral`); `wants` marks the one that wants the person ("Overdue"). Always paired
+ *  with clear words so Daylight remains legible. */
+export function Tag({ wants, tone, children }: { wants?: boolean; tone?: Tone; children?: ReactNode }) {
+  const cls = ["pa-tag", wants && "pa-tag-wants", tone && tone !== "neutral" && `pa-tag-${tone}`].filter(Boolean).join(" ");
+  return <span className={cls}>{children}</span>;
 }
 
 /** How far along (3 of 5 this week), as a bar. `label` is what a screen reader says ("Stretching: 3 of 5"). It shows;

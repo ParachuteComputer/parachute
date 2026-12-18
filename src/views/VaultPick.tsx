@@ -2,6 +2,7 @@
 // on the shell's sheet), the line the shell draws over one of Parachute's own (*Vault reaches kitchen · Change*), and the
 // line for a vault it was given that this device doesn't hold (*letters isn't on this device · Open*). Every word here is
 // the app's; the applet never sees the list it was picked from.
+import { PinField } from "../shell/pin";
 import { useEffect, useRef, useState } from "react";
 import { useSettledPress } from "../ui/press";
 import { listedVaults } from "../vault/newVaults";
@@ -66,7 +67,7 @@ export function PickTicks({ choices, ticked, onChange, legend = "Which vaults ma
 /** The shell's own sheet to change what an applet reaches: over the applet, answered by a real tap. */
 export function PickSheet({ name, initial, onSave, onCancel, error, passcode, one = false, mineOnly = false }: {
   name: string; initial: readonly VaultRef[]; onSave: (picked: VaultRef[]) => void; onCancel: () => void; error?: string | null;
-  /** the passcode's box, when approving here asks it (levels) */ passcode?: { value: string; set: (v: string) => void } | null; one?: boolean;
+  /** the PIN's box, when approving here asks it (levels, Confirm with) */ passcode?: { value: string; set: (v: string) => void } | null; one?: boolean;
   /** only the person's own vaults (where Journal or Capture works) */ mineOnly?: boolean }) {
   const [choices] = useState(() => pickChoices().filter((c) => !mineOnly || !c.theirs));
   const title = one || mineOnly ? `Where does ${name} work?` : `Which vaults may ${name} reach?`;
@@ -79,7 +80,7 @@ export function PickSheet({ name, initial, onSave, onCancel, error, passcode, on
       <section className="sheet" role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
         <PickTicks choices={choices} ticked={ticked} onChange={setTicked} one={one} mineOnly={mineOnly} legend={title} legendHidden />
-        {passcode && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode.value} onChange={(e) => passcode.set(e.target.value)} /></label>}
+        {passcode && <label className="line passcode-line"><span>Your Parachute PIN, to approve it</span> <PinField label="Your Parachute PIN" value={passcode.value} onChange={passcode.set} /></label>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="grant-actions">
           <button ref={cancel} type="button" className="quiet-button" onClick={onCancel}>Cancel</button>

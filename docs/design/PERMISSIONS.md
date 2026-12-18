@@ -57,8 +57,10 @@ pops up afterwards, which is where the asking for the password is."*
 So Allow, and Approve on an approval card, is a plain tap or click. No control in the app is held to approve. What
 protects a grant that matters is a step the applet can't draw, imitate or click: the card itself where the shell draws
 it, and after it the device unlock (Android's biometric or screen lock, Touch ID or the Mac's password, Face ID or the
-iPhone's passcode, elsewhere a native OK/Cancel dialog: `src-tauri/src/keyring.rs` `unlock`) or the passcode typed on
-the shell's own field or sheet. Two guards stay, because they cost a person nothing: only a real tap counts
+iPhone's passcode, elsewhere a native OK/Cancel dialog: `src-tauri/src/keyring.rs` `unlock`) or the Parachute PIN
+typed on the shell's own field or sheet. A device set to **confirm with the Parachute PIN** (Settings → This device
+→ Security; KEYRING.md "The Parachute PIN and Confirm with") asks the PIN alone in every row below that says unlock,
+and never the device's screen lock. Two guards stay, because they cost a person nothing: only a real tap counts
 (`isTrusted`), and on the shell's card a tap counts only when it began 700 ms after the card was painted
 (`useSettledPress`, `LINK_OUT_HOLD_MS`), so the second tap of a double tap that opened the applet, or a tap something
 slid under the finger, can't answer it. Until then Allow is marked `aria-disabled`.
@@ -71,16 +73,16 @@ Now that row's Approve is the same button as a routine row's.
 
 | Flow | After the tap | Drawn by |
 |---|---|---|
-| The shell's card (an applet's page, a component's sheet) on a device with the person's key and home: Allow signs an approval for every device | the unlock, or the passcode then the unlock, at the `code` level (never less than the unlock) | the OS, the native dialog, the shell's passcode field |
+| The shell's card (an applet's page, a component's sheet) on a device with the person's key and home: Allow signs an approval for every device | the unlock, or the Parachute PIN then the unlock, at the `code` level (never less than the unlock; confirming with the PIN, the PIN alone) | the OS, the native dialog, the shell's PIN field |
 | The same card, where this exact version was approved on another device (Continue) | nothing more on this device, unless the hub's step | the shell's card |
 | The same card in the web app, or on a device without the person's key | nothing more, unless the hub's step | the shell's card itself: no frame of that applet runs before Allow |
 | The hub's step (the device doesn't hold the vault's level yet) | the hub's consent page, its password only when not signed in there | the hub, another origin |
-| Uni's powerful card in Rooms | always the unlock | the OS or the native dialog |
-| Uni's routine card in Rooms | this device's level for approvals: the unlock (the default), the passcode, or a press on the shell's approval sheet at Tap only (a lowering the person signed) and on Android within 300 s of an unlock; with other routine cards open, the sheet's Approve all takes them under one unlock | the OS, the shell's approval and passcode sheets |
+| Uni's powerful card in Rooms | always the unlock (confirming with the PIN: always the PIN) | the OS or the native dialog; the shell's PIN sheet |
+| Uni's routine card in Rooms | this device's level for approvals: the unlock (the default), the Parachute PIN, or a press on the shell's approval sheet at Tap only (a lowering the person signed) and on Android within 300 s of an unlock; with other routine cards open, the sheet's Approve all takes them under one unlock (or one PIN) | the OS, the shell's approval and PIN sheets |
 | Hermes's typed `/approve` or `/deny` from Rooms (an applet with the `approvals` grant) | nothing more: a tap in the frame pays for it, no unlock (KEYRING.md) | the applet |
 | Any approval card in the web app | can't be answered: signing needs the app | |
 | Trusting Uni's key, a secret, a frame writing into a vault, a link out | the shell's own sheet; trusting a key also the unlock | the shell, the OS |
-| Joining a private network (an http service's `join`) | the passcode by default (`join` level) | the shell's sheet, the OS |
+| Joining a private network (an http service's `join`) | the Parachute PIN by default (`join` level), then the unlock unless confirming with the PIN | the shell's sheet, the OS |
 
 **Which grants need a step of their own (proposal, to decide)**
 

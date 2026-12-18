@@ -65,7 +65,7 @@ export interface Native {
   cardView(session: string, service: string, event: SignedEvent): Promise<CardView>;
   /** Trust the card's author for approvals on this device: only a key the grant names, under the name the person gave
    *  on the shell's sheet, behind the device unlock. */
-  cardTrust(session: string, service: string, event: SignedEvent, name: string): Promise<void>;
+  cardTrust(session: string, service: string, event: SignedEvent, name: string, passcode?: string | null): Promise<void>;
   /** Answer rows of a card: the device unlock first (native), the answers kept, the wraps handed back to publish. */
   cardAnswer(session: string, service: string, event: SignedEvent, decision: "approve" | "deny", rids: string[], passcode?: string | null, pressed?: boolean): Promise<Answered>;
   /** Which of these cards (the ones the applet handed the shell this session) are still open to approve, as Rust reads
@@ -87,8 +87,13 @@ export interface Native {
   /** Sign an approval of an applet's exact code (applet/approvals.ts) with the person's key: the passcode when one is
    *  set here, then the device unlock, always. `d`: hub|vault|record; `name`: the applet's, for the prompt. */
   approvalSign(content: string, d: string, name: string, passcode: string | null): Promise<SignedEvent>;
-  /** Set, change or remove this device's passcode (whether it keeps one: `levelsStatus`). */
+  /** Set, change or remove this device's Parachute PIN (whether it keeps one: `levelsStatus`): a new one is 6 to 32
+   *  digits; changing or removing one asks it (src-tauri/src/pin.rs). */
   passcodeSet(old: string | null, next: string | null): Promise<void>;
+  /** What confirms an action on this device: its unlock, or the Parachute PIN alone. Asks what confirms now. */
+  pinConfirmWith(confirm: "unlock" | "pin", passcode: string | null): Promise<void>;
+  /** Forgot the PIN: a new one, with this device's recovery key (never the device unlock). */
+  pinReset(recovery: string, next: string): Promise<void>;
   /** This device's security levels and the idle lock (src-tauri/src/levels.rs; docs/design/APP-RECORD.md). */
   levelsStatus(): Promise<LevelsStatus>;
   /** Raise to what a record (or the person) asks, where that is stricter. Never lowers; asks nothing. */
@@ -100,8 +105,11 @@ export interface Native {
   levelsAdopt(event: SignedEvent): Promise<Levels>;
   /** A real touch (the shell's own input, or an applet's call during the person's activation). */
   idleTouch(): Promise<LevelsStatus>;
-  /** Open Parachute after the idle lock: the device unlock. */
-  idleUnlock(): Promise<LevelsStatus>;
+  /** Open Parachute after the idle lock: the device unlock, or with Confirm with the PIN, the PIN. */
+  idleUnlock(passcode?: string | null): Promise<LevelsStatus>;
+  /** Lock Parachute now (Settings → Security): the idle lock's cover at once. Refused with Confirm with the PIN and no
+   *  PIN kept here. */
+  idleLockNow(): Promise<LevelsStatus>;
   /** Sharing a vault with a friend (docs/design/SHARING.md): one of the hub's four sharing tools at its account MCP (and its create-vault, for New vault),
    *  signed by the key (NIP-98); the body is built from checked fields on the native side. The tool's answer; a
    *  refusal rejects with a NativeError (`not_owner`, `unknown_key`, `no_key`, ...). */

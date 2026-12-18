@@ -11,7 +11,8 @@
 //   Field   a line to write on, with one action (Enter does it too)
 //   Empty   what shows when there is nothing yet: a sprig and a line
 //   Note    in parts-note.tsx: a note's text drawn by surface-render, rich notes included (a heavier bundle)
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./icons";
 import "./parts.css";
 
 const DAY = 86_400_000;
@@ -30,40 +31,64 @@ export function daysFrom(times: readonly (string | number | null | undefined)[],
   return out;
 }
 
-/** What changed, a day at a time. `counts` (oldest first, the last is today), or `times` to count by day. */
+const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"] as const;
+
+function dayLevel(v: number, max: number): 0 | 1 | 2 | 3 {
+  if (v <= 0 || max <= 0) return 0;
+  if (max <= 1) return 3;
+  const r = v / max;
+  return r <= 0.34 ? 1 : r <= 0.67 ? 2 : 3;
+}
+
+/** What changed, a day at a time: a 7-column weekly tile heatmap (`M T W T F S S`), or a compact tile strip with
+ *  `inline`. Give `counts` (oldest first, today last), or `times` to bucket by day. */
 export function Days({ counts, times, days = 28, label, inline }: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; /** inside a line of text (a link, a row): drawn in a span, not a figure */ inline?: boolean }) {
   const n = Math.max(1, Math.min(366, Math.floor(days) || 28));
   const values = useMemo(() => { const v = counts ? counts.slice(-n) : daysFrom(times ?? [], n); return v.length ? v : [0]; }, [counts, times, n]);
-  // marks drawn at most: a busier day is drawn full (the label's total still counts every change); as tall as the busiest
-  // day needs (a done-or-not tally is two marks high, not eight), at the same scale, so no empty band sits over it
-  const tall = Math.min(8, Math.max(2, ...values));
+  const max = Math.max(0, ...values);
   const total = values.reduce((a, b) => a + b, 0);
-  const width = values.length * 9 + Math.floor((values.length - 1) / 7) * 6;
   const said = `${label ? `${label}: ` : ""}${total} in ${values.length} days`;
-  const Box = inline ? "span" : "figure";
+  if (inline) {
+    const width = values.length * 9 + Math.floor((values.length - 1) / 7) * 4;
+    return (
+      <span className="pa-days pa-days-inline" role="img" aria-label={said}>
+        <svg viewBox={`0 0 ${width} 14`} preserveAspectRatio="xMinYMid meet" aria-hidden="true">
+          {values.map((v, i) => {
+            const x = i * 9 + Math.floor(i / 7) * 4;
+            const lvl = dayLevel(v, max);
+            const isToday = i === values.length - 1;
+            return <rect key={i} className={`pa-days-bar pa-days-l${lvl}${isToday ? " pa-days-today" : ""}`} x={x} y="2" width="7" height="10" rx="2" />;
+          })}
+        </svg>
+        {label && <span className="pa-days-label">{label}</span>}
+      </span>
+    );
+  }
+  // Align days into a Monday-first 7-column grid ending on today.
+  const todayDow = (new Date().getDay() + 6) % 7;
+  const lead = ((todayDow - ((values.length - 1) % 7)) + 7) % 7;
   return (
-    <Box className="pa-days" role="img" aria-label={said}>
-      <svg viewBox={`0 0 ${width} ${tall * 5 + 12}`} preserveAspectRatio="xMinYMax meet" aria-hidden="true" style={{ "--pa-days-h": ((tall * 5 + 12) / 52).toFixed(3) } as CSSProperties}>
+    <figure className="pa-days" role="img" aria-label={said}>
+      <div className="pa-days-grid" aria-hidden="true">
+        {WEEKDAYS.map((d, i) => <span key={`h-${i}`} className="pa-days-dow">{d}</span>)}
+        {Array.from({ length: lead }, (_, i) => <span key={`pad-${i}`} className="pa-days-pad" />)}
         {values.map((v, i) => {
-          const x = i * 9 + Math.floor(i / 7) * 6;
-          const base = tall * 5 + 2;
-          return (
-            <g key={i} transform={`translate(${x} 0)`}>
-              {Array.from({ length: Math.min(v, tall) }, (_, k) => <rect key={k} className="pa-mark" x="0" y={base - 5 - k * 5} width="6" height="3.4" rx="1" />)}
-              <rect className="pa-base" x="0" y={base} width="6" height="1" />
-              {i === values.length - 1 && <circle className="pa-today" cx="3" cy={base + 6} r="1.8" />}
-            </g>
-          );
+          const lvl = dayLevel(v, max);
+          const isToday = i === values.length - 1;
+          return <span key={i} className={`pa-days-tile${isToday ? " pa-days-today" : ""}`} data-level={lvl} />;
         })}
-      </svg>
-      {label && (inline ? <span className="pa-days-label">{label}</span> : <figcaption>{label}</figcaption>)}
-    </Box>
+      </div>
+      {label && <figcaption>{label}</figcaption>}
+    </figure>
   );
 }
 
 export type Row = {
-  key?: string; title: ReactNode; meta?: ReactNode; aside?: ReactNode; glyph?: string; onPress?: () => void;
-  /** a box to tick, in the glyph's place: true draws the tick, false the same circle empty (a habit not done today) */
+  key?: string; title: ReactNode; meta?: ReactNode; aside?: ReactNode; glyph?: string;
+  /** bundled SVG icon name drawn in the mark slot at the row's start */
+  icon?: IconName;
+  onPress?: () => void;
+  /** a box to tick, in the glyph's place: true draws the tick, false the box empty (a habit not done today) */
   check?: boolean;
   /** a mark after the title: a count of new things, a word */
   badge?: ReactNode;
@@ -103,7 +128,7 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
     for (const k of novel) { seen.current.add(k); if (added) fresh.current.add(k); }
   }
   last.current = keys;
-  const hasMarks = rows.some((r) => typeof r.check === "boolean" || !!r.glyph);
+  const hasMarks = rows.some((r) => typeof r.check === "boolean" || !!r.glyph || !!r.icon);
   const hasLabel = !!label && !hideLabel;
   const listCls = ["pa-list", hasMarks && "pa-has-marks", hasLabel && "pa-has-label"].filter(Boolean).join(" ");
   return (
@@ -113,11 +138,17 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
         {rows.map((r, i) => {
           const data = Object.fromEntries(Object.entries(r.data ?? {}).filter(([k]) => /^[a-z][a-z0-9-]*$/.test(k)).map(([k, v]) => [`data-${k}`, v]));
           const ticks = typeof r.check === "boolean";
-          const hasMark = ticks || !!r.glyph;
+          const hasMark = ticks || !!r.glyph || !!r.icon;
           const cls = ["pa-row", hasMark && "pa-has-mark", r.strong && "pa-strong", r.go && "pa-has-go"].filter(Boolean).join(" ");
           const inner = (
             <>
-              {ticks ? <span className={`pa-row-mark pa-check${r.check ? " pa-on" : ""}`} aria-hidden="true">{r.check ? "✓\ufe0e" : ""}</span>
+              {ticks ? (
+                <span className={`pa-row-mark pa-check${r.check ? " pa-on" : ""}`} aria-hidden="true">
+                  <span className="pa-check-box">
+                    {r.check && <svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 7.3l3 3 6-6.3" /></svg>}
+                  </span>
+                </span>
+              ) : r.icon ? <span className="pa-row-mark pa-row-icon" aria-hidden="true"><Icon name={r.icon} size={18} /></span>
                 : r.glyph && <span className="pa-row-mark" aria-hidden="true">{r.glyph}{"\ufe0e"}</span>}
               <span className="pa-row-title">{r.title}{r.badge != null && r.badge !== "" && <span className="pa-badge">{r.badge}</span>}</span>
               {r.meta != null && r.meta !== "" && <span className="pa-row-meta">{r.meta}</span>}
@@ -126,7 +157,7 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
               {r.go && <svg className="pa-row-go" viewBox="0 0 8 14" width="8" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6.5 7l-5 5.5" /></svg>}
             </>
           );
-          const liCls = [r.key !== undefined && fresh.current.has(r.key) ? "pa-fresh" : "", r.action ? "pa-has-action" : ""].filter(Boolean).join(" ") || undefined;
+          const liCls = [r.key !== undefined && fresh.current.has(r.key) ? "pa-fresh" : "", r.action ? "pa-has-action" : "", r.action && hasMark ? "pa-has-mark" : ""].filter(Boolean).join(" ") || undefined;
           return <li key={r.key ?? i} className={liCls}>{r.onPress
             ? <button type="button" className={cls} onClick={r.onPress} aria-label={r.label} aria-current={r.current ? "true" : undefined} aria-pressed={ticks ? r.check : undefined} {...data}>{inner}</button>
             : <div className={cls} aria-current={r.current ? "true" : undefined} {...data}>{inner}</div>}
@@ -268,9 +299,14 @@ const sprig = (
     <rect x="81" y="45" width="7" height="6" rx="1.2" fill="currentColor" />
   </svg>
 );
-/** What shows when there is nothing yet. */
-export function Empty({ children }: { children?: ReactNode }) {
-  return <div className="pa-empty">{sprig}{children && <p>{children}</p>}</div>;
+/** What shows when there is nothing yet. Give `icon` for a clean icon mark in place of the parachute sprig. */
+export function Empty({ icon, children }: { icon?: IconName; children?: ReactNode }) {
+  return (
+    <div className="pa-empty">
+      {icon ? <span className="pa-empty-icon" aria-hidden="true"><Icon name={icon} size={28} /></span> : sprig}
+      {children && <p>{children}</p>}
+    </div>
+  );
 }
 
 // ── saved state (docs/WRITE-AN-APPLET.md "Saved state") ──

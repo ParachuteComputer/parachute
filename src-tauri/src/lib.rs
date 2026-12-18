@@ -20,6 +20,7 @@ pub mod levels;
 pub mod media;
 pub mod notify;
 pub mod pairing;
+pub mod pin;
 pub mod saved;
 pub mod outbox;
 pub mod services;
@@ -188,7 +189,7 @@ pub fn run() {
         .manage(pairing::SendState::default())
         .manage(services::ServicesState::default())
         .manage(keyring::KeyringState::default())
-        .manage(approve::PasscodeState::default())
+        .manage(pin::PinState::default())
         .manage(levels::LevelsState::default())
         .manage(notify::NotifyState::default())
         .manage(notify::SignalState::default())
@@ -256,13 +257,16 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         outbox::outbox_blob_put,
         outbox::outbox_blob_get,
         approve::approval_sign,
-        approve::passcode_set,
+        pin::passcode_set,
+        pin::pin_confirm_with,
+        pin::pin_reset,
         levels::levels_status,
         levels::levels_raise,
         levels::levels_lower,
         levels::levels_adopt,
         levels::idle_touch,
         levels::idle_unlock,
+        levels::idle_lock_now,
         key::key_status,
         cards::svc_card_view,
         cards::svc_card_trust,

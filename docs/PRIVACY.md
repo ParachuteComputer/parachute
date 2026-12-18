@@ -37,7 +37,7 @@ Your Nostr key is kept by the device's own key store (Android Keystore, or the M
 anywhere; it only signs with it. It shows it to you, as your recovery key, only when you ask (Back up your key, after
 your device's unlock), so you can keep a copy somewhere private. On Android, while it shows, the screen can't be
 captured: no screenshot, recording or app-switcher picture. The app also keeps, on this device only: which Parachutes you signed in to and
-their sign-in tokens, cached reads and offline-kept folders, unsent outbox items, drafts, long recordings, your passcode's hash, the approvals you gave, and settings. None of it goes into Android's
+their sign-in tokens, cached reads and offline-kept folders, unsent outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals you gave, and settings. None of it goes into Android's
 backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac, moving the app to the Bin
 leaves it behind: also delete the folder `~/Library/Application Support/computer.parachute.app` and, in Keychain
 Access, the item `computer.parachute.app`.

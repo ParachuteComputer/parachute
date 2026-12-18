@@ -25,10 +25,11 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime, State};
 use zeroize::Zeroizing;
 
-use crate::approve::{PasscodeState, APPROVAL_KIND};
+use crate::approve::APPROVAL_KIND;
 use crate::door::Refusal;
 use crate::key::KeyState;
 use crate::keyring::KeyringState;
+use crate::pin::{ConfirmWith, Pin, PinState};
 
 const LEVELS_FILE: &str = "levels.json";
 const IDLE_FILE: &str = "idle.json";
@@ -210,8 +211,8 @@ pub fn code_level(l: &Levels, approved: bool) -> Level {
     if approved { l.code.max(Level::Unlock) } else { Level::Unlock }
 }
 
-/// What changing the levels asks: the passcode when this device keeps one (a passcode level can't be lowered with the
-/// unlock alone), else the unlock.
+/// What changing the levels asks: the PIN when this device keeps one (a PIN level can't be lowered with the unlock
+/// alone), else the unlock.
 pub fn lowering_level(passcode_kept: bool) -> Level {
     if passcode_kept { Level::Passcode } else { Level::Unlock }
 }
@@ -226,26 +227,35 @@ pub fn needs_press() -> Refusal {
     no(NEEDS_PRESS, "Press Approve on Parachute's sheet first.")
 }
 
-/// What an action at `level` asks, in order: this device's passcode (checked here, every time), then the device
-/// unlock (`unlock`: keyring.rs `confirm`, where a grace may cover a routine one). `none` shows nothing, so it passes
-/// only with `pressed` (the person's press on the shell's own sheet), else `needs_press`. A passcode level on a device
-/// with no passcode is refused: the unlock alone never stands in for it. `unlock` is told whether a deliberate act
-/// came first (`pressed`, or the passcode just typed) so a grace covers it only then. Whether a grace covered it.
-pub async fn pass<F, Fut>(level: Level, passcode: &Path, codes: &PasscodeState, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
+/// What an action at `level` asks, in order, with `Confirm with` the unlock (pin.rs): this device's Parachute PIN
+/// (checked here, every time), then the device unlock (`unlock`: keyring.rs `confirm`, where a grace may cover a
+/// routine one). With `Confirm with` the PIN, both `unlock` and `passcode` ask the PIN alone: the device unlock is never
+/// asked, and no grace covers anything. `none` shows nothing, so it passes only with `pressed` (the person's press on
+/// the shell's own sheet), else `needs_press`. A level that asks the PIN on a device with none is refused: the unlock
+/// alone never stands in for it. `unlock` is told whether a deliberate act came first (`pressed`, or the PIN just typed)
+/// so a grace covers it only then. Whether a grace covered it.
+pub async fn pass<F, Fut>(level: Level, with: ConfirmWith, pin: &Pin<'_>, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
 where
     F: FnOnce(bool) -> Fut,
     Fut: Future<Output = Result<bool, Refusal>>,
 {
-    match level {
-        Level::None if pressed => Ok(false),
-        Level::None => Err(needs_press()),
-        Level::Unlock => unlock(pressed).await,
-        Level::Passcode => {
-            if !crate::approve::passcode_kept(passcode)? {
-                return Err(no("passcode_unset", "This asks your passcode, and this device has none yet: set one in Settings → Security."));
+    match (level, with) {
+        (Level::None, _) if pressed => Ok(false),
+        (Level::None, _) => Err(needs_press()),
+        (Level::Unlock | Level::Passcode, ConfirmWith::Pin) => {
+            if !crate::pin::kept(pin.path)? {
+                return Err(no("passcode_unset", "This device confirms with your Parachute PIN, and none is kept here: set a new one with your recovery key in Settings → This device → Security."));
             }
-            codes.check(passcode, typed)?;
-            // the passcode typed on the shell's sheet is the deliberate act: a grace on the unlock then doesn't ask more
+            pin.check(typed)?;
+            Ok(false)
+        }
+        (Level::Unlock, ConfirmWith::Unlock) => unlock(pressed).await,
+        (Level::Passcode, ConfirmWith::Unlock) => {
+            if !crate::pin::kept(pin.path)? {
+                return Err(no("passcode_unset", "This asks your Parachute PIN, and this device has none yet: set one in Settings → This device → Security."));
+            }
+            pin.check(typed)?;
+            // the PIN typed on the shell's sheet is the deliberate act: a grace on the unlock then doesn't ask more
             unlock(true).await
         }
     }
@@ -308,6 +318,11 @@ impl Idle {
         *self = Idle { last: Some(now), locked: false };
     }
 
+    /// The person asked to lock now (Settings → Security, Lock now): locked until the unlock, as after the idle time.
+    pub fn lock(&mut self, now: u64) {
+        *self = Idle { last: Some(self.last.map_or(now, |l| l.max(now))), locked: true };
+    }
+
     /// How long until it locks with no touch (ms); None with no idle lock or when locked.
     pub fn left(&self, idle_min: u32, now: u64) -> Option<u64> {
         if idle_min == 0 || self.locked {
@@ -321,6 +336,9 @@ impl Idle {
 #[derive(Serialize, Deserialize, Default)]
 struct IdleKept {
     last: u64,
+    /// Locked when last written (Lock now, or the idle time): a restart doesn't open it. Absent in older files.
+    #[serde(default)]
+    locked: bool,
 }
 
 struct Inner {
@@ -350,8 +368,14 @@ fn now_ms() -> u64 {
 #[derive(Serialize, Clone, Copy, Debug)]
 pub struct Status {
     pub levels: Levels,
-    /// Whether this device keeps a passcode.
+    /// Whether this device keeps a Parachute PIN (its old name on the wire).
     pub passcode: bool,
+    /// What confirms an action here (pin.rs): `unlock` or `pin`.
+    pub confirm: ConfirmWith,
+    /// The PIN kept is from before 6 characters were asked: Settings asks for a new one.
+    pub pin_short: bool,
+    /// Whether the kept PIN is numbers-only (digits), so prompts know whether to open the numeric keypad.
+    pub pin_numeric: bool,
     /// Whether Parachute is locked (the idle lock), and how long until it locks with no touch (ms).
     pub locked: bool,
     pub left_ms: Option<u64>,
@@ -363,7 +387,8 @@ impl LevelsState {
             return Ok(k);
         }
         let dir = data_dir(app)?;
-        let k = read_kept(&dir.join(LEVELS_FILE), crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))?)?;
+        // a PIN file that can't be read counts as kept here (the stricter default); its gates refuse it themselves
+        let k = read_kept(&dir.join(LEVELS_FILE), crate::pin::kept(&dir.join(crate::pin::PIN_FILE)).unwrap_or(true))?;
         inner.kept = Some(k);
         Ok(k)
     }
@@ -384,8 +409,9 @@ impl LevelsState {
         if !inner.idle_read {
             inner.idle_read = true;
             let kept: Option<IdleKept> = std::fs::read(data_dir(app)?.join(IDLE_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            let was_locked = kept.as_ref().is_some_and(|k| k.locked);
             let last = kept.map(|k| k.last).filter(|l| *l > 0);
-            inner.idle = Idle { last, locked: lapsed(min, last, now_ms()) };
+            inner.idle = Idle { last, locked: was_locked || lapsed(min, last, now_ms()) };
         }
         Ok(min)
     }
@@ -395,7 +421,7 @@ impl LevelsState {
             if force || now.saturating_sub(inner.written) >= WRITE_EVERY_MS {
                 inner.written = now;
                 if let Ok(dir) = data_dir(app) {
-                    let _ = crate::services::write_json(&dir.join(IDLE_FILE), &IdleKept { last });
+                    let _ = crate::services::write_json(&dir.join(IDLE_FILE), &IdleKept { last, locked: inner.idle.locked });
                 }
             }
         }
@@ -418,11 +444,26 @@ impl LevelsState {
         }
         Self::keep_idle(app, &mut g, now, false);
         let dir = data_dir(app)?;
-        Ok(Status { levels: self.kept(app, &mut g).await?.levels, passcode: crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))?, locked, left_ms: g.idle.left(min, now) })
+        let pin = dir.join(crate::pin::PIN_FILE);
+        // shown, never trusted: a PIN or a choice that can't be read shows as the PIN with none kept (every gate refuses
+        // meanwhile), so the lock's cover and Settings still draw, offering the recovery key, which mends both
+        let (passcode, confirm, pin_short, pin_numeric) = match (crate::pin::kept(&pin), crate::pin::confirm_with_at(&dir), crate::pin::short(&pin), crate::pin::numeric(&pin)) {
+            (Ok(p), Ok(c), Ok(s), Ok(n)) => (p, c, s, n),
+            _ => (false, ConfirmWith::Pin, false, true),
+        };
+        Ok(Status {
+            levels: self.kept(app, &mut g).await?.levels,
+            passcode,
+            confirm,
+            pin_short,
+            pin_numeric,
+            locked,
+            left_ms: g.idle.left(min, now),
+        })
     }
 
-    /// The gate every leveled action goes through: refused while Parachute is locked, then `pass` (the passcode this
-    /// device keeps, when the level asks it; then `unlock`). Whether a grace covered the unlock.
+    /// The gate every leveled action goes through: refused while Parachute is locked, then `pass` (the PIN this device
+    /// keeps, when the level or `Confirm with` asks it; else `unlock`). Whether a grace covered the unlock.
     pub async fn gate<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, level: Level, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
     where
         F: FnOnce(bool) -> Fut,
@@ -431,9 +472,31 @@ impl LevelsState {
         if self.locked(app).await? {
             return Err(no("locked", "Parachute is locked. Unlock it first."));
         }
-        let path = data_dir(app)?.join(crate::approve::PASSCODE_FILE);
-        let codes = app.try_state::<PasscodeState>().ok_or_else(|| no("storage", "The passcode isn't ready."))?;
-        pass(level, &path, &codes, typed, pressed, unlock).await
+        self.pass_here(app, level, typed, pressed, unlock).await
+    }
+
+    /// A confirmation that isn't leveled (a key trusted, the approval key removed, this device's key removed): the
+    /// device unlock, or with `Confirm with` the PIN, the PIN. Refused while Parachute is locked.
+    pub async fn confirm<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, typed: Option<&str>, unlock: F) -> Result<(), Refusal>
+    where
+        F: FnOnce(bool) -> Fut,
+        Fut: Future<Output = Result<bool, Refusal>>,
+    {
+        self.gate(app, Level::Unlock, typed, false, unlock).await.map(|_| ())
+    }
+
+    /// `pass` with this device's PIN and `Confirm with`, read now.
+    async fn pass_here<R: Runtime, F, Fut>(&self, app: &AppHandle<R>, level: Level, typed: Option<&str>, pressed: bool, unlock: F) -> Result<bool, Refusal>
+    where
+        F: FnOnce(bool) -> Fut,
+        Fut: Future<Output = Result<bool, Refusal>>,
+    {
+        let dir = data_dir(app)?;
+        let path = dir.join(crate::pin::PIN_FILE);
+        let pins = app.try_state::<PinState>().ok_or_else(|| no("storage", "The Parachute PIN isn't ready."))?;
+        let with = crate::pin::confirm_with_at(&dir)?;
+        let pin = crate::pin::pin_for(app, &pins, &path).await?;
+        pass(level, with, &pin, typed, pressed, unlock).await
     }
 
     /// Whether Parachute is locked now (keyring.rs refuses every unlock-gated call meanwhile). An unreadable levels
@@ -502,7 +565,7 @@ pub async fn levels_lower<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyStat
     }
     let next = c.get("code").and_then(Value::as_str).and_then(parse_code).ok_or_else(|| no("bad_request", "That names no security levels."))?;
     let passcode = passcode.map(Zeroizing::new);
-    let level = lowering_level(crate::approve::passcode_kept(&data_dir(&app)?.join(crate::approve::PASSCODE_FILE))?);
+    let level = lowering_level(crate::pin::kept(&data_dir(&app)?.join(crate::pin::PIN_FILE))?);
     let reason = format!("Change how careful Parachute is on every device of yours: {}", plain(next));
     levels.gate(&app, level, passcode.as_ref().map(|p| p.as_str()), false, |p| ring.confirm(&app, "settings", "levels", false, p, "Change your security", &reason)).await?;
     let k = keys.get(&app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key."))?;
@@ -531,10 +594,12 @@ pub async fn idle_touch<R: Runtime>(app: AppHandle<R>, levels: State<'_, LevelsS
     levels.status(&app, true).await
 }
 
-/// Open Parachute again after the idle lock: the device unlock, always (no grace).
+/// Open Parachute again after the idle lock: the device unlock, always (no grace); with `Confirm with` the PIN, the PIN.
 #[tauri::command]
-pub async fn idle_unlock<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>) -> Result<Status, Refusal> {
-    ring.ask(&app, "idle", "idle", false, false, "Open Parachute", "Unlock to open Parachute").await?;
+pub async fn idle_unlock<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>, passcode: Option<String>) -> Result<Status, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
+    // not `gate`: that refuses while locked, which this opens
+    levels.pass_here(&app, Level::Unlock, passcode.as_ref().map(|p| p.as_str()), false, |_| ring.ask(&app, "idle", "idle", false, false, "Open Parachute", "Unlock to open Parachute")).await?;
     {
         let mut g = levels.0.lock().await;
         // the native gap of the quiet time before is spent here: it was what locked it
@@ -546,12 +611,38 @@ pub async fn idle_unlock<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringS
     levels.status(&app, false).await
 }
 
+/// Whether Lock now may lock this device: with Confirm with the Parachute PIN, only once a PIN is kept (else nothing here
+/// could open it again but the recovery key). With the device unlock, always: the idle lock opens with it.
+pub fn may_lock_now(confirm: ConfirmWith, pin_kept: bool) -> Result<(), Refusal> {
+    match (confirm, pin_kept) {
+        (ConfirmWith::Pin, false) => Err(no("passcode_unset", "Set a Parachute PIN first: this device opens with it, and none is kept here.")),
+        _ => Ok(()),
+    }
+}
+
+/// Lock Parachute now (Settings → Security, Lock now), as the idle lock would: the same cover, opened the same way.
+#[tauri::command]
+pub async fn idle_lock_now<R: Runtime>(app: AppHandle<R>, ring: State<'_, KeyringState>, levels: State<'_, LevelsState>) -> Result<Status, Refusal> {
+    let dir = data_dir(&app)?;
+    may_lock_now(crate::pin::confirm_with_at(&dir)?, crate::pin::kept(&dir.join(crate::pin::PIN_FILE))?)?;
+    {
+        let mut g = levels.0.lock().await;
+        levels.idle(&app, &mut g).await?;
+        let now = now_ms();
+        g.idle.lock(now);
+        LevelsState::keep_idle(&app, &mut g, now, true);
+    }
+    // as when the idle time locks it: any grace an unlock earned ends
+    ring.end_grace();
+    levels.status(&app, false).await
+}
+
 /// The levels in the words the unlock prompt shows.
 fn plain(l: Levels) -> String {
     let w = |x: Level| match x {
         Level::None => "a tap",
         Level::Unlock => "your unlock",
-        Level::Passcode => "your passcode",
+        Level::Passcode => "your Parachute PIN",
     };
     let idle = if l.idle == 0 { "never locks".to_string() } else { format!("locks after {} min", l.idle) };
     format!("approvals take {}, approving code {}, joining a network {}; Parachute {idle}.", w(l.approvals), w(l.code), w(l.join))
@@ -647,34 +738,41 @@ mod tests {
         let (none, s) = passcode_at(None);
         let asked = std::cell::Cell::new(false);
         // level none shows nothing: refused with the typed code until the sheet's Approve was pressed
-        let e = pass(Level::None, &none, &s, None, false, |_| yes(&asked)).await.unwrap_err();
+        let e = pass(Level::None, ConfirmWith::Unlock, &pin(&none, &s), None, false, |_| yes(&asked)).await.unwrap_err();
         assert_eq!(e.code, NEEDS_PRESS);
         assert!(!asked.get());
-        assert!(!pass(Level::None, &none, &s, None, true, |_| yes(&asked)).await.unwrap());
+        assert!(!pass(Level::None, ConfirmWith::Unlock, &pin(&none, &s), None, true, |_| yes(&asked)).await.unwrap());
         assert!(!asked.get(), "the press is the one act: no unlock asked at none");
         // the unlock level hands the press on, so a grace there can tell (keyring.rs `covered`)
         let told = std::cell::Cell::new(None);
-        pass(Level::Unlock, &none, &s, None, false, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
+        pass(Level::Unlock, ConfirmWith::Unlock, &pin(&none, &s), None, false, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
         assert_eq!(told.get(), Some(false));
-        pass(Level::Unlock, &none, &s, None, true, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
+        pass(Level::Unlock, ConfirmWith::Unlock, &pin(&none, &s), None, true, |p| { told.set(Some(p)); yes(&asked) }).await.unwrap();
         assert_eq!(told.get(), Some(true));
         // a passcode typed on the shell's sheet is the deliberate act: the unlock after it is told so
         let (p, s2) = passcode_at(Some("garden-gate"));
-        pass(Level::Passcode, &p, &s2, Some("garden-gate"), false, |x| { told.set(Some(x)); yes(&asked) }).await.unwrap();
+        pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s2), Some("garden-gate"), false, |x| { told.set(Some(x)); yes(&asked) }).await.unwrap();
         assert_eq!(told.get(), Some(true));
         // and a press never stands in for the passcode
-        assert_eq!(pass(Level::Passcode, &p, &s2, None, true, |_| yes(&asked)).await.unwrap_err().code, "passcode");
+        assert_eq!(pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s2), None, true, |_| yes(&asked)).await.unwrap_err().code, "passcode");
     }
 
-    fn passcode_at(code: Option<&str>) -> (PathBuf, PasscodeState) {
+    fn passcode_at(code: Option<&str>) -> (PathBuf, PinState) {
         let d = std::env::temp_dir().join(format!("parachute-levels-{}-{}", std::process::id(), nostr::secp256k1::rand::random::<u64>()));
         std::fs::create_dir_all(&d).unwrap();
-        let p = d.join(crate::approve::PASSCODE_FILE);
-        let s = PasscodeState::default();
+        let p = d.join(crate::pin::PIN_FILE);
         if let Some(c) = code {
-            crate::approve::set(&p, &s, None, Some(c)).unwrap();
+            crate::pin::write(&p, &pepper(), c, false).unwrap();
         }
-        (p, s)
+        (p, PinState::default())
+    }
+
+    fn pepper() -> crate::pin::Pepper {
+        crate::pin::Pepper::new([3u8; 32])
+    }
+
+    fn pin<'a>(path: &'a Path, s: &'a PinState) -> Pin<'a> {
+        Pin { path, state: s, pepper: crate::pin::PepperRead::Held(pepper()), boot: 0 }
     }
 
     #[tokio::test]
@@ -682,28 +780,96 @@ mod tests {
         let (p, s) = passcode_at(Some("garden-gate"));
         let unlocked = std::cell::Cell::new(false);
         // the unlock would pass; without the passcode, or with a wrong one, it isn't even asked
-        let e = pass(Level::Passcode, &p, &s, None, false, |_| yes(&unlocked)).await.unwrap_err();
+        let e = pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), None, false, |_| yes(&unlocked)).await.unwrap_err();
         assert_eq!(e.code, "passcode");
         assert!(!unlocked.get());
-        assert_eq!(pass(Level::Passcode, &p, &s, Some("garden-gat"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode");
+        assert_eq!(pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gat"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode");
         assert!(!unlocked.get());
         // the passcode, then the unlock
-        pass(Level::Passcode, &p, &s, Some("garden-gate"), false, |_| yes(&unlocked)).await.unwrap();
+        pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gate"), false, |_| yes(&unlocked)).await.unwrap();
         assert!(unlocked.get());
         // the passcode alone isn't enough either: a refused unlock refuses
-        let e = pass(Level::Passcode, &p, &s, Some("garden-gate"), false, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
+        let e = pass(Level::Passcode, ConfirmWith::Unlock, &pin(&p, &s), Some("garden-gate"), false, |_| async { Err(no("unlock", "cancelled")) }).await.unwrap_err();
         assert_eq!(e.code, "unlock");
         // a device with no passcode can't pass a passcode level with its unlock
         let (none, s2) = passcode_at(None);
         let unlocked = std::cell::Cell::new(false);
-        assert_eq!(pass(Level::Passcode, &none, &s2, Some("anything"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode_unset");
+        assert_eq!(pass(Level::Passcode, ConfirmWith::Unlock, &pin(&none, &s2), Some("anything"), false, |_| yes(&unlocked)).await.unwrap_err().code, "passcode_unset");
         assert!(!unlocked.get());
         // the unlock level asks only the unlock; none asks nothing
-        pass(Level::Unlock, &none, &s2, None, false, |_| yes(&unlocked)).await.unwrap();
+        pass(Level::Unlock, ConfirmWith::Unlock, &pin(&none, &s2), None, false, |_| yes(&unlocked)).await.unwrap();
         assert!(unlocked.get());
         let asked = std::cell::Cell::new(false);
-        pass(Level::None, &none, &s2, None, true, |_| yes(&asked)).await.unwrap();
+        pass(Level::None, ConfirmWith::Unlock, &pin(&none, &s2), None, true, |_| yes(&asked)).await.unwrap();
         assert!(!asked.get());
+    }
+
+    #[tokio::test]
+    async fn confirm_with_the_pin_never_asks_the_device_unlock_at_any_level() {
+        let (p, s) = passcode_at(Some("246810"));
+        let unlocked = std::cell::Cell::new(false);
+        let pin = pin(&p, &s);
+        for level in [Level::Unlock, Level::Passcode] {
+            // missing or wrong: refused with the code that opens the PIN sheet, the unlock never asked
+            for typed in [None, Some("000000")] {
+                let e = pass(level, ConfirmWith::Pin, &pin, typed, false, |_| yes(&unlocked)).await.unwrap_err();
+                assert_eq!(e.code, crate::pin::ASKS_PIN, "{level:?} {typed:?}");
+            }
+            // a press on the sheet never stands in for it either
+            assert_eq!(pass(level, ConfirmWith::Pin, &pin, None, true, |_| yes(&unlocked)).await.unwrap_err().code, crate::pin::ASKS_PIN);
+            // the PIN alone passes, and no grace is ever said to have covered it
+            assert!(!pass(level, ConfirmWith::Pin, &pin, Some("246810"), false, |_| async { Ok(true) }).await.unwrap());
+            assert!(!unlocked.get(), "{level:?}: the device unlock was asked");
+        }
+        // none is still the press alone
+        assert!(pass(Level::None, ConfirmWith::Pin, &pin, None, true, |_| yes(&unlocked)).await.is_ok());
+        assert_eq!(pass(Level::None, ConfirmWith::Pin, &pin, None, false, |_| yes(&unlocked)).await.unwrap_err().code, NEEDS_PRESS);
+        assert!(!unlocked.get());
+        // a device that confirms with its PIN and has none kept refuses: the unlock never stands in for it
+        let (none, s2) = passcode_at(None);
+        let e = pass(Level::Unlock, ConfirmWith::Pin, &pin_none(&none, &s2), Some("246810"), false, |_| yes(&unlocked)).await.unwrap_err();
+        assert_eq!(e.code, "passcode_unset");
+        assert!(!unlocked.get());
+    }
+
+    /// Every call that can show the device unlock (keyring.rs `confirm` and `ask`, outside keyring.rs itself) is the
+    /// `unlock` of a gate here (`gate`, `confirm`, `pass_here`), so `Confirm with` the PIN reaches each one (T-765 Phase 2:
+    /// approving code, cards and Approve all, held sends and joins, the recovery key, removing the key, pairing, trusting
+    /// keys, the approval key, the PIN itself, lowering levels, the idle lock).
+    #[test]
+    fn every_device_unlock_is_behind_a_gate_that_knows_confirm_with() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut calls = 0;
+        let mut stack = vec![src];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                // the app's own code: not its tests, which call the unlock directly to show it refuses
+                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                for (i, line) in code.lines().enumerate() {
+                    if line.trim_start().starts_with("//") || !(line.contains("ring.confirm(") || line.contains("ring.ask(")) {
+                        continue;
+                    }
+                    calls += 1;
+                    let gated = ["gate(", "levels.confirm(", "pass_here("].iter().any(|g| line.contains(g)) && (line.contains("|p| ring.") || line.contains("|_| ring."));
+                    assert!(gated, "{}:{}: the device unlock asked outside a gate: {}", p.display(), i + 1, line.trim());
+                }
+            }
+        }
+        // approve.rs, cards.rs (2), services.rs (2), key.rs, keyring.rs (3), pin.rs (2), levels.rs (2)
+        assert!(calls >= 13, "only {calls} found: the scan is reading the wrong place");
+    }
+
+    fn pin_none<'a>(path: &'a Path, s: &'a PinState) -> Pin<'a> {
+        Pin { path, state: s, pepper: crate::pin::PepperRead::Missing, boot: 0 }
     }
 
     #[test]
@@ -730,6 +896,34 @@ mod tests {
         // no touch known (a first start with the lock on), or a clock gone backwards: locked
         assert!(Idle::default().check(5, t0, None));
         assert!(Idle { last: Some(t0), locked: false }.check(5, t0 - 1, None));
+    }
+
+    #[test]
+    fn lock_now_locks_until_the_unlock_and_refuses_with_the_pin_and_none_kept() {
+        let t0 = 1_800_000_000_000u64;
+        // with the lock off too: locked at once, a touch doesn't open it, only the unlock does
+        let mut i = Idle { last: Some(t0), locked: false };
+        i.lock(t0 + MIN);
+        assert!(i.locked);
+        assert_eq!(i.last, Some(t0 + MIN));
+        assert!(i.check(0, t0 + MIN, None));
+        assert!(i.touch(5, t0 + MIN + 1, None), "a touch doesn't open it");
+        assert_eq!(i.left(5, t0 + MIN), None);
+        i.unlocked(t0 + 2 * MIN);
+        assert!(!i.check(5, t0 + 2 * MIN + 1, None));
+        // a first start, no touch yet: still a last touch kept, so the file is written
+        let mut i = Idle::default();
+        i.lock(t0);
+        assert_eq!(i, Idle { last: Some(t0), locked: true });
+        // a restart keeps it locked: what is written says so, and an older file without it reads as open
+        let k: IdleKept = serde_json::from_str(r#"{"last":5,"locked":true}"#).unwrap();
+        assert!(k.locked);
+        assert!(!serde_json::from_str::<IdleKept>(r#"{"last":5}"#).unwrap().locked);
+        // what may lock: the device unlock always; the PIN only once one is kept
+        assert!(may_lock_now(ConfirmWith::Unlock, false).is_ok());
+        assert!(may_lock_now(ConfirmWith::Unlock, true).is_ok());
+        assert!(may_lock_now(ConfirmWith::Pin, true).is_ok());
+        assert_eq!(may_lock_now(ConfirmWith::Pin, false).unwrap_err().code, "passcode_unset");
     }
 
     #[test]

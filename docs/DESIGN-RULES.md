@@ -1,21 +1,24 @@
 # Design rules: make it feel good
 
 Short rules for an applet that feels like the rest of Parachute: calm, readable, quick to answer. Each can be checked.
-The kit already follows them, so most applets get them by using its parts and adding nothing
+The kit already follows them, so most applets get them by using its parts; a layout of your own uses the theme's tokens
 ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)). The ones marked **checked** fail a shipped applet in
 `src/kit/conformance.ts`; ask the same of yours.
 
 ## Look
 
 1. **Colour from the theme only:** `var(--bg)`, `--surface`, `--text`, `--muted`, `--line`, `--accent`, `--danger`.
-   One accent; meaning never by colour alone (say it in words too). **checked**
+   One accent; meaning never by colour alone (say it in words too). A status in colour is a part's `tone` (`Tag`,
+   `Mark`, `StatGrid`), which says it in words as well. **checked**
 2. **Type from the scale only:** `--fs-display` … `--fs-label`, in `--display` (a place's name, the one big line of a
    screen: Fraunces), `--serif` (names, headings, reading: Literata) and `--sans` (labels, buttons, the bar: Instrument
    Sans). The three faces come with the app, in every applet's frame; load no others. Labels in sentence case. **checked**
-3. **Space from the theme:** `--pad` around, `--gap` between. Content starts at the top of the screen: no empty hero,
-   no big gaps. Group with space and a rule (`--line`), not boxes inside boxes. A place scrolls, as on any phone
-   ([LOOK.md](LOOK.md)): the kit's `Page` holds the column, and what is written in is pinned at its foot (`Write
-   dock`). Where you read, scan or write it is paper with hairlines, and the accent is the one thing to do next.
+3. **Space from the theme:** `--pad` around, `--gap` between, `--s1`…`--s6` (4 to 32px) in a layout of your own.
+   Content starts at the top of the screen: no empty hero, no big gaps; a few figures at the head are a `StatGrid`, a
+   list beside its record on a computer is a `Split` in `<Page wide>`. Group with space and a rule (`--line`), not boxes
+   inside boxes. A place scrolls, as on any phone ([LOOK.md](LOOK.md)): the kit's `Page` holds the column, and what is
+   written in is pinned at its foot (`Write dock`). Where you read, scan or write it is paper with hairlines, and the
+   accent is the one thing to do next.
 4. **Lines, corners and depth from the look**, never fixed: `--line-head` over a list, `--line-row` between rows,
    `--line-card` and `--radius-card` for a block that stands apart, `--field-line` and `--radius-field` for a box to
    write in (`--entry-line`, `--entry-fill`, `--radius-entry` for a one-line field), `--shadow-card` for a lift, `--primary` for the main action ([THEME.md](THEME.md#in-an-applet)). Each look

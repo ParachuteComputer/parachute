@@ -182,7 +182,7 @@ export default function Parts() {
         .parts-quiet { color: var(--muted); }
         .parts-part pre { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
       \`}</style>
-      <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
+      <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute.</p>
       <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
       {group === "All" && own !== null && <Yours own={own} late={late} />}
       {parts.map((p) => <Shown key={p.name} p={p} />)}
@@ -231,7 +231,7 @@ export function buildGuideTable(shapes = kitShapes()): string {
   const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
   return ["| Part | What it draws |", "|---|---|",
     ...CATALOGUE.map((e) => `| \`${signatureOf(e.name, shapes[e.name])}\` | ${cell(e.detail ?? e.what)} ([example](PARTS.md#${at[e.name]})) |`),
-    `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout with no CSS of yours: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. |`,
+    `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout helpers on the theme's rhythm: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. |`,
   ].join("\n");
 }
 
@@ -242,7 +242,6 @@ export function withGuideTable(guide: string, shapes = kitShapes()): string {
   return guide.slice(0, i + GUIDE_START.length) + "\n" + buildGuideTable(shapes) + "\n" + guide.slice(j);
 }
 
-const mdCell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 /** A heading's anchor as GitHub and the docs site make it: lower case, and -1 for the second of a name (link after Link). */
 function anchors(names: readonly string[]): Record<string, string> {
   const seen: Record<string, number> = {}, out: Record<string, string> = {};
@@ -260,14 +259,12 @@ export function buildDocs(shapes = kitShapes()): string {
     "<!-- MADE FROM src/kit/catalogue.ts by `npm run catalogue`. Don't edit this page: change the catalogue (the words and examples) or applets/parachute.d.ts (the props) and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->",
     "",
     "Every part an applet draws with, from `\"parachute\"`: what it is, when to use it, what instead, its props and an",
-    "example. Built from these, an applet looks like the rest of Parachute, in the person's look, light and dark, on a",
-    "phone and a computer, with no CSS of its own.",
+    "example. Built from these, an applet looks like the rest of Parachute, in the person's look, light, dark and Daylight,",
+    "on a phone and a computer. A layout of your own uses the [theme's tokens](THEME.md).",
     "",
-    "- **Live:** most examples are drawn in your own look at Applets › Parts.",
-    "- **How an applet is made** (the record, the manifest, the calls `vault`, `app`, `ready`), and each part's finer",
-    "  points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). This page stays short enough for an AI to read in one go.",
-    "- **The look and its tokens:** [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
-    "- **Level N** under a part: not in older apps; fall back, or set `\"needs\": N` ([Older apps](WRITE-AN-APPLET.md)).",
+        "- **Live:** most examples are drawn in your own look at Applets › Parts. **How an applet is made**, and each part's",
+    "  finer points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
+    "- **Level N** beside a part: not in older apps; fall back, or set `\"needs\": N` ([Older apps](WRITE-AN-APPLET.md)).",
     "",
     "## Find a part",
     "",
@@ -280,49 +277,36 @@ export function buildDocs(shapes = kitShapes()): string {
     out.push(`## ${g}`, "");
     for (const e of CATALOGUE.filter((x) => x.group === g)) {
       const s = shapes[e.name];
-      out.push(`### ${e.name}`, "", e.what, "");
-      out.push(`**When.** ${e.use}`, "");
-      if (e.instead) out.push(`**Instead.** ${e.instead}`, "");
+      const level = PART_LEVEL[e.name];
+      out.push(`### ${e.name}`, "", `${e.what}${level > 1 ? ` *(level ${level})*` : ""}`, `**When.** ${e.use}${e.instead ? ` **Instead.** ${e.instead}` : ""}`, "");
       out.push("```tsx", shownCode(e), "```", "");
       if (e.live === false) out.push(`Not drawn in Parts: ${e.why}.`, "");
       if (s?.kind === "function") out.push("```ts", s.signature ?? e.name, "```", "");
       else if (s?.props.length) {
-        out.push(s.kind === "component" ? "| Prop | Type |" : "| Call | Type |", "|---|---|", ...s.props.map((p) => `| \`${p.name}${p.optional ? "?" : ""}\` | \`${mdCell(p.type)}\` |`), "");
+        const heading = s.kind === "component" ? "Props" : "Calls";
+        const list = s.props.map((p) => `${p.name}${p.optional ? "?" : ""}: ${p.type.replace(/\n/g, " ")}`).join("; ");
+        out.push(`**${heading}.** \`${list}\``, "");
         if (s.more) out.push(/ButtonHTMLAttributes/.test(s.more) ? "It also takes a button's own attributes (`onClick`, `disabled`, `aria-label`…)." : `It also takes \`${s.more}\`.`, "");
       }
-      const level = PART_LEVEL[e.name];
-      if (level > 1) out.push(`Level ${level}.`, "");
     }
   }
-  out.push("## Layout", "", "Class names that lay parts out, with no CSS of yours.", "");
+  out.push("## Layout", "", "Class names that lay parts out, on the theme's spacing.", "");
   for (const l of LAYOUT) out.push(`### ${l.name}`, "", l.what, "", "```tsx", l.code, "```", "");
   out.push(
     "## Plain HTML",
     "",
-    "An applet written as an HTML page has no parts to import and is drawn in the theme all the same (a heading, a",
-    "paragraph, a link, a `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`). The parts' classes work there:",
-    "`<button class=\"pa-button pa-primary\">`, `<div class=\"pa-card\">`, `<ul>` inside `<div class=\"pa-list\">`.",
-    "In TSX, text is fine as it is (a paragraph, a quotation, a heading under the page's title: `<h2>`, `<h3>`); the",
-    "page's title is `Page`'s, and anything a part draws (a button, an input, a list, a link) is the part.",
+    "An applet written as an HTML page is drawn in the theme all the same, and the parts' classes work there:",
+    "`<button class=\"pa-button pa-primary\">`, `<div class=\"pa-card\">`. In TSX, text is fine as it is (a paragraph, a",
+    "heading under the page's title); anything a part draws (a button, an input, a list, a link) is the part.",
     "",
     "## Adding a part",
     "",
-    "A part is a promise to every applet written against it, so the kit grows slowly and by one path:",
+    "A part is a promise to every applet written against it, so the kit grows slowly:",
     "",
-    "1. **Start in the applet**, as a small component of its own on the theme's tokens ([THEME.md](THEME.md)). Most",
-    "   things stay there.",
-    "2. **Wait for the second use**: another applet needs it, or an AI keeps redrawing it ([INVENTORY.md](INVENTORY.md)).",
-    "3. **Move it into the kit** in one change; the type check or a test fails if any of these is left out:",
-    "   - the component in `src/kit/`, on the tokens only, its `pa-` rules in `src/kit/parts.css`;",
-    "   - its name and the next level in `PART_LEVEL` (`src/applet/kits/partLevel.ts`), with `APP_LEVEL`",
-    "     (`src/applet/level.ts`) raised to it;",
-    "   - `src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts` and `src/frame/lib.ts`, which hand it out;",
-    "   - its type in `applets/parachute.d.ts` (the props here come from there);",
-    "   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example; `detail` for the guide's parts table),",
-    "     and its level in the guide's \"Older apps\".",
-    "4. **Run `npm run catalogue`.** It makes this page, the Parts applet and the guide's table again; `npm test` fails",
-    "   until they are fresh and the example follows the design rules.",
-    "5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if they should no longer draw their own.",
+    "1. **Start in the applet**, on the theme's tokens; **wait for a second use** ([INVENTORY.md](INVENTORY.md)).",
+    "2. **Move it into the kit** in one change: `src/kit/` and its `pa-` rules; `PART_LEVEL` and `APP_LEVEL`;",
+    "   `reactEntry.ts`, `reactNoteEntry.ts`, `src/frame/lib.ts`; `applets/parachute.d.ts`; its catalogue entry.",
+    "3. **Run `npm run catalogue`**; `npm test` fails until it is fresh.",
     "",
     "A newer prop is only ever added, never changed.",
     "",

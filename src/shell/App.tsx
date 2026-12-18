@@ -48,6 +48,7 @@ import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
+import { PinHost } from "./pin";
 import MediaViewer from "./MediaViewer";
 import { closeMediaViewer } from "./mediaViewerState";
 import { setAudioFront } from "./audioPlayer";
@@ -399,6 +400,7 @@ export function AppRoutes() {
       <MediaViewer />
       <WriteAsk />
       <Security />
+      <PinHost />
       <DeletionNotice />
     </>
   );

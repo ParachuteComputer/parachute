@@ -63,7 +63,7 @@ async function follow(app: { id: string; security: Asked }, home: Pick<VaultReco
 /** The live dependencies: the home vault's approvals, the keys that count, the floors this device keeps. */
 export const liveSyncDeps = (native: SyncDeps["native"]): SyncDeps => ({ native, approvals: readApprovals, trusted: trustedNow, floor: floorOf, raiseFloor });
 
-/** Sign a change of levels on this device (the passcode when it keeps one, then the unlock), keep it here, and write
+/** Sign a change of levels on this device (the Parachute PIN when it keeps one, then the unlock), keep it here, and write
  *  the signed approval to the home vault. `written`: whether it reached the vault. */
 export async function signLowering(native: Pick<Native, "levelsLower">, home: VaultRecord, appId: string, next: Levels, passcode: string | null, now = Date.now()): Promise<{ ev: SignedEvent; written: boolean }> {
   const s = subjectFor(home, appId);
@@ -75,6 +75,7 @@ export async function signLowering(native: Pick<Native, "levelsLower">, home: Va
   return { ev, written };
 }
 
-/** A level in plain words, for each action. */
-export const levelWords: Record<import("./levelRules").Level, string> = { none: "Tap only", unlock: "Unlock", passcode: "Passcode" };
+/** A level in plain words, for each action: with Confirm with the PIN, both levels that confirm ask the PIN alone. */
+export const levelWords = (confirm: import("./levelRules").ConfirmWith): Record<import("./levelRules").Level, string> =>
+  confirm === "pin" ? { none: "Tap only", unlock: "Parachute PIN", passcode: "Parachute PIN" } : { none: "Tap only", unlock: "Unlock", passcode: "PIN + unlock" };
 export const idleWords = (m: number) => (m === 0 ? "Off" : m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${Math.round(m / 60)} hours`);

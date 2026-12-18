@@ -6,6 +6,7 @@
 // off once it's hidden (Hide, the two minutes, leaving the screen). Leaving the app hides it too; the window stays private
 // until the app is back, so the recent-apps picture taken on the way out never holds it. A key that comes back while
 // the app isn't in front (the device unlock's own screen, on older Android) waits, undrawn and private, until it is.
+import { PinField } from "../shell/pin";
 import { useEffect, useRef, useState } from "react";
 import { backupKey, errorText, keyBackedUp, screenPrivate } from "./key";
 import { nativeNow } from "../services/native";
@@ -132,7 +133,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
         </div>
         <p className="quiet small">Other apps can read the clipboard. Once it's saved, copy something else over it. The key hides itself within two minutes.</p>
       </> : <>
-        {asksPasscode && <label className="field"><span>Your passcode</span><input type="password" autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
+        {asksPasscode && <label className="field"><span>Your Parachute PIN</span><PinField value={passcode} onChange={setPasscode} label="Your Parachute PIN" /></label>}
         <button type="button" className={fresh ? "primary" : "secondary"} disabled={busy || (asksPasscode && !passcode)} onClick={() => void show()}>{ever ? "Show it again" : "Show my recovery key"}</button>
       </>}
       {ever && <label className="field">

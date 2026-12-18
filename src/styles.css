@@ -88,6 +88,62 @@ label.line > span.check > * { text-indent: 0; }
 .note-edit-fields input:not([type="checkbox"]), .text-input { min-width: 0; }
 .secret-field { display: grid; gap: 4px; margin: 10px 0; }
 .secret-field input { font: max(16px, var(--fs-body))/1.4 var(--mono, ui-monospace, monospace); padding: 10px 12px; }
+/* Parachute PIN (shell/pin.tsx, shell/Security.tsx, key/SecuritySettings.tsx): dots over a hidden box, a 3×4 keypad,
+   one full-width action. Crisp on Daylight from tokens alone; the shake follows --t-state (0ms on a still screen) */
+.pin-masked { -webkit-text-security: disc; letter-spacing: 0.14em; font-variant-numeric: tabular-nums; }
+.pin-masked::placeholder { letter-spacing: normal; }
+.pin-entry { display: grid; gap: 4px; margin: 6px 0 0; }
+.pin-entry-field { position: relative; display: flex; justify-content: center; padding: 10px 0 4px; cursor: text; }
+/* the real box: in focus, out of sight (a hardware keyboard, a screen reader and tests type into it) */
+.pin-entry-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; background: transparent; color: transparent; caret-color: transparent; font-size: 16px; }
+.pin-dots-wrap { display: flex; justify-content: center; max-width: min(100%, 300px); }
+.pin-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 14px; padding: 4px 0; }
+.pin-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong); background: transparent; }
+.pin-dot.filled { border-color: var(--ink); background: var(--ink); }
+.pin-entry-field:focus-within .pin-dot:not(.filled):first-child, .pin-entry-field:focus-within .pin-dot.filled + .pin-dot:not(.filled) { border-color: var(--ink-muted); }
+.pin-dots-wrap.shake { animation: pin-shake calc(var(--t-state, 0ms) * 1.6) var(--ease-out, ease) 1; }
+@keyframes pin-shake { 0%, 100% { transform: none; } 20% { transform: translateX(-8px); } 40% { transform: translateX(7px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+.pin-entry-say { min-height: 2.7em; margin: 0; text-align: center; font-size: var(--fs-small); line-height: 1.35; }
+.pin-entry-say.error { color: var(--danger); font-weight: 500; }
+.pin-ready { color: var(--ink); font-weight: 500; }
+.pin-entry-short .pin-entry-field { padding: 4px 0; }
+.pin-short-input { width: 100%; text-align: center; font: max(16px, var(--fs-body))/1.4 var(--mono, ui-monospace, monospace); padding: 10px 12px; }
+.pin-keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 6px 0 0; }
+.pin-keypad button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 54px; padding: 8px 6px;
+  border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control);
+  background: var(--fill); color: var(--ink);
+  font: 500 calc(var(--fs-lead) * 1.15)/1 var(--sans); font-variant-numeric: tabular-nums;
+  cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.pin-keypad .pin-key-back { background: transparent; border-color: transparent; color: var(--ink); }
+.pin-keypad .pin-key-back:disabled { visibility: hidden; }
+.pin-keypad button:disabled { opacity: .45; cursor: default; }
+/* press feedback on press, colour only: keys are tapped dozens of times a sitting */
+.pin-keypad button:active:not(:disabled) { transition: none; background: var(--ink); border-color: var(--ink); color: var(--ground); }
+.pin-keypad .pin-key-back:active:not(:disabled) { background: var(--fill); border-color: var(--field-border); color: var(--ink); }
+/* the sheets: dims the whole screen (the bar too), a grip on top, the action full width */
+.pin-scrim, .with-bar .sheet-scrim.pin-scrim { bottom: 0; z-index: 40; }
+.pin-sheet { width: min(440px, 100%); padding-top: 8px; }
+.sheet-grip { display: block; width: 36px; height: 4px; margin: 0 auto 12px; border-radius: 2px; background: var(--line-strong); }
+.pin-sheet h2 { margin: 0 0 4px; }
+.pin-sheet-what { margin: 0 0 4px; color: var(--ink-muted); font-size: var(--fs-small); line-height: 1.4; }
+.pin-setup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pin-step { font-size: var(--fs-label); white-space: nowrap; }
+.pin-step-what { margin: 10px 0 0; text-align: center; font: 600 var(--fs-body)/1.3 var(--sans); }
+.pin-kind { margin: 10px auto 2px; max-width: 320px; }
+.pin-reset .pin-kind { margin: 2px 0; max-width: 100%; }
+.pin-where { display: grid; gap: 3px; padding: 9px 12px; border-left: 3px solid var(--accent); background: var(--fill); border-radius: var(--radius-control); }
+.pin-where p { margin: 0; line-height: 1.4; }
+.pin-actions { display: grid; gap: 8px; margin-top: 14px; }
+.pin-actions-row { display: flex; gap: 8px; }
+.pin-actions-row > * { flex: 1; }
+.pin-actions .quiet-button { min-height: 44px; font-size: var(--fs-body); }
+.primary.pin-go { width: 100%; min-height: 50px; font-size: var(--fs-body); }
+/* disabled: legible, plainly not yet (never a washed-out accent) */
+.primary.pin-go:disabled { opacity: 1; background: var(--fill); border-color: var(--field-border); color: var(--ink-muted); }
+.primary.pin-go.danger:not(:disabled) { background: var(--danger); border-color: var(--danger); }
 
 /* Consolidated shell buttons: 10px default control radius */
 .primary, .secondary, .quiet-button {
@@ -456,7 +512,7 @@ button.home-bar-groupspot { font: 500 var(--fs-label)/1.15 var(--sans); backgrou
 .entry-life { grid-column: 2; font: 400 var(--fs-small)/1.35 var(--sans); color: var(--ink-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .entry-where { font-style: normal; }
 .entry-days { grid-row: 1 / 3; grid-column: 3; width: 64px; }
-.entry-days .pa-days { margin: 0; } .entry-days .pa-days svg { height: calc(24px * var(--pa-days-h, 1)); max-width: 64px; }
+.entry-days .pa-days { margin: 0; } .entry-days .pa-days svg { max-width: 64px; }
 .entry-home { margin-left: 8px; font: 600 var(--fs-label) var(--sans); color: var(--ink-muted); vertical-align: 1px; }
 .entry-row { display: flex; align-items: center; gap: 10px; }
 .entry-row > .entry { flex: 1; min-width: 0; }
@@ -680,21 +736,39 @@ footer.launcher-foot a { color: var(--ink-muted); }
 .connect .pa-row-aside .pa-button { min-width: 6.5em; }
 
 /* Idle lock */
-.idle-lock { position: fixed; inset: 0; z-index: 100; background: var(--ground); display: flex; align-items: center; justify-content: center; padding: var(--pad, 16px); }
-.idle-lock-inner { text-align: center; max-width: 320px; }
-.idle-lock h1 { font: var(--title-weight) var(--fs-title)/1.1 var(--display, var(--serif)); margin: 0 0 6px; }
-.idle-lock-glyph { font-family: var(--display, var(--serif)); font-size: calc(var(--size) * 2.5); margin: 0 0 8px; color: var(--accent); }
-.idle-lock .primary { margin-top: 18px; min-width: 160px; }
+.idle-lock { position: fixed; inset: 0; z-index: 100; background: var(--ground); display: flex; align-items: center; justify-content: center; padding: max(var(--pad, 16px), env(safe-area-inset-top)) var(--pad, 16px) max(var(--pad, 16px), env(safe-area-inset-bottom)); overflow: auto; }
+.idle-lock-inner { text-align: center; width: min(340px, 100%); margin: auto 0; }
+.idle-lock h1 { font: var(--title-weight) var(--fs-title)/1.1 var(--display, var(--serif)); margin: 0 0 4px; }
+.idle-lock-glyph { font-family: var(--display, var(--serif)); font-size: calc(var(--size) * 2.5); line-height: 1; margin: 0 0 10px; color: var(--accent); }
+.idle-lock-when { margin: 0 0 8px; }
+.idle-lock > .idle-lock-inner > .primary { margin-top: 18px; }
+.idle-lock-pin { display: grid; gap: 4px; }
+.idle-lock-pin .primary { margin-top: 10px; }
+.idle-lock-forgot { min-height: 44px; margin: 4px auto 0; padding: 0 12px; }
+.idle-lock .pin-reset { margin-top: 14px; text-align: left; }
+.pin-reset .pin-actions { margin-top: 4px; }
+.pin-reset .error { margin: 0; }
 
-/* Settings → Security */
-.levels-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: var(--divider-w) solid var(--line); }
-.levels-row:first-of-type { border-top: 0; }
-.levels-row > span { flex: 1 1 180px; }
-.levels-choices { display: inline-flex; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); overflow: hidden; }
-.levels-choices button { font: inherit; font-size: var(--fs-small); padding: 6px 10px; border: 0; border-left: var(--border-w) solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
+/* Settings → Security: every row the same, label and one line above, the choices full width under it */
+.security-intro { margin: 0 0 4px; }
+.levels-row { display: grid; gap: 8px; padding: 12px 0; border-top: var(--divider-w) solid var(--line); }
+.security > .levels-row:first-of-type { border-top: 0; }
+.levels-label { display: grid; gap: 2px; }
+.levels-label > span:first-child { font-weight: 500; }
+.levels-choices { display: flex; width: 100%; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); overflow: hidden; }
+.levels-choices button { flex: 1 1 0; min-width: 0; min-height: 40px; font: inherit; font-size: var(--fs-small); padding: 6px 6px; border: 0; border-left: var(--border-w) solid var(--line); background: var(--surface); color: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .levels-choices button:first-child { border-left: 0; }
 .levels-choices button[aria-pressed="true"] { background: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
 .levels-choices button:disabled { opacity: .45; }
+.levels-always { display: flex; align-items: center; min-height: 40px; padding: 0 12px; border: var(--border-w) solid var(--line); border-radius: var(--radius-control); font-size: var(--fs-small); font-weight: 600; color: var(--ink); }
+.levels-confirm { display: grid; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--fill); border-radius: var(--radius-control); }
+.lock-now { justify-self: start; min-height: 36px; }
+.pin-row .row-buttons { align-items: center; }
+.pin-row .row-buttons .link-button { min-height: 36px; padding: 0 6px; }
+.pin-badge { display: inline-block; margin-left: 6px; padding: 1px 8px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-pill); font: 500 var(--fs-label)/1.5 var(--sans); color: var(--ink-muted); vertical-align: 1px; }
+.pin-badge.on { border-color: var(--ink); color: var(--ink); }
+.security-say:empty { display: none; }
+.security-say p { margin: 8px 0 0; }
 
 /* Feel: instant active feedback, quick hover transitions on fine pointers */
 :is(.primary, .secondary, .quiet-button, .notes-new, .part-chip, .link-button, .levels-choices button, .grant-more) {
@@ -705,7 +779,7 @@ footer.launcher-foot a { color: var(--ink-muted); }
     .home-bar-place:hover:not([aria-current="page"], :active) { background: var(--tint); color: var(--ink); }
     :root .home-bar .home-bar-settings:hover:not([aria-current="page"], :active) { background: var(--tint); color: var(--ink); }
   }
-  :is(.secondary, .quiet-button, .part-chip):hover:not(:disabled) { background: var(--tint); }
+  :is(.secondary, .quiet-button, .part-chip, .pin-keypad button):hover:not(:disabled) { background: var(--tint); }
   .primary:hover:not(:disabled, [aria-disabled="true"]) { opacity: .92; }
   :is(.row, .entry, .sheet-choice, .bar-back, .bar-menu):hover:not(:active) { background: var(--tint); }
 }

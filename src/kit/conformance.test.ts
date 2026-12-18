@@ -109,6 +109,8 @@ const MOVES = \`.x { transition: transform var(--t-press) var(--ease-out), opaci
 const pic = <img src={url} alt="" width={640} height={480} />;
 const pic2 = <img src={url} onError={() => setBad(true)} width={1} height={1} />;
 const RULED = \`.x { transition: border-top-color var(--t-press) ease; }\`;
+const V2 = \`.kpi { background: var(--surface-raised, var(--surface)); border-radius: var(--radius-pill); color: var(--success, var(--accent)); border: 1px solid var(--track, var(--line)); } .warn { color: var(--warning); background: var(--info-fill); }\`;
+const V2_JSX = (<><Icon name="plus" size={16} /><StatGrid items={[{ label: "Done", value: 4, tone: "success" }]} /><Switch checked={true} onChange={() => {}} label="Notify" /><ChipGroup label="Filter" value="a" onChange={() => {}} options={[{ value: "a", label: "All" }]} /><Split open={false} list={<div />} /><Mark text="P" tone="info" /></>);
 const transitions = { all: 2 }; const ms = 300;`;
 
 // Parachute Simplified's own screens (Notes, a vault's notes, Connect) are drawn with the same parts: the same rules, less
