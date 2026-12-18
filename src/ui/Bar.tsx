@@ -1,6 +1,7 @@
 import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { atFirstEntry, homeName as homeNow, nameBehind, nameEntry, placeName } from "./history";
+import { Glyph } from "./Glyph";
 
 /** In the shell: one step back in this tab's history, or the launcher when this is its first entry (a start, a link
  *  from outside). In a frame, history is the shell's: the frame's navigator asks the shell, which does the same. */
@@ -13,7 +14,10 @@ export function backOrLauncher(nav: (to: string | number, o?: { replace?: boolea
  *  the person did (docs/NAVIGATION.md, rule 3). A screen that names an address (`back="/settings"`) names only where
  *  Back goes when there is no step to go back to: a start, or a link from outside, opened on that screen. (In the frame
  *  the history is the shell's, and this document's own says "first" always: only dead ends name an address there.) */
-export function Bar({ title, named, label, back, deadEnd, onBack, onMenu, children }: { title: string; back?: string | true;
+export function Bar({ title, glyph, quietTitle, named, label, back, deadEnd, onBack, onMenu, children }: { title: string;
+  /** optional mark drawn via `<Glyph />` beside the title (never raw Unicode string interpolation) */ glyph?: string;
+  /** visually suppress a redundant bar title when the screen's own root `<Page title>` already shows the exact same heading */ quietTitle?: boolean;
+  back?: string | true;
   /** what Back to this screen calls it, when not its title (an applet's name without its mark) */ named?: string;
   /** where Back goes, when the screen knows better than the history (an applet's own screen: the one under it) */ label?: string | null;
   /** A screen with nothing to go back for ("Not here", a link that can't be opened): Back always leaves for the place
@@ -39,7 +43,10 @@ export function Bar({ title, named, label, back, deadEnd, onBack, onMenu, childr
     <header className="bar">
       {back === true ? <button type="button" className="bar-back" aria-label={aria} onClick={() => (onBack ? onBack(go) : nav(-1))}>{arrow}</button>
         : back ? <Link className="bar-back" aria-label={aria} to={back} replace onClick={(e) => { if (!deadEnd && plain(e) && !atFirstEntry()) { e.preventDefault(); nav(-1); } }}>{arrow}</Link> : <span className="bar-mark" aria-hidden="true">◠</span>}
-      <h1 className="bar-title">{title}</h1>
+      <h1 className={quietTitle ? "bar-title bar-title-quiet" : "bar-title"}>
+        {glyph && <span className="bar-title-glyph" aria-hidden="true"><Glyph g={glyph} /></span>}
+        <span className="bar-title-text">{title}</span>
+      </h1>
       {children}
       {onMenu ? <button type="button" className="bar-menu" aria-label="Menu" aria-haspopup="dialog" onClick={onMenu}>⋯</button>
         : <Link className="bar-menu" aria-label="Settings" to="/settings">⋯</Link>}

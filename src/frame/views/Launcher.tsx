@@ -211,8 +211,6 @@ export default function Launcher() {
               {read && anyApplets && ownOnes.length > 0 && !newOnes.length && !anyUserCount && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
             </ol>
           </>}
-      {/* what an applet is built from, beside asking for one (T-476 appletkit, Aaron's yes to call b) */}
-      {read && <p className="entry-quiet">Your AI builds applets from these, in your look: <Link to="/parts">Parts for building applets</Link></p>}
       {/* Parachute's own (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, each with Pin and Make it mine */}
       {ungroupedOwn.length > 0 && h0 && <>
         <h2 className="lately-label">From Parachute</h2>
@@ -226,6 +224,12 @@ export default function Launcher() {
         {toOpen.map((p) => <VaultsToOpen key={p.hub} p={p} />)}
       </section>}
       <Components vaults={vaults} onPart={(v, c) => setPart({ v, c })} />
+      {/* what an applet is built from: quiet developer footer below the consumer launcher */}
+      {read && (
+        <footer className="launcher-foot">
+          <p className="quiet">Your AI builds applets from these, in your look: <Link to="/parts">Parts for building applets</Link></p>
+        </footer>
+      )}
       </>}
       {asked && <AppletSheet v={asked.v} a={asked.a} onClose={() => setAsked(null)} />}
       {askedGroup && !home.barTheirs && <GroupManageSheet group={askedGroup} groups={setupGroups} eligible={eligible} many={many} onClose={() => setAskedGroup(null)} />}
@@ -481,6 +485,7 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after, depth = 
     const newest = load.data[0];
     life = newest ? `${titleOf(newest)}, ${inLine(when.day(updated(newest)))}` : "nothing in it yet";
   }
+  const hasActions = Boolean(onPin || a.copy?.newer || after);
   return (
     <li className={depth ? "entry-row entry-sub" : "entry-row"} style={depth ? { paddingInlineStart: 54 * depth } : undefined}>
       <Link className="entry" to={appletPath(v.key, a.noteId)} {...hold}>
@@ -490,11 +495,15 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after, depth = 
         {a.copy?.newer && <span className="entry-life entry-newer">Parachute's {a.copy.of} is newer than your copy</span>}
         {o && load.state === "ok" && <span className="entry-days" aria-hidden="true"><Days times={load.data.map(updated)} days={7} inline /></span>}
       </Link>
-      {/* (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself) */}
-      {onPin && <PinButton name={a.manifest.name} pinned={pinned} busy={busy} onToggle={() => onPin(!pinned)} />}
-      {/* a copy Make it mine made, with Parachute's newer now: Go back is one tap away, on the shell's own sheet */}
-      {a.copy?.newer && <Link className="quiet-button entry-mine" to={`${appletPath(v.key, a.noteId)}?mine=back`} aria-label={`Go back to Parachute's ${a.copy.of}`}>Go back</Link>}
-      {after}
+      {hasActions && (
+        <div className="entry-actions">
+          {/* (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself) */}
+          {onPin && <PinButton name={a.manifest.name} pinned={pinned} busy={busy} onToggle={() => onPin(!pinned)} />}
+          {/* a copy Make it mine made, with Parachute's newer now: Go back is one tap away, on the shell's own sheet */}
+          {a.copy?.newer && <Link className="quiet-button entry-mine" to={`${appletPath(v.key, a.noteId)}?mine=back`} aria-label={`Go back to Parachute's ${a.copy.of}`}>Go back</Link>}
+          {after}
+        </div>
+      )}
     </li>
   );
 }

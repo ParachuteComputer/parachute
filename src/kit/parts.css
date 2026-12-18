@@ -283,7 +283,7 @@ div.pa-row { cursor: default; }
 .pa-tabs[data-more="start"]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 .pa-tabs .pa-tab:focus-visible { outline-offset: -2px; }
 .pa-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-muted); font: 500 var(--fs-small) var(--sans); cursor: pointer; }
-@media (pointer: coarse) { .pa-tab { justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; } }
+@media (max-width: 959px), (pointer: coarse) { .pa-tab { justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; } }
 .pa-tab[aria-current="page"] { border-bottom-color: var(--ink); color: var(--ink); font-weight: 600; }
 .pa-write > .pa-field-label { display: block; margin-bottom: 4px; }
 
@@ -493,10 +493,10 @@ select.pa-finput { appearance: auto; }
 .pa-row-go { position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%); color: var(--ink-muted); }
 .pa-choice { margin: 0 0 var(--s3, 12px); }
 .pa-choice-label { display: block; margin: 0 0 5px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
-.pa-seg { display: flex; gap: 2px; padding: 3px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-seg); background: var(--fill); }
+.pa-seg { display: flex; gap: 2px; padding: 3px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-seg); background: var(--seg-track, var(--track, var(--fill))); }
 .pa-seg > button { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 var(--s2, 8px); border: 0; border-radius: var(--radius-seg-inner); background: transparent; color: var(--ink-muted); font: 500 var(--fs-small)/1 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background-color var(--t-quick) var(--ease-out), color var(--t-quick) var(--ease-out); }
-@media (pointer: coarse) { .pa-seg > button { min-height: 44px; } }
-.pa-seg > button[aria-checked="true"] { background: var(--seg-active-bg); color: var(--seg-active-ink); font-weight: 600; box-shadow: var(--shadow-seg), inset 0 0 0 1px var(--line); }
+@media (max-width: 959px), (pointer: coarse) { .pa-seg > button, .pa-choice button { min-height: 44px; } }
+.pa-seg > button[aria-checked="true"] { background: var(--seg-active-bg); color: var(--seg-active-ink); font-weight: 600; box-shadow: var(--shadow-seg); }
 .pa-seg > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pa-seg > button:disabled { cursor: default; opacity: .6; }
 .pa-choice-says { margin: 5px 0 0; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }

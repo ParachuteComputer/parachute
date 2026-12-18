@@ -33,6 +33,7 @@ type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 type Reach = { offline: boolean; at: number | null };
 type DiarizeOption = boolean | "auto";
 type Kit = {
+  call?(ns: string, method: string, params?: unknown): Promise<unknown>;
   onFresh?(cb: (what: { vaults: boolean }) => void): () => void;
   reach?(): Reach;
   onReach?(cb: (r: Reach) => void): () => void;
@@ -83,6 +84,25 @@ const Dock = createContext<HTMLElement | null>(null);
 const sizedFrame = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-sized");
 /** Active Page count: marks `<html>` `pa-has-page` without `:has()` (Daylight DC-1 / Chromium <105). */
 let pageCount = 0;
+/** The titles of the Pages mounted now, by the order they were first drawn (an outer Page before the one inside it): the
+ *  shell is told the first one's, so its bar need not say the same name again right above it. */
+const pageTitles = new Map<number, string | null>();
+let pageSeq = 0;
+let pageTitleSent: string | null | undefined;
+let pageTitleQueued = false;
+function reportPageTitle() {
+  if (pageTitleQueued) return;
+  pageTitleQueued = true;
+  Promise.resolve().then(() => {
+    pageTitleQueued = false;
+    const first = [...pageTitles.keys()].sort((a, b) => a - b)[0];
+    const want = first === undefined ? null : pageTitles.get(first) ?? null;
+    if (want === pageTitleSent) return;
+    pageTitleSent = want;
+    // refused (busy, say): forget it was sent, so the next report tries again
+    kit()?.call?.("page", "title", { title: want })?.catch?.(() => { if (pageTitleSent === want) pageTitleSent = undefined; });
+  });
+}
 
 export function Page({ title, kicker, aside, back, onRefresh, wide, start, className, children }: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean;
   /** (every page scrolls now; kept for applets written when pages turned) */ scroll?: boolean;
@@ -150,6 +170,17 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
       if (pageCount === 0) document.documentElement.classList.remove("pa-has-page");
     };
   }, []);
+  // tell the shell our root `<Page title>` so the top bar does not duplicate an identical applet heading
+  const pageTitleText = !sized && typeof title === "string" ? title.trim() || null : null;
+  const pageId = useRef(0);
+  if (!pageId.current) pageId.current = ++pageSeq;
+  useEffect(() => {
+    if (sized) return;
+    const id = pageId.current;
+    pageTitles.set(id, pageTitleText);
+    reportPageTitle();
+    return () => { pageTitles.delete(id); reportPageTitle(); };
+  }, [sized, pageTitleText]);
   // the page ends above the strip, by its height (it grows as a line grows). Something in the strip marks the page
   // `pa-has-dock`: a class, not :has(), which a WebView older than Chromium 105 (the Daylight DC-1) doesn't read
   useLayoutEffect(() => {

@@ -44,7 +44,7 @@ describe("derive() WCAG AA contrast matrix", () => {
           it(`meets >= 4.5:1 text & >= 3:1 control contrast for ${look} / ${appearance} / ${accent} / ${density}`, () => {
             const theme = derive({ look, appearance, accent, density });
             const checks = auditContrast(theme);
-            expect(checks.length).toBe(18);
+            expect(checks.length).toBe(31);
             const failures = checks.filter((c) => !c.pass);
             expect(
               failures.map((f) => `${f.name}: ${f.ratio}:1 < ${f.min}:1 (${f.fg} on ${f.bg})`),
@@ -111,13 +111,89 @@ describe("derive() semantic dials, messaging bubbles & Daylight mode", () => {
     // Daylight surface collapse tokens eliminate per-component CSS hacks
     expect(d.surfaces.fieldBorder).toBe("#000000");
     expect(d.surfaces.cardBorder).toBe("#000000");
+    expect(d.surfaces.segTrack).toBe("#ffffff");
     expect(d.surfaces.segActiveBg).toBe("#000000");
     expect(d.surfaces.segActiveInk).toBe("#ffffff");
+    expect(d.surfaces.barBg).toBe("#ffffff");
     expect(d.surfaces.currentBg).toBe("#000000");
     expect(d.surfaces.currentInk).toBe("#ffffff");
     expect(d.surfaces.meterBorder).toBe("#000000");
     expect(d.surfaces.tagWantsBg).toBe("#000000");
     expect(d.surfaces.tagWantsInk).toBe("#ffffff");
+    expect(d.colors.surfaceRaised).toBe("#ffffff");
+    expect(d.colors.track).toBe("#ffffff");
+    expect([d.colors.success, d.colors.warning, d.colors.info, d.colors.danger]).toEqual(["#000000", "#000000", "#000000", "#000000"]);
+    expect([d.colors.successFill, d.colors.warningFill, d.colors.infoFill, d.colors.dangerFill]).toEqual(["#ffffff", "#ffffff", "#ffffff", "#ffffff"]);
+  });
+
+  it("separates Light mode ground, surface, and fill cleanly so cards lift off the canvas (T-685 PR1)", () => {
+    for (const look of LOOK_NAMES) {
+      const t = derive({ look, appearance: "light", accent: "terracotta" });
+      const g = parseHex(t.colors.ground)!;
+      const s = parseHex(t.colors.surface)!;
+      const f = parseHex(t.colors.fill)!;
+      const tr = parseHex(t.colors.track)!;
+      const rgbDelta = Math.hypot((g.r - s.r) * 255, (g.g - s.g) * 255, (g.b - s.b) * 255);
+      expect(rgbDelta, `${look} light ground-to-surface RGB delta`).toBeGreaterThanOrEqual(20);
+      expect(rgbToOklch(s).l).toBeGreaterThan(rgbToOklch(g).l);
+      expect(rgbToOklch(g).l).toBeGreaterThan(rgbToOklch(f).l);
+      expect(rgbToOklch(tr).l).toBeLessThanOrEqual(rgbToOklch(f).l + 0.005);
+      expect(t.surfaces.segTrack).toBe(t.colors.track);
+      expect(t.surfaces.segActiveBg).toBe(t.colors.surface);
+    }
+  });
+
+  it("orders Dark mode OLED surfaces monotonically and raises active segmented thumbs above recessed tracks (T-685 PR1)", () => {
+    for (const look of LOOK_NAMES) {
+      const t = derive({ look, appearance: "dark", accent: "terracotta" });
+      const lTrack = rgbToOklch(parseHex(t.colors.track)!).l;
+      const lGround = rgbToOklch(parseHex(t.colors.ground)!).l;
+      const lSurface = rgbToOklch(parseHex(t.colors.surface)!).l;
+      const lRaised = rgbToOklch(parseHex(t.colors.surfaceRaised)!).l;
+      expect(lGround, `${look} dark OLED ground lightness`).toBeLessThan(0.16);
+      expect(lTrack).toBeLessThan(lGround);
+      expect(lGround).toBeLessThan(lSurface);
+      expect(lSurface).toBeLessThan(lRaised);
+      // Segmented controls must never invert in Dark mode: active thumb sits strictly above recessed track
+      expect(t.surfaces.segTrack).toBe(t.colors.track);
+      expect(t.surfaces.segActiveBg).toBe(t.colors.surfaceRaised);
+      expect(rgbToOklch(parseHex(t.surfaces.segActiveBg)!).l).toBeGreaterThan(rgbToOklch(parseHex(t.surfaces.segTrack)!).l + 0.1);
+      expect(t.shadowSegment).toContain("inset 0 1px 0");
+      expect(t.surfaces.barBg).toMatch(/^rgb\(.+\/ 0\.84\)$/);
+    }
+  });
+
+  it("keeps Dark mode primary buttons rich with crisp #ffffff text for core accents and dark ink for bright yellow (T-685 PR1)", () => {
+    for (const look of LOOK_NAMES) {
+      for (const accent of ["terracotta", "slate", "sage", "plum", "graphite"] as const) {
+        const t = derive({ look, appearance: "dark", accent });
+        expect(t.colors.onAccent, `${look}/dark/${accent} onAccent`).toBe("#ffffff");
+        const solidL = rgbToOklch(parseHex(t.colors.accentSolid)!).l;
+        expect(solidL, `${look}/dark/${accent} solid lightness`).toBeGreaterThanOrEqual(0.46);
+        expect(solidL, `${look}/dark/${accent} solid lightness`).toBeLessThanOrEqual(0.60);
+      }
+      const brightYellow = derive({ look, appearance: "dark", accent: "#ffff00" });
+      expect(brightYellow.colors.onAccent).not.toBe("#ffffff");
+      expect(auditContrast(brightYellow).every((c) => c.pass)).toBe(true);
+    }
+  });
+
+  it("derives distinct WCAG-AA-clamped semantic status roles in Light & Dark and collapses them in Daylight (T-685 PR1)", () => {
+    for (const look of LOOK_NAMES) {
+      for (const appearance of ["light", "dark"] as const) {
+        const t = derive({ look, appearance, accent: "terracotta" });
+        const hues = [t.colors.success, t.colors.warning, t.colors.info, t.colors.danger].map((h) => Math.round(rgbToOklch(parseHex(h)!).h));
+        expect(new Set(hues).size).toBe(4);
+        for (const role of ["success", "warning", "info", "danger"] as const) {
+          const fillKey = `${role}Fill` as const;
+          const solidKey = `${role}FillSolid` as const;
+          expect(t.colors[fillKey]).toMatch(/^rgb\(/);
+          expect(hexContrast(t.colors[role], t.colors.ground)).toBeGreaterThanOrEqual(4.5);
+          expect(hexContrast(t.colors[role], t.colors.surface)).toBeGreaterThanOrEqual(4.5);
+          expect(hexContrast(t.colors[role], t.colors[solidKey])).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
   });
 
   it("derives filled tonal chat bubble tokens (yours tinted, theirs tonal fill, no borders in light/dark)", () => {

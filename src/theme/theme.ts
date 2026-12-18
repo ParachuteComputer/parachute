@@ -141,14 +141,15 @@ export const hourOf = (d: Date = new Date()): Hour => {
 
 /** Every derived token, as the CSS variable `--<key>` and as a key of the object applets get. One list, used everywhere. */
 export const DERIVED_COLOR_KEYS = [
-  "ground", "bg", "surface", "fill", "tint", "accent-fill",
+  "ground", "bg", "surface", "surface-raised", "fill", "track", "tint", "accent-fill",
   "ink", "text", "ink-muted", "muted", "ink-subtle",
   "accent", "accent-solid", "primary", "on-accent", "on-primary", "accent-text",
-  "danger", "line", "line-strong",
+  "danger", "danger-fill", "success", "success-fill", "warning", "warning-fill", "info", "info-fill",
+  "line", "line-strong",
 ] as const;
 
 export const SURFACE_KEYS = [
-  "field-border", "card-border", "seg-active-bg", "seg-active-ink",
+  "field-border", "card-border", "seg-track", "seg-active-bg", "seg-active-ink", "bar-bg",
   "current-bg", "current-ink", "meter-border", "tag-wants-bg", "tag-wants-ink",
   "bubble-mine", "bubble-mine-ink", "bubble-theirs", "bubble-theirs-ink", "bubble-border",
 ] as const;
@@ -601,7 +602,7 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
   const accent = clampFg(o.accent, d.colors.accent, surfacePair, 4.5);
   const inkSubtle = clampFg(undefined, d.colors.inkSubtle, surfacePair, 3.0);
 
-  // 4. Keep tonal fill compatible with ground, ink, and inkMuted (>= 4.5:1) without mutating passing text overrides.
+  // 4. Keep tonal fill, raised surface, and recessed track compatible with ground/surface/ink (>= 4.5:1).
   const groundChanged = ground.trim().toLowerCase() !== d.colors.ground.toLowerCase();
   const surfaceChanged = surface.trim().toLowerCase() !== d.colors.surface.toLowerCase();
   const inkChanged = ink.value.trim().toLowerCase() !== d.colors.ink.toLowerCase();
@@ -623,6 +624,32 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     }
     fill = rgbToHex(fillRgb);
   }
+
+  let surfaceRaised = d.colors.surfaceRaised;
+  let surfaceRaisedRgb = parseColor(d.colors.surfaceRaised)!.rgb;
+  const raisedPasses = (rgb: Rgb) => contrastOver(ink.parsed, rgb) >= 4.5;
+  if (groundChanged || surfaceChanged || !raisedPasses(surfaceRaisedRgb)) {
+    const sLch = rgbToOklch(surfaceRgb);
+    const raisedSeed = { l: Math.max(0, Math.min(1, sLch.l + (groundIsDark ? 0.05 : 0.01))), c: sLch.c, h: sLch.h };
+    const candidate = quantizeRgb(oklchToRgb(raisedSeed));
+    if (raisedPasses(candidate)) {
+      surfaceRaisedRgb = candidate;
+    } else {
+      const clampedRaised = quantizeRgb(clampOklchContrast(raisedSeed, [ink.rgb], 4.5, groundIsDark ? "darker" : "lighter"));
+      surfaceRaisedRgb = raisedPasses(clampedRaised) ? clampedRaised : surfaceRgb;
+    }
+    surfaceRaised = rgbToHex(surfaceRaisedRgb);
+  }
+
+  // the segmented control's recessed track carries its unselected labels (inkMuted): held to the same >= 4.5:1 as fill,
+  // and the fill itself when a track a step below the ground can't hold it
+  let trackRgb = parseColor(d.colors.track)!.rgb;
+  if (groundChanged) {
+    const gLch = rgbToOklch(groundRgb);
+    trackRgb = quantizeRgb(oklchToRgb({ l: Math.max(0, Math.min(1, gLch.l - (groundIsDark ? 0.03 : 0.04))), c: gLch.c, h: gLch.h }));
+  }
+  if (!fillPasses(trackRgb)) trackRgb = fillRgb;
+  const track = rgbToHex(trackRgb);
 
   // 5. Keep solid accent (>= 3.0:1 against ground & surface) and onAccent (>= 4.5:1 against accentSolid).
   // `o.accent` overrides text accent (`--accent`) only; solid accent stays tied to `theme.accent` unless ground/surface
@@ -696,6 +723,44 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     accentFillSolid = rgbToHex(washSolidRgb);
   }
 
+  // 6b. Keep semantic status inks & soft fills (>= 4.5:1 on ground, surface, and their own fill) consistent with overrides.
+  const fitStatus = (
+    fgInit: { value: string; rgb: Rgb; parsed: ParsedColor },
+    rawFill: string,
+    rawFillSolid: string,
+    preserveFg: boolean,
+  ): { fg: string; fill: string; fillSolid: string } => {
+    const parsedFill = parseColor(rawFill);
+    const baseRgb = parsedFill?.rgb ?? fgInit.rgb;
+    let alpha = parsedFill?.alpha ?? (groundIsDark ? 0.18 : 0.13);
+    let solidRgb = parseColor(rawFillSolid)?.rgb ?? compositeOver(baseRgb, alpha, groundRgb);
+    let fg = fgInit;
+    let fillOut = rawFill;
+    const needsCheck = groundChanged || surfaceChanged || !preserveFg || contrastOver(fg.parsed, solidRgb) < 4.5;
+    if (needsCheck) {
+      solidRgb = compositeOver(baseRgb, alpha, groundRgb);
+      if (!preserveFg) {
+        fg = clampFg(undefined, fg.value, [groundRgb, surfaceRgb, solidRgb], 4.5);
+      }
+      // Thin the wash towards ground if the chosen/clamped fg misses 4.5:1 on the composited wash (e.g. mid-tone ground)
+      for (let a = alpha; !(contrastOver(fg.parsed, solidRgb) >= 4.5) && a > 0; ) {
+        a = a < 0.01 ? 0 : Number((a * 0.75).toFixed(3));
+        solidRgb = compositeOver(baseRgb, a, groundRgb);
+        fillOut = rgbaString(baseRgb, a);
+        if (!preserveFg) fg = clampFg(undefined, fg.value, [groundRgb, surfaceRgb, solidRgb], 4.5);
+      }
+    }
+    return { fg: fg.value, fill: fillOut, fillSolid: rgbToHex(solidRgb) };
+  };
+
+  const dangerFit = fitStatus(danger, d.colors.dangerFill, d.colors.dangerFillSolid, !!o.danger);
+  const successInit = clampFg(undefined, d.colors.success, surfacePair, 4.5);
+  const successFit = fitStatus(successInit, d.colors.successFill, d.colors.successFillSolid, false);
+  const warningInit = clampFg(undefined, d.colors.warning, surfacePair, 4.5);
+  const warningFit = fitStatus(warningInit, d.colors.warningFill, d.colors.warningFillSolid, false);
+  const infoInit = clampFg(undefined, d.colors.info, surfacePair, 4.5);
+  const infoFit = fitStatus(infoInit, d.colors.infoFill, d.colors.infoFillSolid, false);
+
   // 7. Keep ink-derived borders and hover tint consistent with overridden ground/surface/text (>= 3.0:1).
   let line = o.line ?? d.colors.line;
   let tint = d.colors.tint;
@@ -716,7 +781,9 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     ...d.colors,
     ground,
     surface,
+    surfaceRaised,
     fill,
+    track,
     tint,
     accentFill,
     accentFillSolid,
@@ -727,7 +794,18 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     accentSolid,
     onAccent,
     accentText,
-    danger: danger.value,
+    danger: dangerFit.fg,
+    dangerFill: dangerFit.fill,
+    dangerFillSolid: dangerFit.fillSolid,
+    success: successFit.fg,
+    successFill: successFit.fill,
+    successFillSolid: successFit.fillSolid,
+    warning: warningFit.fg,
+    warningFill: warningFit.fill,
+    warningFillSolid: warningFit.fillSolid,
+    info: infoFit.fg,
+    infoFill: infoFit.fill,
+    infoFillSolid: infoFit.fillSolid,
     line,
     lineStrong,
     lineStrongAlpha,
@@ -741,8 +819,10 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     surfaces: {
       ...d.surfaces,
       cardBorder: colors.line,
-      segActiveBg: colors.surface,
+      segTrack: colors.track,
+      segActiveBg: groundIsDark ? colors.surfaceRaised : colors.surface,
       segActiveInk: colors.ink,
+      barBg: rgbaString(surfaceRgb, groundIsDark ? 0.84 : 0.88),
       currentBg: colors.accentFill,
       currentInk: colors.accentText,
       tagWantsBg: colors.accentFill,
@@ -779,7 +859,9 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "ground": ground,
     "bg": ground,
     "surface": surface,
+    "surface-raised": d.colors.surfaceRaised,
     "fill": d.colors.fill,
+    "track": d.colors.track,
     "tint": d.colors.tint,
     "accent-fill": d.colors.accentFill,
     "ink": ink,
@@ -794,14 +876,23 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "on-primary": d.colors.onAccent,
     "accent-text": d.colors.accentText,
     "danger": danger,
+    "danger-fill": d.colors.dangerFill,
+    "success": d.colors.success,
+    "success-fill": d.colors.successFill,
+    "warning": d.colors.warning,
+    "warning-fill": d.colors.warningFill,
+    "info": d.colors.info,
+    "info-fill": d.colors.infoFill,
     "line": line,
     "line-strong": d.colors.lineStrong,
 
     // Daylight-collapsing surface & messaging bubble tokens
     "field-border": d.surfaces.fieldBorder,
     "card-border": d.surfaces.cardBorder,
+    "seg-track": d.surfaces.segTrack,
     "seg-active-bg": d.surfaces.segActiveBg,
     "seg-active-ink": d.surfaces.segActiveInk,
+    "bar-bg": d.surfaces.barBg,
     "current-bg": d.surfaces.currentBg,
     "current-ink": d.surfaces.currentInk,
     "meter-border": d.surfaces.meterBorder,

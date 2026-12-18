@@ -142,7 +142,7 @@ export default function BottomBar() {
         {fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}
         {/* Applets and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a frame of the
             person's own says; held together at the edge, so a full bar scrolls under them */}
-        <span className="home-bar-held">
+        <span className="home-bar-held" style={{ "--held-n": bellShown ? 3 : 2 } as React.CSSProperties}>
           <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined} data-for-applet={inApplet || undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
