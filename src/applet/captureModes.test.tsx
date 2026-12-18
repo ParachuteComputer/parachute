@@ -197,6 +197,7 @@ describe("Mode path template resolution, sanitization, and legacy migration", ()
     const modeHint = modesMod!.modeHint as (m: { id: string; name: string; folder: string; type?: string; tags?: string[]; speakers?: boolean | "auto" }) => string;
     expect(modeHint({ id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] })).toBe("Journal (by day) · #journal");
     expect(modeHint({ id: "inbox", name: "Inbox", folder: "Inbox/" })).toBe("Inbox");
+    expect(modeHint({ id: "meet", name: "Meet", folder: "Work/{year}/Meetings/" })).toBe("Work/…/Meetings (by year)");
     expect(modeHint({ id: "work", name: "Work", folder: "Work/", type: "note", tags: ["work-log"], speakers: true })).toBe("Work · note · #work-log · speakers");
     // #432: a tag the vault has as a type shows as that type, in the vault's own spelling, never as a #tag
     const hintIn = modesMod!.modeHint as (m: { id: string; name: string; folder: string; tags?: string[] }, vaultTypes: string[]) => string;
@@ -207,6 +208,7 @@ describe("Mode path template resolution, sanitization, and legacy migration", ()
     const captureWhen = captureMod.captureWhen as (t: string | null | undefined, now?: Date) => string;
     const now = new Date(2026, 11, 18, 14, 0); // Dec 18, 2026
     expect(captureWhen("2026-12-18", now)).toBe("Today");
+    expect(captureWhen(undefined, now)).toBe("");
     expect(captureWhen("2026-12-17", now)).toBe("Yesterday");
     // 5 and 6 days ago must show a short date ("Dec 12", "Dec 13"), never a bare weekday ("Sat", "Sun")
     expect(captureWhen("2026-12-12", now)).toMatch(/Dec\s+12/);

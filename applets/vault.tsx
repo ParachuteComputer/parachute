@@ -199,7 +199,7 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   const hidden = [...yours, ...theirs].filter((l) => l.hidden);
   // a tap opens a vault; while hiding, each row has Hide instead
   const page = (l: Line) => (l.page ? <Button small kind="quiet" onClick={() => void links_.follow(l.page!)}>{l.browserOnly ? "Open in browser" : "What your AI may do there"}</Button> : undefined);
-  const rows = (lines: Line[]) => lines.filter((l) => !l.hidden).map((l) => ({ key: l.ref, icon: l.shared ? "users" as const : "home" as const, title: l.name, meta: l.meta, data: { vault: l.name },
+  const rows = (lines: Line[]) => lines.filter((l) => !l.hidden).map((l) => ({ key: l.ref, icon: l.shared ? "users" as const : "lock" as const, title: l.name, meta: l.meta, data: { vault: l.name },
     ...(hiding ? { aside: <Button small kind="quiet" aria-label={`Hide ${l.name}`} busy={busy === l.ref} disabled={busy !== null} onClick={() => hide(l.ref, true)}>Hide</Button> }
       : { aside: l.onPress ? l.aside : page(l), ...(l.under ? { under: l.under } : {}), ...(l.action ? { action: l.action } : {}), ...(l.onPress ? { onPress: l.onPress } : {}) }) }));
   return (

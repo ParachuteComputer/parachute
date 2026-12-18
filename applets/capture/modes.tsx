@@ -465,7 +465,11 @@ export function humanFolder(template: string): string {
   const daily = /\{day\}|\{date\}/.test(clean);
   const monthly = !daily && /\{month\}/.test(clean);
   const cadence = daily ? "by day" : monthly ? "by month" : "by year";
-  return prefix ? `${prefix} (${cadence})` : `Dated folder (${cadence})`;
+  // a fixed folder after the date (Work/{year}/Meetings/) is said too: Work/…/Meetings
+  const parts = clean.split("/").filter(Boolean);
+  const after = parts.slice(parts.findIndex((p) => p.includes("{")) + 1).filter((p) => !p.includes("{"));
+  const base = prefix || "Dated folder";
+  return `${after.length ? `${base}/…/${after.join("/")}` : base} (${cadence})`;
 }
 
 /** Subtle one-line hint for a mode row: human-friendly folder + its types (the vault's own spelling, #432) + tags + speakers. */

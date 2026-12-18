@@ -348,6 +348,15 @@ describe("The list of captures", () => {
     await waitFor(() => expect(list.textContent).toContain("Speaker 1: we ship on Friday"));
     expect(list.textContent).not.toMatch(/\*\*|`/);
   });
+  it("a row says Photo for a picture only: a PDF or a voice note embedded the same way is not one", async () => {
+    make({ path: "Inbox/Report", body: "Report\n![report.pdf](/api/storage/2026-12-18/report.pdf) the quarter" });
+    make({ path: "Inbox/Lunch", body: "Lunch\n![IMG_1.jpg](/api/storage/2026-12-18/IMG_1.jpg) by the river" });
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(list.textContent).toContain("by the river"));
+    expect(list.textContent).toContain("Photo · by the river");
+    expect(list.textContent).not.toContain("Photo · the quarter");
+  });
   it("a name with marks in it (snake_case) is taken off the second line whole", async () => {
     make({ path: "Inbox/snake_case", body: "snake_case details here" });
     render(<Capture />);

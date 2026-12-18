@@ -82,6 +82,7 @@ const nameOf = (r: Rec) => {
 /** Unambiguous short date for capture rows: today's time ("Today" for date-only), "Yesterday", "Tomorrow",
  *  or short month+day ("Dec 12" / "Dec 12, 2025") via `when.short` — never a bare weekday like "Sat". */
 export function captureWhen(t: string | null | undefined, now = new Date()): string {
+  if (t == null || t === "") return ""; // (when.ymd() with no moment is today)
   const ymd = when.ymd(t);
   if (!ymd) return "";
   const rel = when.day(t, now);
@@ -109,7 +110,8 @@ const rowTitleAndWhen = (r: Rec): { raw: string; title: string; aside: string } 
 /** A line as read, its markdown marks and image embeds gone (a Meeting's `**Speaker 1:**` reads Speaker 1:). */
 const unmarked = (l: string) => cleanProse(l);
 const metaOf = (r: Rec, text: string) => {
-  const hasPhoto = /!\[[^\]]*\]\([^)]*(?:\)|$)/.test(text);
+  // a picture only: the hub writes every attachment (a voice note, a PDF) in the same ![name](…) form
+  const hasPhoto = /!\[[^\]]*\]\([^)]*\.(?:png|jpe?g|gif|webp|heic|heif|avif|svg)(?:[?#][^)]*)?(?:\)|$)/i.test(text);
   const lines = text.split("\n").map(unmarked).filter(Boolean);
   const name = nameOf(r);
   const all = flat(lines.join(" ")), said = flat(name);
