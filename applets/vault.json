@@ -9,7 +9,7 @@
     "name": "Vault",
     "glyph": "▦",
     "note": "your notes, and the types, tables and history behind them",
-    "needs": 16,
+    "needs": 23,
     "app": ["vaults", "sharing", "copy", "open", "links", "attach"]
   }
 }

@@ -9,6 +9,8 @@ import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import { when } from "../kit/when";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -85,6 +87,8 @@ const parachuteKit = {
   ...KitParts,
   ...KitScreen,
   ...KitData,
+  ...KitIcons,
+  ...KitV2,
   when,
   Note: ({ body }: { body: string }) => <div data-testid="note-body">{body}</div>,
   link: { parse: () => null, follow: vi.fn() },

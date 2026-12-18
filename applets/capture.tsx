@@ -9,8 +9,8 @@
 // Configured modes live in Parachute/Settings/Capture (reading legacy Settings/Capture and older folder/type/tag/chips, AI-legible).
 //
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
-import { useEffect, useRef, useState } from "react";
-import { app, Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { app, Button, ChipGroup, Drawer, Empty, Field, Icon, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
 import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
@@ -22,7 +22,6 @@ export { folderOf };
 
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[]; waiting?: boolean; queuedId?: string };
 type PickedHandle = { name: string; type: string; size: number; file: string };
-const ATTACH_CSS = `.cap-picked{display:flex;flex-wrap:wrap;gap:var(--s2);margin:var(--s2) 0 0}.cap-picked-chip{display:inline-flex;align-items:center;gap:var(--s1);font-size:var(--fs-small);color:var(--muted)}`;
 /** How many captures the list shows at first, and adds with More. */
 const PAGE = 12;
 
@@ -55,29 +54,79 @@ async function make(create: (path: string) => Promise<Rec>, path: string, at = n
   throw new Error("no free name");
 }
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const firstOf = (r: Rec) => (r.body ?? r.preview ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, " ").replace(/[#*_`>]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80);
+const LEADING_DATE = /^(\d{4}-\d{2}-\d{2})\s+(.+)$/;
+/** Clean prose for capture snippets: strips image embeds (including truncated storage URLs), resolves wikilinks and links. */
+const cleanProse = (s: string) => s
+  .replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g, " ")
+  .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a)
+  .replace(/!?\[\[[^\]]*$/, " …")
+  .replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g, "$1")
+  .replace(/[#*_`>]/g, " ")
+  .replace(/\s+/g, " ")
+  .trim();
+/** Truncates text cleanly at a word boundary with an ellipsis (never mid-word). */
+const clipWords = (s: string, max = 140) => {
+  const clean = s.trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return `${(sp > Math.floor(max * 0.55) ? cut.slice(0, sp) : cut).replace(/[.,;:–—\s-]+$/, "")}…`;
+};
+const firstOf = (r: Rec) => cleanProse((r.body ?? r.preview ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, " ")).split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80);
 const nameOf = (r: Rec) => {
   const n = r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "");
   if (VOICE.test(n)) { const s = Number((r as { fields?: Record<string, unknown> }).fields?.seconds); return firstOf(r) || (s > 0 ? `Voice note · ${clockOf(s)}` : "Voice note"); }
   if (n && !ULID.test(n)) return n;
   return firstOf(r) || "Note";
 };
-/** A line as read, its markdown marks gone as firstOf takes them (a Meeting's `**Speaker 1:**` reads Speaker 1:). */
-const unmarked = (l: string) => l.replace(/[#*_`>]/g, " ").replace(/\s+/g, " ").trim();
+/** Unambiguous short date for capture rows: today's time ("Today" for date-only), "Yesterday", "Tomorrow",
+ *  or short month+day ("Dec 12" / "Dec 12, 2025") via `when.short` — never a bare weekday like "Sat". */
+export function captureWhen(t: string | null | undefined, now = new Date()): string {
+  const ymd = when.ymd(t);
+  if (!ymd) return "";
+  const rel = when.day(t, now);
+  if (rel === "Today" || rel === "Yesterday" || rel === "Tomorrow") return when.short(t, now);
+  const d = when.parse(ymd);
+  if (!d) return "";
+  // when.short says month and day for a day a week or more from its `now`, with the year when the years differ: so
+  // it is asked from a day weeks away in the same year, or from mid-year of this year for another year's day
+  const sameYear = ymd.slice(0, 4) === when.ymd(now).slice(0, 4);
+  // (the 15th of the next month for a day in Jan–Jun, of the month before for Jul–Dec: two weeks away at least)
+  const m = Number(ymd.slice(5, 7));
+  const ref = when.parse(sameYear ? `${ymd.slice(0, 4)}-${String(m <= 6 ? m + 1 : m - 1).padStart(2, "0")}-15` : `${when.ymd(now).slice(0, 4)}-07-01`);
+  return when.short(d, ref ?? now);
+}
+/** Clean scan-line title & timestamp for recent captures: strips a leading YYYY-MM-DD when the date beside it is that day. */
+const rowTitleAndWhen = (r: Rec): { raw: string; title: string; aside: string } => {
+  const raw = nameOf(r);
+  const dated = LEADING_DATE.exec(raw);
+  const stamp = r.createdAt ?? r.updatedAt ?? dated?.[1] ?? null;
+  const aside = captureWhen(stamp);
+  // the name's date goes only when the date beside it is that same day: an older date in a name stays in it
+  const title = dated && aside && dated[1] === when.ymd(stamp) ? Title(dated[2].trim()) : raw;
+  return { raw, title, aside };
+};
+/** A line as read, its markdown marks and image embeds gone (a Meeting's `**Speaker 1:**` reads Speaker 1:). */
+const unmarked = (l: string) => cleanProse(l);
 const metaOf = (r: Rec, text: string) => {
+  const hasPhoto = /!\[[^\]]*\]\([^)]*(?:\)|$)/.test(text);
   const lines = text.split("\n").map(unmarked).filter(Boolean);
   const name = nameOf(r);
   const all = flat(lines.join(" ")), said = flat(name);
-  if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) return (lines[0] ?? "").slice(0, 140);
-  // (counted as the lines' words are: their marks gone, so a name like snake_case is two)
-  let left = said.split(" ").filter(Boolean).length;
-  for (const [i, line] of lines.entries()) {
-    const words = line.split(/\s+/).filter(Boolean);
-    let k = 0;
-    while (k < words.length && left > 0) { left -= flat(words[k]).split(" ").filter(Boolean).length; k++; }
-    if (k < words.length) return (k ? words.slice(k).join(" ") : lines[i]).slice(0, 140);
+  let excerpt = "";
+  if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) {
+    excerpt = clipWords(lines[0] ?? "", 140);
+  } else {
+    // (counted as the lines' words are: their marks gone, so a name like snake_case is two)
+    let left = said.split(" ").filter(Boolean).length;
+    for (const [i, line] of lines.entries()) {
+      const words = line.split(/\s+/).filter(Boolean);
+      let k = 0;
+      while (k < words.length && left > 0) { left -= flat(words[k]).split(" ").filter(Boolean).length; k++; }
+      if (k < words.length) { excerpt = clipWords(k ? words.slice(k).join(" ") : lines[i], 140); break; }
+    }
   }
-  return "";
+  return [hasPhoto ? "Photo" : "", excerpt].filter(Boolean).join(" · ");
 };
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const filePart = (path: string) => path.slice(path.lastIndexOf("/") + 1);
@@ -609,106 +658,147 @@ export default function Capture() {
     return [folder, status].filter(Boolean).join(" · ");
   };
 
+  const hasStream = !!(failed || waitingRows.length || rec.items?.length || (items && items.length > 0));
+  // what the mode sends, as #432 sends it: a name the vault has as a type is a type, the rest are tags
+  const activeLabels = resolveModeLabels(activeMode, vaultTypes);
+  const modeTagsSummary = [...activeLabels.types, ...activeLabels.tags.map((t) => `#${t}`)].join(" · ");
+
   return (
     <Page
       title="Capture"
+      wide={hasStream}
       onRefresh={() => Promise.all([load(), state.reload(), rec.load(), loadTx(), ...(here ? [loadVaultTypes(here)] : [])])}
-      aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}
+      aside={here ? (
+        <Button small kind="quiet" icon="sliders" className="cap-settings-btn" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>
+          Settings
+        </Button>
+      ) : undefined}
     >
-      <style>{`${RECORDING_CSS}${MODE_CSS}${ATTACH_CSS}`}</style>
+      <style>{`${RECORDING_CSS}${MODE_CSS}`}</style>
       <LiveRecording r={rec} />
-      <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} canSend={!!(text.trim() || picked.length)} send={busy ? "Saving…" : "Save"} busy={busy}>
-        <Record note={voiced} transcribe={tx.ask} diarize={activeMode.speakers} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
-        {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
-        {canPick && <Button small kind="quiet" disabled={busy} onClick={() => void pickFiles()} aria-label="Attach photo or file">Attach</Button>}
-        {here && (
-          <Button
-            small
-            kind="plain"
-            className={`cap-mode-pill${activeMode.id !== defaultMode.id ? " cap-mode-active" : ""}`}
-            aria-label={`Capture mode: ${activeMode.name}`}
-            aria-haspopup="dialog"
-            onClick={() => setModeSheet("pick")}
-          >
-            → {activeMode.name}
-          </Button>
-        )}
-      </Write>
-      {picked.length > 0 && (
-        <div className="cap-picked" role="list" aria-label="Pending attachments">
-          {picked.map((f) => (
-            <span key={f.file} className="cap-picked-chip" role="listitem">
-              <span>{f.name}</span>
-              <Button small kind="quiet" aria-label={`Remove ${f.name}`} onClick={() => setPicked((was) => was.filter((x) => x.file !== f.file))}>×</Button>
-            </span>
-          ))}
-        </div>
-      )}
-      {tx.notice && <Row quiet>{tx.notice}</Row>}
-      {just && !text && (() => {
-        const justQueued = unsentQueued.filter((q) => q.record === just.r.id || (just.r.queuedId && q.id === just.r.queuedId));
-        const liveSaid = just.waiting
-          ? (justQueued.length ? queuedNotice(justQueued) : just.said)
-          : just.recordingWaiting && justQueued.length
-            ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
-                justQueued.some((q) => q.state === "needs-sign-in")
-                  ? "goes once you sign in again with write access."
-                  : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
-                    ? "goes only once you choose what to do with it."
-                    : "goes to your vault when it can be reached."
-              }`
-            : just.said;
-        return (
-          <div className="cap-said-wrap">
-            <Said then={just.waiting ? undefined : (
-              <span className="cap-said-actions">
-                <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
-                {here && (
-                  <Button small kind="quiet" aria-label={`Move to mode (currently ${just.mode.name})`} onClick={() => setRouting(just.r)}>
-                    Move
+      {/* Two-column on desktop, stacked on phone (both composer and live stream remain visible together, unlike <Split>). */}
+      <div className={`cap-layout${hasStream ? " cap-split" : ""}`}>
+        <div className="cap-left">
+          <div className="cap-composer">
+            {here && (
+              <div className="cap-composer-head">
+                <span className="cap-composer-dest">
+                  <Button
+                    small
+                    kind="plain"
+                    icon="folder"
+                    className={`cap-mode-pill${activeMode.id !== defaultMode.id ? " cap-mode-active" : ""}`}
+                    aria-label={`Capture mode: ${activeMode.name}`}
+                    aria-haspopup="dialog"
+                    onClick={() => setModeSheet("pick")}
+                  >
+                    <span>{activeMode.name}</span>
+                    <Icon name="chevron-down" size={13} />
                   </Button>
-                )}
-              </span>
-            )}>{liveSaid}</Said>
+                  {modeTagsSummary && <span className="cap-composer-tags">{modeTagsSummary}</span>}
+                </span>
+                <span className="cap-kbd" aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl+Enter"} to save</span>
+              </div>
+            )}
+            <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} canSend={!!(text.trim() || picked.length)} send={busy ? "Saving…" : "Save"} busy={busy}>
+              <Record note={voiced} transcribe={tx.ask} diarize={activeMode.speakers} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">
+                <span className="cap-btn-inner"><Icon name="mic" size={15} /><span>Say it</span></span>
+              </Record>
+              {rec.has && !rec.live && (
+                <Button small kind="quiet" icon="radio" className="cap-tool-chip" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">
+                  <span>Long <span className="cap-tool-long-short">rec</span><span className="cap-tool-long-full">recording</span></span>
+                </Button>
+              )}
+              {canPick && (
+                <Button small kind="quiet" icon="paperclip" className="cap-tool-chip" disabled={busy} onClick={() => void pickFiles()} aria-label="Attach photo or file">
+                  Attach
+                </Button>
+              )}
+            </Write>
+            {picked.length > 0 && (
+              <div className="cap-picked" role="list" aria-label="Pending attachments">
+                {picked.map((f) => (
+                  <span key={f.file} className="cap-picked-chip" role="listitem">
+                    <Icon name="paperclip" size={13} />
+                    <span className="cap-picked-name">{f.name}</span>
+                    <Button small kind="quiet" aria-label={`Remove ${f.name}`} onClick={() => setPicked((was) => was.filter((x) => x.file !== f.file))}>×</Button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-        );
-      })()}
-      {waitingRows.length > 0 && (
-        <>
-          <List
-            label="Waiting"
-            rows={waitingRows.map((q) => ({
-              key: q.id,
-              title: waitingTitle(q),
-              aside: when.short(q.madeAt),
-              meta: waitingMeta(q),
-            }))}
-          />
-          {/* (said once: just after a Save it is said above) */}
-          {!(just?.waiting && !text) && <Row quiet>{queuedNotice(unsentQueued)}</Row>}
-        </>
-      )}
-      <RecordingList r={rec} />
-      {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {(listed || activeMode.name).replace(/\/$/, "")}</Problem>
-        : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (
-          <List
-            label={listLabel}
-            more={items.length > shownN ? { label: "More", onPress: () => setShownN((n) => n + PAGE) } : undefined}
-            rows={items.slice(0, shownN).map((r) => {
-              const typed = (r.types ?? []).filter((x) => x !== "capture");
-              const pending = words.say(r.body);
-              return {
-                key: r.id,
-                title: nameOf(r),
-                aside: when.short(r.createdAt ?? r.updatedAt),
-                onPress: () => void link.open(r),
-                ...(here ? { action: { label: "Move", aria: `Move ${nameOf(r)} to mode`, onPress: () => setRouting(r) } } : {}),
-                meta: pending ?? [typed.length ? Title(typed[0]) : "", metaOf(r, words.strip(r.body))].filter(Boolean).join(" · "),
-              };
-            })}
-          />
-        )}
-      {words.stalled && <Row quiet>A voice note has no words yet. <Button small kind="quiet" onClick={() => { words.again(); void load().catch(() => {}); }}>Check again</Button></Row>}
+          {tx.notice && <p className="cap-notice">{tx.notice}</p>}
+          {just && !text && (() => {
+            const justQueued = unsentQueued.filter((q) => q.record === just.r.id || (just.r.queuedId && q.id === just.r.queuedId));
+            const liveSaid = just.waiting
+              ? (justQueued.length ? queuedNotice(justQueued) : just.said)
+              : just.recordingWaiting && justQueued.length
+                ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
+                    justQueued.some((q) => q.state === "needs-sign-in")
+                      ? "goes once you sign in again with write access."
+                      : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
+                        ? "goes only once you choose what to do with it."
+                        : "goes to your vault when it can be reached."
+                  }`
+                : just.said;
+            return (
+              <div className="cap-said-wrap">
+                <Said then={just.waiting ? undefined : (
+                  <span className="cap-said-actions">
+                    <Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>
+                    {here && (
+                      <Button small kind="quiet" aria-label={`Move to mode (currently ${just.mode.name})`} onClick={() => setRouting(just.r)}>
+                        Move
+                      </Button>
+                    )}
+                  </span>
+                )}>{liveSaid}</Said>
+              </div>
+            );
+          })()}
+        </div>
+        <div className="cap-stream">
+          {waitingRows.length > 0 && (
+            <>
+              <List
+                label="Waiting"
+                rows={waitingRows.map((q) => ({
+                  key: q.id,
+                  title: waitingTitle(q),
+                  aside: captureWhen(q.madeAt),
+                  meta: waitingMeta(q),
+                }))}
+              />
+              {/* (said once: just after a Save it is said above) */}
+              {!(just?.waiting && !text) && <Row quiet>{queuedNotice(unsentQueued)}</Row>}
+            </>
+          )}
+          <RecordingList r={rec} />
+          {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {(listed || activeMode.name).replace(/\/$/, "")}</Problem>
+            : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (
+              <div className="cap-list-wrap" style={{ "--cap-count": `" · ${items.length > shownN ? `${shownN}+` : items.length}"` } as CSSProperties}>
+                <List
+                  label={listLabel}
+                  more={items.length > shownN ? { label: "More", onPress: () => setShownN((n) => n + PAGE) } : undefined}
+                  rows={items.slice(0, shownN).map((r) => {
+                    const typed = (r.types ?? []).filter((x) => x !== "capture" && x !== "note");
+                    const pending = words.say(r.body);
+                    const { raw, title, aside } = rowTitleAndWhen(r);
+                    return {
+                      key: r.id,
+                      title,
+                      aside,
+                      onPress: () => void link.open(r),
+                      ...(here ? { action: { label: "Move", aria: `Move ${raw} to mode`, onPress: () => setRouting(r) } } : {}),
+                      meta: pending ?? [typed.length ? Title(typed[0]) : "", metaOf(r, words.strip(r.body))].filter(Boolean).join(" · "),
+                    };
+                  })}
+                />
+              </div>
+            )}
+          {words.stalled && <Row quiet>A voice note has no words yet. <Button small kind="quiet" onClick={() => { words.again(); void load().catch(() => {}); }}>Check again</Button></Row>}
+        </div>
+      </div>
       {modeSheet === "pick" && here && (
         <ModePicker
           modes={modes}
@@ -820,6 +910,7 @@ function RouteSheet({
         </section>
       )}
       {sub === "type" && (
+        // buttons, not a ChipGroup: each pick writes to the vault, and a radio group picks on every arrow key
         <div className="pa-actions" role="group" aria-label="Its type">
           {types.map((x) => <Button key={x} small kind={has.includes(x) ? "primary" : "quiet"} aria-pressed={has.includes(x)} disabled={busy} onClick={() => void run(() => type(x), "Not changed")}>{Title(x)}</Button>)}
           {has.length > 0 && <Button small kind="quiet" disabled={busy} onClick={() => void run(() => type(""), "Not changed")}>A plain note</Button>}

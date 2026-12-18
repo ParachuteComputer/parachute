@@ -14,8 +14,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // Table, Fields and the vaults calls are level 3, Changes' calls (vaults.changes, compare, restore, remove) level 5, and
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
-import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, SearchProblem, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, plainSaid, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { app, Button, Empty, Field, Fields, Icon, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, SearchProblem, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, capFirst, clean, enumTone, honestWho, iconForTypes, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, plainSaid, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -199,11 +199,11 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   const hidden = [...yours, ...theirs].filter((l) => l.hidden);
   // a tap opens a vault; while hiding, each row has Hide instead
   const page = (l: Line) => (l.page ? <Button small kind="quiet" onClick={() => void links_.follow(l.page!)}>{l.browserOnly ? "Open in browser" : "What your AI may do there"}</Button> : undefined);
-  const rows = (lines: Line[]) => lines.filter((l) => !l.hidden).map((l) => ({ key: l.ref, glyph: l.shared ? "◎" : "○", title: l.name, meta: l.meta, data: { vault: l.name },
+  const rows = (lines: Line[]) => lines.filter((l) => !l.hidden).map((l) => ({ key: l.ref, icon: l.shared ? "users" as const : "home" as const, title: l.name, meta: l.meta, data: { vault: l.name },
     ...(hiding ? { aside: <Button small kind="quiet" aria-label={`Hide ${l.name}`} busy={busy === l.ref} disabled={busy !== null} onClick={() => hide(l.ref, true)}>Hide</Button> }
       : { aside: l.onPress ? l.aside : page(l), ...(l.under ? { under: l.under } : {}), ...(l.action ? { action: l.action } : {}), ...(l.onPress ? { onPress: l.onPress } : {}) }) }));
   return (
-    <Page title="Vaults" className="vlt" aside={main ? <Button kind="primary" onClick={() => write(main.key)}>New note</Button> : undefined}>
+    <Page title="Vaults" className="vlt" aside={main ? <Button kind="primary" icon="plus" onClick={() => write(main.key)}>New note</Button> : undefined}>
       <Search label="Search all vaults" placeholder="Search all vaults" onSearch={setTerm} live={300} />
       {term ? (searchFailed ? <SearchProblem error={searchFailed} onRetry={() => setSearchTry((n) => n + 1)} />
         : searching && !found ? <Loading>Searching…</Loading>
@@ -625,11 +625,24 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   const shared = isShared(v);
   const choices = shared ? madeByChoices([...makers.current.values()]) : [];
   // under Today and Yesterday a row says its time (the stretch already says the day); in a folder or further back, Today says its time and older notes say their day
-  const row = (r: Rec, day?: string) => {
+  const row = (r: Rec, day?: string, inFolder = false) => {
     const fmt = structuredFormatOf(r);
-    return { key: r.id, title: fmt ? <>{r.title} <span className="fmt-badge">{structuredBadge(fmt)}</span></> : r.title, meta: [shared ? madeWords(r, true) : "", listedIn(r.path), wordsOf(r)].filter(Boolean).join(" · "),
-      aside: (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(r.updatedAt),
-      current: r.id === shown, onPress: () => open(r.id) };
+    const ico = iconForTypes(r.types);
+    const fallbackDate = r.createdAt ?? (typeof r.fields?.date === "string" ? r.fields.date : null) ?? (/^(\d{4}-\d{2}-\d{2})\b/.exec(r.title)?.[1] ?? null);
+    const stamp = r.updatedAt ?? fallbackDate;
+    return {
+      key: r.id,
+      title: (
+        <span className="vlt-row-title">
+          <Icon name={ico} size={14} className="vlt-row-ico" />
+          <span className="vlt-row-text">{r.title}{fmt ? <> <span className="fmt-badge">{structuredBadge(fmt)}</span></> : null}</span>
+        </span>
+      ),
+      meta: [shared ? madeWords(r, true) : "", inFolder ? "" : listedIn(r.path), wordsOf(r)].filter(Boolean).join(" · "),
+      aside: r.updatedAt && (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(stamp),
+      current: r.id === shown,
+      onPress: () => open(r.id),
+    };
   };
   /** A folder: the folders in it (each the same, by its own name under its parent's), then its own notes. */
   const folderView = (g: Folder, parent: string): ReactNode => {
@@ -639,13 +652,14 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
       <details key={g.name} className="folder" data-folder={g.name} open={isOpen(g.name)}
         onToggle={(e) => { if (!passing(g.name)) setFolderOpen(g.name, (e.currentTarget as HTMLDetailsElement).open); }}>
         <summary>
-          <svg className="folder-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.25 2.5L7.75 6L4.25 9.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <Icon name="chevron-right" size={12} className="folder-mark" />
+          <span className="folder-ico" aria-hidden="true"><Icon name="folder" size={15} /></span>
           <span className="folder-name">{label}</span>
           <span className="folder-count">{g.count}</span>
         </summary>
         {!part || (part.busy && !part.rows.length && !part.subs) ? <Loading>Reading {label}…</Loading>
           : <>{part.subs?.length ? <div className="folders-in">{part.subs.map((x) => folderView(x, g.name))}</div> : null}
-              {(part.rows.length > 0 || part.next !== null) && <List rows={part.rows.map((r) => row(r))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}
+              {(part.rows.length > 0 || part.next !== null) && <List rows={part.rows.map((r) => row(r, undefined, true))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}
               {/* a folder of the person's own that others should see becomes a vault of its own (T-476, Share this folder) */}
               {!parent && v.mine && canWrite && typeof (vaults as any).newVault === "function" && <div className="acts"><Button small kind="quiet" aria-label={`Share the folder ${label}`} onClick={() => { (vaults as any).newVault({ vault: v.key, folder: g.name }).catch((e: unknown) => quiet(e, "Share this folder didn't open")); }}>Share this folder</Button></div>}</>}
       </details>
@@ -658,6 +672,8 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   };
   const days = daysOf(rows ?? []);
   const madeDays = daysOf(byMade?.rows ?? []);
+  const onlyUndated = days.length === 1 && days[0].day === "Undated";
+  const onlyMadeUndated = madeDays.length === 1 && madeDays[0].day === "Undated";
   // nothing in it yet: one calm column at a reading width on a computer too (its welcome, New note beside the name), not
   // the list's narrow column with an empty page beside it
   const empty = !note && !found && !pick && !!rows && !rows.length && !folders?.length;
@@ -665,14 +681,20 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
     // one vault of their own: its notes are "Notes", with no vault words (T-476); else the vault's name, and under it who
     // sees it. A vault they may only read says so where New note would be
     <Page title={alone ? "Notes" : v.name} wide={!empty} className={`vlt${empty ? " vlt-empty" : ""}`} onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
-      aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
+      aside={canWrite ? <Button kind="primary" icon="plus" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
       {!alone && <WhoSees v={v} />}
+      {/* Custom two-pane grid keeps Vault's solo sidebar-toggle and reading-place scroll preservation intact. */}
       <div className={`np${wide && !empty ? " pair" : ""}${wide && !empty && note && listHidden ? " solo" : ""}`}>
         <div>
           <Search label={alone ? "Search notes" : `Search ${v.name}`} placeholder={alone ? "Search notes" : `Search ${v.name}`} value={q} onChange={setQ} onSearch={setTerm} live={300} />
-          <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
+          <div className="doors">
+            <Button small icon="table" onClick={tables}>Types and tables</Button>
+            <Button small icon="clock" onClick={changes}>Changes</Button>
+            <Button small icon="users" onClick={sharing}>Sharing</Button>
+            {applets_n > 0 && <Button small icon="sparkles" onClick={applets}>Applets</Button>}
             {/* one vault: the list of vaults isn't shown, so a second one starts here (T-476) */}
-            {alone && typeof (vaults as any).newVault === "function" && <Button small kind="quiet" onClick={() => { (vaults as any).newVault().catch(() => {}); }}>New vault</Button>}</div>
+            {alone && typeof (vaults as any).newVault === "function" && <Button small kind="quiet" icon="plus" onClick={() => { (vaults as any).newVault().catch(() => {}); }}>New vault</Button>}
+          </div>
           {!term && choices.length > 1 && <div className="madeby" role="group" aria-label="Made by">
             <span className="madeby-label" aria-hidden="true">Made by</span>
             {[null, ...choices].map((c) => <Button key={c?.key ?? "all"} small kind={(pick?.key ?? null) === (c?.key ?? null) ? "primary" : "plain"} aria-pressed={(pick?.key ?? null) === (c?.key ?? null)} onClick={() => setPick(c)}>{c ? c.label : "Everyone"}</Button>)}
@@ -684,7 +706,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
               : byMade.failed ? <ReadProblem error={byMade.failed} v={v} onRetry={() => { setByMade(null); void readMade(pick); }}>{`${pick.label}'s notes couldn't be read`}</ReadProblem>
               : !byMade.rows.length ? <Empty>{pick.you && !pick.ai ? "Nothing here was made by you yet." : `Nothing here was made by ${pick.label} yet.`}</Empty>
               : <section aria-label={`Made by ${pick.label}`}>
-                  {madeDays.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === madeDays.length - 1 && byMade.next !== null ? { label: "Older notes", onPress: olderMade, busy: byMade.busy } : undefined} />)}
+                  {madeDays.map((d, i) => <List key={d.day} label={d.day === "Undated" ? (onlyMadeUndated ? undefined : "No date") : d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === madeDays.length - 1 && byMade.next !== null ? { label: "Older notes", onPress: olderMade, busy: byMade.busy } : undefined} />)}
                 </section>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>
@@ -695,7 +717,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
             : <section aria-label="Notes">
                 {(folders ?? []).map((g) => folderView(g, ""))}
                 {days.length > 0 && !!folders?.length && <p className="sect">Not in a folder</p>}
-                {days.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === days.length - 1 && next !== null ? { label: "Older notes", onPress: older, busy } : undefined} />)}
+                {days.map((d, i) => <List key={d.day} label={d.day === "Undated" ? (onlyUndated ? undefined : "No date") : d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === days.length - 1 && next !== null ? { label: "Older notes", onPress: older, busy } : undefined} />)}
                 <div ref={end} />
               </section>}
         </div>
@@ -719,10 +741,10 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
     <div className="welcome">
       <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>
       <List label="Start here" rows={[
-        { key: "write", glyph: "✎", title: "Write a note", meta: "A thought, a list, a page", onPress: write },
-        ...(v.home && v.mine ? [{ key: "capture", glyph: "◉", title: "Capture", meta: "Say it or jot it down; it lands in Inbox", onPress: () => go(own("capture")) }] : []),
-        { key: "connect", glyph: "⌁", title: "Connect your AI", meta: "Claude, ChatGPT or Gemini reads and writes here with you", onPress: () => go("/connect") },
-        { key: "applets", glyph: "⁂", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => go("/applets") },
+        { key: "write", icon: "edit", title: "Write a note", meta: "A thought, a list, a page", onPress: write },
+        ...(v.home && v.mine ? [{ key: "capture", icon: "mic" as const, title: "Capture", meta: "Say it or jot it down; it lands in Inbox", onPress: () => go(own("capture")) }] : []),
+        { key: "connect", icon: "bot", title: "Connect your AI", meta: "Claude, ChatGPT or Gemini reads and writes here with you", onPress: () => go("/connect") },
+        { key: "applets", icon: "sparkles", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => go("/applets") },
       ]} />
       <p><Link to={GUIDE}>Read the five-minute guide</Link></p>
     </div>
@@ -743,7 +765,7 @@ function MoveNote({ v, r, moved, leaving }: { v: Held; r: Rec; moved: (to: { vau
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (on && !list) vaults.list().then((l: Held[]) => setList(l), () => setList([v])); }, [on]);
   if (typeof (vaults as any).move !== "function") return null;
-  if (!on) return <Button small kind="quiet" onClick={() => setOn(true)}>Move or rename</Button>;
+  if (!on) return <Button small kind="quiet" icon="arrow-right" onClick={() => setOn(true)}>Move or rename</Button>;
   const targets = (list ?? [v]).filter((x) => x.key === v.key || (!x.hidden && x.level === "write"));
   const there = targets.find((x) => x.key === to) ?? v;
   const go = () => {
@@ -989,9 +1011,17 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
   const narrow = useNarrow();
   const layout = view.layout === "table" && narrow && cols.length > 3 && !view.picked ? "list" : view.layout;
   const shownCols = record ? cols.slice(0, 3) : cols;
-  const columns = [{ key: "title", label: "Name", width: 22, sortable: false }, ...shownCols.map((c) => ({ key: c, label: label(c), align: ["number"].includes(kindOf(spec?.fields?.[c])) ? "end" as const : "start" as const })), { key: "updated", label: "Updated", width: 9 }];
+  const columns = [{ key: "title", label: "Name", width: 22, sortable: false }, ...shownCols.map((c) => ({ key: c, label: capFirst(label(c)), align: ["number"].includes(kindOf(spec?.fields?.[c])) ? "end" as const : "start" as const })), { key: "updated", label: "Updated", width: 9 }];
+  const cellOf = (c: string, raw: unknown): ReactNode => {
+    const text = shownAs(spec?.fields?.[c], raw);
+    if (!text) return "";
+    const isChoice = !!(spec?.fields?.[c]?.enum?.length) || (/^(?:status|priority|state|stage)$/i.test(c) && text.length <= 24);
+    if (!isChoice) return text;
+    const tone = enumTone(text);
+    return <span className={`cell-pill${tone !== "neutral" ? ` cell-pill-${tone}` : ""}`}>{text}</span>;
+  };
   const tableRow = (r: Rec) => ({ key: r.id, current: r.id === record, label: `Open ${r.title}`, onPress: () => open(r.id),
-    cells: { title: r.title, updated: when.short(r.updatedAt), ...Object.fromEntries(shownCols.map((c) => [c, shownAs(spec?.fields?.[c], r.fields[c])])) } });
+    cells: { title: r.title, updated: when.short(r.updatedAt), ...Object.fromEntries(shownCols.map((c) => [c, cellOf(c, r.fields[c])])) } });
   // the rows read, narrowed by the text filters (above)
   const shownRows = rows && words.length ? rows.filter((r) => words.every((w) => shown(r.fields[w.field]).toLocaleLowerCase().includes(w.value))) : rows;
   // each value once, in the order it first comes (a search's order isn't the group's)
@@ -1006,13 +1036,13 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
   const count = rows && whole ? rows.length : spec?.count;
   useEffect(() => { if (rows && whole) setSpec((s) => (s && s.count !== rows.length ? { ...s, count: rows.length } : s)); }, [rows, whole]);
   return (
-    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt" onRefresh={() => load(true)}>
+    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt vlt-type-page" onRefresh={() => load(true)}>
       {views.length > 0 && <Tabs label="Views" tabs={viewTabs} current={view.id ?? (view.name === "All" ? "All" : "")} onChange={(k) => setView(k === "All" ? PLAIN : views.find((w) => w.id === k) ?? PLAIN)} />}
       <div className="bar">
         <div className="grow"><Search label={`Search ${nameSaid}`} placeholder={`Search ${nameSaid}`} onSearch={setTerm} live={300} /></div>
-        <Button small kind={panel === "filter" || view.where.length ? "primary" : "plain"} onClick={() => setPanel(panel === "filter" ? "" : "filter")}>{view.where.length ? `Filter · ${view.where.length}` : "Filter"}</Button>
-        <Button small kind={panel === "group" || view.group ? "primary" : "plain"} onClick={() => setPanel(panel === "group" ? "" : "group")}>{view.group ? `Group · ${label(view.group)}` : "Group"}</Button>
-        <Button small onClick={() => setView((w: View) => ({ ...w, layout: layout === "table" ? "list" : "table", picked: true }))}>{layout === "table" ? "List" : "Table"}</Button>
+        <Button small kind={panel === "filter" || view.where.length ? "primary" : "plain"} icon="filter" onClick={() => setPanel(panel === "filter" ? "" : "filter")}>{view.where.length ? `Filter · ${view.where.length}` : "Filter"}</Button>
+        <Button small kind={panel === "group" || view.group ? "primary" : "plain"} icon="layers" onClick={() => setPanel(panel === "group" ? "" : "group")}>{view.group ? `Group · ${label(view.group)}` : "Group"}</Button>
+        <Button small icon={layout === "table" ? "list" : "table"} onClick={() => setView((w: View) => ({ ...w, layout: layout === "table" ? "list" : "table", picked: true }))}>{layout === "table" ? "List" : "Table"}</Button>
       </div>
       {panel === "filter" && <Fields label="Show only records where" fields={cols.map((c) => ({ name: c, kind: kindOf(spec?.fields?.[c]) === "list" ? "text" : kindOf(spec?.fields?.[c]), choices: (spec?.fields?.[c]?.enum ?? []).map(String), value: where[c] ?? null }))}
         onSave={(f, val) => setWhere(f, val)} />}
@@ -1031,9 +1061,13 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
                   more={more ? { label: "More", onPress: next, busy } : undefined} />}
           {/* a text filter narrows only what was read: said while the hub has more */}
           {words.length > 0 && more && !!shownRows?.length && <p className="note-meta">Matches among the records read so far. More reads more.</p>}
-          {canWrite && <Field label={`New ${isTag ? `#${name}` : nameSaid}`} placeholder="Its name" action="Add" onAction={add} />}
-          {canWrite && template && <p className="note-meta">A new {nameSaid} starts from the template {template.title}.</p>}
-          {canWrite && (view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}
+          {canWrite && (
+            <div className="type-add">
+              <Field label={`New ${isTag ? `#${name}` : nameSaid}`} placeholder="Its name" action="Add" onAction={add} />
+              {template && <p className="note-meta">A new {nameSaid} starts from the template {template.title}.</p>}
+              {(view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}
+            </div>
+          )}
         </section>
         {record && <aside className="side"><div className="paper"><RecordView key={record} v={v} id={record} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === record ? readAt.scroll : null} /></div></aside>}
       </div>
@@ -1149,7 +1183,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
   const readHistory = () => vaults.history(v.key, id!).then((h: typeof history) => { setHistory(h); setHistFailed(null); }, setHistFailed);
   // what each of its latest versions changed, in a word or two ("the words", "status"), read a few at a time behind the list
   const [what, setWhat] = useState<Record<string, string>>({});
-  // (asked for by the person's own tap: on "Fields, links, history", or on a version in it. A section open by itself, a
+  // (asked for by the person's own tap: on "Fields, history, sharing", or on a version in it. A section open by itself, a
   // typed record's, asks nothing until then: its reads would come as the record is made or opened beside a busy table)
   const [peeked, setPeeked] = useState(false);
   const editingRef = useRef(editing);
@@ -1188,7 +1222,11 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
-  const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).some((k) => !isUploadField(k, r.fields[k])))));
+  const hasTypedOrCustomFields = !!r && (
+    r.types.some((t) => t.toLowerCase() !== "note")
+    || Object.keys(r.fields).some((k) => k.toLowerCase() !== "title" && !isUploadField(k, r.fields[k]))
+  );
+  const moreOpen = more ?? (!notes || hasTypedOrCustomFields);
   useEffect(() => { setOpened(null); if (id && moreOpen && editing === null) void readHistory(); }, [v.key, id, r?.updatedAt, moreOpen, editing === null]);
   // (only once the person taps to see its history: each is two of the frame's reads, and a record opened beside a busy table, or
   // just made, must not wait behind them: an applet has 60 calls in 10 s, contract.ts LIMITS)
@@ -1652,6 +1690,29 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     return viewFile(src, p && now.under.length && now.all.some((f) => f.path === p) ? [...(amongWords?.length ? amongWords : [src]), ...now.under] : amongWords);
   }, [viewFile]);
   const viewInWords = onView ? viewWords : undefined;
+  // Omit the redundant `title` metadata field in read mode (title is already rendered as the hero <h1> / <h2>;
+  // it remains editable in the Fields drawer and all other non-title fields stay visible in read mode).
+  const readFields = useMemo(() => {
+    if (!r?.fields) return undefined;
+    const entries = Object.entries(r.fields).filter(([k]) => k.toLowerCase() !== "title");
+    return entries.length === Object.keys(r.fields).length ? r.fields : Object.fromEntries(entries);
+  }, [r?.fields]);
+  // Hoist surface-render's rich-note Plain text / Rendered toggle into the reading sheet header toolbar (.rbar-acts).
+  const [plainToggle, setPlainToggle] = useState<{ available: boolean; on: boolean }>({ available: false, on: false });
+  useEffect(() => {
+    const el = words.current;
+    if (!el || editing !== null || fmt || deleted) { setPlainToggle((p) => (p.available ? { available: false, on: false } : p)); return; }
+    const sync = () => {
+      const btn = el.querySelector<HTMLButtonElement>("button.rn-plain-switch");
+      if (!btn) { setPlainToggle((p) => (p.available ? { available: false, on: false } : p)); return; }
+      const on = btn.getAttribute("aria-pressed") === "true";
+      setPlainToggle((p) => (p.available && p.on === on ? p : { available: true, on }));
+    };
+    sync();
+    const mo = typeof MutationObserver === "function" ? new MutationObserver(sync) : null;
+    mo?.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
+    return () => mo?.disconnect();
+  }, [r?.id, editing, fmt, deleted, wordsNow]);
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
@@ -1697,8 +1758,11 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
     setEditing(res.formatted);
   };
   // the line at the note's head: what it is while it is read; while it is written, where the words are
+  const whereClean = whereOf(r).replace(/\/$/, "");
+  const ago = when.ago(r.updatedAt);
+  const readHead = [whereClean, ago ? `changed ${ago}` : "", r.changedBy ? honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who : ""].filter(Boolean).join(" · ");
   const say = deleted ? "This note was deleted elsewhere."
-    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
+    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
@@ -1752,15 +1816,21 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       setAttaching(false);
     }
   };
-  const attachBtn = canAttach ? <Button small kind="quiet" busy={attaching} disabled={busy || attaching} aria-label="Attach photo or file" onClick={() => void attachFiles()}>Attach</Button> : null;
+  const togglePlain = () => {
+    words.current?.querySelector<HTMLButtonElement>("button.rn-plain-switch")?.click();
+  };
+  const plainBtn = editing === null && !deleted && plainToggle.available
+    ? <Button small kind={plainToggle.on ? "plain" : "quiet"} icon={plainToggle.on ? "eye" : "code"} aria-pressed={plainToggle.on} aria-label={plainToggle.on ? "Show the rendered note" : "Show the note as plain text"} onClick={togglePlain}>{plainToggle.on ? "Rendered" : "Plain text"}</Button>
+    : null;
+  const attachBtn = canAttach ? <Button small kind="quiet" icon="paperclip" busy={attaching} disabled={busy || attaching} aria-label="Attach photo or file" onClick={() => void attachFiles()}>Attach</Button> : null;
   const acts = deleted
     ? (orphan !== null
         ? <><Button small kind="primary" busy={busy} disabled={busy} onClick={() => void keepOrphan()}>Save as a new note</Button>
             {canCopy && <Button small kind="quiet" disabled={busy} onClick={() => void (app as { copy(t: string): Promise<boolean> }).copy(orphan).then((ok) => toast(ok ? "Copied." : "Couldn't copy it."), () => toast("Couldn't copy it."))}>Copy</Button>}
             <Button small kind="quiet" disabled={busy} onClick={() => { orphanRef.current = null; setDraft(null); open(null); }}>Discard</Button></>
         : <Button small onClick={() => open(null)}>Close</Button>)
-    : !canEdit ? null
-    : editing === null ? <>{attachBtn}<Button small onClick={write}>Edit</Button></>
+    : !canEdit ? plainBtn
+    : editing === null ? <>{plainBtn}{attachBtn}<Button small icon="edit" onClick={write}>Edit</Button></>
     : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
     : !auto ? <>{attachBtn}{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
@@ -1786,12 +1856,13 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
       {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
       <div className={`rbar${editing !== null ? " writing" : ""}`} ref={bar}>
         {side && <Button small kind="quiet" className="side-toggle" aria-label={side.hidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!side.hidden} title={side.hidden ? "Show sidebar (S)" : "Hide sidebar (S)"} onClick={side.toggle}>
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M6 3v10" stroke="currentColor" strokeWidth="1.5" />{!side.hidden && <path d="M3.5 5.5h1M3.5 7.5h1" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />}</svg>
+          <Icon name="panel-left" size={16} />
         </Button>}
         {fmt && editing === null && <span className="fmt-badge">{structuredBadge(fmt)}</span>}
         <p className={`rbar-say${state === "failed" || state === "changed" || asking || deleted ? " heed" : ""}`} role={editing !== null || deleted ? "status" : undefined}>{say}</p>
         {acts && <div className="rbar-acts">{acts}</div>}
       </div>
+      <div className="paper-col">
       {conflictItem && conflictItem.copy && (
         <Said then={<Button small kind="quiet" onClick={() => void (vaults as unknown as { openCompare?: (k: string, itemId: string) => Promise<void> }).openCompare?.(v.key, conflictItem.id)}>Compare</Button>}>
           Your offline edit was saved as a copy, because this note changed meanwhile.
@@ -1825,7 +1896,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
                 ? <pre className="gone-words" aria-label="Your words, not kept yet">{orphan}</pre>
                 : fmt
                 ? <StructuredView format={fmt} body={pendingChange?.body ?? r.body ?? ""} canWrite={canEdit && !deleted} onStartWriting={write} />
-                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onView={viewInWords} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
+                : (pendingChange?.body ?? r.body ?? "").trim() ? <Note body={pendingChange?.body ?? r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={readFields} fetchBlob={pictures} onView={viewInWords} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
                   const hit = linkTo(target);
                   // (followed: Back comes back here, where it was read)
                   if (hit) { if (follow && hit.id !== r.id) follow(hit.id, { id: r.id, title: r.title, scroll: top.current ? scrollerOf(top.current).scrollTop : 0 }); else open(hit.id); return; }
@@ -1840,18 +1911,36 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
             {!deleted && !fmt && drawsPictures && <AttachedPictures pictures={pics.under} fetch={fetchPicture} open={viewPicture} />}
             {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} drawn={drawsPictures} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
+            {/* Backlinks & outbound links surfaced cleanly at the foot of the note (Vault Lab v1 inspired) */}
+            {!deleted && (out.length > 0 || into.length > 0 || unresolved.length > 0) && (
+              <div className={`note-links${into.length > 0 && (out.length > 0 || unresolved.length > 0) ? " two-cols" : ""}`}>
+                {into.length > 0 && (
+                  <div className="note-links-col">
+                    <List label="Linked from" rows={into.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), go: true, onPress: () => open(l.id) }))} />
+                    {moreOf("in") && <p className="note-meta">{moreOf("in")}</p>}
+                  </div>
+                )}
+                {(out.length > 0 || unresolved.length > 0) && (
+                  <div className="note-links-col">
+                    <List label="Links to" rows={[...out.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), go: true, onPress: () => open(l.id) })),
+                      ...unresolved.map((u) => ({ key: linkKey({ dir: "out", ...u }), title: u.written, meta: `${relWord(u.relationship)} · no record by this name` }))]} />
+                    {moreOf("out") && <p className="note-meta">{moreOf("out")}</p>}
+                  </div>
+                )}
+              </div>
+            )}
             {deleted ? null : promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />
               : (canWrite && r.id) || canPromoteRules
-                ? <div className="acts">
+                ? <div className="note-foot">
                     {canWrite && r.id && <MoveNote v={v} r={r} leaving={(on) => { removing.current = on; }} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
                     {canPromoteRules && <Button small kind="quiet" onClick={() => setPromoting(true)}>Use as working rules</Button>}
-                    {canDelete && <Button small kind="quiet" busy={busy} disabled={busy} onClick={() => void remove()}>Delete</Button>}
+                    {canDelete && <Button small kind="quiet" icon="trash" className="vlt-danger" busy={busy} disabled={busy} onClick={() => void remove()}>Delete</Button>}
                   </div>
                 : null}
           </>}
       {!deleted && <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
-      <summary onClick={() => setPeeked(true)}>Fields, links, history, sharing</summary>
+      <summary onClick={() => setPeeked(true)}><Icon name="chevron-right" size={14} className="more-chev" /><span>Fields, history, sharing</span></summary>
       <p className="sect">Fields</p>
       {/* a reference is edited by its paths here (the table shows names): a reference to many as a list of them, an
           entry whose path holds a comma ("…/@November 21, 2026") in [[ ]] so the list's commas don't split it (D14);
@@ -1885,14 +1974,6 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
         const isType = !x.trim().startsWith("#") && types.some((y) => y.kind === "type" && y.name === t);
         await change(isType ? { types: { add: [t] } } : { tags: { add: [t] } });
       }} />}
-      {(out.length > 0 || into.length > 0 || unresolved.length > 0) && <p className="sect">Links</p>}
-      {/* each link with how it links (A1: author, mention), keyed by the link, not its record (two ways to one record are
-          two rows); a link by its words alone (schema 35) has no record to open */}
-      {(out.length > 0 || unresolved.length > 0) && <List label="Links to" rows={[...out.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), onPress: () => open(l.id) })),
-        ...unresolved.map((u) => ({ key: linkKey({ dir: "out", ...u }), title: u.written, meta: `${relWord(u.relationship)} · no record by this name` }))]} />}
-      {moreOf("out") && <p className="note-meta">{moreOf("out")}</p>}
-      {into.length > 0 && <List label="Linked from" rows={into.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), onPress: () => open(l.id) }))} />}
-      {moreOf("in") && <p className="note-meta">{moreOf("in")}</p>}
       <p className="sect">History</p>
       {histFailed ? <Problem error={histFailed} onRetry={readHistory}>Its history couldn't be read</Problem>
         : history === null ? <Loading />
@@ -1917,6 +1998,7 @@ function RecordView({ v, id: given, open, notes, beside, side, openRules, clearR
         </div>}
       </>}
       </details>}
+      </div>
     </article>
   );
 }

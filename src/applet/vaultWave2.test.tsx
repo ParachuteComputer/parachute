@@ -13,6 +13,8 @@ import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import * as KitNote from "../kit/parts-note";
 import { when } from "../kit/when";
 
@@ -62,7 +64,7 @@ const vaults = {
 };
 const follow = vi.fn();
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitNote, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, ...KitNote, when,
   link: { parse: () => null, follow },
   app: { open: vi.fn(), copy: vi.fn() },
   toast: (text: string) => { toasts.push(text); },
@@ -331,7 +333,7 @@ describe("Changes", () => {
     launch = { vault: "home", record: "r-h" };
     render(<Vault />);
     const note = await screen.findByRole("article", { name: "Seed list" });
-    fireEvent.click(within(note).getByText("Fields, links, history, sharing"));
+    fireEvent.click(within(note).getByText("Fields, history, sharing"));
     const version = await within(note).findByRole("button", { name: /Changed by Claude \(an app\)/ });
     await waitFor(() => expect(version.textContent).toMatch(/· the words$/));
   });

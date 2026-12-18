@@ -16,6 +16,8 @@ import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
 import * as KitFigures from "../kit/parts-figures";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import * as KitSettings from "../kit/settings";
 import * as KitNote from "../kit/parts-note";
 import { Drawer } from "../kit/drawer";
@@ -164,7 +166,7 @@ const voice = {
 const onQueued = (cb: (items: Queued[]) => void) => { queuedSubs.add(cb); return () => { queuedSubs.delete(cb); }; };
 const app = { pick: vi.fn(async () => [] as { name: string; type: string; size: number; file: string }[]) };
 const kit: Record<string, unknown> = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when, useQueued, onQueued,
+  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitIcons, ...KitV2, ...KitSettings, ...KitNote, Drawer, when, useQueued, onQueued,
   app,
   link: { open: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
@@ -528,7 +530,7 @@ describe("Capture's settings", () => {
     fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Ideas" } });
     fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Ideas" } });
     fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "captured" } });
-    fireEvent.click(within(within(addSheet).getByRole("group", { name: "Note type (optional)" })).getByRole("button", { name: "Task" }));
+    fireEvent.click(within(within(addSheet).getByRole("radiogroup", { name: "Note type (optional)" })).getByRole("radio", { name: "Task" }));
     fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
     await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
     expect(recs.has("Settings/Capture")).toBe(false);

@@ -14,6 +14,8 @@ import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import { when } from "../kit/when";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -38,7 +40,9 @@ const attachmentsFn = vi.fn(async () => [
 let queue: unknown[] = [];
 let tellQueue: (items: unknown[]) => void = () => {};
 
-function NoteStandIn({ body }: { body: string }) {
+let lastNoteFields: Record<string, unknown> | undefined;
+function NoteStandIn({ body, fields }: { body: string; fields?: Record<string, unknown> }) {
+  lastNoteFields = fields;
   const code = /```\w*\n([\s\S]*?)\n```/.exec(body)?.[1];
   const pic = /!\[([^\]]*)\]/.exec(body)?.[1];
   return (
@@ -53,7 +57,7 @@ function NoteStandIn({ body }: { body: string }) {
 }
 
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, when,
   Note: NoteStandIn,
   link: { parse: () => null, follow: vi.fn() },
   app: { open: vi.fn(), copy: copyFn, pick: (...a: unknown[]) => (pickFn as (...x: unknown[]) => unknown)(...a) },
@@ -97,7 +101,7 @@ URL.revokeObjectURL ??= () => {};
 const page = (wide: boolean) => { (window as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: wide, media: q, addEventListener() {}, removeEventListener() {} }); };
 
 describe("Vault: reading a note", () => {
-  beforeEach(() => { saved.clear(); copyFn.mockClear(); pickFn.mockClear(); attachFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY, fields: {} }; });
+  beforeEach(() => { saved.clear(); lastNoteFields = undefined; copyFn.mockClear(); pickFn.mockClear(); attachFn.mockClear(); viewFn.mockClear(); attachmentsFn.mockClear(); current = { ...current, body: BODY, fields: {} }; });
   afterEach(() => { cleanup(); delete (window as { matchMedia?: unknown }).matchMedia; });
 
   it("frames a picture with its name and size, and lists the files its words don't show", async () => {
@@ -226,11 +230,21 @@ describe("Vault: reading a note", () => {
     current = { ...current, fields: metadata };
     render(<Vault />);
     await screen.findByRole("button", { name: "View Mockup" });
-    const details = screen.getByText("Fields, links, history, sharing").closest("details")!;
+    const details = screen.getByText("Fields, history, sharing").closest("details")!;
     expect(details.textContent).toContain("status");
     expect(screen.getByDisplayValue("open")).toBeTruthy();
     expect(details.textContent).not.toContain("upload");
     expect(details.textContent).not.toContain("2026/part1.part");
     expect(details.textContent).not.toContain('"parts"');
+  });
+
+  it("omits redundant title field from Note read mode while preserving other fields and keeping title in Fields drawer", async () => {
+    current = { ...current, fields: { title: "Design", status: "active" } };
+    render(<Vault />);
+    await screen.findByRole("button", { name: "View Mockup" });
+    expect(lastNoteFields).toEqual({ status: "active" });
+    const details = screen.getByText("Fields, history, sharing").closest("details")!;
+    expect(details.textContent).toContain("title");
+    expect(screen.getByDisplayValue("Design")).toBeTruthy();
   });
 });

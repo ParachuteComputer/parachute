@@ -1,4 +1,26 @@
-import { app, Button, Problem, toast, vaults, when } from "parachute";
+import { app, Button, Problem, toast, vaults, when, type IconName } from "parachute";
+
+/** Consistent Kit v2 stroke icon for a note row's primary type (ordinary notes get file-text). */
+export function iconForTypes(types: readonly string[]): IconName {
+  const lower = types.map((t) => t.toLowerCase());
+  if (lower.some((t) => t === "meeting" || t === "event")) return "calendar";
+  if (lower.some((t) => t === "recording" || t === "voice")) return "mic";
+  if (lower.some((t) => t === "task" || t === "todo")) return "check-circle";
+  if (lower.some((t) => t === "book" || t === "reading_list")) return "book-open";
+  return "file-text";
+}
+
+/** Sentence-case display label for type headings and table column headers ("target date" -> "Target date"). */
+export const capFirst = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/** Soft semantic badge tone for common status/priority enum values in Type tables (monochrome in Daylight). */
+export function enumTone(value: string): "accent" | "muted" | "danger" | "neutral" {
+  const v = value.trim().toLowerCase();
+  if (/^(?:active|done|finished|complete|completed|open|reading|in[- ]progress|doing|ready|published|yes)$/.test(v)) return "accent";
+  if (/^(?:high|urgent|critical|blocked|overdue|failed)$/.test(v)) return "danger";
+  if (/^(?:paused|low|draft|later|someday|archived|backlog|none|no)$/.test(v)) return "muted";
+  return "neutral";
+}
 
 export type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** the person reaches more than this one vault (T-476); absent from an older app */
@@ -214,20 +236,36 @@ export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeO
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
 export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string {
-  // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
+  // a link reads as its words (a wikilink by its note's name, not its folder); image embeds (complete or truncated by
+  // the hub's preview) are stripped so storage UUIDs never leak into list rows; a name keeps its own underscores
   // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
-  const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[\[[^\]]*$/, " …").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
+  const flat = (x: string) => x
+    .replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g, " ")
+    .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a)
+    .replace(/!?\[\[[^\]]*$/, " …")
+    .replace(/\[([^\]]*)\]\([^)]*(?:\)|$)/g, "$1")
+    .replace(/(^|\s)#{1,6}\s+/g, "$1")
     .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
     // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
     .replace(/(^|\s)-\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
   const raw = (r.preview ?? "").trim();
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
-  // its own title, said first, isn't said again: the whole title, ending where a word ends ("Plan" isn't cut out of "Planning")
-  if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
-  // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
-  else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
-  return [...r.types.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
+  const undated = title.replace(/^\d{4}-\d{2}-\d{2}\s+/, "");
+  const stripLead = (head: string) => {
+    if (head && words.toLowerCase().startsWith(head.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(head.length))) {
+      words = words.slice(head.length);
+      return true;
+    }
+    return false;
+  };
+  // its own title, said first, isn't said again: the whole title (or undated title for YYYY-MM-DD notes), ending where a word ends ("Plan" isn't cut out of "Planning")
+  if (!stripLead(title) && (undated === title || !stripLead(undated))) {
+    // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
+    if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
+  }
+  const shownTypes = r.types.filter((t) => t.toLowerCase() !== "note");
+  return [...shownTypes.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */
@@ -307,6 +345,10 @@ export function saysItsName(r: { id: string; path: string; extension?: string; t
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
   if (!first) return false;
   if (first.toLowerCase() === r.title.trim().toLowerCase()) return true;
+  // dated filename ("2026-12-18 Morning light in the south garden") whose body opens with "# Morning light in the south garden":
+  // don't draw two giant titles back to back
+  const dated = /^\d{4}-\d{2}-\d{2}\s+(.+)$/.exec(r.title.trim());
+  if (dated && first.toLowerCase() === dated[1].trim().toLowerCase()) return true;
   // named by its first line as New note names it (lineName: "Groceries:" is Notes/Groceries, "- [ ] Call the shop" is
   // Notes/Call the shop); in Notes/, where New note writes: elsewhere a "- Groceries" list under its name is a list.
   // (A second note of one name, "Architecture Notes 2", keeps its title drawn: the number tells it apart.)
@@ -331,8 +373,12 @@ export const outsideOf = (folders: { name: string }[]): string[] => folders.map(
 /** Is a folder one whose notes stay in the newest-first list, not folded away: the one New note writes to ("Notes/<first line>"),
  *  and Inbox, where Capture puts what is written down quickly (a capture just saved shows at the top, under Today). */
 export const isNotesFolder = (name: string) => ["notes", "inbox"].includes(name.toLowerCase());
-/** The folder a row in the newest-first list says it is in, when that helps: a capture's Inbox. */
-export const listedIn = (path: string) => (/^inbox\//i.test(path) ? "Inbox" : "");
+/** The folder a row in the newest-first list says it is in, when that helps: Inbox, Projects/Garden, Meetings… (Notes/ stays quiet). */
+export const listedIn = (path: string) => {
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  if (!dir || /^notes$/i.test(dir)) return "";
+  return dir;
+};
 /** Rows read further down, laid under a newer read of the head (what should be in the head and isn't was deleted or moved out). */
 export function mergeHead<T extends { id: string; updatedAt: string | null }>(head: readonly T[], was: readonly T[] | null, moreBelow: boolean): T[] {
   if (!was || !moreBelow) return [...head];

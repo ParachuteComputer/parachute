@@ -147,7 +147,7 @@ test.describe("Vault", () => {
     }, VAULT);
     await page.goto(`/v/${VAULT}/n/${made[1]}`);
     const onCloud = vaultUi(page).getByRole("article", { name: "Book 01" });
-    const more = onCloud.locator("details", { hasText: "Fields, links, history, sharing" });
+    const more = onCloud.locator("details", { hasText: "Fields, history, sharing" });
     await expect(more).toBeVisible({ timeout: 20_000 });
     if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) await more.locator("summary").click();
     await expect(onCloud.getByText("Only you, and what you let in, can read it.")).toBeVisible({ timeout: 20_000 });

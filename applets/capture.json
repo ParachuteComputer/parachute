@@ -16,7 +16,7 @@
       { "path": "Recordings/", "verbs": ["read", "create", "update"] }
     ] }],
     "reach": ["voice"],
-    "needs": 18,
+    "needs": 23,
     "pick": "one",
     "app": ["open", "vaults", "attach"],
     "opens": [{ "type": "recording", "path": "Recordings/" }]

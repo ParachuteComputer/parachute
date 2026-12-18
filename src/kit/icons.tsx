@@ -1,4 +1,4 @@
-// Bundled Kit v2 SVG icon library (58 Lucide-style 24×24 stroke icons, zero external dependencies).
+// Bundled Kit v2 SVG icon library (63 Lucide-style 24×24 stroke icons, zero external dependencies).
 // Stroke weight follows CSS `--icon-stroke` (1.5 default, 1.75 in Daylight e-paper mode) so every icon stays crisp
 // across 14–24px on OLED and e-ink screens alike.
 import type { CSSProperties, ReactNode } from "react";
@@ -25,6 +25,11 @@ const ICONS = {
   "file-text": <><path d="M6.5 3.5H14L19 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5z" /><path d="M14 3.5v5h5M8.5 12h7M8.5 15.5h7M8.5 18.5h4" /></>,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />,
   "folder-open": <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H6.5a2 2 0 0 0-1.9 1.4L3 17V7zm0 10l1.6-5.6A2 2 0 0 1 6.5 10H20a1.5 1.5 0 0 1 1.45 1.9l-1.3 5.1A2 2 0 0 1 18.2 19H5a2 2 0 0 1-2-2z" />,
+  table: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M3.5 9.5h17M3.5 14.5h17M10 9.5v10" /></>,
+  layers: <><path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8 12 3.5z" /><path d="M3.5 12l8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5" /></>,
+  list: <><path d="M9 6.5h11M9 12h11M9 17.5h11" /><circle cx="4.75" cy="6.5" r="1" fill="currentColor" stroke="none" /><circle cx="4.75" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="4.75" cy="17.5" r="1" fill="currentColor" stroke="none" /></>,
+  code: <path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 5l-3 14" />,
+  "panel-left": <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9.5 4.5v15" /></>,
   "book-open": <><path d="M2.5 5.5A2.5 2.5 0 0 1 5 3h4.5A3.5 3.5 0 0 1 12 6.5V20a2.5 2.5 0 0 0-2.5-2.5H4A1.5 1.5 0 0 1 2.5 16V5.5z" /><path d="M21.5 5.5A2.5 2.5 0 0 0 19 3h-4.5A3.5 3.5 0 0 0 12 6.5V20a2.5 2.5 0 0 1 2.5-2.5H20a1.5 1.5 0 0 0 1.5-1.5V5.5z" /></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,

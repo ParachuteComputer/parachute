@@ -360,10 +360,10 @@ test("speakers hint: default Inbox omits transcription on audio attach; custom m
   await addSheet.getByLabel("Name").fill("Meeting");
   await addSheet.getByLabel("Folder").fill("Meetings/");
   await addSheet.getByLabel("Tags").fill("meeting");
-  const speakersBtn = addSheet.getByRole("button", { name: "Ask for speakers" });
-  await expect(speakersBtn).toHaveAttribute("aria-pressed", "false");
+  const speakersBtn = addSheet.getByRole("switch", { name: /Ask for speakers/ });
+  await expect(speakersBtn).toHaveAttribute("aria-checked", "false");
   await speakersBtn.click();
-  await expect(speakersBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(speakersBtn).toHaveAttribute("aria-checked", "true");
   await shot(page, "t701a2-01-ask-for-speakers");
   await addSheet.getByRole("button", { name: "Add mode" }).click();
   await expect(app.getByRole("button", { name: "Capture mode: Meeting" })).toBeVisible();
@@ -409,7 +409,7 @@ test("a voice note the vault refuses stays on the device (across a reload); Send
   await addSheet.getByLabel("Name").fill("Meeting");
   await addSheet.getByLabel("Folder").fill("Meetings/");
   await addSheet.getByLabel("Tags").fill("meeting");
-  await addSheet.getByRole("button", { name: "Ask for speakers" }).click();
+  await addSheet.getByRole("switch", { name: /Ask for speakers/ }).click();
   await addSheet.getByRole("button", { name: "Add mode" }).click();
   await expect(app.getByRole("button", { name: "Capture mode: Meeting" })).toBeVisible();
   const meetingsBefore = new Set((await under("Meetings/")).map((r) => r.id));

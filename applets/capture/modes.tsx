@@ -2,7 +2,7 @@
 // with its optional type and tags. Stored in Parachute/Settings/Capture (backwards-compatible with legacy
 // Settings/Capture and folder/type/tag/chips) so both the person and their AI can read or edit modes cleanly.
 import { useEffect, useState } from "react";
-import { Button, Drawer, Field, List, Page, toast, when } from "parachute";
+import { Button, ChipGroup, Drawer, Field, List, Page, Switch, toast, when } from "parachute";
 
 export type SpeakersMode = boolean | "auto";
 
@@ -457,10 +457,21 @@ export function computeModeSwap(
   return { addTags, removeTags, addTypes, removeTypes };
 }
 
-/** Subtle one-line hint for a mode row: folder template + optional type + tags + speakers. */
+/** Human-friendly folder label for UI rows (hides raw `{year}/{month}-{day}` template syntax behind plain words). */
+export function humanFolder(template: string): string {
+  const clean = template.replace(/\/+$/, "");
+  if (!clean.includes("{")) return clean || "Inbox";
+  const prefix = modeFolderPrefix(template).replace(/\/+$/, "");
+  const daily = /\{day\}|\{date\}/.test(clean);
+  const monthly = !daily && /\{month\}/.test(clean);
+  const cadence = daily ? "by day" : monthly ? "by month" : "by year";
+  return prefix ? `${prefix} (${cadence})` : `Dated folder (${cadence})`;
+}
+
+/** Subtle one-line hint for a mode row: human-friendly folder + its types (the vault's own spelling, #432) + tags + speakers. */
 export function modeHint(m: CaptureMode, vaultTypes: readonly string[] = []): string {
   const { types, tags } = resolveModeLabels(m, vaultTypes);
-  const parts = [m.folder];
+  const parts = [humanFolder(m.folder)];
   if (types.length) parts.push(types.join(", "));
   if (tags.length) parts.push(tags.map((t) => `#${t}`).join(" "));
   if (m.speakers === true) parts.push("speakers");
@@ -485,12 +496,80 @@ export function explainChoices(c: Choices): string {
 }
 
 export const MODE_CSS = `
-.cap-mode-pill { border-radius: var(--radius-pill); margin-inline-start: auto; border-color: var(--field-border); background: var(--fill); color: var(--ink); font-weight: 500; }
-.cap-mode-pill.cap-mode-active { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); font-weight: 600; }
-.cap-mode-form { display: grid; gap: var(--s2); }
-.cap-mode-hint { margin: 0 0 var(--s2); color: var(--ink-muted); font-size: var(--fs-small); }
+.cap-btn-inner { display: inline-flex; align-items: center; gap: var(--s1); }
+.pa-button.cap-settings-btn { box-sizing: border-box; min-height: 36px; gap: var(--s1); padding-inline: var(--s3); border: var(--border-w) solid var(--border-subtle, var(--line)); border-radius: var(--radius-pill); background: var(--surface-raised, var(--surface)); color: var(--ink); font-weight: 500; }
+.cap-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+@media (min-width: 960px) {
+  .cap-layout.cap-split { grid-template-columns: minmax(360px, 460px) minmax(0, 1fr); gap: var(--s6); }
+  .cap-layout.cap-split .cap-left { position: sticky; top: var(--s3); }
+}
+.cap-left { display: grid; gap: var(--s3); min-width: 0; }
+.cap-stream { min-width: 0; }
+.cap-composer { --cap-inset: var(--s3); border: var(--border-w) solid var(--border-subtle, var(--field-border)); border-radius: var(--radius-card, var(--radius-input)); background: var(--surface-raised, var(--surface)); overflow: hidden; }
+.cap-composer:focus-within { border-color: var(--accent); }
+.cap-composer-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s2) var(--cap-inset); border-bottom: var(--divider-w) solid var(--border-subtle, var(--line)); background: var(--surface); }
+.cap-composer-dest { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-width: 0; }
+.cap-composer-tags { font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }
+.cap-kbd { display: none; font: 500 var(--fs-label) var(--mono); color: var(--ink-muted); }
+@media (hover: hover) and (pointer: fine) { .cap-kbd { display: inline; } }
+.cap-composer .pa-write { margin: 0; gap: 0; }
+.cap-composer .pa-write-box { min-height: 7.5em; padding: var(--s3) var(--cap-inset) var(--s4); border: 0; border-radius: 0; background: transparent; resize: none; font: 400 var(--fs-lead)/1.6 var(--serif); color: var(--ink); }
+.cap-composer .pa-write-box:focus, .cap-composer .pa-write-box:focus-visible { outline: none; border: 0; box-shadow: none; background: transparent; }
+.cap-composer .pa-write-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; padding: var(--s2) var(--cap-inset); border-top: var(--divider-w) solid var(--border-subtle, var(--line)); background: var(--surface); }
+.cap-composer .pa-write-row .pa-button:not(.pa-write-send) { min-height: 36px; gap: var(--s1); padding-inline: var(--s3); border: var(--border-w) solid var(--border-subtle, var(--line)); border-radius: var(--radius-pill); background: transparent; color: var(--ink-muted); font-weight: 500; }
+@media (hover: hover) and (pointer: fine) {
+  .cap-composer .pa-write-row .pa-button:not(.pa-write-send):hover:not(:disabled) { border-color: var(--line-strong); background: var(--tint); color: var(--ink); }
+}
+.cap-composer .pa-write-row .pa-button.pa-record[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); font-weight: 600; box-shadow: none; }
+.cap-composer .pa-write-send { order: 99; margin-inline-start: auto; min-height: 36px; padding-inline: var(--s4); border-radius: var(--radius-control); font-weight: 600; transition: transform var(--t-quick) var(--ease-out); }
+.cap-composer .pa-write-send:not(:disabled) { border-color: var(--accent-solid); background: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
+.cap-composer .pa-write-send:disabled:not([aria-busy="true"]) { opacity: 1; border-color: var(--border-subtle, var(--line)); background: var(--fill); color: var(--ink-muted); font-weight: 500; }
+:root[data-daylight="true"] .cap-composer .pa-write-send:disabled:not([aria-busy="true"]) { border-style: dashed; border-color: var(--line-strong); background: var(--surface); color: var(--ink-muted); }
+:root[data-daylight="true"] .cap-composer .pa-write-row .pa-button:not(.pa-write-send) { border-color: var(--line); color: var(--ink); }
+.pa-button.cap-mode-pill { gap: var(--s1); border-radius: var(--radius-pill); border: var(--border-w) solid var(--line-strong); background: var(--fill); color: var(--ink); font-weight: 600; min-height: 32px; padding-inline: var(--s3); }
+.pa-button.cap-mode-pill.cap-mode-active { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); font-weight: 600; }
+.cap-picked { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) var(--cap-inset); border-top: var(--divider-w) solid var(--border-subtle, var(--line)); background: var(--fill); }
+.cap-picked-chip { display: inline-flex; align-items: center; gap: var(--s1); max-width: 100%; padding: 0 var(--s1) 0 var(--s2); border: var(--border-w) solid var(--border-subtle, var(--field-border)); border-radius: var(--radius-pill); background: var(--surface); font: 500 var(--fs-label) var(--sans); color: var(--ink); }
+.cap-picked-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16em; }
+.cap-mode-form { display: grid; gap: var(--s3); }
+.cap-mode-form .pa-chips { margin-bottom: 0; }
+.cap-mode-form .pa-switch-row { margin: 0; padding: var(--s2) var(--s3); border: var(--border-w) solid var(--border-subtle, var(--field-border)); border-radius: var(--radius-input); background: var(--surface); }
+.cap-field-group { display: grid; gap: var(--s2); }
+.cap-field-group .pa-list-label { margin: 0; }
+.cap-mode-hint { margin: 0; color: var(--ink-muted); font-size: var(--fs-small); }
 .cap-said-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
-.cap-said-wrap { margin-bottom: var(--s3); }
+.cap-said-wrap { margin: 0; }
+.cap-notice { font: 400 var(--fs-label) var(--sans); color: var(--ink-muted); }
+.cap-stream .pa-list-label { margin-top: 0; }
+.cap-list-wrap .pa-list-label { margin: 0 0 var(--s2); font: 600 var(--fs-small)/1.25 var(--sans); letter-spacing: -0.005em; color: var(--ink); }
+.cap-list-wrap .pa-list-label::after { content: var(--cap-count, ""); font-weight: 500; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.cap-stream .pa-row-meta { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cap-stream .pa-row-action { box-sizing: border-box; min-height: 36px; padding: 0 var(--s3); border: var(--border-w) solid var(--border-subtle, var(--line)); border-radius: var(--radius-pill); background: var(--surface-raised, var(--surface)); color: var(--ink); font: 500 var(--fs-label) var(--sans); }
+.cap-tool-long-short { display: none; }
+.cap-tool-long-full { display: inline; }
+@supports (color: light-dark(currentColor, currentColor)) and (color: color-mix(in oklab, currentColor 50%, transparent)) {
+  .cap-composer { border-color: light-dark(var(--border-subtle, var(--field-border)), color-mix(in oklab, var(--ink) 18%, var(--border-subtle, var(--field-border)))); }
+  .pa-button.cap-mode-pill { border-color: light-dark(color-mix(in oklab, var(--ink) 22%, var(--line)), color-mix(in oklab, var(--ink) 26%, var(--line))); }
+  .cap-composer .pa-write-row .pa-button:not(.pa-write-send) { border-color: light-dark(color-mix(in oklab, var(--ink) 12%, var(--line)), color-mix(in oklab, var(--ink) 18%, var(--line))); color: light-dark(color-mix(in oklab, var(--ink) 62%, var(--ink-muted)), color-mix(in oklab, var(--ink) 74%, var(--ink-muted))); }
+  .cap-stream .pa-row-meta { color: light-dark(color-mix(in oklab, var(--ink) 24%, var(--ink-muted)), color-mix(in oklab, var(--ink) 34%, var(--ink-muted))); }
+  .cap-stream .pa-row-aside { color: light-dark(color-mix(in oklab, var(--ink) 20%, var(--ink-muted)), color-mix(in oklab, var(--ink) 32%, var(--ink-muted))); }
+  .cap-stream .pa-row-action, .pa-button.cap-settings-btn { border-color: light-dark(color-mix(in oklab, var(--ink) 16%, var(--line)), color-mix(in oklab, var(--ink) 22%, var(--line))); }
+}
+@media (max-width: 959px), (pointer: coarse) {
+  .cap-composer .pa-write-row { gap: var(--s1); padding: var(--s2) var(--cap-inset); }
+  .cap-composer .pa-write-row .pa-button:not(.pa-write-send) { min-height: 44px; padding-inline: var(--s2); }
+  .cap-composer .pa-write-send { min-height: 44px; padding-inline: var(--s3); }
+  .pa-button.cap-mode-pill,
+  .pa-button.cap-settings-btn { min-height: 44px; min-width: 44px; }
+  .cap-stream .pa-row-action { min-height: 44px; min-width: 44px; padding: 0 var(--s4); }
+  .cap-said-actions .pa-button { min-height: 44px; min-width: 44px; padding-inline: var(--s2); }
+  .cap-composer .pa-write-box { min-height: 6.5em; }
+  .cap-tool-long-short { display: inline; }
+  .cap-tool-long-full { display: none; }
+}
+@media (min-width: 960px) {
+  .cap-composer .pa-write-box { min-height: 10em; }
+}
 `;
 
 /** Sheet opened by tapping Capture's Mode Pill: pick active mode for this sitting, or add/manage modes. */
@@ -646,30 +725,22 @@ export function ModeEditorDrawer({
           </p>
         )}
         {offered.length > 0 && (
-          <>
-            <h3 className="pa-list-label" id="mode-type-label">Note type (optional)</h3>
-            <div className="pa-actions" role="group" aria-labelledby="mode-type-label">
-              {["", ...offered].map((t) => (
-                <Button key={t || "plain"} small kind={type === t ? "primary" : "quiet"} aria-pressed={type === t} onClick={() => setType(t)}>
-                  {t ? Title(t) : "Plain note"}
-                </Button>
-              ))}
-            </div>
-          </>
+          <div className="cap-field-group">
+            <h3 className="pa-list-label">Note type (optional)</h3>
+            <ChipGroup
+              label="Note type (optional)"
+              value={type}
+              onChange={setType}
+              options={["", ...offered].map((t) => ({ value: t, label: t ? Title(t) : "Plain note" }))}
+            />
+          </div>
         )}
-        <div className="pa-actions">
-          <Button
-            small
-            kind={speakers === true || speakers === "auto" ? "plain" : "quiet"}
-            aria-pressed={speakers === true || speakers === "auto"}
-            aria-label="Ask for speakers"
-            // on (`true`, or the settings' "auto", kept until tapped) or off (none)
-            onClick={() => setSpeakers(speakers === true || speakers === "auto" ? (editing?.speakers === false ? false : undefined) : true)}
-          >
-            {speakers === true || speakers === "auto" ? "✓ Ask for speakers" : "Ask for speakers"}
-          </Button>
-        </div>
-        {speakers === "auto" && <p className="cap-mode-hint">On as your settings say: speakers auto.</p>}
+        <Switch
+          label="Ask for speakers"
+          says={speakers === "auto" ? "On automatically per vault settings" : "Separate speakers in voice transcripts"}
+          checked={speakers === true || speakers === "auto"}
+          onChange={(next) => setSpeakers(next ? true : (editing?.speakers === false ? false : undefined))}
+        />
         <div className="pa-actions">
           <Button kind="primary" busy={busy} onClick={() => void submit()}>{editing ? "Save mode" : "Add mode"}</Button>
           <Button kind="quiet" disabled={busy} onClick={onClose}>Cancel</Button>

@@ -12,6 +12,8 @@ import { createVaultsModule, type VaultsDeps } from "./modules/vaults";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import { when } from "../kit/when";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -38,7 +40,7 @@ function hub(shape: "v34" | "legacy", opts: { door?: "records" | "notes"; types?
 
 let route: ReturnType<typeof hub>["call"] = hub("v34").call;
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, when,
   Note: ({ body }: { body: string }) => <div>{body}</div>,
   link: { parse: () => null, follow: vi.fn() },
   app: { open: vi.fn(), copy: vi.fn() },
