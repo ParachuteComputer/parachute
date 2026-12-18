@@ -27,8 +27,18 @@ import { vaultAtTap } from "./frameDeps";
 /** Notes that are the app's own or an applet's code: never in a list of what the person wrote lately. */
 const own = (n: Note) => isAppOwn(n as Note & { extension?: string });
 
-/** Its frame is on screen: in the page and drawn (a kept applet's, hidden, is not: shell/kept.tsx). */
-export const onScreen = (f: HTMLIFrameElement) => f.isConnected && f.getClientRects().length > 0;
+/** Its frame is on screen: in the page, drawn, and not inside a hidden kept container (shell/kept.tsx, FrameArea.tsx).
+ *  Kept containers hide with `visibility: hidden` + `[data-kept-hidden]` (not `display: none`) so inner scrollTop survives
+ *  tab switches, so `getClientRects().length > 0` alone is not enough to prove visibility. */
+export const onScreen = (f: HTMLIFrameElement) => {
+  if (!f.isConnected || f.getClientRects().length === 0) return false;
+  if (f.closest("[data-kept-hidden], [hidden], [inert]") !== null) return false;
+  if (typeof getComputedStyle === "function") {
+    const v = getComputedStyle(f).visibility;
+    if (v === "hidden" || v === "collapse") return false;
+  }
+  return true;
+};
 
 /** A tap in this applet now: live user activation in the shell's window, with the focus in this applet's own frame (not
  *  any frame: an embed's, or another applet's, docs/design/EMBED.md), and that frame on screen. */

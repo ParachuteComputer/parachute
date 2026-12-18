@@ -27,3 +27,14 @@ describe("vault.query offset", () => {
     }
   });
 });
+
+describe("home.group* params (T-777)", () => {
+  it("accepts valid group create/add/remove/rename/move/delete requests and refuses malformed ones", () => {
+    expect(parseRequest({ pf: PF, id: "g1", method: "home.groupCreate", params: { name: "Kitchen", places: [{ vault: "home", noteId: "a1" }] } })).toMatchObject({ method: "home.groupCreate" });
+    expect(parseRequest({ pf: PF, id: "g2", method: "home.groupCreate", params: { name: "Kitchen", places: [] } })).toMatchObject({ error: "bad_params" });
+    expect(parseRequest({ pf: PF, id: "g3", method: "home.groupMove", params: { index: 0, name: "Kitchen", by: 1 } })).toMatchObject({ method: "home.groupMove" });
+    expect(parseRequest({ pf: PF, id: "g4", method: "home.groupMove", params: { index: 0, name: "Kitchen", by: 2 } })).toMatchObject({ error: "bad_params" });
+    expect(parseRequest({ pf: PF, id: "g5", method: "home.groupMoveMember", params: { index: 0, name: "Kitchen", vault: "home", noteId: "a1", by: -1 } })).toMatchObject({ method: "home.groupMoveMember" });
+    expect(parseRequest({ pf: PF, id: "g6", method: "home.groupDelete", params: { index: -1, name: "Kitchen" } })).toMatchObject({ error: "bad_params" });
+  });
+});

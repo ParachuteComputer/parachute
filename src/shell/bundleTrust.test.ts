@@ -170,11 +170,11 @@ describe("a setup record's groups, written by anyone", () => {
     expect(Object.keys(app).every((k) => APP_FIELDS.includes(k))).toBe(true);
   });
 
-  it("is bounded: at most 8 groups, 12 places each, names of 24 characters, a place in one group only", () => {
-    const many = Array.from({ length: 40 }, (_, i) => ({ name: `Group ${i} with a very long name indeed`, places: Array.from({ length: 30 }, (_, j) => ({ vault: "home", applet: `Applets/A${i}-${j}` })) }));
+  it("is bounded: at most 16 groups, 50 places each, names of 24 characters, a place in one group only", () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ name: `Group ${i} with a very long name indeed`, places: Array.from({ length: 60 }, (_, j) => ({ vault: "home", applet: `Applets/A${i}-${j}` })) }));
     const app = record(many);
-    expect(app.groups).toHaveLength(8);
-    for (const g of app.groups) { expect(g.places).toHaveLength(12); expect(Array.from(g.name).length).toBeLessThanOrEqual(24); }
+    expect(app.groups).toHaveLength(16);
+    for (const g of app.groups) { expect(g.places).toHaveLength(50); expect(Array.from(g.name).length).toBeLessThanOrEqual(24); }
     expect(app.groups[0].name).toBe("Group 0 with a very long");
     const twice = record([{ name: "A", places: [{ shipped: "capture" }, { vault: "home", applet: "Applets/X" }] }, { name: "B", places: [{ shipped: "capture" }, { vault: "home", applet: "Applets/Y" }] }]);
     expect(twice.groups.map((g) => g.places)).toEqual([[{ shipped: "capture" }, { vault: "home", applet: "Applets/X" }], [{ vault: "home", applet: "Applets/Y" }]]);

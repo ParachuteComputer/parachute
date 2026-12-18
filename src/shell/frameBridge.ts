@@ -29,7 +29,15 @@ export type HostDeps = {
     /** Open the hub's consent for a vault it offers (only ever called during a tap). */
     addVault(hub: string, vault: string): Promise<void>;
     /** Stop offering that vault on this device (only ever called during a tap). */
-    dismissVault(hub: string, vault: string): void; notNow(vault: string, noteId: string): Promise<void> };
+    dismissVault(hub: string, vault: string): void; notNow(vault: string, noteId: string): Promise<void>;
+    /** User-editable applet groups in the open setup (T-777; only ever called during a tap). */
+    groupCreate(name: string, places: { vault: string; noteId: string }[]): Promise<void>;
+    groupAdd(index: number, name: string, vault: string, noteId: string): Promise<void>;
+    groupRemove(index: number, name: string, vault: string, noteId: string): Promise<void>;
+    groupRename(index: number, name: string, to: string): Promise<void>;
+    groupMove(index: number, name: string, by: -1 | 1): Promise<void>;
+    groupMoveMember(index: number, name: string, vault: string, noteId: string, by: -1 | 1): Promise<void>;
+    groupDelete(index: number, name: string): Promise<void> };
   components(rec: VaultRecord): Promise<FrameComponents>;
   pointers(): Promise<FramePointer[]>;
   go(to: string, replace: boolean): void;
@@ -102,7 +110,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
   };
   // hidden behind a shell screen (an applet, Settings, a sign-in), the frame may still read, but it moves nothing: no
   // address, no Back, no decision for an entry, nothing a tap would do
-  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow"];
+  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete"];
   const run = async (method: Method, p: Record<string, unknown>): Promise<unknown> => {
     if (!deps.shown() && MOVES.includes(method)) {
       if (method === "clipboard.write" || method === "link.out") return false;
@@ -151,6 +159,13 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
       case "home.addVault": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.addVault(p.hub as string, p.vault as string); return null;
       case "home.dismissVault": if (!deps.tapNow()) throw new Error("not_allowed"); deps.home.dismissVault(p.hub as string, p.vault as string); return null;
       case "home.notNow": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.notNow(p.vault as string, p.noteId as string); return null;
+      case "home.groupCreate": { const places = p.places as { vault: string; noteId: string }[]; for (const pl of places) vault(pl.vault); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupCreate(p.name as string, places); return null; }
+      case "home.groupAdd": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupAdd(p.index as number, p.name as string, p.vault as string, p.noteId as string); return null;
+      case "home.groupRemove": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupRemove(p.index as number, p.name as string, p.vault as string, p.noteId as string); return null;
+      case "home.groupRename": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupRename(p.index as number, p.name as string, p.to as string); return null;
+      case "home.groupMove": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupMove(p.index as number, p.name as string, p.by as -1 | 1); return null;
+      case "home.groupMoveMember": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupMoveMember(p.index as number, p.name as string, p.vault as string, p.noteId as string, p.by as -1 | 1); return null;
+      case "home.groupDelete": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.groupDelete(p.index as number, p.name as string); return null;
       case "components.list": return deps.components(vault(p.vault as string));
       case "nav.go": {
         const to = p.to as string;
