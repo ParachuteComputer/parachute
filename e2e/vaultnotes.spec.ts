@@ -213,7 +213,7 @@ test.describe("Vault's notes", () => {
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
     await expect(note).toContainText("Turned the pile on Sunday. It steams.");
     // a plain note: its fields and history are there, closed
-    const more = note.locator("details", { hasText: "Fields, links, history, sharing" });
+    const more = note.locator("details", { hasText: "Fields, history, sharing" });
     await expect(more).toBeVisible();
     await expect(note.getByRole("textbox", { name: "Add a field" })).toBeHidden();
     // a tap in the words reads on (T-593): Edit, at the note's head, writes

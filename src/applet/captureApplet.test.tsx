@@ -16,6 +16,8 @@ import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
 import * as KitFigures from "../kit/parts-figures";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import * as KitSettings from "../kit/settings";
 import * as KitNote from "../kit/parts-note";
 import { Drawer } from "../kit/drawer";
@@ -164,7 +166,7 @@ const voice = {
 const onQueued = (cb: (items: Queued[]) => void) => { queuedSubs.add(cb); return () => { queuedSubs.delete(cb); }; };
 const app = { pick: vi.fn(async () => [] as { name: string; type: string; size: number; file: string }[]) };
 const kit: Record<string, unknown> = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when, useQueued, onQueued,
+  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitIcons, ...KitV2, ...KitSettings, ...KitNote, Drawer, when, useQueued, onQueued,
   app,
   link: { open: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
@@ -345,6 +347,15 @@ describe("The list of captures", () => {
     const list = await screen.findByRole("region", { name: "Captured" });
     await waitFor(() => expect(list.textContent).toContain("Speaker 1: we ship on Friday"));
     expect(list.textContent).not.toMatch(/\*\*|`/);
+  });
+  it("a row says Photo for a picture only: a PDF or a voice note embedded the same way is not one", async () => {
+    make({ path: "Inbox/Report", body: "Report\n![report.pdf](/api/storage/2026-12-18/report.pdf) the quarter" });
+    make({ path: "Inbox/Lunch", body: "Lunch\n![IMG_1.jpg](/api/storage/2026-12-18/IMG_1.jpg) by the river" });
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(list.textContent).toContain("by the river"));
+    expect(list.textContent).toContain("Photo · by the river");
+    expect(list.textContent).not.toContain("Photo · the quarter");
   });
   it("a name with marks in it (snake_case) is taken off the second line whole", async () => {
     make({ path: "Inbox/snake_case", body: "snake_case details here" });
@@ -528,7 +539,7 @@ describe("Capture's settings", () => {
     fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Ideas" } });
     fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Ideas" } });
     fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "captured" } });
-    fireEvent.click(within(within(addSheet).getByRole("group", { name: "Note type (optional)" })).getByRole("button", { name: "Task" }));
+    fireEvent.click(within(within(addSheet).getByRole("radiogroup", { name: "Note type (optional)" })).getByRole("radio", { name: "Task" }));
     fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
     await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
     expect(recs.has("Settings/Capture")).toBe(false);

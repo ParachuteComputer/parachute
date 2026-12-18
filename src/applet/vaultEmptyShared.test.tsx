@@ -10,6 +10,8 @@ import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import { when } from "../kit/when";
 
 configure({ asyncUtilTimeout: 8000 });
@@ -17,7 +19,7 @@ configure({ asyncUtilTimeout: 8000 });
 type Row = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write"; cloud?: boolean; may?: "read" | "write"; view: null };
 let held: Row = { key: "recipes", name: "recipes", host: "cloud.example", mine: false, home: false, level: "write", cloud: true, may: "write", view: null };
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, when,
   Note: ({ body }: { body: string }) => <div>{body}</div>,
   Write: () => <div>Write</div>,
   Link: ({ children }: { children?: React.ReactNode }) => <a>{children}</a>,

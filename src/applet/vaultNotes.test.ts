@@ -11,7 +11,7 @@ if (start < 0 || end <= start) throw new Error("could not locate the pure helper
 const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
 type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
-const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${code}; return { notePath, namingLineDone, makeNamed, wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
+const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${code}; return { notePath, namingLineDone, makeNamed, wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, listedIn, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
   unstamped(r: { path: string; tags: string[]; types?: string[]; fields?: Record<string, unknown> }, shared: boolean): string;
   madeByChoices(rows: { maker?: Maker; madeBy?: string }[]): { key: string; label: string; by: string; via?: string; notVia?: string[]; you: boolean; ai: boolean }[];
   madeWords(r: Record<string, unknown>, shared: boolean): string;
@@ -28,6 +28,7 @@ const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${co
   mergeHead<T extends { id: string; updatedAt: string | null }>(head: readonly T[], was: readonly T[] | null, moreBelow: boolean): T[];
   outsideOf(folders: { name: string }[]): string[];
   isNotesFolder(name: string): boolean;
+  listedIn(path: string): string;
 };
 
 describe("wordsOf: a note's first words in the list", () => {
@@ -284,5 +285,28 @@ describe("notePath: where New note keeps its words (T-601)", () => {
     expect(api.saysItsName({ id: "01A", path: "Notes/Groceries", title: "Groceries", body: "Bread and eggs" })).toBe(false);
     // (outside Notes/, a list under a note's name is a list: the name is drawn)
     expect(api.saysItsName({ id: "01A", path: "Lists/Groceries", title: "Groceries", body: "- Groceries\n- eggs" })).toBe(false);
+    // dated filename ("2026-12-18 Morning light") opening with "# Morning light" is not titled twice
+    expect(api.saysItsName({ id: "01A", path: "Journal/2026-12-18 Morning light", title: "2026-12-18 Morning light", body: "# Morning light\n\nFrost on the garden beds." })).toBe(true);
+  });
+  it("wordsOf strips truncated image embeds and dated title headings; listedIn shows non-Notes folders", () => {
+    expect(api.wordsOf({
+      title: "2026-12-13 Rainy afternoon studio notes",
+      preview: "# Rainy afternoon studio notes ![studio-notebook-desk.png](/api/storage/2026-12-18/1797552609440-a7ef0eb5",
+      types: ["journal"],
+    })).toBe("journal");
+    expect(api.wordsOf({
+      title: "2026-12-18 Morning light",
+      preview: "# Morning light Walked out before seven with tea.",
+      types: ["journal"],
+    })).toBe("journal · Walked out before seven with tea.");
+    expect(api.listedIn("Notes/Garden plan")).toBe("");
+    expect(api.listedIn("Inbox/Quick idea")).toBe("Inbox");
+    expect(api.listedIn("Projects/Garden/Overview")).toBe("Projects/Garden");
+  });
+  it("wordsOf omits redundant default note type while preserving non-default types", () => {
+    expect(api.wordsOf({ title: "Garden plan", types: ["note"] })).toBe("");
+    expect(api.wordsOf({ title: "Garden plan", preview: "Tomatoes along the south fence.", types: ["note"] })).toBe("Tomatoes along the south fence.");
+    expect(api.wordsOf({ title: "Weekly", preview: "Ship the bench.", types: ["meeting"] })).toBe("meeting · Ship the bench.");
+    expect(api.wordsOf({ title: "Walk", types: ["recording"] })).toBe("recording");
   });
 });

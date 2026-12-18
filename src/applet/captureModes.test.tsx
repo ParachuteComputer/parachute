@@ -17,6 +17,8 @@ import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
 import * as KitFigures from "../kit/parts-figures";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import * as KitSettings from "../kit/settings";
 import * as KitNote from "../kit/parts-note";
 import { Drawer } from "../kit/drawer";
@@ -127,7 +129,7 @@ const voice = {
 };
 
 const kit: Record<string, unknown> = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitIcons, ...KitV2, ...KitSettings, ...KitNote, Drawer, when,
   link: { open: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
   ready: vi.fn(async () => ({})),
@@ -189,6 +191,33 @@ describe("Mode path template resolution, sanitization, and legacy migration", ()
     expect(sanitizeFolderTemplate("Journal/{year/")).toBeNull();
     expect(resolveFolderTemplate("../Settings/", at)).toBe("Inbox/");
     expect(resolveFolderTemplate("Journal/{bad}/", at)).toBe("Inbox/");
+  });
+
+  it("formats modeHint with human-friendly folder descriptions instead of raw template tokens", () => {
+    const modeHint = modesMod!.modeHint as (m: { id: string; name: string; folder: string; type?: string; tags?: string[]; speakers?: boolean | "auto" }) => string;
+    expect(modeHint({ id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] })).toBe("Journal (by day) · #journal");
+    expect(modeHint({ id: "inbox", name: "Inbox", folder: "Inbox/" })).toBe("Inbox");
+    expect(modeHint({ id: "meet", name: "Meet", folder: "Work/{year}/Meetings/" })).toBe("Work/…/Meetings (by year)");
+    expect(modeHint({ id: "work", name: "Work", folder: "Work/", type: "note", tags: ["work-log"], speakers: true })).toBe("Work · note · #work-log · speakers");
+    // #432: a tag the vault has as a type shows as that type, in the vault's own spelling, never as a #tag
+    const hintIn = modesMod!.modeHint as (m: { id: string; name: string; folder: string; tags?: string[] }, vaultTypes: string[]) => string;
+    expect(hintIn({ id: "dawn", name: "Dawn", folder: "Journal/", tags: ["Dawn", "morning"] }, ["dawn"])).toBe("Journal · dawn · #morning");
+  });
+
+  it("formats capture row dates unambiguously (Today/time, Yesterday, or short month+day instead of bare weekdays)", () => {
+    const captureWhen = captureMod.captureWhen as (t: string | null | undefined, now?: Date) => string;
+    const now = new Date(2026, 11, 18, 14, 0); // Dec 18, 2026
+    expect(captureWhen("2026-12-18", now)).toBe("Today");
+    expect(captureWhen(undefined, now)).toBe("");
+    expect(captureWhen("2026-12-17", now)).toBe("Yesterday");
+    // 5 and 6 days ago must show a short date ("Dec 12", "Dec 13"), never a bare weekday ("Sat", "Sun")
+    expect(captureWhen("2026-12-12", now)).toMatch(/Dec\s+12/);
+    expect(captureWhen("2026-12-13", now)).toMatch(/Dec\s+13/);
+    expect(captureWhen("2025-12-12", now)).toMatch(/2025/);
+    // the last days of June and of December too: never a weekday, never "Yesterday" for a day months back
+    expect(captureWhen("2026-06-27", now)).toMatch(/Jun\s+27/);
+    expect(captureWhen("2026-06-30", now)).toMatch(/Jun\s+30/);
+    expect(captureWhen("2025-12-30", now)).toMatch(/Dec\s+30, 2025/);
   });
 
   it("provides the 4 starter modes by default and preserves legacy Settings/Capture custom folder/type/tag as the default mode", () => {
@@ -553,10 +582,10 @@ describe("Optional speakers field on Capture modes (T-701 A2, D9)", () => {
     fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Meeting" } });
     fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Meetings/" } });
     fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "meeting" } });
-    const speakersBtn = within(addSheet).getByRole("button", { name: "Ask for speakers" });
-    expect(speakersBtn.getAttribute("aria-pressed")).toBe("false");
+    const speakersBtn = within(addSheet).getByRole("switch", { name: /Ask for speakers/ });
+    expect(speakersBtn.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(speakersBtn);
-    expect(speakersBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(speakersBtn.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: /Capture mode: Meeting/ })).toBeTruthy());
@@ -601,15 +630,15 @@ describe("Optional speakers field on Capture modes (T-701 A2, D9)", () => {
     // the settings' "auto" shows as on; one tap turns it off (none), another on (true)
     fireEvent.click(screen.getByRole("button", { name: /Auto Meet/ }));
     const editSheetB = await screen.findByRole("dialog", { name: "Edit Auto Meet" });
-    expect(within(editSheetB).getByRole("button", { name: "Ask for speakers" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(editSheetB).getByRole("button", { name: "Ask for speakers" }));
+    expect(within(editSheetB).getByRole("switch", { name: /Ask for speakers/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(editSheetB).getByRole("switch", { name: /Ask for speakers/ }));
     fireEvent.click(within(editSheetB).getByRole("button", { name: "Save mode" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes).find((m) => m.id === "auto-meet")?.speakers).toBeUndefined();
 
     fireEvent.click(screen.getByRole("button", { name: /Auto Meet/ }));
     const editSheetC = await screen.findByRole("dialog", { name: "Edit Auto Meet" });
-    fireEvent.click(within(editSheetC).getByRole("button", { name: "Ask for speakers" }));
+    fireEvent.click(within(editSheetC).getByRole("switch", { name: /Ask for speakers/ }));
     fireEvent.click(within(editSheetC).getByRole("button", { name: "Save mode" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes).find((m) => m.id === "auto-meet")?.speakers).toBe(true);
@@ -783,7 +812,7 @@ describe("Capture types vs tags resolution (T-685)", () => {
     expect(within(addSheet).queryByRole("note")).toBeNull();
 
     // Pick explicit type Task, then type `journal` (a vault type) + `weekly` in Tags
-    fireEvent.click(within(within(addSheet).getByRole("group", { name: "Note type (optional)" })).getByRole("button", { name: "Task" }));
+    fireEvent.click(within(within(addSheet).getByRole("radiogroup", { name: "Note type (optional)" })).getByRole("radio", { name: "Task" }));
     fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "Journal, weekly" } });
     expect(await within(addSheet).findByText(/journal is a type in this vault/i)).toBeTruthy();
 

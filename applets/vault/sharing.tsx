@@ -350,7 +350,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         {v.mine && <ForAi v={v} words={aiWords.words} setWords={aiWords.setWords} canSay={aiWords.canSay} say={aiWords.say} />}
         {people.failed && <Problem error={people.failed} onRetry={people.load}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
         <List label="Apps and devices" rows={[
-          { key: "self:app", title: "Parachute, on this device", meta: `${a.level === "write" ? "reads and changes" : "reads"} every type`,
+          { key: "self:app", icon: "home", title: "Parachute, on this device", meta: `${a.level === "write" ? "reads and changes" : "reads"} every type`,
             // the home stays writable: Parachute's own applets write there (docs/design/PARACHUTE-SOURCE.md)
             aside: a.level === "write" && !a.home ? <Button small kind="quiet" onClick={() => vaults.readOnly(v.key).then(load, (e: unknown) => quiet(e, "Not changed"))}>Read only</Button> : undefined },
           ...a.applets.map((x) => ({ key: `applet:${x.noteId}`, glyph: x.glyph, title: x.name, meta: `an applet on this device · ${x.changes ? "reads and changes" : "reads"}${x.since ? ` · since ${when.date(x.since)}` : ""}`,

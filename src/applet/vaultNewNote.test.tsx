@@ -13,6 +13,8 @@ import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
+import * as KitIcons from "../kit/icons";
+import * as KitV2 from "../kit/parts-v2";
 import * as KitNote from "../kit/parts-note";
 import { when } from "../kit/when";
 
@@ -55,7 +57,7 @@ const vaults = {
   watch: () => () => {},
 };
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitNote, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, ...KitNote, when,
   link: { parse: () => null, follow: vi.fn() },
   app: { open: vi.fn(), copy: vi.fn() },
   toast: () => {},

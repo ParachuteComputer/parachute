@@ -23,6 +23,7 @@ describe("Icon", () => {
       // content
       "file-text", "folder", "folder-open", "book-open", "calendar", "clock", "tag", "hash", "link", "paperclip",
       "image", "mic", "mic-off", "play", "pause", "sparkles", "star", "flame", "heart",
+      "table", "layers", "list", "code", "panel-left",
       // actions
       "edit", "trash", "share", "copy", "download", "upload", "pin", "refresh", "filter", "sort", "eye", "lock", "users", "bot", "radio",
     ] as const;

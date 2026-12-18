@@ -272,7 +272,7 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await expect(rowOf(`Old stew ${stamp}`)).toBeVisible();
   // a note from before sharing says so in its history too, never "Not recorded"
   await rowOf(`Old stew ${stamp}`).click();
-  await v.getByText("Fields, links, history, sharing").click();
+  await v.getByText("Fields, history, sharing").click();
   await expect(v.getByRole("button", { name: /^Before sharing, / })).toBeVisible({ timeout: 20_000 });
   await expect(v.getByText("Not recorded")).toHaveCount(0);
 
