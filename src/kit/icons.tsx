@@ -92,7 +92,7 @@ export function Icon({ name, size = 18, strokeWidth, label, className }: {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      style={strokeWidth ? ({ "--pa-icon-stroke": strokeWidth } as CSSProperties) : undefined}
+      style={strokeWidth != null ? ({ "--pa-icon-stroke": strokeWidth } as CSSProperties) : undefined}
       strokeLinecap="round"
       strokeLinejoin="round"
       role={label ? "img" : undefined}

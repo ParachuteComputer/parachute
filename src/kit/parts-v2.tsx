@@ -69,10 +69,11 @@ export function Switch({ checked, onChange, label, says, disabled, busy, id }: {
       type="button"
       role="switch"
       aria-checked={checked}
-      disabled={disabled || busy}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       className={`pa-switch${checked ? " pa-switch-on" : ""}`}
-      onClick={() => { if (!disabled) onChange(!checked); }}
+      onClick={() => { if (!disabled && !busy) onChange(!checked); }}
     >
       <span className="pa-switch-track" aria-hidden="true">
         <span className="pa-switch-thumb" />
@@ -81,7 +82,7 @@ export function Switch({ checked, onChange, label, says, disabled, busy, id }: {
   );
   if (label == null || label === "") return control;
   return (
-    <div className={`pa-switch-row${disabled ? " pa-switch-disabled" : ""}`}>
+    <div className={`pa-switch-row${disabled || busy ? " pa-switch-disabled" : ""}`}>
       <label className="pa-switch-text" htmlFor={switchId}>
         <span className="pa-switch-label">{label}</span>
         {says != null && says !== "" && <span className="pa-switch-says">{says}</span>}
@@ -139,7 +140,8 @@ export function ChipGroup<T extends string>({ label, options, value, onChange, m
   };
   // one to pick (not `multiple`) is a radio group, as Choice is: the arrow keys move the choice and the focus with it
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const at = multiple ? -1 : options.findIndex((o) => o.value === value);
+  const at = multiple ? -1 : options.findIndex((o) => o.value === value && !o.disabled);
+  const stop = at >= 0 ? at : options.findIndex((o) => !o.disabled); // the one Tab stop
   const go = (from: number, step: number) => {
     for (let k = 1; k <= options.length; k++) {
       const n = (((from + step * k) % options.length) + options.length) % options.length;
@@ -167,7 +169,7 @@ export function ChipGroup<T extends string>({ label, options, value, onChange, m
             role={multiple ? undefined : "radio"}
             aria-pressed={multiple ? on : undefined}
             aria-checked={multiple ? undefined : on}
-            tabIndex={multiple ? undefined : on || (at < 0 && i === 0) ? 0 : -1}
+            tabIndex={multiple ? undefined : i === stop ? 0 : -1}
             disabled={o.disabled}
             onClick={() => toggle(o.value)}
           >
@@ -228,6 +230,8 @@ export function Mark({ icon, text, tone = "neutral", size = "md", label }: {
   /** Accessible label when the mark conveys meaning on its own. */
   label?: string;
 }) {
+  const letters = Array.from((text ?? "").trim()).slice(0, 2).join("");
+  if (!icon && !letters) return null;
   return (
     <span
       className={`pa-mark-badge pa-mark-${size} pa-mark-${tone}`}
@@ -235,7 +239,7 @@ export function Mark({ icon, text, tone = "neutral", size = "md", label }: {
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {icon ? <Icon name={icon} size={MARK_ICON_SIZE[size]} /> : Array.from((text ?? "").trim()).slice(0, 2).join("")}
+      {icon ? <Icon name={icon} size={MARK_ICON_SIZE[size]} /> : letters}
     </span>
   );
 }
