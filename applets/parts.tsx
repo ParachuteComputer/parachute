@@ -4,14 +4,14 @@
 // this file is stale. The app shows it at Applets › Parts for building applets; it asks for nothing of the vault (the
 // app hands it the names of the person's own components in `ready`).
 import { type ReactNode, useEffect, useState } from "react";
-import { Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, Markdown, Meter, Note, Page, Problem, ready, Row, Said, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
+import { Button, Card, ChipGroup, Choice, Days, Drawer, Empty, Field, Fields, Figure, Icon, List, Loading, Mark, Markdown, Meter, Note, Page, Problem, ready, Row, Said, Search, Split, StatGrid, still, Switch, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
 
 function TabsExample() {
   const [tab, setTab] = useState("reading");
   return (
     <>
       <Tabs label="Shelves" current={tab} onChange={setTab}
-        tabs={[{ key: "reading", label: "Reading", count: 2 }, { key: "want", label: "Want to read" }, { key: "read", label: "Read" }]} />
+        tabs={[{ key: "reading", label: "Reading", icon: "book-open", count: 2 }, { key: "want", label: "Want" }, { key: "read", label: "Read" }]} />
     </>
   );
 }
@@ -32,11 +32,22 @@ function DrawerExample() {
   );
 }
 
+function SplitExample() {
+  const [picked, setPicked] = useState<string | null>("1");
+  return (
+    <>
+      <Split open={!!picked} onBack={() => setPicked(null)} empty={<Empty icon="file-text">Pick a note.</Empty>}
+        list={<List label="Notes" rows={[{ key: "1", title: "Garden plan", current: picked === "1", onPress: () => setPicked("1") }]} />}
+        detail={<Card title="Garden plan"><p>Plant rye and late kale.</p></Card>} />
+    </>
+  );
+}
+
 function ListExample() {
   return (
     <>
       <List label="Reading · 2" rows={[
-        { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", glyph: "❧", onPress: () => {} },
+        { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", icon: "book-open", onPress: () => {} },
         { key: "2", title: "Braiding Sweetgrass", meta: "Robin Wall Kimmerer", badge: 3, strong: true, onPress: () => {} },
         { key: "3", title: "Return the library copy", check: false, under: "Late", onPress: () => {} },
       ]} />
@@ -82,7 +93,44 @@ function FieldsExample() {
 function DaysExample() {
   return (
     <>
-      <Days counts={[1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]} label="Stretching, the last four weeks" />
+      <Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label="Stretching, last 4 weeks" />
+    </>
+  );
+}
+
+function IconExample() {
+  return (
+    <>
+      <div className="pa-actions">
+        <Icon name="sparkles" size={18} />
+        <Icon name="folder-open" size={18} />
+        <Icon name="calendar" size={18} />
+        <Icon name="flame" size={18} />
+      </div>
+    </>
+  );
+}
+
+function StatGridExample() {
+  return (
+    <>
+      <StatGrid label="This week" items={[
+        { key: "streak", label: "Streak", value: "12d", delta: "+3", icon: "flame", tone: "success" },
+        { key: "done", label: "Today", value: "4 / 5", icon: "check" },
+        { key: "due", label: "Overdue", value: 1, tone: "danger" },
+      ]} />
+    </>
+  );
+}
+
+function MarkExample() {
+  return (
+    <>
+      <div className="pa-actions">
+        <Mark text="P" tone="accent" />
+        <Mark icon="folder" tone="success" />
+        <Mark text="JV" tone="info" size="lg" />
+      </div>
     </>
   );
 }
@@ -90,11 +138,7 @@ function DaysExample() {
 function FigureExample() {
   return (
     <>
-      <div className="pa-grid">
-        <Figure label="In progress" value={2} />
-        <Figure label="Overdue" value={1} note="Seed swap poster" />
-        <Figure label="Budget" value="4,500" />
-      </div>
+      <Figure label="Budget remaining" value="4,500" note="Q4 garden fund" />
     </>
   );
 }
@@ -102,11 +146,13 @@ function FigureExample() {
 function TagExample() {
   return (
     <>
-      <List label="Clients" rows={[
-        { key: "1", title: "Dana Whitlow", meta: <Tag>Active</Tag>, aside: "Fri" },
-        { key: "2", title: "Priya Raman", meta: <Tag>Paused</Tag>, aside: "Oct 30" },
-        { key: "3", title: "Seed swap poster", meta: <Tag wants>Overdue</Tag>, aside: "Sat" },
-      ]} />
+      <div className="pa-actions">
+        <Tag tone="success">Active</Tag>
+        <Tag tone="warning">Pending</Tag>
+        <Tag tone="danger">Overdue</Tag>
+        <Tag tone="info">Draft</Tag>
+        <Tag>Paused</Tag>
+      </div>
     </>
   );
 }
@@ -125,7 +171,7 @@ function MeterExample() {
 function RowExample() {
   return (
     <>
-      <Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>
+      <Row><strong>The Overstory</strong><Tag tone="accent">Reading</Tag></Row>
       <Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>
     </>
   );
@@ -163,11 +209,33 @@ function ButtonExample() {
   return (
     <>
       <div className="pa-actions">
-        <Button kind="primary" onClick={() => toast("Saved")}>Save</Button>
-        <Button>Later</Button>
+        <Button kind="primary" icon="plus" onClick={() => toast("Saved")}>New</Button>
+        <Button icon="share">Share</Button>
         <Button kind="quiet">Cancel</Button>
         <Button small>Small</Button>
       </div>
+    </>
+  );
+}
+
+function SwitchExample() {
+  const [speakers, setSpeakers] = useState(true);
+  return (
+    <>
+      <Switch checked={speakers} onChange={setSpeakers} label="Identify speakers" says="Separates voices in recordings." />
+    </>
+  );
+}
+
+function ChipGroupExample() {
+  const [kind, setKind] = useState("book");
+  return (
+    <>
+      <ChipGroup label="Note type" value={kind} onChange={setKind} options={[
+        { value: "note", label: "Note", icon: "file-text" },
+        { value: "book", label: "Book", icon: "book-open", count: 4 },
+        { value: "journal", label: "Journal", icon: "calendar" },
+      ]} />
     </>
   );
 }
@@ -210,7 +278,7 @@ function SaidExample() {
 function EmptyExample() {
   return (
     <>
-      <Empty>No books yet. Add one above, or ask your AI.</Empty>
+      <Empty icon="book-open">No books yet. Add one above, or ask your AI.</Empty>
     </>
   );
 }
@@ -325,21 +393,25 @@ const PARTS: Part[] = [
     code: "<Page title=\"Reading\" kicker=\"Shelf\" aside={<Button small>Sort</Button>} onRefresh={load}>\n  <List label=\"Reading\" rows={rows} />\n</Page>",
     props: [["title?","ReactNode"],["kicker?","ReactNode"],["aside?","ReactNode"],["back?","{ label: string; onPress: () => void }"],["onRefresh?","() => unknown"],["wide?","boolean"],["scroll?","boolean"],["start?","\"first\" | \"last\""],["className?","string"],["children?","ReactNode"]],
     Example: null },
-  { name: "Tabs", group: "The screen", level: 1, what: "Places to switch between in one screen. The one shown is marked.", use: "A few views of the same things (Open, Done; Want, Reading, Finished). More than fit scroll sideways.", instead: "Not for filters that combine, and not for navigation between applets.", detail: "Places to switch between in one screen (Inbox, Later, Sent): `tabs` is `[{ key, label, count? }]`, the one shown is marked.", why: "",
-    code: "const [tab, setTab] = useState(\"reading\");\n\n<Tabs label=\"Shelves\" current={tab} onChange={setTab}\n  tabs={[{ key: \"reading\", label: \"Reading\", count: 2 }, { key: \"want\", label: \"Want to read\" }, { key: \"read\", label: \"Read\" }]} />",
-    props: [["label","string"],["tabs","readonly { key: string; label: ReactNode; count?: number }[]"],["current","string"],["onChange","(key: string) => void"]],
+  { name: "Tabs", group: "The screen", level: 1, what: "Places to switch between in one screen. The one shown is marked.", use: "A few views of the same things (Open, Done; Want, Reading, Finished). More than fit scroll sideways.", instead: "Not for filters that combine (a `ChipGroup`), and not for navigation between applets.", detail: "Places to switch between in one screen (Inbox, Later, Sent): `tabs` is `[{ key, label, count?, icon? }]`, the one shown is marked.", why: "",
+    code: "const [tab, setTab] = useState(\"reading\");\n\n<Tabs label=\"Shelves\" current={tab} onChange={setTab}\n  tabs={[{ key: \"reading\", label: \"Reading\", icon: \"book-open\", count: 2 }, { key: \"want\", label: \"Want\" }, { key: \"read\", label: \"Read\" }]} />",
+    props: [["label","string"],["tabs","readonly TabItem[]"],["current","string"],["onChange","(key: string) => void"]],
     Example: TabsExample },
   { name: "Drawer", group: "The screen", level: 4, what: "A panel that rises from the foot of the screen over the page.", use: "A record's detail, a short form or a choice, opened from a row. It follows the finger and gives focus back.", instead: "Not a second screen: a long form or a reading view is a screen of its own (hold `onBack`).", detail: "A panel that rises from the foot of the screen over the page (level 4): a choice, a short form, a record's detail. Show it with `open`; `onClose` is asked to put it away (dragged down by its grip, or anywhere while its content fits; a tap outside; Escape; or your own button). It follows the finger; focus goes into it and back. In a page drawn at its content's height (one with embeds) it opens in place instead.", why: "",
     code: "const [open, setOpen] = useState(false);\n\n<Button onClick={() => setOpen(true)}>Open the drawer</Button>\n<Drawer open={open} onClose={() => setOpen(false)} title=\"The Overstory\">\n  <p>Richard Powers. Page 212 of 502.</p>\n  <div className=\"pa-actions\">\n    <Button kind=\"primary\" onClick={() => setOpen(false)}>Finished</Button>\n    <Button kind=\"quiet\" onClick={() => setOpen(false)}>Close</Button>\n  </div>\n</Drawer>",
     props: [["open","boolean"],["onClose","() => void"],["title?","ReactNode"],["label?","string"],["children?","ReactNode"]],
     Example: DrawerExample },
+  { name: "Split", group: "The screen", level: 23, what: "A list and the record open from it: side by side on a computer, one at a time with a way back on a phone.", use: "A mailbox, a vault, clients: anything picked from a list and read beside it, in `<Page wide>`. `open` when a record is open; `onBack` closes it on a phone.", instead: "One column is a `Page`; a short detail over the page is a `Drawer`.", detail: "A list and the record open from it (level 23): `list` beside `detail` from 960px wide (`ratio=\"even\"` halves them), one at a time below it, `open` saying which; `onBack` (`backLabel`) closes the record on a phone, and `empty` fills the right side on a computer when none is open.", why: "",
+    code: "const [picked, setPicked] = useState<string | null>(\"1\");\n\n<Split open={!!picked} onBack={() => setPicked(null)} empty={<Empty icon=\"file-text\">Pick a note.</Empty>}\n  list={<List label=\"Notes\" rows={[{ key: \"1\", title: \"Garden plan\", current: picked === \"1\", onPress: () => setPicked(\"1\") }]} />}\n  detail={<Card title=\"Garden plan\"><p>Plant rye and late kale.</p></Card>} />",
+    props: [["list","ReactNode"],["detail?","ReactNode"],["open","boolean"],["onBack?","() => void"],["backLabel?","string"],["empty?","ReactNode"],["ratio?","\"default\" | \"even\""],["className?","string"]],
+    Example: SplitExample },
   { name: "Pages", group: "The screen", level: 7, what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.", use: "Only for part of a screen that scrolls on its own under a head that stays: a conversation. A whole screen opening at its newest is `<Page start=\"last\">`.", instead: "", detail: "A part of a screen that scrolls on its own, filling the room its box gives it (a talk between a head and the line you write in). `start=\"last\"` opens at its foot (the newest) and stays there as more comes in while you are at the foot; scrolled up, a new line doesn't move you. `handle` (a ref) gives `toElement(el)`, `toEnd()` and `toStart()`. `name` is no longer drawn. Level 7: on an older app fall back to a box that scrolls (`const Talk = Pages ?? Scroller`).", why: "it fills the room its box gives it, so it needs a screen of its own",
     code: "<Pages start=\"last\">\n  {messages.map((m) => <p key={m.id}>{m.text}</p>)}\n</Pages>",
     props: [["start?","\"first\" | \"last\""],["name?","string"],["handle?","Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>"],["className?","string"],["children?","ReactNode"]],
     Example: null },
-  { name: "List", group: "Showing things", level: 1, what: "Things of a kind, as rows under a label.", use: "Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, a `glyph`, a `check` box, a `badge` count, and `under` across its foot for what wants the person. With `onPress` it is a button; `go` (a ›) when it opens a page of its own, its `aside` saying what is set there. `action: { label, onPress, aria }` puts a second, quiet button at the row's end, beside its tap (a capture's Sort, while the tap opens it).", instead: "Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`), never a colour of your own.", detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`, the accent's solid fill; terracotta by default) (what wants the person: `under: \"Late\"`, not `true`), `go` a › at its end, for a row that opens a page of its own, `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.", why: "",
-    code: "<List label=\"Reading · 2\" rows={[\n  { key: \"1\", title: \"The Overstory\", meta: \"Richard Powers\", aside: \"p. 212\", glyph: \"❧\", onPress: () => {} },\n  { key: \"2\", title: \"Braiding Sweetgrass\", meta: \"Robin Wall Kimmerer\", badge: 3, strong: true, onPress: () => {} },\n  { key: \"3\", title: \"Return the library copy\", check: false, under: \"Late\", onPress: () => {} },\n]} />",
-    props: [["label?","ReactNode"],["hideLabel?","boolean"],["rows","readonly Row[]"],["more?","{ label: string; onPress: () => void; busy?: boolean }"],["rows[].key?","string"],["rows[].title","ReactNode"],["rows[].meta?","ReactNode"],["rows[].aside?","ReactNode"],["rows[].glyph?","string"],["rows[].check?","boolean"],["rows[].onPress?","() => void"],["rows[].badge?","ReactNode"],["rows[].strong?","boolean"],["rows[].current?","boolean"],["rows[].under?","ReactNode"],["rows[].label?","string"],["rows[].data?","Record<string, string>"],["rows[].go?","boolean"],["rows[].action?","{ label: string; onPress: () => void; aria?: string }"]],
+  { name: "List", group: "Showing things", level: 1, what: "Things of a kind, as rows under a label.", use: "Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, an `icon` or `glyph`, a `check` box, a `badge` count, `under` for what wants the person. `onPress` makes it a button, `go` adds a ›, `action` a second quiet button.", instead: "Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`).", detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, icon?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data?, action? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `icon` (level 23) or `glyph` (one character) a mark at the left, `check` a box to tick there (`true` ticked, `false` empty), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across its foot in the colour of what to do next (`under: \"Late\"`), `go` a › for a row that opens a page of its own, `action: { label, onPress, aria }` a second, quiet button at its end, `label` what a screen reader says. A long list costs little; `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.", why: "",
+    code: "<List label=\"Reading · 2\" rows={[\n  { key: \"1\", title: \"The Overstory\", meta: \"Richard Powers\", aside: \"p. 212\", icon: \"book-open\", onPress: () => {} },\n  { key: \"2\", title: \"Braiding Sweetgrass\", meta: \"Robin Wall Kimmerer\", badge: 3, strong: true, onPress: () => {} },\n  { key: \"3\", title: \"Return the library copy\", check: false, under: \"Late\", onPress: () => {} },\n]} />",
+    props: [["label?","ReactNode"],["hideLabel?","boolean"],["rows","readonly Row[]"],["more?","{ label: string; onPress: () => void; busy?: boolean }"],["rows[].key?","string"],["rows[].title","ReactNode"],["rows[].meta?","ReactNode"],["rows[].aside?","ReactNode"],["rows[].glyph?","string"],["rows[].icon?","IconName"],["rows[].check?","boolean"],["rows[].onPress?","() => void"],["rows[].badge?","ReactNode"],["rows[].strong?","boolean"],["rows[].current?","boolean"],["rows[].under?","ReactNode"],["rows[].label?","string"],["rows[].data?","Record<string, string>"],["rows[].go?","boolean"],["rows[].action?","{ label: string; onPress: () => void; aria?: string }"]],
     Example: ListExample },
   { name: "Card", group: "Showing things", level: 1, what: "A block that stands apart from the rows around it, with a title.", use: "A summary, the one thing to decide, a figure that matters. Buttons in it go in a `pa-actions` row.", instead: "Use few: rows are a `List`, not cards; a figure that matters is a `Figure`. Side by side, in a `pa-grid`.", detail: "A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className=\"pa-actions\">`. Rows of things are a `List`, not cards.", why: "",
     code: "<Card title=\"Seed order\">\n  <p>Rye, late kale, the striped beans from last year.</p>\n  <div className=\"pa-actions\"><Button small kind=\"primary\">Send it</Button><Button small>Later</Button></div>\n</Card>",
@@ -347,30 +419,42 @@ const PARTS: Part[] = [
     Example: CardExample },
   { name: "Table", group: "Showing things", level: 3, what: "Records as rows and columns. The first column stays in view; a header can sort.", use: "When the columns are the point: orders with a total and a date, figures to compare.", instead: "On a phone a `List` reads better for anything with fewer than three columns.", detail: "Records as rows and columns (level 3). `columns` is `[{ key, label, align?, width?, sortable? }]`, a row `{ key, cells: { [column key]: text }, onPress?, current?, label? }`; the first column stays in view as the rest scroll across, a header's tap calls `onSort(key)` (show it with `sort: { by, dir }`), `groups: [{ key, label, count?, rows }]` draws headings, and `more` reads the next page by itself as the foot comes near. A row off screen isn't drawn.", why: "",
     code: "<Table label=\"Orders\" columns={[{ key: \"customer\", label: \"Customer\" }, { key: \"placed\", label: \"Placed\" }, { key: \"total\", label: \"Total\", align: \"end\" }]}\n  rows={[\n    { key: \"1041\", cells: { customer: \"June Halloran\", placed: \"Nov 29\", total: \"64.50\" }, onPress: () => {} },\n    { key: \"1040\", cells: { customer: \"Chidi Abara\", placed: \"Nov 28\", total: \"18.00\" }, onPress: () => {} },\n  ]} />",
-    props: [["label","string"],["columns","readonly { key: string; label: ReactNode; align?: \"start\" | \"end\"; width?: number; sortable?: boolean }[]"],["rows?","readonly { key: string; cells: Record<string, ReactNode>; onPress?: () => void; current?: boolean; label?: string }[]"],["groups?","readonly { key: string; label: ReactNode; count?: number; rows: readonly { key: string; cells: Record<string, ReactNode>; onPress?: () => void; current?: boolean; label?: string }[] }[]"],["sort?","{ by: string; dir: \"asc\" | \"desc\" }"],["onSort?","(key: string) => void"],["more?","{ label: string; onPress: () => void; busy?: boolean }"]],
+    props: [["label","string"],["columns","readonly TableColumn[]"],["rows?","readonly TableRow[]"],["groups?","readonly TableGroup[]"],["sort?","{ by: string; dir: \"asc\" | \"desc\" }"],["onSort?","(key: string) => void"],["more?","{ label: string; onPress: () => void; busy?: boolean }"]],
     Example: TableExample },
   { name: "Fields", group: "Showing things", level: 3, what: "A record's fields, name and value, each changed where it stands.", use: "A record's detail or a short form: a choice, a number, a date, yes or no, a line of text. `onSave(name, value)` runs on Enter, on leaving a field, or on a pick. On failure, `toast` what went wrong and throw: the old value comes back.", instead: "Not for a note's body or a long answer: that is `Write`.", detail: "A record's fields, name and value (level 3). A field is `{ name, label?, kind?, choices?, value, readOnly? }`, `kind` one of `text`, `number`, `yesno`, `choice`, `date`, `list`, `long`; with `onSave(name, value)` each is changed where it stands (a choice, a box for yes or no, a number, a date) and saved on Enter, on leaving it or on the pick, the value typed back by its kind (`\"\"` is `null`).", why: "",
     code: "<Fields label=\"This book\" onSave={() => {}} fields={[\n  { name: \"status\", kind: \"choice\", choices: [\"want\", \"reading\", \"finished\"], value: \"reading\" },\n  { name: \"pages\", kind: \"number\", value: 502 },\n  { name: \"lent\", label: \"Lent out\", kind: \"yesno\", value: false },\n]} />",
-    props: [["label?","string"],["fields","readonly { name: string; label?: ReactNode; kind?: \"text\" | \"number\" | \"yesno\" | \"choice\" | \"date\" | \"list\" | \"long\"; choices?: readonly string[]; value: unknown; readOnly?: boolean }[]"],["onSave?","(name: string, value: unknown) => Promise<unknown> | void"]],
+    props: [["label?","string"],["fields","readonly FieldItem[]"],["onSave?","(name: string, value: unknown) => Promise<unknown> | void"]],
     Example: FieldsExample },
-  { name: "Days", group: "Showing things", level: 1, what: "What happened, a day at a time: a strip of marks, weeks set apart, today marked.", use: "A habit's last four weeks, a streak, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.", instead: "It shows; it is not a control. How far along toward one goal (3 of 5 this week) is a `Meter`.", detail: "What changed, a day at a time: a column of ink marks per day, weeks set apart, today marked. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last: `1` and `0` for done or not). It shows; it is not a control. `days` defaults to 28; `inline` draws it inside a line (a row, a link).", why: "",
-    code: "<Days counts={[1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]} label=\"Stretching, the last four weeks\" />",
+  { name: "Days", group: "Showing things", level: 1, what: "What happened, a day at a time: a tile a day in weeks under M T W T F S S, deeper for a busier day, today marked.", use: "A habit's last four weeks, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.", instead: "It shows; it is not a control. How far along toward one goal (3 of 5 this week) is a `Meter`.", detail: "What changed, a day at a time: a tile a day in weeks under M T W T F S S, deeper in the accent for a busier day, today outlined. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last). `days` defaults to 28; `inline` draws a small strip inside a line (a row, a link).", why: "",
+    code: "<Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label=\"Stretching, last 4 weeks\" />",
     props: [["counts?","readonly number[]"],["times?","readonly (string | number | null | undefined)[]"],["days?","number"],["label?","string"],["inline?","boolean"]],
     Example: DaysExample },
-  { name: "Figure", group: "Showing things", level: 12, what: "A figure that matters, with its name: a count, a total.", use: "The few numbers at the head of a dashboard (in progress, overdue, budget). Several side by side go in a `pa-grid`; `note` is a quiet line under the figure.", instead: "Never a font size of your own for a big number. Rows of things are a `List`.", detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (a number or words, drawn large in the display face with figures that line up), `note` a quiet line under it. It stands apart as a card does; several go side by side in a `pa-grid`.", why: "",
-    code: "<div className=\"pa-grid\">\n  <Figure label=\"In progress\" value={2} />\n  <Figure label=\"Overdue\" value={1} note=\"Seed swap poster\" />\n  <Figure label=\"Budget\" value=\"4,500\" />\n</div>",
+  { name: "Icon", group: "Showing things", level: 23, what: "A small line drawing from the app's own set: plus, search, folder, calendar, trash and fifty more.", use: "Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says.", instead: "Never an icon font or package of your own, nor an emoji for an action.", detail: "A line drawing from the app's set (level 23): `name` (an `IconName`), `size` in px (18), `strokeWidth` (1.5; Daylight draws 1.75), `label` when it stands alone.", why: "",
+    code: "<div className=\"pa-actions\">\n  <Icon name=\"sparkles\" size={18} />\n  <Icon name=\"folder-open\" size={18} />\n  <Icon name=\"calendar\" size={18} />\n  <Icon name=\"flame\" size={18} />\n</div>",
+    props: [["name","IconName"],["size?","number"],["strokeWidth?","number"],["label?","string"],["className?","string"]],
+    Example: IconExample },
+  { name: "StatGrid", group: "Showing things", level: 23, what: "A few figures that matter, side by side in one short strip, on a phone too.", use: "Two to four figures at the head of a screen (a streak, what is due). Each takes `icon`, `delta` (+3) and `tone`.", instead: "One large figure is a `Figure`; rows of things are a `List`.", detail: "A few figures in one strip (level 23): `items` is `[{ key?, label, value, delta?, icon?, tone? }]`, two or three across on a phone, up to four on a computer (`columns` sets it).", why: "",
+    code: "<StatGrid label=\"This week\" items={[\n  { key: \"streak\", label: \"Streak\", value: \"12d\", delta: \"+3\", icon: \"flame\", tone: \"success\" },\n  { key: \"done\", label: \"Today\", value: \"4 / 5\", icon: \"check\" },\n  { key: \"due\", label: \"Overdue\", value: 1, tone: \"danger\" },\n]} />",
+    props: [["items","readonly StatItem[]"],["columns?","2 | 3 | 4"],["label?","string"]],
+    Example: StatGridExample },
+  { name: "Mark", group: "Showing things", level: 23, what: "A small tinted square with a letter or two, or an icon: a vault's, a person's, an applet's.", use: "Beside a name, to tell things apart at a glance. `tone` tints it; `size` `sm`, `md` or `lg`.", instead: "A status is a word: a `Tag`.", detail: "A tinted square (level 23) with `text` (up to two letters) or an `icon`, its `tone` and `size`; ink and an outline in Daylight. `label` when it stands for something alone.", why: "",
+    code: "<div className=\"pa-actions\">\n  <Mark text=\"P\" tone=\"accent\" />\n  <Mark icon=\"folder\" tone=\"success\" />\n  <Mark text=\"JV\" tone=\"info\" size=\"lg\" />\n</div>",
+    props: [["icon?","IconName"],["text?","string"],["tone?","Tone"],["size?","\"sm\" | \"md\" | \"lg\""],["label?","string"]],
+    Example: MarkExample },
+  { name: "Figure", group: "Showing things", level: 12, what: "A figure that matters, with its name: a count, a total.", use: "One figure to stand out, in a card or a record's detail. `note` is a quiet line under it.", instead: "Never a font size of your own for a big number. Several at a screen's head are a `StatGrid`.", detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (drawn large in the display face, figures lined up), `note` a quiet line under it. Several at a screen's head are a `StatGrid`.", why: "",
+    code: "<Figure label=\"Budget remaining\" value=\"4,500\" note=\"Q4 garden fund\" />",
     props: [["label","ReactNode"],["value","ReactNode"],["note?","ReactNode"]],
     Example: FigureExample },
-  { name: "Tag", group: "Showing things", level: 12, what: "A status as a word in a quiet box.", use: "A record's state beside its name (Active, Paused, Done): in a row's `meta` or `aside`, or in a `Row`. `wants` marks the one that wants the person (Overdue).", instead: "Never a coloured pill, and never colour alone: the word says it. Something new is a row's `badge`.", detail: "A status as a word in a quiet box (level 12): the word is its children. `wants` draws it in the colour of what to do next (`--primary`, the accent's solid fill; terracotta by default), for the one that wants the person. It is never colour alone.", why: "",
-    code: "<List label=\"Clients\" rows={[\n  { key: \"1\", title: \"Dana Whitlow\", meta: <Tag>Active</Tag>, aside: \"Fri\" },\n  { key: \"2\", title: \"Priya Raman\", meta: <Tag>Paused</Tag>, aside: \"Oct 30\" },\n  { key: \"3\", title: \"Seed swap poster\", meta: <Tag wants>Overdue</Tag>, aside: \"Sat\" },\n]} />",
-    props: [["wants?","boolean"],["children?","ReactNode"]],
+  { name: "Tag", group: "Showing things", level: 12, what: "A status as a word in a small tinted box.", use: "A record's state beside its name (Active, Paused, Overdue). `tone` tints it; `wants` marks the one that wants the person.", instead: "Never colour alone: the word says it. Something new is a row's `badge`.", detail: "A status as a word (level 12; `tone` 23): `tone` tints it (`success`, `warning`, `danger`, `info`, `accent`; ink and an outline in Daylight), `wants` draws it in the colour of what to do next. The word always says it.", why: "",
+    code: "<div className=\"pa-actions\">\n  <Tag tone=\"success\">Active</Tag>\n  <Tag tone=\"warning\">Pending</Tag>\n  <Tag tone=\"danger\">Overdue</Tag>\n  <Tag tone=\"info\">Draft</Tag>\n  <Tag>Paused</Tag>\n</div>",
+    props: [["wants?","boolean"],["tone?","Tone"],["children?","ReactNode"]],
     Example: TagExample },
   { name: "Meter", group: "Showing things", level: 12, what: "How far along, as a bar.", use: "Progress toward one number: 3 of 5 this week, 212 of 502 pages. `label` is what a screen reader says; say the numbers in words beside it too.", instead: "It shows; it is not a control. A run of days is `Days`; a choice of how much is `Fields` with a number.", detail: "How far along, as a bar (level 12): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.", why: "",
     code: "<Card title=\"Stretch\">\n  <Row quiet><span>3 of 5 this week</span><Tag>12-day streak</Tag></Row>\n  <Meter value={3} of={5} label=\"Stretch: 3 of 5 this week\" />\n</Card>",
     props: [["value","number"],["of","number"],["label","string"]],
     Example: MeterExample },
-  { name: "Row", group: "Showing things", level: 12, what: "Things on one line, apart, wrapping when there is no room.", use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet`: the small quiet text, as a line under a title.", instead: "Never a flex box of your own. Buttons side by side are `pa-actions`; rows of things are a `List`.", detail: "Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.", why: "",
-    code: "<Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>\n<Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>",
+  { name: "Row", group: "Showing things", level: 12, what: "Things on one line, apart, wrapping when there is no room.", use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet`: small quiet text.", instead: "Buttons side by side are `pa-actions`; rows of things are a `List`; a list beside its record is a `Split`.", detail: "Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.", why: "",
+    code: "<Row><strong>The Overstory</strong><Tag tone=\"accent\">Reading</Tag></Row>\n<Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>",
     props: [["quiet?","boolean"],["children?","ReactNode"]],
     Example: RowExample },
   { name: "Field", group: "Taking words", level: 1, what: "One line to write on, with its one action.", use: "Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.", instead: "Never a raw input. Several values at once are `Fields`; more than a line is `Write`.", detail: "A line to write on, and one action (its button, or Enter): `onAction(text)` gets what was written. It keeps its own text unless `value` is given, and clears after the action unless `clearOnAction` is false. `secret` hides what is typed (a token) behind Show. `onAction` should catch its own errors and show them: a failed action leaves the text as it was.", why: "",
@@ -389,10 +473,18 @@ const PARTS: Part[] = [
     code: "<Write label=\"Say something\" value={text} onChange={setText} onSend={send} send=\"Send\">\n  <Record note={(body, at) => vault.createRecord({ path: `Journal/${when.path(at)}`, body })} />\n</Write>",
     props: [["note?","(body: string, at: Date) => Promise<R>"],["onRecorded?","((r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown) | ((r: { note: R; type: string; duration: number; again?: true }) => unknown)"],["label?","string"],["max_s?","number"],["disabled?","boolean"],["kind?","\"primary\" | \"plain\" | \"quiet\""],["small?","boolean"],["children?","ReactNode"],["transcribe?","boolean"],["diarize?","boolean | \"auto\""]],
     Example: null },
-  { name: "Button", group: "Actions", level: 1, what: "A button in the app's look.", use: "`primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card.", instead: "Never a raw button element, and never a colour of your own on one. Side by side, they go in a `pa-actions` row.", detail: "A button in the app's look: `primary` (the one main action), `plain` (the default) or `quiet`.", why: "",
-    code: "<div className=\"pa-actions\">\n  <Button kind=\"primary\" onClick={() => toast(\"Saved\")}>Save</Button>\n  <Button>Later</Button>\n  <Button kind=\"quiet\">Cancel</Button>\n  <Button small>Small</Button>\n</div>",
-    props: [["kind?","\"primary\" | \"plain\" | \"quiet\""],["small?","boolean"],["busy?","boolean"]],
+  { name: "Button", group: "Actions", level: 1, what: "A button in the app's look.", use: "`primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card; `icon` before its word.", instead: "Never a raw button element, and never a colour of your own on one. Side by side, they go in a `pa-actions` row.", detail: "A button in the app's look: `primary` (the one main action), `plain` (the default) or `quiet`; `icon` (level 23) before its word.", why: "",
+    code: "<div className=\"pa-actions\">\n  <Button kind=\"primary\" icon=\"plus\" onClick={() => toast(\"Saved\")}>New</Button>\n  <Button icon=\"share\">Share</Button>\n  <Button kind=\"quiet\">Cancel</Button>\n  <Button small>Small</Button>\n</div>",
+    props: [["kind?","\"primary\" | \"plain\" | \"quiet\""],["small?","boolean"],["busy?","boolean"],["icon?","IconName"]],
     Example: ButtonExample },
+  { name: "Switch", group: "Actions", level: 23, what: "On or off, for one setting.", use: "A yes or no that takes effect at once: a setting, a drawer's option. `says` adds a line.", instead: "Never a checkbox of your own. One of a few is a `Choice` or a `ChipGroup`.", detail: "On or off (level 23): `checked`, `onChange(next)`, `label` and `says` for a row of its own, or `id` for a label elsewhere (as `Fields` does). A screen reader hears a switch.", why: "",
+    code: "const [speakers, setSpeakers] = useState(true);\n\n<Switch checked={speakers} onChange={setSpeakers} label=\"Identify speakers\" says=\"Separates voices in recordings.\" />",
+    props: [["checked","boolean"],["onChange","(checked: boolean) => void"],["label?","ReactNode"],["says?","ReactNode"],["disabled?","boolean"],["busy?","boolean"],["id?","string"]],
+    Example: SwitchExample },
+  { name: "ChipGroup", group: "Actions", level: 23, what: "Words to pick from, in a row of small pills: one, or several.", use: "A filter, a note's type, tags. `multiple` picks several; `wrap={false}` keeps one line.", instead: "Places in a screen are `Tabs`; two to four options with a line each are a `Choice`.", detail: "Words to pick from (level 23): one by default, several with `multiple` (`value` is then a list). An option is `{ value, label, icon?, count?, disabled? }`; `wrap={false}` keeps one line.", why: "",
+    code: "const [kind, setKind] = useState(\"book\");\n\n<ChipGroup label=\"Note type\" value={kind} onChange={setKind} options={[\n  { value: \"note\", label: \"Note\", icon: \"file-text\" },\n  { value: \"book\", label: \"Book\", icon: \"book-open\", count: 4 },\n  { value: \"journal\", label: \"Journal\", icon: \"calendar\" },\n]} />",
+    props: [["label","string"],["options","readonly ChipOption<T>[]"],["value","T | readonly T[]"],["onChange","((value: T) => void) | ((value: T[]) => void)"],["multiple?","false | true"],["wrap?","boolean"]],
+    Example: ChipGroupExample },
   { name: "toast", group: "Actions", level: 1, what: "A short word after an action, rising at the foot of the screen and gone by itself.", use: "Saying what a tap did: \"Saved\", \"Not sent: offline\". With `{ error: true }` for what failed after an action.", instead: "Not for what failed while reading: that is `Problem`, which stays and offers Try again.", detail: "A short word after an action (\"Saved\"), rising at the foot of the screen, gone by itself (held while pointed at or while the app is away; a tap or a swipe down puts it away). With `{ error: true }` it says what failed after an action.", why: "",
     code: "<div className=\"pa-actions\">\n  <Button onClick={() => toast(\"Saved\")}>Say it worked</Button>\n  <Button onClick={() => toast(\"Not saved: it changed somewhere else\", { error: true })}>Say it failed</Button>\n</div>",
     props: [["toast(text: string, opts?: { error?: boolean }): void",""]],
@@ -405,9 +497,9 @@ const PARTS: Part[] = [
     code: "const [said, setSaid] = useState(\"\");\n\n<div>\n  <Button onClick={() => setSaid(\"Saved to Inbox.\")}>Keep it</Button>\n  <Said then=\"It shows in Vault.\">{said}</Said>\n</div>",
     props: [["children?","ReactNode"],["then?","ReactNode"]],
     Example: SaidExample },
-  { name: "Empty", group: "States", level: 1, what: "What shows when there is nothing yet: a sprig and a line.", use: "An empty list. Say what to do next, in the person's words.", instead: "", detail: "What shows when there is nothing yet: a sprig and a line.", why: "",
-    code: "<Empty>No books yet. Add one above, or ask your AI.</Empty>",
-    props: [["children?","ReactNode"]],
+  { name: "Empty", group: "States", level: 1, what: "What shows when there is nothing yet: a sprig, or an `icon`, and a line.", use: "An empty list. Say what to do next, in the person's words.", instead: "", detail: "What shows when there is nothing yet: a sprig and a line, or `icon` (level 23) in the sprig's place.", why: "",
+    code: "<Empty icon=\"book-open\">No books yet. Add one above, or ask your AI.</Empty>",
+    props: [["icon?","IconName"],["children?","ReactNode"]],
     Example: EmptyExample },
   { name: "Loading", group: "States", level: 1, what: "The quiet line while something is read.", use: "While the first read is on its way. It shows only after 300 ms, so a quick read never flashes it.", instead: "Never a line or a spinner of your own.", detail: "The quiet line while something is read: by itself it says Reading, unless you give it words.", why: "",
     code: "<Loading>Reading the shelf…</Loading>",
@@ -564,7 +656,7 @@ export default function Parts() {
         .parts-quiet { color: var(--muted); }
         .parts-part pre { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
       `}</style>
-      <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
+      <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute.</p>
       <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
       {group === "All" && own !== null && <Yours own={own} late={late} />}
       {parts.map((p) => <Shown key={p.name} p={p} />)}

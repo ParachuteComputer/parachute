@@ -219,14 +219,14 @@ test("the Allow card says what an applet asks for in plain words", async ({ page
   } finally { await api(hubState(), "DELETE", `notes/${m.id}`).catch(() => {}); }
 });
 
-test("a box not ticked is the same circle as a ticked one, empty, and every row's title lines up", async ({ page }) => {
+test("a box not ticked is the same box as a ticked one, empty, and every row's title lines up", async ({ page }) => {
   await page.goto(`/v/${VAULT}/a/${world.ids.habits}`);
   await see(page, "Water the plants");
   const f = page.frameLocator("iframe.applet-frame:visible");
   const marks = f.locator(".pa-row .pa-row-mark");
   await expect(marks).toHaveCount(4);
-  const boxes = await marks.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left), text: (e.textContent ?? "").replace(/\ufe0e/g, "").trim() }; }));
-  expect(boxes.map((b) => b.text)).toEqual(["✓", "✓", "", "✓"]);
+  const boxes = await marks.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left), ticked: !!e.querySelector(".pa-check-box svg") }; }));
+  expect(boxes.map((b) => b.ticked)).toEqual([true, true, false, true]);
   expect(new Set(boxes.map((b) => `${b.w}x${b.h}@${b.x}`)).size, JSON.stringify(boxes)).toBe(1);
   expect(boxes[0].w).toBeGreaterThan(20);
   const titles = await f.locator(".pa-row .pa-row-title").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
@@ -236,7 +236,7 @@ test("a box not ticked is the same circle as a ticked one, empty, and every row'
   await expect(water).toHaveAttribute("aria-pressed", "false");
   await water.click();
   await expect(water).toHaveAttribute("aria-pressed", "true");
-  await expect(water.locator(".pa-row-mark")).toHaveText(/✓/);
+  await expect(water.locator(".pa-row-mark .pa-check-box svg")).toBeVisible();
 });
 
 // last in the file: on an older hub the walk reaches what it refuses, and the app signs in again (playwright.config.ts)

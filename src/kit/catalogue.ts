@@ -49,11 +49,11 @@ export const CATALOGUE: readonly Entry[] = [
   { name: "Tabs", group: "The screen",
     what: "Places to switch between in one screen. The one shown is marked.",
     use: "A few views of the same things (Open, Done; Want, Reading, Finished). More than fit scroll sideways.",
-    instead: "Not for filters that combine, and not for navigation between applets.",
+    instead: "Not for filters that combine (a `ChipGroup`), and not for navigation between applets.",
     setup: `const [tab, setTab] = useState("reading");`,
-    detail: "Places to switch between in one screen (Inbox, Later, Sent): `tabs` is `[{ key, label, count? }]`, the one shown is marked.",
+    detail: "Places to switch between in one screen (Inbox, Later, Sent): `tabs` is `[{ key, label, count?, icon? }]`, the one shown is marked.",
     code: `<Tabs label="Shelves" current={tab} onChange={setTab}
-  tabs={[{ key: "reading", label: "Reading", count: 2 }, { key: "want", label: "Want to read" }, { key: "read", label: "Read" }]} />` },
+  tabs={[{ key: "reading", label: "Reading", icon: "book-open", count: 2 }, { key: "want", label: "Want" }, { key: "read", label: "Read" }]} />` },
   { name: "Drawer", group: "The screen",
     what: "A panel that rises from the foot of the screen over the page.",
     use: "A record's detail, a short form or a choice, opened from a row. It follows the finger and gives focus back.",
@@ -68,6 +68,15 @@ export const CATALOGUE: readonly Entry[] = [
     <Button kind="quiet" onClick={() => setOpen(false)}>Close</Button>
   </div>
 </Drawer>` },
+  { name: "Split", group: "The screen",
+    what: "A list and the record open from it: side by side on a computer, one at a time with a way back on a phone.",
+    use: "A mailbox, a vault, clients: anything picked from a list and read beside it, in `<Page wide>`. `open` when a record is open; `onBack` closes it on a phone.",
+    instead: "One column is a `Page`; a short detail over the page is a `Drawer`.",
+    setup: `const [picked, setPicked] = useState<string | null>("1");`,
+    detail: "A list and the record open from it (level 23): `list` beside `detail` from 960px wide (`ratio=\"even\"` halves them), one at a time below it, `open` saying which; `onBack` (`backLabel`) closes the record on a phone, and `empty` fills the right side on a computer when none is open.",
+    code: `<Split open={!!picked} onBack={() => setPicked(null)} empty={<Empty icon="file-text">Pick a note.</Empty>}
+  list={<List label="Notes" rows={[{ key: "1", title: "Garden plan", current: picked === "1", onPress: () => setPicked("1") }]} />}
+  detail={<Card title="Garden plan"><p>Plant rye and late kale.</p></Card>} />` },
   { name: "Pages", group: "The screen", live: false, given: `const messages = [{ id: "1", text: "Hello" }];`, why: "it fills the room its box gives it, so it needs a screen of its own",
     what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.",
     use: "Only for part of a screen that scrolls on its own under a head that stays: a conversation. A whole screen opening at its newest is `<Page start=\"last\">`.",
@@ -79,11 +88,11 @@ export const CATALOGUE: readonly Entry[] = [
   // ── showing things ──
   { name: "List", group: "Showing things",
     what: "Things of a kind, as rows under a label.",
-    use: "Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, a `glyph`, a `check` box, a `badge` count, and `under` across its foot for what wants the person. With `onPress` it is a button; `go` (a ›) when it opens a page of its own, its `aside` saying what is set there. `action: { label, onPress, aria }` puts a second, quiet button at the row's end, beside its tap (a capture's Sort, while the tap opens it).",
-    instead: "Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`), never a colour of your own.",
-    detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`, the accent's solid fill; terracotta by default) (what wants the person: `under: \"Late\"`, not `true`), `go` a › at its end, for a row that opens a page of its own, `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
+    use: "Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, an `icon` or `glyph`, a `check` box, a `badge` count, `under` for what wants the person. `onPress` makes it a button, `go` adds a ›, `action` a second quiet button.",
+    instead: "Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`).",
+    detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, icon?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data?, action? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `icon` (level 23) or `glyph` (one character) a mark at the left, `check` a box to tick there (`true` ticked, `false` empty), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across its foot in the colour of what to do next (`under: \"Late\"`), `go` a › for a row that opens a page of its own, `action: { label, onPress, aria }` a second, quiet button at its end, `label` what a screen reader says. A long list costs little; `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
     code: `<List label="Reading · 2" rows={[
-  { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", glyph: "❧", onPress: () => {} },
+  { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", icon: "book-open", onPress: () => {} },
   { key: "2", title: "Braiding Sweetgrass", meta: "Robin Wall Kimmerer", badge: 3, strong: true, onPress: () => {} },
   { key: "3", title: "Return the library copy", check: false, under: "Late", onPress: () => {} },
 ]} />` },
@@ -117,32 +126,60 @@ export const CATALOGUE: readonly Entry[] = [
   { name: "lent", label: "Lent out", kind: "yesno", value: false },
 ]} />` },
   { name: "Days", group: "Showing things",
-    what: "What happened, a day at a time: a strip of marks, weeks set apart, today marked.",
-    use: "A habit's last four weeks, a streak, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.",
+    what: "What happened, a day at a time: a tile a day in weeks under M T W T F S S, deeper for a busier day, today marked.",
+    use: "A habit's last four weeks, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.",
     instead: "It shows; it is not a control. How far along toward one goal (3 of 5 this week) is a `Meter`.",
-    detail: "What changed, a day at a time: a column of ink marks per day, weeks set apart, today marked. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last: `1` and `0` for done or not). It shows; it is not a control. `days` defaults to 28; `inline` draws it inside a line (a row, a link).",
-    code: `<Days counts={[1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]} label="Stretching, the last four weeks" />` },
-
+    detail: "What changed, a day at a time: a tile a day in weeks under M T W T F S S, deeper in the accent for a busier day, today outlined. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last). `days` defaults to 28; `inline` draws a small strip inside a line (a row, a link).",
+    code: `<Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label="Stretching, last 4 weeks" />` },
+  { name: "Icon", group: "Showing things",
+    what: "A small line drawing from the app's own set: plus, search, folder, calendar, trash and fifty more.",
+    use: "Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says.",
+    instead: "Never an icon font or package of your own, nor an emoji for an action.",
+    detail: "A line drawing from the app's set (level 23): `name` (an `IconName`), `size` in px (18), `strokeWidth` (1.5; Daylight draws 1.75), `label` when it stands alone.",
+    code: `<div className="pa-actions">
+  <Icon name="sparkles" size={18} />
+  <Icon name="folder-open" size={18} />
+  <Icon name="calendar" size={18} />
+  <Icon name="flame" size={18} />
+</div>` },
+  { name: "StatGrid", group: "Showing things",
+    what: "A few figures that matter, side by side in one short strip, on a phone too.",
+    use: "Two to four figures at the head of a screen (a streak, what is due). Each takes `icon`, `delta` (+3) and `tone`.",
+    instead: "One large figure is a `Figure`; rows of things are a `List`.",
+    detail: "A few figures in one strip (level 23): `items` is `[{ key?, label, value, delta?, icon?, tone? }]`, two or three across on a phone, up to four on a computer (`columns` sets it).",
+    code: `<StatGrid label="This week" items={[
+  { key: "streak", label: "Streak", value: "12d", delta: "+3", icon: "flame", tone: "success" },
+  { key: "done", label: "Today", value: "4 / 5", icon: "check" },
+  { key: "due", label: "Overdue", value: 1, tone: "danger" },
+]} />` },
+  { name: "Mark", group: "Showing things",
+    what: "A small tinted square with a letter or two, or an icon: a vault's, a person's, an applet's.",
+    use: "Beside a name, to tell things apart at a glance. `tone` tints it; `size` `sm`, `md` or `lg`.",
+    instead: "A status is a word: a `Tag`.",
+    detail: "A tinted square (level 23) with `text` (up to two letters) or an `icon`, its `tone` and `size`; ink and an outline in Daylight. `label` when it stands for something alone.",
+    code: `<div className="pa-actions">
+  <Mark text="P" tone="accent" />
+  <Mark icon="folder" tone="success" />
+  <Mark text="JV" tone="info" size="lg" />
+</div>` },
   { name: "Figure", group: "Showing things",
     what: "A figure that matters, with its name: a count, a total.",
-    use: "The few numbers at the head of a dashboard (in progress, overdue, budget). Several side by side go in a `pa-grid`; `note` is a quiet line under the figure.",
-    instead: "Never a font size of your own for a big number. Rows of things are a `List`.",
-    detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (a number or words, drawn large in the display face with figures that line up), `note` a quiet line under it. It stands apart as a card does; several go side by side in a `pa-grid`.",
-    code: `<div className="pa-grid">
-  <Figure label="In progress" value={2} />
-  <Figure label="Overdue" value={1} note="Seed swap poster" />
-  <Figure label="Budget" value="4,500" />
-</div>` },
+    use: "One figure to stand out, in a card or a record's detail. `note` is a quiet line under it.",
+    instead: "Never a font size of your own for a big number. Several at a screen's head are a `StatGrid`.",
+    detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (drawn large in the display face, figures lined up), `note` a quiet line under it. Several at a screen's head are a `StatGrid`.",
+    code: `<Figure label="Budget remaining" value="4,500" note="Q4 garden fund" />` },
   { name: "Tag", group: "Showing things",
-    what: "A status as a word in a quiet box.",
-    use: "A record's state beside its name (Active, Paused, Done): in a row's `meta` or `aside`, or in a `Row`. `wants` marks the one that wants the person (Overdue).",
-    instead: "Never a coloured pill, and never colour alone: the word says it. Something new is a row's `badge`.",
-    detail: "A status as a word in a quiet box (level 12): the word is its children. `wants` draws it in the colour of what to do next (`--primary`, the accent's solid fill; terracotta by default), for the one that wants the person. It is never colour alone.",
-    code: `<List label="Clients" rows={[
-  { key: "1", title: "Dana Whitlow", meta: <Tag>Active</Tag>, aside: "Fri" },
-  { key: "2", title: "Priya Raman", meta: <Tag>Paused</Tag>, aside: "Oct 30" },
-  { key: "3", title: "Seed swap poster", meta: <Tag wants>Overdue</Tag>, aside: "Sat" },
-]} />` },
+    what: "A status as a word in a small tinted box.",
+    use: "A record's state beside its name (Active, Paused, Overdue). `tone` tints it; `wants` marks the one that wants the person.",
+    instead: "Never colour alone: the word says it. Something new is a row's `badge`.",
+    detail: "A status as a word (level 12; `tone` 23): `tone` tints it (`success`, `warning`, `danger`, `info`, `accent`; ink and an outline in Daylight), `wants` draws it in the colour of what to do next. The word always says it.",
+    code: `<div className="pa-actions">
+  <Tag tone="success">Active</Tag>
+  <Tag tone="warning">Pending</Tag>
+  <Tag tone="danger">Overdue</Tag>
+  <Tag tone="info">Draft</Tag>
+  <Tag>Paused</Tag>
+</div>` },
   { name: "Meter", group: "Showing things",
     what: "How far along, as a bar.",
     use: "Progress toward one number: 3 of 5 this week, 212 of 502 pages. `label` is what a screen reader says; say the numbers in words beside it too.",
@@ -154,10 +191,10 @@ export const CATALOGUE: readonly Entry[] = [
 </Card>` },
   { name: "Row", group: "Showing things",
     what: "Things on one line, apart, wrapping when there is no room.",
-    use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet`: the small quiet text, as a line under a title.",
-    instead: "Never a flex box of your own. Buttons side by side are `pa-actions`; rows of things are a `List`.",
+    use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet`: small quiet text.",
+    instead: "Buttons side by side are `pa-actions`; rows of things are a `List`; a list beside its record is a `Split`.",
     detail: "Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.",
-    code: `<Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>
+    code: `<Row><strong>The Overstory</strong><Tag tone="accent">Reading</Tag></Row>
 <Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>` },
 
   // ── taking words ──
@@ -194,15 +231,33 @@ export const CATALOGUE: readonly Entry[] = [
   // ── actions ──
   { name: "Button", group: "Actions",
     what: "A button in the app's look.",
-    use: "`primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card.",
+    use: "`primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card; `icon` before its word.",
     instead: "Never a raw button element, and never a colour of your own on one. Side by side, they go in a `pa-actions` row.",
-    detail: "A button in the app's look: `primary` (the one main action), `plain` (the default) or `quiet`.",
+    detail: "A button in the app's look: `primary` (the one main action), `plain` (the default) or `quiet`; `icon` (level 23) before its word.",
     code: `<div className="pa-actions">
-  <Button kind="primary" onClick={() => toast("Saved")}>Save</Button>
-  <Button>Later</Button>
+  <Button kind="primary" icon="plus" onClick={() => toast("Saved")}>New</Button>
+  <Button icon="share">Share</Button>
   <Button kind="quiet">Cancel</Button>
   <Button small>Small</Button>
 </div>` },
+  { name: "Switch", group: "Actions",
+    what: "On or off, for one setting.",
+    use: "A yes or no that takes effect at once: a setting, a drawer's option. `says` adds a line.",
+    instead: "Never a checkbox of your own. One of a few is a `Choice` or a `ChipGroup`.",
+    setup: `const [speakers, setSpeakers] = useState(true);`,
+    detail: "On or off (level 23): `checked`, `onChange(next)`, `label` and `says` for a row of its own, or `id` for a label elsewhere (as `Fields` does). A screen reader hears a switch.",
+    code: `<Switch checked={speakers} onChange={setSpeakers} label="Identify speakers" says="Separates voices in recordings." />` },
+  { name: "ChipGroup", group: "Actions",
+    what: "Words to pick from, in a row of small pills: one, or several.",
+    use: "A filter, a note's type, tags. `multiple` picks several; `wrap={false}` keeps one line.",
+    instead: "Places in a screen are `Tabs`; two to four options with a line each are a `Choice`.",
+    setup: `const [kind, setKind] = useState("book");`,
+    detail: "Words to pick from (level 23): one by default, several with `multiple` (`value` is then a list). An option is `{ value, label, icon?, count?, disabled? }`; `wrap={false}` keeps one line.",
+    code: `<ChipGroup label="Note type" value={kind} onChange={setKind} options={[
+  { value: "note", label: "Note", icon: "file-text" },
+  { value: "book", label: "Book", icon: "book-open", count: 4 },
+  { value: "journal", label: "Journal", icon: "calendar" },
+]} />` },
   { name: "toast", group: "Actions",
     what: "A short word after an action, rising at the foot of the screen and gone by itself.",
     use: "Saying what a tap did: \"Saved\", \"Not sent: offline\". With `{ error: true }` for what failed after an action.",
@@ -236,10 +291,10 @@ export const CATALOGUE: readonly Entry[] = [
 
   // ── states ──
   { name: "Empty", group: "States",
-    what: "What shows when there is nothing yet: a sprig and a line.",
+    what: "What shows when there is nothing yet: a sprig, or an `icon`, and a line.",
     use: "An empty list. Say what to do next, in the person's words.",
-    detail: "What shows when there is nothing yet: a sprig and a line.",
-    code: `<Empty>No books yet. Add one above, or ask your AI.</Empty>` },
+    detail: "What shows when there is nothing yet: a sprig and a line, or `icon` (level 23) in the sprig's place.",
+    code: `<Empty icon="book-open">No books yet. Add one above, or ask your AI.</Empty>` },
   { name: "Loading", group: "States",
     what: "The quiet line while something is read.",
     use: "While the first read is on its way. It shows only after 300 ms, so a quick read never flashes it.",
@@ -385,7 +440,7 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />` },
 ];
 
-/** The class names an applet lays things out with, with no CSS of its own. Each is a rule in parts.css. */
+/** The class names an applet lays things out with. Each is a rule in parts.css. */
 export const LAYOUT: readonly { name: string; what: string; code: string }[] = [
   { name: "pa-actions", what: "Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's.",
     code: `<div className="pa-actions"><Button kind="primary">Save</Button><Button kind="quiet">Cancel</Button></div>` },

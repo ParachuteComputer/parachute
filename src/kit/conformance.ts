@@ -21,7 +21,7 @@ export const RULES: readonly Rule[] = [
       String.raw`\.get(?:FullYear|Month|Date|Day|Hours|Minutes|Seconds)\s*\(\s*\)`, String.raw`\.toISOString\s*\(\s*\)\s*\.\s*(?:slice|substring|substr)\s*\(`,
     ].join("|")) },
   // the look: the theme's tokens and the type scale, never a value of its own
-  { id: "colors", what: "a colour of its own", use: "the theme's colours: var(--bg), var(--surface), var(--text), var(--muted), var(--line), var(--accent), var(--danger)",
+  { id: "colors", what: "a colour of its own", use: "the theme's colours: var(--bg), var(--surface), var(--text), var(--muted), var(--line), var(--accent), var(--danger); a status's colour is a part's tone (Tag, Mark, StatGrid)",
     test: new RegExp([
       // a hex or a named colour in the value of a property that takes one (border: 1px solid #ccc), in CSS or a style
       // object; an SVG's fill or stroke; or a colour's function
@@ -65,9 +65,9 @@ export const RULES: readonly Rule[] = [
     test: /\brole\s*=\s*\{?\s*["']alert["']|className\s*=\s*\{?[^}>]*["'`](?:[\w-]+\s+)*(?:err|error)\b/ },
   { id: "status", what: "its own status line", use: "Said (what a tap just did, where it stands), toast (after an action that leaves), Loading (while reading)", test: /\brole\s*=\s*\{?\s*["']status["']|\baria-live\b/ },
   // forms, search, buttons
-  { id: "forms", what: "an input of its own", use: "Field (a line), Write (a box to write in, and its action), Search, Choice (one of two to four)", test: /<(?:input|textarea|select)[\s>/]/ },
+  { id: "forms", what: "an input of its own", use: "Field (a line), Write (a box to write in, and its action), Search, Choice, Switch (a toggle), ChipGroup (filters/tags)", test: /<(?:input|textarea|select)[\s>/]/ },
   { id: "search", what: "its own search box", use: "Search", test: /type\s*=\s*["']search["']/ },
-  { id: "buttons", what: "a button of its own", use: "Button (primary, plain, quiet; small), a List row's onPress", test: /<button[\s>]|border-radius\s*:\s*999px/ },
+  { id: "buttons", what: "a button of its own", use: "Button (primary, plain, quiet; small, icon), ChipGroup, Switch, var(--radius-pill), or a List row's onPress", test: /<button[\s>]|border-radius\s*:\s*999px/ },
   // voice
   { id: "voice", what: "the recorder called itself", use: "Record (the app's own recorder)", test: /\bvoice\s*\.\s*record\s*\(|\bgetUserMedia\b|\bMediaRecorder\b/ },
   { id: "transcripts", what: "the hub's transcript marker handled itself", use: "voiceNote and useTranscripts", test: /_Transcript pending\._/ },

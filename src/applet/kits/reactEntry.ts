@@ -10,6 +10,8 @@ import { useTheme } from "../../kit/useTheme";
 import { Drawer } from "../../kit/drawer";
 import { Link, Linked, link } from "../../kit/links";
 import { Figure, Meter, Row, Tag } from "../../kit/parts-figures";
+import { Icon } from "../../kit/icons";
+import { ChipGroup, Mark, Split, StatGrid, Switch } from "../../kit/parts-v2";
 import { settings, useSettings } from "../../kit/settings";
 import { useQueued } from "../../kit/queued";
 import { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../../kit/attachments";
@@ -21,4 +23,4 @@ function Note() {
 function Markdown() {
   throw new Error("Markdown isn't loaded here: import it by name (import { Markdown } from \"parachute\")");
 }
-setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Markdown, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Markdown, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, Icon, StatGrid, Switch, ChipGroup, Split, Mark, settings, useSettings, useQueued, Attachments, Attachment, Gallery, Player, Attach, useAttachments });
