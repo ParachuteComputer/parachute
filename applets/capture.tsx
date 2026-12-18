@@ -15,7 +15,7 @@ import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscrip
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
-  inModeFolder, resolveFolderTemplate, resolveModeLabels, resolveModes, serializeMode, slugOf, starterModesFor, Title, typeInTagsError,
+  inModeFolder, RESERVED_TYPE, resolveFolderTemplate, resolveModeLabels, resolveModes, serializeMode, slugOf, starterModesFor, Title, typeInTagsError,
 } from "./modes";
 
 export { folderOf };
@@ -81,7 +81,7 @@ const metaOf = (r: Rec, text: string) => {
 };
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const filePart = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !/^(applet|component|view|capture|parachute|recording$)/.test(t.name)).map((t) => t.name);
+const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !RESERVED_TYPE.test(t.name)).map((t) => t.name);
 const vaultTypeNames = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && typeof t.name === "string" && t.name.length > 0).map((t) => t.name);
 
 export default function Capture() {
@@ -101,9 +101,21 @@ export default function Capture() {
   const [types, setTypes] = useState<string[]>([]);
   const [vaultTypes, setVaultTypes] = useState<string[]>([]);
   const vaultTypesRef = useRef<string[]>([]);
+  const learnedTypesRef = useRef<string[]>([]);
   const applyVaultTypes = (next: string[]) => {
     vaultTypesRef.current = next;
     setVaultTypes(next);
+  };
+  const mergeLearned = (names: string[]) => {
+    const out = [...names];
+    const seen = new Set(out.map((n) => n.toLowerCase()));
+    for (const learned of learnedTypesRef.current) {
+      if (!seen.has(learned.toLowerCase())) {
+        seen.add(learned.toLowerCase());
+        out.push(learned);
+      }
+    }
+    return out;
   };
   // its record written the first time with the four modes it starts with (not an empty list), so the person sees them;
   // a starter tag that is a type in this vault (`journal`) is written as its type when the types are known by then, and
@@ -153,7 +165,7 @@ export default function Capture() {
   }, []);
   const loadVaultTypes = (h: string) =>
     vaults.types(h).then((t: { name: string; kind: string }[]) => {
-      const names = vaultTypeNames(t);
+      const names = mergeLearned(vaultTypeNames(t));
       applyVaultTypes(names);
       setTypes(kept(t));
       return names;
@@ -162,13 +174,12 @@ export default function Capture() {
   /** Refreshes vault types and promotes any type name reported in a Core 0.9 `tag_kind` rejection. */
   const learnVaultTypes = async (h: string, promoted: string): Promise<string[]> => {
     if (promoted) {
-      const next = [...new Set([...vaultTypesRef.current, promoted])];
+      if (!learnedTypesRef.current.some((n) => n.toLowerCase() === promoted.toLowerCase())) {
+        learnedTypesRef.current = [...learnedTypesRef.current, promoted];
+      }
+      const next = mergeLearned(vaultTypesRef.current);
       applyVaultTypes(next);
-      void vaults.types(h).then((t: { name: string; kind: string }[]) => {
-        const merged = [...new Set([...vaultTypeNames(t), ...vaultTypesRef.current])];
-        applyVaultTypes(merged);
-        setTypes(kept(t));
-      }, () => {});
+      void loadVaultTypes(h);
       return next;
     }
     return await loadVaultTypes(h);
@@ -184,8 +195,7 @@ export default function Capture() {
       setHere(h.key);
       vaults.types(h.key).then((t: { name: string; kind: string }[]) => {
         if (!alive) return;
-        const merged = [...new Set([...vaultTypeNames(t), ...vaultTypesRef.current])];
-        applyVaultTypes(merged);
+        applyVaultTypes(mergeLearned(vaultTypeNames(t)));
         setTypes(kept(t));
       }, () => {});
     }, () => {});

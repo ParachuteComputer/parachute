@@ -809,4 +809,43 @@ describe("Capture types vs tags resolution (T-685)", () => {
     expect(journalMode?.type).toBeUndefined();
     expect(journalMode?.tags).toEqual(["journal"]);
   });
+
+  it("ModeEditorDrawer prevents a reserved vault type like recording from becoming a mode's type", async () => {
+    vaults.types.mockResolvedValue([
+      { name: "recording", kind: "type", count: 4, description: null, fields: {} },
+      { name: "journal", kind: "type", count: 1, description: null, fields: {} },
+    ]);
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: "+ Add mode" }));
+
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Voice Memos" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Memos/" } });
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "recording" } });
+
+    expect(within(addSheet).queryByText(/will be saved as a type/i)).toBeNull();
+    expect(await within(addSheet).findByText(/recording is reserved/i)).toBeTruthy();
+
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+    await waitFor(() => expect(toasts.some((t) => t.error && /recording is reserved/i.test(t.text))).toBe(true));
+    expect(recs.has("Parachute/Settings/Capture")).toBe(false);
+  });
+
+  it("ModeEditorDrawer keeps a person's own type that only starts like a reserved name (viewpoint) as the mode's type", async () => {
+    vaults.types.mockResolvedValue([{ name: "viewpoint", kind: "type", count: 1, description: null, fields: {} }]);
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: "+ Add mode" }));
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Views" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Views/" } });
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "viewpoint" } });
+    expect(await within(addSheet).findByText(/viewpoint is a type in this vault/i)).toBeTruthy();
+    expect(within(addSheet).queryByText(/reserved/i)).toBeNull();
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+    await waitFor(() => expect(((recs.get("Parachute/Settings/Capture")?.fields?.modes ?? []) as string[]).some((m) => m.startsWith("views | Views"))).toBe(true));
+  });
 });

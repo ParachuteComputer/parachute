@@ -47,6 +47,8 @@ export const DEFAULTS: Choices = {
 /** The types offered beside the vault's own when choosing an optional note type. */
 export const OFFERED = ["task", "book", "idea", "event"];
 export const NAME = /^[a-z][a-z0-9-]{0,40}$/;
+/** The app's own names, never a mode's type: exact, so a person's own `viewpoint` or `captured` stays theirs; `parachute…` as a prefix. */
+export const RESERVED_TYPE = /^(?:applet|component|view|capture|recording|parachute.*)$/i;
 export const TAG = /^[\p{L}\p{N}][\p{L}\p{N}_/-]{0,40}$/u;
 const RESERVED_ROOT = /^(applets|parachute|\.parachute|settings)$/i;
 const VALID_TOKEN = /\{(?:year|month|day|date)\}/g;
@@ -295,7 +297,7 @@ export function starterModeFor(m: CaptureMode, vaultTypes: readonly string[] = [
   const clean = serializeMode(m);
   if (!vaultTypes.length) return clean;
   const { types, tags } = resolveModeLabels(clean, vaultTypes);
-  const type = clean.type || types.find((t) => NAME.test(t)) || "";
+  const type = clean.type || types.find((t) => NAME.test(t) && !RESERVED_TYPE.test(t)) || "";
   const extraTypes = types.filter((t) => t.toLowerCase() !== type.toLowerCase());
   return serializeMode({ ...clean, type: type || undefined, tags: [...extraTypes, ...tags] });
 }
@@ -568,9 +570,15 @@ export function ModeEditorDrawer({
     if (trimmed && !vaultTypeMap.has(trimmed.toLowerCase())) vaultTypeMap.set(trimmed.toLowerCase(), trimmed);
   }
   const matchedVaultTypes: string[] = [];
+  const reservedVaultTypes: string[] = [];
   for (const t of parseTags(tagsText)) {
     const hit = vaultTypeMap.get(t.toLowerCase());
-    if (hit && !matchedVaultTypes.includes(hit)) matchedVaultTypes.push(hit);
+    if (!hit) continue;
+    if (RESERVED_TYPE.test(hit)) {
+      if (!reservedVaultTypes.includes(hit)) reservedVaultTypes.push(hit);
+    } else if (!matchedVaultTypes.includes(hit)) {
+      matchedVaultTypes.push(hit);
+    }
   }
 
   const submit = async () => {
@@ -586,6 +594,10 @@ export function ModeEditorDrawer({
     for (const tag of cleanTags) {
       const matched = vaultTypeMap.get(tag.toLowerCase());
       if (matched) {
+        if (RESERVED_TYPE.test(matched)) {
+          toast(`${matched} is reserved and can't be a mode's type.`, { error: true });
+          return;
+        }
         if (!nextType && NAME.test(matched)) nextType = matched;
         else if (nextType.toLowerCase() !== matched.toLowerCase() && !nextTags.some((x) => x.toLowerCase() === matched.toLowerCase())) nextTags.push(matched);
       } else if (nextType && tag.toLowerCase() === nextType.toLowerCase()) {
@@ -624,6 +636,13 @@ export function ModeEditorDrawer({
             {matchedVaultTypes.length === 1
               ? `${matchedVaultTypes[0]} is a type in this vault — it will be saved as a type.`
               : `${matchedVaultTypes.join(", ")} are types in this vault — they will be saved as types.`}
+          </p>
+        )}
+        {reservedVaultTypes.length > 0 && (
+          <p className="cap-mode-hint" role="note">
+            {reservedVaultTypes.length === 1
+              ? `${reservedVaultTypes[0]} is reserved and can't be a mode's type.`
+              : `${reservedVaultTypes.join(", ")} are reserved and can't be a mode's types.`}
           </p>
         )}
         {offered.length > 0 && (

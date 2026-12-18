@@ -174,7 +174,10 @@ const kit: Record<string, unknown> = {
   onOpen: vi.fn(() => () => {}),
   vault, vaults,
 };
-(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice, onQueued };
+const freshSubs = new Set<() => void>();
+const onFresh = (cb: () => void) => { freshSubs.add(cb); return () => { freshSubs.delete(cb); }; };
+const triggerRefresh = async () => { await act(async () => { for (const f of [...freshSubs]) f(); await Promise.resolve(); }); };
+(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice, onQueued, onFresh };
 
 /** Capture's module, and its own files (applets/capture/), loaded as the sealed frame loads them. */
 async function load(file: string): Promise<Record<string, unknown>> {
@@ -1140,6 +1143,47 @@ describe("Capture types vs tags resolution & Core 0.9 retry (T-685)", () => {
     });
 
     resolveTypes([{ name: "journal", kind: "type", count: 1, description: null, fields: {} }]);
+  });
+
+  it("keeps a type learned from a 422 refusal across a Refresh even if vaults.types() does not list it", async () => {
+    // Hub's /types never includes `journal` (e.g. hidden or stale), yet rejects `journal` in tags with 422
+    vaults.types.mockResolvedValue([{ name: "task", kind: "type", count: 1, description: null, fields: {} }]);
+    let rejects = 0;
+    vaults.create.mockImplementation(async (_key, o) => {
+      if (o.tags?.includes("journal")) {
+        rejects++;
+        throw Object.assign(
+          new Error(`"journal" is a type, and tags holds plain labels only: pass it as types: ["journal"].`),
+          { status: 422 },
+        );
+      }
+      return out(make(o));
+    });
+
+    render(<Capture />);
+    await settle();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Capture mode: Inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // First capture learns `journal` from the 422 refusal
+    await capture("First entry");
+    expect(rejects).toBe(1);
+
+    // Trigger Page onRefresh (calls loadVaultTypes)
+    const callsBefore = vaults.types.mock.calls.length;
+    await triggerRefresh();
+    await waitFor(() => expect(vaults.types.mock.calls.length).toBeGreaterThan(callsBefore));
+
+    // Second capture must still send `types: ["journal"]` immediately (no second 422 refusal!)
+    await capture("Second entry after refresh");
+    expect(rejects).toBe(1);
+    const today = when.stamp(new Date()).slice(0, 10);
+    const [y, m, d] = today.split("-");
+    const second = recs.get(`Journal/${y}/${m}-${d}/Second entry after refresh`)!;
+    expect(second.types).toEqual(["journal"]);
+    expect(second.tags).toEqual([]);
   });
 });
 void act;

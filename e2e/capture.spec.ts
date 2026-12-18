@@ -498,13 +498,17 @@ test("a voice note whose vault is out of reach (503) waits in the outbox and lan
 // T-685: a mode's tag that is a type in this vault (a morning `journal` on a vault where journal is a type) goes as a
 // type: the hub refuses a type among tags (422 tag_kind), and the morning entry was lost to it. The mode editor says so.
 test("a mode's tag that is a type in this vault is saved as its type, and the mode editor says it will be", async ({ page }) => {
+  test.skip((await door()) !== "records", "only a hub with the record door separates types from tags");
   const kind = `dawn${stamp}`;
   expect((await defineType(kind, { kind: "type" })).ok).toBe(true);
   const s = await createRec({ path: "Parachute/Settings/Capture", body: "# Capture settings", fields: { defaultMode: "inbox", modes: ["inbox | Inbox | Inbox/", `dawn | Dawn | Journal/ | #${kind} #morning`] } });
   made.add(s.id);
   const app = await open(page);
   await app.getByRole("button", { name: "Capture mode: Inbox" }).click();
-  await app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: /Dawn/ }).click();
+  const dawnBtn = app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: /Dawn/ });
+  await expect(dawnBtn).toContainText(kind);
+  await expect(dawnBtn).not.toContainText(`#${kind}`);
+  await dawnBtn.click();
   await expect(app.getByRole("button", { name: "Capture mode: Dawn" })).toBeVisible();
   await capture(page, `Sunrise over the ridge ${stamp}`);
   await expect(app.getByRole("status").filter({ hasText: "Saved to Dawn." })).toBeVisible();
