@@ -134,7 +134,7 @@ per action, the idle lock, and the grace. The web side never says which level ho
 
 **none** is the tap and a press on the shell's approval sheet (Rust refuses the approval until that press: KEYRING.md
 "Approving inside an applet"); **unlock** the device unlock (KEYRING.md "Unlock"); **passcode** this device's
-Parachute PIN, then the unlock. The Parachute PIN is a secret of the person's own, 6 digits or more, not the phone's
+Parachute PIN, then the unlock. The Parachute PIN is a secret of the person's own, 6 digits or more (or, chosen so, 6 or more letters and numbers), not the phone's
 screen lock, set in Settings → This device → Security, kept only as a slow hash tied to this device and checked
 natively (KEYRING.md "The Parachute PIN"). The level's word in `levels.json` and the record stays `passcode`.
 A passcode level on a device with no PIN is refused, never passed with the unlock alone. Every leveled action
@@ -144,7 +144,7 @@ asks it each time; no grace covers it.
 default, everything above) or **Parachute PIN**. With the PIN, every gate that would ask the device unlock asks the
 PIN instead, typed on Parachute's own sheet every time; `unlock` and `passcode` both mean the PIN alone, the device's
 screen lock is never asked and no grace is given. `none` stays the tap and the press. Switching to the PIN needs a
-PIN of 6 digits or more kept here, and asks it (then, from the unlock, the unlock too); switching back asks the PIN.
+PIN of 6 characters or more kept here, and asks it (then, from the unlock, the unlock too); switching back asks the PIN.
 It is kept in `confirm.json` beside `levels.json`, never in the record: the record says how careful, each device says
 with what. On screen the levels read "Tap only / Parachute PIN" in this mode.
 
@@ -264,7 +264,7 @@ lists); the gateway then adds one per event. A mail server reporting its own cou
 | Draft PR #50 | this note | closed 11-19, when #66 merged |
 | `security.approve` in a record, and "a passcode set here means approving code asks it" | `security.code` and the levels (a device that kept a passcode before keeps `code: passcode`) | now: `approve` is still read as `code` until no record says it (Uni to check Aaron's, then drop the alias) |
 | The passcode under Settings → Approving code | Settings → Security | now |
-| "Passcode" on screen, 4 digits, a plain salted hash, a minute's wait after five wrong | the Parachute PIN: 6 digits or more for a new or changed one, a hash keyed by a secret in the OS store, a wait that doubles (T-765 Phase 2) | now; a 4-digit passcode kept before still opens and is rehashed on its first right try, and Settings asks for a 6-digit one before the PIN can confirm alone; the wire names (`passcode`, `passcode.json`, `passcode_set`) stay |
+| "Passcode" on screen, 4 digits, a plain salted hash, a minute's wait after five wrong | the Parachute PIN: 6 to 32 digits, or 6 to 64 letters and numbers, for a new or changed one, a hash keyed by a secret in the OS store, a wait that doubles (T-765 Phase 2) | now; a 4-digit passcode kept before still opens and is rehashed on its first right try, and Settings asks for one of 6 or more before the PIN can confirm alone; the wire names (`passcode`, `passcode.json`, `passcode_set`) stay |
 | The grace ending when the app leaves the screen | ending when the screen goes off (Aaron, 11-18) | now |
 | `src/shell/appFloor.ts` (#73: a web-side, per-home floor for `security.approve`, raised by every setup record in the home) | the native levels (device-wide, raise-only, lowered only by a signed approval), raised by the app a device opens: a record of an app this device doesn't open raises nothing here | now (its `parachute.app.floor.v2` key is no longer read; #73 was in no release) |
 | The app record (`Parachute/Apps/<id>`, `parachute-app`, `fields.app`) and the settings note's `app` | the bundle record (`Parachute/Bundles/<id>`, `parachute-bundle`, `fields.bundle`) and `bundle` (Aaron, 11-20: the Parachute app is the app) | read until 2026-12-20; the app writes the names the vault already uses (an older record stays older; a new one is older until a record is under the newer), and the settings note says both `bundle` and `app` (`app` read first), so builds from before 11-20 keep working; `scripts/migrate-bundles.ts` moves them all once none runs |
