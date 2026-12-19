@@ -111,6 +111,7 @@
 .rn-link-btn { font-family: var(--rn-ui); font-size: 13px; background: none; border: 0; padding: 6px 2px; color: var(--rn-ink-2); text-decoration: underline; text-decoration-color: var(--rn-line-strong); text-underline-offset: .2em; cursor: pointer; min-height: 32px; }
 .rn-link-btn:disabled { text-decoration: none; cursor: default; }
 .rn-chip { font-family: var(--rn-ui); font-size: 12.5px; min-height: 30px; padding: 0 11px; border-radius: 999px; border: var(--rn-hair) solid var(--rn-line-strong); background: transparent; color: var(--rn-ink-2); cursor: pointer; }
+@media (pointer: coarse) { .rn-chip { min-height: 44px; } }
 .rn-chip[aria-pressed="true"] { background: var(--rn-ink); color: var(--rn-paper); border-color: var(--rn-ink); }
 .rn-seg { display: inline-flex; align-items: center; border: var(--rn-hair) solid var(--rn-line-strong); border-radius: 999px; padding: 2px; gap: 2px; }
 .rn-seg-btn { font-family: var(--rn-ui); font-size: 13.5px; min-width: 40px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--rn-ink-2); cursor: pointer; }

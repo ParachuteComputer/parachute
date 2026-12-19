@@ -395,6 +395,9 @@ select.pa-finput { appearance: auto; }
   :is(.pa-button, .pa-field-action, .pa-more) { position: relative; }
   :is(.pa-button, .pa-field-action, .pa-more)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
   .pa-tight :is(.pa-button, .pa-field-action, .pa-more)::after { inset: 0; }
+  /* no room to reach past: each is 44px itself (`.pa-quiet.pa-small` in the list lifts this over its own min-height) */
+  .pa-tight :is(.pa-button, .pa-field-action, .pa-more, .pa-button.pa-quiet.pa-small) { min-height: 44px; }
+  .pa-finput { min-height: 44px; }
   .pa-drawer-grip { height: 44px; }
   .pa-drawer-grip::before { margin: 20px auto; }
 }
@@ -471,8 +474,9 @@ select.pa-finput { appearance: auto; }
 /* Chips / Tags: pill radius + semantic tones (collapse cleanly to ink/outline in Daylight) */
 .pa-tag { display: inline-block; padding: 1px var(--s2, 8px); border: var(--border-w) solid var(--field-border); border-radius: var(--radius-pill); background: var(--fill); font: 500 var(--fs-label)/1.6 var(--sans);
   color: var(--ink-muted); white-space: nowrap; vertical-align: middle; }
-.pa-tag.pa-tag-wants { background: var(--tag-wants-bg); color: var(--tag-wants-ink); border-color: var(--field-border); font-weight: 600; }
-.pa-tag-accent { background: var(--accent-fill); color: var(--accent); border-color: var(--field-border); font-weight: 600; }
+/* the ink is the current row's, which each look holds at 4.5:1 on this fill (--tag-wants-ink is the accent: 3.9:1) */
+.pa-tag.pa-tag-wants { background: var(--tag-wants-bg); color: var(--current-ink, var(--tag-wants-ink)); border-color: var(--field-border); font-weight: 600; }
+.pa-tag-accent { background: var(--accent-fill); color: var(--accent-text, var(--accent)); border-color: var(--field-border); font-weight: 600; }
 .pa-tag-success { background: var(--success-fill, var(--pa-success-fill)); color: var(--success, var(--pa-success)); border-color: var(--field-border); font-weight: 600; }
 .pa-tag-warning { background: var(--warning-fill, var(--pa-warning-fill)); color: var(--warning, var(--pa-warning)); border-color: var(--field-border); font-weight: 600; }
 .pa-tag-danger { background: var(--danger-fill, var(--pa-danger-fill)); color: var(--danger); border-color: var(--field-border); font-weight: 600; }
@@ -602,6 +606,7 @@ select.pa-finput { appearance: auto; }
 .pa-chip:disabled { opacity: .5; cursor: default; }
 .pa-chip.pa-chip-on { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
 .pa-chip-count { font: 600 var(--fs-label)/1 var(--sans); font-variant-numeric: tabular-nums; opacity: .78; }
+.pa-chip.pa-chip-on .pa-chip-count { opacity: 1; } /* on the accent, faded is under 4.5:1 */
 @media (hover: hover) and (pointer: fine) {
   .pa-chip:hover:not(:disabled):not(.pa-chip-on) { background: var(--fill); border-color: var(--line-strong); }
 }

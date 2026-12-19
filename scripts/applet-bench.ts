@@ -1,7 +1,7 @@
 // The applet bench for an agent (docs/BENCH.md): render one applet file in the app's sealed frame, on a vault in
 // memory, across looks, screens and vaults, in headless Chromium, and say what broke.
 //   npm run bench -- <path/to/applet.tsx> [--manifest <path/to/manifest.json>] [--themes light,dark,daylight]
-//     [--viewports phone,daylight,desktop] [--states empty,sample,refused] [--shots <dir>] [--json] [--no-build]
+//     [--viewports phone,tablet,daylight,desktop] [--states empty,sample,refused] [--shots <dir>] [--json] [--no-build]
 // The record comes from --manifest, else <stem>.json beside the file, else a plain one (read, create and update in
 // Notes/). Its own files (./name, ./name.css) are read from the folder <stem>/ beside it, as scripts/check-applet.ts
 // reads them. Exit 0 when every cell is clean, 1 when any isn't, 2 when it couldn't run.
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { preview } from "vite";
-import { allCells, runCell, STATE_NAMES, THEME_NAMES, VIEWPORT_NAMES, type Cell, type CellResult } from "../bench/cells.ts";
+import { allCells, contextOptions, runCell, STATE_NAMES, THEME_NAMES, VIEWPORT_NAMES, type Cell, type CellResult } from "../bench/cells.ts";
 import { defaultManifest } from "../bench/names.ts";
 import type { BenchApplet } from "../bench/applets.ts";
 
@@ -115,7 +115,7 @@ async function main() {
     const worker = async () => {
       while (next < cells.length) {
         const k = next++, c: Cell = cells[k];
-        const context = await browser.newContext({ baseURL: `http://127.0.0.1:${port}/` });
+        const context = await browser.newContext({ baseURL: `http://127.0.0.1:${port}/`, ...contextOptions(c.viewport) });
         const page = await context.newPage();
         try {
           results[k] = await runCell(page, "custom", c, { applet, ...(shots ? { screenshot: join(resolve(shots), `${c.theme}-${c.viewport}-${c.state}.png`) } : {}) });
