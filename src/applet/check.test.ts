@@ -150,6 +150,15 @@ describe("checkAppletRecord", () => {
     expect(res.warnings.some((w) => w.includes('"Drawer"') && w.includes("level 4"))).toBe(true);
   });
 
+  it("warns for a newer member of an older call (when.until is level 24, when is level 1): an older app has no such function", async () => {
+    const body = (call: string) => `import { Page, when as w } from "parachute";\nexport default function Demo({ due }) { return <Page title={${call}} />; }\n`;
+    const at = async (call: string, needs?: number) => (await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, ...(needs ? { needs } : {}) }, body: body(call) })).warnings;
+    expect(await at("w.until(due)", 23)).toContain('"when.until" requires app level 24 (record needs 23): add "needs": 24 in fields');
+    expect((await at("w?.duration(due)")).some((x) => x.includes('"when.duration"'))).toBe(true);
+    expect(await at("w.until(due)", 24)).toEqual([]);
+    expect(await at("w.short(due)")).toEqual([]);
+  });
+
   it("an applet that imports yaml, itself or in a file of its own, needs level 16: an older app has no yaml", async () => {
     const body = `import { parse } from "yaml";\nexport default function Demo() { return <pre>{JSON.stringify(parse("a: 1"))}</pre>; }\n`;
     const bare = await checkAppletRecord({ ...VALID, body });

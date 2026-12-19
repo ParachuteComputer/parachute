@@ -95,7 +95,14 @@ type Row = { id: string; path?: string; updatedAt?: string; metadata?: Record<st
 /** Does the record already say this (the same code, the same outcome, the same words)? Then it isn't written again: an
  *  applet opened every day that keeps working writes nothing after its first run. */
 export const saysAlready = (had: Record<string, unknown> | undefined, now: Record<string, unknown>) =>
-  !!had && (["applet", "record", "status", "phase", "message", "code_hash"] as const).every((k) => (had[k] ?? null) === (now[k] ?? null));
+  !!had && (["applet", "record", "status", "phase", "message", "code_hash"] as const).every((k) => (had[k] ?? null) === (now[k] ?? null))
+  && layoutSays(had.layout) === layoutSays(now.layout);
+/** What of a layout is news: it scrolls sideways, how deep, a focal part (its height changes with every screen). */
+function layoutSays(l: unknown): string {
+  if (!l || typeof l !== "object") return "";
+  const x = l as Partial<Layout>;
+  return `${x.sideways === true}/${typeof x.depth === "number" ? x.depth : ""}/${x.focal === true}`;
+}
 /** Write the report: the one record at its path, changed in place, or made. Straight to the hub, never the outbox.
  *  Resolves to whether it wrote. */
 export async function writeReport(rec: VaultRecord, slug: string, rr: { fields: Record<string, unknown>; body: string }): Promise<boolean> {
@@ -123,7 +130,7 @@ export function createReporter(o: { write: (t: ReportTarget, r: FrameReport, at:
     report(t: ReportTarget, r: FrameReport): "written" | "not-here" | "same" | "too-soon" {
       if (!t.slug || !o.may(t.rec)) return "not-here";
       const key = `${t.rec.key}\u0000${t.slug}\u0000${t.record}`;
-      const sig = [t.codeHash, r.status, r.phase ?? "", r.message ?? ""].join("\u0000");
+      const sig = [t.codeHash, r.status, r.phase ?? "", r.message ?? "", layoutSays(r.layout)].join("\u0000");
       const was = last.get(key), at = now();
       if (was?.sig === sig) return "same";
       const when = was && was.code === t.codeHash ? was.at : {};

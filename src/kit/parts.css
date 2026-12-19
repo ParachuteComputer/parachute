@@ -711,7 +711,7 @@ select.pa-finput { appearance: auto; }
 .pa-lead-danger { background: var(--danger-fill, var(--pa-danger-fill)); }
 .pa-lead-info { background: var(--info-fill, var(--pa-info-fill)); }
 .pa-lead-neutral { background: var(--fill); }
-.pa-lead:not(.pa-lead-accent) .pa-lead-kicker { color: var(--ink); }
+.pa-lead:is(.pa-lead-success, .pa-lead-warning, .pa-lead-danger, .pa-lead-info, .pa-lead-neutral) .pa-lead-kicker { color: var(--ink); }
 :root[data-daylight="true"] .pa-lead { background: var(--surface); border: 2px solid var(--ink); }
 :root[data-daylight="true"] .pa-lead .pa-lead-kicker { color: var(--ink); }
 
@@ -791,9 +791,10 @@ select.pa-finput { appearance: auto; }
 .pa-meter-info .pa-meter-fill { background: var(--info, var(--pa-info)); }
 .pa-meter-past { position: absolute; top: 0; bottom: 0; width: 100%; transform-origin: 0 50%; background: repeating-linear-gradient(-45deg, var(--danger) 0 3px, var(--surface) 3px 6px); }
 .pa-meter-past:dir(rtl) { transform-origin: 100% 50%; }
-.pa-meter-limit { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
+.pa-meter-limit { position: absolute; top: 0; bottom: 0; width: 2px; margin-inline-start: -1px; background: var(--ink); }
+.pa-meter-over[data-past="all"] .pa-meter-fill { background: repeating-linear-gradient(-45deg, var(--danger) 0 3px, var(--surface) 3px 6px); }
 :root[data-daylight="true"] .pa-meter-marked .pa-meter-fill, :root[data-daylight="true"] .pa-meter[class*="pa-meter-"] .pa-meter-fill { background: var(--ink); }
-:root[data-daylight="true"] .pa-meter-past { background: repeating-linear-gradient(-45deg, var(--ink) 0 2px, var(--surface) 2px 5px); }
+:root[data-daylight="true"] .pa-meter-over[data-past="all"] .pa-meter-fill, :root[data-daylight="true"] .pa-meter-past { background: repeating-linear-gradient(-45deg, var(--ink) 0 2px, var(--surface) 2px 5px); }
 .pa-seg[data-many] { flex-wrap: wrap; }
 .pa-seg[data-many] > button { flex: 1 0 auto; min-width: 44px; }
 .pa-chips-field { margin: 0 0 var(--gap); }

@@ -58,6 +58,11 @@ describe("Card's and Empty's newer props", () => {
     expect(star).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledTimes(1);
     expect(card.querySelector(".pa-card-kicker")?.textContent).toBe("Richard Powers");
+    // a title that says nothing still leaves the button a name
+    const { getAllByRole } = render(<Card title="" onPress={open}>x</Card>);
+    expect(getAllByRole("button", { name: "Open" })).toHaveLength(1);
+    // an accent Lead's kicker is in the accent's text; a toned one's in ink
+    expect(css).not.toContain(".pa-lead:not(.pa-lead-accent)");
     expect(card.querySelector(".pa-card-foot")?.textContent).toBe("Page 212");
     expect(card.querySelector(".pa-card-go")?.getAttribute("aria-hidden")).toBe("true");
   });
@@ -100,13 +105,26 @@ describe("the newer props of List, Meter, Figure, Choice and ChipGroup", () => {
     const m = container.querySelector(".pa-meter")!;
     expect(m.className).toBe("pa-meter pa-meter-marked pa-meter-over");
     expect((m.querySelector(".pa-meter-fill") as HTMLElement).style.transform).toBe(`scaleX(${380 / 600})`);
-    expect((m.querySelector(".pa-meter-past") as HTMLElement).style.left).toBe(`${(380 / 600) * 100}%`);
+    // from the start of the line, as the fill grows (right to left as well)
+    expect((m.querySelector(".pa-meter-past") as HTMLElement).getAttribute("style")).toContain(`inset-inline-start: ${(380 / 600) * 100}%`);
+    expect(m.getAttribute("data-past")).toBe("part");
     expect(m.querySelector(".pa-meter-limit")).toBeTruthy();
     expect(m.getAttribute("aria-valuenow")).toBe("450");
     // under the limit: not over, the limit still marked
     const { container: c2 } = render(<Meter value={200} of={600} limit={380} tone="success" label="Fine" />);
     expect(c2.querySelector(".pa-meter")!.className).toBe("pa-meter pa-meter-success pa-meter-marked");
     expect(c2.querySelector(".pa-meter-past")).toBeNull();
+  });
+  it("a Meter over with no limit inside the bar draws its whole fill as over, in colour and in Daylight", () => {
+    for (const m of [<Meter value={7} of={5} over label="Over" />, <Meter value={700} of={600} limit={600} label="Over" />]) {
+      const { container } = render(m);
+      const el = container.querySelector(".pa-meter")!;
+      expect(el.className).toContain("pa-meter-over");
+      expect(el.getAttribute("data-past")).toBe("all");
+      expect(el.querySelector(".pa-meter-past")).toBeNull();
+    }
+    expect(css).toMatch(/\.pa-meter-over\[data-past="all"\] \.pa-meter-fill \{ background: repeating-linear-gradient/);
+    expect(css).toMatch(/:root\[data-daylight="true"\] \.pa-meter-over\[data-past="all"\] \.pa-meter-fill,/);
   });
   it("a plain Figure has no box of its own", () => {
     const { container } = render(<Figure plain label="This week" value="18 h" />);

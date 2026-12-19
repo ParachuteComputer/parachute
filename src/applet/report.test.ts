@@ -74,6 +74,14 @@ describe("createReporter", () => {
   const at = (code: string, slug = "notes"): ReportTarget => ({ rec, slug, codeHash: code, record: "r1" });
   beforeEach(() => { now = 1_000_000; wrote = []; fail = false; });
 
+  it("a run whose layout now scrolls sideways is news; one only taller isn't", () => {
+    const r = reporter(), L = { sideways: false, height: 900, depth: 1, focal: true };
+    expect(r.report(at("c1"), { ...OK, layout: L })).toBe("written");
+    expect(r.report(at("c1"), { ...OK, layout: { ...L, height: 2400 } })).toBe("same");
+    now += REPORT_EVERY_MS;
+    expect(r.report(at("c1"), { ...OK, layout: { ...L, sideways: true } })).toBe("written");
+  });
+
   it("writes a report, and never the same one twice", () => {
     const r = reporter();
     expect(r.report(at("c1"), err("boom"))).toBe("written");
@@ -138,6 +146,15 @@ describe("the record", () => {
     expect(saysAlready(fields, { ...fields, reported_at: "later", viewport: { w: 1, h: 1 } })).toBe(true);
     expect(saysAlready(fields, { ...fields, status: "ok", phase: null, message: null })).toBe(false);
     expect(saysAlready(undefined, fields)).toBe(false);
+  });
+
+  it("a layout that now scrolls sideways, goes deeper or loses its focal part is news; its height alone isn't", () => {
+    const L = { sideways: false, height: 900, depth: 1, focal: true };
+    const f = (l: typeof L) => reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, layout: l }, new Date(0), "Mac").fields;
+    expect(saysAlready(f(L), f({ ...L, height: 2400 }))).toBe(true);
+    expect(saysAlready(f(L), f({ ...L, sideways: true }))).toBe(false);
+    expect(saysAlready(f(L), f({ ...L, depth: 3 }))).toBe(false);
+    expect(saysAlready(f(L), f({ ...L, focal: false }))).toBe(false);
   });
 
   it("says how the screen was laid out, once it drew", () => {

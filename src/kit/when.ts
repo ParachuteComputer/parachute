@@ -122,6 +122,8 @@ function until(t: Moment, now = new Date()): string {
   const d = parse(t);
   if (!d) return "";
   const m = Math.floor((d.getTime() - now.getTime()) / 60_000);
+  // a day without a time ("2026-12-19", a due field) is said as a day: today is "Today", not hours since midnight
+  if (dateOnly(t)) return short(t, now);
   if (d.getTime() < now.getTime() - 60_000) return ago(d, now);
   if (m < 1) return "now";
   if (m < 60) return `in ${m}m`;
@@ -150,11 +152,12 @@ const nf = new Map<string, Intl.NumberFormat>();
 const n = (o: Intl.NumberFormatOptions) => { const k = JSON.stringify(o); let x = nf.get(k); if (!x) { x = new Intl.NumberFormat(undefined, o); nf.set(k, x); } return x; };
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 /** 1,204 · 3.5 (at most `digits` after the point, 1 by default). */
-function count(x: number, digits = 1): string { return finite(x) ? n({ maximumFractionDigits: Math.max(0, Math.min(6, digits)) }).format(x) : ""; }
+const places = (d: unknown, fallback: number, most: number) => (finite(d) ? Math.max(0, Math.min(most, Math.round(d))) : fallback);
+function count(x: number, digits = 1): string { return finite(x) ? n({ maximumFractionDigits: places(digits, 1, 6) }).format(x) : ""; }
 /** 1.2K · 3.4M: a figure short enough for a tile or an axis. */
 function compact(x: number): string { return finite(x) ? n({ notation: "compact", maximumFractionDigits: 1 }).format(x) : ""; }
 /** 42% from 0.42 (a share); `digits` after the point, 0 by default. */
-function percent(x: number, digits = 0): string { return finite(x) ? n({ style: "percent", maximumFractionDigits: Math.max(0, Math.min(4, digits)) }).format(x) : ""; }
+function percent(x: number, digits = 0): string { return finite(x) ? n({ style: "percent", maximumFractionDigits: places(digits, 0, 4) }).format(x) : ""; }
 /** $1,234.50 · €12.00: an amount in a currency (its ISO code: "USD", "EUR"); an unknown code is said as the code. */
 function money(x: number, currency: string): string {
   if (!finite(x)) return "";

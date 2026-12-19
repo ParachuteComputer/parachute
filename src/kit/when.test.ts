@@ -105,6 +105,9 @@ describe("when, level 24: a fixed day, a month, what is ahead, how long", () => 
     expect(when.until(at(20, 9, 0), now)).toBe("Tomorrow");
     expect(when.until(new Date(now.getTime() - 10 * 60_000), now)).toBe("10m");
     expect(when.until(null, now)).toBe("");
+    // a day alone (a due field) is said as a day: today is Today, not the hours since midnight
+    expect(when.until(when.ymd(now), now)).toBe("Today");
+    expect(when.until(when.ymd(at(20, 9, 0)), now)).toBe("Tomorrow");
   });
   it("duration says a length of time from milliseconds, its two largest units", () => {
     expect(when.duration(45_000)).toBe("45s");
@@ -131,5 +134,8 @@ describe("num (level 24): figures said one way", () => {
     expect(num.money(1234.5, "usd")).toMatch(/\$|US/);
     expect(num.money(5, "not a code")).toBe("5 NOT A CODE");
     for (const x of [NaN, Infinity, "3" as unknown as number, null as unknown as number]) { expect(num.count(x)).toBe(""); expect(num.money(x, "USD")).toBe(""); }
+    // places that aren't a number fall back to the default, never a RangeError
+    expect(num.count(3.14159, NaN)).toMatch(/^3\D1$/);
+    expect(num.percent(0.425, "2" as unknown as number)).toMatch(/^43\s?%$/);
   });
 });

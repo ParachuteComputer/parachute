@@ -55,11 +55,13 @@ export function Meter({ value, of, label, tone, limit, over }: { value: number; 
   const cls = ["pa-meter", tone && tone !== "neutral" && `pa-meter-${tone}`, (lim !== null || isOver) && "pa-meter-marked", isOver && "pa-meter-over"].filter(Boolean).join(" ");
   // over: the fill stops at the limit and the part past it is drawn apart (hatched), so it reads without colour
   const upTo = isOver && lim !== null ? Math.min(part, lim) : part;
+  // over with no limit inside the bar (none given, or at its end): the whole fill is drawn as over
+  const past = isOver && lim !== null && part > lim;
   return (
-    <div className={cls} role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
+    <div className={cls} data-past={isOver ? (past ? "part" : "all") : undefined} role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
       <span className="pa-meter-fill" style={{ transform: `scaleX(${upTo})` }} />
-      {isOver && lim !== null && part > lim && <span className="pa-meter-past" style={{ left: `${lim * 100}%`, transform: `scaleX(${part - lim})` }} />}
-      {lim !== null && <span className="pa-meter-limit" style={{ left: `${lim * 100}%` }} />}
+      {past && <span className="pa-meter-past" style={{ insetInlineStart: `${lim! * 100}%`, transform: `scaleX(${part - lim!})` }} />}
+      {lim !== null && <span className="pa-meter-limit" style={{ insetInlineStart: `${lim * 100}%` }} />}
     </div>
   );
 }

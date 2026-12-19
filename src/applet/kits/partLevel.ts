@@ -34,5 +34,8 @@ export const PART_LEVEL = {
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;
+/** A kit call's members newer than the call itself: `when` is level 1, `when.until` came at 24. A call of one is a
+ *  call of a function an older app doesn't have, so it stops the applet there (scripts/check-applet.ts asks for `needs`). */
+export const MEMBER_LEVEL: Readonly<Record<string, Readonly<Record<string, number>>>> = { when: { md: 24, month: 24, until: 24, duration: 24 } };
 export type PartName = keyof typeof PART_LEVEL;
 export const PART_NAMES = Object.keys(PART_LEVEL) as PartName[];
