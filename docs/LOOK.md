@@ -49,7 +49,8 @@ safety surfaces always use the three carried faces (Fraunces, Literata, Instrume
   `Parachute/Looks/Previous` (tagged `parachute-look`), then writes the kept look to `Parachute/Theme`. One tap on
   **Previous** under **Yours** (then **Keep**) restores the exact prior record.
 - **Proposing a look (for an AI or another device):** write a note at `Parachute/Looks/<Name>` tagged `parachute-look`
-  with the theme fields in `metadata.theme` (or flat theme keys). `Parachute/Looks/` is Tier 2 (no ordinary applet can
+  with the theme fields in `metadata.theme` (or flat theme keys), and its stylesheet, if any, in fenced `css` blocks in
+  its body ([THEME.md](THEME.md#the-stylesheet)): previewed with the look, and kept whole with it. `Parachute/Looks/` is Tier 2 (no ordinary applet can
   read or write it) and is never mistaken for the active `Parachute/Theme`. The app watches `parachute-look` live and
   surfaces new or updated looks on the foot line (*&lt;Author&gt; made a look: &lt;Name&gt; · Preview*) and under **Yours**.
 

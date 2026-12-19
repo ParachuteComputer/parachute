@@ -21,7 +21,8 @@ goes into a vault.
 The page's address says what to show:
 
 ```
-bench/?applet=<starter|capture|vault|parts|fixture:<name>|custom>&theme=<light|dark|daylight>&state=<empty|sample|refused>[&webview=old]
+bench/?applet=<starter|capture|vault|parts|fixture:<name>|custom>&theme=<light|dark|daylight>&state=<empty|sample|refused>[&webview=old][&sheet=<example|hostile>]
+bench/?sheets=<corpus|cascade>[&still=1]
 ```
 
 | | |
@@ -29,6 +30,8 @@ bench/?applet=<starter|capture|vault|parts|fixture:<name>|custom>&theme=<light|d
 | `theme` | Paper light, Paper dark, or Daylight (black on white, still) |
 | `state` | `empty`: no records. `sample`: notes, meetings, a recording, links, a picture. `refused`: reads answer 403 and writes 503 |
 | `webview=old` | the kit's sheets as a WebView older than Chromium 108 reads them (the Daylight DC-1: `e2e/oldwebview.ts`) |
+| `sheet` | a theme stylesheet kept on the device (`bench/sheets.ts`): `example`, the one in [THEME.md](THEME.md#the-stylesheet); `hostile`, every way out of `src/theme/sheet.cases.ts` in one. Not sent in Daylight, as in the app |
+| `sheets` | no applet: `corpus` puts every hostile sheet through the check and Chromium's own parser; `cascade` (with `still=1`, still) shows how Chromium orders the layers |
 
 A probe goes into the frame first. Once the frame has been still for a moment after it drew, the page's
 `window.__BENCH__` holds the verdict: `ready`, `mounted`, `errors` (compile errors, uncaught errors, rejected promises,
@@ -52,7 +55,10 @@ runs Starter, Capture, Vault and Parts × light, dark, Daylight × phone (390×8
 `webview=old`) and desktop (1440×900) × empty, sample, refused: 108 cells. Then the fixtures in `bench/fixtures/`,
 which must fail for the right reason: code that doesn't compile, an applet that throws when it draws, one that tries
 every way out of its frame (none of its requests may reach the network), one that scrolls sideways, and one with a bar
-pinned 56px short of the foot. A clean fixture passes as the control. About 1.5 minutes on 10 workers.
+pinned 56px short of the foot. A clean fixture passes as the control. Then the theme's stylesheet: every hostile sheet as
+Chromium reads the check's output (one `parachute.theme` layer, no import, no font face, no address), the layers' order
+and the guard as Chromium applies them, a hostile sheet kept on Parts (no request leaves, and the frame's policy has
+nothing to refuse), and the spec's example on Parts' cards, absent in Daylight. About 1.5 minutes on 10 workers.
 
 ## One applet, from the command line
 

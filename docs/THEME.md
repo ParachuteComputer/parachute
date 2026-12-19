@@ -25,6 +25,10 @@ controls):
 Beyond the dials, a theme can set **materials**: corners, borders, shadows, a gradient and texture for the page's
 ground, the type scale and motion times ([Materials](#materials)). They are values too, each held to its own grammar.
 
+And it can carry a **stylesheet**: real CSS, in fenced `css` blocks in the note's body ([The stylesheet](#the-stylesheet)).
+It restyles your notes' screens and your applets, never Settings, the bar or a card that asks you something, and it runs
+on a device only once you have previewed it and tapped **Keep** there.
+
 ## The note
 
 `Parachute/Theme` in your home vault. On schema-34 vaults (`schema_version >= 34`), the record has type
@@ -64,7 +68,8 @@ ground, the type scale and motion times ([Materials](#materials)). They are valu
 
 Every key is optional. Anything omitted or malformed falls back to the built-in value, and legacy v1 theme notes
 (including deprecated `tokens` maps) migrate cleanly without errors via `fromV1()`. A color must be hex or
-`rgb()`/`hsl()`/`oklch()`/`oklab()` with plain numbers — nothing can load a URL or inject CSS.
+`rgb()`/`hsl()`/`oklch()`/`oklab()` with plain numbers — no field can load a URL or inject CSS. CSS goes in the
+note's body, as a stylesheet ([below](#the-stylesheet)).
 
 ## Materials
 
@@ -103,6 +108,45 @@ value outside them is the built-in one, and the rest stand. No grammar admits `u
 - **An older Parachute** ignores `materials`, and a tap in its Settings keeps the key as it is.
 - In Settings → Look three of them are dials: **Type** (Balanced, Crisp, Editorial: `type`), **Depth** (Flat, Soft, Lifted: `shadow`) and **Texture**.
 
+## The stylesheet
+
+Write CSS in the body of `Parachute/Theme`, in fenced `css` blocks. The app joins the blocks in order; the words around
+them are yours and are ignored. A body with no `css` block (today's one sentence) has no stylesheet.
+
+````markdown
+A warmer evening look. Cards lift; the launcher's groups get more air.
+
+```css
+.pa-card { box-shadow: 0 1px 0 var(--line), 0 18px 40px -22px rgb(0 0 0 / .35); }
+.launcher-group { margin-block: 14px; }
+@keyframes settle { from { transform: translateY(6px); opacity: .85; } }
+.pa-list li { animation: settle var(--t-state) var(--ease-out) both; }
+```
+````
+
+- **Where it runs:** in the frame (the launcher, a vault, a note, Open with) and on each applet's own screen. Never in
+  the app's own document: Settings, the bar, the PIN, the idle lock, the update line and every card that asks you
+  something are drawn without it. Not in an embed, not in an applet's section in Settings.
+- **When it runs:** on a device only after you preview it there and tap **Keep**, or while you preview it. A sheet
+  written into the note any other way (your AI, another device) waits: the line above the bar says *Your look has
+  changed* with **Preview**, and the device goes on drawing the look it kept, sheet and dials together. A sheet is
+  kept by its hash, on the device, so it holds offline and after a restart. **Off on this device** in Settings → Look
+  turns it off here until it changes. A kept sheet that was showing when the app stopped is off at the next start
+  until you keep it again.
+- **When it never runs:** in Daylight, and under **Built-in look here**.
+- **What it may do:** any CSS inside the frame: selectors, nesting, `@media`, `@supports`, `@container`, `@layer`,
+  `@keyframes`, `@property`, `@starting-style`, `@scope`. It wins over the kit and the frame's screens; an applet's own
+  CSS wins over it, unless it says `!important`. Inside a frame it answers for its own legibility: the AA clamp holds
+  for the dials and materials, not for what a stylesheet writes.
+- **What is cut:** anything that could load or send: `url()` (but a still `data:` image: JPEG, PNG, WebP or a plain
+  SVG), `image()`, `image-set()`, `src()`, `element()`, `@import`, `@font-face` (a look's fonts come as `faces`),
+  `@namespace`, `@page` and any other at-rule. A declaration holding one is cut, its neighbours stay. A sheet over
+  64 KB or 2,000 rules, or whose braces, brackets or strings don't close, is refused whole; Settings → Look says why.
+- **Still means still:** under reduce motion, an e-paper screen, a still theme or Daylight, nothing a stylesheet
+  animates moves, whatever it says.
+- **While a stylesheet runs, the frame asks first:** a link out, a write and a save from the frame confirm on the
+  app's own sheet, as for a frame from your vault.
+
 ## Changing it
 
 - **In the app:** Settings → Look. Five bundled Look tiles (**Paper**, **Ink**, **Studio**, **Gallery**, **Broadsheet**)
@@ -115,14 +159,27 @@ value outside them is the built-in one, and the rest stand. No grammar admits `u
 - **By your agent:** for a small dial change, read `Parachute/Theme` first and write back in the shape the vault uses —
   flat top-level `fields` on a schema-34 vault (`type: "parachute/theme"`), or nested `fields.theme` on an older vault —
   e.g. `{ "look": "ink", "accent": "sage", "density": "roomy" }`. To propose a whole new look without changing the
-  person's active theme, write a note at `Parachute/Looks/<Name>` tagged `parachute-look` (see [LOOK.md](LOOK.md)).
+  person's active theme, write a note at `Parachute/Looks/<Name>` tagged `parachute-look` (see [LOOK.md](LOOK.md)),
+  its stylesheet, if any, in its body.
 
 The app follows the note live over WebSocket and keeps the last copy locally so it opens in your look even offline.
 
 ## For your AI
 
-When the person asks to change how Parachute looks, read `Parachute/Theme` and update it directly — do not send them to
-Settings → Look to do it themselves.
+When the person asks to change how Parachute looks, do it yourself; do not send them to Settings → Look.
+
+- **A small change** ("make the accent sage", "roomier"): read `Parachute/Theme` and write the dial back. It applies at
+  once, on every device.
+- **A whole new look, or any CSS:** write a look of its own, `Parachute/Looks/<Name>`, tagged `parachute-look`, in the
+  theme's shape: its dials and materials in the fields, its stylesheet in fenced `css` blocks in the body. Writing it
+  changes nothing on screen: the app offers it on the line above the bar (*Claude made a look: <Name> · Preview*), and
+  the person previews it, compares it with theirs, and keeps it or not. Keep writes it into `Parachute/Theme`, and
+  saves the one before as `Parachute/Looks/Previous`.
+- **A stylesheet waits for Keep.** Written straight into `Parachute/Theme`, it does not run on any device until the
+  person previews and keeps it there. So propose it as a look.
+- **In the stylesheet,** change colours with the dials and write rules on the tokens (`var(--accent)`, `var(--surface)`).
+  Load nothing: an image is a `data:` URL of a still picture; there is no `@import` and no `@font-face`. Check it in
+  Light, Dark and Daylight (where it is off) before offering it.
 
 - **Match the vault's shape:** on a schema-34 vault (`parachute/theme`), write the keys directly at the top level of
   `fields`. On an older vault (`parachute-theme`), write them under `fields.theme`. Read the existing record first and
@@ -272,8 +329,14 @@ Text sizes come from one scale on `--size`: `--fs-display` (2.6×), `--fs-title`
 
 ## The order of styles
 
-Every applet's frame gets the look in four layers:
+Every frame (the frame's own, and each applet's) says the order first: `@layer parachute.guard, parachute.base,
+parachute.parts, parachute.app, parachute.theme;`. Then:
 1. **The tokens:** derived CSS variables on `:root`, the older names among them.
-2. **The base** (`@layer parachute.base`, `src/kit/base.css`).
-3. **The parts** (`@layer parachute.parts`, `src/kit/parts.css`).
-4. **The applet's own CSS** (unlayered, always winning over the kit).
+2. **The guard** (`@layer parachute.guard`, `src/kit/frameCss.ts`): one thing, still means still. Under the four asks
+   that make the app still, no animation or transition runs, none is scroll-driven and no scroll is smooth; its
+   `!important` wins over every other.
+3. **The base** (`@layer parachute.base`, `src/kit/base.css`).
+4. **The parts** (`@layer parachute.parts`, `src/kit/parts.css`).
+5. **The app's own screens** (`@layer parachute.app`).
+6. **Your stylesheet** (`@layer parachute.theme`, [The stylesheet](#the-stylesheet)): over the kit and the screens.
+7. **The applet's own CSS** (unlayered, winning over every layer, but where your stylesheet says `!important`).
