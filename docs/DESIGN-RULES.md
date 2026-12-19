@@ -21,8 +21,9 @@ can see in the code (advice: it never fails).
    rows do. A chart says its finding in words (`label`), and its series differ by more than hue.
 5. **Use the width.** On a computer, what belongs side by side is side by side (`Page wide` with `pa-aside`,
    `pa-cols`, `Split` or `Board`), never one stretched phone column. On a phone, one column, the action in reach.
-6. **Spend the accent once or twice:** the next thing to do (one `primary` button) and the one figure that matters. A
-   tone means a status, said in words too; never a gradient or a tone as decoration.
+6. **Spend the accent once or twice:** the next thing to do (one `primary` button; a `Drawer` is a screen of its own,
+   with its own one) and the one figure that matters. A tone means a status, said in words too; never a gradient or a
+   tone as decoration. Marks that aren't the point take `tone: "neutral"` (`Bars`, `Trend`, `Days`, `Month`, `Meter`).
 7. **Design the empty screen:** what this will become, and the one action that starts it (`Empty` with `title` and
    `action`), never only "Nothing yet". No made-up sample rows left in.
 
