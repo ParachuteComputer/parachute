@@ -749,7 +749,7 @@ export function StylesheetLine() {
         <span className="look-section-sub">{n.ok ? `${kb(n.bytes)} · ${n.rules} ${n.rules === 1 ? "rule" : "rules"}${n.cut ? ` · ${n.cut} cut` : ""}` : kb(n.bytes)}</span>
       </div>
       <p className="look-sheet-state" role="status">
-        {state}{n.ok && !builtIn && daylight && (st.kept || c.look === "kept") ? " Not sent in Daylight." : ""}
+        {state}{n.ok && !builtIn && daylight && c.ask !== "stopped" && (st.kept || c.look === "kept") ? " Not sent in Daylight." : ""}
         {n.ok && n.cut ? ` ${n.cut === 1 ? "One part was" : `${n.cut} parts were`} cut: a stylesheet can't load anything or import, so links, imports and fonts by address never run.` : ""}
       </p>
       <div className="look-sheet-actions">

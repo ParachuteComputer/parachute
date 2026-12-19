@@ -13,7 +13,7 @@ import { answerLinkOut, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed,
 import FrameHost from "./FrameHost";
 import FrameCard from "./FrameCard";
 import { readSettings } from "./homeSettings";
-import { readTheme } from "../theme/store";
+import { readTheme, sheetFrameShown } from "../theme/store";
 import { endAddToHomeManage } from "../applet/addToHome";
 
 type Code = { js: string; hash: string; from: "built-in" | "vault" };
@@ -60,6 +60,8 @@ export default function FrameArea({ shown }: { shown: boolean }) {
     addEventListener("pagehide", left);
     return () => { document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); frameHidden(hash); answerLinkOut(false); };
   }, [ready?.hash, ready?.from]);
+  // shown, the frame gets the stylesheet: a kept sheet's first session is marked while the area shows (theme/store.ts)
+  useEffect(() => (shown ? sheetFrameShown() : undefined), [shown]);
   if ("card" in choice && shown) return <FrameCard {...choice.card} />;
   if (!ready) return null;
   const vault = ready.from === "vault";

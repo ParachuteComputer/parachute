@@ -577,7 +577,9 @@ export function checkSheet(source: string): SheetCheck {
   try {
     body = walk(treeOf(tokenize(source)), w);
   } catch (e) {
-    // anything else is this check's own failure: the sheet is refused, never let through, and the app goes on
+    // anything else is this check's own failure: the sheet is refused, never let through, the app goes on, and the
+    // failure is said where a developer will see it
+    if (!(e instanceof Refused)) console.error("The stylesheet check failed:", e);
     return { ok: false, why: e instanceof Refused ? `It has ${e.message}.` : "It couldn't be read.", hash, bytes };
   }
   if (w.rules > SHEET_MAX_RULES) return { ok: false, why: `It has ${w.rules} rules; a stylesheet can have ${SHEET_MAX_RULES} at most.`, hash, bytes };

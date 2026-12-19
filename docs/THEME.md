@@ -142,7 +142,8 @@ A warmer evening look. Cards lift; the launcher's groups get more air.
   SVG), `image()`, `image-set()`, `src()`, `element()`, `@import`, `@font-face` (a look's fonts come as `faces`),
   `@namespace`, `@page` and any other at-rule. A declaration holding one is cut, its neighbours stay. A sheet over
   64 KB or 2,000 rules, nested more than 64 deep, or whose braces, brackets or strings don't close, is refused whole
-  and nothing asks about it; Settings → Look says why.
+  and nothing asks about it; Settings → Look says why. Keeping a look whose sheet is refused draws that look with no
+  sheet: the one kept on the device before goes.
 - **Still means still:** under reduce motion, an e-paper screen, a still theme or Daylight, nothing a stylesheet
   animates moves, whatever it says.
 - **While a stylesheet runs, the frame asks first:** a link out, a write and a save from the frame confirm on the

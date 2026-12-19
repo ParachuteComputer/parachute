@@ -370,7 +370,7 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
     let kept = undo("kept");
     // a sheet turned off while the Keep wrote isn't brought back
     if (kept && declined && kept.vault === declined.vault && kept.hash === declined.hash) kept = undefined;
-    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect") });
+    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect"), starting: undo("starting") });
     throw e;
   }
   // a preview started while Keep was writing is the person's newer choice: it stays
@@ -491,7 +491,8 @@ function bump() {
  *  the sheet showed, and the app went on. As the person's frame is marked (FrameArea.tsx), so quitting from a list or
  *  Settings never reads as a stop. */
 let sheetFramesShowing = 0;
-/** A frame that gets the stylesheet is on screen (an applet's own, Parts, the person's frame). Returns its leaving. */
+/** A screen whose frame gets the stylesheet is on screen (an applet's own, Parts, the frame's area): held by the screen,
+ *  not its frame, so a frame read again proves nothing. Returns its leaving. */
 export function sheetFrameShown(): () => void {
   sheetFramesShowing++;
   markRunningSheet();
