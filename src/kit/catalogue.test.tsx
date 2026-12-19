@@ -44,8 +44,8 @@ describe("the catalogue lists the kit", () => {
     // the type roles, each named
     for (const t of ["display", "title", "head", "lead", "body", "small", "label", "num"]) expect(css, t).toMatch(new RegExp(`\\.pa-t-${t} \\{`));
   });
-  it("five screens to start from (Kit v2.5, Slice 1a), each saying what it is for and what it is built from, from parts of the kit", () => {
-    expect(ARCHETYPES.map((a) => a.name)).toEqual(["Dashboard", "Tracker", "Collection", "Feed", "Form"]);
+  it("the eight screens to start from (Kit v2.5 §7.2; five in Slice 1a, Board, Record and Planner in 1b), each saying what it is for and what it is built from, from parts of the kit", () => {
+    expect(ARCHETYPES.map((a) => a.name)).toEqual(["Dashboard", "Tracker", "Board", "Collection", "Record", "Feed", "Planner", "Form"]);
     for (const a of ARCHETYPES) {
       expect(a.for.length, a.name).toBeGreaterThan(10);
       // the parts and classes it names (a prop or a call it names, `check` or `when.day`, is said in words)
@@ -197,11 +197,18 @@ describe("the app can draw it", () => {
     for (const a of ARCHETYPES) {
       const section = container.querySelector(`section[id="screen-${a.name}"]`);
       expect(section, `${a.name}: no section`).toBeTruthy();
-      expect(section!.querySelector(".parts-example")?.querySelector(".pa-lead, .pa-section, .pa-search, .pa-grid, .pa-empty"), `${a.name}: its skeleton drew nothing of the kit`).toBeTruthy();
+      expect(section!.querySelector(".parts-example")?.querySelector(".pa-lead, .pa-section, .pa-search, .pa-grid, .pa-empty, .pa-board, .pa-timeline, .pa-month"), `${a.name}: its skeleton drew nothing of the kit`).toBeTruthy();
     }
     expect(container.querySelector('section[id="screen-Dashboard"] .pa-lead .pa-ring[role="img"]'), "the Dashboard's Lead holds its Ring").toBeTruthy();
     expect(container.querySelector('section[id="screen-Dashboard"] .pa-bars .pa-bar-over'), "the Dashboard's Bars marks Groceries over its budget").toBeTruthy();
     expect(container.querySelector('section[id="screen-Collection"] .pa-card.pa-card-press button.pa-card-hit'), "the Collection's cards are one button each").toBeTruthy();
+    // level 25's screens draw their own part: the board's columns with a Move button per card, the record's history on
+    // its line, the planner's month as a grid with today in it
+    expect(container.querySelectorAll('section[id="screen-Board"] .pa-board-col').length, "the Board's three stages").toBe(3);
+    expect(container.querySelector('section[id="screen-Board"] .pa-board-card button.pa-board-move[aria-haspopup="dialog"]'), "each card can move").toBeTruthy();
+    expect(container.querySelectorAll('section[id="screen-Record"] .pa-split .pa-timeline .pa-timeline-item').length, "the Record's history").toBe(3);
+    expect(container.querySelector('section[id="screen-Planner"] .pa-month [role="grid"] [aria-current="date"]'), "the Planner's month shows today").toBeTruthy();
+    expect(container.querySelector('section[id="screen-Feed"] .pa-timeline'), "the Feed is a Timeline").toBeTruthy();
     // the person's own components, with the line that imports each (the shelf)
     await waitFor(() => expect(container.querySelector('section[id="yours"]')?.textContent).toContain('import SeedOrder from "component:seed-order";'));
     // an id that starts with a figure still gives a name that compiles

@@ -261,7 +261,7 @@ export function buildGuideTable(shapes = kitShapes()): string {
   const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g && isComponent(x)).map((x) => x.name)));
   return ["| Part | What it draws |", "|---|---|",
     ...CATALOGUE.map((e) => `| \`${signatureOf(e.name, shapes[e.name])}\` | ${cell(e.detail ?? e.what)}${isComponent(e) ? ` ([example](PARTS.md#${at[e.name]}))` : ""} |`),
-    `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout helpers on the theme's rhythm: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. Each with an example, and five screens built from the parts: [SCREENS.md](SCREENS.md). |`,
+    `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout helpers on the theme's rhythm: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. Each with an example, and eight screens built from the parts: [SCREENS.md](SCREENS.md). |`,
   ].join("\n");
 }
 
@@ -358,8 +358,9 @@ export function buildScreens(): string {
     "<!-- MADE FROM src/kit/catalogue.ts (LAYOUT, ARCHETYPES) by `npm run catalogue`. Don't edit this page: change the catalogue and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->",
     "",
     "How the [parts](PARTS.md) make a whole screen: the classes that lay them out, the type roles for markup of your own,",
-    "and five screens to start from. Why a screen is built this way: [DESIGN-RULES.md](DESIGN-RULES.md), \"Composition\".",
-    "Every class and part here is level 24: an applet that uses them says `\"needs\": 24`, or falls back.",
+    "and eight screens to start from. Why a screen is built this way: [DESIGN-RULES.md](DESIGN-RULES.md), \"Composition\".",
+    "Every class and part here is level 24, but `Trend`, `Board`, `Timeline` and `Month`, which are level 25: an applet that",
+    "uses them says `\"needs\"` with the highest level it uses (`25` with any of those four), or falls back.",
     "",
     "## Layout",
     "",

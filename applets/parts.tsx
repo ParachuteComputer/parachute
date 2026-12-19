@@ -4,7 +4,7 @@
 // this file is stale. The app shows it at Applets › Parts for building applets; it asks for nothing of the vault (the
 // app hands it the names of the person's own components in `ready`).
 import { type ReactNode, useEffect, useState } from "react";
-import { Bars, Button, Callout, Card, ChipGroup, Choice, Days, Drawer, Empty, Facts, Field, Fields, Figure, Icon, Lead, List, Loading, Mark, Markdown, Meter, Note, num, Page, Pages, Problem, ready, Record, Ring, Row, Said, Search, Section, Spark, Split, StatGrid, still, Switch, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
+import { Bars, Board, Button, Callout, Card, ChipGroup, Choice, Days, Drawer, Empty, Facts, Field, Fields, Figure, Icon, Lead, List, Loading, Mark, Markdown, Meter, Month, Note, num, Page, Pages, Problem, ready, Record, Ring, Row, Said, Search, Section, Spark, Split, StatGrid, still, Switch, Table, Tabs, Tag, Timeline, toast, Trend, useSaved, useTheme, when, Write } from "parachute";
 
 function TabsExample() {
   const [tab, setTab] = useState("reading");
@@ -39,6 +39,18 @@ function SplitExample() {
       <Split open={!!picked} onBack={() => setPicked(null)} empty={<Empty icon="file-text">Pick a note.</Empty>}
         list={<List label="Notes" rows={[{ key: "1", title: "Garden plan", current: picked === "1", onPress: () => setPicked("1") }]} />}
         detail={<Card title="Garden plan"><p>Plant rye and late kale.</p></Card>} />
+    </>
+  );
+}
+
+function BoardExample() {
+  const [where, setWhere] = useState<Record<string, string>>({ rye: "todo", kale: "doing", beans: "done" });
+  const jobs = [{ key: "rye", title: "Order rye", meta: "From the co-op" }, { key: "kale", title: "Sow late kale", tags: ["Garden"] }, { key: "beans", title: "Save the striped beans" }];
+  const column = (key: string, title: string) => ({ key, title, items: jobs.filter((j) => where[j.key] === key) });
+  return (
+    <>
+      <Board label="Garden jobs" onMove={(job, to) => setWhere({ ...where, [job]: to })}
+        columns={[column("todo", "To do"), column("doing", "Doing"), column("done", "Done")]} />
     </>
   );
 }
@@ -130,6 +142,30 @@ function DaysExample() {
   );
 }
 
+function TimelineExample() {
+  const hour = 3_600_000;
+  return (
+    <>
+      <Timeline label="The garden this week" items={[
+        { key: "3", at: Date.now() - 2 * hour, title: "Watered the beds", icon: "droplet" },
+        { key: "2", at: Date.now() - 26 * hour, title: "Frost overnight", meta: "Covered the kale", icon: "snowflake", tone: "warning" },
+        { key: "1", at: Date.now() - 30 * hour, title: "Planted the garlic", body: "Two rows along the fence." },
+      ]} />
+    </>
+  );
+}
+
+function MonthExample() {
+  const [day, setDay] = useState(when.ymd());
+  const [month, setMonth] = useState(day.slice(0, 7));
+  return (
+    <>
+      <Month label="Workouts" month={month} onMonth={setMonth} selected={day} onSelect={setDay}
+        counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />
+    </>
+  );
+}
+
 function IconExample() {
   return (
     <>
@@ -138,6 +174,10 @@ function IconExample() {
         <Icon name="folder-open" size={18} />
         <Icon name="calendar" size={18} />
         <Icon name="flame" size={18} />
+        <Icon name="wallet" size={18} />
+        <Icon name="footprints" size={18} />
+        <Icon name="plane" size={18} />
+        <Icon name="star-filled" size={18} />
       </div>
     </>
   );
@@ -233,6 +273,18 @@ function RingExample() {
   return (
     <>
       <Ring value={5} of={8} label="Water today: 5 of 8 glasses"><span className="pa-t-head">5</span><span className="pa-t-label">of 8</span></Ring>
+    </>
+  );
+}
+
+function TrendExample() {
+  return (
+    <>
+      <Trend label="Sleep is up to 7.5 hours, near the goal; last week was flat" table format={(n) => `${n} h`}
+        target={{ value: 8, label: "Goal: 8 hours" }} series={[
+        { name: "This week", points: [{ x: "Mon", y: 6.5 }, { x: "Tue", y: 7 }, { x: "Wed", y: 6 }, { x: "Thu", y: 7.5 }, { x: "Fri", y: 7.5 }] },
+        { name: "Last week", points: [{ x: "Mon", y: 6 }, { x: "Tue", y: 6.5 }, { x: "Wed", y: 6 }, { x: "Thu", y: 6.5 }, { x: "Fri", y: 6 }] },
+      ]} />
     </>
   );
 }
@@ -576,6 +628,38 @@ function TrackerScreen() {
   );
 }
 
+function BoardScreen() {
+  const [who, setWho] = useState("all");
+  const [open, setOpen] = useState<string | null>(null);
+  const [jobs, setJobs] = useState([
+    { key: "poster", title: "Seed swap poster", meta: "For Dec 28", stage: "doing", who: "me", tags: ["Print"] },
+    { key: "zine", title: "Cargo bike zine", meta: "Ines's idea", stage: "ideas", who: "ines", tags: [] as string[] },
+    { key: "signs", title: "Hall signage", meta: "Waiting on sizes", stage: "ideas", who: "me", tags: ["Print"] },
+    { key: "brand", title: "Fernhill shop rebrand", meta: "Sent Monday", stage: "done", who: "ines", tags: ["Client"] },
+  ]);
+  const stages = [{ key: "ideas", title: "Ideas" }, { key: "doing", title: "Doing", tone: "info" as const }, { key: "done", title: "Done", tone: "success" as const }];
+  const shown = jobs.filter((j) => who === "all" || j.who === who);
+  const job = jobs.find((j) => j.key === open);
+  return (
+    <>
+      <ChipGroup label="Whose" value={who} onChange={setWho} options={[
+        { value: "all", label: "Everyone", count: jobs.length },
+        { value: "me", label: "Mine" },
+        { value: "ines", label: "Ines's" },
+      ]} />
+      <Board label="Studio work by stage" onMove={(key, stage) => setJobs(jobs.map((j) => (j.key === key ? { ...j, stage } : j)))}
+        columns={stages.map((st) => ({ ...st, items: shown.filter((j) => j.stage === st.key).map((j) => ({ ...j, onPress: () => setOpen(j.key) })) }))} />
+      <Drawer open={!!job} onClose={() => setOpen(null)} title={job?.title}>
+        <Facts items={[
+          { label: "Stage", value: stages.find((st) => st.key === job?.stage)?.title },
+          { label: "Whose", value: job?.who === "me" ? "Mine" : "Ines's" },
+          { label: "Note", value: job?.meta },
+        ]} />
+      </Drawer>
+    </>
+  );
+}
+
 function CollectionScreen() {
   const [q, setQ] = useState("");
   const [shelf, setShelf] = useState("reading");
@@ -604,23 +688,93 @@ function CollectionScreen() {
   );
 }
 
+function RecordScreen() {
+  const [open, setOpen] = useState<string | null>("ines");
+  const day = 86_400_000;
+  const clients = [
+    { key: "ines", name: "Ines Marlow", what: "Garden co-op", since: "March 2024", next: when.ymd(Date.now() + 3 * day), notes: "Prefers mornings. Invoices **net 30**.\n\n- [ ] Send the spring quote" },
+    { key: "sam", name: "Sam Okafor", what: "Print shop", since: "June 2025", next: when.ymd(Date.now() + 18 * day), notes: "Wants proofs as PDF." },
+  ];
+  const c = clients.find((x) => x.key === open);
+  return (
+    <>
+      <Split open={!!c} onBack={() => setOpen(null)} empty={<Empty icon="user" title="Pick a client">Their notes, facts and history open here.</Empty>}
+        list={<List label="Clients" rows={clients.map((x) => ({ key: x.key, title: x.name, meta: x.what, current: x.key === open, onPress: () => setOpen(x.key) }))} />}
+        detail={c && (
+          <>
+            <Note path={`Clients/${c.name}`} body={c.notes} />
+            <Facts columns={3} items={[
+              { label: "Client since", value: c.since, icon: "calendar" },
+              { label: "Next call", value: when.until(c.next), icon: "phone" },
+              { label: "Works with", value: c.what, icon: "briefcase" },
+            ]} />
+            <Section title="History">
+              <Timeline label={`History with ${c.name}`} items={[
+                { key: "quote", at: when.ymd(Date.now() - 2 * day), title: "Sent the winter quote", icon: "send" },
+                { key: "call", at: when.ymd(Date.now() - 9 * day), title: "Call about the spring beds", meta: "40 minutes", icon: "phone" },
+                { key: "paid", at: when.ymd(Date.now() - 30 * day), title: "Invoice paid", icon: "receipt", tone: "success" },
+              ]} />
+            </Section>
+          </>
+        )} />
+    </>
+  );
+}
+
 function FeedScreen() {
   const [text, setText] = useState("");
   const hour = 3_600_000;
   const entries = [
-    { key: "3", at: Date.now() - 2 * hour, title: "Walked the long way home", body: "The light on the river." },
-    { key: "2", at: Date.now() - 26 * hour, title: "Seed swap", body: "Traded beans for kale." },
+    { key: "3", at: Date.now() - 2 * hour, title: "Walked the long way home", meta: "The light on the river." },
+    { key: "2", at: Date.now() - 26 * hour, title: "Seed swap", meta: "Traded beans for kale." },
     { key: "1", at: Date.now() - 30 * hour, title: "Fixed the gate" },
   ];
-  const days = [...new Set(entries.map((e) => when.day(e.at)))];
   return (
     <>
-      {days.map((d) => (
-        <Section key={d} title={d}>
-          <List rows={entries.filter((e) => when.day(e.at) === d).map((e) => ({ key: e.key, title: e.title, meta: e.body, aside: when.time(e.at), onPress: () => {} }))} />
-        </Section>
-      ))}
       <Write label="Write an entry" value={text} onChange={setText} onSend={() => setText("")} placeholder="What happened?" />
+      <Timeline label="Journal, newest first" items={entries.map((e) => ({ ...e, onPress: () => {} }))} />
+    </>
+  );
+}
+
+function PlannerScreen() {
+  const day = 86_400_000;
+  const on = (n: number) => when.ymd(Date.now() + n * day);
+  const [picked, setPicked] = useState(on(0));
+  const [month, setMonth] = useState(picked.slice(0, 7));
+  const plans = [
+    { key: "dentist", day: on(-2), title: "Book the dentist", late: true },
+    { key: "swap", day: on(0), title: "Seed swap", meta: "10 AM at the library" },
+    { key: "call", day: on(2), title: "Call Sam about the quote" },
+    { key: "garlic", day: on(5), title: "Plant the garlic", meta: "Before the frost" },
+  ];
+  const counts: Record<string, number> = {};
+  for (const p of plans) counts[p.day] = (counts[p.day] ?? 0) + 1;
+  const late = plans.filter((p) => p.late);
+  const ahead = plans.filter((p) => !p.late && p.day >= picked);
+  const show = (d: string) => { setPicked(d); setMonth(d.slice(0, 7)); };
+  return (
+    <>
+      {late.length > 0 && (
+        <Callout tone="warning" title="Late" action={{ label: "Show the day", onPress: () => show(late[0].day) }}>
+          {late[0].title} was for {when.day(late[0].day)}.
+        </Callout>
+      )}
+      <div className="pa-cols">
+        <div data-span="7">
+          <Month label="Plans by day" month={month} onMonth={setMonth} counts={counts} selected={picked} onSelect={setPicked}
+            marks={Object.fromEntries(late.map((p) => [p.day, "danger" as const]))} />
+        </div>
+        <div data-span="5">
+          <Section title={when.day(picked)} note="And what comes after">
+            {ahead.length ? (
+              <List rows={ahead.map((p) => ({ key: p.key, title: p.title, meta: p.meta, aside: when.until(p.day), onPress: () => show(p.day) }))} />
+            ) : (
+              <Empty icon="calendar" title="Nothing ahead" action={{ label: "Add a plan", onPress: () => {} }}>Plans you add show here by their day.</Empty>
+            )}
+          </Section>
+        </div>
+      </div>
     </>
   );
 }
@@ -669,6 +823,10 @@ const PARTS: Part[] = [
     code: "const [picked, setPicked] = useState<string | null>(\"1\");\n\n<Split open={!!picked} onBack={() => setPicked(null)} empty={<Empty icon=\"file-text\">Pick a note.</Empty>}\n  list={<List label=\"Notes\" rows={[{ key: \"1\", title: \"Garden plan\", current: picked === \"1\", onPress: () => setPicked(\"1\") }]} />}\n  detail={<Card title=\"Garden plan\"><p>Plant rye and late kale.</p></Card>} />",
     props: [["list","ReactNode"],["detail?","ReactNode"],["open","boolean"],["onBack?","() => void"],["backLabel?","string"],["empty?","ReactNode"],["ratio?","\"default\" | \"even\""],["className?","string"]],
     Example: SplitExample },
+  { name: "Board", group: "The screen", level: 25, what: "Stages of work as columns of cards: side by side on a computer, a column a screen on a phone.", use: "To do, doing, done; a pipeline; a reading list by shelf. `onMove(item, column)` lets a card move, by its Move button (a drawer of the columns) or Shift with an arrow key. A card's `onPress` opens it, in a `Drawer`.", instead: "Things of one kind in one list are a `List`; places to switch between are `Tabs`.", detail: "Columns of cards (level 25): `columns` is `[{ key, title, tone?, items }]`, a card `{ key, title, meta?, tags?, onPress? }` (`tags` words, each drawn as a `Tag`; `onPress` makes the whole card one button). Side by side from 960px (with `Page wide`); on a phone each column is 86% of the screen and snaps as it scrolls. With `onMove(itemKey, toColumn)` each card has a Move button that opens a `Drawer` of the columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and a screen reader hears where it went. No drag in this version. An empty column says so. Daylight: 2px rules between the columns.", why: "",
+    code: "const [where, setWhere] = useState<Record<string, string>>({ rye: \"todo\", kale: \"doing\", beans: \"done\" });\nconst jobs = [{ key: \"rye\", title: \"Order rye\", meta: \"From the co-op\" }, { key: \"kale\", title: \"Sow late kale\", tags: [\"Garden\"] }, { key: \"beans\", title: \"Save the striped beans\" }];\nconst column = (key: string, title: string) => ({ key, title, items: jobs.filter((j) => where[j.key] === key) });\n\n<Board label=\"Garden jobs\" onMove={(job, to) => setWhere({ ...where, [job]: to })}\n  columns={[column(\"todo\", \"To do\"), column(\"doing\", \"Doing\"), column(\"done\", \"Done\")]} />",
+    props: [["label","string"],["columns","readonly BoardColumn[]"],["onMove?","(itemKey: string, toColumn: string) => void"]],
+    Example: BoardExample },
   { name: "Section", group: "The screen", level: 24, what: "A titled group of the screen: the level between the page's title and a list's label.", use: "To group what belongs together under a heading, with a quiet `note` and an `aside` action (Add, See all). A box inside a box is almost always a Section instead.", instead: "Not a `Card` round every group: cards are for things that stand apart.", detail: "A titled group (level 24): `title` an <h2> at the head size (`display`: the display face), `note` a quiet line under it, `aside` an action or a count at its right, then its children.", why: "",
     code: "<Section title=\"This week\" note=\"3 of 5 days\" aside={<Button small kind=\"quiet\" icon=\"plus\">Add</Button>}>\n  <List rows={[{ key: \"1\", title: \"Stretch\", check: true, done: true }, { key: \"2\", title: \"Walk\", check: false }]} />\n</Section>",
     props: [["title","ReactNode"],["note?","ReactNode"],["aside?","ReactNode"],["display?","boolean"],["children?","ReactNode"]],
@@ -705,8 +863,16 @@ const PARTS: Part[] = [
     code: "<Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label=\"Stretching, last 4 weeks\" />",
     props: [["counts?","readonly number[]"],["times?","readonly (string | number | null | undefined)[]"],["days?","number"],["label?","string"],["inline?","boolean"]],
     Example: DaysExample },
-  { name: "Icon", group: "Showing things", level: 23, what: "A small line drawing from the app's own set: plus, search, folder, calendar, trash and fifty more.", use: "Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says.", instead: "Never an icon font or package of your own, nor an emoji for an action.", detail: "A line drawing from the app's set (level 23): `name` (an `IconName`), `size` in px (18), `strokeWidth` (1.5; Daylight draws 1.75), `label` when it stands alone.", why: "",
-    code: "<div className=\"pa-actions\">\n  <Icon name=\"sparkles\" size={18} />\n  <Icon name=\"folder-open\" size={18} />\n  <Icon name=\"calendar\" size={18} />\n  <Icon name=\"flame\" size={18} />\n</div>",
+  { name: "Timeline", group: "Showing things", level: 25, what: "What happened, in order, under a heading a day, on a line with a mark per item.", use: "A record's history, a log, a journal: an item is `{ key, at, title, meta?, icon?, tone?, body?, onPress? }`, given newest first (or oldest). Its time is written beside its title.", instead: "Rows to pick from are a `List`; a count a day is `Days` or `Month`.", detail: "A history (level 25): the items in the order given, under a heading a day (`when.day`: Today, Yesterday, a date), each with its time (none for a date alone), its `meta` and `body` under its title, and a mark on the line: its `icon`, or a dot, in its `tone` (say the status in its words too). `onPress` makes the whole item one button. In Daylight the marks are ink outlines on paper.", why: "",
+    code: "const hour = 3_600_000;\n\n<Timeline label=\"The garden this week\" items={[\n  { key: \"3\", at: Date.now() - 2 * hour, title: \"Watered the beds\", icon: \"droplet\" },\n  { key: \"2\", at: Date.now() - 26 * hour, title: \"Frost overnight\", meta: \"Covered the kale\", icon: \"snowflake\", tone: \"warning\" },\n  { key: \"1\", at: Date.now() - 30 * hour, title: \"Planted the garlic\", body: \"Two rows along the fence.\" },\n]} />",
+    props: [["label","string"],["items","readonly TimelineItem[]"]],
+    Example: TimelineExample },
+  { name: "Month", group: "Showing things", level: 25, what: "A month's days as a grid: a count a day as a dot and a figure, today outlined, a day to pick.", use: "Plans ahead, a habit's month, bookings. `onSelect(day)` picks a day (walked with the arrow keys too); `onMonth(month)` adds previous and next.", instead: "The last few weeks at a glance, not to pick from, are `Days`.", detail: "A month (level 25): `month` is `\"2026-12\"`, weeks start on Monday as `Days` does; `counts` a number a day (`{ \"2026-12-19\": 3 }`), drawn as a dot and the figure; `marks` a tone a day (say in words beside it what a mark means); today outlined; `selected` the day picked. With `onSelect(day)` each day is a button: the arrow keys walk the days and weeks, Home and End go to the week's ends, Enter or Space picks. `onMonth(month)` adds the previous and next month's buttons, and lets the keys (and Page Up, Page Down) walk on into them. Each day is 44px or more on a phone.", why: "",
+    code: "const [day, setDay] = useState(when.ymd());\nconst [month, setMonth] = useState(day.slice(0, 7));\n\n<Month label=\"Workouts\" month={month} onMonth={setMonth} selected={day} onSelect={setDay}\n  counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />",
+    props: [["month","string"],["counts?","Readonly<Record<string, number>>"],["marks?","Readonly<Record<string, Tone>>"],["selected?","string"],["onSelect?","(day: string) => void"],["onMonth?","(month: string) => void"],["label","string"]],
+    Example: MonthExample },
+  { name: "Icon", group: "Showing things", level: 23, what: "A small line drawing from the app's own set: actions (plus, search, trash) and things by domain (wallet, droplet, plane, sun, book, briefcase).", use: "Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says.", instead: "Never an icon font or package of your own, nor an emoji for an action.", detail: "A line drawing from the app's set (level 23): `name` (an `IconName`), `size` in px (18), `strokeWidth` (1.5; Daylight draws 1.75), `label` when it stands alone. Level 25 adds 85 by domain: money (`wallet`, `coins`, `receipt`, `piggy-bank`), health (`footprints`, `droplet`, `moon`, `heart-pulse`, `bed`), food (`utensils`, `coffee`, `chef-hat`), travel (`plane`, `map-pin`, `luggage`), weather (`sun`, `cloud-rain`, `snowflake`), media (`music`, `film`, `book`), people (`user`, `phone`, `gift`), work (`briefcase`, `kanban`, `target`, `flag`), home (`sofa`, `key`, `sprout`, `paw`), and `star-filled` and `heart-filled` for a rating; an older app draws nothing for them.", why: "",
+    code: "<div className=\"pa-actions\">\n  <Icon name=\"sparkles\" size={18} />\n  <Icon name=\"folder-open\" size={18} />\n  <Icon name=\"calendar\" size={18} />\n  <Icon name=\"flame\" size={18} />\n  <Icon name=\"wallet\" size={18} />\n  <Icon name=\"footprints\" size={18} />\n  <Icon name=\"plane\" size={18} />\n  <Icon name=\"star-filled\" size={18} />\n</div>",
     props: [["name","IconName"],["size?","number"],["strokeWidth?","number"],["label?","string"],["className?","string"]],
     Example: IconExample },
   { name: "StatGrid", group: "Showing things", level: 23, what: "A few figures that matter, side by side in one short strip, on a phone too.", use: "Two to four figures at the head of a screen (a streak, what is due). Each takes `icon`, `delta` (+3) and `tone`.", instead: "One large figure is a `Figure`; rows of things are a `List`.", detail: "A few figures in one strip (level 23): `items` is `[{ key?, label, value, delta?, icon?, tone? }]`, two or three across on a phone, up to four on a computer (`columns` sets it).", why: "",
@@ -745,6 +911,10 @@ const PARTS: Part[] = [
     code: "<Ring value={5} of={8} label=\"Water today: 5 of 8 glasses\"><span className=\"pa-t-head\">5</span><span className=\"pa-t-label\">of 8</span></Ring>",
     props: [["value","number"],["of","number"],["label","string"],["tone?","Tone"],["children?","ReactNode"]],
     Example: RingExample },
+  { name: "Trend", group: "Charts", level: 25, what: "Up to four lines over time, each its own dash and end mark, named at its end.", use: "How a few things went over weeks or months: sleep against a goal, this year against last. `label` says the finding; `target` a dashed line across; `area` shades under each line.", instead: "One line beside a figure is a `Spark`; values compared one by one are `Bars`.", detail: "Lines (level 25): `series` is `[{ name, points: [{ x, y }], tone? }]`, up to four, `x` a label or a number, oldest first. The first and last x are written under it, the lowest and highest y beside it (`format(n)` writes them), and each line is named at its end, with its own dash (solid, dashed, dotted, dash-dot) and end mark (a circle, a square, a diamond, a triangle), so Daylight and greyscale read every one. `area` shades under each line (not in Daylight); `target: { value, label }` draws a dashed line across, named under it. `label` says the finding in words; `table` adds the figures as a table for a screen reader. A series of one point is a mark, no line.", why: "",
+    code: "<Trend label=\"Sleep is up to 7.5 hours, near the goal; last week was flat\" table format={(n) => `${n} h`}\n  target={{ value: 8, label: \"Goal: 8 hours\" }} series={[\n  { name: \"This week\", points: [{ x: \"Mon\", y: 6.5 }, { x: \"Tue\", y: 7 }, { x: \"Wed\", y: 6 }, { x: \"Thu\", y: 7.5 }, { x: \"Fri\", y: 7.5 }] },\n  { name: \"Last week\", points: [{ x: \"Mon\", y: 6 }, { x: \"Tue\", y: 6.5 }, { x: \"Wed\", y: 6 }, { x: \"Thu\", y: 6.5 }, { x: \"Fri\", y: 6 }] },\n]} />",
+    props: [["series","readonly TrendSeries[]"],["label","string"],["area?","boolean"],["format?","(n: number) => string"],["table?","boolean"],["target?","{ value: number; label: string }"]],
+    Example: TrendExample },
   { name: "Field", group: "Taking words", level: 1, what: "One line to write on, with its one action.", use: "Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.", instead: "Never a raw input. Several values at once are `Fields`; more than a line is `Write`.", detail: "A line to write on, and one action (its button, or Enter): `onAction(text)` gets what was written. It keeps its own text unless `value` is given, and clears after the action unless `clearOnAction` is false. `secret` hides what is typed (a token) behind Show. `onAction` should catch its own errors and show them: a failed action leaves the text as it was.", why: "",
     code: "<Field label=\"Add a book\" placeholder=\"A title\" action=\"Add\" onAction={(title) => toast(`Added ${title}`)} />\n<Field label=\"Token\" secret action=\"Save\" onAction={() => toast(\"Saved\")} />",
     props: [["label","ReactNode"],["placeholder?","string"],["action?","string"],["onAction?","(text: string) => unknown"],["value?","string"],["onChange?","(text: string) => void"],["clearOnAction?","boolean"],["secret?","boolean"]],
@@ -899,8 +1069,11 @@ const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNo
 const SCREENS: { name: string; for: string; from: string; code: string; Example: () => ReactNode }[] = [
   { name: "Dashboard", for: "How am I doing: a budget, a week, a project.", from: "`Lead` with a `Ring`, a `StatGrid`, `Bars` in a `Section`, a short `List` of what needs you, side by side in `pa-cols`", code: "const spent = 1204, budget = 1500;\nconst byCategory = [\n  { label: \"Groceries\", value: 412, limit: 380 },\n  { label: \"Transport\", value: 96, limit: 150 },\n  { label: \"Eating out\", value: 140, limit: 200 },\n  { label: \"Home\", value: 556, limit: 770 },\n];\n\n<Page title=\"Budget\" wide>\n  <Lead kicker=\"December\" title=\"Spent so far\" value={num.money(spent, \"USD\")}\n    note={`${num.money(budget - spent, \"USD\")} left of ${num.money(budget, \"USD\")}, with 12 days to go.`}\n    media={<Ring value={spent} of={budget} label={`${num.percent(spent / budget)} of the month's budget spent`}><span className=\"pa-t-head\">{num.percent(spent / budget)}</span></Ring>}\n    actions={<Button kind=\"primary\" icon=\"plus\">Add a spend</Button>} />\n  <StatGrid label=\"This month\" items={[\n    { key: \"day\", label: \"A day\", value: num.money(64, \"USD\"), delta: \"8 less than November\" },\n    { key: \"big\", label: \"Biggest\", value: \"Home\" },\n    { key: \"over\", label: \"Over budget\", value: 1, tone: \"danger\" },\n  ]} />\n  <div className=\"pa-cols\">\n    <div data-span=\"7\">\n      <Section title=\"By category\" note=\"Against each one's budget\">\n        <Bars across table label=\"Groceries is over its budget; the rest are under\" format={(n) => num.money(n, \"USD\")} items={byCategory} />\n      </Section>\n    </div>\n    <div data-span=\"5\">\n      <Section title=\"Needs you\">\n        <List rows={[\n          { key: \"phone\", title: \"Phone bill\", meta: \"Was due Friday\", aside: num.money(45, \"USD\"), under: \"Late\" },\n          { key: \"dinner\", title: \"Split dinner with Sam\", aside: num.money(32, \"USD\") },\n        ]} />\n      </Section>\n    </div>\n  </div>\n</Page>", Example: DashboardScreen },
   { name: "Tracker", for: "Habits, a log, a streak: today's few things and how the weeks went.", from: "`Lead` with a `Ring`, today's rows with `check` and `done` in a `Section`, `Days` for the weeks", code: "const [done, setDone] = useState<Record<string, boolean>>({ stretch: true, read: true });\nconst habits = [\n  { key: \"stretch\", title: \"Stretch\", meta: \"12-day streak\" },\n  { key: \"water\", title: \"Eight glasses of water\" },\n  { key: \"read\", title: \"Read 20 pages\" },\n];\nconst count = habits.filter((h) => done[h.key]).length;\n\n<Page title=\"Habits\">\n  <Lead kicker={when.date(Date.now())} title=\"Done today\" value={`${count} of ${habits.length}`} note=\"A tick keeps a streak going.\"\n    media={<Ring value={count} of={habits.length} label={`Today: ${count} of ${habits.length} habits done`}><span className=\"pa-t-head\">{count}</span><span className=\"pa-t-label\">of {habits.length}</span></Ring>} />\n  <Section title=\"Habits\" aside={<Button small kind=\"quiet\" icon=\"plus\">Add</Button>}>\n    <List rows={habits.map((h) => ({ ...h, check: !!done[h.key], done: !!done[h.key], onPress: () => setDone({ ...done, [h.key]: !done[h.key] }) }))} />\n  </Section>\n  <Section title=\"Last four weeks\" note=\"A tile a day, deeper for more done\">\n    <Days label=\"Habits done a day\" counts={[1, 2, 3, 2, 0, 3, 3, 2, 1, 3, 3, 2, 2, 3, 1, 0, 2, 3, 3, 3, 2, 1, 3, 2, 3, 3, 2, 2]} />\n  </Section>\n</Page>", Example: TrackerScreen },
+  { name: "Board", for: "Stages of work: what is waiting, what is being done, what is done.", from: "a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts`", code: "const [who, setWho] = useState(\"all\");\nconst [open, setOpen] = useState<string | null>(null);\nconst [jobs, setJobs] = useState([\n  { key: \"poster\", title: \"Seed swap poster\", meta: \"For Dec 28\", stage: \"doing\", who: \"me\", tags: [\"Print\"] },\n  { key: \"zine\", title: \"Cargo bike zine\", meta: \"Ines's idea\", stage: \"ideas\", who: \"ines\", tags: [] as string[] },\n  { key: \"signs\", title: \"Hall signage\", meta: \"Waiting on sizes\", stage: \"ideas\", who: \"me\", tags: [\"Print\"] },\n  { key: \"brand\", title: \"Fernhill shop rebrand\", meta: \"Sent Monday\", stage: \"done\", who: \"ines\", tags: [\"Client\"] },\n]);\nconst stages = [{ key: \"ideas\", title: \"Ideas\" }, { key: \"doing\", title: \"Doing\", tone: \"info\" as const }, { key: \"done\", title: \"Done\", tone: \"success\" as const }];\nconst shown = jobs.filter((j) => who === \"all\" || j.who === who);\nconst job = jobs.find((j) => j.key === open);\n\n<Page title=\"Studio\" wide>\n  <ChipGroup label=\"Whose\" value={who} onChange={setWho} options={[\n    { value: \"all\", label: \"Everyone\", count: jobs.length },\n    { value: \"me\", label: \"Mine\" },\n    { value: \"ines\", label: \"Ines's\" },\n  ]} />\n  <Board label=\"Studio work by stage\" onMove={(key, stage) => setJobs(jobs.map((j) => (j.key === key ? { ...j, stage } : j)))}\n    columns={stages.map((st) => ({ ...st, items: shown.filter((j) => j.stage === st.key).map((j) => ({ ...j, onPress: () => setOpen(j.key) })) }))} />\n  <Drawer open={!!job} onClose={() => setOpen(null)} title={job?.title}>\n    <Facts items={[\n      { label: \"Stage\", value: stages.find((st) => st.key === job?.stage)?.title },\n      { label: \"Whose\", value: job?.who === \"me\" ? \"Mine\" : \"Ines's\" },\n      { label: \"Note\", value: job?.meta },\n    ]} />\n  </Drawer>\n</Page>", Example: BoardScreen },
   { name: "Collection", for: "Recipes, books, places: things to browse, find and open.", from: "`Search`, a `ChipGroup` of kinds, `Card`s with `onPress` (and `media` for a cover) in a `pa-grid`, an `Empty` with its first action", code: "const [q, setQ] = useState(\"\");\nconst [shelf, setShelf] = useState(\"reading\");\nconst books = [\n  { key: \"1\", title: \"The Overstory\", author: \"Richard Powers\", shelf: \"reading\", note: \"Page 212 of 502\" },\n  { key: \"2\", title: \"Piranesi\", author: \"Susanna Clarke\", shelf: \"reading\", note: \"Page 40 of 272\" },\n  { key: \"3\", title: \"Braiding Sweetgrass\", author: \"Robin Wall Kimmerer\", shelf: \"want\", note: \"From Ines\" },\n];\nconst shown = books.filter((b) => b.shelf === shelf && b.title.toLowerCase().includes(q.toLowerCase()));\n\n<Page title=\"Shelf\" wide>\n  <Search label=\"Search the shelf\" value={q} onChange={setQ} onSearch={setQ} />\n  <ChipGroup label=\"Shelf\" value={shelf} onChange={setShelf} options={[\n    { value: \"reading\", label: \"Reading\", count: 2 },\n    { value: \"want\", label: \"Want\", count: 1 },\n    { value: \"read\", label: \"Read\", count: 0 },\n  ]} />\n  {shown.length ? (\n    <div className=\"pa-grid\">\n      {shown.map((b) => <Card key={b.key} kicker={b.author} title={b.title} footer={b.note} onPress={() => {}} />)}\n    </div>\n  ) : (\n    <Empty icon=\"book-open\" title=\"Nothing on this shelf\" action={{ label: \"Add a book\", onPress: () => {} }}>Books you finish move here.</Empty>\n  )}\n</Page>", Example: CollectionScreen },
-  { name: "Feed", for: "A journal, a log, notes over time: the newest first, grouped by day, and a way to add one.", from: "a `Section` a day (`when.day`) with its `List`, `Write` to add (`dock` on a screen of its own)", code: "const [text, setText] = useState(\"\");\nconst hour = 3_600_000;\nconst entries = [\n  { key: \"3\", at: Date.now() - 2 * hour, title: \"Walked the long way home\", body: \"The light on the river.\" },\n  { key: \"2\", at: Date.now() - 26 * hour, title: \"Seed swap\", body: \"Traded beans for kale.\" },\n  { key: \"1\", at: Date.now() - 30 * hour, title: \"Fixed the gate\" },\n];\nconst days = [...new Set(entries.map((e) => when.day(e.at)))];\n\n<Page title=\"Journal\">\n  {days.map((d) => (\n    <Section key={d} title={d}>\n      <List rows={entries.filter((e) => when.day(e.at) === d).map((e) => ({ key: e.key, title: e.title, meta: e.body, aside: when.time(e.at), onPress: () => {} }))} />\n    </Section>\n  ))}\n  <Write label=\"Write an entry\" value={text} onChange={setText} onSend={() => setText(\"\")} placeholder=\"What happened?\" />\n</Page>", Example: FeedScreen },
+  { name: "Record", for: "One thing in full: a client, a plant, a trip. Its note, its facts, what happened.", from: "`Split`: a `List` of them, and the one open as its `Note` (its name and words), its `Facts` and a `Section` with its `Timeline`", code: "const [open, setOpen] = useState<string | null>(\"ines\");\nconst day = 86_400_000;\nconst clients = [\n  { key: \"ines\", name: \"Ines Marlow\", what: \"Garden co-op\", since: \"March 2024\", next: when.ymd(Date.now() + 3 * day), notes: \"Prefers mornings. Invoices **net 30**.\\n\\n- [ ] Send the spring quote\" },\n  { key: \"sam\", name: \"Sam Okafor\", what: \"Print shop\", since: \"June 2025\", next: when.ymd(Date.now() + 18 * day), notes: \"Wants proofs as PDF.\" },\n];\nconst c = clients.find((x) => x.key === open);\n\n<Page title=\"Clients\" wide>\n  <Split open={!!c} onBack={() => setOpen(null)} empty={<Empty icon=\"user\" title=\"Pick a client\">Their notes, facts and history open here.</Empty>}\n    list={<List label=\"Clients\" rows={clients.map((x) => ({ key: x.key, title: x.name, meta: x.what, current: x.key === open, onPress: () => setOpen(x.key) }))} />}\n    detail={c && (\n      <>\n        <Note path={`Clients/${c.name}`} body={c.notes} />\n        <Facts columns={3} items={[\n          { label: \"Client since\", value: c.since, icon: \"calendar\" },\n          { label: \"Next call\", value: when.until(c.next), icon: \"phone\" },\n          { label: \"Works with\", value: c.what, icon: \"briefcase\" },\n        ]} />\n        <Section title=\"History\">\n          <Timeline label={`History with ${c.name}`} items={[\n            { key: \"quote\", at: when.ymd(Date.now() - 2 * day), title: \"Sent the winter quote\", icon: \"send\" },\n            { key: \"call\", at: when.ymd(Date.now() - 9 * day), title: \"Call about the spring beds\", meta: \"40 minutes\", icon: \"phone\" },\n            { key: \"paid\", at: when.ymd(Date.now() - 30 * day), title: \"Invoice paid\", icon: \"receipt\", tone: \"success\" },\n          ]} />\n        </Section>\n      </>\n    )} />\n</Page>", Example: RecordScreen },
+  { name: "Feed", for: "A journal, a log, notes over time: the newest first, grouped by day, and a way to add one.", from: "`Write` to add one (`dock` on a screen of its own), then a `Timeline`, newest first, under a heading a day", code: "const [text, setText] = useState(\"\");\nconst hour = 3_600_000;\nconst entries = [\n  { key: \"3\", at: Date.now() - 2 * hour, title: \"Walked the long way home\", meta: \"The light on the river.\" },\n  { key: \"2\", at: Date.now() - 26 * hour, title: \"Seed swap\", meta: \"Traded beans for kale.\" },\n  { key: \"1\", at: Date.now() - 30 * hour, title: \"Fixed the gate\" },\n];\n\n<Page title=\"Journal\">\n  <Write label=\"Write an entry\" value={text} onChange={setText} onSend={() => setText(\"\")} placeholder=\"What happened?\" />\n  <Timeline label=\"Journal, newest first\" items={entries.map((e) => ({ ...e, onPress: () => {} }))} />\n</Page>", Example: FeedScreen },
+  { name: "Planner", for: "Dates ahead: what is on which day, and what is late.", from: "a `Callout` for what is late, the `Month` with a count a day, and an agenda `List` beside it, in `pa-cols`", code: "const day = 86_400_000;\nconst on = (n: number) => when.ymd(Date.now() + n * day);\nconst [picked, setPicked] = useState(on(0));\nconst [month, setMonth] = useState(picked.slice(0, 7));\nconst plans = [\n  { key: \"dentist\", day: on(-2), title: \"Book the dentist\", late: true },\n  { key: \"swap\", day: on(0), title: \"Seed swap\", meta: \"10 AM at the library\" },\n  { key: \"call\", day: on(2), title: \"Call Sam about the quote\" },\n  { key: \"garlic\", day: on(5), title: \"Plant the garlic\", meta: \"Before the frost\" },\n];\nconst counts: Record<string, number> = {};\nfor (const p of plans) counts[p.day] = (counts[p.day] ?? 0) + 1;\nconst late = plans.filter((p) => p.late);\nconst ahead = plans.filter((p) => !p.late && p.day >= picked);\nconst show = (d: string) => { setPicked(d); setMonth(d.slice(0, 7)); };\n\n<Page title=\"Plans\" wide>\n  {late.length > 0 && (\n    <Callout tone=\"warning\" title=\"Late\" action={{ label: \"Show the day\", onPress: () => show(late[0].day) }}>\n      {late[0].title} was for {when.day(late[0].day)}.\n    </Callout>\n  )}\n  <div className=\"pa-cols\">\n    <div data-span=\"7\">\n      <Month label=\"Plans by day\" month={month} onMonth={setMonth} counts={counts} selected={picked} onSelect={setPicked}\n        marks={Object.fromEntries(late.map((p) => [p.day, \"danger\" as const]))} />\n    </div>\n    <div data-span=\"5\">\n      <Section title={when.day(picked)} note=\"And what comes after\">\n        {ahead.length ? (\n          <List rows={ahead.map((p) => ({ key: p.key, title: p.title, meta: p.meta, aside: when.until(p.day), onPress: () => show(p.day) }))} />\n        ) : (\n          <Empty icon=\"calendar\" title=\"Nothing ahead\" action={{ label: \"Add a plan\", onPress: () => {} }}>Plans you add show here by their day.</Empty>\n        )}\n      </Section>\n    </div>\n  </div>\n</Page>", Example: PlannerScreen },
   { name: "Form", for: "Adding or setting up one thing: a few choices, grouped, and one action.", from: "`Section`s of `Field`, `Choice` and `Switch`, one primary `Button`, and `Said` for what it did", code: "const [name, setName] = useState(\"\");\nconst [often, setOften] = useState(\"daily\");\nconst [remind, setRemind] = useState(true);\nconst [said, setSaid] = useState(\"\");\n\n<Page title=\"New habit\">\n  <Section title=\"The habit\">\n    <Field label=\"Name\" value={name} onChange={setName} placeholder=\"Stretch for ten minutes\" />\n    <Choice label=\"How often\" value={often} onChange={setOften} options={[\n      { value: \"daily\", label: \"Daily\", says: \"Every day counts toward the streak.\" },\n      { value: \"weekdays\", label: \"Weekdays\", says: \"Weekends don't break it.\" },\n      { value: \"weekly\", label: \"Weekly\", says: \"Once a week, any day.\" },\n    ]} />\n  </Section>\n  <Section title=\"Reminders\">\n    <Switch label=\"Remind me\" says=\"At 8 in the morning, until it is done.\" checked={remind} onChange={setRemind} />\n  </Section>\n  <div className=\"pa-actions\">\n    <Button kind=\"primary\" disabled={!name.trim()} onClick={() => setSaid(`${name.trim()} is on your list.`)}>Add the habit</Button>\n  </div>\n  <Said then=\"It shows under Habits.\">{said}</Said>\n</Page>", Example: FormScreen },
 ];
 const GROUPS = ["All","The screen","Showing things","Charts","Taking words","Actions","States","Notes and links","Files and media","Time and state","Layout","Screens"];

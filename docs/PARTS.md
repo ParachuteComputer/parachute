@@ -13,9 +13,9 @@ on a phone and a computer. How they make a whole screen (layout, type roles, fiv
 
 ## Find a part
 
-- **The screen:** [`Page`](#page), [`Tabs`](#tabs), [`Drawer`](#drawer), [`Split`](#split), [`Section`](#section), [`Lead`](#lead), [`Pages`](#pages)
-- **Showing things:** [`List`](#list), [`Card`](#card), [`Table`](#table), [`Fields`](#fields), [`Facts`](#facts), [`Days`](#days), [`Icon`](#icon), [`StatGrid`](#statgrid), [`Mark`](#mark), [`Figure`](#figure), [`Tag`](#tag), [`Meter`](#meter), [`Row`](#row)
-- **Charts:** [`Spark`](#spark), [`Bars`](#bars), [`Ring`](#ring)
+- **The screen:** [`Page`](#page), [`Tabs`](#tabs), [`Drawer`](#drawer), [`Split`](#split), [`Board`](#board), [`Section`](#section), [`Lead`](#lead), [`Pages`](#pages)
+- **Showing things:** [`List`](#list), [`Card`](#card), [`Table`](#table), [`Fields`](#fields), [`Facts`](#facts), [`Days`](#days), [`Timeline`](#timeline), [`Month`](#month), [`Icon`](#icon), [`StatGrid`](#statgrid), [`Mark`](#mark), [`Figure`](#figure), [`Tag`](#tag), [`Meter`](#meter), [`Row`](#row)
+- **Charts:** [`Spark`](#spark), [`Bars`](#bars), [`Ring`](#ring), [`Trend`](#trend)
 - **Taking words:** [`Field`](#field), [`Write`](#write), [`Search`](#search), [`Record`](#record)
 - **Actions:** [`Button`](#button), [`Switch`](#switch), [`ChipGroup`](#chipgroup), [`Choice`](#choice), [`Said`](#said)
 - **States:** [`Empty`](#empty), [`Callout`](#callout), [`Loading`](#loading), [`Problem`](#problem)
@@ -87,6 +87,22 @@ const [picked, setPicked] = useState<string | null>("1");
 ```
 
 **Props.** `list: ReactNode; detail?: ReactNode; open: boolean; onBack?: () => void; backLabel?: string; empty?: ReactNode; ratio?: "default" | "even"; className?: string`
+
+### Board
+
+Stages of work as columns of cards: side by side on a computer, a column a screen on a phone. *(level 25)*
+**When.** To do, doing, done; a pipeline; a reading list by shelf. `onMove(item, column)` lets a card move, by its Move button (a drawer of the columns) or Shift with an arrow key. A card's `onPress` opens it, in a `Drawer`. **Instead.** Things of one kind in one list are a `List`; places to switch between are `Tabs`.
+
+```tsx
+const [where, setWhere] = useState<Record<string, string>>({ rye: "todo", kale: "doing", beans: "done" });
+const jobs = [{ key: "rye", title: "Order rye", meta: "From the co-op" }, { key: "kale", title: "Sow late kale", tags: ["Garden"] }, { key: "beans", title: "Save the striped beans" }];
+const column = (key: string, title: string) => ({ key, title, items: jobs.filter((j) => where[j.key] === key) });
+
+<Board label="Garden jobs" onMove={(job, to) => setWhere({ ...where, [job]: to })}
+  columns={[column("todo", "To do"), column("doing", "Doing"), column("done", "Done")]} />
+```
+
+**Props.** `label: string; columns: readonly BoardColumn[]; onMove?: (itemKey: string, toColumn: string) => void`
 
 ### Section
 
@@ -214,9 +230,41 @@ What happened, a day at a time: a tile a day in weeks under M T W T F S S, deepe
 
 **Props.** `counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean`
 
+### Timeline
+
+What happened, in order, under a heading a day, on a line with a mark per item. *(level 25)*
+**When.** A record's history, a log, a journal: an item is `{ key, at, title, meta?, icon?, tone?, body?, onPress? }`, given newest first (or oldest). Its time is written beside its title. **Instead.** Rows to pick from are a `List`; a count a day is `Days` or `Month`.
+
+```tsx
+const hour = 3_600_000;
+
+<Timeline label="The garden this week" items={[
+  { key: "3", at: Date.now() - 2 * hour, title: "Watered the beds", icon: "droplet" },
+  { key: "2", at: Date.now() - 26 * hour, title: "Frost overnight", meta: "Covered the kale", icon: "snowflake", tone: "warning" },
+  { key: "1", at: Date.now() - 30 * hour, title: "Planted the garlic", body: "Two rows along the fence." },
+]} />
+```
+
+**Props.** `label: string; items: readonly TimelineItem[]`
+
+### Month
+
+A month's days as a grid: a count a day as a dot and a figure, today outlined, a day to pick. *(level 25)*
+**When.** Plans ahead, a habit's month, bookings. `onSelect(day)` picks a day (walked with the arrow keys too); `onMonth(month)` adds previous and next. **Instead.** The last few weeks at a glance, not to pick from, are `Days`.
+
+```tsx
+const [day, setDay] = useState(when.ymd());
+const [month, setMonth] = useState(day.slice(0, 7));
+
+<Month label="Workouts" month={month} onMonth={setMonth} selected={day} onSelect={setDay}
+  counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />
+```
+
+**Props.** `month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string`
+
 ### Icon
 
-A small line drawing from the app's own set: plus, search, folder, calendar, trash and fifty more. *(level 23)*
+A small line drawing from the app's own set: actions (plus, search, trash) and things by domain (wallet, droplet, plane, sun, book, briefcase). *(level 23)*
 **When.** Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says. **Instead.** Never an icon font or package of your own, nor an emoji for an action.
 
 ```tsx
@@ -225,6 +273,10 @@ A small line drawing from the app's own set: plus, search, folder, calendar, tra
   <Icon name="folder-open" size={18} />
   <Icon name="calendar" size={18} />
   <Icon name="flame" size={18} />
+  <Icon name="wallet" size={18} />
+  <Icon name="footprints" size={18} />
+  <Icon name="plane" size={18} />
+  <Icon name="star-filled" size={18} />
 </div>
 ```
 
@@ -352,6 +404,21 @@ How far along as a ring, with a figure or a word in its middle. *(level 24)*
 ```
 
 **Props.** `value: number; of: number; label: string; tone?: Tone; children?: ReactNode`
+
+### Trend
+
+Up to four lines over time, each its own dash and end mark, named at its end. *(level 25)*
+**When.** How a few things went over weeks or months: sleep against a goal, this year against last. `label` says the finding; `target` a dashed line across; `area` shades under each line. **Instead.** One line beside a figure is a `Spark`; values compared one by one are `Bars`.
+
+```tsx
+<Trend label="Sleep is up to 7.5 hours, near the goal; last week was flat" table format={(n) => `${n} h`}
+  target={{ value: 8, label: "Goal: 8 hours" }} series={[
+  { name: "This week", points: [{ x: "Mon", y: 6.5 }, { x: "Tue", y: 7 }, { x: "Wed", y: 6 }, { x: "Thu", y: 7.5 }, { x: "Fri", y: 7.5 }] },
+  { name: "Last week", points: [{ x: "Mon", y: 6 }, { x: "Tue", y: 6.5 }, { x: "Wed", y: 6 }, { x: "Thu", y: 6.5 }, { x: "Fri", y: 6 }] },
+]} />
+```
+
+**Props.** `series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string }`
 
 ## Taking words
 
