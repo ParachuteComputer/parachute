@@ -134,7 +134,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
  * only door is the contract session.
  */
 export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
-  /** An applet's own screen: it gets the person's stylesheet (an applet's section in Settings, or the parts' page, doesn't). */ sheet?: boolean;
+  /** An applet's own screen (and Parts, which shows what an applet gets): it gets the person's stylesheet. An applet's
+   *  section in Settings doesn't. */ sheet?: boolean;
   /** What the frame said of its run (report.ts). */ onReport?: (r: FrameReport) => void;
   /** This frame's element, for the shell to tell a tap in it from a tap anywhere else. */ onElement?: (el: HTMLIFrameElement | null) => void;
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {

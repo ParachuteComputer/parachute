@@ -65,7 +65,7 @@ export default function Parts() {
     <main className="screen applet-screen">
       <Bar title="Parts" back="/applets" />
       {error && <p className="error" role="alert">The parts couldn't be drawn: {error}.</p>}
-      {page && saved && own !== null && <AppletFrame html={page} title="Parts" router={ROUTER} grant={GRANT} ready={ready} />}
+      {page && saved && own !== null && <AppletFrame sheet html={page} title="Parts" router={ROUTER} grant={GRANT} ready={ready} />}
     </main>
   );
 }

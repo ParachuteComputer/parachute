@@ -1,21 +1,22 @@
-# Five Looks, the preview line and saved looks (T-1256 Slice 3)
+# The look's own stylesheet (T-1256 Slice 4)
 
-**What is judged:** that a tap on a Look shows it across the app on this device and writes nothing; that the line above
-the bar (*Previewing Studio · Mine | Preview · Keep · Done*) stays in the built-in look whatever is previewed; that
-Keep saves what it replaces as **Previous**, so one tap and Keep bring the old look back exactly; and that a look an AI
-writes to `Parachute/Looks/` is offered on that line, never applied by itself. Look at: the tiles, the line at the
-foot, and the corners of the page as Mine and Preview flip.
+**What is judged:** that a stylesheet in the theme note never runs on a device until that device previews it and
+taps Keep; that it reaches only applets and Parts, never the app's own screens; that a `url(…)` in it is cut; and
+that Daylight turns it off. Look at: the line above the bar, the card's left edge and the uppercase headings in
+Parts, and the Stylesheet row in Settings → Look.
 
-**Run it:** Settings → Look in the app. The pictures come from the web build against a real hub, taken by
-`e2e/lookspreview.spec.ts` (`PARACHUTE_CORE=<parachute-core> npx playwright test e2e/lookspreview.spec.ts --project=phone`).
-The four new Looks use the faces the app already carries plus system fonts; their own fonts wait for the font decision.
+**Run it:** `npm run build && npx vite preview --port 4192 --strictPort`, then
+`node scripts/walkthrough-t1256-slice4.mjs walkthrough/t1256-slice4`. The script seeds a vault and a theme note whose
+stylesheet gives cards a 4px accent edge, puts headings in caps and tries `background: url(https://example.com/steal)`.
+It works offline (the hub is `hub.invalid`) and prints the card's left border at each step: 1px, 4px, 4px, 2px.
 
-1. **Five Looks** (`walkthrough/t1256-slice3/01-five-looks.png`). *"Settings → Look now opens on five Looks: Paper,
-   Ink, Studio, Gallery and Broadsheet. Each tile is drawn in its own look."*
-2. **Previewing Studio** (`02-previewing-studio.png`). *"One tap and the app is Studio: square corners, tracked caps.
-   Nothing is saved. The line at the foot says so and stays in Parachute's own look."*
-3. **Mine** (`03-mine.png`). *"Mine flips back to my own look on the same screen, so I can compare. Preview flips again."*
-4. **Keep, then Previous** (`04-previous-under-yours.png`). *"Keep makes Studio my look and saves the old one as
-   Previous, under Yours. One tap on Previous and Keep, and my old look is back, exactly."*
-5. **A look from Claude** (`05-a-look-offered.png`). *"When Claude writes a look into Parachute/Looks, the line offers
-   it. Nothing changes until I tap Preview."*
+1. **Your look has changed** (`walkthrough/t1256-slice4/01-your-look-has-changed.png`). *"My theme note now holds a
+   stylesheet. This phone hasn't kept it, so Parts still looks as before, and the line at the foot asks."*
+2. **Preview** (`02-previewing-the-stylesheet.png`). *"Preview runs it, here only: the card gets its accent edge and
+   the headings go to caps. Mine and Preview flip between them."*
+3. **Kept on this device** (`03-kept-on-this-device.png`). *"Keep, and it stays on this phone, after a restart and
+   offline. Another device keeps its own look until I keep it there too."*
+4. **The Stylesheet row** (`04-settings-stylesheet-line.png`). *"Settings → Look says what runs: 257 bytes, 3 rules,
+   1 cut. The cut is the web address; a stylesheet can't load anything. View shows the source; Off turns it off here."*
+5. **Daylight** (`05-daylight-not-sent.png`). *"In Daylight the stylesheet isn't sent at all: the card is Daylight's
+   plain black outline."*

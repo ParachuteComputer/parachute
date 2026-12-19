@@ -154,7 +154,7 @@ function SheetAskLine({ ask }: { ask: "changed" | "stopped" }) {
   }, []);
   return (
     <aside className="update-line look-offer-line sheet-ask-line" data-safe="" aria-label="Your look changed">
-      <span>{ask === "stopped" ? "Your look's stylesheet was showing when Parachute stopped. It's off until you keep it again." : <><strong>Your look has changed</strong>: it has a stylesheet this device hasn't kept.</>}</span>
+      <span>{ask === "stopped" ? <><strong>Your stylesheet is off</strong>: the app stopped while it showed</> : <strong>Your look has changed</strong>}</span>
       <button type="button" className="primary" onClick={() => previewNoteSheet()}>Preview</button>
       <button type="button" className="quiet-button" onClick={() => turnSheetOffHere()}>Not here</button>
     </aside>

@@ -85,7 +85,7 @@ describe("the line above the bar: a stylesheet this device hasn't kept", () => {
     foot();
     const line = screen.getByRole("complementary", { name: "Your look changed" });
     expect(line.hasAttribute("data-safe")).toBe(true);
-    expect(line.textContent).toMatch(/Your look has changed: it has a stylesheet this device hasn't kept\./);
+    expect(line.textContent).toMatch(/^Your look has changedPreviewNot here$/);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Preview" })); });
     expect(previewNow()?.source).toBe("note");
     expect(sheetCssNow()).toContain("outline: 2px solid red");
