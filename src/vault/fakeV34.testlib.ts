@@ -7,9 +7,14 @@
 // `?include_links=true` as the engine of each schema sends them (T-655): every link hydrated with both ends' summaries
 // below 35; from 35 grouped by relationship (D11: `{relationship, via, label?, count, more?, items[≤5]}`, at most 12
 // groups each way, then `also`), each far end in brief, and a link whose words name no record by its words alone.
+// As core sends them (T-1256, so the bench draws and saves as a real vault does): every record carries `createdAt` and
+// `updatedAt` beside the snake-case pair (the app's client reads the camel ones, and a save's `if_updated_at` is one);
+// a list takes `search` (a word in its path, body or text fields), `order_by` (`updated_at`, `created_at`, `path` or a
+// field) with `sort`, then `offset` and `limit`; a `tag` asked matches a record's types too (a type is a kind of tag,
+// so `queryRecords({ type })` finds them); `GET /types` counts each type's records.
 import { BUILTINS, isBuiltinType } from "./builtins";
 
-export type FakeRecord = { id: string; path: string; body: string; extension?: string; types: string[]; tags: string[]; fields: Record<string, unknown>; updated_at: string };
+export type FakeRecord = { id: string; path: string; body: string; extension?: string; types: string[]; tags: string[]; fields: Record<string, unknown>; created_at: string; updated_at: string };
 const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -52,7 +57,8 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     return null;
   };
   const plant = (r: Partial<FakeRecord> & { path: string }): FakeRecord => {
-    const rec: FakeRecord = { id: `r${++n}`, body: "", types: [], tags: [], fields: {}, updated_at: stamp(), ...r };
+    const at = stamp();
+    const rec: FakeRecord = { id: `r${++n}`, body: "", types: [], tags: [], fields: {}, created_at: r.updated_at ?? at, updated_at: at, ...r };
     records.set(rec.id, rec);
     return rec;
   };
@@ -63,15 +69,32 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     // core's routes.ts isUnnamed: a list that names nothing leaves out the records of hidden types
     const unnamed = !types.length && !tags.length && !prefix && !q.get("path") && q.get("include_hidden") !== "true";
     const isHidden = (t: string) => t.startsWith("parachute/") || hidden.has(t);
-    return [...records.values()].filter((r) => (!id || r.id === id) && !(unnamed && !id && r.types.some(isHidden)) && (!prefix || r.path.startsWith(prefix))
-      && (!types.length || types.some((t) => r.types.includes(t))) && (!tags.length || tags.some((t) => r.tags.includes(t)))
-      && !noTypes.some((t) => r.types.includes(t)) && !noTags.some((t) => r.tags.includes(t)));
+    // a tag asked matches a record's types too: on the engine a type is a kind of tag (the app asks a type as a tag)
+    const tagged = (r: FakeRecord, t: string) => r.tags.includes(t) || r.types.includes(t);
+    const words = (q.get("search") ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const text = (r: FakeRecord) => [r.path, r.body, ...Object.values(r.fields).filter((v) => typeof v === "string")].join("\n").toLowerCase();
+    const found = [...records.values()].filter((r) => (!id || r.id === id) && !(unnamed && !id && r.types.some(isHidden)) && (!prefix || r.path.startsWith(prefix))
+      && (!types.length || types.some((t) => r.types.includes(t))) && (!tags.length || tags.some((t) => tagged(r, t)))
+      && !noTypes.some((t) => r.types.includes(t)) && !noTags.some((t) => tagged(r, t))
+      && words.every((w) => text(r).includes(w)));
+    const by = q.get("order_by"), sort = q.get("sort");
+    if (by || sort) {
+      const key = by ?? "created_at";
+      const of = (r: FakeRecord): unknown => (key === "updated_at" || key === "created_at" ? r[key] : key === "path" ? r.path : r.fields[key]);
+      const cmp = (a: unknown, b: unknown) => (a === b ? 0 : a === undefined || a === null ? 1 : b === undefined || b === null ? -1
+        : typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)));
+      // (as core: asc unless asked desc; a record without the field goes last either way)
+      const desc = sort === "desc";
+      found.sort((a, b) => { const x = of(a), y = of(b); const missing = x === undefined || x === null || y === undefined || y === null; return missing ? cmp(x, y) : desc ? cmp(y, x) : cmp(x, y); });
+    }
+    const offset = Math.max(0, Number(q.get("offset")) || 0), limit = Number(q.get("limit")) || Infinity;
+    return found.slice(offset, offset + limit);
   };
   /** Links as stored: written on `from`, bound to `to` (null: no record answers to its words). */
   const links: { from: string; to: string | null; relationship: string; via: "body" | "field" | "link"; written: string; metadata?: Record<string, unknown> }[] = [];
   const link = (from: FakeRecord, to: FakeRecord | null, relationship = "wikilink", o: { via?: "body" | "field" | "link"; written?: string; metadata?: Record<string, unknown> } = {}) =>
     links.push({ from: from.id, to: to?.id ?? null, relationship, via: o.via ?? (relationship === "wikilink" ? "body" : "field"), written: o.written ?? to?.path ?? "?", ...(o.metadata ? { metadata: o.metadata } : {}) });
-  const summary = (r: FakeRecord) => ({ id: r.id, path: r.path, fields: r.fields, tags: r.tags, types: r.types, createdAt: r.updated_at, updatedAt: r.updated_at });
+  const summary = (r: FakeRecord) => ({ id: r.id, path: r.path, fields: r.fields, tags: r.tags, types: r.types, createdAt: r.created_at, updatedAt: r.updated_at });
   const titled = (r: FakeRecord) => (typeof r.fields.title === "string" ? r.fields.title : undefined);
   /** The links of one record, in this engine's shape. */
   const linksFor = (r: FakeRecord) => {
@@ -92,7 +115,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     const o = side("out"), i = side("in");
     return { out: o.groups, in: i.groups, ...(o.also || i.also ? { also: { out: { relationships: o.also }, in: { relationships: i.also } } } : {}) };
   };
-  const out = (r: FakeRecord, q?: URLSearchParams) => ({ ...r, ...(q?.get("include_fields") === "false" ? { fields: undefined } : {}), ...(q?.get("include_links") === "true" ? { links: linksFor(r) } : {}) });
+  const out = (r: FakeRecord, q?: URLSearchParams) => ({ ...r, createdAt: r.created_at, updatedAt: r.updated_at, ...(q?.get("include_fields") === "false" ? { fields: undefined } : {}), ...(q?.get("include_links") === "true" ? { links: linksFor(r) } : {}) });
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     const method = (init?.method ?? "GET").toUpperCase();
@@ -103,7 +126,11 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     if (at === "/vault" && vaultDelay) await new Promise((r) => setTimeout(r, vaultDelay));
     if (at === "/vault") return json(200, { name: vault, description: null, ...(schema === null ? {} : { schema_version: schema }) });
     if (at === "/types" && url.searchParams.get("hidden") === "true") return json(200, [...hidden].map((name) => ({ name, hidden: true })));
-    if (at === "/types") return json(200, [...new Set([...records.values()].flatMap((r) => r.types))].map((name) => ({ name })));
+    if (at === "/types") {
+      const counts = new Map<string, number>();
+      for (const r of records.values()) for (const t of new Set(r.types)) counts.set(t, (counts.get(t) ?? 0) + 1);
+      return json(200, [...counts].map(([name, count]) => ({ name, count })));
+    }
     if (at === "/records" && method === "GET") {
       const asked = (url.searchParams.get("type") ?? "").split(",").map((t) => t.trim());
       const unknownType = asked.find((t) => o.unknown?.includes(t));
@@ -122,7 +149,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
         if ([...records.values()].some((x) => x.path === b.path)) return json(409, { error: "Conflict", error_type: "UNIQUE_CONFLICT", message: `Another record already uses path=${JSON.stringify(b.path)}.` });
         made.push(plant({ path: b.path as string, body: (b.body as string) ?? "", ...(b.extension ? { extension: b.extension as string } : {}), ...r }));
       }
-      return json(201, Array.isArray(body?.records) ? made : made[0]);
+      return json(201, Array.isArray(body?.records) ? made.map((r) => out(r)) : out(made[0]));
     }
     const one = /^\/records\/([^/]+)$/.exec(at);
     if (one) {
@@ -144,7 +171,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
         if (why) return json(422, { error: why, error_type: why.split(":")[0] });
         next.updated_at = stamp();
         records.set(r.id, next);
-        return json(200, next);
+        return json(200, out(next));
       }
     }
     return json(404, { error: "Not found", error_type: "not_found" });
