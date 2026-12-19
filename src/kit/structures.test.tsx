@@ -112,6 +112,14 @@ describe("Trend", () => {
     expect(first, "Me starts halfway, at Wed").toEqual([50, 75, 100]);
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri"]);
   });
+  it("words on x: a series that reaches further back starts the axis", () => {
+    const { container } = render(<Trend label="Steps" table series={[
+      { name: "Me", points: [{ x: "Tue", y: 3 }, { x: "Wed", y: 4 }] },
+      { name: "You", points: [{ x: "Mon", y: 1 }, { x: "Wed", y: 3 }] },
+    ]} />);
+    expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed"]);
+    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
+  });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
     expect(container.querySelector(".pa-trend-target")).toBeTruthy();
@@ -208,6 +216,31 @@ describe("Board", () => {
     expect(within(columnOf("Done")).getByText("Order rye")).toBeTruthy();
     expect(document.activeElement).toBe(elsewhere);
   });
+  it("a waiting move is let go when the person clicks anywhere, even words; one the applet puts in another column still takes the focus", async () => {
+    let land: (col?: string) => void = () => {};
+    function Later() {
+      const [cols, setCols] = useState(start);
+      return <Board label="Garden jobs" columns={cols} onMove={(item, to) => {
+        land = (col = to) => setCols((cs) => { const it = cs.flatMap((c) => c.items).find((i) => i.key === item)!; return cs.map((c) => ({ ...c, items: c.key === col ? [...c.items, it] : c.items.filter((i) => i.key !== item) })); });
+      }} />;
+    }
+    render(<Later />);
+    let move = screen.getByRole("button", { name: "Move Order rye" });
+    act(() => move.focus());
+    act(() => { fireEvent.keyDown(move, { key: "ArrowRight", shiftKey: true }); });
+    // a click on the page's words: no focus event, the focus goes to the page
+    act(() => { fireEvent.pointerDown(document.body); move.blur(); });
+    await act(async () => { land(); });
+    expect(within(columnOf("Doing")).getByText("Order rye")).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+    // asked for Done, the applet puts it back in To do: the focus follows it there
+    move = screen.getByRole("button", { name: "Move Order rye" });
+    act(() => move.focus());
+    act(() => { fireEvent.keyDown(move, { key: "ArrowRight", shiftKey: true }); });
+    await act(async () => { land("todo"); });
+    expect(within(columnOf("To do")).getByText("Order rye")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Order rye" }));
+  });
   it("the same words twice are told twice", () => {
     const { container } = render(<Live />);
     const move = screen.getByRole("button", { name: "Move Order rye" });
@@ -269,6 +302,17 @@ describe("Timeline", () => {
     ]} />);
     expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday", "Today"]);
     expect([...document.querySelectorAll(".pa-timeline-title")].map((t) => t.textContent)).toEqual(["One", "Two", "Three"]);
+  });
+  it("a new day at the top redraws no other: a focused item keeps its focus", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 15, 0));
+    const older = { key: "b", at: new Date(2026, 11, 18, 9), title: "Fixed the gate", onPress: () => {} };
+    const { rerender } = render(<Timeline label="Log" items={[older]} />);
+    const button = screen.getByRole("button", { name: "Fixed the gate" });
+    act(() => button.focus());
+    rerender(<Timeline label="Log" items={[{ key: "a", at: new Date(2026, 11, 19, 9), title: "Watered" }, older]} />);
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday"]);
+    expect(document.activeElement).toBe(button);
   });
 });
 
@@ -362,6 +406,14 @@ describe("Month", () => {
     fireEvent.click(back);
     act(() => rerender(<Month label="Plans" month="2026-12" onMonth={onMonth} onSelect={() => {}} />));
     expect(document.activeElement).toBe(back);
+  });
+  it("a key that goes nowhere (Home on a Monday) leaves nothing waiting: the next day clicked keeps the focus", () => {
+    const { container } = render(<Live />);
+    focusOn(container.querySelector('[data-day="2026-12-14"]'));
+    key("Home");
+    expect(focused()).toBe("2026-12-14");
+    focusOn(container.querySelector('[data-day="2026-12-17"]'));
+    expect(focused()).toBe("2026-12-17");
   });
   it("without onSelect a day is no button, and a month it can't read is this one", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
