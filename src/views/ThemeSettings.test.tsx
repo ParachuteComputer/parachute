@@ -8,6 +8,7 @@ import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, buil
 import { DEFAULT_THEME, tokensOf } from "../theme/theme";
 import { VAULTS_KEY } from "../vault/store";
 import { WHOSE_KEY } from "../vault/whose";
+import { SETTINGS_KEY } from "../shell/homeSettings";
 
 /** A main vault whose theme note, as last read, is `theme`. */
 function seedHome(theme: Record<string, unknown>) {
@@ -156,12 +157,26 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(texture()).not.toContain("This screen is on Daylight");
   });
 
-  it("a setup's Depth note names the shadows it holds, and says the person's show only outside it", () => {
-    expect(setupHoldsDepth(undefined)).toBeUndefined();
-    expect(setupHoldsDepth({})).toBeUndefined();
-    expect(setupHoldsDepth({ card: "none", sheet: "none", seg: "none" })).toEqual({ sets: "its own", shows: "it shows" });
-    expect(setupHoldsDepth({ card: "none" })).toEqual({ sets: "its own card shadow", shows: "your card shadow shows" });
-    expect(setupHoldsDepth({ card: "none", seg: "none" })).toEqual({ sets: "its own card and choice shadows", shows: "your card and choice shadows show" });
+  it("with a setup open, a dial the setup's theme holds says so, naming the shadows it holds of Depth", () => {
+    seedHome(MINE);
+    const bundle = { contract: 1, id: "studio", name: "Studio", sources: [], theme: { motion: "flowing", materials: { shadow: { card: "none", seg: "none" }, texture: "none" } } };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ vault: "home", settings: { bar: [], start: null, hubs: [], services: [], bundle: "studio" }, noteId: "s1", updatedAt: "2026-12-01T00:00:00Z", found: {}, apps: [{ app: bundle, path: "Parachute/Bundles/studio", noteId: "b1" }] }));
+    _resetThemeStoreForTest();
+    render(<ThemeSettings />);
+    const note = (name: string) => screen.getByRole("radiogroup", { name }).parentElement!.textContent ?? "";
+    expect(note("Depth")).toContain("Your setup Studio sets its own card and choice shadows, so your card and choice shadows show in the preview and outside the setup.");
+    expect(note("Texture")).toContain("Your setup Studio sets its own, so it shows in the preview and outside the setup.");
+    expect(note("Motion")).toContain("Your setup Studio sets its own");
+    expect(note("Look")).not.toContain("Your setup");
+  });
+
+  it("on a screen that is still already, Still doesn't say it is held: only Flowing is", async () => {
+    seedHome({ ...MINE, motion: "still" });
+    render(<ThemeSettings />);
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Daylight" })); });
+    const motion = screen.getByRole("radiogroup", { name: "Motion" }).parentElement!.textContent ?? "";
+    expect(motion).toContain("Nothing moves");
+    expect(motion).not.toContain("doesn't show here");
   });
 
   it("?look=built-in in the address draws the built-in look for the visit, with nothing kept", () => {

@@ -284,17 +284,12 @@ export const typeScaleOf = (ratio: number): Record<TypeStepName, string> =>
 /** What is drawn on the page's ground, and must read there: text (4.5:1), quiet marks such as subtle icons (3:1), and
  *  control borders, drawn as the ink at an alpha over whatever is beneath (3:1 as drawn). */
 export type GroundReaders = {
-  inks: readonly Paint[];
-  subtle: readonly Paint[];
+  inks: readonly Rgb[];
+  subtle: readonly Rgb[];
   lines: readonly { rgb: Rgb; alpha: number }[];
   /** A texture's mark, which must leave all the rest reading where it falls. */
   mark?: { rgb: Rgb; alpha: number };
 };
-
-/** A colour as written: solid, or see-through (drawn over whatever is beneath it). */
-export type Paint = Rgb | { rgb: Rgb; alpha: number };
-/** `p` as drawn over `bg`. */
-export const drawnOver = (p: Paint, bg: Rgb): Rgb => ("alpha" in p ? compositeOver(p.rgb, p.alpha, bg) : p);
 
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => ({ r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t });
 const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -304,8 +299,8 @@ const luminance = (c: Rgb) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * l
 export function readsOn(c: Rgb, r: GroundReaders, slack = 0): boolean {
   if (r.mark && !readsOn(compositeOver(r.mark.rgb, r.mark.alpha, c), { ...r, mark: undefined }, slack)) return false;
   const q = quantizeRgb(c);
-  return r.inks.every((i) => contrastRatio(drawnOver(i, q), q) >= 4.5 + slack)
-    && r.subtle.every((i) => contrastRatio(drawnOver(i, q), q) >= 3 + slack)
+  return r.inks.every((i) => contrastRatio(i, q) >= 4.5 + slack)
+    && r.subtle.every((i) => contrastRatio(i, q) >= 3 + slack)
     && r.lines.every((l) => contrastRatio(quantizeRgb(compositeOver(l.rgb, l.alpha, q)), q) >= 3 + slack);
 }
 
@@ -344,9 +339,8 @@ export function clampedGround(g: Gradient, ground: Rgb, r: GroundReaders, ground
   });
   const clampAt = (margin: number) => seeds.map((rgb) => {
     if (margin === 0 && readsOn(rgb, r)) return quantizeRgb(rgb);
-    // (a see-through ink is clamped against as drawn on the stop it starts from; the check below measures it as drawn)
-    let c = clampOklchContrast(rgbToOklch(rgb), r.inks.map((i) => drawnOver(i, rgb)), 4.5 + margin, dir);
-    if (r.subtle.length) c = clampOklchContrast(rgbToOklch(c), r.subtle.map((i) => drawnOver(i, rgb)), 3 + margin, dir);
+    let c = clampOklchContrast(rgbToOklch(rgb), r.inks, 4.5 + margin, dir);
+    if (r.subtle.length) c = clampOklchContrast(rgbToOklch(c), r.subtle, 3 + margin, dir);
     return quantizeRgb(c);
   });
   for (let margin = 0; margin <= 4; margin += 0.25) {

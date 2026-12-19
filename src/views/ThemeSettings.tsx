@@ -86,9 +86,9 @@ const SHADOW_PARTS = ["card", "sheet", "seg"] as const;
 const SHADOW_PART_NAME: Record<(typeof SHADOW_PARTS)[number], string> = { card: "card", sheet: "sheet", seg: "choice" };
 /** What a setup's theme holds of a dial while it is open, for the dial's note: the whole of it, or some of Depth's
  *  shadows, named (a setup's materials lay over the person's value by value). */
-export type SetupHolds = { sets: string; shows: string };
+type SetupHolds = { sets: string; shows: string };
 const HOLDS_WHOLE: SetupHolds = { sets: "its own", shows: "it shows" };
-export function setupHoldsDepth(shadow: Materials["shadow"]): SetupHolds | undefined {
+function setupHoldsDepth(shadow: Materials["shadow"]): SetupHolds | undefined {
   const held = SHADOW_PARTS.filter((k) => shadow?.[k] !== undefined);
   if (!held.length) return undefined;
   if (held.length === SHADOW_PARTS.length) return HOLDS_WHOLE;
@@ -195,9 +195,10 @@ export default function ThemeSettings() {
   const still = previewDaylight ? "Your look is on Daylight, which is always still." : heldStill(drawnDaylight);
   // a setup's theme that gives a material wins over the person's, value by value, so while it's open a dial changes
   // only what the setup leaves: the note names what it holds
-  const setupGives = t.from === "bundle" ? openBundleNow().theme?.materials : undefined;
-  const setupDepth = setupHoldsDepth(setupGives?.shadow);
-  const setupTexture = setupGives?.texture !== undefined ? HOLDS_WHOLE : undefined;
+  const setupTheme = t.from === "bundle" ? openBundleNow().theme : undefined;
+  const setupHolds = (k: "look" | "scheme" | "accent" | "corners" | "density" | "motion") => (setupTheme?.[k] !== undefined ? HOLDS_WHOLE : undefined);
+  const setupDepth = setupHoldsDepth(setupTheme?.materials?.shadow);
+  const setupTexture = setupTheme?.materials?.texture !== undefined ? HOLDS_WHOLE : undefined;
   const ownDerived = personalDerivedNow();
   const depth = depthOf(mine.theme.materials?.shadow);
   const texture: Texture = mine.theme.materials?.texture ?? "none";
@@ -222,13 +223,14 @@ export default function ThemeSettings() {
     }
   };
 
-  const showsHere = (line: string, setup?: SetupHolds) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}`
-    : previewDaylight ? `${line} This device draws the built-in look and your look is on Daylight, so it shows in neither.`
+  // (Daylight keeps the corners and the density: they show on it)
+  const showsHere = (line: string, setup?: SetupHolds, daylightKeeps = false) => (drawnDaylight && !daylightKeeps ? `${line} ${DAYLIGHT_HOLDS}`
+    : previewDaylight && !daylightKeeps ? `${line} This device draws the built-in look and your look is on Daylight, so it shows in neither.`
     : builtIn ? `${line} This device draws the built-in look, so it shows in the preview only.`
     : setup ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets ${setup.sets}, so ${setup.shows} in the preview and outside the setup.`
     : line);
-  const here = (line: string) => showsHere(line);
-  commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
+  const here = (line: string, k?: Parameters<typeof setupHolds>[0]) => showsHere(line, k && setupHolds(k), k === "corners" || k === "density");
+  commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`, "accent"), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
 
   const contrastChecks = auditContrast(ownDerived);
   const failingChecks = contrastChecks.filter((c) => !c.pass).length;
@@ -311,10 +313,10 @@ export default function ThemeSettings() {
             label="Look"
             disabled={busy}
             value={mine.theme.look}
-            onChange={(l) => { void act(() => setLook(l), here(`Look is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`), (n) => n.look === l)(); }}
+            onChange={(l) => { void act(() => setLook(l), here(`Look is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`, "look"), (n) => n.look === l)(); }}
             options={[
-              { value: "paper", label: "Paper", says: here(LOOK_SAYS.paper) },
-              { value: "ink", label: "Ink", says: here(LOOK_SAYS.ink) },
+              { value: "paper", label: "Paper", says: here(LOOK_SAYS.paper, "look") },
+              { value: "ink", label: "Ink", says: here(LOOK_SAYS.ink, "look") },
             ]}
           />
 
@@ -322,11 +324,11 @@ export default function ThemeSettings() {
             label="Appearance"
             disabled={busy}
             value={mine.theme.scheme}
-            onChange={(s) => { void act(() => setScheme(s), here(`Appearance is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`), (n) => n.scheme === s)(); }}
+            onChange={(s) => { void act(() => setScheme(s), here(`Appearance is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`, "scheme"), (n) => n.scheme === s)(); }}
             options={[
-              { value: "system", label: "System", says: here(SCHEME_SAYS.system) },
-              { value: "light", label: "Light", says: here(SCHEME_SAYS.light) },
-              { value: "dark", label: "Dark", says: here(SCHEME_SAYS.dark) },
+              { value: "system", label: "System", says: here(SCHEME_SAYS.system, "scheme") },
+              { value: "light", label: "Light", says: here(SCHEME_SAYS.light, "scheme") },
+              { value: "dark", label: "Dark", says: here(SCHEME_SAYS.dark, "scheme") },
             ]}
           />
 
@@ -348,7 +350,7 @@ export default function ThemeSettings() {
                     aria-label={preset.label}
                     aria-pressed={selected}
                     title={`${preset.label} — ${preset.note}`}
-                    onClick={act(() => setAccent(key), here(`Accent is ${preset.label} now.`), (n) => n.accent === key)}
+                    onClick={act(() => setAccent(key), here(`Accent is ${preset.label} now.`, "accent"), (n) => n.accent === key)}
                   >
                     <span className="look-swatch-dot" style={{ background: preset.hex }} />
                   </button>
@@ -372,11 +374,11 @@ export default function ThemeSettings() {
             label="Corners"
             disabled={busy}
             value={mine.theme.corners}
-            onChange={(c) => { void act(() => setCorners(c), `Corners are ${CORNERS_NAME[c]} now. ${CORNERS_SAYS[c]}`, (n) => n.corners === c)(); }}
+            onChange={(c) => { void act(() => setCorners(c), here(`Corners are ${CORNERS_NAME[c]} now. ${CORNERS_SAYS[c]}`, "corners"), (n) => n.corners === c)(); }}
             options={[
-              { value: "sharp", label: "Sharp", says: CORNERS_SAYS.sharp },
-              { value: "soft", label: "Soft", says: CORNERS_SAYS.soft },
-              { value: "round", label: "Round", says: CORNERS_SAYS.round },
+              { value: "sharp", label: "Sharp", says: here(CORNERS_SAYS.sharp, "corners") },
+              { value: "soft", label: "Soft", says: here(CORNERS_SAYS.soft, "corners") },
+              { value: "round", label: "Round", says: here(CORNERS_SAYS.round, "corners") },
             ]}
           />
 
@@ -384,11 +386,11 @@ export default function ThemeSettings() {
             label="Density"
             disabled={busy}
             value={mine.theme.density}
-            onChange={(d) => { void act(() => setDensity(d), `Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, (n) => n.density === d)(); }}
+            onChange={(d) => { void act(() => setDensity(d), here(`Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, "density"), (n) => n.density === d)(); }}
             options={[
-              { value: "compact", label: "Compact", says: DENSITY_SAYS.compact },
-              { value: "regular", label: "Regular", says: DENSITY_SAYS.regular },
-              { value: "roomy", label: "Roomy", says: DENSITY_SAYS.roomy },
+              { value: "compact", label: "Compact", says: here(DENSITY_SAYS.compact, "density") },
+              { value: "regular", label: "Regular", says: here(DENSITY_SAYS.regular, "density") },
+              { value: "roomy", label: "Roomy", says: here(DENSITY_SAYS.roomy, "density") },
             ]}
           />
 
@@ -399,13 +401,14 @@ export default function ThemeSettings() {
             onChange={(m) => {
               void act(
                 () => setMotion(m),
-                m === "flowing" && still ? `Motion is ${MOTION_NAME[m]} now. ${still}` : showsHere(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`),
+                // a screen that is still already shows Still: only Flowing is held there
+                still ? `Motion is ${MOTION_NAME[m]} now. ${m === "flowing" ? still : MOTION_SAYS[m]}` : here(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`, "motion"),
                 (n) => n.motion === m,
               )();
             }}
             options={[
-              { value: "flowing", label: "Flowing", says: still ? `${MOTION_SAYS.flowing} ${still}` : showsHere(MOTION_SAYS.flowing) },
-              { value: "still", label: "Still", says: showsHere(MOTION_SAYS.still) },
+              { value: "flowing", label: "Flowing", says: still ? `${MOTION_SAYS.flowing} ${still}` : here(MOTION_SAYS.flowing, "motion") },
+              { value: "still", label: "Still", says: still ? MOTION_SAYS.still : here(MOTION_SAYS.still, "motion") },
             ]}
           />
 
