@@ -305,7 +305,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
   // a key that walked into another month: its day takes the focus once that month is drawn. It waits while this month
   // is still drawn (`onMonth` may answer later), and is let go once some other month is drawn, or the person has gone
   // on to something else (another control, or a click anywhere).
-  const wantFocus = useRef<{ from: string; to: string; day: string } | null>(null);
+  const wantFocus = useRef<{ from: string; to: string; day: string; source: string } | null>(null);
   useLetGoOnPointer(wantFocus);
   // (the focus gone out of the grid: let go, though nothing draws until the month does)
   const focusLeft = (e: { relatedTarget: EventTarget | null }) => {
@@ -320,7 +320,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
     wantFocus.current = null;
     grid.current?.querySelector<HTMLElement>(`[data-day="${want.day}"]`)?.focus();
   });
-  const go = (d: Date) => {
+  const go = (d: Date, from: number) => {
     const there = monthOf(d.getFullYear(), d.getMonth());
     const day = `${there}-${pad2(d.getDate())}`;
     if (there === prefix) {
@@ -331,7 +331,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
     }
     if (!onMonth) return;
     onMonth(there);
-    wantFocus.current = { from: prefix, to: there, day };
+    wantFocus.current = { from: prefix, to: there, day, source: dayOf(from) };
     setFocus(day);
   };
   const keys = (e: KeyboardEvent) => {
@@ -346,7 +346,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
       PageUp: () => new Date(y, mo - 1, Math.min(at, new Date(y, mo, 0).getDate())),
       PageDown: () => new Date(y, mo + 1, Math.min(at, new Date(y, mo + 2, 0).getDate())),
     };
-    if (to[e.key]) { e.preventDefault(); go(to[e.key]()); return; }
+    if (to[e.key]) { e.preventDefault(); go(to[e.key](), at); return; }
     if ((e.key === "Enter" || e.key === " ") && onSelect) { e.preventDefault(); onSelect(dayOf(at)); }
   };
   const weeks = Math.ceil((lead + length) / 7);
@@ -384,8 +384,10 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
                 </>
               );
               const common = { className: cls, "data-day": day, tabIndex: d === here ? 0 : -1, "aria-label": said, "aria-current": isToday ? ("date" as const) : undefined, onFocus: () => {
-                // (a day focused some other way than the walk: the walk's day is let go)
-                if (wantFocus.current && wantFocus.current.day !== day) wantFocus.current = null;
+                // (another day focused some other way than the walk: the walk is let go; the day it left, focused
+                //  again as the window comes back, is not another)
+                const want = wantFocus.current;
+                if (want && day !== want.day && day !== want.source) wantFocus.current = null;
                 if (focus !== day) setFocus(day);
               } };
               return (

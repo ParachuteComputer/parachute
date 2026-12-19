@@ -127,23 +127,32 @@ const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
-/** Word x in order: every list's own order kept (the series', then the author's `order`), and where none says which of
- *  two comes first, the one met first in the series. Where the lists disagree, the one met first wins. */
-function wordOrder(lists: readonly (readonly (string | number)[])[]): (string | number)[] {
-  const rank = new Map<string | number, number>(), after = new Map<string | number, Set<string | number>>(), before = new Map<string | number, number>();
-  for (const list of lists) {
-    for (const x of list) if (!rank.has(x)) { rank.set(x, rank.size); after.set(x, new Set()); before.set(x, 0); }
-    for (let k = 1; k < list.length; k++) {
-      const a = list[k - 1], b = list[k];
-      if (a !== b && !after.get(a)!.has(b)) { after.get(a)!.add(b); before.set(b, before.get(b)! + 1); }
-    }
+/** Word x in order: every series' own order kept, and the author's `order` over any series it disagrees with; where
+ *  nothing says which of two comes first, the one met first. Where the series go round in a circle (one gives Mon then
+ *  Tue, another Tue then Mon), the circle is broken at the word in it met first; no word outside it moves. */
+function wordOrder(lists: readonly (readonly (string | number)[])[], order: readonly (string | number)[]): (string | number)[] {
+  type X = string | number;
+  const rank = new Map<X, number>(), after = new Map<X, Set<X>>(), before = new Map<X, number>();
+  const told = new Map(order.map((x, k) => [x, k]));
+  const link = (a: X, b: X) => { if (a !== b && !after.get(a)!.has(b)) { after.get(a)!.add(b); before.set(b, before.get(b)! + 1); } };
+  for (const list of [...lists, order]) for (const x of list) if (!rank.has(x)) { rank.set(x, rank.size); after.set(x, new Set()); before.set(x, 0); }
+  for (const list of lists) for (let k = 1; k < list.length; k++) {
+    const a = list[k - 1], b = list[k];
+    if (!(told.has(a) && told.has(b) && told.get(a)! > told.get(b)!)) link(a, b);
   }
-  const left = [...rank.keys()], out: (string | number)[] = [];
-  while (left.length) {
-    // the first met of those with nothing left before them; if the series go round in a circle, the first met of all
-    const free = left.filter((x) => before.get(x) === 0);
-    const x = (free.length ? free : left).reduce((a, b) => (rank.get(b)! < rank.get(a)! ? b : a));
-    left.splice(left.indexOf(x), 1);
+  for (let k = 1; k < order.length; k++) link(order[k - 1], order[k]);
+  const left = new Set(rank.keys()), out: X[] = [];
+  const first = (xs: X[]) => xs.reduce((a, b) => (rank.get(b)! < rank.get(a)! ? b : a));
+  // (a word on a circle: one it comes before, among those left, comes before it again)
+  const circles = (x: X) => {
+    const seen = new Set<X>(), todo = [...after.get(x)!];
+    while (todo.length) { const y = todo.pop()!; if (y === x) return true; if (!left.has(y) || seen.has(y)) continue; seen.add(y); todo.push(...after.get(y)!); }
+    return false;
+  };
+  while (left.size) {
+    const free = [...left].filter((x) => before.get(x) === 0);
+    const x = first(free.length ? free : [...left].filter(circles));
+    left.delete(x);
     out.push(x);
     for (const y of after.get(x)!) before.set(y, before.get(y)! - 1);
   }
@@ -167,7 +176,7 @@ export function Trend({ series, label, area, format, table, target, order }: {
   const numeric = seen.size > 0 && [...seen].every((x) => typeof x === "number");
   const xs: (string | number)[] = numeric
     ? [...seen].sort((a, b) => (a as number) - (b as number))
-    : wordOrder([...lines.map((s) => s.points.map((p) => p.x)), (order ?? []).filter((x) => seen.has(x))]);
+    : wordOrder(lines.map((s) => s.points.map((p) => p.x)), (order ?? []).filter((x) => seen.has(x)));
   const x0 = numeric ? (xs[0] as number) : 0, x1 = numeric ? (xs[xs.length - 1] as number) : Math.max(0, xs.length - 1);
   const place = new Map(xs.map((x, k) => [x, k]));
   const xAt = (x: string | number) => {
