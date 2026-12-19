@@ -13,7 +13,6 @@ import {
   SHEET_KEY,
   THEME_KEY,
   _changeThemeForTest,
-  _sheetUsedForTest,
   _resetThemeStoreForTest,
   _takeThemeRowsForTest,
   applyToDocument,
@@ -24,7 +23,6 @@ import {
   setBuiltInHere,
   setPreviewShowing,
   setScreen,
-  sheetFrameDrawn,
   sheetFrameShown,
   sheetChoiceNow,
   sheetCssNow,
@@ -288,29 +286,6 @@ describe("the stylesheet on a device (store.ts)", () => {
     restart(); // quit straight from the applet's screen
     expect(sheetChoiceNow().ask).toBe(null);
     expect(runsSheet(SHEET_A)).toBe(true);
-  });
-
-  it("the person's own tap, answered at once after a frame drew the sheet, proves it; nothing else does", async () => {
-    device({ raw: PAPER, sheet: SHEET_A });
-    previewNoteSheet();
-    await keepPreview();
-    restart();
-    const tap = (o: { isTrusted?: boolean; waited?: number } = {}) => _sheetUsedForTest({ isTrusted: o.isTrusted ?? true, timeStamp: performance.now() - (o.waited ?? 0) });
-    const proven = () => JSON.parse(localStorage.getItem(SHEET_KEY) ?? "{}").proven;
-    const painted = () => new Promise((r) => requestAnimationFrame(() => r(null)));
-    sheetFrameShown();
-    tap(); // the frame hasn't loaded yet: nothing drawn
-    expect(proven()).toBeUndefined();
-    sheetFrameDrawn();
-    await painted();
-    tap({ isTrusted: false }); // dispatched by code
-    tap({ waited: 5000 }); // a tap that waited out a frozen layout
-    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); // the real listener: untrusted here
-    expect(proven()).toBeUndefined();
-    tap(); // a tap on the bar, answered at once, with the sheet drawn
-    expect(proven()).toBe(sha256Hex(SHEET_A));
-    restart(); // a desktop quit, no pagehide
-    expect(sheetChoiceNow().ask).toBe(null);
   });
 
   it("shown, left, shown again and the app stops: the sheet is off at the next start (leaving proves nothing)", async () => {

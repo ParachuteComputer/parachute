@@ -7,7 +7,7 @@ import { kitFor } from "./kits/kitFor";
 import { buildSrcdoc, NO_DEVICES } from "./srcdoc";
 import { buildKitSource } from "./kits";
 import { createSession, type Session } from "./session";
-import { sheetCssNow, sheetFrameDrawn, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
+import { sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import type { Router } from "./router";
@@ -74,8 +74,6 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   sheetRef.current = !!opts.sheet;
   // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
   const sheetShown = !!opts.sheet && opts.shown !== false && !stopped;
-  const sheetShownRef = useRef(sheetShown);
-  sheetShownRef.current = sheetShown;
   // before the frame is painted with it: a sheet that hangs its first layout is marked already
   useLayoutEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
@@ -130,7 +128,6 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     session.current?.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
     // the sheet as it is now (it may have changed since the srcdoc was made)
     if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
-    if (sheetShownRef.current) sheetFrameDrawn();
   }, []);
   return { frame, stopped, onLoad, srcDoc: armed === srcDoc ? srcDoc : undefined };
 }

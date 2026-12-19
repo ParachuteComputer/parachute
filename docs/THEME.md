@@ -131,8 +131,8 @@ A warmer evening look. Cards lift; the launcher's groups get more air.
   written into the note any other way (your AI, another device) waits: the line above the bar says *Your look has
   changed* with **Preview**, and the device goes on drawing the look it kept, sheet and dials together. A sheet is
   kept by its hash, on the device, so it holds offline and after a restart. **Off on this device** in Settings → Look
-  turns it off here until it changes. A kept sheet on screen when the app stopped, before you once left the app or used
-  its bar or Settings with the sheet drawn, is off at the next start until you keep it again.
+  turns it off here until it changes. A kept sheet on screen when the app stopped, before the app once went to the
+  background or closed with it showing, is off at the next start until you keep it again.
 - **When it never runs:** in Daylight, and under **Built-in look here**.
 - **What it may do:** any CSS inside the frame: selectors, nesting, `@media`, `@supports`, `@container`, `@layer`,
   `@keyframes`, `@property`, `@starting-style`, `@scope`. It wins over the kit and the frame's screens; an applet's own
