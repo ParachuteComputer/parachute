@@ -1,0 +1,355 @@
+// Materials (src/theme/materials.ts; T-1256 Slice 2): every value held to its grammar and range, a hostile value the
+// built-in one, and a record without materials drawn exactly as before materials existed.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { PERSONAL_CASES, SETUP_CASES } from "./compat.cases";
+import {
+  DEFAULT_THEME,
+  MATERIAL_KEYS,
+  TOKEN_KEYS,
+  TYPE_SCALE,
+  auditContrast,
+  bundleThemeOf,
+  cssOf,
+  deriveFromTheme,
+  onScreen,
+  recordOf,
+  resolveTheme,
+  safeTokensOf,
+  themeFrom,
+  tokensOf,
+  withMaterial,
+  withTodays,
+  type Theme,
+} from "./theme";
+import {
+  RANGES,
+  borderOf,
+  easeOf,
+  groundOf,
+  materialsOf,
+  msOf,
+  radiusOf,
+  scaleOf,
+  shadowOf,
+  textureImage,
+  textureOf,
+  textureStrengthOf,
+  titleWeightOf,
+} from "./materials";
+import { contrastRatio, parseColor } from "./derive";
+import { embedTokens } from "../applet/embeds";
+
+const BUILT_IN_LIGHT = tokensOf(DEFAULT_THEME, false, "midday");
+const BUILT_IN_DARK = tokensOf(DEFAULT_THEME, true, "midday");
+const withMaterials = (materials: unknown, extra: Record<string, unknown> = {}): Theme => themeFrom({ theme: { ...extra, materials } });
+
+/** A record with every material set, each inside its range. */
+const FULL = {
+  radius: { control: "pill", input: "6px", card: 22 },
+  border: "1.5px",
+  shadow: { card: "0 1px 2px rgb(0 0 0 / 0.1), 0 12px 32px -12px rgb(0 0 0 / 0.34)", sheet: "none", seg: "inset 0 0 0 1px #00000022" },
+  type: { titleWeight: 700, scale: 1.25 },
+  motion: { quick: 120, state: "160ms", sheet: 240, ease: [0.2, 0.9, 0.1, 1] },
+  ground: "linear-gradient(180deg, #f6efe2, #e9dcc6)",
+  texture: "grain",
+  textureStrength: 0.08,
+};
+
+// ── The grammars ──
+
+describe("each material's grammar", () => {
+  it("reads values inside its range, written back in one form", () => {
+    expect(radiusOf(0)).toBe("0px");
+    expect(radiusOf("0")).toBe("0px");
+    expect(radiusOf(12)).toBe("12px");
+    expect(radiusOf("12.5px")).toBe("12.5px");
+    expect(radiusOf(28)).toBe("28px");
+    expect(radiusOf("pill", true)).toBe("999px");
+    expect(borderOf("1.5px")).toBe("1.5px");
+    expect(borderOf(2)).toBe("2px");
+    expect(shadowOf("none")).toBe("none");
+    expect(shadowOf("0 1px 2px #000")).toBe("0 1px 2px #000");
+    expect(shadowOf("inset 0 0 0 1px rgb(0, 0, 0, .2), 0 -16px 40px -24px oklch(0.2 0.01 60 / 0.3)")).toBe("inset 0 0 0 1px rgb(0, 0, 0, .2), 0 -16px 40px -24px oklch(0.2 0.01 60 / 0.3)");
+    expect(titleWeightOf(300)).toBe(300);
+    expect(titleWeightOf("800")).toBe(800);
+    expect(scaleOf(1.125)).toBe(1.125);
+    expect(scaleOf("1.333")).toBe(1.333);
+    expect(msOf(0)).toBe(0);
+    expect(msOf("400ms")).toBe(400);
+    expect(easeOf([0, -1, 1, 2])).toEqual([0, -1, 1, 2]);
+    expect(easeOf("cubic-bezier(0.23, 1, 0.32, 1)")).toEqual([0.23, 1, 0.32, 1]);
+    expect(groundOf("radial-gradient(circle at top, #fff, #eee, #ddd)")).toBe("radial-gradient(circle at top, #fff, #eee, #ddd)");
+    expect(groundOf("linear-gradient(to bottom right, #fff, rgb(240 230 220))")).toBe("linear-gradient(to bottom right, #fff, rgb(240 230 220))");
+    expect(textureOf("linen")).toBe("linen");
+    expect(textureStrengthOf(0.12)).toBe(0.12);
+  });
+
+  it("reads what it wrote back as the same thing (a record round-trips)", () => {
+    const m = materialsOf(FULL)!;
+    expect(materialsOf(m)).toEqual(m);
+    expect(themeFrom({ theme: recordOf(withMaterials(FULL)) })).toEqual(withMaterials(FULL));
+  });
+
+  it("refuses values just outside each range", () => {
+    for (const v of [-1, 28.01, "29px", "-1px", "12", "12em", "pill"]) expect(radiusOf(v), String(v)).toBeNull();
+    for (const v of ["0.5px", "3px", "1", "1.25px", 0]) expect(borderOf(v), String(v)).toBeNull();
+    for (const v of [
+      "0 65px 2px #000", "0 -65px 2px #000", "0 1px -2px #000", "0 1px 2px 3px 4px #000", "0 #000", "1 1px #000",
+      "0 1px 2px #000, 0 1px 2px #000, 0 1px 2px #000, 0 1px 2px #000", "0 1px 2px", "#000 0 1px 2px", "0 1px 2px inset #000",
+    ]) expect(shadowOf(v), v).toBeNull();
+    for (const v of [299, 801, 500.5, "bold", "1e3"]) expect(titleWeightOf(v), String(v)).toBeNull();
+    for (const v of [1.124, 1.334, 2, 0, "1.2e0"]) expect(scaleOf(v), String(v)).toBeNull();
+    for (const v of [-1, 401, "1s", "401ms", Infinity, NaN]) expect(msOf(v), String(v)).toBeNull();
+    for (const v of [[1.01, 0, 0, 1], [-0.01, 0, 0, 1], [0, 2.01, 1, 1], [0, 0, 1, -1.01], [0, 0, 1], [0, 0, 1, 1, 1], "ease-in", "steps(4)"]) expect(easeOf(v), JSON.stringify(v)).toBeNull();
+    for (const v of [
+      "linear-gradient(#fff)", "linear-gradient(#1, #2)", `linear-gradient(${Array(7).fill("#fff").join(", ")})`, "conic-gradient(#fff, #000)",
+      "repeating-linear-gradient(#fff, #000)", "linear-gradient(#fff 10%, #000)", "linear-gradient(1000deg, #fff, #000)", "linear-gradient(to middle, #fff, #000)",
+      "radial-gradient(circle 20px, #fff, #000)", "linear-gradient(#fff, #000) , linear-gradient(#fff, #000)",
+    ]) expect(groundOf(v), v).toBeNull();
+    for (const v of ["noise", "GRAIN", "", 1]) expect(textureOf(v), String(v)).toBeNull();
+    for (const v of [0.121, -0.01, 1]) expect(textureStrengthOf(v), String(v)).toBeNull();
+    expect(RANGES.radius).toEqual([0, 28]);
+  });
+});
+
+// ── The abuse corpus: none passes, each is the built-in value ──
+
+/** Each material's place in the record, a value that reads there, and the tokens it moves. */
+const PATHS: { path: string[]; ok: unknown; tokens: string[] }[] = [
+  { path: ["radius", "control"], ok: "12px", tokens: ["radius-control", "radius-seg", "radius-seg-inner", "radius-button"] },
+  { path: ["radius", "input"], ok: "12px", tokens: ["radius-input", "radius-field", "radius-entry"] },
+  { path: ["radius", "card"], ok: "12px", tokens: ["radius-card"] },
+  { path: ["border"], ok: "2px", tokens: ["border-w", "divider-w", "line-card", "card-edges"] },
+  { path: ["shadow", "card"], ok: "0 1px 2px #000", tokens: ["shadow-card"] },
+  { path: ["shadow", "sheet"], ok: "0 1px 2px #000", tokens: ["shadow-sheet"] },
+  { path: ["shadow", "seg"], ok: "0 1px 2px #000", tokens: ["shadow-seg"] },
+  { path: ["type", "titleWeight"], ok: "700", tokens: ["title-weight"] },
+  { path: ["type", "scale"], ok: "1.25", tokens: ["k-display", "k-title", "k-head", "k-lead", "k-small", "k-label"] },
+  { path: ["motion", "quick"], ok: "120ms", tokens: ["m-quick"] },
+  { path: ["motion", "state"], ok: "120ms", tokens: ["m-state"] },
+  { path: ["motion", "sheet"], ok: "120ms", tokens: ["m-sheet"] },
+  { path: ["motion", "ease"], ok: "cubic-bezier(0.2, 0.9, 0.1, 1)", tokens: ["m-ease"] },
+  { path: ["ground"], ok: "linear-gradient(180deg, #f6efe2, #e9dcc6)", tokens: ["ground-image"] },
+  { path: ["texture"], ok: "dots", tokens: ["texture"] },
+];
+const ATTACKS = ["url(https://x.example/a.png)", "var(--accent)", "attr(data-x)", "env(safe-area-inset-top)", "image-set(\"x.png\" 1x)", ";", "}", "/*", "\\", "{", "</style><script>alert(1)</script>", "expression(alert(1))", "-webkit-image-set(\"x\" 1x)", "\\75 rl(x)"];
+const at = (path: string[], v: unknown): Record<string, unknown> => (path.length === 1 ? { [path[0]]: v } : { [path[0]]: { [path[1]]: v } });
+
+/** Every way to set an attack into a value that otherwise reads: alone, before, after, in the middle, and as a
+ *  10,000-character value. */
+function corpus(ok: unknown): unknown[] {
+  const s = String(ok);
+  const mid = Math.floor(s.length / 2);
+  const out: unknown[] = ["x".repeat(10_000), `${s}${" ".repeat(10_000)}`, s.repeat(800), [s], { v: s }, null, true];
+  for (const a of ATTACKS) out.push(a, `${a} ${s}`, `${s} ${a}`, `${s}${a}`, `${s.slice(0, mid)}${a}${s.slice(mid)}`, `${a}${"x".repeat(10_000)}`);
+  return out;
+}
+
+describe("the abuse corpus (T-1256 Slice 2: no grammar admits a way out)", () => {
+  it("every value in it, in every material, reads as nothing, and the screen draws the built-in value", () => {
+    let tried = 0;
+    for (const { path, ok, tokens } of PATHS) {
+      // the value that reads does move its tokens (or this test would prove nothing)
+      const good = tokensOf(withMaterials(at(path, ok)), false, "midday");
+      expect(tokens.some((k) => good[k as keyof typeof good] !== BUILT_IN_LIGHT[k as keyof typeof BUILT_IN_LIGHT]), path.join(".")).toBe(true);
+      for (const bad of corpus(ok)) {
+        tried++;
+        const t = withMaterials(at(path, bad));
+        expect(t.materials, `${path.join(".")} = ${String(bad).slice(0, 80)}`).toBeUndefined();
+        for (const dark of [false, true]) {
+          const drawn = tokensOf(t, dark, "midday");
+          const built = dark ? BUILT_IN_DARK : BUILT_IN_LIGHT;
+          for (const k of TOKEN_KEYS) expect(drawn[k], `${path.join(".")} → --${k}`).toBe(built[k]);
+        }
+      }
+    }
+    expect(tried).toBeGreaterThan(1000);
+  });
+
+  it("answers at once on a value built to be slow (ReDoS guard)", () => {
+    const slow = [
+      `0 ${"1".repeat(5000)}px 2px #000`, `linear-gradient(${"(".repeat(5000)}`, `cubic-bezier(${"1,".repeat(5000)})`,
+      `${"0 ".repeat(5000)}#000`, `linear-gradient(${"#fff, ".repeat(2000)}#000)`, `inset ${"-".repeat(10000)}`,
+    ];
+    const start = performance.now();
+    for (const v of slow) { shadowOf(v); groundOf(v); easeOf(v); radiusOf(v); msOf(v); materialsOf({ shadow: { card: v }, ground: v, motion: { ease: v } }); }
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it("no token a theme record can reach holds a way out, whatever the record (hostile in every field)", () => {
+    const hostile = (a: string) => ({
+      look: a, scheme: a, accent: a, corners: a, density: a, motion: a, daylight: a,
+      fonts: { serif: a, sans: a, mono: a, display: a }, colors: { bg: a, text: a, accent: a }, dark: { bg: a },
+      materials: { radius: { control: a, input: a, card: a }, border: a, shadow: { card: a, sheet: a, seg: a }, type: { titleWeight: a, scale: a },
+        motion: { quick: a, state: a, sheet: a, ease: a }, ground: `linear-gradient(${a}, #fff)`, texture: a, textureStrength: a },
+    });
+    for (const a of ATTACKS) {
+      for (const dark of [false, true]) {
+        const t = tokensOf(themeFrom({ theme: hostile(a) }), dark, "midday");
+        const css = cssOf(t);
+        for (const [k, v] of Object.entries(t)) {
+          expect(String(v), `--${k} under ${a}`).not.toMatch(/url\(|var\(|attr\(|env\(|image-set|expression|[;{}\\<>]|\/\*/i);
+        }
+        expect(css).not.toMatch(/url\(|attr\(|env\(|image-set|expression|[\\<>]|\/\*/i);
+      }
+    }
+  });
+});
+
+// ── What a record with materials draws ──
+
+describe("a record with every material set", () => {
+  it("draws each in the tokens the shell, the frame and an applet read", () => {
+    const t = tokensOf(withMaterials(FULL), false, "midday");
+    expect(t["radius-control"]).toBe("999px");
+    expect(t["radius-seg"]).toBe("999px");
+    expect(t["radius-input"]).toBe("6px");
+    expect(t["radius-card"]).toBe("22px");
+    expect(t["border-w"]).toBe("1.5px");
+    expect(t["divider-w"]).toBe("1.5px");
+    expect(t["line-card"]).toMatch(/^1\.5px solid /);
+    expect(t["shadow-card"]).toBe(FULL.shadow.card);
+    expect(t["shadow-sheet"]).toBe("none");
+    expect(t["shadow-seg"]).toBe("inset 0 0 0 1px #00000022");
+    expect(t["title-weight"]).toBe("700");
+    expect(t["k-display"]).toBe("2.441");
+    expect(t["k-title"]).toBe("1.953");
+    expect(t["k-body"]).toBe("1");
+    expect(t["k-label"]).toBe("0.8");
+    expect(t["m-quick"]).toBe("120ms");
+    expect(t["m-state"]).toBe("160ms");
+    expect(t["m-sheet"]).toBe("240ms");
+    expect(t["m-ease"]).toBe("cubic-bezier(0.2, 0.9, 0.1, 1)");
+    expect(t["ground-image"]).toMatch(/^linear-gradient\(180deg, #[0-9a-f]{6}, #[0-9a-f]{6}\)$/);
+    expect(t.texture).toMatch(/^url\("data:image\/svg\+xml,%3Csvg%20/);
+    // and the frame's and the applets' CSS carries them, with the type scale and the times reading them
+    const css = cssOf(t);
+    expect(css).toContain("--radius-card:22px;");
+    expect(css).toContain("--fs-head:calc(var(--size) * var(--k-head, 1.35));");
+    expect(css).toContain("--t-quick:var(--m-quick, 150ms);");
+    expect(css).not.toContain("<");
+  });
+
+  it("an unset material is today's value: the type scale, the times, no ground image or texture", () => {
+    for (const [k, v] of Object.entries(TYPE_SCALE)) expect(BUILT_IN_LIGHT[`k-${k}` as "k-head"]).toBe(String(v));
+    expect(BUILT_IN_LIGHT["m-quick"]).toBe("150ms");
+    expect(BUILT_IN_LIGHT["m-state"]).toBe("200ms");
+    expect(BUILT_IN_LIGHT["m-sheet"]).toBe("300ms");
+    expect(BUILT_IN_LIGHT["m-ease"]).toBe("cubic-bezier(0.23, 1, 0.32, 1)");
+    expect(BUILT_IN_LIGHT["ground-image"]).toBe("none");
+    expect(BUILT_IN_LIGHT.texture).toBe("none");
+  });
+
+  it("clamps every stop of the ground so the text drawn on it reads (≥ 4.5:1), light and dark", () => {
+    for (const [scheme, stops] of [["light", ["#000000", "#5a5a5a", "#ffffff"]], ["dark", ["#ffffff", "#9a9a9a", "#000000"]], ["light", ["rgb(200 0 0 / 0.5)", "#7f7f7f"]]] as const) {
+      const theme = withMaterials({ ground: `linear-gradient(${stops.join(", ")})` }, { scheme });
+      const d = deriveFromTheme(theme, false);
+      const drawnStops = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
+      expect(drawnStops).toHaveLength(stops.length);
+      for (const ink of [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info]) {
+        for (const s of drawnStops) expect(contrastRatio(parseColor(ink)!.rgb, s), `${ink} on a ${scheme} stop`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(auditContrast(d).every((c) => c.pass)).toBe(true);
+    }
+  });
+
+  it("Daylight draws its own borders, no shadow, no ground image or texture, and keeps the corners and the type", () => {
+    const t = tokensOf(onScreen(withMaterials(FULL), "daylight"), false, "midday");
+    const day = tokensOf(onScreen(DEFAULT_THEME, "daylight"), false, "midday");
+    expect(t["border-w"]).toBe(day["border-w"]);
+    expect(t["shadow-card"]).toBe("none");
+    expect(t["ground-image"]).toBe("none");
+    expect(t.texture).toBe("none");
+    expect(t["m-quick"]).toBe(day["m-quick"]);
+    expect(t["radius-card"]).toBe("22px");
+    expect(t["title-weight"]).toBe("700");
+    expect(t["k-head"]).toBe(String(Number((1.25 ** 1.25).toFixed(3))));
+    expect(t.motion).toBe("still");
+  });
+
+  it("the texture is one of the app's own tiles, still, in the ink; nothing a record writes", () => {
+    for (const x of ["grain", "linen", "dots", "grid"] as const) {
+      const img = textureImage(x, "#231d18", 0.06);
+      expect(img).toMatch(/^url\("data:image\/svg\+xml,[^"()]*(?:url\(%23g\)[^"()]*)?"\)$/);
+      const svg = decodeURIComponent(img.slice('url("data:image/svg+xml,'.length, -2)).replace("xmlns='http://www.w3.org/2000/svg'", "");
+      expect(svg).toMatch(/^<svg /);
+      expect(svg).not.toMatch(/<animate|<set|<style|<script|<foreignObject|href|https?:/i);
+    }
+    expect(textureImage("none", "#231d18")).toBe("none");
+    expect(textureImage("dots", "url(x)")).toBe("none");
+    expect(textureImage("dots", "#231d18", 0)).toBe("none");
+  });
+});
+
+// ── Setups, writes, embeds ──
+
+describe("materials through setups, writes and embeds", () => {
+  it("a setup's materials lay over the person's, value by value; its `none` texture wins", () => {
+    const mine = withMaterials({ radius: { card: 4 }, texture: "grain", textureStrength: 0.1, type: { scale: 1.2 } });
+    const setup = bundleThemeOf({ materials: { radius: { input: 3 }, texture: "none", type: { titleWeight: 650 } }, accent: "sage" })!;
+    expect(setup.materials).toEqual({ radius: { input: "3px" }, texture: "none", type: { titleWeight: 650 } });
+    const t = resolveTheme(mine, setup);
+    expect(t.materials).toEqual({ radius: { card: "4px", input: "3px" }, texture: "none", type: { scale: 1.2, titleWeight: 650 } });
+    expect(tokensOf(t, false).texture).toBe("none");
+    expect(bundleThemeOf({ materials: { ground: "url(x)" } })).toBeNull();
+  });
+
+  it("a tap in Settings keeps the note's materials as written, a later version's too; Depth and Texture set only theirs", () => {
+    const raw = { look: "ink", materials: { radius: { card: "8px" }, faces: [{ family: "Mine" }], type: { label: "caps", scale: 1.2 } } };
+    expect(withTodays(raw).materials).toEqual(raw.materials);
+    const lifted = withMaterial(raw, "shadow", { card: "none", sheet: "none", seg: "none" });
+    expect(lifted.materials).toEqual({ ...raw.materials, shadow: { card: "none", sheet: "none", seg: "none" } });
+    const tex = withMaterial(withMaterial(raw, "texture", "dots"), "texture", undefined);
+    expect(tex.materials).toEqual(raw.materials);
+    expect(withMaterial({ look: "paper", materials: { texture: "grain", textureStrength: 0.1 } }, "texture", undefined).materials).toBeUndefined();
+  });
+
+  it("an embed never gets the host's materials: built-in corners, borders, shadows, type, times, no ground image", () => {
+    const host = tokensOf(withMaterials(FULL), false) as unknown as Record<string, string>;
+    const e = embedTokens(host, "terracotta");
+    for (const k of [...MATERIAL_KEYS, "radius-card", "border-w", "shadow-card", "title-weight"]) expect(e[k], k).toBe(BUILT_IN_LIGHT[k as keyof typeof BUILT_IN_LIGHT]);
+  });
+});
+
+// ── Kept as it was ──
+
+const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v;
+const h = (v: unknown) => createHash("sha256").update(JSON.stringify(canon(v) ?? null)).digest("hex").slice(0, 32);
+
+describe("every existing record draws exactly as before materials (compat.fixture.json, made from 701935c0)", () => {
+  const fixture = JSON.parse(readFileSync(join(process.cwd(), "src", "theme", "compat.fixture.json"), "utf8"));
+  const before = new Set<string>(fixture.keys);
+  /** The tokens there were then, and the facts beside them. */
+  const then = (t: Record<string, unknown>) => Object.fromEntries(Object.entries(t).filter(([k]) => before.has(k) || !TOKEN_KEYS.includes(k as never)));
+  const modes = (t: Theme) => ({ light: h(then(tokensOf(t, false, "midday"))), dark: h(then(tokensOf(t, true, "midday"))), daylight: h(then(tokensOf(onScreen(t, "daylight"), false, "midday"))) });
+
+  it("the built-in theme's tokens, value for value", () => {
+    expect(then(BUILT_IN_LIGHT)).toEqual(fixture.builtIn.light);
+    expect(then(BUILT_IN_DARK)).toEqual(fixture.builtIn.dark);
+    expect([...TOKEN_KEYS].filter((k) => !before.has(k))).toEqual([...MATERIAL_KEYS]);
+  });
+
+  it("each personal record reads to the same theme and draws the same tokens, light, dark and Daylight", () => {
+    for (const [name, raw] of Object.entries(PERSONAL_CASES)) {
+      const t = themeFrom({ theme: raw });
+      expect(t.materials, name).toBeUndefined();
+      expect({ theme: h(t), ...modes(t) }, name).toEqual(fixture.personal[name]);
+    }
+  });
+
+  it("each setup theme reads to the same overlay, and over a personal theme draws the same tokens", () => {
+    const base = themeFrom({ theme: PERSONAL_CASES.colours });
+    for (const [name, raw] of Object.entries(SETUP_CASES)) {
+      const o = bundleThemeOf(raw);
+      const t = resolveTheme(base, o);
+      expect({ overlay: h(o), theme: h(t), ...modes(t) }, name).toEqual(fixture.setup[name]);
+    }
+  });
+
+  it("the safe surfaces' tokens are the same", () => {
+    expect({ light: h(then(safeTokensOf(false, false))), dark: h(then(safeTokensOf(true, false))), daylight: h(then(safeTokensOf(false, true))) }).toEqual(fixture.safe);
+  });
+});

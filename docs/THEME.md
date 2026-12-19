@@ -21,6 +21,9 @@ controls):
   `derive()` with zero per-component hacks. Settings → Look toggles Daylight on this device only (an e-paper screen
   reporting `(update: slow)` or `(monochrome)` gets it automatically).
 
+Beyond the dials, a theme can set **materials**: corners, borders, shadows, a gradient and texture for the page's
+ground, the type scale and motion times ([Materials](#materials)). They are values too, each held to its own grammar.
+
 ## The note
 
 `Parachute/Theme` in your home vault. On schema-34 vaults (`schema_version >= 34`), the record has type
@@ -61,11 +64,47 @@ Every key is optional. Anything omitted or malformed falls back to the built-in 
 (including deprecated `tokens` maps) migrate cleanly without errors via `fromV1()`. A color must be hex or
 `rgb()`/`hsl()`/`oklch()`/`oklab()` with plain numbers — nothing can load a URL or inject CSS.
 
+## Materials
+
+An optional `materials` key beside the dials (`src/theme/materials.ts`). Each value has its own grammar and range; a
+value outside them is the built-in one, and the rest stand. No grammar admits `url(`, `var(`, `attr(`, `env(`,
+`image-set(`, a `;`, a brace, a comment or a backslash: what reaches CSS is written by the app from the parsed parts.
+
+```json
+{
+  "radius": { "control": "pill", "input": "12px", "card": "20px" },
+  "border": "1.5px",
+  "shadow": { "card": "0 1px 2px rgb(0 0 0 / 0.1), 0 12px 32px -12px rgb(0 0 0 / 0.34)", "sheet": "none" },
+  "type": { "titleWeight": 650, "scale": 1.25 },
+  "motion": { "quick": 120, "state": 160, "sheet": 240, "ease": [0.2, 0.9, 0.1, 1] },
+  "ground": "linear-gradient(180deg, #f6efe2, #e9dcc6)",
+  "texture": "grain",
+  "textureStrength": 0.06
+}
+```
+
+| Key | Takes | Sets |
+|---|---|---|
+| `radius` | `control`, `input`, `card`: `0`–`28px` each (a number is px); `control` may be `pill` | The corners, in place of the `corners` dial's (a control's corner moves the segmented control's with it). |
+| `border` | `1px`, `1.5px` or `2px` | Borders and dividers. |
+| `shadow` | `card`, `sheet`, `seg`: `none`, or one to three layers of `[inset] <x> <y> [<blur> [<spread>]] <colour>`, each length within ±64px, the colour as for `colors` | The depth of cards, sheets and the segmented control. |
+| `type` | `titleWeight` `300`–`800`; `scale` a ratio `1.125`–`1.333` | The display title's weight; every text size, as steps of the ratio over `--size`. |
+| `motion` | `quick`, `state`, `sheet`: `0`–`400` ms; `ease` four numbers of a `cubic-bezier` (x `0`–`1`) | The times and the arriving curve. Still is still whatever they say: the still rules come after them. |
+| `ground` | `linear-gradient(…)` or `radial-gradient(…)`: an optional direction (`180deg`, `to bottom right`) or shape (`circle at top`), then two to six colours | The page's ground. Every colour is clamped so text keeps 4.5:1 on all of it. |
+| `texture`, `textureStrength` | `none`, `grain`, `linen`, `dots` or `grid`; strength `0`–`0.12` (`0.05` if left out) | A fine texture over the ground, drawn by the app in the ink. |
+
+- **Daylight** keeps the corners and the type and draws its own borders, no shadows, no gradient and no texture.
+- **The safety surfaces** (below) draw none of them.
+- **A setup's theme** may carry materials too; each value it gives wins over the person's.
+- **An older Parachute** ignores `materials`, and a tap in its Settings keeps the key as it is.
+- In Settings → Look two of them are dials: **Depth** (Flat, Soft, Lifted: `shadow`) and **Texture**.
+
 ## Changing it
 
 - **In the app:** Settings → Look. Six semantic dials (Look, Appearance, Accent, Corners, Density, Daylight) plus Motion,
-  alongside a live preview built from real kit parts and a live WCAG AA contrast badge. Choosing any vault-synced dial
-  copies the theme into your main vault on first change (copy-on-write). Daylight is kept on this device only.
+  Depth and Texture, alongside a live preview built from real kit parts in your own look and a live WCAG AA contrast
+  badge. Choosing any vault-synced dial copies the theme into your main vault on first change (copy-on-write).
+  Daylight and **Built-in look here** are kept on this device only.
 - **By your agent:** read `Parachute/Theme` first and write back in the shape the vault uses — flat top-level `fields`
   on a schema-34 vault (`type: "parachute/theme"`), or nested `fields.theme` on an older vault — e.g.
   `{ "look": "ink", "accent": "sage", "density": "roomy" }`.
@@ -82,12 +121,14 @@ Settings → Look to do it themselves.
   keep its shape.
 - **What the record takes:** `look` (`paper` or `ink`), `scheme` (`system`, `light`, or `dark`), `accent` (one of the
   six presets or any `#rrggbb` hex), `corners` (`sharp`, `soft`, or `round`), `density` (`compact`, `regular`, or
-  `roomy`), `motion` (`flowing` or `still`), `daylight` (boolean), `fonts` (local family names only, no `url()`), and
-  optional `colors` / `dark` overrides. There is no `tokens` map and no `almanac` or `book` look.
+  `roomy`), `motion` (`flowing` or `still`), `daylight` (boolean), `fonts` (local family names only, no `url()`),
+  optional `colors` / `dark` overrides, and optional `materials` ([Materials](#materials)). There is no `tokens` map
+  and no `almanac` or `book` look.
+- **Materials:** write values in the forms of the table above; anything else is ignored, without an error. Change
+  colours with the dials and `colors`, not a gradient: the gradient is for the ground only.
 - **Per-setup look:** to style only one setup, write a `theme` object on that setup's record (`Parachute/Setups/<id>`,
   or `Parachute/Bundles/<id>` on older vaults) instead of changing `Parachute/Theme`.
-- **Applets:** default to the Parachute look (kit parts, no custom CSS). When the person asks for a custom style on a
-  specific applet, custom CSS is allowed under four rules:
+- **Applets:** draw with the kit; your own layout and CSS are welcome, by these four rules:
   1. **Daylight:** put custom colors (including overridden theme variables on `body`) inside
      `:root:not([data-daylight="true"])`, so Daylight stays black on white.
   2. **Still:** honor the theme's motion timing tokens or `still()`.
@@ -112,12 +153,20 @@ Resolution order (lowest to highest priority):
 4. **Device-local screen and accessibility overrides** (Daylight e-paper mode via `SCREEN_KEY`, OS
    `prefers-reduced-motion`).
 
-**Inviolable safety surfaces:** permission/grant cards (`.grant-card`), confirmation/approval sheets (`.sheet`), and the
-Settings escape hatch (`.home-bar-settings`) always bind to guaranteed-contrast shell tokens (`--safe-*`) under both
-setup themes (`[data-theme-source="bundle"]`) and personal vault themes (`[data-theme-source="vault"]`), following the
-light or dark of the ground as drawn (a dark `bg` under a light scheme gets dark cards). Under a setup theme, `main.settings` stays on `--safe-*` too; under a
-personal theme, `main.settings` stays in the personal theme so Settings → Look previews it live (kept legible by the
-WCAG AA contrast clamp).
+**The safety surfaces, one rule.** What asks the person something or is their way back is drawn in the built-in theme
+under any theme that isn't it, a setup's (`[data-theme-source="bundle"]`) or the person's own
+(`[data-theme-source="vault"]`): approval cards (`.grant-card`), every sheet (`.sheet`), the way to Settings
+(`.home-bar-settings`) and Settings itself (`main.settings`), the idle lock (`.idle-lock`), the update line
+(`.update-line`), the self-test (`.selftest`), and anything marked `data-safe`. One selector list in
+`src/styles.css` pins every token there to the built-in theme's (`--safe-*`): colours, fonts, corners, borders,
+shadows, the type scale, motion times and the ground's image, in the light or dark of the ground as drawn (a dark `bg`
+under a light scheme gets dark cards). Only density stays the person's (it is their text size). So a theme can't draw
+the lock screen or Settings in a symbol font, and Settings → Look shows your look only in its preview, which sets
+your tokens on itself.
+
+**Built-in look here** (the first switch in Settings → Look, kept on the device) draws the built-in theme on this
+device whatever the note says, until it is turned off. On the web, `?look=built-in` in the address does the same for
+the visit: the way back from a look nobody can read.
 
 ## In an applet
 
@@ -181,6 +230,15 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | `--pad`, `--gap`, `--size`, `--leading` | Density padding, spacing gap, base font size, and line height. |
 | `--display`, `--serif`, `--sans`, `--mono` | Bundled font stacks (Fraunces, Literata, Instrument Sans, monospace). |
 
+### Materials
+
+| Token | Role |
+|---|---|
+| `--k-display`, `--k-title`, `--k-head`, `--k-lead`, `--k-body`, `--k-small`, `--k-label` | The type scale's multiples of `--size` (the text sizes below read them). |
+| `--m-quick`, `--m-state`, `--m-sheet`, `--m-ease` | The theme's motion times and arriving curve (the timing tokens below read them, and go to `0ms` when still). |
+| `--ground-image` | The page's ground gradient (`none` unless the theme gives one). |
+| `--texture` | The ground's texture, an image the app draws (`none` unless the theme gives one). |
+
 ### Older names, kept
 
 An applet written before T-589 may read the 32 style tokens of the four looks. Each is still there, in CSS and in
@@ -199,7 +257,8 @@ arrivals, state changes, and page slides on `--shift` 18 px), and `--t-sheet` (3
 Under reduced motion, e-paper screens, Daylight, or `still`, all timings collapse to `0ms`.
 
 Text sizes come from one scale on `--size`: `--fs-display` (2.6×), `--fs-title` (2×), `--fs-head` (1.35×),
-`--fs-lead` (1.12×), `--fs-body` (1×), `--fs-small` (0.875×), and `--fs-label` (0.75×).
+`--fs-lead` (1.12×), `--fs-body` (1×), `--fs-small` (0.875×), and `--fs-label` (0.75×), unless the theme's
+`materials.type.scale` sets other steps.
 
 ## The order of styles
 

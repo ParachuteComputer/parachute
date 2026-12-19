@@ -135,7 +135,7 @@ test("Settings → Look exposes 6 semantic dials, live kit parts preview, and Da
   await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
 });
 
-test("a hostile personal theme is clamped to read, and the sheet and the way to Settings stay on the safe palette in its dark (T-798)", async ({ page }) => {
+test("a hostile personal theme is clamped to read, and the sheet and the way to Settings stay on the safe palette in its dark (T-798, T-1256)", async ({ page }) => {
   await page.goto(`/v/${VAULT}?with=vault`);
   await expect(ui(page).getByRole("list", { name: "Notes" })).toBeVisible();
   // light scheme, a dark ground, and ink that can't be read on it: the page draws dark, so the safe cards are dark too
@@ -162,6 +162,133 @@ test("a hostile personal theme is clamped to read, and the sheet and the way to 
   expect(r.sheetRatio).toBeGreaterThanOrEqual(4.5);
   expect(lumOf(r.sheetBg)).toBeLessThan(0.2); // dark safe card under a dark-drawn theme, not a white one
   if (r.settingsBg) expect(lumOf(r.settingsBg)).toBeLessThan(0.2);
+
+  // Settings itself is drawn in the built-in tokens too now (T-1256 Slice 2; before, a personal theme drew it, T-798):
+  // only Settings → Look's preview draws the person's
+  await page.goto("/settings/look");
+  const main = page.locator("main.settings");
+  await expect(main).toBeVisible();
+  const safeGround = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--safe-ground").trim());
+  await expect.poll(() => main.evaluate((m) => getComputedStyle(m).getPropertyValue("--ground").trim())).toBe(safeGround);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--ground").trim())).toBe("#0f172a");
+  expect(await page.locator(".look-own").evaluate((el) => getComputedStyle(el).getPropertyValue("--ground").trim())).toBe("#0f172a");
+});
+
+/** The built-in stacks, as the shell sets them (src/theme/theme.ts DEFAULT_THEME). */
+const BUILT_IN_SANS = `"Instrument Sans", "Instrument Sans fallback", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif`;
+/** Symbol fonts and the most every material allows: what a hostile or careless theme could do. */
+const HOSTILE = {
+  scheme: "light", accent: "#ffff00", corners: "round", motion: "flowing",
+  fonts: { sans: "Wingdings, Webdings, cursive", serif: "Wingdings, cursive", display: "Webdings, cursive", mono: "Wingdings, cursive" },
+  materials: {
+    radius: { control: 28, input: 28, card: 28 }, border: "2px",
+    shadow: { card: "64px 64px 64px 64px #ff00ff", sheet: "64px 64px 64px 64px #ff00ff", seg: "64px 64px 64px 64px #ff00ff" },
+    type: { titleWeight: 300, scale: 1.333 }, motion: { quick: 400, state: 400, sheet: 400, ease: [1, -1, 0, 2] },
+    ground: "radial-gradient(circle at top, #ff00ff, #00ff00, #0000ff)", texture: "grid", textureStrength: 0.12,
+  },
+};
+/** What a surface draws by: its tokens as resolved there, and its own face. */
+const drawnBy = (el: Element) => {
+  const s = getComputedStyle(el);
+  const v = (k: string) => s.getPropertyValue(k).trim();
+  return { sans: v("--sans"), font: s.fontFamily, radius: v("--radius-card"), border: v("--border-w"), shadow: v("--shadow-card"), head: v("--fs-head"), quick: v("--t-quick"), ground: v("--ground"), texture: v("--texture") };
+};
+
+test("lock-out: under symbol fonts and the heaviest materials, every safety surface draws in the built-in look, and the preview alone in the person's (T-1256)", async ({ page }) => {
+  await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: HOSTILE } });
+  await page.goto("/settings/look");
+  await expect(page.locator("main.settings")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--sans").trim())).toBe("Wingdings, Webdings, cursive");
+  const builtIn = await page.evaluate(() => {
+    const r = getComputedStyle(document.documentElement);
+    return { ground: r.getPropertyValue("--safe-ground").trim(), radius: r.getPropertyValue("--safe-radius-card").trim(), shadow: r.getPropertyValue("--safe-shadow-card").trim() };
+  });
+  expect(builtIn.radius).toBe("14px");
+  // every surface of the rule, as the shell draws it: those on screen, and one of each the shell draws when asked
+  const surfaces = await page.evaluate(() => {
+    const made = ["grant-card card", "sheet", "idle-lock", "update-line", "selftest"].map((c) => { const el = document.createElement("section"); el.className = c; el.textContent = "Allow?"; document.body.appendChild(el); return el; });
+    const marked = document.createElement("div"); marked.setAttribute("data-safe", ""); marked.textContent = "Previewing"; document.body.appendChild(marked); made.push(marked);
+    return [...document.querySelectorAll("main.settings, .home-bar-settings"), ...made].map((el, i) => { el.setAttribute("data-probe", String(i)); return el.className || "[data-safe]"; });
+  });
+  const drawn = await Promise.all(surfaces.map(async (at, i) => ({ at, ...(await page.locator(`[data-probe="${i}"]`).evaluate(drawnBy)) })));
+  expect(surfaces.length).toBeGreaterThanOrEqual(7);
+  for (const s of drawn) {
+    expect(s.sans, s.at).toBe(BUILT_IN_SANS);
+    expect(s.font, s.at).not.toMatch(/Wingdings|Webdings/);
+    expect(s.radius, s.at).toBe("14px");
+    expect(s.border, s.at).toBe("1px");
+    expect(s.shadow, s.at).toBe(builtIn.shadow);
+    expect(s.head, s.at).toMatch(/1\.35/);
+    expect(s.texture, s.at).toBe("none");
+  }
+  // the preview pane draws the person's look, and nothing else in Settings does
+  const own = await page.locator(".look-own").evaluate(drawnBy);
+  expect(own.sans).toBe("Wingdings, Webdings, cursive");
+  expect(own.radius).toBe("28px");
+  expect(own.texture).toMatch(/^url\("data:image\/svg\+xml,/);
+  await expect(page.locator(".look-own")).toHaveCount(1);
+
+  // a grant card the shell draws for real, over a running vault: the built-in stack, whatever the page around it
+  await page.goto(`/v/${VAULT}?with=vault`);
+  await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
+  const card = page.locator(".grant-card").first();
+  await expect(card).toBeVisible();
+  const c = await card.evaluate(drawnBy);
+  expect(c.sans).toBe(BUILT_IN_SANS);
+  expect(c.font).not.toMatch(/Wingdings|Webdings/);
+  expect(c.radius).toBe("14px");
+});
+
+test("Built-in look here draws the built-in theme on this device and keeps it; the way back from a look nobody can read (T-1256)", async ({ page }) => {
+  await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: HOSTILE } });
+  await page.goto("/settings/look");
+  const rootSans = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--sans").trim());
+  await expect.poll(rootSans).toBe("Wingdings, Webdings, cursive");
+  const sw = page.getByRole("switch", { name: "Built-in look here" });
+  await sw.click();
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  await expect.poll(rootSans).toBe(BUILT_IN_SANS);
+  expect(await page.evaluate(() => document.documentElement.dataset.themeSource)).toBe("built-in");
+  await page.reload();
+  await expect.poll(rootSans).toBe(BUILT_IN_SANS);
+  await page.getByRole("switch", { name: "Built-in look here" }).click();
+  await expect.poll(rootSans).toBe("Wingdings, Webdings, cursive");
+  // on the web, the address alone does it for the visit
+  await page.goto("/settings/look?look=built-in");
+  await expect.poll(rootSans).toBe(BUILT_IN_SANS);
+  await page.evaluate(() => localStorage.removeItem("parachute.builtInLook.v1"));
+});
+
+test("a theme's materials draw in the shell, the frame and an applet; Depth and Texture write them (T-1256)", async ({ page }) => {
+  const MATERIALS = { radius: { card: 22 }, border: "1.5px", type: { scale: 1.25 }, motion: { quick: 120 }, ground: "linear-gradient(180deg, #f6efe2, #e9dcc6)", texture: "dots" };
+  await page.goto(`/v/${VAULT}?with=vault`);
+  await expect(ui(page).getByRole("list", { name: "Notes" })).toBeVisible();
+  await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { materials: MATERIALS } } });
+  const shellVar = (k: string) => page.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), k);
+  const frameVar = (k: string) => ui(page).locator("html").evaluate((h, name) => getComputedStyle(h).getPropertyValue(name).trim(), k);
+  await expect.poll(() => shellVar("--radius-card")).toBe("22px");
+  await expect.poll(() => frameVar("--radius-card")).toBe("22px");
+  expect(await shellVar("--border-w")).toBe("1.5px");
+  expect(await frameVar("--k-head")).toBe("1.322");
+  expect(await shellVar("--t-quick")).toBe("120ms");
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundImage)).toMatch(/^url\("data:image\/svg\+xml.*linear-gradient\(/);
+  expect(await ui(page).locator("body").evaluate((b) => getComputedStyle(b).backgroundImage)).toMatch(/linear-gradient/);
+  await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(applet(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
+  await expect.poll(() => appletVar(page, "--radius-card")).toBe("22px");
+  expect(await applet(page).locator("body").evaluate((b) => getComputedStyle(b).backgroundImage)).toMatch(/linear-gradient/);
+
+  // Depth and Texture in Settings write only their own material, and keep the rest
+  await page.goto("/settings/look");
+  const look = page.getByRole("region", { name: "Look" });
+  await look.getByRole("radiogroup", { name: "Depth" }).getByRole("radio", { name: "Flat" }).click();
+  const saved = async () => (await api(hubState(), "GET", `notes?id=${encodeURIComponent("Parachute/Theme")}`)).metadata?.theme?.materials;
+  await expect.poll(async () => (await saved())?.shadow).toEqual({ card: "none", sheet: "none", seg: "none" });
+  expect((await saved()).radius).toEqual({ card: 22 });
+  await look.getByRole("radiogroup", { name: "Texture" }).getByRole("radio", { name: "None" }).click();
+  await expect.poll(async () => (await saved())?.texture).toBeUndefined();
+  await expect.poll(() => shellVar("--shadow-card")).toBe("none");
 });
 
 function lumOf(c: string): number {

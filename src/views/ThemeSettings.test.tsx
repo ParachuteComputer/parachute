@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
-// Settings → Look (src/views/ThemeSettings.tsx): 6 semantic dials (Look, Appearance, Accent, Corners, Density, Daylight)
-// plus live preview built from real kit parts and live WCAG AA contrast badge.
+// Settings → Look (src/views/ThemeSettings.tsx): Built-in look here, 6 semantic dials (Look, Appearance, Accent, Corners,
+// Density, Daylight) plus Motion, Depth and Texture, and a live preview in the person's own look.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import ThemeSettings from "./ThemeSettings";
-import { _resetThemeStoreForTest, tokensNow } from "../theme/store";
+import ThemeSettings, { DEPTHS } from "./ThemeSettings";
+import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, tokensNow } from "../theme/store";
+import { DEFAULT_THEME, tokensOf } from "../theme/theme";
+import { VAULTS_KEY } from "../vault/store";
+import { WHOSE_KEY } from "../vault/whose";
+
+/** A main vault whose theme note, as last read, is `theme`. */
+function seedHome(theme: Record<string, unknown>) {
+  localStorage.setItem(VAULTS_KEY, JSON.stringify([{ key: "home", issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/token", clientId: "cid", accessToken: "tok", scope: "vault:home:write", addedAt: "2026-12-01T00:00:00Z" }]));
+  localStorage.setItem(WHOSE_KEY, JSON.stringify({ whose: { "https://hub.example home": "mine" }, ask: [] }));
+  localStorage.setItem(THEME_KEY, JSON.stringify({ vault: "home", theme, noteId: "t1" }));
+  _resetThemeStoreForTest();
+}
+const MINE = { look: "ink", accent: "sage", fonts: { sans: "Wingdings, serif" }, materials: { shadow: DEPTHS.lifted, texture: "dots", radius: { card: 24 } } };
 
 describe("ThemeSettings (Settings → Look)", () => {
   beforeEach(() => {
@@ -59,4 +71,66 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(tokensNow().daylight).toBe("false");
     expect(tokensNow().ground).toBe(paperGround);
   });
+
+  it("draws Settings in the built-in look and the person's own look on the preview alone, with Depth and Texture read from the note (T-1256)", () => {
+    seedHome(MINE);
+    applyToDocument();
+    const { container } = render(<ThemeSettings />);
+    // the page around is the person's...
+    expect(document.documentElement.dataset.themeSource).toBe("vault");
+    expect(tokensNow().sans).toBe("Wingdings, serif");
+    // ...and the preview pane sets the person's tokens on itself, the one place in Settings that does
+    const own = container.querySelector<HTMLElement>(".look-own")!;
+    expect(own.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Live preview");
+    expect(own.style.getPropertyValue("--sans")).toBe("Wingdings, serif");
+    expect(own.style.getPropertyValue("--radius-card")).toBe("24px");
+    expect(own.style.getPropertyValue("--shadow-card")).toBe(DEPTHS.lifted.card);
+    expect(own.style.getPropertyValue("--texture")).toMatch(/^url\("data:image\/svg\+xml,/);
+    expect(own.style.getPropertyValue("--fs-head")).toBe("calc(var(--size) * var(--k-head, 1.35))");
+    // no other element in Settings carries a token of its own
+    const styled = [...container.querySelectorAll<HTMLElement>("[style]")].filter((el) => Array.from({ length: el.style.length }, (_, i) => el.style[i]).some((p) => p.startsWith("--")));
+    expect(styled).toEqual([own]);
+    // the dials read the note: Depth Lifted, Texture Dots
+    expect(screen.getByRole("radiogroup", { name: "Depth" }).querySelector('[aria-checked="true"]')?.textContent).toBe("Lifted");
+    expect(screen.getByRole("radiogroup", { name: "Texture" }).querySelector('[aria-checked="true"]')?.textContent).toBe("Dots");
+  });
+
+  it("Built-in look here draws the built-in theme on this device, keeps it there, and leaves the preview in the person's look", async () => {
+    seedHome(MINE);
+    render(<ThemeSettings />);
+    const sw = screen.getByRole("switch", { name: "Built-in look here" });
+    // first in Settings → Look, on a line marked safe
+    expect(sw.closest("[data-safe]")).toBeTruthy();
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { fireEvent.click(sw); });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem(BUILT_IN_KEY)).toBe("true");
+    const builtIn = tokensOf(DEFAULT_THEME, false);
+    for (const k of ["sans", "accent", "radius-card", "shadow-card", "texture"] as const) expect(tokensNow()[k], k).toBe(builtIn[k]);
+    applyToDocument();
+    expect(document.documentElement.dataset.themeSource).toBe("built-in");
+    expect(document.querySelector<HTMLElement>(".look-own")!.style.getPropertyValue("--sans")).toBe("Wingdings, serif");
+    // it outlasts the app
+    _resetThemeStoreForTest();
+    expect(builtInHere()).toBe(true);
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
+    expect(localStorage.getItem(BUILT_IN_KEY)).toBeNull();
+    expect(tokensNow().sans).toBe("Wingdings, serif");
+  });
+
+  it("?look=built-in in the address draws the built-in look for the visit, with nothing kept", () => {
+    seedHome(MINE);
+    window.history.replaceState(null, "", "/settings/look?look=built-in");
+    try {
+      _resetThemeStoreForTest();
+      expect(builtInHere()).toBe(true);
+      expect(tokensNow().sans).toBe(DEFAULT_THEME.fonts.sans);
+      expect(localStorage.getItem(BUILT_IN_KEY)).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+      _resetThemeStoreForTest();
+    }
+    expect(builtInHere()).toBe(false);
+  });
 });
+

@@ -11,11 +11,18 @@ import { VAULTS_KEY } from "../vault/store";
 import { WHOSE_KEY } from "../vault/whose";
 import {
   DEFAULT_THEME,
+  MOTION_CSS,
+  SAFE_TOKEN_KEYS,
+  TOKEN_KEYS,
+  TYPE_SCALE,
+  UNPINNED_KEYS,
   auditContrast,
   bundleThemeOf,
   deriveFromTheme,
   resolveTheme,
   safeTokensOf,
+  typeStepCss,
+  type TypeStep,
 } from "./theme";
 import {
   SCREEN_KEY,
@@ -259,76 +266,141 @@ describe("theme resolution precedence & device overrides", () => {
     expect(safeTokensNow().ink).toBe("#000000");
   });
 
-  it("shields .grant-card, .sheet, and .home-bar-settings under [data-theme-source=vault] while leaving main.settings themed (T-798)", () => {
-    const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf8");
-    // Extract the selector list that binds --ground: var(--safe-ground)
-    const safeTokenRule = css.match(/([^{}]+)\{\s*--ground:\s*var\(--safe-ground\);/);
-    expect(safeTokenRule, "safe-palette CSS rule in styles.css").not.toBeNull();
-    const safeTokenSelector = safeTokenRule![1].trim();
-
-    const safeSurfaceBgRule = css.match(/([^{}]+)\{\s*background:\s*var\(--safe-surface\);/);
-    expect(safeSurfaceBgRule, "safe-surface background CSS rule in styles.css").not.toBeNull();
-    const safeSurfaceBgSelector = safeSurfaceBgRule![1].trim();
-
-    const safeSettingsMainBgRule = css.match(/([^{}]+)\{\s*background:\s*var\(--safe-ground\);\s*\}/);
-    expect(safeSettingsMainBgRule, "safe main.settings background CSS rule in styles.css").not.toBeNull();
-    const safeSettingsMainBgSelector = safeSettingsMainBgRule![1].trim();
-
-    const safeSettingsBtnRule = css.match(/([^{}]+)\{\s*background:\s*var\(--safe-ground\);\s*color:\s*var\(--safe-ink\);/);
-    expect(safeSettingsBtnRule, "safe home-bar-settings CSS rule in styles.css").not.toBeNull();
-    const safeSettingsBtnSelector = safeSettingsBtnRule![1].trim();
-
-    const safeSettingsBtnActiveRule = css.match(/([^{}]+)\{\s*background:\s*var\(--safe-current-bg\);\s*color:\s*var\(--safe-current-ink\);/);
-    expect(safeSettingsBtnActiveRule, "safe active home-bar-settings CSS rule in styles.css").not.toBeNull();
-    const safeSettingsBtnActiveSelector = safeSettingsBtnActiveRule![1].trim();
-
-    document.body.innerHTML = `
-      <section class="card grant-card"></section>
-      <section class="sheet"></section>
-      <a class="home-bar-place home-bar-settings"></a>
-      <a class="home-bar-place home-bar-settings" aria-current="page"></a>
-      <main class="settings"></main>
-    `;
-    const grantCard = document.querySelector(".grant-card")!;
-    const sheet = document.querySelector(".sheet")!;
-    const settingsBtn = document.querySelector('.home-bar-settings:not([aria-current="page"])')!;
-    const settingsBtnActive = document.querySelector('.home-bar-settings[aria-current="page"]')!;
-    const settingsMain = document.querySelector("main.settings")!;
-
-    // Every token the shell writes as --safe-* is bound inside the shield, so nothing personal leaks into a sheet
-    const shieldBody = css.slice(css.indexOf(safeTokenRule![0]), css.indexOf("}", css.indexOf(safeTokenRule![0])));
-    for (const k of ["accent-fill", "accent-text", "ink-subtle", "seg-active-bg", "tag-wants-ink", "bubble-mine", "bubble-border"]) {
-      expect(shieldBody).toContain(`--${k}: var(--safe-${k})`);
-      expect(document.documentElement.style.getPropertyValue(`--safe-${k}`)).not.toBe("");
+  it("one rule draws every safety surface in the built-in look under any theme but the built-in one: a setup's and the person's own (T-1256)", () => {
+    const shield = shieldOf();
+    document.body.innerHTML = SURFACES.map((s) => s.html).join("");
+    for (const source of ["vault", "bundle"]) {
+      document.documentElement.dataset.themeSource = source;
+      for (const s of SURFACES) expect(document.querySelector(s.at)!.matches(shield.selector), `${s.at} under ${source}`).toBe(true);
+      // a card and a sheet sit on the safe surface colour, Settings and its place on the bar on the safe ground
+      expect(document.querySelector(".grant-card")!.matches(shield.surfaceBg)).toBe(true);
+      expect(document.querySelector(".sheet")!.matches(shield.surfaceBg)).toBe(true);
+      expect(document.querySelector("main.settings")!.matches(shield.settingsBg)).toBe(true);
     }
-
-    // Under personal vault theme: approval cards, sheets, and Settings button use safe palette; main.settings stays themed
+    // under the built-in theme (and in a frame's own document, which has no source) nothing needs pinning
+    for (const source of ["built-in", undefined]) {
+      if (source) document.documentElement.dataset.themeSource = source; else delete document.documentElement.dataset.themeSource;
+      for (const s of SURFACES) expect(document.querySelector(s.at)!.matches(shield.selector), `${s.at} under ${source}`).toBe(false);
+    }
+    // the rest of the shell is the person's: a list, a card, the bar's other places
     document.documentElement.dataset.themeSource = "vault";
-    expect(grantCard.matches(safeTokenSelector)).toBe(true);
-    expect(sheet.matches(safeTokenSelector)).toBe(true);
-    expect(settingsBtn.matches(safeTokenSelector)).toBe(true);
-    expect(settingsBtnActive.matches(safeTokenSelector)).toBe(true);
-    expect(settingsMain.matches(safeTokenSelector)).toBe(false);
-    expect(grantCard.matches(safeSurfaceBgSelector)).toBe(true);
-    expect(sheet.matches(safeSurfaceBgSelector)).toBe(true);
-    expect(settingsMain.matches(safeSettingsMainBgSelector)).toBe(false);
-    expect(settingsBtn.matches(safeSettingsBtnSelector)).toBe(true);
-    expect(settingsBtnActive.matches(safeSettingsBtnActiveSelector)).toBe(true);
-
-    // Under setup/bundle theme: all surfaces including main.settings stay shielded
-    document.documentElement.dataset.themeSource = "bundle";
-    expect(grantCard.matches(safeTokenSelector)).toBe(true);
-    expect(sheet.matches(safeTokenSelector)).toBe(true);
-    expect(settingsBtn.matches(safeTokenSelector)).toBe(true);
-    expect(settingsBtnActive.matches(safeTokenSelector)).toBe(true);
-    expect(settingsMain.matches(safeTokenSelector)).toBe(true);
-    expect(grantCard.matches(safeSurfaceBgSelector)).toBe(true);
-    expect(sheet.matches(safeSurfaceBgSelector)).toBe(true);
-    expect(settingsMain.matches(safeSettingsMainBgSelector)).toBe(true);
-    expect(settingsBtn.matches(safeSettingsBtnSelector)).toBe(true);
-    expect(settingsBtnActive.matches(safeSettingsBtnActiveSelector)).toBe(true);
-
+    document.body.innerHTML += `<section class="card other"></section><a class="home-bar-place other"></a>`;
+    for (const el of document.querySelectorAll(".other")) expect(el.matches(shield.selector)).toBe(false);
     delete document.documentElement.dataset.themeSource;
     document.body.innerHTML = "";
   });
+
+  it("the rule pins every token but density's to the built-in one, and works the type steps and times out again from them", () => {
+    const { body } = shieldOf();
+    // one list, walked: drop a token from the rule and this goes red
+    for (const k of TOKEN_KEYS) {
+      if ((UNPINNED_KEYS as readonly string[]).includes(k)) expect(body, `--${k} stays the person's`).not.toContain(`--${k}:`);
+      else expect(body, `--${k} pinned`).toContain(`--${k}: var(--safe-${k});`);
+    }
+    expect([...UNPINNED_KEYS].sort()).toEqual(["gap", "leading", "pad", "radius", "size"]);
+    for (const k of Object.keys(TYPE_SCALE)) expect(body).toContain(`--fs-${k}: calc(var(--size) * var(--k-${k}));`);
+    for (const k of ["t-instant", "t-quick", "t-state", "t-sheet"]) expect(body).toContain(`--${k}: var(--safe-${k});`);
+    for (const [k, v] of [["t-press", "t-quick"], ["t-swap", "t-quick"], ["t-page", "t-state"], ["t-turn", "t-state"]]) expect(body).toContain(`--${k}: var(--${v});`);
+    expect(body).toContain("--ease-out: var(--safe-ease-out);");
+    // text that sets no face of its own takes the card's
+    expect(body).toContain("font-family: var(--safe-sans);");
+    expect(body).toContain("color: var(--safe-ink);");
+    expect(body).toContain("color-scheme: var(--safe-scheme);");
+    // the safe times are the built-in ones, and 0 under every still ask, as the page's are
+    expect(MOTION_CSS).toContain("--safe-t-quick:150ms;");
+    expect(MOTION_CSS).toContain("--safe-ease-out:cubic-bezier(0.23, 1, 0.32, 1);");
+    expect(MOTION_CSS).toContain(`@media (prefers-reduced-motion: reduce),(update: slow){:root{--safe-t-instant:0ms;--safe-t-quick:0ms;--safe-t-state:0ms;--safe-t-sheet:0ms;}}`);
+    expect(MOTION_CSS).toContain(`:root[data-motion="still"],:root[data-daylight="true"]{--safe-t-instant:0ms;--safe-t-quick:0ms;`);
+  });
+
+  it("lock-out: under symbol fonts and the most a theme can give, every safe token is the built-in theme's (T-1256)", () => {
+    const hostile = {
+      scheme: "light", accent: "#ffff00", corners: "round", density: "roomy", motion: "flowing",
+      fonts: { sans: "Wingdings, Webdings", serif: "Wingdings", display: "Webdings", mono: "Wingdings" },
+      colors: { bg: "#0000ff", text: "#0000fe", line: "#ff00ff" },
+      materials: {
+        radius: { control: 28, input: 28, card: 28 }, border: "2px",
+        shadow: { card: "inset 64px 64px 64px 64px #ff00ff, 64px 64px 64px 64px #00ff00, -64px -64px 64px 64px #0000ff", sheet: "64px 64px 64px 64px #ff00ff", seg: "64px 64px 64px 64px #ff00ff" },
+        type: { titleWeight: 300, scale: 1.333 }, motion: { quick: 400, state: 400, sheet: 400, ease: [1, -1, 0, 2] },
+        ground: "radial-gradient(circle at top, #ff00ff, #00ff00, #0000ff, #ffff00, #00ffff, #ff0000)", texture: "grid", textureStrength: 0.12,
+      },
+    };
+    seedHome({ personalTheme: hostile });
+    applyToDocument();
+    const root = document.documentElement.style;
+    expect(document.documentElement.dataset.themeSource).toBe("vault");
+    // the page is the person's...
+    expect(root.getPropertyValue("--sans")).toBe("Wingdings, Webdings");
+    expect(root.getPropertyValue("--radius-card")).toBe("28px");
+    expect(root.getPropertyValue("--texture")).toMatch(/^url\("data:image\/svg\+xml,/);
+    // ...and every token a safe surface reads is the built-in theme's, in the light or dark of the ground as drawn
+    const safe = safeTokensNow();
+    const builtIn = safeTokensOf(safe.scheme === "dark", false);
+    for (const k of SAFE_TOKEN_KEYS) expect(root.getPropertyValue(`--safe-${k}`), `--safe-${k}`).toBe(builtIn[k]);
+    expect(root.getPropertyValue("--safe-sans")).toBe(DEFAULT_THEME.fonts.sans);
+    expect(root.getPropertyValue("--safe-radius-card")).toBe("14px");
+    expect(root.getPropertyValue("--safe-border-w")).toBe("1px");
+    expect(root.getPropertyValue("--safe-texture")).toBe("none");
+    expect(root.getPropertyValue("--safe-ground-image")).toBe("none");
+    expect(root.getPropertyValue("--safe-k-head")).toBe("1.35");
+    expect(root.getPropertyValue("--safe-m-quick")).toBe("150ms");
+  });
+
+  it("the invariant (3.3): under a hostile record in every field, the shell takes no style of the record's, and every property it sets on <html> is a value of ours", () => {
+    const attack = "url(https://x.example/a);}body{display:none}/*";
+    const hostile = {
+      look: attack, scheme: attack, accent: attack, corners: attack, density: attack, motion: attack, daylight: attack,
+      fonts: { serif: attack, sans: attack, mono: attack, display: attack }, colors: { bg: attack, text: attack }, dark: { bg: attack },
+      materials: { radius: { control: attack, input: attack, card: attack }, border: attack, shadow: { card: attack, sheet: attack, seg: attack },
+        type: { titleWeight: attack, scale: attack }, motion: { quick: attack, state: attack, sheet: attack, ease: attack }, ground: attack, texture: attack, textureStrength: attack },
+      css: "body { display: none }", body: "```css\n* { display: none !important }\n```",
+    };
+    document.head.innerHTML = "";
+    seedHome({ personalTheme: hostile, bundle: { contract: 1, id: "h", name: "H", sources: [], theme: hostile } });
+    applyToDocument();
+    // the shell's own style elements, and nothing else
+    expect([...document.querySelectorAll("style, link[rel=stylesheet]")].map((e) => e.id).sort()).toEqual(["pa-fonts", "pa-motion"]);
+    expect(document.getElementById("pa-motion")!.textContent).toBe(MOTION_CSS);
+    // every custom property on <html>: a value made here (the type steps, the texture's tile) or one with no way out
+    const st = document.documentElement.style;
+    for (let i = 0; i < st.length; i++) {
+      const k = st[i];
+      const v = st.getPropertyValue(k);
+      if (/^--fs-/.test(k)) expect(v).toBe(typeStepCss(k.slice(5) as TypeStep));
+      else if (k === "--row") expect(v).toBe("calc(var(--size) * 3.5)");
+      else if (/^--(safe-)?texture$/.test(k)) expect(v === "none" || /^url\("data:image\/svg\+xml,%3Csvg%20[^"\\]*"\)$/.test(v), `${k}: ${v}`).toBe(true);
+      else expect(v, k).not.toMatch(/url\(|var\(|attr\(|env\(|image-set|expression|[;{}\\<>]|\/\*/i);
+    }
+    // and the record's values are the built-in ones
+    expect(st.getPropertyValue("--sans")).toBe(DEFAULT_THEME.fonts.sans);
+    expect(st.getPropertyValue("--texture")).toBe("none");
+    expect(st.getPropertyValue("--ground-image")).toBe("none");
+  });
 });
+
+/** The shield as styles.css writes it: its one selector list, its body, and the rules for the backgrounds. */
+function shieldOf() {
+  const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf8");
+  const rule = css.match(/([^{}]+)\{\s*--ground:\s*var\(--safe-ground\);[^}]*\}/);
+  expect(rule, "the shield rule in styles.css").not.toBeNull();
+  const bg = (decl: string) => { const m = css.match(new RegExp(`([^{}]+)\\{\\s*${decl.replace(/[()-]/g, (c) => `\\${c}`)}\\s*\\}`)); expect(m, decl).not.toBeNull(); return m![1].trim(); };
+  return {
+    selector: rule![1].replace(/\/\*[\s\S]*?\*\//g, "").trim(),
+    body: rule![0],
+    surfaceBg: bg("background: var(--safe-surface);"),
+    settingsBg: bg("background: var(--safe-ground);"),
+  };
+}
+
+/** Every safety surface, as the shell draws it (section 2's "Never" row). */
+const SURFACES = [
+  { at: ".grant-card", html: `<section class="card grant-card"></section>` },
+  { at: ".sheet", html: `<section class="sheet"></section>` },
+  { at: ".home-bar-settings:not([aria-current])", html: `<a class="home-bar-place home-bar-settings"></a>` },
+  { at: ".home-bar-settings[aria-current]", html: `<a class="home-bar-place home-bar-settings" aria-current="page"></a>` },
+  { at: "main.settings", html: `<main class="settings"></main>` },
+  { at: ".idle-lock", html: `<div class="idle-lock" role="dialog"></div>` },
+  { at: ".update-line", html: `<aside class="update-line"></aside>` },
+  { at: ".selftest", html: `<div class="selftest selftest-frames"></div>` },
+  { at: "[data-safe]", html: `<div class="look-builtin" data-safe=""></div>` },
+];
