@@ -168,7 +168,8 @@ describe("Trend", () => {
     expect(first, "Dec 1 at the start, Dec 10 nine tenths along").toEqual([0, 90]);
     cleanup();
     // the years 0 to 99 are those years, not 1900 to 1999
-    const { container: old } = render(<Trend label="Long ago" series={[{ name: "A", points: [{ x: "0050-01-01", y: 1 }, { x: "1950-01-02", y: 2 }, { x: "1950-01-01", y: 3 }] }]} />);
+    const { container: old } = render(<Trend label="Long ago" table series={[{ name: "A", points: [{ x: "1950-01-02", y: 2 }, { x: "1950-01-01", y: 3 }, { x: "0050-01-01", y: 1 }] }]} />);
+    expect([...old.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["0050-01-01", "1950-01-01", "1950-01-02"]);
     const xs = old.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
     expect(xs[0]).toBe(0);
     expect(xs[1], "1950-01-01, far along from the year 50").toBeGreaterThan(99);
@@ -522,12 +523,27 @@ describe("Month", () => {
     for (let k = 0; k < 2; k++) { act(() => { fireEvent.blur(window); feb28.blur(); }); focusOn(feb28); }
     act(() => at("2027-03"));
     expect(focused()).toBe("2027-03-01");
+    // the window gone before a walk starts doesn't count for it: the day it left, focused again, lets it go
+    act(() => { fireEvent.blur(window); });
+    const mar1st = container.querySelector<HTMLElement>('[data-day="2027-03-01"]')!;
+    key("ArrowLeft");
+    act(() => mar1st.blur()); focusOn(mar1st);
+    act(() => at("2027-02"));
+    expect(focused()).not.toBe("2027-02-28");
+    act(() => at("2027-03"));
+    focusOn(container.querySelector('[data-day="2027-03-01"]'));
     // but the day it left focused again with the window never gone (a screen reader's cursor) lets the walk go
     key("ArrowLeft");
     const mar1 = container.querySelector<HTMLElement>('[data-day="2027-03-01"]')!;
     act(() => mar1.blur()); focusOn(mar1);
     act(() => at("2027-02"));
     expect(focused()).not.toBe("2027-02-28");
+  });
+  it("while a walk waits for the next month, Tab comes back to the day it left", () => {
+    const { container } = render(<><Month label="Plans" month="2026-12" onMonth={() => {}} onSelect={() => {}} /><button type="button">Elsewhere</button></>);
+    focusOn(container.querySelector('[data-day="2026-12-31"]'));
+    key("ArrowRight");
+    expect(container.querySelector<HTMLElement>('[data-day][tabindex="0"]')!.dataset.day).toBe("2026-12-31");
   });
   it("a key that goes nowhere (Home on a Monday) leaves nothing waiting: the next day clicked keeps the focus", () => {
     const { container } = render(<Live />);

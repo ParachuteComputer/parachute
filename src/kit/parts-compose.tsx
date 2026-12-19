@@ -342,7 +342,9 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
     onMonth(there);
     wantFocus.current = { from: prefix, to: there, day, source: dayOf(from) };
     away.current = false;
-    setFocus(day);
+    // (until that month is drawn, the day the walk left stays the one Tab comes back to; the walk's day takes over
+    //  when it is focused)
+    setFocus(dayOf(from));
   };
   const keys = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
