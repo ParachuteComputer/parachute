@@ -318,12 +318,12 @@ function treeOf(toks: Tok[]): Node[] {
       const node: Node = { type: "block", open: tok.type, kids: [] };
       top.kids.push(node);
       stack.push({ close: CLOSE[tok.type], kids: node.kids });
-      if (stack.length > SHEET_MAX_DEPTH) throw new Refused(`brackets nested more than ${SHEET_MAX_DEPTH} deep`);
+      if (stack.length - 1 > SHEET_MAX_DEPTH) throw new Refused(`brackets nested more than ${SHEET_MAX_DEPTH} deep`);
     } else if (tok.type === "function") {
       const node: Node = { type: "fn", name: tok.v, kids: [] };
       top.kids.push(node);
       stack.push({ close: ")", kids: node.kids });
-      if (stack.length > SHEET_MAX_DEPTH) throw new Refused(`brackets nested more than ${SHEET_MAX_DEPTH} deep`);
+      if (stack.length - 1 > SHEET_MAX_DEPTH) throw new Refused(`brackets nested more than ${SHEET_MAX_DEPTH} deep`);
     } else if (tok.type === "}" || tok.type === ")" || tok.type === "]") {
       if (top.close !== tok.type) throw new Refused(stack.length === 1 ? `a "${tok.type}" with nothing open` : `a "${tok.type}" where "${top.close}" was open`);
       stack.pop();
@@ -577,8 +577,8 @@ export function checkSheet(source: string): SheetCheck {
   try {
     body = walk(treeOf(tokenize(source)), w);
   } catch (e) {
-    if (e instanceof Refused) return { ok: false, why: `It has ${e.message}.`, hash, bytes };
-    throw e;
+    // anything else is this check's own failure: the sheet is refused, never let through, and the app goes on
+    return { ok: false, why: e instanceof Refused ? `It has ${e.message}.` : "It couldn't be read.", hash, bytes };
   }
   if (w.rules > SHEET_MAX_RULES) return { ok: false, why: `It has ${w.rules} rules; a stylesheet can have ${SHEET_MAX_RULES} at most.`, hash, bytes };
   // `<` is left only as a delimiter (a string's is escaped): one before a `/` is spaced off it, so no `</style` is spelled

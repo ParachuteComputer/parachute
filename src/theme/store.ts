@@ -235,9 +235,15 @@ export function previewNoteSheet(line = false) {
   startPreview({ name: "Your look", raw: l.raw, source: "note", sheet: l.source });
 }
 
-/** Keep this look, with its sheet, on this device (a Keep). A sheet the check refuses is not kept: it can't run. */
+/** Keep this look, with its sheet, on this device (a Keep). A sheet the check refuses can't run: what was kept here goes,
+ *  and the note's look (the one just kept) is drawn, with no sheet. */
 function keepSheetHere(vault: string, raw: Record<string, unknown>, source: string) {
-  if (!source || !checkSheetCached(source).ok) return;
+  if (!source) return;
+  if (!checkSheetCached(source).ok) {
+    const here = sheetHere();
+    if (here.kept?.vault === vault) saveSheetHere({ ...here, kept: undefined });
+    return;
+  }
   saveSheetHere(keptHere(sheetHere(), { vault, hash: hashOf(source), raw: structuredClone(raw), source }));
 }
 
@@ -353,15 +359,18 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
   const before = sheetHere();
   if (vault && next.sheet) keepSheetHere(vault, next.raw, next.sheet);
   const after = sheetHere();
-  const keptNow = next.sheet ? after.kept : undefined;
   try {
     await keepLookOnClient(client, next.raw, fallbackPrior, next.body ?? "");
   } catch (e) {
-    // not written: this device keeps what it kept before; only what this Keep changed goes back (a mark or an Off
-    // made while it wrote stays)
+    // not written: this device keeps what it kept before. Only what this Keep changed, and nothing changed since, goes
+    // back: a mark, an Off, or the note read with this sheet while it wrote, stays
     const now = sheetHere();
     const undo = <K extends keyof SheetHere>(key: K) => (now[key] === after[key] ? before[key] : now[key]);
-    if (keptNow && now.kept?.hash === keptNow.hash) saveSheetHere({ ...now, kept: before.kept, declined: undo("declined"), suspect: undo("suspect") });
+    const declined = undo("declined");
+    let kept = undo("kept");
+    // a sheet turned off while the Keep wrote isn't brought back
+    if (kept && declined && kept.vault === declined.vault && kept.hash === declined.hash) kept = undefined;
+    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect") });
     throw e;
   }
   // a preview started while Keep was writing is the person's newer choice: it stays
@@ -476,10 +485,11 @@ function bump() {
   listeners.forEach((f) => f());
 }
 
-/** A kept sheet running in its first session here is marked while a frame that gets it is on screen, so a sheet that
- *  hangs the app is found at the next start (sheetChoice.ts). The mark goes, and the sheet is proven, when the person
- *  leaves that frame or the app goes to the background or closes: the sheet showed, and the app went on. As the
- *  person's frame is marked (FrameArea.tsx), so quitting from a list or Settings never reads as a stop. */
+/** A kept sheet running in its first session here is marked while a frame that gets it is on screen and the app is in
+ *  sight, so a sheet that hangs the app is found at the next start (sheetChoice.ts). The mark goes, and the sheet is
+ *  proven, when no such frame is on screen any more (the person left it) or the app goes to the background or closes:
+ *  the sheet showed, and the app went on. As the person's frame is marked (FrameArea.tsx), so quitting from a list or
+ *  Settings never reads as a stop. */
 let sheetFramesShowing = 0;
 /** A frame that gets the stylesheet is on screen (an applet's own, Parts, the person's frame). Returns its leaving. */
 export function sheetFrameShown(): () => void {
@@ -490,7 +500,8 @@ export function sheetFrameShown(): () => void {
     if (gone) return;
     gone = true;
     sheetFramesShowing = Math.max(0, sheetFramesShowing - 1);
-    if (sheetFramesShowing === 0) sessionDone();
+    // after this render: a frame made again (its key changed) is on screen again by then, and proves nothing
+    queueMicrotask(() => { if (sheetFramesShowing === 0) sessionDone(); });
   };
 }
 function markRunningSheet() {
@@ -505,7 +516,8 @@ function markRunningSheet() {
 }
 const sessionDone = () => { const here = sheetHere(); const next = sessionEnded(here); if (next !== here) saveSheetHere(next); };
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sessionDone(); });
+  // in sight again (a start in the background, then brought forward): a frame on screen marks it now
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sessionDone(); else markRunningSheet(); });
   addEventListener("pagehide", sessionDone);
 }
 

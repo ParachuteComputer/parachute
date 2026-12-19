@@ -4,6 +4,8 @@
 // @vitest-environment jsdom
 import type { Note } from "@openparachute/surface-client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createElement, useEffect } from "react";
+import { act, render } from "@testing-library/react";
 import { atStart, chooseSheet, declinedHere, keptHere, runningNow, sessionEnded, type SheetFacts } from "./sheetChoice";
 import { VAULTS_KEY } from "../vault/store";
 import { WHOSE_KEY } from "../vault/whose";
@@ -273,11 +275,61 @@ describe("the stylesheet on a device (store.ts)", () => {
     const leave = sheetFrameShown();
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_A));
     leave(); // back to the list: it showed, and the app went on
+    await Promise.resolve();
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
     sheetFrameShown();
     restart(); // quit straight from the applet's screen: a proven sheet isn't marked again
     expect(sheetChoiceNow().ask).toBe(null);
     expect(runsSheet(SHEET_A)).toBe(true);
+  });
+
+  it("a frame made again (its key changed) proves nothing; leaving its screen does", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    // an applet's screen whose frame is keyed on what it reads, as AppletScreen's is
+    const Frame = () => { useEffect(() => sheetFrameShown(), []); return null; };
+    const screen = (k: string | null) => (k ? createElement(Frame, { key: k }) : null);
+    const view = render(screen("pick-1"));
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_A));
+    await act(async () => { view.rerender(screen("pick-2")); });
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ starting: sha256Hex(SHEET_A) });
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).proven).toBeUndefined();
+    await act(async () => { view.rerender(screen(null)); });
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
+    view.unmount();
+  });
+
+  it("a start in the background marks the sheet once the app is in sight", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    sheetFrameShown();
+    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/starting/);
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_A));
+  });
+
+  it("keeping a look whose sheet is refused draws that look, not the one kept before", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    const refused = "a{color:red";
+    startPreview({ name: "Saved", raw: INK, source: "saved", sheet: refused, body: body(refused) });
+    const client = {
+      getNote: async () => null,
+      queryNotes: async () => [noteRow(PAPER, body(SHEET_A))],
+      updateNote: async () => noteRow(INK, body(refused)),
+      createNote: async () => noteRow(INK, body(refused)),
+    } as unknown as Parameters<typeof keepPreview>[0];
+    await keepPreview(client);
+    _takeThemeRowsForTest("home", [noteRow(INK, body(refused))]);
+    expect(personalThemeNow().theme.look).toBe("ink");
+    expect(sheetChoiceNow()).toEqual({ look: "note", run: null, ask: null });
   });
 
   it("the sheet kept here stopped the app while the note has another: the line's Preview and Not here act on the kept one", async () => {
@@ -346,6 +398,26 @@ describe("the stylesheet on a device (store.ts)", () => {
     const here = JSON.parse(localStorage.getItem(SHEET_KEY)!);
     expect(here.kept).toBeUndefined();
     expect(here.declined?.hash).toBe(sha256Hex(SHEET_A));
+  });
+
+  it("a Keep that fails to write doesn't bring back a sheet turned off while it wrote", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview(); // A kept here
+    startPreview({ name: "Saved", raw: INK, source: "saved", sheet: SHEET_B, body: body(SHEET_B) });
+    let fail!: (e: Error) => void;
+    const waits = () => new Promise<never>((_, rej) => { fail = rej; });
+    const client = { getNote: waits, queryNotes: waits, updateNote: waits, createNote: waits } as unknown as Parameters<typeof keepPreview>[0];
+    const k = keepPreview(client);
+    await new Promise((r) => setTimeout(r, 0));
+    turnSheetOffHere(); // A, the note's, turned off while B's Keep writes
+    fail(new Error("409"));
+    await expect(k).rejects.toThrow("409");
+    endPreview(); // B's preview stays after a failed Keep; done with it
+    expect(sheetCssNow()).toBe("");
+    const here = JSON.parse(localStorage.getItem(SHEET_KEY)!);
+    expect(here.kept).toBeUndefined();
+    expect(here.declined.hash).toBe(sha256Hex(SHEET_A));
   });
 
   it("a hostile sheet kept runs only as the check gives it back: no address, no @import", async () => {

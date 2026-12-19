@@ -107,3 +107,22 @@ describe("the line above the bar: a stylesheet this device hasn't kept", () => {
     expect(screen.queryByRole("complementary", { name: "Your look changed" })).toBeNull();
   });
 });
+
+describe("an applet's frame and the kept sheet's first-session mark", () => {
+  it("is marked only while its screen is on screen, not while it is kept hidden", async () => {
+    const { default: AppletFrame } = await import("../applet/frame");
+    const { createRouter } = await import("../applet/router");
+    const { SHEET_KEY } = await import("../theme/store");
+    seed(SHEET);
+    const { previewNoteSheet } = await import("../theme/store");
+    act(() => { previewNoteSheet(); });
+    await act(async () => { await keepPreview(); });
+    _resetThemeStoreForTest(); // a later start: kept, not yet shown
+    const frame = (shown: boolean) => <AppletFrame sheet shown={shown} html="<p>hi</p>" title="Notes" router={createRouter([])} grant={{}} ready={{}} />;
+    const view = render(frame(false));
+    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/starting/);
+    view.rerender(frame(true));
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeTruthy();
+    view.unmount();
+  });
+});
