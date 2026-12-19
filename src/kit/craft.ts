@@ -36,6 +36,17 @@ function tags(code: string): Tag[] {
   return out;
 }
 
+/** Where each `<name …>…</name>` runs, from its opening tag to its closing one (nested ones matched as they nest). */
+function spans(all: readonly Tag[], name: string): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [], open: number[] = [];
+  for (const t of all) {
+    if (t.name !== name) continue;
+    if (t.close) { const from = open.pop(); if (from !== undefined) out.push({ from, to: t.at }); }
+    else if (!t.self) open.push(t.at);
+  }
+  return out;
+}
+
 const lineAt = (code: string, at: number) => code.slice(0, at).split("\n").length;
 /** The names this code imports from "parachute" (as written here, aliases included). */
 function kitNames(code: string): Set<string> {
@@ -52,10 +63,22 @@ export function craft(src: string, kind: "tsx" | "jsx" | "html" = "tsx"): CraftN
   const primaries = kind === "html"
     ? [...code.matchAll(/class(?:Name)?=["'][^"']*\bpa-primary\b/g)].map((m) => m.index ?? 0)
     : [...code.matchAll(/\bkind\s*=\s*(?:"primary"|'primary'|\{\s*["']primary["']\s*\})/g)].map((m) => m.index ?? 0);
-  if (primaries.length > 1) notes.push({ rule: "primary", line: lineAt(code, primaries[1]), what: `${primaries.length} primary buttons`, try: "one primary for the next thing to do; the rest plain or quiet (unless each is on a screen of its own)" });
+  const all = kind === "html" ? [] : tags(code);
+  // a Drawer is a screen of its own: its primary is counted with the drawer's, not the page's
+  const drawers = spans(all, "Drawer");
+  const screens = new Map<number, number[]>();
+  for (const at of primaries) {
+    const inside = drawers.filter((d) => d.from < at && at < d.to).sort((a, b) => b.from - a.from)[0];
+    const key = inside ? inside.from : -1;
+    screens.set(key, [...(screens.get(key) ?? []), at]);
+  }
+  for (const [where, at] of [...screens].sort((a, b) => a[1][1] - b[1][1])) {
+    if (at.length < 2) continue;
+    const drawer = where >= 0 ? " in one Drawer" : "";
+    notes.push({ rule: "primary", line: lineAt(code, at[1]), what: `${at.length} primary buttons${drawer}`, try: "one primary for the next thing to do; the rest plain or quiet (a Drawer's own is its screen's one)" });
+  }
   if (kind === "html") return notes;
 
-  const all = tags(code);
   let cards = 0;
   for (const t of all) {
     if (t.name !== "Card") continue;

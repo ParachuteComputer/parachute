@@ -30,6 +30,19 @@ describe("craft notes", () => {
     expect(notes.map((n) => [n.rule, n.line])).toEqual([["primary", 2]]);
   });
 
+  it("count a Drawer's primary as its own screen's, not a second on the page; two in one Drawer, or two on the page, still show", () => {
+    const page = `<Lead title="x" actions={<Button kind="primary">Add</Button>} />`;
+    const drawer = (inside: string) => `<Drawer open={open} title="Add">\n<Fields fields={f} />\n${inside}\n</Drawer>`;
+    expect(rules(`${page}\n${drawer(`<Button kind="primary">Save</Button>`)}`)).toEqual([]);
+    expect(rules(`${page}\n${drawer(`<Button kind="primary">Save</Button>`)}\n${drawer(`<Button kind="primary">Keep</Button>`)}`)).toEqual([]);
+    // a Drawer self-closed holds nothing; a Drawer inside a Drawer is a screen of its own too
+    expect(rules(`${page}\n<Drawer open={a} />\n<Button kind="primary">B</Button>`)).toEqual(["primary"]);
+    expect(rules(drawer(`<Button kind="primary">A</Button>\n${drawer(`<Button kind="primary">B</Button>`)}`))).toEqual([]);
+    const two = craft(`${page}\n${drawer(`<Button kind="primary">Save</Button>\n<Button kind="primary">Also</Button>`)}`);
+    expect(two.map((n) => [n.rule, n.line, n.what])).toEqual([["primary", 5, "2 primary buttons in one Drawer"]]);
+    expect(rules(`${page}\n<Button kind="primary">Again</Button>\n${drawer(`<Button kind="primary">Save</Button>`)}`)).toEqual(["primary"]);
+  });
+
   it("see a Card in a Card, not a Card after a self-closed one", () => {
     expect(rules(`<Card title="a"><div><Card title="b">x</Card></div></Card>`)).toEqual(["card-in-card"]);
     expect(rules(`<Card title="a" /><Card title="b">x</Card>`)).toEqual([]);
