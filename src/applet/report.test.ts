@@ -159,20 +159,23 @@ describe("the record", () => {
 
   it("each kind of screen keeps its own layout: a phone that scrolls sideways isn't hidden by a computer, and two devices never take turns", () => {
     const L = { sideways: false, height: 900, depth: 1, focal: true };
-    const run = (l: typeof L, device: string, w: number, earlier?: unknown) => reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, viewport: { w, h: 800 }, layout: l }, new Date(0), device, earlier).fields;
+    const run = (l: typeof L, device: string, w: number, earlier?: Record<string, unknown>, code = "c", record = "r") => reportRecord({ slug: "n", codeHash: code, record }, { ...OK, viewport: { w, h: 800 }, layout: l }, new Date(0), device, earlier).fields;
     const mac = run(L, "Mac", 1440);
     // the phone's first run: news, and the note now holds both
-    const phone = run({ ...L, sideways: true }, "Android", 390, mac.layouts);
+    const phone = run({ ...L, sideways: true }, "Android", 390, mac);
     expect(saysAlready(mac, phone)).toBe(false);
     expect(phone.layouts).toEqual([{ screen: "Mac, wide", ...L }, { screen: "Android, narrow", ...L, sideways: true }]);
     // then each opens again as it was: nothing new, on either
-    expect(saysAlready(phone, run(L, "Mac", 1440, phone.layouts))).toBe(true);
-    expect(saysAlready(phone, run({ ...L, sideways: true, height: 1200 }, "Android", 412, phone.layouts))).toBe(true);
+    expect(saysAlready(phone, run(L, "Mac", 1440, phone))).toBe(true);
+    expect(saysAlready(phone, run({ ...L, sideways: true, height: 1200 }, "Android", 412, phone))).toBe(true);
+    // new code, or another copy of the applet: the other screens' layouts were measured on something else, and go
+    expect(run(L, "Mac", 1440, phone, "c2").layouts).toEqual([{ screen: "Mac, wide", ...L }]);
+    expect(run(L, "Mac", 1440, phone, "c", "r2").layouts).toEqual([{ screen: "Mac, wide", ...L }]);
     // an error keeps the layouts it had; what comes back from the vault is read as untrusted, and kept to a few
-    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, err("boom"), new Date(0), "Mac", phone.layouts).fields.layouts).toEqual(phone.layouts);
+    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, err("boom"), new Date(0), "Mac", phone).fields.layouts).toEqual(phone.layouts);
     const junk = [{ screen: 3, ...L }, { screen: "x", sideways: "no" }, "y", ...Array.from({ length: 9 }, (_, i) => ({ screen: `S${i}`, ...L }))];
-    const kept = run(L, "Mac", 1440, junk).layouts as { screen: string }[];
-    expect(kept.map((l) => l.screen)).toEqual(["S4", "S5", "S6", "S7", "S8", "Mac, wide"]);
+    const kept = run(L, "Mac", 1440, { code_hash: "c", record: "r", layouts: junk }).layouts as { screen: string }[];
+    expect(kept.map((l) => l.screen)).toEqual(["S2", "S3", "S4", "S5", "S6", "S7", "S8", "Mac, wide"]);
   });
 
   it("says how the screen was laid out, once it drew", () => {

@@ -209,9 +209,9 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         if (lvl <= needs) continue;
         const a = escapeRe(as);
         const called = new RegExp(`(^|[^\\w$.])${a}\\s*\\??\\.\\s*${member}\\b(?!\\s*(\\?\\.|\\?\\?))`).test(clean)
-          || new RegExp(`(^|[^\\w$.])${a}\\s*(\\?\\.)?\\[\\s*["'\`]${member}["'\`]\\s*\\]`).test(clean)
-          // taken apart (`const { until } = when`), unless it has a default of its own
-          || new RegExp(`\\{[^{}]*\\b${member}\\b(?!\\s*=(?!=))[^{}]*\\}\\s*=\\s*${a}\\s*[;,)\\n]`).test(clean);
+          || new RegExp(`(^|[^\\w$.])${a}\\s*(\\?\\.)?\\[\\s*["'\`]${member}["'\`]\\s*\\](?!\\s*(\\?\\.|\\?\\?))`).test(clean)
+          // taken apart (`const { until } = when`, `{ until: u }`), unless it has a default of its own
+          || new RegExp(`\\{([^{}]*,)?\\s*${member}\\b(?!\\s*(:\\s*[\\w$]+\\s*)?=(?!=))[^{}]*\\}\\s*=\\s*${a}(?![\\w$.\\[(])`).test(clean);
         if (called) warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields, or fall back: \`${as}.${member}?.(…) ?? …\``);
       }
     }

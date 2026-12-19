@@ -13,7 +13,8 @@
 //     stop), always reports: that is what the AI is waiting to see.
 // Nothing of the person's notes goes in it: the applet's own first error line and stack (cut short), the frame's size,
 // its code hash, the time, the device's kind, and once it drew, how its screen is laid out, in numbers and yes/no
-// (`layout`: it scrolls sideways, its content's height, surfaces deep, a focal part on its first screen).
+// (`layouts`, one per kind of screen this code ran on: it scrolls sideways, its content's height, surfaces deep, a
+// focal part on its first screen).
 import { clientFor } from "../vault/client";
 import { covers, levelIn } from "../vault/parachute";
 import { isMine } from "../vault/whose";
@@ -79,9 +80,9 @@ export function reportsInto(rec: VaultRecord, online: boolean = typeof navigator
 }
 
 /** At most this many kinds of screen keep a layout in one report. */
-export const LAYOUTS_MAX = 6;
+export const LAYOUTS_MAX = 8;
 /** The kind of screen a run was on: the device's kind and the frame's width, in three steps ("Android, narrow"). */
-export const screenOf = (device: string, w: number) => `${device}, ${w < 640 ? "narrow" : w < 1024 ? "middle" : "wide"}`;
+export const screenKind = (device: string, w: number) => `${device}, ${w < 640 ? "narrow" : w < 1024 ? "middle" : "wide"}`;
 /** One kind of screen's layout as a report keeps it: a flat object in a list, as a field may hold one. */
 export type ScreenLayout = Layout & { screen: string };
 /** The layouts a report holds, one per kind of screen, read as untrusted (they come back from the vault). */
@@ -95,13 +96,14 @@ function layoutsIn(x: unknown): ScreenLayout[] {
   return out;
 }
 
-/** The fields and body a report is written with. `earlier`: the layouts the note held, so each kind of screen keeps
- *  its own (a phone that scrolls sideways is not hidden by a computer that doesn't, and two devices never take turns). */
-export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record">, r: FrameReport, at: Date, device: string, earlier?: unknown): { fields: Record<string, unknown>; body: string } {
-  // this screen's layout last (the newest); the oldest kind of screen goes past LAYOUTS_MAX
-  const here = screenOf(device, r.viewport.w);
-  const others = layoutsIn(earlier).filter((l) => l.screen !== here);
-  const layouts: ScreenLayout[] = r.layout ? [...others.slice(-(LAYOUTS_MAX - 1)), { screen: here, ...r.layout }] : layoutsIn(earlier);
+/** The fields and body a report is written with. `earlier`: the note's fields as they were, so each kind of screen
+ *  keeps its layout (a phone that scrolls sideways is not hidden by a computer that doesn't, and two devices never take
+ *  turns), but only for this code of this record: a layout measured on other code says nothing of this. */
+export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record">, r: FrameReport, at: Date, device: string, earlier?: Record<string, unknown>): { fields: Record<string, unknown>; body: string } {
+  const prior = earlier && earlier.code_hash === t.codeHash && earlier.record === t.record ? layoutsIn(earlier.layouts) : [];
+  // this screen's layout last (the newest); past LAYOUTS_MAX the oldest kind of screen goes
+  const here = screenKind(device, r.viewport.w);
+  const layouts: ScreenLayout[] = r.layout ? [...prior.filter((l) => l.screen !== here).slice(-(LAYOUTS_MAX - 1)), { screen: here, ...r.layout }] : prior;
   const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, layouts, reported_at: at.toISOString(), device };
   const said = (l: ScreenLayout) => {
     const h = l.screen === here ? r.viewport.h : 0;
@@ -132,7 +134,7 @@ function layoutSays(l: unknown): string {
 }
 /** Write the report: the one record at its path, changed in place, or made. Straight to the hub, never the outbox.
  *  Resolves to whether it wrote. */
-export async function writeReport(rec: VaultRecord, slug: string, make: (earlierLayouts: unknown) => { fields: Record<string, unknown>; body: string }): Promise<boolean> {
+export async function writeReport(rec: VaultRecord, slug: string, make: (earlier: Record<string, unknown> | undefined) => { fields: Record<string, unknown>; body: string }): Promise<boolean> {
   // a vault of theirs they share with others: its door says so (vault/words.ts); asked only when there is something to write
   if ((await readWords(rec))?.shared) return false;
   const c = clientFor(rec);
@@ -140,7 +142,7 @@ export async function writeReport(rec: VaultRecord, slug: string, make: (earlier
   // (by its path: other applets' ids may begin with this one's, so enough rows to find it among them)
   const rows = await c.queryNotes({ pathPrefix: path, includeMetadata: true, limit: 50 }) as Row[];
   const was = rows.find((r) => stripExt(r.path ?? "") === path);
-  const rr = make(was?.metadata?.layouts);
+  const rr = make(was?.metadata);
   if (was && saysAlready(was.metadata, rr.fields)) return false;
   if (was) await c.updateNote(was.id, { content: rr.body, metadata: rr.fields, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
   else await c.createNote({ path, content: rr.body, tags: [REPORT_TAG], metadata: rr.fields } as Parameters<typeof c.createNote>[0]);
