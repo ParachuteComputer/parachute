@@ -13,6 +13,7 @@ import {
   SHEET_KEY,
   THEME_KEY,
   _changeThemeForTest,
+  _sheetUsedForTest,
   _resetThemeStoreForTest,
   _takeThemeRowsForTest,
   applyToDocument,
@@ -23,6 +24,7 @@ import {
   setBuiltInHere,
   setPreviewShowing,
   setScreen,
+  sheetFrameDrawn,
   sheetFrameShown,
   sheetChoiceNow,
   sheetCssNow,
@@ -288,19 +290,25 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(runsSheet(SHEET_A)).toBe(true);
   });
 
-  it("the person using the app's own controls with the sheet drawn proves it; with none drawn, nothing", async () => {
+  it("the person's own tap, answered at once after a frame drew the sheet, proves it; nothing else does", async () => {
     device({ raw: PAPER, sheet: SHEET_A });
     previewNoteSheet();
     await keepPreview();
     restart();
-    const leave = sheetFrameShown();
-    leave();
-    sheetFrameShown()(); // shown and gone: nothing drawn now
-    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/proven/);
+    const tap = (o: { isTrusted?: boolean; waited?: number } = {}) => _sheetUsedForTest({ isTrusted: o.isTrusted ?? true, timeStamp: performance.now() - (o.waited ?? 0) });
+    const proven = () => JSON.parse(localStorage.getItem(SHEET_KEY) ?? "{}").proven;
+    const painted = () => new Promise((r) => requestAnimationFrame(() => r(null)));
     sheetFrameShown();
-    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); // a tap on the bar, with the sheet drawn
-    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
+    tap(); // the frame hasn't loaded yet: nothing drawn
+    expect(proven()).toBeUndefined();
+    sheetFrameDrawn();
+    await painted();
+    tap({ isTrusted: false }); // dispatched by code
+    tap({ waited: 5000 }); // a tap that waited out a frozen layout
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); // the real listener: untrusted here
+    expect(proven()).toBeUndefined();
+    tap(); // a tap on the bar, answered at once, with the sheet drawn
+    expect(proven()).toBe(sha256Hex(SHEET_A));
     restart(); // a desktop quit, no pagehide
     expect(sheetChoiceNow().ask).toBe(null);
   });
@@ -470,9 +478,12 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_B));
     // the write fails as the app goes out of sight (before its event: nothing marks anew while hidden)
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-    fail(new Error("offline"));
-    await expect(k).rejects.toThrow("offline");
-    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    try {
+      fail(new Error("offline"));
+      await expect(k).rejects.toThrow("offline");
+    } finally {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    }
     const here = JSON.parse(localStorage.getItem(SHEET_KEY)!);
     expect(here.kept.hash).toBe(sha256Hex(SHEET_A));
     expect(here.starting).toBeUndefined();

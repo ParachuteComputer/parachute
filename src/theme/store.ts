@@ -493,9 +493,11 @@ function bump() {
  *  when no frame draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list
  *  or Settings never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off.
  *  Unlike a frame, a sheet is then proven, and not marked again, once a session with it drawn is seen through: the app
- *  went to the background or closed, or the person used the app's own controls (a desktop quit fires neither of the
- *  first two; a shell that answers a tap hasn't been locked out). */
+ *  went to the background or closed, or, once a frame has drawn it, the person used the app's own controls and the app
+ *  answered at once (a desktop quit fires neither of the first two; a shell that answers a tap hasn't been locked out). */
 let sheetFramesShowing = 0;
+/** A frame on screen has loaded with the sheet, and the app painted after it, since the sheet was marked. */
+let sheetDrawn = false;
 /** A frame that draws the stylesheet is on screen. Returns its leaving. */
 export function sheetFrameShown(): () => void {
   sheetFramesShowing++;
@@ -505,8 +507,14 @@ export function sheetFrameShown(): () => void {
     if (gone) return;
     gone = true;
     sheetFramesShowing = Math.max(0, sheetFramesShowing - 1);
-    if (sheetFramesShowing === 0) { const here = sheetHere(); const next = unmarked(here); if (next !== here) saveSheetHere(next); }
+    if (sheetFramesShowing === 0) { sheetDrawn = false; const here = sheetHere(); const next = unmarked(here); if (next !== here) saveSheetHere(next); }
   };
+}
+/** A frame on screen loaded with the sheet (an applet's `load`, the person's frame's hello): drawn once the app has
+ *  painted after it. */
+export function sheetFrameDrawn() {
+  if (typeof requestAnimationFrame === "undefined") return;
+  requestAnimationFrame(() => { if (sheetFramesShowing > 0) sheetDrawn = true; });
 }
 function markRunningSheet() {
   if (typeof document === "undefined" || sheetFramesShowing === 0 || document.visibilityState === "hidden") return;
@@ -516,13 +524,21 @@ function markRunningSheet() {
   if (!src || !checkSheetCached(src).ok) return;
   const here = sheetHere();
   const next = runningNow(here, hashOf(src));
-  if (next !== here) saveSheetHere(next);
+  if (next !== here) { sheetDrawn = false; saveSheetHere(next); }
 }
 const sessionDone = () => { const here = sheetHere(); const next = sessionEnded(here); if (next !== here) saveSheetHere(next); };
+/** How long a tap or key may have waited before it is handled and still say the app answers: one that waited out a
+ *  frozen layout (a sheet that hangs it) proves nothing. */
+const ANSWERED_MS = 250;
+/** The person's own tap or key in the app's own document, after a frame drew the sheet, handled at once. */
+function used(e: Pick<Event, "isTrusted" | "timeStamp">) {
+  if (!e.isTrusted || !sheetDrawn || performance.now() - e.timeStamp > ANSWERED_MS) return;
+  sessionDone();
+}
+export const _sheetUsedForTest = used;
 if (typeof document !== "undefined") {
-  // a tap or a key in the app's own document (a mark is there only while a frame draws the sheet)
-  addEventListener("pointerdown", sessionDone, { capture: true, passive: true });
-  addEventListener("keydown", sessionDone, { capture: true, passive: true });
+  addEventListener("pointerdown", used, { capture: true, passive: true });
+  addEventListener("keydown", used, { capture: true, passive: true });
   // in sight again (a start in the background, then brought forward): a frame on screen marks it now
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sessionDone(); else markRunningSheet(); });
   addEventListener("pagehide", sessionDone);
@@ -725,5 +741,6 @@ export function _resetThemeStoreForTest() {
   builtInAsked = undefined;
   sheetMemory = undefined;
   sheetFramesShowing = 0;
+  sheetDrawn = false;
   appliedCss = "";
 }

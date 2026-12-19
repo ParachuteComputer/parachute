@@ -18,7 +18,7 @@ import { openBundleNow, subscribeSettings } from "./homeSettings";
 import { subscribeNewPlaces } from "./newApplets";
 import { subscribeNewVaults } from "../vault/newVaults";
 import { homeNow } from "./frameDeps";
-import { sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
+import { sheetCssNow, sheetFrameDrawn, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { FONTS_CSS } from "../theme/fonts";
 import { onFresh } from "../vault/readCache";
@@ -61,7 +61,7 @@ export default function FrameHost({ js, from, onFailed, shown: visible }: { js: 
       if (e.source === null || e.source !== ref.current?.contentWindow) return;
       const d = e.data as { pf?: unknown; hello?: unknown; failed?: unknown } | null;
       // listening now: its address, and the look as it is now (a change while it loaded was sent before it listened)
-      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; sendLocation(); const t = tokensNow(); themeWasRef.current = JSON.stringify(t); host.event("theme", t); sheetWasRef.current = sheetCssNow(); host.event("sheet", sheetWasRef.current); return; }
+      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; sendLocation(); const t = tokensNow(); themeWasRef.current = JSON.stringify(t); host.event("theme", t); sheetWasRef.current = sheetCssNow(); host.event("sheet", sheetWasRef.current); if (shownRef.current) sheetFrameDrawn(); return; }
       if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") { failedRef.current(d.failed.slice(0, 300), true); return; }
       host.handle(e.data);
     };
