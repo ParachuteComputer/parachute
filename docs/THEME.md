@@ -10,7 +10,8 @@ All colors, surfaces, borders, corners, and Daylight inversion are computed from
 `derive()` function (`src/theme/derive.ts`) with automatic WCAG 2.1 AA contrast clamping (≥ 4.5:1 text, ≥ 3.0:1
 controls):
 
-- **Look:** `paper` (warm linen/espresso, default) or `ink` (crisp cool stone/slate-obsidian).
+- **Look:** `paper` (warm linen/espresso, default) or `ink` (crisp cool stone/slate-obsidian), plus three extended
+  palette families via `palette`: `studio`, `gallery`, and `broadsheet` (see [LOOK.md](LOOK.md)).
 - **Appearance (`scheme`):** `system` (follow the device), `light`, or `dark`.
 - **Accent:** one of six curated presets (`terracotta`, `slate`, `sage`, `plum`, `ochre`, `graphite`) or any custom
   `#rrggbb` hex color (automatically clamped to WCAG AA).
@@ -51,6 +52,7 @@ ground, the type scale and motion times ([Materials](#materials)). They are valu
 | Key | What it sets |
 |---|---|
 | `look` | `paper` (default) or `ink`. Legacy v1 looks migrate automatically via `fromV1()`: `almanac` → `paper`, `book` → `paper`, `daylight` → `paper` + `daylight: true`. |
+| `palette` | Optional extended Look palette family: `studio` (nearer `ink`), `gallery` (nearer `paper`), or `broadsheet` (nearer `paper`). `look` stays set to the nearer base family (`paper` or `ink`) so older apps draw cleanly and preserve `palette`; if an older app changes `look` to the other base family, `look` wins. |
 | `scheme` | `system` (follow the device), `light` or `dark`. |
 | `accent` | One of `terracotta`, `slate`, `sage`, `plum`, `ochre`, `graphite`, or any `#rrggbb` / `#rgb` hex color. Contrast-clamped automatically to WCAG AA. |
 | `corners` | `sharp` (`4px`), `soft` (`10px`, default), or `round`. |
@@ -75,11 +77,12 @@ value outside them is the built-in one, and the rest stand. No grammar admits `u
   "radius": { "control": "pill", "input": "12px", "card": "20px" },
   "border": "1.5px",
   "shadow": { "card": "0 1px 2px rgb(0 0 0 / 0.1), 0 12px 32px -12px rgb(0 0 0 / 0.34)", "sheet": "none" },
-  "type": { "titleWeight": 650, "scale": 1.25 },
+  "type": { "titleWeight": 650, "scale": 1.25, "titleTrack": "-0.02em", "label": "caps" },
   "motion": { "quick": 120, "state": 160, "sheet": 240, "ease": [0.2, 0.9, 0.1, 1] },
   "ground": "linear-gradient(180deg, #f6efe2, #e9dcc6)",
   "texture": "grain",
-  "textureStrength": 0.06
+  "textureStrength": 0.06,
+  "faces": [{ "family": "My Display", "file": "my-display.woff2", "weight": "400 700", "style": "normal" }]
 }
 ```
 
@@ -88,26 +91,31 @@ value outside them is the built-in one, and the rest stand. No grammar admits `u
 | `radius` | `control`, `input`, `card`: `0`–`28px` each (a number is px); `control` may be `pill` | The corners, in place of the `corners` dial's (a control's corner moves the segmented control's with it). |
 | `border` | `1px`, `1.5px` or `2px` | Borders and dividers. |
 | `shadow` | `card`, `sheet`, `seg`: `none`, or one to three layers of `[inset] <x> <y> [<blur> [<spread>]] <colour>`, each length within ±64px, the colour as for `colors` | The depth of cards, sheets and the segmented control. |
-| `type` | `titleWeight` `300`–`800`; `scale` a ratio `1.125`–`1.333` | The display title's weight; every text size, as steps of the ratio over `--size`. |
+| `type` | `titleWeight` `300`–`800`; `scale` a ratio `1.125`–`1.333`; `titleTrack` `-0.04em`–`0.04em`; `label` `plain`, `caps` or `small-caps` | The display title's weight and tracking (`--title-track`), every text size as steps of the ratio over `--size`, and label casing/tracking (`--label-transform`, `--label-caps`, `--label-track`). |
 | `motion` | `quick`, `state`, `sheet`: `0`–`400` ms; `ease` four numbers of a `cubic-bezier` (x `0`–`1`) | The times and the arriving curve. Still is still whatever they say: the still rules come after them. |
 | `ground` | `linear-gradient(…)` or `radial-gradient(…)`: an optional direction (`180deg`, `to bottom right`) or shape (`circle at top`), then two to six colours | The page's ground. Its colours are clamped so text keeps 4.5:1, and quiet marks and control borders 3:1, on every colour and everywhere between. |
 | `texture`, `textureStrength` | `none`, `grain`, `linen`, `dots` or `grid`; strength `0`–`0.12` (`0.05` if left out) | A fine texture over the ground, drawn by the app in the ink. Text on the ground is clamped to keep 4.5:1 where a mark falls too; where colour overrides (`colors`, `dark`) leave no room for that, the texture is drawn fainter, or not at all. |
+| `faces` | Up to 4 entries `{ family, file, weight?, style? }`: `file` is a WOFF2 attached to the theme note (`wOF2` magic, ≤ 400 KB); `family` may never match any carried app face or CSS generic | Registers `@font-face` rules as `data:` URLs for themed surfaces only; safety surfaces stay pinned to carried built-in faces. |
 
 - **Daylight** keeps the corners and the type and draws its own borders, no shadows, no gradient and no texture.
 - **The safety surfaces** (below) draw none of them.
 - **A setup's theme** may carry materials too; each value it gives wins over the person's.
 - **An older Parachute** ignores `materials`, and a tap in its Settings keeps the key as it is.
-- In Settings → Look two of them are dials: **Depth** (Flat, Soft, Lifted: `shadow`) and **Texture**.
+- In Settings → Look three of them are dials: **Type** (Balanced, Crisp, Editorial: `type`), **Depth** (Flat, Soft, Lifted: `shadow`) and **Texture**.
 
 ## Changing it
 
-- **In the app:** Settings → Look. Six semantic dials (Look, Appearance, Accent, Corners, Density, Daylight) plus Motion,
-  Depth and Texture, alongside a live preview built from real kit parts in your own look and a live WCAG AA contrast
-  badge. Choosing any vault-synced dial copies the theme into your main vault on first change (copy-on-write).
-  Daylight and **Built-in look here** are kept on this device only.
-- **By your agent:** read `Parachute/Theme` first and write back in the shape the vault uses — flat top-level `fields`
-  on a schema-34 vault (`type: "parachute/theme"`), or nested `fields.theme` on an older vault — e.g.
-  `{ "look": "ink", "accent": "sage", "density": "roomy" }`.
+- **In the app:** Settings → Look. Five bundled Look tiles (**Paper**, **Ink**, **Studio**, **Gallery**, **Broadsheet**)
+  and **Yours** (saved looks in `Parachute/Looks/`, including **Previous**) preview non-destructively on this device
+  with the `data-safe` **Mine | Preview · Keep** bar — nothing writes to the vault until you tap **Keep**, which saves
+  your prior theme as `Parachute/Looks/Previous`. Below them sit six semantic dials (Look, Appearance, Accent, Corners,
+  Density, Daylight) plus Motion, Type, Depth and Texture, alongside a live preview built from real kit parts and a
+  live WCAG AA contrast badge. Choosing any vault-synced dial copies the theme into your main vault on first change
+  (copy-on-write). Daylight and **Built-in look here** are kept on this device only.
+- **By your agent:** for a small dial change, read `Parachute/Theme` first and write back in the shape the vault uses —
+  flat top-level `fields` on a schema-34 vault (`type: "parachute/theme"`), or nested `fields.theme` on an older vault —
+  e.g. `{ "look": "ink", "accent": "sage", "density": "roomy" }`. To propose a whole new look without changing the
+  person's active theme, write a note at `Parachute/Looks/<Name>` tagged `parachute-look` (see [LOOK.md](LOOK.md)).
 
 The app follows the note live over WebSocket and keeps the last copy locally so it opens in your look even offline.
 
@@ -154,10 +162,11 @@ Resolution order (lowest to highest priority):
    `prefers-reduced-motion`).
 
 **The safety surfaces, one rule.** What asks the person something or is their way back is drawn in the built-in theme
-under any theme that isn't it, a setup's (`[data-theme-source="bundle"]`) or the person's own
-(`[data-theme-source="vault"]`): approval cards (`.grant-card`), every sheet (`.sheet`), the way to Settings
-(`.home-bar-settings`) and Settings itself (`main.settings`), the idle lock (`.idle-lock`), the update line
-(`.update-line`), the self-test (`.selftest`), and anything marked `data-safe`. One selector list in
+under any theme that isn't it — a setup's (`[data-theme-source="bundle"]`), the person's own
+(`[data-theme-source="vault"]`), or a live Look preview (`[data-theme-source="preview"]`): approval cards (`.grant-card`),
+every sheet (`.sheet`), the way to Settings (`.home-bar-settings`) and Settings itself (`main.settings`), the idle lock
+(`.idle-lock`), the update and Look preview line (`.update-line`), the self-test (`.selftest`), and anything marked
+`data-safe`. One selector list in
 `src/styles.css` pins every token there to the built-in theme's (`--safe-*`): colours, fonts, corners, borders,
 shadows, the type scale, motion times and the ground's image, in the light or dark of the ground as drawn (a dark `bg`
 under a light scheme gets dark cards). Only density stays the person's (it is their text size). So a theme can't draw
@@ -235,6 +244,7 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | Token | Role |
 |---|---|
 | `--k-display`, `--k-title`, `--k-head`, `--k-lead`, `--k-body`, `--k-small`, `--k-label` | The type scale's multiples of `--size` (the text sizes below read them). |
+| `--title-track` | Display heading letter-spacing (`-0.02em` unless `materials.type.titleTrack` sets another). |
 | `--m-quick`, `--m-state`, `--m-sheet`, `--m-ease` | The theme's motion times and arriving curve (the timing tokens below read them, and go to `0ms` when still). |
 | `--ground-image` | The page's ground gradient (`none` unless the theme gives one). |
 | `--texture` | The ground's texture, an image the app draws (`none` unless the theme gives one). |

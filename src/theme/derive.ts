@@ -10,6 +10,20 @@ import type { Materials } from "./materials";
 export const LOOK_NAMES = ["paper", "ink"] as const;
 export type LookName = (typeof LOOK_NAMES)[number];
 
+/** The five palette families (Fable §4.1): Paper and Ink, plus Studio, Gallery and Broadsheet.
+ *  `look` in the record stays `paper` or `ink` (each family's nearer base, `PALETTE_NEARER`) so older apps
+ *  draw the nearer family and keep `palette` intact. */
+export const PALETTE_NAMES = ["paper", "ink", "studio", "gallery", "broadsheet"] as const;
+export type PaletteName = (typeof PALETTE_NAMES)[number];
+
+export const PALETTE_NEARER: Record<PaletteName, LookName> = {
+  paper: "paper",
+  ink: "ink",
+  studio: "ink",
+  gallery: "paper",
+  broadsheet: "paper",
+};
+
 export const APPEARANCES = ["light", "dark", "daylight"] as const;
 export type Appearance = (typeof APPEARANCES)[number];
 
@@ -38,6 +52,8 @@ export type Oklch = { l: number; c: number; h: number }; // l: 0..1, c: >=0, h: 
 
 export type DeriveInput = {
   look: LookName;
+  /** Optional palette family (`paper` | `ink` | `studio` | `gallery` | `broadsheet`): overrides `look`'s surface anchors when set. */
+  palette?: PaletteName;
   appearance: Appearance;
   /** Either one of the six AccentPresetKey names or a custom #rrggbb / #rgb hex color. */
   accent: AccentPresetKey | string;
@@ -541,7 +557,7 @@ type LookPaletteSeed = {
   muted: Oklch;
   subtle: Oklch;
 };
-const LOOK_SEEDS: Record<LookName, { light: LookPaletteSeed; dark: LookPaletteSeed }> = {
+const LOOK_SEEDS: Record<PaletteName, { light: LookPaletteSeed; dark: LookPaletteSeed }> = {
   paper: {
     light: {
       ground:        { l: 0.955, c: 0.012, h: 82 },
@@ -584,6 +600,75 @@ const LOOK_SEEDS: Record<LookName, { light: LookPaletteSeed; dark: LookPaletteSe
       ink:           { l: 0.945, c: 0.005, h: 255 },
       muted:         { l: 0.760, c: 0.010, h: 255 },
       subtle:        { l: 0.635, c: 0.010, h: 255 },
+    },
+  },
+  // Studio: crisp architectural drafting table — neutral cool-steel ground, deep charcoal dark
+  studio: {
+    light: {
+      ground:        { l: 0.968, c: 0.003, h: 240 },
+      surface:       { l: 0.998, c: 0.001, h: 240 },
+      surfaceRaised: { l: 1.000, c: 0.000, h: 240 },
+      fill:          { l: 0.935, c: 0.004, h: 240 },
+      track:         { l: 0.918, c: 0.005, h: 240 },
+      ink:           { l: 0.185, c: 0.010, h: 245 },
+      muted:         { l: 0.440, c: 0.011, h: 245 },
+      subtle:        { l: 0.535, c: 0.010, h: 245 },
+    },
+    dark: {
+      ground:        { l: 0.130, c: 0.007, h: 248 },
+      surface:       { l: 0.190, c: 0.009, h: 248 },
+      surfaceRaised: { l: 0.240, c: 0.010, h: 248 },
+      fill:          { l: 0.225, c: 0.009, h: 248 },
+      track:         { l: 0.105, c: 0.006, h: 248 },
+      ink:           { l: 0.945, c: 0.006, h: 240 },
+      muted:         { l: 0.760, c: 0.010, h: 245 },
+      subtle:        { l: 0.640, c: 0.010, h: 245 },
+    },
+  },
+  // Gallery: soft white cards afloat on pale grey, matte museum graphite in dark
+  gallery: {
+    light: {
+      ground:        { l: 0.942, c: 0.004, h: 95 },
+      surface:       { l: 0.998, c: 0.001, h: 95 },
+      surfaceRaised: { l: 1.000, c: 0.000, h: 95 },
+      fill:          { l: 0.910, c: 0.005, h: 95 },
+      track:         { l: 0.898, c: 0.005, h: 95 },
+      ink:           { l: 0.215, c: 0.008, h: 90 },
+      muted:         { l: 0.445, c: 0.009, h: 90 },
+      subtle:        { l: 0.540, c: 0.008, h: 90 },
+    },
+    dark: {
+      ground:        { l: 0.155, c: 0.004, h: 90 },
+      surface:       { l: 0.222, c: 0.005, h: 90 },
+      surfaceRaised: { l: 0.272, c: 0.006, h: 90 },
+      fill:          { l: 0.250, c: 0.005, h: 90 },
+      track:         { l: 0.125, c: 0.004, h: 90 },
+      ink:           { l: 0.940, c: 0.005, h: 90 },
+      muted:         { l: 0.755, c: 0.007, h: 90 },
+      subtle:        { l: 0.645, c: 0.007, h: 90 },
+    },
+  },
+  // Broadsheet: printed newsprint page — warm ivory ground, crisp ink, letterpress black in dark
+  broadsheet: {
+    light: {
+      ground:        { l: 0.962, c: 0.014, h: 88 },
+      surface:       { l: 0.986, c: 0.009, h: 88 },
+      surfaceRaised: { l: 0.996, c: 0.005, h: 88 },
+      fill:          { l: 0.928, c: 0.015, h: 86 },
+      track:         { l: 0.916, c: 0.015, h: 86 },
+      ink:           { l: 0.195, c: 0.012, h: 55 },
+      muted:         { l: 0.435, c: 0.014, h: 64 },
+      subtle:        { l: 0.530, c: 0.013, h: 66 },
+    },
+    dark: {
+      ground:        { l: 0.132, c: 0.006, h: 60 },
+      surface:       { l: 0.188, c: 0.007, h: 62 },
+      surfaceRaised: { l: 0.236, c: 0.008, h: 62 },
+      fill:          { l: 0.222, c: 0.008, h: 62 },
+      track:         { l: 0.108, c: 0.005, h: 60 },
+      ink:           { l: 0.942, c: 0.011, h: 85 },
+      muted:         { l: 0.755, c: 0.012, h: 78 },
+      subtle:        { l: 0.640, c: 0.011, h: 74 },
     },
   },
 };
@@ -724,7 +809,8 @@ export function derive(input: DeriveInput): DerivedTheme {
   }
 
   const isDark = appearance === "dark";
-  const seed = LOOK_SEEDS[look][isDark ? "dark" : "light"];
+  const palette: PaletteName = input.palette && (PALETTE_NAMES as readonly string[]).includes(input.palette) ? input.palette : look;
+  const seed = LOOK_SEEDS[palette][isDark ? "dark" : "light"];
   const dir: "darker" | "lighter" = isDark ? "lighter" : "darker";
 
   const groundRgb = oklchToRgb(seed.ground);

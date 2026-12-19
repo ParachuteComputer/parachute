@@ -11,6 +11,8 @@ import { Card, Choice, List, Said } from "../kit/parts";
 import { Tag } from "../kit/parts-figures";
 import {
   builtInHere,
+  endPreview,
+  keepPreview,
   makeThemeMine,
   personalDerivedNow,
   personalTokensNow,
@@ -24,17 +26,22 @@ import {
   setDensity,
   setLook,
   setMotion,
+  setPreviewShowing,
   setScheme,
   setScreen,
+  startPreview,
   personalThemeNow,
   useTheme,
 } from "../theme/store";
+import { readLooks, useSavedLooks } from "../theme/lookStore";
+import { BUNDLED_LOOKS, bundledLookRecord, paletteOf } from "../theme/looks";
 import {
   ACCENT_PRESETS,
   ACCENT_PRESET_KEYS,
   TOKEN_KEYS,
   TYPE_SCALE,
   auditContrast,
+  tokensOf,
   typeStepCss,
   type AccentPresetKey,
   type Corners,
@@ -110,6 +117,46 @@ export const DEPTH_SAYS: Record<Depth, string> = {
   lifted: "Cards and sheets float, with deeper shadows.",
 };
 const DEPTH_NAME: Record<Depth, string> = { flat: "Flat", soft: "Soft", lifted: "Lifted" };
+
+/** Type dial (Fable §4.2): scale ratio, display tracking and label style as `materials.type`. Balanced is the built-in
+ *  scale with plain labels. Preserves `titleWeight` when changing presets. */
+export type TypePreset = "balanced" | "crisp" | "editorial";
+export const TYPE_PRESETS: Record<Exclude<TypePreset, "balanced">, Pick<NonNullable<Materials["type"]>, "scale" | "titleTrack" | "label">> = {
+  crisp: { scale: 1.18, titleTrack: "-0.02em", label: "caps" },
+  editorial: { scale: 1.333, titleTrack: "-0.03em", label: "small-caps" },
+};
+export const TYPE_SAYS: Record<TypePreset, string> = {
+  balanced: "The built-in type scale with plain labels.",
+  crisp: "Tighter heading scale with uppercase tracked labels.",
+  editorial: "Large display headings with small-caps labels.",
+};
+const TYPE_NAME: Record<TypePreset, string> = { balanced: "Balanced", crisp: "Crisp", editorial: "Editorial" };
+
+/** Classify a record's `materials.type` into a Type dial preset; null for custom scale/tracking/label combinations. */
+export function typePresetOf(type: Materials["type"] | undefined): TypePreset | null {
+  if (!type) return "balanced";
+  const { scale, titleTrack, label } = type;
+  if (scale === undefined && titleTrack === undefined && (label === undefined || label === "plain")) return "balanced";
+  for (const k of ["crisp", "editorial"] as const) {
+    const p = TYPE_PRESETS[k];
+    if (scale === p.scale && titleTrack === p.titleTrack && label === p.label) return k;
+  }
+  return null;
+}
+
+function setupHoldsType(type: Materials["type"] | undefined): SetupHolds | undefined {
+  if (!type) return undefined;
+  if (type.scale !== undefined || type.titleTrack !== undefined || type.label !== undefined) return HOLDS_WHOLE;
+  return undefined;
+}
+
+/** Merge a Type dial choice into existing `materials.type`, preserving `titleWeight`. */
+function nextTypeMaterial(current: Materials["type"] | undefined, preset: TypePreset): Materials["type"] | undefined {
+  const next: NonNullable<Materials["type"]> = {};
+  if (current?.titleWeight !== undefined) next.titleWeight = current.titleWeight;
+  if (preset !== "balanced") Object.assign(next, TYPE_PRESETS[preset]);
+  return Object.keys(next).length ? next : undefined;
+}
 /** What the record's shadows are, as a Depth; null for shadows written by hand (or by an agent). */
 export function depthOf(shadow: Materials["shadow"] | undefined): Depth | null {
   if (!shadow || !Object.keys(shadow).length) return "soft";
@@ -181,11 +228,12 @@ export default function ThemeSettings() {
     return () => el.removeEventListener("change", done);
   }, [home?.key]);
 
-  useEffect(() => { void readTheme(); }, [home?.key]);
+  useEffect(() => { void readTheme(); void readLooks(); }, [home?.key]);
 
+  const savedLooks = useSavedLooks();
+  const preview = t.preview;
   const builtIn = builtInHere();
-  // the person's own look, as the preview draws it, and its contrast: the dials say what it is, whatever is drawn
-  // (Daylight too: under Built-in look here, the switch still says whether the person's look is on Daylight)
+  // the person's own look (or active preview), as the preview pane draws it, and its contrast
   const own = personalTokensNow();
   const daylight = own.daylight === "true";
   // the notes say where a choice shows: on this screen unless it is drawn on Daylight. Under Built-in look here it
@@ -204,11 +252,14 @@ export default function ThemeSettings() {
     (setupTheme?.[k] !== undefined || (k === "accent" && setupPalette?.accent !== undefined) ? HOLDS_WHOLE : undefined);
   const setupDepth = setupHoldsDepth(setupTheme?.materials?.shadow);
   const setupTexture = setupTheme?.materials?.texture !== undefined ? HOLDS_WHOLE : undefined;
+  const setupType = setupHoldsType(setupTheme?.materials?.type);
   const ownDerived = personalDerivedNow();
+  const typePreset = typePresetOf(mine.theme.materials?.type);
   const depth = depthOf(mine.theme.materials?.shadow);
   const texture: Texture = mine.theme.materials?.texture ?? "none";
+  const activePalette = paletteOf(preview && preview.showing === "preview" ? preview.theme : mine.theme);
   const of = (n: { theme: Theme; from: string }) =>
-    `${n.theme.look} ${n.theme.scheme} ${n.theme.accent} ${n.theme.corners} ${n.theme.density} ${n.theme.motion} ${n.theme.daylight} ${JSON.stringify(n.theme.materials ?? {})} ${n.from} ${screenNow()} ${builtInHere()}`;
+    `${n.theme.look} ${n.theme.palette ?? ""} ${n.theme.scheme} ${n.theme.accent} ${n.theme.corners} ${n.theme.density} ${n.theme.motion} ${n.theme.daylight} ${JSON.stringify(n.theme.materials ?? {})} ${n.from} ${screenNow()} ${builtInHere()}`;
   const choices = of(mine);
 
   const say = (line: string) => setSaid({ line, of: of(personalThemeNow()) });
@@ -303,6 +354,8 @@ export default function ThemeSettings() {
           <p role="status" className="look-status">
             {builtIn
               ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it{daylight ? ", on Daylight" : ""}.</> : home ? <>The preview shows your own look{daylight ? ", on Daylight" : ""}.</> : null}</>
+              : preview && preview.showing === "preview"
+              ? <>Previewing <strong>{preview.name}</strong> on this device only. Nothing is saved until you tap Keep.</>
               : t.from === "bundle"
               ? <>Styled by your active setup <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to setups without a theme.</>
               : t.from === "vault"
@@ -311,6 +364,132 @@ export default function ThemeSettings() {
           </p>
         </div>
       </div>
+
+      {/* Five bundled Looks: tapping any tile previews immediately without writing to the vault (Fable §4.2) */}
+      <div className="look-section" role="group" aria-label="Bundled looks">
+        <div className="look-section-head">
+          <span className="pa-choice-label">Looks</span>
+          <span className="look-section-sub">Tap to preview — nothing saves until Keep.</span>
+        </div>
+        <div className="look-tiles">
+          {BUNDLED_LOOKS.map((l) => {
+            const tileTokens = tokensOf({ ...l.theme, scheme: own.scheme }, own.scheme === "dark");
+            const selected = preview
+              ? preview.source === "bundled" && preview.name === l.name && preview.showing === "preview"
+              : activePalette === l.id;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                className="look-tile"
+                aria-pressed={selected}
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  startPreview({ name: l.name, raw: bundledLookRecord(l.id, mine.theme.scheme), source: "bundled" });
+                  say(`Previewing ${l.name}. Tap Keep to save it.`);
+                }}
+              >
+                <span className="look-tile-sample" style={ownStyle(tileTokens, rootStill)} aria-hidden="true">
+                  <span className="look-tile-card">
+                    <span className="look-tile-kicker">Today</span>
+                    <span className="look-tile-heading">{l.name}</span>
+                    <span className="look-tile-row">
+                      <span>Notes</span>
+                      <span className="look-tile-pill">Open</span>
+                    </span>
+                  </span>
+                </span>
+                <span className="look-tile-meta">
+                  <span className="look-tile-name">{l.name}</span>
+                  <span className="look-tile-says">{l.says}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Yours: saved looks in Parachute/Looks/ (including Previous written automatically on Keep) */}
+      {(home || savedLooks.looks.length > 0) && (
+        <div className="look-section" role="group" aria-label="Yours">
+          <div className="look-section-head">
+            <span className="pa-choice-label">Yours</span>
+            <span className="look-section-sub">Parachute/Looks/</span>
+          </div>
+          {savedLooks.looks.length > 0 ? (
+            <div className="look-yours-list">
+              {savedLooks.looks.map((saved) => {
+                const chipTokens = tokensOf(saved.theme, own.scheme === "dark");
+                const selected = preview?.source === "saved" && preview.noteId === saved.id && preview.showing === "preview";
+                return (
+                  <button
+                    key={saved.id}
+                    type="button"
+                    className="look-yours-chip"
+                    aria-pressed={selected}
+                    disabled={busy}
+                    title={saved.isPrevious ? "Your look before the last Keep" : saved.path}
+                    onClick={() => {
+                      setError(null);
+                      startPreview({ name: saved.name, raw: saved.raw, source: "saved", noteId: saved.id });
+                      say(`Previewing ${saved.name}. Tap Keep to save it.`);
+                    }}
+                  >
+                    <span className="look-yours-swatch" style={{ background: chipTokens["accent-solid"] }} aria-hidden="true" />
+                    <span>{saved.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="look-yours-empty">Saved looks in Parachute/Looks/ appear here, along with Previous after you keep a look.</p>
+          )}
+        </div>
+      )}
+
+      {preview && (
+        <div className="look-preview-inline" data-safe="" role="region" aria-label="Active look preview">
+          <span>
+            <strong>{preview.showing === "preview" ? `Previewing ${preview.name}` : `Comparing ${preview.name}`}</strong>
+          </span>
+          <div className="look-preview-inline-acts">
+            <span className="look-preview-toggle" role="group" aria-label="Compare in settings">
+              <button
+                type="button"
+                className={`look-preview-seg${preview.showing === "mine" ? " look-preview-seg-on" : ""}`}
+                aria-pressed={preview.showing === "mine"}
+                disabled={busy}
+                onClick={() => setPreviewShowing("mine")}
+              >
+                Mine
+              </button>
+              <button
+                type="button"
+                className={`look-preview-seg${preview.showing === "preview" ? " look-preview-seg-on" : ""}`}
+                aria-pressed={preview.showing === "preview"}
+                disabled={busy}
+                onClick={() => setPreviewShowing("preview")}
+              >
+                Preview
+              </button>
+            </span>
+            {home && (
+              <Button
+                kind="primary"
+                small
+                disabled={busy}
+                onClick={act(() => keepPreview(), `Kept ${preview.name}. Your previous look is saved as Previous.`)}
+              >
+                Keep
+              </Button>
+            )}
+            <Button kind="quiet" small disabled={busy} onClick={() => { endPreview(); say("Ended preview."); }}>
+              Done
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="look-grid">
         <div className="look-dials">
@@ -421,7 +600,26 @@ export default function ThemeSettings() {
             ]}
           />
 
-          {/* materials (docs/THEME.md "Materials"): two of them as dials; the rest an AI writes in the note */}
+          {/* materials (docs/THEME.md "Materials"): Type, Depth and Texture as dials; the rest an AI writes in the note */}
+          <Choice<TypePreset>
+            label="Type"
+            disabled={busy}
+            value={typePreset ?? ("" as TypePreset)}
+            onChange={(tp) => {
+              void act(
+                () => setMaterial("type", nextTypeMaterial(mine.theme.materials?.type, tp)),
+                showsHere(`Type is ${TYPE_NAME[tp]} now. ${TYPE_SAYS[tp]}`, setupType, true, true),
+                (n) => typePresetOf(n.materials?.type) === tp,
+              )();
+            }}
+            options={[
+              { value: "balanced", label: "Balanced", says: showsHere(TYPE_SAYS.balanced, setupType, true) },
+              { value: "crisp", label: "Crisp", says: showsHere(TYPE_SAYS.crisp, setupType, true) },
+              { value: "editorial", label: "Editorial", says: showsHere(TYPE_SAYS.editorial, setupType, true) },
+            ]}
+          />
+          {typePreset === null && <p className="look-note">Your theme note sets its own type scale or labels. Choosing one here replaces them.</p>}
+
           <Choice<Depth>
             label="Depth"
             disabled={busy}

@@ -18,7 +18,7 @@
 
   /* type: display face for h1, clean sans for UI headings and labels, serif reserved for reading prose & quotes */
   :where(h1, h2, h3, h4):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin: 0 0 calc(var(--gap) * .5); font-family: var(--sans); font-weight: 600; line-height: 1.25; text-wrap: balance; }
-  :where(h1):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font-family: var(--display, var(--serif)); font-weight: var(--title-weight); font-size: var(--fs-title); line-height: 1.08; letter-spacing: -.02em; }
+  :where(h1):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font-family: var(--display, var(--serif)); font-weight: var(--title-weight); font-size: var(--fs-title); line-height: 1.08; letter-spacing: var(--title-track, -.02em); }
   :where(h2):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin-top: calc(var(--gap) * 1.4); font-size: var(--fs-head); letter-spacing: -.01em; }
   :where(h3):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin-top: var(--gap); font-size: var(--fs-lead); }
   :where(h4):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin-top: var(--gap); font-size: var(--fs-small); }
@@ -37,14 +37,14 @@
   :where(mark):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { background: var(--accent-fill); color: var(--accent-text); }
   :where(img, video) { max-width: 100%; }
   :where(img, video) { height: auto; }
-  :where(dt):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font: 600 var(--fs-small) var(--sans); color: var(--ink-muted); }
+  :where(dt):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font: 600 var(--fs-small) var(--sans); text-transform: var(--label-transform, none); font-variant-caps: var(--label-caps, normal); letter-spacing: var(--label-track, 0.01em); color: var(--ink-muted); }
   :where(dd):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin: 0 0 calc(var(--gap) * .6); }
   :where(figcaption):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin-top: 4px; font: 400 var(--fs-small) var(--sans); color: var(--ink-muted); }
 
   /* tables: rows under hairline rules, figures that don't jitter */
   :where(table):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   :where(th, td):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { padding: calc(var(--gap) * .45) 12px calc(var(--gap) * .45) 0; border-bottom: var(--divider-w) solid var(--line); text-align: left; vertical-align: top; }
-  :where(th):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font: 600 var(--fs-small) var(--sans); color: var(--ink-muted); border-bottom: var(--divider-w) solid var(--line); }
+  :where(th):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font: 600 var(--fs-small) var(--sans); text-transform: var(--label-transform, none); font-variant-caps: var(--label-caps, normal); letter-spacing: var(--label-track, 0.01em); color: var(--ink-muted); border-bottom: var(--divider-w) solid var(--line); }
 
   /* controls: calm 10px default radius (--radius-control / --radius-input), quiet --fill fields */
   :where(button, input, select, textarea):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { font: inherit; color: inherit; }
@@ -71,7 +71,7 @@
   @media (forced-colors: active) { :where(input[type="checkbox"], input[type="radio"]) { appearance: auto; -webkit-appearance: auto; } :where(input[type="checkbox"], input[type="radio"])::before { content: none; } }
   :where(label):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { cursor: default; }
   :where(fieldset):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { padding: 0; border: 0; min-width: 0; }
-  :where(legend):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { padding: 0; margin-bottom: 4px; font: 600 var(--fs-label) var(--sans); color: var(--ink-muted); }
+  :where(legend):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { padding: 0; margin-bottom: 4px; font: 600 var(--fs-label) var(--sans); text-transform: var(--label-transform, none); font-variant-caps: var(--label-caps, normal); letter-spacing: var(--label-track, 0.01em); color: var(--ink-muted); }
   :where(details > summary):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { cursor: pointer; color: var(--ink-muted); }
   @media (pointer: coarse) { :where(details > summary):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { min-height: 44px; padding: 10px 0; box-sizing: border-box; } }
   :where(details[open] > summary):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin-bottom: 6px; }
@@ -84,4 +84,16 @@
   :where(button):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { transition: transform var(--t-quick, 0ms) var(--ease-out, ease), background-color var(--t-quick, 0ms) ease, border-color var(--t-quick, 0ms) ease; }
   :where(button:active:not(:disabled)):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { transition: none; transform: scale(.975); }
   @media (hover: hover) and (pointer: fine) { :where(button:hover:not(:disabled)):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { background: var(--tint); } }
+}
+
+/* Look-level title tracking and label style hooks (T-1256 Slice 3): placed in `parachute.app` with zero specificity
+   (`:where()`) so parts (`parachute.parts`) pick up `--title-track`, `--label-transform`, `--label-caps` and
+   `--label-track` without modifying `src/kit/parts.css`, while shell screens and unlayered applet CSS still win. */
+@layer parachute.app {
+  :where(.pa-title, .pa-note h1) { letter-spacing: var(--title-track, -.02em); }
+  :where(.pa-list-label, .pa-field-label, .pa-choice-label, .pa-kicker, .pa-figure-label) {
+    text-transform: var(--label-transform, none);
+    font-variant-caps: var(--label-caps, normal);
+    letter-spacing: var(--label-track, 0.01em);
+  }
 }

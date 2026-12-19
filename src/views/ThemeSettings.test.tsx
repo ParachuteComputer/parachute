@@ -3,8 +3,9 @@
 // Density, Daylight) plus Motion, Depth and Texture, and a live preview in the person's own look.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import ThemeSettings, { DEPTHS } from "./ThemeSettings";
-import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, tokensNow } from "../theme/store";
+import ThemeSettings, { DEPTHS, TYPE_PRESETS } from "./ThemeSettings";
+import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, previewNow, tokensNow } from "../theme/store";
+import { LOOK_TAG, PREVIOUS_LOOK_PATH, _resetLookStoreForTest, _seedSavedLooksForTest } from "../theme/lookStore";
 import { DEFAULT_THEME, tokensOf } from "../theme/theme";
 import { VAULTS_KEY } from "../vault/store";
 import { WHOSE_KEY } from "../vault/whose";
@@ -23,12 +24,14 @@ describe("ThemeSettings (Settings → Look)", () => {
   beforeEach(() => {
     localStorage.clear();
     _resetThemeStoreForTest();
+    _resetLookStoreForTest();
   });
 
   afterEach(() => {
     cleanup();
     localStorage.clear();
     _resetThemeStoreForTest();
+    _resetLookStoreForTest();
   });
 
   it("without a main vault: only this screen's Daylight can change, with contrast telemetry folded inside Accessibility details", () => {
@@ -88,10 +91,14 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(own.style.getPropertyValue("--shadow-card")).toBe(DEPTHS.lifted.card);
     expect(own.style.getPropertyValue("--texture")).toMatch(/^url\("data:image\/svg\+xml,/);
     expect(own.style.getPropertyValue("--fs-head")).toBe("calc(var(--size) * var(--k-head, 1.35))");
-    // no other element in Settings carries a token of its own
+    // only the live preview pane (.look-own) and the bundled Look miniature samples (.look-tile-sample) carry --* tokens;
+    // no Settings control, label, or heading carries custom theme tokens
     const styled = [...container.querySelectorAll<HTMLElement>("[style]")].filter((el) => Array.from({ length: el.style.length }, (_, i) => el.style[i]).some((p) => p.startsWith("--")));
-    expect(styled).toEqual([own]);
-    // the dials read the note: Depth Lifted, Texture Dots
+    const allowed = new Set([own, ...container.querySelectorAll<HTMLElement>(".look-tile-sample")]);
+    expect(styled.length).toBe(allowed.size);
+    for (const el of styled) expect(allowed.has(el)).toBe(true);
+    // the dials read the note: Depth Lifted, Texture Dots, Type Balanced
+    expect(screen.getByRole("radiogroup", { name: "Type" }).querySelector('[aria-checked="true"]')?.textContent).toBe("Balanced");
     expect(screen.getByRole("radiogroup", { name: "Depth" }).querySelector('[aria-checked="true"]')?.textContent).toBe("Lifted");
     expect(screen.getByRole("radiogroup", { name: "Texture" }).querySelector('[aria-checked="true"]')?.textContent).toBe("Dots");
   });
@@ -206,6 +213,45 @@ describe("ThemeSettings (Settings → Look)", () => {
       _resetThemeStoreForTest();
     }
     expect(builtInHere()).toBe(false);
+  });
+
+  it("shows the 5 bundled Look tiles, Yours (including Previous), and the Type dial; tapping a Look previews without writing", async () => {
+    seedHome({ look: "paper", accent: "terracotta", materials: { type: TYPE_PRESETS.editorial } });
+    _seedSavedLooksForTest("home", [
+      { id: "prev-1", path: PREVIOUS_LOOK_PATH, content: "", tags: [LOOK_TAG], metadata: { theme: { look: "ink", accent: "sage" } }, createdAt: "2026-12-19T09:00:00Z", updatedAt: "2026-12-19T09:00:00Z" },
+      { id: "saved-1", path: "Parachute/Looks/Midnight Studio", content: "", tags: [LOOK_TAG], metadata: { theme: { look: "ink", palette: "studio", accent: "plum" } }, createdAt: "2026-12-19T10:00:00Z", updatedAt: "2026-12-19T10:00:00Z" },
+    ]);
+    render(<ThemeSettings />);
+
+    // Five bundled Look tiles present
+    const looksGroup = screen.getByRole("group", { name: "Bundled looks" });
+    for (const name of ["Paper", "Ink", "Studio", "Gallery", "Broadsheet"]) {
+      expect(looksGroup.textContent).toContain(name);
+    }
+    // Type dial reads Editorial from the note
+    expect(screen.getByRole("radiogroup", { name: "Type" }).querySelector('[aria-checked="true"]')?.textContent).toBe("Editorial");
+
+    // Yours lists Previous and Midnight Studio
+    const yoursGroup = screen.getByRole("group", { name: "Yours" });
+    expect(yoursGroup.textContent).toContain("Previous");
+    expect(yoursGroup.textContent).toContain("Midnight Studio");
+
+    // Tapping Studio tile previews it immediately with zero vault writes
+    const beforeStorage = localStorage.getItem(THEME_KEY);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Studio\b/i }));
+    });
+    expect(previewNow()?.name).toBe("Studio");
+    expect(previewNow()?.showing).toBe("preview");
+    expect(localStorage.getItem(THEME_KEY)).toBe(beforeStorage);
+    expect(screen.getByRole("region", { name: "Active look preview" }).hasAttribute("data-safe")).toBe(true);
+
+    // Tapping Previous previews the saved Previous look
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    });
+    expect(previewNow()?.name).toBe("Previous");
+    expect(previewNow()?.source).toBe("saved");
   });
 });
 

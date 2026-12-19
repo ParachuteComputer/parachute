@@ -11,7 +11,7 @@
 //                  or `?look=built-in` on the web): the way back from a look nobody can read.
 import { useSyncExternalStore } from "react";
 import type { Note } from "@openparachute/surface-client";
-import { plain, stripExt } from "../applet/contract";
+import { plain } from "../applet/contract";
 import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
@@ -51,10 +51,21 @@ import {
   type TypeStep,
   typeStepCss,
 } from "./theme";
-import { FONTS_CSS } from "./fonts";
+import { FONTS_CSS, loadLookFonts, lookFontsCss } from "./fonts";
+import { paletteOf } from "./looks";
+import {
+  LOOK_TAG,
+  THEME_PATH,
+  THEME_TAG,
+  isSavedLookPath,
+  keepLookOnClient,
+  pickThemeNote,
+  rawThemeFromNote,
+  type LookVaultClient,
+} from "./lookRecords";
+import { dismissOfferedLook, readLooks } from "./lookStore";
 
-export const THEME_TAG = "parachute-theme";
-export const THEME_PATH = "Parachute/Theme";
+export { THEME_PATH, THEME_TAG, pickThemeNote };
 export const THEME_KEY = "parachute.theme.v1";
 
 type Kept = { vault: string; theme: Theme; noteId: string | null };
@@ -106,15 +117,84 @@ export function setBuiltInHere(on: boolean) {
   bump();
 }
 
-/** The theme now: shipped default → personal `Parachute/Theme` fallback → active bundle's `theme` (if present); the
- *  built-in one on a device that asks for it ("Built-in look here"). */
-export function themeNow(): { theme: Theme; from: "built-in" | "vault" | "bundle"; noteId: string | null; bundleName?: string } {
+// Non-destructive Look preview (Fable §4.3): held strictly in memory on this device only (never persisted to
+// localStorage, never written to the vault until Keep). Restarting the app ends the preview automatically.
+export type PreviewState = {
+  name: string;
+  raw: Record<string, unknown>;
+  theme: Theme;
+  showing: "preview" | "mine";
+  source: "bundled" | "saved";
+  noteId?: string;
+};
+
+let preview: PreviewState | null = null;
+
+/** Current non-destructive Look preview on this device, or null. */
+export const previewNow = (): PreviewState | null => preview;
+
+/** Begin previewing a Look across the app without writing anything to the vault or localStorage. */
+export function startPreview(spec: { name: string; raw: Record<string, unknown>; source: "bundled" | "saved"; noteId?: string }) {
+  const raw = structuredClone(spec.raw);
+  const theme = themeFrom({ theme: raw });
+  preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, ...(spec.noteId ? { noteId: spec.noteId } : {}) };
+  if (spec.noteId) dismissOfferedLook(spec.noteId);
+  const pal = paletteOf(theme);
+  void loadLookFonts(pal).then(() => { if (lookFontsCss(pal)) bump(); });
+  bump();
+}
+
+/** Toggle the active preview between `preview` and `mine` on the same screen. */
+export function setPreviewShowing(showing: "preview" | "mine") {
+  if (!preview || preview.showing === showing) return;
+  preview = { ...preview, showing };
+  bump();
+}
+
+/** End the current preview without writing anything to the vault. */
+export function endPreview() {
+  if (!preview) return;
+  preview = null;
+  bump();
+}
+
+/** Keep the currently previewed look: saves the exact prior `Parachute/Theme` into `Parachute/Looks/Previous`
+ *  first, then writes the previewed look into `Parachute/Theme` and ends the preview. */
+export async function keepPreview(clientOverride?: LookVaultClient): Promise<void> {
+  if (!preview) return;
+  const next = preview;
+  const home = homeVault();
+  if (!clientOverride && !home) throw new Error("There's no main vault yet.");
+  const client = clientOverride ?? (clientFor(home!) as unknown as LookVaultClient);
+  const fallbackPrior = recordOf(personalThemeNow().theme);
+  await keepLookOnClient(client, next.raw, fallbackPrior);
+  preview = null;
+  if (next.noteId) dismissOfferedLook(next.noteId);
+  if (!clientOverride) {
+    await Promise.all([readTheme(), readLooks()]);
+  } else {
+    bump();
+  }
+}
+
+/** The theme now: shipped default → personal `Parachute/Theme` (or active preview) → active bundle's `theme`
+ *  (if present); the built-in one on a device that asks for it ("Built-in look here"). */
+export function themeNow(): { theme: Theme; from: "built-in" | "vault" | "bundle" | "preview"; noteId: string | null; bundleName?: string; previewName?: string } {
   const base = personalThemeNow();
   if (builtInHere()) return { theme: DEFAULT_THEME, from: "built-in", noteId: base.noteId };
+  const previewing = preview && preview.showing === "preview" ? preview : null;
+  const personalOrPreview = previewing ? previewing.theme : base.theme;
   const bundle = openBundleNow();
   if (bundle.theme) {
-    return { theme: resolveTheme(base.theme, bundle.theme), from: "bundle", noteId: base.noteId, bundleName: bundle.name };
+    return {
+      theme: resolveTheme(personalOrPreview, bundle.theme),
+      from: "bundle",
+      noteId: base.noteId,
+      bundleName: bundle.name,
+      ...(previewing ? { previewName: previewing.name } : {}),
+    };
   }
+  if (previewing) return { theme: previewing.theme, from: "preview", noteId: base.noteId, previewName: previewing.name };
   return base;
 }
 
@@ -174,10 +254,11 @@ export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(
 /** The tokens as applied now: OKLCH-derived from the effective theme and the device's light/dark scheme. */
 export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery()?.matches, hourHere);
 
-/** The person's own theme as this screen would draw it (its Daylight, its reduced motion), whatever a setup or
- *  "Built-in look here" draws around it: what Settings → Look's preview shows, the one place in Settings that does. */
+/** The person's own theme (or the active previewed look) as this screen would draw it (its Daylight, its reduced
+ *  motion), whatever a setup or "Built-in look here" draws around it: what Settings → Look's preview shows. */
 const personalOnScreen = (): Theme => {
-  const screened = onScreen(personalThemeNow().theme, screenNow());
+  const active = preview && preview.showing === "preview" ? preview.theme : personalThemeNow().theme;
+  const screened = onScreen(active, screenNow());
   return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
 };
 export const personalTokensNow = (): Tokens => tokensOf(personalOnScreen(), !!darkQuery()?.matches, hourHere);
@@ -212,7 +293,9 @@ export function applyToDocument() {
   const now = themeNow();
   const t = tokensNow();
   const safe = safeTokensNow(t);
-  const css = JSON.stringify([now.from, t, safe]);
+  const pal = paletteOf(effectiveThemeNow());
+  const lookCss = lookFontsCss(pal);
+  const css = JSON.stringify([now.from, t, safe, lookCss]);
   if (css === appliedCss) return;
   appliedCss = css;
   const s = document.documentElement.style;
@@ -237,6 +320,16 @@ export function applyToDocument() {
     f.textContent = FONTS_CSS;
     document.head.appendChild(f);
   }
+  // per-Look font chunk (lazy-loaded on demand; empty while on system slots so no extra <style> is added)
+  const existingLookFonts = document.getElementById("pa-look-fonts");
+  if (lookCss) {
+    const lf = existingLookFonts ?? Object.assign(document.createElement("style"), { id: "pa-look-fonts" });
+    if (lf.textContent !== lookCss) lf.textContent = lookCss;
+    if (!existingLookFonts) document.head.appendChild(lf);
+  } else if (existingLookFonts) {
+    existingLookFonts.remove();
+  }
+  void loadLookFonts(pal).then((chunk) => { if (chunk.css && lookFontsCss(pal) !== lookCss) bump(); });
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;
   document.documentElement.dataset.look = t.look;
@@ -255,17 +348,13 @@ export function subscribeTheme(f: () => void): () => void {
 }
 export function useTheme() {
   useSyncExternalStore(subscribeTheme, () => `${rev}:${homeVault()?.key ?? ""}:${openBundleNow().id}`);
-  return { ...themeNow(), personal: personalThemeNow(), tokens: tokensNow(), derived: derivedNow(), read, live };
+  return { ...themeNow(), personal: personalThemeNow(), preview: previewNow(), tokens: tokensNow(), derived: derivedNow(), read, live };
 }
 
-/** The theme note among those tagged so: the only one, else the one at the usual path (two elsewhere: none). */
-const pick = (rows: Note[]) => (rows.length === 1 ? rows[0] : rows.find((r) => stripExt(r.path ?? "") === THEME_PATH) ?? null);
-const themeOf = (n: Note | null) => (n && plain(n.metadata) ? (n.metadata as Record<string, unknown>).theme ?? null : null);
-
-/** Take what the vault holds now as the theme (or none). */
+/** Take what the vault holds now as the theme (or none). Never mistakes `Parachute/Looks/` for `Parachute/Theme`. */
 function take(vault: string, rows: Note[]) {
-  const n = pick(rows);
-  keep(vault, themeOf(n), n?.id ?? null);
+  const n = pickThemeNote(rows);
+  keep(vault, rawThemeFromNote(n), n?.id ?? null);
   read = "read";
   bump();
 }
@@ -316,10 +405,11 @@ async function changeTheme(change: (raw: Record<string, unknown>) => Record<stri
   if (!home) throw new Error("There's no main vault yet.");
   const c = clientFor(home);
   const rows = await c.queryNotes({ tag: THEME_TAG, includeMetadata: true, limit: 20 });
-  const n = pick(rows);
-  if (!n && rows.length > 1) throw new Error(`Your main vault has ${rows.length} theme notes; keep one, at ${THEME_PATH}.`);
+  const eligible = rows.filter((r) => !isSavedLookPath(r.path) && !(Array.isArray(r.tags) && r.tags.includes(LOOK_TAG)));
+  const n = pickThemeNote(rows);
+  if (!n && eligible.length > 1) throw new Error(`Your main vault has ${eligible.length} theme notes; keep one, at ${THEME_PATH}.`);
   if (n) {
-    const was = themeOf(n);
+    const was = rawThemeFromNote(n);
     const theme = change(plain(was) ? withTodays({ ...was }) : recordOf(DEFAULT_THEME));
     const updatedAt = (n as { updatedAt?: string }).updatedAt;
     await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), theme }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
@@ -342,9 +432,9 @@ export const setDaylight = (daylight: boolean) => changeTheme((r) => ({ ...r, da
 /** One material, or none (`undefined`: the built-in value): Settings → Look's Depth and Texture. */
 export const setMaterial = <K extends keyof Materials>(key: K, value: Materials[K] | undefined) => changeTheme((r) => withMaterial(r, key, value));
 
-/** Signing out of a vault: the copy kept from it goes. */
+/** Signing out of a vault: the copy kept from it goes, and any active preview ends. */
 export function forgetVaultTheme(vault: string) {
-  if (kept()?.vault === vault) { memory = null; storage()?.removeItem(THEME_KEY); bump(); }
+  if (kept()?.vault === vault) { memory = null; preview = null; storage()?.removeItem(THEME_KEY); bump(); }
 }
 
 registerVaultForgetter("theme", (scope) => {
@@ -354,6 +444,7 @@ registerVaultForgetter("theme", (scope) => {
 /** Test-only helper to clear cached memory state when simulating fresh app loads from localStorage. */
 export function _resetThemeStoreForTest() {
   memory = undefined;
+  preview = null;
   screenHere = undefined;
   builtInKept = undefined;
   builtInAsked = undefined;

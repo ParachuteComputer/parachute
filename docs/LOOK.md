@@ -7,11 +7,51 @@ look stays. How each part is built:
 [THEME.md](THEME.md) (the tokens), [PARTS.md](PARTS.md) (the parts), [DESIGN-RULES.md](DESIGN-RULES.md)
 (the rules a part or an applet keeps), [NAVIGATION.md](NAVIGATION.md) (where things are).
 
-**Where it stands (T-476, T-589):** there are two looks, Paper (warm, the default) and Ink (cool stone), from one OKLCH
-`derive()` ([THEME.md](THEME.md)); the old Almanac, Book and Daylight looks are gone, and Daylight is a mode. In: the
-faces and terracotta; motion and still; the tabs; places that scroll; Home,
-the rooms, Settings and the app's own screens, and every official applet on them (Capture, Vault, the
-Connect screen, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
+**Where it stands (T-476, T-589, T-1256):** there are **five bundled Looks** — **Paper** (warm linen, the default),
+**Ink** (cool stone, flat and exact), **Studio** (a crisp square drafting table with tracked caps), **Gallery** (soft
+white cards afloat on pale grey), and **Broadsheet** (editorial printed page with large serif heads and crisp rules) —
+all derived from one OKLCH `derive()` ([THEME.md](THEME.md)) with automatic WCAG AA contrast clamping. Saved looks
+live in `Parachute/Looks/<Name>` (tagged `parachute-look`), preview non-destructively via the `data-safe`
+**Mine | Preview · Keep** bar, and keeping any look saves the prior theme into `Parachute/Looks/Previous` for one-tap
+restoration. The old Almanac, Book and Daylight looks are gone, and Daylight is a mode. In: the faces and terracotta;
+motion and still; the tabs; places that scroll; Home, the rooms, Settings and the app's own screens, and every official
+applet on them (Capture, Vault, the Connect screen, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
+
+## Five Bundled Looks
+
+Each bundled Look is a complete values-only recipe — palette family (`look` + optional `palette`), accent, corners,
+density, font stacks and materials — so it holds across the shell, in Daylight, and under WCAG AA clamping:
+
+| Look | Personality | Base (`look`) / `palette` | Depth & borders | Corners | Type & labels | Motion |
+|---|---|---|---|---|---|---|
+| **Paper** | Warm linen and espresso (unchanged default) | `paper` | Hairlines, faint card lift | Soft (`10px` / `14px`) | Fraunces, Literata, Instrument Sans; plain labels | 150 / 200 / 300 ms |
+| **Ink** | Cool stone, flat and exact | `ink` | Flat (`none`), `1px` rules | Soft (`8px`) | Crisp UI sans + Literata + mono; plain labels | 120 / 160 / 240 ms |
+| **Studio** | Drafting table: crisp, mono, square | `ink` / `studio` | Flat (`none`), `1.5px` rules, fine grid | Sharp (`2px`) | Technical sans & mono; uppercase tracked labels | 0 / 80 / 160 ms |
+| **Gallery** | Soft white cards afloat on pale grey | `paper` / `gallery` | Two-layer soft shadows, `1px` rules | Round (`12px` / `20px`) | Rounded display, humanist sans, Literata; plain labels | 180 / 240 / 340 ms |
+| **Broadsheet** | Printed page: big serif heads and rules | `paper` / `broadsheet` | Flat (`none`), `2px` rules | None (`0px`) | Large serif display (`1.333` scale), Literata; small-caps labels | 100 / 140 / 220 ms |
+
+Older Parachute apps that do not know `palette` draw each new Look in its nearer base family (`ink` for Studio; `paper`
+for Gallery and Broadsheet) and preserve `palette` across unrelated dial edits. If an older app changes `look` to the
+other base family, `look` wins over `palette`.
+
+Per-Look font chunks (`src/theme/fonts/<look>.ts`) load lazily only for the Look actually drawn or previewed; core
+safety surfaces always use the three carried faces (Fraunces, Literata, Instrument Sans).
+
+## Saved Looks (`Parachute/Looks/`), Preview · Keep & `Previous`
+
+- **Non-destructive preview:** tapping any bundled Look tile or any saved look under **Yours** in Settings → Look
+  applies that look immediately on this device only, without writing anything to the vault or `localStorage`.
+  Restarting the app ends the preview automatically.
+- **The `Mine | Preview · Keep` bar:** while previewing, a `data-safe` bar above the navigation bar (always pinned to
+  Parachute's built-in tokens) lets you flip between **Mine** and **Preview** on any screen, **Keep** the previewed
+  look, or tap **Done** to stop.
+- **Automatic `Previous` backup:** pressing **Keep** first saves the exact prior `Parachute/Theme` record into
+  `Parachute/Looks/Previous` (tagged `parachute-look`), then writes the kept look to `Parachute/Theme`. One tap on
+  **Previous** under **Yours** (then **Keep**) restores the exact prior record.
+- **Proposing a look (for an AI or another device):** write a note at `Parachute/Looks/<Name>` tagged `parachute-look`
+  with the theme fields in `metadata.theme` (or flat theme keys). `Parachute/Looks/` is Tier 2 (no ordinary applet can
+  read or write it) and is never mistaken for the active `Parachute/Theme`. The app watches `parachute-look` live and
+  surfaces new or updated looks on the foot line (*&lt;Author&gt; made a look: &lt;Name&gt; · Preview*) and under **Yours**.
 
 ## Structure
 

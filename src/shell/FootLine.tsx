@@ -14,9 +14,11 @@ import { useLive, useSheetControl } from "./recorder";
 import { plainSubject } from "../services/shellNative";
 import { OutboxLine, useOutbox } from "./Outbox";
 import { going as outboxGoing, needsYou } from "../vault/outbox/types";
+import { endPreview, keepPreview, setPreviewShowing, startPreview, useTheme, type PreviewState } from "../theme/store";
+import { dismissOfferedLook, useSavedLooks, type SavedLook } from "../theme/lookStore";
 
-/** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a newer
- *  build. */
+/** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a Look
+ *  preview (Mine | Preview · Keep), else audio playing, else a new saved look offer, else a newer build or outbox. */
 export default function FootLine() {
   useRecordingWatch();
   const navigate = useNavigate();
@@ -29,6 +31,8 @@ export default function FootLine() {
   const docked = sheet && !sheet.shown && (isSheet || (!going && sheet.stopped)) ? sheet : null;
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
+  const { preview } = useTheme();
+  const { offered } = useSavedLooks();
   // an update said takes the line; else what waits to be sent (Outbox.tsx), when anything does
   const audio = useAudioPlayer().active;
   const front = useAudioFront();
@@ -40,9 +44,96 @@ export default function FootLine() {
   const updating = u.kind === "offer" && laterAt() < u.offer.at;
   const waiting = useOutbox().some((i) => outboxGoing(i) || needsYou(i));
   if (recording || docked || (kept && !going)) return <RecordingLine live={recording} sheet={docked} onReturn={docked?.href ? () => void navigate(docked.href!) : undefined} onKept={() => setKept(true)} />;
-  // a sound playing takes the line; a paused one gives it back to an update or what waits to be sent
-  if (playing && (playing.status !== "paused" || (!updating && !waiting))) return <PlayingLine active={playing} />;
+  // a live Look preview bar is always pinned to built-in safe tokens (`data-safe`) so the person can flip Mine | Preview or Keep
+  if (preview) return <LookPreviewLine preview={preview} />;
+  // a sound playing takes the line; a paused one gives it back to an offered look, an update or what waits to be sent
+  if (playing && (playing.status !== "paused" || (!offered && !updating && !waiting))) return <PlayingLine active={playing} />;
+  if (offered) return <LookOfferLine look={offered} />;
   return <><UpdateLine />{!updating && <OutboxLine />}</>;
+}
+
+/** Non-destructive Look preview bar (`data-safe`, Fable §4.3): `Previewing <Name> · [ Mine | Preview ] · Keep`. */
+function LookPreviewLine({ preview }: { preview: PreviewState }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("update-showing");
+    return () => document.documentElement.classList.remove("update-showing");
+  }, []);
+  useEffect(() => { setError(null); }, [preview.name, preview.showing]);
+
+  const onKeep = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await keepPreview();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <aside className="update-line look-preview-line" data-safe="" aria-label="Look preview">
+      <span className="look-preview-title">
+        {error
+          ? <span role="alert">{error}</span>
+          : <><strong>{preview.showing === "preview" ? `Previewing ${preview.name}` : `Comparing ${preview.name}`}</strong></>}
+      </span>
+      <span className="look-preview-toggle" role="group" aria-label="Compare look">
+        <button
+          type="button"
+          className={`look-preview-seg${preview.showing === "mine" ? " look-preview-seg-on" : ""}`}
+          aria-pressed={preview.showing === "mine"}
+          disabled={busy}
+          onClick={() => setPreviewShowing("mine")}
+        >
+          Mine
+        </button>
+        <button
+          type="button"
+          className={`look-preview-seg${preview.showing === "preview" ? " look-preview-seg-on" : ""}`}
+          aria-pressed={preview.showing === "preview"}
+          disabled={busy}
+          onClick={() => setPreviewShowing("preview")}
+        >
+          Preview
+        </button>
+      </span>
+      <button type="button" className="primary" disabled={busy} onClick={() => { void onKeep(); }}>
+        {busy ? "Keeping…" : "Keep"}
+      </button>
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => endPreview()} aria-label="Stop preview">
+        Done
+      </button>
+    </aside>
+  );
+}
+
+/** Live banner for a newly arrived or updated saved look in `Parachute/Looks/` (`data-safe`, Fable §4.3). */
+function LookOfferLine({ look }: { look: SavedLook }) {
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("update-showing");
+    return () => document.documentElement.classList.remove("update-showing");
+  }, []);
+  return (
+    <aside className="update-line look-offer-line" data-safe="" aria-label="A new look">
+      <span>
+        {look.by ? `${look.by} made a look` : "A new look is ready"}: <strong>{look.name}</strong>
+      </span>
+      <button
+        type="button"
+        className="primary"
+        onClick={() => startPreview({ name: look.name, raw: look.raw, source: "saved", noteId: look.id })}
+      >
+        Preview
+      </button>
+      <button type="button" className="quiet-button" onClick={() => dismissOfferedLook(look.id)}>
+        Later
+      </button>
+    </aside>
+  );
 }
 
 function UpdateLine() {

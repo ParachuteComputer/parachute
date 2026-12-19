@@ -32,6 +32,8 @@ import {
   DENSITIES,
   DENSITY_SCALES,
   LOOK_NAMES,
+  PALETTE_NAMES,
+  PALETTE_NEARER,
   auditContrast,
   clampInkAlphaContrast,
   clampOklchContrast,
@@ -52,10 +54,12 @@ import {
   type Density,
   type DerivedTheme,
   type LookName,
+  type PaletteName,
   type ParsedColor,
   type Rgb,
 } from "./derive";
 import {
+  LABEL_STYLES,
   RANGES,
   TEXTURE_STRENGTH,
   clampedGround,
@@ -63,17 +67,21 @@ import {
   fittedStrength,
   gradientOf,
   isColor,
+  labelStyleOf,
   materialsOf,
   msOf,
   resolveMaterials,
   scaleOf,
   textureImage,
+  titleTrackOf,
   typeScaleOf,
   type GroundReaders,
+  type LabelStyle,
+  type MaterialFace,
   type Materials,
 } from "./materials";
 
-export { isColor, materialsOf, type Materials };
+export { LABEL_STYLES, isColor, materialsOf, type LabelStyle, type MaterialFace, type Materials };
 
 export {
   ACCENT_PRESETS,
@@ -83,6 +91,8 @@ export {
   DENSITIES,
   DENSITY_SCALES,
   LOOK_NAMES,
+  PALETTE_NAMES,
+  PALETTE_NEARER,
   auditContrast,
   derive,
   type AccentPresetKey,
@@ -90,6 +100,7 @@ export {
   type Density,
   type DerivedTheme,
   type LookName,
+  type PaletteName,
 };
 
 export const COLOR_KEYS = ["bg", "surface", "text", "muted", "line", "accent", "danger"] as const;
@@ -115,6 +126,8 @@ export const DEFAULT_LOOK: LookName = "paper";
 /** The theme record after parsing and migrating any legacy v1 fields. */
 export type Theme = {
   look: LookName;
+  /** Optional extended palette family (`studio` | `gallery` | `broadsheet`, Fable §4.1); omitted for plain `paper`/`ink`. */
+  palette?: PaletteName;
   scheme: Scheme;
   accent: string;
   corners: Corners;
@@ -201,6 +214,7 @@ export const LEGACY_KEYS = [
  *  Unset, each is today's value, so a record without materials draws exactly as before. */
 export const MATERIAL_KEYS = [
   "k-display", "k-title", "k-head", "k-lead", "k-body", "k-small", "k-label",
+  "title-track",
   "m-quick", "m-state", "m-sheet", "m-ease",
   "ground-image", "texture",
 ] as const;
@@ -367,7 +381,21 @@ export function fromV1(raw: unknown): Theme {
   if (!plain(raw)) return structuredClone(DEFAULT_THEME);
 
   const rawLook = typeof raw.look === "string" ? raw.look.trim().toLowerCase() : "";
-  const look: LookName = rawLook === "ink" ? "ink" : DEFAULT_LOOK;
+  const rawPalette = typeof raw.palette === "string" ? raw.palette.trim().toLowerCase() : "";
+  const parsedPalette: PaletteName | null = (PALETTE_NAMES as readonly string[]).includes(rawPalette) ? (rawPalette as PaletteName) : null;
+  const hasExplicitLook = rawLook === "paper" || rawLook === "ink" || rawLook === "almanac" || rawLook === "book" || rawLook === "daylight";
+  let look: LookName = rawLook === "ink" ? "ink" : DEFAULT_LOOK;
+  let palette: PaletteName | undefined;
+  if (parsedPalette) {
+    const nearer = PALETTE_NEARER[parsedPalette];
+    if (!hasExplicitLook) {
+      look = nearer;
+      if (parsedPalette !== nearer) palette = parsedPalette;
+    } else if (look === nearer && parsedPalette !== nearer) {
+      palette = parsedPalette;
+    }
+    // If `look` was changed to the other base family by an older app, `look` wins and `palette` is dropped (Fable §4.1).
+  }
   const migratedDaylight = rawLook === "daylight";
   const daylight = typeof raw.daylight === "boolean"
     ? raw.daylight
@@ -397,7 +425,7 @@ export function fromV1(raw: unknown): Theme {
   const v1LookKey = rawLook || "paper";
   // a v1 record: a legacy look, or `tokens`, and none of v2's own keys (a record written since keeps `tokens` for an
   // older Parachute, but is v2: its colours are choices)
-  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
+  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw || "palette" in raw;
   const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
   const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy, v2);
   const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy, v2);
@@ -421,6 +449,7 @@ export function fromV1(raw: unknown): Theme {
   }
 
   const out: Theme = { look, scheme, accent, corners, density, motion, daylight, fonts };
+  if (palette) out.palette = palette;
   if (Object.keys(customColors).length) out.colors = customColors;
   if (Object.keys(customDark).length) out.dark = customDark;
   const materials = materialsOf(raw.materials);
@@ -445,6 +474,7 @@ export function migrateStoredTheme(raw: unknown): { vault: string; theme: Theme;
  *  as `Parachute/Theme`. Any field left out inherits from the person's `Parachute/Theme` (or the built-in theme). */
 export type BundleTheme = {
   look?: LookName;
+  palette?: PaletteName;
   scheme?: Scheme;
   accent?: string;
   corners?: Corners;
@@ -463,9 +493,20 @@ export function bundleThemeOf(raw: unknown): BundleTheme | null {
   if (!plain(raw)) return null;
   const out: BundleTheme = {};
   const rawLook = typeof raw.look === "string" ? raw.look.trim().toLowerCase() : "";
+  const rawPalette = typeof raw.palette === "string" ? raw.palette.trim().toLowerCase() : "";
+  const parsedPalette: PaletteName | null = (PALETTE_NAMES as readonly string[]).includes(rawPalette) ? (rawPalette as PaletteName) : null;
   if (rawLook === "paper" || rawLook === "ink") out.look = rawLook;
   else if (rawLook === "almanac" || rawLook === "book") out.look = "paper";
   else if (rawLook === "daylight") { out.look = "paper"; out.daylight = true; }
+  if (parsedPalette) {
+    const nearer = PALETTE_NEARER[parsedPalette];
+    if (out.look === undefined) {
+      out.look = nearer;
+      if (parsedPalette !== nearer) out.palette = parsedPalette;
+    } else if (out.look === nearer && parsedPalette !== nearer) {
+      out.palette = parsedPalette;
+    }
+  }
 
   if (typeof raw.daylight === "boolean") out.daylight = raw.daylight;
   else if (raw.appearance === "daylight") out.daylight = true;
@@ -483,7 +524,7 @@ export function bundleThemeOf(raw: unknown): BundleTheme | null {
   else if (legacyTokens) { const c = cornersFromLegacyTokens(legacyTokens); if (c) out.corners = c; }
 
   const v1LookKey = rawLook || "paper";
-  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
+  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw || "palette" in raw;
   const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
   const colors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy, v2);
   const dark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy, v2);
@@ -532,6 +573,8 @@ export function resolveTheme(base: Theme, overlay?: BundleTheme | null): Theme {
     daylight: overlay.daylight ?? base.daylight,
     fonts: { ...base.fonts, ...(overlay.fonts ?? {}) },
   };
+  const palette = overlay.palette ?? (overlay.look !== undefined ? undefined : base.palette);
+  if (palette) out.palette = palette;
   if (Object.keys(colors).length) out.colors = colors;
   if (Object.keys(dark).length) out.dark = dark;
   const materials = resolveMaterials(base.materials, overlay.materials);
@@ -595,6 +638,7 @@ function deriveColours(theme: Theme, systemDark: boolean, materials: Materials |
   const dark = theme.scheme === "dark" || (theme.scheme === "system" && systemDark);
   const d = derive({
     look: theme.look,
+    palette: theme.palette,
     appearance: dark ? "dark" : "light",
     accent: theme.accent,
     corners: theme.corners,
@@ -1020,9 +1064,7 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "radius-field": d.corners.input,
     "radius-entry": d.corners.input,
     "radius-button": d.corners.control,
-    "label-transform": "none",
-    "label-caps": "normal",
-    "label-track": "0.01em",
+    ...labelTokens(theme),
     "sky-top": ground,
     "sky-mid": ground,
     "sky-foot": ground,
@@ -1051,11 +1093,20 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
   };
 }
 
+/** Label typography tokens derived from `materials.type.label`; unset or `plain` equals today's defaults byte-for-byte. */
+function labelTokens(theme: Theme): { "label-transform": string; "label-caps": string; "label-track": string } {
+  const style = labelStyleOf(materialsOf(theme.materials)?.type?.label);
+  if (style === "caps") return { "label-transform": "uppercase", "label-caps": "normal", "label-track": "0.08em" };
+  if (style === "small-caps") return { "label-transform": "none", "label-caps": "all-small-caps", "label-track": "0.06em" };
+  return { "label-transform": "none", "label-caps": "normal", "label-track": "0.01em" };
+}
+
 /** The tokens of a theme's materials, each today's value where the theme gives none. Daylight keeps the type scale
  *  (shape and type follow the look, as the corners dial does) and draws no ground image or texture (derive). */
 function materialTokens(theme: Theme, d: DerivedTheme): Record<(typeof MATERIAL_KEYS)[number], string> {
-  const m = d.daylight ? null : materialsOf(theme.materials);
-  const ratio = scaleOf(materialsOf(theme.materials)?.type?.scale);
+  const parsed = materialsOf(theme.materials);
+  const m = d.daylight ? null : parsed;
+  const ratio = scaleOf(parsed?.type?.scale);
   const steps = ratio === null ? null : typeScaleOf(ratio);
   const k = (step: TypeStep) => steps?.[step] ?? String(TYPE_SCALE[step]);
   const ms = (v: unknown, fallback: string) => { const n = msOf(v); return n === null ? fallback : `${n}ms`; };
@@ -1063,6 +1114,7 @@ function materialTokens(theme: Theme, d: DerivedTheme): Record<(typeof MATERIAL_
   return {
     "k-display": k("display"), "k-title": k("title"), "k-head": k("head"), "k-lead": k("lead"),
     "k-body": k("body"), "k-small": k("small"), "k-label": k("label"),
+    "title-track": titleTrackOf(parsed?.type?.titleTrack) ?? "-0.02em",
     "m-quick": ms(m?.motion?.quick, MOTION["t-quick"]),
     "m-state": ms(m?.motion?.state, MOTION["t-state"]),
     "m-sheet": ms(m?.motion?.sheet, MOTION["t-sheet"]),
@@ -1136,6 +1188,7 @@ export const cssOf = (t: Tokens): string =>
 export function recordOf(theme: Theme): Record<string, unknown> {
   const out: Record<string, unknown> = {
     look: theme.look,
+    ...(theme.palette && theme.palette !== theme.look ? { palette: theme.palette } : {}),
     scheme: theme.scheme,
     accent: theme.accent,
     corners: theme.corners,
@@ -1156,7 +1209,7 @@ export function recordOf(theme: Theme): Record<string, unknown> {
  *  note has it, whole: a later version's material (a face, a label style) is kept for it, and a value this one can't
  *  read is still ignored on reading. */
 export function withTodays(raw: Record<string, unknown>): Record<string, unknown> {
-  const { colors: _c, dark: _d, ...rest } = raw;
+  const { colors: _c, dark: _d, palette: _p, ...rest } = raw;
   const out = { ...rest, ...recordOf(fromV1(raw)) };
   if (Object.hasOwn(raw, "materials")) out.materials = raw.materials;
   return out;
@@ -1175,7 +1228,9 @@ export function withMaterial<K extends keyof Materials>(raw: Record<string, unkn
 
 /** Switch look while preserving all other user choices (accent, scheme, corners, density, motion, custom colors). */
 export function withLook(raw: Record<string, unknown>, look: LookName): Record<string, unknown> {
-  return { ...withTodays(raw), look };
+  const out = withTodays(raw);
+  delete out.palette;
+  return { ...out, look };
 }
 
 /** Choose an accent: it is the accent everywhere, so an accent colour the record set by hand (`colors.accent`,

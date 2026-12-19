@@ -42,17 +42,28 @@ export const isColor = (v: unknown): v is string =>
 
 export const TEXTURES = ["none", "grain", "linen", "dots", "grid"] as const;
 export type Texture = (typeof TEXTURES)[number];
+export const LABEL_STYLES = ["plain", "caps", "small-caps"] as const;
+export type LabelStyle = (typeof LABEL_STYLES)[number];
 export type Ease = [number, number, number, number];
+
+/** A custom font file carried as an attachment on the theme note (`materials.faces`, Fable §3.2). */
+export type MaterialFace = {
+  family: string;
+  file: string;
+  weight?: string;
+  style?: "normal" | "italic";
+};
 
 export type Materials = {
   radius?: { control?: string; input?: string; card?: string };
   border?: string;
   shadow?: { card?: string; sheet?: string; seg?: string };
-  type?: { titleWeight?: number; scale?: number };
+  type?: { titleWeight?: number; scale?: number; titleTrack?: string; label?: LabelStyle };
   motion?: { quick?: number; state?: number; sheet?: number; ease?: Ease };
   ground?: string;
   texture?: Texture;
   textureStrength?: number;
+  faces?: MaterialFace[];
 };
 
 /** The ranges, one place (the docs and the tests read them). */
@@ -61,15 +72,50 @@ export const RANGES = {
   shadowLength: [-64, 64],
   titleWeight: [300, 800],
   scale: [1.125, 1.333],
+  titleTrack: [-0.04, 0.04],
   ms: [0, 400],
   easeX: [0, 1],
   easeY: [-1, 2],
   stops: [2, 6],
   shadowLayers: 3,
   textureStrength: [0, TEXTURE_MAX],
+  facesMax: 4,
+  faceBytesMax: 400 * 1024,
 } as const;
 export const BORDERS = ["1px", "1.5px", "2px"] as const;
 export { TEXTURE_STRENGTH } from "./derive";
+
+/** Every font family the app carries (built-in faces, planned bundled Look faces, their fallback aliases) plus CSS
+ *  generic family names. A record's `materials.faces` may never register any of these names: safe surfaces pin
+ *  built-in stacks by family name, so spoofing one would restyle approval cards and the PIN keypad (Fable §3.2). */
+export const CARRIED_FAMILIES: readonly string[] = [
+  // built-in core faces
+  "fraunces", "fraunces fallback",
+  "literata", "literata fallback",
+  "instrument sans", "instrument sans fallback",
+  // bundled Look plug-in faces (Fable §4.1 / Decision #5)
+  "inter", "inter fallback",
+  "source serif 4", "source serif 4 fallback",
+  "ibm plex sans", "ibm plex sans fallback",
+  "ibm plex mono", "ibm plex mono fallback",
+  "space grotesk", "space grotesk fallback",
+  "bricolage grotesque", "bricolage grotesque fallback",
+  "figtree", "figtree fallback",
+  "instrument serif", "instrument serif fallback",
+  "newsreader", "newsreader fallback",
+  // CSS generic font families
+  "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+  "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong",
+];
+const CARRIED_SET = new Set(CARRIED_FAMILIES);
+
+/** Normalize a CSS family name (strip optional matching quotes, collapse whitespace, lowercase) and check if it is
+ *  a carried app face or CSS generic family. */
+export function isCarriedFamily(name: string): boolean {
+  let s = name.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) s = s.slice(1, -1).trim();
+  return CARRIED_SET.has(s.replace(/\s+/g, " ").toLowerCase());
+}
 
 const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 /** The record's own key only: it is free text, and `constructor` or `__proto__` must not answer. */
@@ -213,6 +259,71 @@ export function textureStrengthOf(v: unknown): number | null {
   return n !== null && within(n, RANGES.textureStrength) ? n : null;
 }
 
+/** Display title letter-spacing: -0.04em to 0.04em (a number, `0`, or `<n>em`). */
+export function titleTrackOf(v: unknown): string | null {
+  const n = v === "0" ? 0 : typeof v === "string" ? (v.endsWith("em") ? numberOf(v, "em") : null) : numberOf(v);
+  return n !== null && within(n, RANGES.titleTrack) ? `${Number(n.toFixed(4))}em` : null;
+}
+
+/** Label text style: `plain`, `caps` or `small-caps`. */
+export const labelStyleOf = (v: unknown): LabelStyle | null =>
+  ((LABEL_STYLES as readonly unknown[]).includes(v) ? (v as LabelStyle) : null);
+
+const FACE_FAMILY = /^[A-Za-z0-9][A-Za-z0-9 -]{0,59}$/;
+/** A custom face's family name: plain letters/digits/spaces/hyphens, never a carried app face or CSS generic. */
+export function faceFamilyOf(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 64) return null;
+  let s = v.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) s = s.slice(1, -1).trim();
+  s = s.replace(/\s+/g, " ");
+  if (!FACE_FAMILY.test(s) || isCarriedFamily(s)) return null;
+  return s;
+}
+
+const FACE_FILE = /^[A-Za-z0-9._-](?:[A-Za-z0-9._/-]{0,158}[A-Za-z0-9._-])?$/;
+/** An attached WOFF2 file reference on the theme note: safe relative name, no traversal, no scheme, no CSS breakout. */
+export function faceFileOf(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 160) return null;
+  const s = v.trim();
+  if (!FACE_FILE.test(s) || s.includes("..") || s.includes("//")) return null;
+  return s;
+}
+
+/** A face's CSS font-weight: a single integer 100–900 or a `lo hi` range (100 ≤ lo ≤ hi ≤ 900). */
+export function faceWeightOf(v: unknown): string | null {
+  if (typeof v === "number") return Number.isInteger(v) && v >= 100 && v <= 900 ? String(v) : null;
+  if (typeof v !== "string" || v.length > 16) return null;
+  const parts = v.trim().split(/\s+/);
+  if (parts.length !== 1 && parts.length !== 2) return null;
+  const nums = parts.map((p) => (/^[1-9]\d{2}$/.test(p) ? Number(p) : null));
+  if (nums.some((n) => n === null || n < 100 || n > 900)) return null;
+  if (nums.length === 2 && nums[0]! > nums[1]!) return null;
+  return nums.join(" ");
+}
+
+export const faceStyleOf = (v: unknown): "normal" | "italic" | null =>
+  v === "normal" || v === "italic" ? v : null;
+
+/** Up to 4 valid attached font faces (`materials.faces`); invalid or carried-family entries are refused. */
+export function facesOf(v: unknown): MaterialFace[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: MaterialFace[] = [];
+  for (const item of v) {
+    if (out.length >= RANGES.facesMax) break;
+    if (!plain(item)) continue;
+    const family = faceFamilyOf(own(item, "family"));
+    const file = faceFileOf(own(item, "file"));
+    if (!family || !file) continue;
+    const face: MaterialFace = { family, file };
+    const w = faceWeightOf(own(item, "weight"));
+    const st = faceStyleOf(own(item, "style"));
+    if (w !== null) face.weight = w;
+    if (st !== null) face.style = st;
+    out.push(face);
+  }
+  return out.length ? out : null;
+}
+
 /** The `materials` a record gives, each value through its grammar: what doesn't read is left out (the built-in value).
  *  Null when nothing reads. */
 export function materialsOf(raw: unknown): Materials | null {
@@ -239,8 +350,11 @@ export function materialsOf(raw: unknown): Materials | null {
   if (plain(ty)) {
     const type: NonNullable<Materials["type"]> = {};
     const w = titleWeightOf(own(ty, "titleWeight")), s = scaleOf(own(ty, "scale"));
+    const tr = titleTrackOf(own(ty, "titleTrack")), lb = labelStyleOf(own(ty, "label"));
     if (w !== null) type.titleWeight = w;
     if (s !== null) type.scale = s;
+    if (tr !== null) type.titleTrack = tr;
+    if (lb !== null) type.label = lb;
     if (Object.keys(type).length) out.type = type;
   }
   const mo = own(raw, "motion");
@@ -257,6 +371,8 @@ export function materialsOf(raw: unknown): Materials | null {
   if (texture) out.texture = texture; // `none` too: a setup's `none` wins over the person's grain
   const strength = textureStrengthOf(own(raw, "textureStrength"));
   if (strength !== null && out.texture && out.texture !== "none") out.textureStrength = strength;
+  const faces = facesOf(own(raw, "faces"));
+  if (faces) out.faces = faces;
   return Object.keys(out).length ? out : null;
 }
 

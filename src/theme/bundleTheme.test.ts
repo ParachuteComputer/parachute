@@ -30,8 +30,12 @@ import {
   _resetThemeStoreForTest,
   applyToDocument,
   effectiveThemeNow,
+  endPreview,
+  previewNow,
   safeTokensNow,
+  setPreviewShowing,
   setScreen,
+  startPreview,
   themeNow,
   tokensNow,
 } from "./store";
@@ -266,10 +270,10 @@ describe("theme resolution precedence & device overrides", () => {
     expect(safeTokensNow().ink).toBe("#000000");
   });
 
-  it("one rule draws every safety surface in the built-in look under any theme but the built-in one: a setup's and the person's own (T-1256)", () => {
+  it("one rule draws every safety surface in the built-in look under any theme but the built-in one: a setup's, the person's own, and a Look preview (T-1256)", () => {
     const shield = shieldOf();
     document.body.innerHTML = SURFACES.map((s) => s.html).join("");
-    for (const source of ["vault", "bundle"]) {
+    for (const source of ["vault", "bundle", "preview"]) {
       document.documentElement.dataset.themeSource = source;
       for (const s of SURFACES) expect(document.querySelector(s.at)!.matches(shield.selector), `${s.at} under ${source}`).toBe(true);
       // a card and a sheet sit on the safe surface colour, Settings and its place on the bar on the safe ground
@@ -375,6 +379,53 @@ describe("theme resolution precedence & device overrides", () => {
     expect(st.getPropertyValue("--sans")).toBe(DEFAULT_THEME.fonts.sans);
     expect(st.getPropertyValue("--texture")).toBe("none");
     expect(st.getPropertyValue("--ground-image")).toBe("none");
+  });
+
+  it("non-destructive preview: applies across the document with zero storage writes, flips Mine|Preview, shields safety surfaces, and resets on reload (T-1256 Slice 3)", () => {
+    seedHome({ personalTheme: { look: "paper", accent: "terracotta" } });
+    const beforeStorage = localStorage.getItem(THEME_KEY);
+
+    // Preview a hostile look with symbol fonts and carried-family face spoofing
+    startPreview({
+      name: "Hostile Preview",
+      source: "saved",
+      raw: {
+        look: "ink",
+        palette: "studio",
+        accent: "plum",
+        fonts: { sans: "Wingdings, serif" },
+        materials: {
+          radius: { card: 24 },
+          faces: [{ family: "Instrument Sans", file: "spoof.woff2" }],
+        },
+      },
+    });
+    expect(previewNow()?.showing).toBe("preview");
+    expect(themeNow().from).toBe("preview");
+    expect(document.documentElement.dataset.themeSource).toBe("preview");
+    expect(tokensNow().sans).toBe("Wingdings, serif");
+    expect(tokensNow()["radius-card"]).toBe("24px");
+    // Spoofed carried family was refused; safety surfaces remain pinned to built-in tokens
+    expect(effectiveThemeNow().materials?.faces).toBeUndefined();
+    expect(document.documentElement.style.getPropertyValue("--safe-sans")).toBe(DEFAULT_THEME.fonts.sans);
+    expect(document.documentElement.style.getPropertyValue("--safe-radius-card")).toBe("14px");
+    // Zero writes to localStorage during preview
+    expect(localStorage.getItem(THEME_KEY)).toBe(beforeStorage);
+
+    // Flip to Mine on the same screen -> restores personal theme immediately
+    setPreviewShowing("mine");
+    expect(themeNow().from).toBe("vault");
+    expect(tokensNow().sans).toBe(DEFAULT_THEME.fonts.sans);
+
+    // Flip back to Preview
+    setPreviewShowing("preview");
+    expect(themeNow().from).toBe("preview");
+
+    // Simulate reload -> preview ends automatically
+    _resetThemeStoreForTest();
+    expect(previewNow()).toBeNull();
+    expect(themeNow().from).toBe("vault");
+    endPreview();
   });
 });
 
