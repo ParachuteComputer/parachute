@@ -644,6 +644,9 @@ registerVaultForgetter("theme", (scope) => {
   forgetVaultTheme(scope.vaultKey);
 });
 
+/** Test-only: the theme note as a read or the live query brings it (`take`), without a vault. */
+export const _takeThemeRowsForTest = (vault: string, rows: Note[]) => take(vault, rows);
+
 /** Test-only helper to clear cached memory state when simulating fresh app loads from localStorage. */
 export function _resetThemeStoreForTest() {
   memory = undefined;
