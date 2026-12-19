@@ -582,7 +582,7 @@ function cornersWith(base: CornerScale, r?: Materials["radius"]): CornerScale {
   const out: CornerScale = { ...base, control, input: r.input ?? base.input, card: r.card ?? base.card };
   if (r.control) {
     out.segOuter = control;
-    out.segInner = control === "999px" ? "999px" : `${Math.max(0, parseFloat(control) - 3)}px`;
+    out.segInner = control === "999px" ? "999px" : `${Number(Math.max(0, parseFloat(control) - 3).toFixed(2))}px`;
   }
   return out;
 }

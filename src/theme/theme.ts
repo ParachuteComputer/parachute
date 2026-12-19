@@ -567,11 +567,12 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
   const groundRgb = parseColor(d.colors.ground)?.rgb;
   const inks = [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info]
     .map((c) => parseColor(c)).filter((p): p is ParsedColor => !!p).map((p) => (groundRgb && p.alpha < 1 ? compositeOver(p.rgb, p.alpha, groundRgb) : p.rgb));
+  const subtle = [d.colors.inkSubtle, d.colors.lineStrongOnGround].map((c) => parseColor(c)?.rgb).filter((c): c is Rgb => !!c);
   const groundIsDark = groundRgb ? contrastRatio(WHITE_RGB, groundRgb) > contrastRatio(BLACK_RGB, groundRgb) : false;
   const ink = parseColor(d.colors.ink);
   return {
     ...d,
-    groundImage: g && groundRgb ? clampedGround(g, groundRgb, inks, groundIsDark) : "none",
+    groundImage: g && groundRgb ? clampedGround(g, groundRgb, inks, subtle, groundIsDark) : "none",
     texture: ink ? textureImage(materials.texture, rgbToHex(quantizeRgb(ink.rgb)), materials.textureStrength ?? TEXTURE_STRENGTH) : "none",
   };
 }

@@ -13,9 +13,10 @@
 * { box-sizing: border-box; }
 html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--ground, #f4f0e7); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
-/* the ground's texture over its gradient (materials; `none` unless the theme gives them), fixed to the screen so the
-   page's and the body's line up; the body's opaque ground hides the page's beneath it, so nothing is drawn twice */
-html, body { background-image: var(--texture, none), var(--ground-image, none); background-attachment: fixed; }
+/* the ground's texture over its gradient (materials; `none` unless the theme gives them). The texture scrolls with the
+   page (a tile, cheap to move); the gradient is fixed to the screen, so the page's and the body's line up. The body's
+   opaque ground hides the page's beneath it, so nothing is drawn twice */
+html, body { background-image: var(--texture, none), var(--ground-image, none); background-attachment: scroll, fixed; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--update-h)) env(safe-area-inset-left); }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }

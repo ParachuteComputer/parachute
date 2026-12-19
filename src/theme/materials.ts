@@ -280,27 +280,44 @@ export type TypeStepName = keyof typeof TYPE_POWERS;
 export const typeScaleOf = (ratio: number): Record<TypeStepName, string> =>
   Object.fromEntries(Object.entries(TYPE_POWERS).map(([k, p]) => [k, String(Number((ratio ** p).toFixed(3)))])) as Record<TypeStepName, string>;
 
-/** The ground's gradient with every stop clamped to the inks drawn on it (a see-through stop drawn over the ground, as
- *  a see-through `bg` is): text keeps 4.5:1 on all of it. Stops come back as #rrggbb. */
-export function clampedGround(g: Gradient, ground: Rgb, inks: readonly Rgb[], groundIsDark: boolean): string {
-  const stops = g.stops.map((s) => {
+/** Where a gradient is measured between two stops: as the browser blends them (in sRGB, as written), eight points. */
+const BETWEEN = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => ({ r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t });
+
+/** The ground's gradient clamped to what is drawn on it: text (`inks`) keeps 4.5:1 and quiet marks (`subtle`) 3:1 on
+ *  every stop and everywhere between two (a blend of two hues can be darker than either). A see-through stop is drawn
+ *  over the ground, as a see-through `bg` is. Where clamping the stops alone leaves a blend short, the stops are pushed
+ *  further, step by step; failing that, the gradient is the plain ground, which the inks were clamped to. Stops come
+ *  back as #rrggbb. */
+export function clampedGround(g: Gradient, ground: Rgb, inks: readonly Rgb[], subtle: readonly Rgb[], groundIsDark: boolean): string {
+  const dir = groundIsDark ? "darker" : "lighter";
+  const reads = (c: Rgb) => { const q = quantizeRgb(c); return inks.every((i) => contrastRatio(i, q) >= 4.5) && subtle.every((i) => contrastRatio(i, q) >= 3); };
+  const seeds = g.stops.map((s) => {
     const p = parseColor(s);
-    const rgb = p ? (p.alpha < 1 ? compositeOver(p.rgb, p.alpha, ground) : p.rgb) : ground;
-    const q = quantizeRgb(rgb);
-    if (inks.every((ink) => contrastRatio(ink, q) >= 4.5)) return rgbToHex(q);
-    return rgbToHex(quantizeRgb(clampOklchContrast(rgbToOklch(rgb), inks, 4.5, groundIsDark ? "darker" : "lighter")));
+    return p ? (p.alpha < 1 ? compositeOver(p.rgb, p.alpha, ground) : p.rgb) : ground;
   });
-  return gradientCss({ ...g, stops });
+  const clampAt = (margin: number) => seeds.map((rgb) => {
+    if (margin === 0 && reads(rgb)) return quantizeRgb(rgb);
+    const text = clampOklchContrast(rgbToOklch(rgb), inks, 4.5 + margin, dir);
+    return quantizeRgb(subtle.length ? clampOklchContrast(rgbToOklch(text), subtle, 3 + margin, dir) : text);
+  });
+  for (let margin = 0; margin <= 3; margin += 0.25) {
+    const stops = clampAt(margin);
+    const all = stops.every(reads) && stops.slice(1).every((b, i) => BETWEEN.every((t) => reads(mix(stops[i], b, t))));
+    if (all) return gradientCss({ ...g, stops: stops.map(rgbToHex) });
+  }
+  return gradientCss({ ...g, stops: seeds.map(() => rgbToHex(quantizeRgb(ground))) });
 }
 
 /** The four textures, as small tiles the app draws in the ink at a strength: an SVG the app writes, never one a
- *  record gives. Each still (no animation), as a `data:` URL both content policies allow. */
+ *  record gives. Each still (no animation), as a `data:` URL both content policies allow. No mark is darker than the
+ *  ink at the strength (12% at most): a fine pattern under the text, not a ground of its own. */
 const TILES: Record<Exclude<Texture, "none">, (ink: string, a: number) => string> = {
   // noise in the ink's colour: the matrix keeps the noise's alpha and paints every pixel the ink
   grain: (ink, a) => { const { r, g, b } = parseColor(ink)!.rgb; const c = (x: number) => Number(x.toFixed(3)); return `<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 ${c(r)} 0 0 0 0 ${c(g)} 0 0 0 0 ${c(b)} 0 0 0 1 0'/></filter><rect width='160' height='160' opacity='${a}' filter='url(#g)'/></svg>`; },
   linen: (ink, a) => `<svg xmlns='http://www.w3.org/2000/svg' width='6' height='6'><path d='M0 .5H6M.5 0V6' stroke='${ink}' stroke-opacity='${a}'/></svg>`,
-  dots: (ink, a) => `<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'><circle cx='2' cy='2' r='1' fill='${ink}' fill-opacity='${a * 2}'/></svg>`,
-  grid: (ink, a) => `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M0 .5H24M.5 0V24' stroke='${ink}' stroke-opacity='${a * 1.5}'/></svg>`,
+  dots: (ink, a) => `<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'><circle cx='2' cy='2' r='1' fill='${ink}' fill-opacity='${a}'/></svg>`,
+  grid: (ink, a) => `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M0 .5H24M.5 0V24' stroke='${ink}' stroke-opacity='${a}'/></svg>`,
 };
 /** The texture as a CSS image: `none`, or a tile drawn in `ink` (#rrggbb) at `strength` (0–0.12). */
 export function textureImage(texture: Texture | undefined, ink: string, strength = TEXTURE_STRENGTH): string {

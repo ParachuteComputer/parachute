@@ -14,7 +14,7 @@
   :where(body) { margin: 0; background: var(--ground); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); -webkit-tap-highlight-color: transparent; }
   /* the ground's texture over its gradient (a theme's materials; `none` unless it gives them): an applet that sets its
      body's background draws its own instead */
-  :where(body) { background-image: var(--texture, none), var(--ground-image, none); background-attachment: fixed; }
+  :where(body) { background-image: var(--texture, none), var(--ground-image, none); background-attachment: scroll, fixed; }
 
   /* type: display face for h1, clean sans for UI headings and labels, serif reserved for reading prose & quotes */
   :where(h1, h2, h3, h4):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { margin: 0 0 calc(var(--gap) * .5); font-family: var(--sans); font-weight: 600; line-height: 1.25; text-wrap: balance; }

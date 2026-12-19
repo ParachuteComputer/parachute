@@ -254,15 +254,25 @@ describe("a record with every material set", () => {
     expect(BUILT_IN_LIGHT.texture).toBe("none");
   });
 
-  it("clamps every stop of the ground so the text drawn on it reads (≥ 4.5:1), light and dark", () => {
-    for (const [scheme, stops] of [["light", ["#000000", "#5a5a5a", "#ffffff"]], ["dark", ["#ffffff", "#9a9a9a", "#000000"]], ["light", ["rgb(200 0 0 / 0.5)", "#7f7f7f"]]] as const) {
-      const theme = withMaterials({ ground: `linear-gradient(${stops.join(", ")})` }, { scheme });
-      const d = deriveFromTheme(theme, false);
-      const drawnStops = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
-      expect(drawnStops).toHaveLength(stops.length);
+  it("clamps the ground so text reads (≥ 4.5:1) and quiet marks show (≥ 3:1) on every stop and everywhere between, light and dark", () => {
+    const cases = [
+      ["light", ["#000000", "#5a5a5a", "#ffffff"]], ["dark", ["#ffffff", "#9a9a9a", "#000000"]], ["light", ["rgb(200 0 0 / 0.5)", "#7f7f7f"]],
+      // two hues blended in sRGB come out darker between than at either stop (review of T-1256 Slice 2)
+      ["light", ["#ff0000", "#00ffff"]], ["light", ["#ff00ff", "#00ff00"]], ["light", ["#e0a0ff", "#a0ffa0"]], ["dark", ["#0000ff", "#ffff00"]],
+      ["light", ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff"]],
+    ] as const;
+    for (const [scheme, stops] of cases) {
+      const d = deriveFromTheme(withMaterials({ ground: `linear-gradient(${stops.join(", ")})` }, { scheme }), false);
+      const drawn = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
+      expect(drawn, d.groundImage).toHaveLength(stops.length);
+      // as the browser draws it: every stop, and 16 points between each two, in sRGB
+      const along = drawn.flatMap((a, i) => (i === 0 ? [a] : Array.from({ length: 17 }, (_, j) => { const b = drawn[i - 1], t = j / 16; return { r: b.r + (a.r - b.r) * t, g: b.g + (a.g - b.g) * t, b: b.b + (a.b - b.b) * t }; })))
+        .map((c) => parseColor(`#${[c.r, c.g, c.b].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`)!.rgb);
       for (const ink of [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info]) {
-        for (const s of drawnStops) expect(contrastRatio(parseColor(ink)!.rgb, s), `${ink} on a ${scheme} stop`).toBeGreaterThanOrEqual(4.5);
+        const worst = Math.min(...along.map((s) => contrastRatio(parseColor(ink)!.rgb, s)));
+        expect(worst, `${ink} along ${stops.join(" → ")} (${scheme}): ${d.groundImage}`).toBeGreaterThanOrEqual(4.5);
       }
+      expect(Math.min(...along.map((s) => contrastRatio(parseColor(d.colors.inkSubtle)!.rgb, s))), `subtle along ${stops.join(" → ")}`).toBeGreaterThanOrEqual(3);
       expect(auditContrast(d).every((c) => c.pass)).toBe(true);
     }
   });
