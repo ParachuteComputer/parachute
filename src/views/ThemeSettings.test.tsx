@@ -131,19 +131,28 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(own.getPropertyValue("--shift")).toBe("0px");
   });
 
-  it("says Daylight holds a dial only while the screen is drawn on it; the switch says whether the person's look asks for it", async () => {
+  it("says where a choice shows: here, in the preview only under Built-in look here, or nowhere when the look is on Daylight", async () => {
+    const texture = () => screen.getByRole("radiogroup", { name: "Texture" }).parentElement!.textContent ?? "";
+    seedHome(MINE);
+    render(<ThemeSettings />);
+    expect(texture()).not.toMatch(/preview only|Daylight/);
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
+    expect(texture()).toContain("shows in the preview only");
+    cleanup();
+    localStorage.clear();
+
+    // the person's look asks for Daylight: the screen is on it, so the dials don't show here
     seedHome({ ...MINE, daylight: true });
     render(<ThemeSettings />);
-    const holds = "This screen is on Daylight";
-    const texture = () => screen.getByRole("radiogroup", { name: "Texture" }).parentElement!.textContent ?? "";
     expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
-    expect(texture()).toContain(holds);
+    expect(texture()).toContain("This screen is on Daylight");
+    // under Built-in look here the screen draws the built-in look, and the preview draws that look on Daylight: the
+    // choice shows in neither, and the switch still reads the person's look
     await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
-    // the built-in look is drawn, not Daylight: the note is about the preview, and the switch still reads the person's look
     expect(tokensNow().daylight).toBe("false");
     expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
-    expect(texture()).not.toContain(holds);
-    expect(texture()).toContain("shows in the preview only");
+    expect(texture()).toContain("shows in neither");
+    expect(texture()).not.toContain("This screen is on Daylight");
   });
 
   it("?look=built-in in the address draws the built-in look for the visit, with nothing kept", () => {

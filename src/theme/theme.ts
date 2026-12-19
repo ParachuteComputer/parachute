@@ -574,7 +574,8 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
   const readers: GroundReaders = {
     inks: [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info].map(solid).filter((c): c is Rgb => !!c),
     subtle: [solid(d.colors.inkSubtle)].filter((c): c is Rgb => !!c),
-    lines: [{ rgb: ink.rgb, alpha: d.colors.lineStrongAlpha }],
+    // a border is the ink as drawn (a see-through ink is laid over the ground first) at the strong line's alpha
+    lines: [{ rgb: solid(d.colors.ink)!, alpha: d.colors.lineStrongAlpha }],
   };
   const asked = materials.texture && materials.texture !== "none" ? Math.min(RANGES.textureStrength[1], materials.textureStrength ?? TEXTURE_STRENGTH) : 0;
   const groundIsDark = contrastRatio(WHITE_RGB, groundRgb) > contrastRatio(BLACK_RGB, groundRgb);

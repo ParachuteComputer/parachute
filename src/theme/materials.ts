@@ -24,6 +24,7 @@ import {
   quantizeRgb,
   rgbToHex,
   rgbToOklch,
+  TEXTURE_MAX,
   TEXTURE_STRENGTH,
   type Rgb,
 } from "./derive";
@@ -65,7 +66,7 @@ export const RANGES = {
   easeY: [-1, 2],
   stops: [2, 6],
   shadowLayers: 3,
-  textureStrength: [0, 0.12],
+  textureStrength: [0, TEXTURE_MAX],
 } as const;
 export const BORDERS = ["1px", "1.5px", "2px"] as const;
 export { TEXTURE_STRENGTH } from "./derive";
@@ -356,7 +357,8 @@ export function clampedGround(g: Gradient, ground: Rgb, r: GroundReaders, ground
  *  fainter texture, or none. */
 export function fittedStrength(strength: number, mark: Rgb, under: readonly Rgb[], r: GroundReaders): number {
   const reads = (a: number) => under.every((c) => readsOn(compositeOver(mark, a, c), { ...r, mark: undefined }));
-  const top = Math.min(RANGES.textureStrength[1], Math.max(0, strength));
+  // to three places, down: the strength drawn is never above the one checked
+  const top = Math.floor(Math.min(RANGES.textureStrength[1], Math.max(0, strength)) * 1000 + 1e-9) / 1000;
   if (reads(top)) return top;
   let lo = 0, hi = top;
   for (let k = 0; k < 16; k++) { const m = (lo + hi) / 2; if (reads(m)) lo = m; else hi = m; }

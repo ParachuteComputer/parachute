@@ -421,14 +421,16 @@ export function hexContrast(a: string, b: string): number {
   return contrastOver(pa, pb.rgb);
 }
 
-/** A texture named with no strength is drawn at this (materials.ts re-exports it). */
+/** A texture named with no strength is drawn at this, and none stronger than the most (materials.ts re-exports the
+ *  one and ranges by the other; they live here, where the inks are clamped for them). */
 export const TEXTURE_STRENGTH = 0.05;
+export const TEXTURE_MAX = 0.12;
 
 /** Where a texture is drawn on the ground, the colour under its strongest mark, taken as black (white on a dark
  *  ground) at the texture's strength: text on the ground is clamped to read there too. Null with no texture. */
 export function markedGround(m: Materials | null | undefined, ground: Rgb, groundIsDark: boolean): Rgb | null {
   if (!m?.texture || m.texture === "none") return null;
-  const a = Math.min(0.12, Math.max(0, m.textureStrength ?? TEXTURE_STRENGTH));
+  const a = Math.min(TEXTURE_MAX, Math.max(0, m.textureStrength ?? TEXTURE_STRENGTH));
   return a ? compositeOver(groundIsDark ? { r: 1, g: 1, b: 1 } : { r: 0, g: 0, b: 0 }, a, ground) : null;
 }
 

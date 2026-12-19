@@ -82,6 +82,9 @@ export const MOTION_SAYS: Record<Motion, string> = {
 /** Depth: the shadows of cards, sheets and the segmented control, as `materials.shadow`. Soft is the built-in one
  *  (no material: light and dark each have theirs). */
 export type Depth = "flat" | "soft" | "lifted";
+const SHADOW_PARTS = ["card", "sheet", "seg"] as const;
+const SHADOW_PART_NAME: Record<(typeof SHADOW_PARTS)[number], string> = { card: "card", sheet: "sheet", seg: "choice" };
+
 export const DEPTHS: Record<Exclude<Depth, "soft">, NonNullable<Materials["shadow"]>> = {
   flat: { card: "none", sheet: "none", seg: "none" },
   lifted: {
@@ -174,13 +177,18 @@ export default function ThemeSettings() {
   // (Daylight too: under Built-in look here, the switch still says whether the person's look is on Daylight)
   const own = personalTokensNow();
   const daylight = own.daylight === "true";
-  // the notes say what this screen draws: Daylight holds a dial only when the screen is drawn on it
+  // the notes say where a choice shows: on this screen unless it is drawn on Daylight; under Built-in look here, in the
+  // preview only, which draws the person's look, so not there either when that look is on Daylight
   const drawnDaylight = t.tokens.daylight === "true";
-  const still = heldStill(drawnDaylight);
-  // a setup's theme that gives a material wins over the person's, so that dial changes nothing on screen while it's
-  // open: Depth sets all three shadows, so a setup holds it only when it gives all three
+  const previewDaylight = builtIn && daylight && !drawnDaylight;
+  const still = previewDaylight ? "Your look is on Daylight, which is always still." : heldStill(drawnDaylight);
+  // a setup's theme that gives a material wins over the person's, value by value, so while it's open a dial changes
+  // only what the setup leaves: the note names what it holds
   const setupGives = t.from === "bundle" ? openBundleNow().theme?.materials : undefined;
-  const setupDepth = setupGives?.shadow && (["card", "sheet", "seg"] as const).every((k) => setupGives.shadow?.[k] !== undefined) ? setupGives.shadow : undefined;
+  const setupShadows = SHADOW_PARTS.filter((k) => setupGives?.shadow?.[k] !== undefined);
+  const setupDepth = !setupShadows.length ? undefined : setupShadows.length === SHADOW_PARTS.length ? "its own"
+    : `its own ${setupShadows.map((k) => SHADOW_PART_NAME[k]).join(" and ")} shadow${setupShadows.length > 1 ? "s" : ""}`;
+  const setupTexture = setupGives?.texture !== undefined ? "its own" : undefined;
   const ownDerived = personalDerivedNow();
   const depth = depthOf(mine.theme.materials?.shadow);
   const texture: Texture = mine.theme.materials?.texture ?? "none";
@@ -205,7 +213,12 @@ export default function ThemeSettings() {
     }
   };
 
-  const here = (line: string) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}` : line);
+  const showsHere = (line: string, setupSets?: string) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}`
+    : previewDaylight ? `${line} This device draws the built-in look and your look is on Daylight, so it shows in neither.`
+    : builtIn ? `${line} This device draws the built-in look, so it shows in the preview only.`
+    : setupSets ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets ${setupSets}, so ${setupSets === "its own" ? "it shows" : "yours shows"} in the preview and outside the setup.`
+    : line);
+  const here = (line: string) => showsHere(line);
   commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
 
   const contrastChecks = auditContrast(ownDerived);
@@ -244,11 +257,6 @@ export default function ThemeSettings() {
   const accentLabel = ownDerived.input.accentPreset
     ? ACCENT_PRESETS[ownDerived.input.accentPreset].label
     : ownDerived.input.accentHex.toUpperCase();
-  // a material shows on a screen in a theme's colours, not in Daylight (it draws its own rules and no shadow or texture)
-  const showsHere = (line: string, setupSets?: unknown) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}`
-    : builtIn ? `${line} This device draws the built-in look, so it shows in the preview only.`
-    : setupSets !== undefined ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets its own, so it shows in the preview and outside the setup.`
-    : line);
   const rootStill = t.tokens.motion === "still" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce), (update: slow)").matches);
 
   return (
@@ -410,12 +418,12 @@ export default function ThemeSettings() {
             label="Texture"
             disabled={busy}
             value={texture as TextureChoice}
-            onChange={(x) => { void act(() => setMaterial("texture", x === "none" ? undefined : x), showsHere(`Texture is ${TEXTURE_NAME[x]} now. ${TEXTURE_SAYS[x]}`, setupGives?.texture), (n) => (n.materials?.texture ?? "none") === x)(); }}
+            onChange={(x) => { void act(() => setMaterial("texture", x === "none" ? undefined : x), showsHere(`Texture is ${TEXTURE_NAME[x]} now. ${TEXTURE_SAYS[x]}`, setupTexture), (n) => (n.materials?.texture ?? "none") === x)(); }}
             options={[
-              { value: "none", label: "None", says: showsHere(TEXTURE_SAYS.none, setupGives?.texture) },
-              { value: "grain", label: "Grain", says: showsHere(TEXTURE_SAYS.grain, setupGives?.texture) },
-              { value: "linen", label: "Linen", says: showsHere(TEXTURE_SAYS.linen, setupGives?.texture) },
-              { value: "dots", label: "Dots", says: showsHere(TEXTURE_SAYS.dots, setupGives?.texture) },
+              { value: "none", label: "None", says: showsHere(TEXTURE_SAYS.none, setupTexture) },
+              { value: "grain", label: "Grain", says: showsHere(TEXTURE_SAYS.grain, setupTexture) },
+              { value: "linen", label: "Linen", says: showsHere(TEXTURE_SAYS.linen, setupTexture) },
+              { value: "dots", label: "Dots", says: showsHere(TEXTURE_SAYS.dots, setupTexture) },
             ]}
           />
           {texture === "grid" && <p className="look-note">{TEXTURE_SAYS.grid} (set in your theme note)</p>}
