@@ -1,7 +1,7 @@
 // VAPID (RFC 8292): an ES256 JWT that Node's own crypto verifies against the sender's public key, its claims held.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createPublicKey, verify } from "node:crypto";
+import { createECDH, createPublicKey, verify } from "node:crypto";
 import { b64u, newVapidKeys, vapid, verifyVapid } from "../src/index.ts";
 
 const endpoint = "https://push.example.net/wpush/v2/abc?x=1";
@@ -47,4 +47,17 @@ test("keys travel as base64url: the raw public point and the private scalar", as
   const k = await newVapidKeys();
   assert.equal(b64u.decode(k.publicKey).length, 65);
   assert.equal(b64u.decode(k.privateKey).length, 32);
+});
+
+test("a 31-byte leading-zero VAPID private scalar signs and verifies", async () => {
+  const padded = new Uint8Array(32);
+  for (let i = 1; i < 32; i++) padded[i] = i + 1;
+  const e = createECDH("prime256v1");
+  e.setPrivateKey(padded);
+  const short = padded.slice(1);
+  const keys = { publicKey: b64u.encode(new Uint8Array(e.getPublicKey())), privateKey: b64u.encode(short) };
+  const now = 1_765_000_000;
+  const { header } = await vapid({ endpoint, subject: "mailto:ops@example.org", keys, now });
+  const v = await verifyVapid(header, { endpoint, now });
+  assert.ok(v.ok && v.publicKey === keys.publicKey);
 });

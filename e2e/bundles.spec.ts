@@ -50,10 +50,11 @@ test("a bundle record offers only its sources; its bar is its own; a pin in it g
   await api(hubState(), "PATCH", `notes/${s.id}`, { metadata: { parachute: { bar: [] } }, if_updated_at: (await api(hubState(), "GET", `notes/${s.id}`)).updatedAt });
   // (a slow hub, as on a busy runner: the bar is drawn from what this device kept before the settings note is read, and
   // a tap on Applets then still opens Applets, not the top of the list it was lit for a moment ago)
-  await page.route(/\/api\/notes/, async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
+  const slow = async (r: { continue(): Promise<void> }) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); };
+  await page.route(/\/api\/(notes|records)/, slow);
   await start(page);
   await bar(page).getByRole("link", { name: "Applets" }).click();
-  await page.unroute(/\/api\/notes/);
+  await page.unroute(/\/api\/(notes|records)/, slow);
   await expect(entries.getByRole("link", { name: /Cook mode/ })).toBeVisible({ timeout: 15_000 });
 });
 
