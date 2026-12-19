@@ -288,6 +288,22 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(runsSheet(SHEET_A)).toBe(true);
   });
 
+  it("kept again after it stopped the app, it is the person's call: a quit that tells the page nothing asks no more", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    sheetFrameShown();
+    restart(); // a computer's window closed with the applet open: no pagehide
+    expect(sheetChoiceNow().ask).toBe("stopped");
+    previewNoteSheet(true);
+    await keepPreview();
+    sheetFrameShown();
+    restart(); // closed the same way again
+    expect(sheetChoiceNow().ask).toBe(null);
+    expect(runsSheet(SHEET_A)).toBe(true);
+  });
+
   it("shown, left, shown again and the app stops: the sheet is off at the next start (leaving proves nothing)", async () => {
     device({ raw: PAPER, sheet: SHEET_A });
     previewNoteSheet();
@@ -360,12 +376,8 @@ describe("the stylesheet on a device (store.ts)", () => {
     previewNoteSheet(true);
     expect(runsSheet(SHEET_A)).toBe(true);
     expect(runsSheet(SHEET_B)).toBe(false);
-    await keepPreview();
-    expect(sheetChoiceNow()).toEqual({ look: "kept", run: "kept", ask: "changed" });
-    expect(personalThemeNow().theme.look).toBe("paper");
-    // stopped again; Not here drops kept A, and the line asks about the note's B
-    sheetFrameShown();
-    restart();
+    endPreview();
+    // Not here drops kept A, and the line asks about the note's B
     turnSheetOffHere(true);
     expect(sheetChoiceNow()).toEqual({ look: "note", run: null, ask: "changed" });
     expect(personalThemeNow().theme.look).toBe("ink");
