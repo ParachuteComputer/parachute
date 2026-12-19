@@ -9,6 +9,10 @@
 //   applied        the shell sets the derived tokens on its own document; the frame and applets receive them as theme events.
 //   built-in here  a device can draw the built-in look whatever the note says ("Built-in look here" in Settings → Look,
 //                  or `?look=built-in` on the web): the way back from a look nobody can read.
+//   stylesheet     the note's body may hold CSS in fenced `css` blocks (sheet.ts). It never touches the shell's own
+//                  document: it goes, checked and in its own layer, to the frame and to each applet's screen, and only
+//                  once kept on this device or while previewed here (sheetChoice.ts). Never in Daylight, never under
+//                  "Built-in look here".
 import { useSyncExternalStore } from "react";
 import type { Note } from "@openparachute/surface-client";
 import { plain } from "../applet/contract";
@@ -56,6 +60,7 @@ import { paletteOf } from "./looks";
 import {
   LOOK_TAG,
   THEME_PATH,
+  THEME_BODY,
   THEME_TAG,
   isSavedLookPath,
   keepLookOnClient,
@@ -64,11 +69,14 @@ import {
   type LookVaultClient,
 } from "./lookRecords";
 import { dismissOfferedLook, readLooks } from "./lookStore";
+import { checkSheetCached, sha256Hex, sheetSourceOf, type SheetCheck } from "./sheet";
+import { atStart, chooseSheet, declinedHere, keptHere, runningNow, sessionEnded, type SheetChoice, type SheetHere } from "./sheetChoice";
 
 export { THEME_PATH, THEME_TAG, pickThemeNote };
 export const THEME_KEY = "parachute.theme.v1";
 
-type Kept = { vault: string; theme: Theme; noteId: string | null };
+/** `sheet`: the source of the note's stylesheet (its fenced `css` blocks), "" for none; kept so a kept look draws offline. */
+type Kept = { vault: string; theme: Theme; noteId: string | null; raw: unknown; sheet: string };
 const storage = () => (typeof localStorage === "undefined" ? null : localStorage);
 
 // The copy in memory is the one used; storage is where it outlasts the app. Read once, migrated through `fromV1()`
@@ -77,21 +85,138 @@ let memory: Kept | null | undefined;
 function kept(): Kept | null {
   if (memory !== undefined) return memory;
   try {
-    memory = migrateStoredTheme(storage()?.getItem(THEME_KEY) ?? null);
+    const stored = storage()?.getItem(THEME_KEY) ?? null;
+    const m = migrateStoredTheme(stored);
+    const extra = stored ? JSON.parse(stored) as { theme?: unknown; sheet?: unknown } : null;
+    memory = m ? { ...m, raw: extra?.theme ?? null, sheet: typeof extra?.sheet === "string" ? extra.sheet : "" } : null;
   } catch { memory = null; }
   return memory;
 }
-function keep(vault: string, raw: unknown, noteId: string | null) {
-  memory = { vault, theme: themeFrom({ theme: raw }), noteId };
-  try { storage()?.setItem(THEME_KEY, JSON.stringify({ vault, theme: raw, noteId })); } catch { /* kept in memory, for this session */ }
+function keep(vault: string, raw: unknown, noteId: string | null, sheet: string) {
+  memory = { vault, theme: themeFrom({ theme: raw }), noteId, raw, sheet };
+  try { storage()?.setItem(THEME_KEY, JSON.stringify({ vault, theme: raw, noteId, ...(sheet ? { sheet } : {}) })); } catch { /* kept in memory, for this session */ }
 }
 
-/** Personal theme fallback: the home vault's `Parachute/Theme` record as last read, else the built-in default. */
-export function personalThemeNow(): { theme: Theme; from: "built-in" | "vault"; noteId: string | null } {
+/** The theme note as last read (its look and the source of its stylesheet), or none. */
+function noteNow(): Kept | null {
   const k = kept();
   const home = homeVault();
-  if (!k || !home || k.vault !== home.key || !k.noteId) return { theme: DEFAULT_THEME, from: "built-in", noteId: null };
+  return k && home && k.vault === home.key && k.noteId ? k : null;
+}
+
+/** Personal theme fallback: the home vault's `Parachute/Theme` record as last read, else the built-in default. Where
+ *  the note's stylesheet is not the one kept here, the whole look kept here (sheetChoice.ts). */
+export function personalThemeNow(): { theme: Theme; from: "built-in" | "vault"; noteId: string | null } {
+  const k = noteNow();
+  if (!k) return { theme: DEFAULT_THEME, from: "built-in", noteId: null };
+  const here = sheetHere();
+  if (lookChoice().look === "kept" && here.kept) return { theme: themeFrom({ theme: here.kept.raw }), from: "vault", noteId: k.noteId };
   return { theme: k.theme, from: "vault", noteId: k.noteId };
+}
+
+// ── the stylesheet on this device (sheetChoice.ts) ──
+
+export const SHEET_KEY = "parachute.sheet.v1";
+let sheetMemory: SheetHere | undefined;
+function sheetHere(): SheetHere {
+  if (sheetMemory !== undefined) return sheetMemory;
+  try {
+    const v = JSON.parse(storage()?.getItem(SHEET_KEY) ?? "null") as SheetHere | null;
+    sheetMemory = v && typeof v === "object" ? v : {};
+  } catch { sheetMemory = {}; }
+  // a sheet still marked as starting showed when the app stopped (sheetChoice.ts `atStart`)
+  const was = sheetMemory;
+  sheetMemory = atStart(was);
+  if (sheetMemory !== was) saveSheetHere(sheetMemory);
+  return sheetMemory;
+}
+function saveSheetHere(next: SheetHere) {
+  sheetMemory = next;
+  const empty = !next.kept && !next.declined && !next.starting && !next.suspect && !next.proven;
+  try { if (empty) storage()?.removeItem(SHEET_KEY); else storage()?.setItem(SHEET_KEY, JSON.stringify(next)); } catch { /* for this session only */ }
+}
+
+const noteSheetHash = (k: Kept | null): string | null => (k?.sheet ? sha256Hex(k.sheet) : null);
+
+/** Whose look is drawn (the note's, or the one kept here), with no preview, Daylight or "Built-in look here" weighed. */
+function lookChoice(): SheetChoice {
+  return chooseSheet({ home: homeVault()?.key ?? null, noteHash: noteSheetHash(noteNow()), here: sheetHere(), preview: null, builtIn: false, daylight: false });
+}
+
+/** The choice now, all weighed: which sheet the frames get, and what the line above the bar asks. */
+export function sheetChoiceNow(): SheetChoice {
+  const p = previewShowing();
+  return chooseSheet({
+    home: homeVault()?.key ?? null,
+    noteHash: noteSheetHash(noteNow()),
+    here: sheetHere(),
+    preview: p ? { hash: p.sheet ? sha256Hex(p.sheet) : null } : null,
+    builtIn: builtInHere(),
+    daylight: tokensNow().daylight === "true",
+  });
+}
+
+/** The source of the sheet the frames get now ("" for none). */
+function runningSource(c: SheetChoice = sheetChoiceNow()): string {
+  if (c.run === "note") return noteNow()?.sheet ?? "";
+  if (c.run === "kept") return sheetHere().kept?.source ?? "";
+  if (c.run === "preview") return previewShowing()?.sheet ?? "";
+  return "";
+}
+
+/** The stylesheet the frame and each applet's screen get now: checked (sheet.ts) and in `@layer parachute.theme`, or "".
+ *  Never put in the shell's own document. */
+export function sheetCssNow(): string {
+  const src = runningSource();
+  if (!src) return "";
+  const r = checkSheetCached(src);
+  return r.ok ? r.css : "";
+}
+
+/** Whether a stylesheet runs in the frame now (kept here, or previewed): the frame is then asked as a frame from a vault
+ *  is, so a sheet that dresses its screens can't make a tap there link out, write or save unasked (Fable §3.3). */
+export const sheetRunsNow = (): boolean => sheetCssNow() !== "";
+
+export type SheetStatus = {
+  /** The note's sheet, checked; null when the note has none. */
+  note: (SheetCheck & { source: string }) | null;
+  /** What runs here now, and what the line asks. */
+  choice: SheetChoice;
+  /** The note's sheet was turned off on this device. */
+  off: boolean;
+};
+/** For Settings → Look's Stylesheet line. */
+export function sheetStatusNow(): SheetStatus {
+  const n = noteNow();
+  const here = sheetHere();
+  const hash = noteSheetHash(n);
+  return {
+    note: n?.sheet ? { ...checkSheetCached(n.sheet), source: n.sheet } : null,
+    choice: sheetChoiceNow(),
+    off: !!hash && here.declined?.vault === n?.vault && here.declined?.hash === hash,
+  };
+}
+
+/** "Off on this device": the note's sheet runs no more here, and is not asked about, until it changes or is kept again. */
+export function turnSheetOffHere() {
+  const n = noteNow();
+  const hash = noteSheetHash(n);
+  if (!n || !hash) return;
+  saveSheetHere(declinedHere(sheetHere(), n.vault, hash));
+  bump();
+}
+
+/** Preview the note's own look with its stylesheet (the line's "Preview", or Settings'): Keep then keeps it here. */
+export function previewNoteSheet() {
+  const n = noteNow();
+  if (!n) return;
+  startPreview({ name: "Your look", raw: plain(n.raw) ? n.raw : recordOf(n.theme), source: "note", sheet: n.sheet });
+}
+
+/** Keep this look, with its sheet, on this device (a Keep). */
+function keepSheetHere(vault: string, raw: Record<string, unknown>, source: string) {
+  if (!source) return;
+  saveSheetHere(keptHere(sheetHere(), { vault, hash: sha256Hex(source), raw: structuredClone(raw), source }));
 }
 
 // "Built-in look here": this device draws the built-in theme, whatever the note or a setup says, until it is turned off.
@@ -124,7 +249,11 @@ export type PreviewState = {
   raw: Record<string, unknown>;
   theme: Theme;
   showing: "preview" | "mine";
-  source: "bundled" | "saved";
+  /** `note`: the theme note's own look, whose sheet is not kept here; Keep keeps it here and writes nothing. */
+  source: "bundled" | "saved" | "note";
+  /** Its stylesheet's source ("" for none); `body`, the look note's body, written with it on Keep. */
+  sheet: string;
+  body?: string;
   noteId?: string;
   /** The main vault it was started under: a preview never outlives a change of main vault. */
   vault: string | null;
@@ -145,10 +274,11 @@ export function previewNow(): PreviewState | null {
 const previewShowing = (): PreviewState | null => { const p = previewNow(); return p?.showing === "preview" ? p : null; };
 
 /** Begin previewing a Look across the app without writing anything to the vault or localStorage. */
-export function startPreview(spec: { name: string; raw: Record<string, unknown>; source: "bundled" | "saved"; noteId?: string }) {
+export function startPreview(spec: { name: string; raw: Record<string, unknown>; source: "bundled" | "saved" | "note"; noteId?: string; sheet?: string; body?: string }) {
   const raw = structuredClone(spec.raw);
   const theme = themeFrom({ theme: raw });
-  preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, ...(spec.noteId ? { noteId: spec.noteId } : {}), vault: homeVault()?.key ?? null, seq: ++previewSeq };
+  const sheet = spec.sheet ?? (spec.body ? sheetSourceOf(spec.body) : "");
+  preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, sheet, ...(spec.body ? { body: spec.body } : {}), ...(spec.noteId ? { noteId: spec.noteId } : {}), vault: homeVault()?.key ?? null, seq: ++previewSeq };
   if (spec.noteId) dismissOfferedLook(spec.noteId);
   const pal = paletteOf(theme);
   void loadLookFonts(pal).then(() => { if (lookFontsCss(pal)) bump(); }, () => {});
@@ -185,10 +315,27 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
   const next = previewNow();
   if (!next) return;
   const home = homeVault();
+  // the note's own look: it is already the theme; Keep keeps its sheet on this device, and writes nothing
+  if (next.source === "note") {
+    if (home && next.sheet) keepSheetHere(home.key, next.raw, next.sheet);
+    if (preview?.seq === next.seq) preview = null;
+    bump();
+    return;
+  }
   if (!clientOverride && !home) throw new Error("There's no main vault yet.");
   const client = clientOverride ?? (clientFor(home!) satisfies LookVaultClient);
   const fallbackPrior = recordOf(personalThemeNow().theme);
-  await keepLookOnClient(client, next.raw, fallbackPrior);
+  // kept here first: the note read back after the write already has the sheet this device kept, so nothing asks
+  const vault = home?.key ?? next.vault;
+  const before = sheetHere();
+  if (vault && next.sheet) keepSheetHere(vault, next.raw, next.sheet);
+  try {
+    await keepLookOnClient(client, next.raw, fallbackPrior, next.body ?? "");
+  } catch (e) {
+    // not written: this device keeps what it kept before
+    saveSheetHere(before);
+    throw e;
+  }
   // a preview started while Keep was writing is the person's newer choice: it stays
   if (preview?.seq === next.seq) preview = null;
   if (next.noteId) dismissOfferedLook(next.noteId);
@@ -297,7 +444,26 @@ let appliedCss = "";
 function bump() {
   rev++;
   applyToDocument();
+  markRunningSheet();
   listeners.forEach((f) => f());
+}
+
+/** A kept sheet running in its first session here is marked, so a sheet that hangs the app is found at the next start
+ *  (sheetChoice.ts); the mark goes when the app goes to the background or closes. */
+function markRunningSheet() {
+  if (typeof document === "undefined") return;
+  const c = sheetChoiceNow();
+  if (c.run !== "note" && c.run !== "kept") return;
+  const src = runningSource(c);
+  if (!src || !checkSheetCached(src).ok) return;
+  const here = sheetHere();
+  const next = runningNow(here, sha256Hex(src));
+  if (next !== here) saveSheetHere(next);
+}
+const sessionDone = () => { const here = sheetHere(); const next = sessionEnded(here); if (next !== here) saveSheetHere(next); };
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sessionDone(); });
+  addEventListener("pagehide", sessionDone);
 }
 
 
@@ -373,10 +539,19 @@ export function useTheme() {
   return { ...themeNow(), personal: personalThemeNow(), preview: previewNow(), tokens: tokensNow(), derived: derivedNow(), read, live };
 }
 
-/** Take what the vault holds now as the theme (or none). Never mistakes `Parachute/Looks/` for `Parachute/Theme`. */
+/** Take what the vault holds now as the theme (or none). Never mistakes `Parachute/Looks/` for `Parachute/Theme`. A row
+ *  whose body was not sent keeps the sheet last read of the same note. */
 function take(vault: string, rows: Note[]) {
   const n = pickThemeNote(rows);
-  keep(vault, rawThemeFromNote(n), n?.id ?? null);
+  const was = kept();
+  const sheet = !n ? "" : typeof n.content === "string" ? sheetSourceOf(n.content) : was?.vault === vault && was.noteId === n.id ? was.sheet : "";
+  const raw = rawThemeFromNote(n);
+  keep(vault, raw, n?.id ?? null, sheet);
+  // the note's sheet is the one kept here: its dials change live, and the look kept here follows them
+  const here = sheetHere();
+  if (sheet && here.kept?.vault === vault && here.kept.hash === sha256Hex(sheet) && plain(raw) && JSON.stringify(raw) !== JSON.stringify(here.kept.raw)) {
+    saveSheetHere({ ...here, kept: { ...here.kept, raw: structuredClone(raw) } });
+  }
   read = "read";
   bump();
 }
@@ -391,7 +566,7 @@ export async function readTheme(): Promise<void> {
   const mine = ++generation;
   if (!home) { read = "read"; bump(); return; }
   try {
-    const rows = await keptClientFor(home).queryNotes({ tag: THEME_TAG, includeMetadata: true, limit: 20 });
+    const rows = await keptClientFor(home).queryNotes({ tag: THEME_TAG, includeMetadata: true, includeContent: true, limit: 20 });
     if (mine !== generation || homeVault()?.key !== home.key) return;
     take(home.key, rows);
   } catch {
@@ -409,7 +584,7 @@ export function watchTheme(): () => void {
   const now = () => { if (homeVault()?.key === home.key) { generation++; take(home.key, [...rows.values()]); } };
   let stop: () => void = () => {};
   try {
-    stop = clientFor(home).subscribe({ tag: THEME_TAG, includeMetadata: true, limit: 20 }, {
+    stop = clientFor(home).subscribe({ tag: THEME_TAG, includeMetadata: true, includeContent: true, limit: 20 }, {
       onSnapshot: (notes) => { rows.clear(); for (const n of notes) rows.set(n.id, n); now(); },
       onUpsert: (n) => { rows.set(n.id, n); now(); },
       onRemove: (id) => { if (rows.delete(id)) now(); },
@@ -437,7 +612,7 @@ async function changeTheme(change: (raw: Record<string, unknown>) => Record<stri
     await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), theme }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
   } else {
     const theme = change(recordOf(DEFAULT_THEME));
-    await c.createNote({ path: THEME_PATH, content: "The look of the Parachute app: its look, accent, corners, density and appearance. See docs/THEME.md.", tags: [THEME_TAG], metadata: { theme } } as Parameters<typeof c.createNote>[0]);
+    await c.createNote({ path: THEME_PATH, content: THEME_BODY, tags: [THEME_TAG], metadata: { theme } } as Parameters<typeof c.createNote>[0]);
   }
   await readTheme();
 }
@@ -458,6 +633,11 @@ export const setMaterial = <K extends keyof Materials>(key: K, value: Materials[
 export function forgetVaultTheme(vault: string) {
   if (preview?.vault === vault) { preview = null; bump(); }
   if (kept()?.vault === vault) { memory = null; storage()?.removeItem(THEME_KEY); bump(); }
+  const here = sheetHere();
+  if (here.kept?.vault === vault || here.declined?.vault === vault) {
+    saveSheetHere({ ...here, kept: here.kept?.vault === vault ? undefined : here.kept, declined: here.declined?.vault === vault ? undefined : here.declined });
+    bump();
+  }
 }
 
 registerVaultForgetter("theme", (scope) => {
@@ -471,5 +651,6 @@ export function _resetThemeStoreForTest() {
   screenHere = undefined;
   builtInKept = undefined;
   builtInAsked = undefined;
+  sheetMemory = undefined;
   appliedCss = "";
 }

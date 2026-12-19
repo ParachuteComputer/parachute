@@ -14,12 +14,13 @@ import { useLive, useSheetControl } from "./recorder";
 import { plainSubject } from "../services/shellNative";
 import { OutboxLine, useOutbox } from "./Outbox";
 import { going as outboxGoing, needsYou } from "../vault/outbox/types";
-import { endPreview, keepPreview, keepingNow, setPreviewShowing, startPreview, useTheme, type PreviewState } from "../theme/store";
+import { endPreview, keepPreview, keepingNow, previewNoteSheet, setPreviewShowing, sheetChoiceNow, startPreview, turnSheetOffHere, useTheme, type PreviewState } from "../theme/store";
 import { homeVault } from "./frameSource";
 import { dismissOfferedLook, useSavedLooks, type SavedLook } from "../theme/lookStore";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a Look
- *  preview (Mine | Preview · Keep), else a sound playing, else a new saved look offered, else a newer build or outbox. */
+ *  preview (Mine | Preview · Keep), else a sound playing, else a new saved look offered, else a stylesheet not kept on
+ *  this device, else a newer build or outbox. */
 export default function FootLine() {
   useRecordingWatch();
   const navigate = useNavigate();
@@ -33,6 +34,7 @@ export default function FootLine() {
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
   const { preview } = useTheme();
+  const sheetAsk = sheetChoiceNow().ask;
   const { offered } = useSavedLooks();
   // an update said takes the line; else what waits to be sent (Outbox.tsx), when anything does
   const audio = useAudioPlayer().active;
@@ -49,8 +51,9 @@ export default function FootLine() {
   // from a sound, until Keep, Mine and Done or a restart; a sound paused gives the line to an offered look, an update
   // or what waits to be sent
   if (preview) return <LookPreviewLine preview={preview} />;
-  if (playing && (playing.status !== "paused" || (!offered && !updating && !waiting))) return <PlayingLine active={playing} />;
+  if (playing && (playing.status !== "paused" || (!offered && !sheetAsk && !updating && !waiting))) return <PlayingLine active={playing} />;
   if (offered) return <LookOfferLine look={offered} />;
+  if (sheetAsk) return <SheetAskLine ask={sheetAsk} />;
   return <><UpdateLine />{!updating && <OutboxLine />}</>;
 }
 
@@ -131,13 +134,29 @@ function LookOfferLine({ look }: { look: SavedLook }) {
       <button
         type="button"
         className="primary"
-        onClick={() => startPreview({ name: look.name, raw: look.raw, source: "saved", noteId: look.id })}
+        onClick={() => startPreview({ name: look.name, raw: look.raw, source: "saved", noteId: look.id, body: look.body })}
       >
         Preview
       </button>
       <button type="button" className="quiet-button" onClick={() => dismissOfferedLook(look.id)}>
         Later
       </button>
+    </aside>
+  );
+}
+
+/** The theme note holds a stylesheet this device hasn't kept (`data-safe`, Fable §3.4): it doesn't run until previewed
+ *  and kept here. Preview shows it; Not here turns it off on this device until it changes. */
+function SheetAskLine({ ask }: { ask: "changed" | "stopped" }) {
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("update-showing");
+    return () => document.documentElement.classList.remove("update-showing");
+  }, []);
+  return (
+    <aside className="update-line look-offer-line sheet-ask-line" data-safe="" aria-label="Your look changed">
+      <span>{ask === "stopped" ? "Your look's stylesheet was showing when Parachute stopped. It's off until you keep it again." : <><strong>Your look has changed</strong>: it has a stylesheet this device hasn't kept.</>}</span>
+      <button type="button" className="primary" onClick={() => previewNoteSheet()}>Preview</button>
+      <button type="button" className="quiet-button" onClick={() => turnSheetOffHere()}>Not here</button>
     </aside>
   );
 }

@@ -5,6 +5,7 @@
 // shell's, no popups and no way to move the shell. (WebRTC ignores CSP; removing it here is not a seal: the self-test is
 // what proves a frame sealed on this device.) Pure.
 import { inlineScript, NO_RTC } from "../applet/srcdoc";
+import { GUARD_CSS, LAYERS, sheetStyle } from "../kit/frameCss";
 
 export const FRAME_DOC_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 /** What a frame's code may import. */
@@ -39,6 +40,9 @@ const LOADER_TAIL = String.raw`
   }).catch(fail);
 })();`;
 
-/** `theme`: the look's tokens as CSS for :root (theme.ts cssOf), after the frame's own styles; later changes come as `theme` events. */
-export const frameDocument = (runtime: string, css: string, frameJs: string, theme = ""): string =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_DOC_CSP}">${NO_RTC}<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><style>${css.replace(/<\/(style)/gi, "<\\/$1")}</style><style>${theme.replace(/</g, "")}</style></head><body><div id="root"></div>${inlineScript(FAILURE)}${inlineScript(runtime)}${inlineScript(`${LOADER_HEAD}${frameJs}${LOADER_TAIL}`)}</body></html>`;
+/** The layers' order and the guard come first (kit/frameCss.ts: the first statement to name a layer fixes its place).
+ *  `theme`: the look's tokens as CSS for :root (theme.ts cssOf), after the frame's own styles; later changes come as
+ *  `theme` events. `sheet`: the person's stylesheet, checked and in its layer (theme/store.ts `sheetCssNow`), last; later
+ *  changes come as `sheet` events. */
+export const frameDocument = (runtime: string, css: string, frameJs: string, theme = "", sheet = ""): string =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_DOC_CSP}">${NO_RTC}<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><style>${LAYERS}${GUARD_CSS}</style><style>${css.replace(/<\/(style)/gi, "<\\/$1")}</style><style>${theme.replace(/</g, "")}</style>${sheetStyle(sheet)}</head><body><div id="root"></div>${inlineScript(FAILURE)}${inlineScript(runtime)}${inlineScript(`${LOADER_HEAD}${frameJs}${LOADER_TAIL}`)}</body></html>`;

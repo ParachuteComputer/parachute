@@ -124,7 +124,7 @@ export async function readLooks(): Promise<void> {
     return;
   }
   try {
-    const rows = await keptClientFor(home).queryNotes({ tag: LOOK_TAG, includeMetadata: true, limit: 50 });
+    const rows = await keptClientFor(home).queryNotes({ tag: LOOK_TAG, includeMetadata: true, includeContent: true, limit: 50 });
     if (mine !== generation || homeVault()?.key !== home.key) return;
     applyRows(home.key, rows, { offerChanges: false });
   } catch {
@@ -149,7 +149,7 @@ export function watchLooks(): () => void {
   };
   let stop: () => void = () => {};
   try {
-    stop = clientFor(home).subscribe({ tag: LOOK_TAG, includeMetadata: true, limit: 50 }, {
+    stop = clientFor(home).subscribe({ tag: LOOK_TAG, includeMetadata: true, includeContent: true, limit: 50 }, {
       onSnapshot: (notes) => {
         rows.clear();
         for (const n of notes) rows.set(n.id, n);

@@ -27,6 +27,15 @@ on("theme", (t) => {
   if (t?.daylight === "true" || t?.daylight === "false") document.documentElement.dataset.daylight = t.daylight;
 });
 
+// the person's stylesheet (checked by the shell and in its own layer, theme/sheet.ts): kept, previewed, or gone. Its
+// element is kit/frameCss.ts SHEET_ID (not imported: that module carries the kit's sheets and faces)
+on("sheet", (css) => {
+  let el = document.getElementById("pa-sheet");
+  if (!el) { el = document.createElement("style"); el.id = "pa-sheet"; document.head.appendChild(el); }
+  const text = typeof css === "string" ? css : "";
+  if (el.textContent !== text) el.textContent = text;
+});
+
 function mount(Frame: ComponentType) {
   ReactDOMClient.createRoot(document.getElementById("root")!).render(<StrictMode><FrameRouter><Frame /></FrameRouter></StrictMode>);
 }

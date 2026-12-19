@@ -3,7 +3,7 @@
    :where(), weighing nothing; sitting in the first cascade layer so parts (parts.css), shell screens (styles.css),
    and an applet's own CSS (in no layer) always win.
    Typography rule: Sans for using, serif (Literata) for reading prose, display (Fraunces) for naming a place once. */
-@layer parachute.base, parachute.parts, parachute.app;
+@layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 
 @layer parachute.base {
   :where(button, input, select, textarea, pre, table):where(:not([class^="pa-"], [class*=" pa-"], .rn, .rn *, .pa-note *)) { box-sizing: border-box; }

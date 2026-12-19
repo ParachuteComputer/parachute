@@ -18,7 +18,7 @@ import { openBundleNow, subscribeSettings } from "./homeSettings";
 import { subscribeNewPlaces } from "./newApplets";
 import { subscribeNewVaults } from "../vault/newVaults";
 import { homeNow } from "./frameDeps";
-import { subscribeTheme, tokensNow } from "../theme/store";
+import { sheetCssNow, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { FONTS_CSS } from "../theme/fonts";
 import { onFresh } from "../vault/readCache";
@@ -29,12 +29,14 @@ const WATCHDOG_MS = 10_000;
 export default function FrameHost({ js, from, onFailed, shown: visible }: { js: string; from: "built-in" | "vault"; onFailed: (why: string, persist: boolean) => void; shown: boolean }) {
   const shownRef = useRef(visible);
   shownRef.current = visible;
-  // the look as it is when the frame starts; each later change is a `theme` event
-  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow())), [js]);
+  // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`
+  // or a `sheet` event
+  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow()), [js]);
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
   const heard = useRef(false);
   const themeWasRef = useRef("");
+  const sheetWasRef = useRef("");
   const ref = useRef<HTMLIFrameElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -57,7 +59,7 @@ export default function FrameHost({ js, from, onFailed, shown: visible }: { js: 
       if (e.source === null || e.source !== ref.current?.contentWindow) return;
       const d = e.data as { pf?: unknown; hello?: unknown; failed?: unknown } | null;
       // listening now: its address, and the look as it is now (a change while it loaded was sent before it listened)
-      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; sendLocation(); const t = tokensNow(); themeWasRef.current = JSON.stringify(t); host.event("theme", t); return; }
+      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; sendLocation(); const t = tokensNow(); themeWasRef.current = JSON.stringify(t); host.event("theme", t); sheetWasRef.current = sheetCssNow(); host.event("sheet", sheetWasRef.current); return; }
       if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") { failedRef.current(d.failed.slice(0, 300), true); return; }
       host.handle(e.data);
     };
@@ -71,7 +73,14 @@ export default function FrameHost({ js, from, onFailed, shown: visible }: { js: 
     let bundleWas = JSON.stringify(openBundleNow());
     const bundleChanged = () => { const now = JSON.stringify(openBundleNow()); if (now !== bundleWas) { bundleWas = now; host.event("changed", { what: "applets" }); } };
     themeWasRef.current = JSON.stringify(tokensNow());
-    const themeChanged = () => { const t = tokensNow(), now = JSON.stringify(t); if (now !== themeWasRef.current) { themeWasRef.current = now; host.event("theme", t); } };
+    sheetWasRef.current = sheetCssNow();
+    const themeChanged = () => {
+      const t = tokensNow(), now = JSON.stringify(t);
+      if (now !== themeWasRef.current) { themeWasRef.current = now; host.event("theme", t); }
+      // the stylesheet: kept, turned off, previewed, or gone with Daylight or "Built-in look here"
+      const sheet = sheetCssNow();
+      if (sheet !== sheetWasRef.current) { sheetWasRef.current = sheet; host.event("sheet", sheet); }
+    };
     const offs = [onFresh((vault, read) => host.fresh(vault, read)), subscribeTheme(themeChanged), subscribeVaults(changed("vaults")), subscribeVaults(homeChanged), subscribeDefaults(changed("defaults")), subscribeApplets(changed("applets")), subscribeApplets(homeChanged), subscribeGate(changed("applets")), subscribeSettings(homeChanged), subscribeNewPlaces(homeChanged), subscribeSettings(bundleChanged), subscribeNewVaults(homeChanged)];
     // a frame from a vault that never starts (or never listens) gives way to the built-in one
     const watchdog = from === "vault" ? window.setTimeout(() => { if (!heard.current) failedRef.current("it didn't start in time", false); }, WATCHDOG_MS) : 0;

@@ -3,6 +3,7 @@
 import type { Note } from "@openparachute/surface-client";
 import { plain, stripExt } from "../applet/contract";
 import { DEFAULT_THEME, recordOf, themeFrom, type Theme } from "./theme";
+import { sheetSourceOf } from "./sheet";
 
 export const THEME_TAG = "parachute-theme";
 export const THEME_PATH = "Parachute/Theme";
@@ -10,6 +11,9 @@ export const LOOK_TAG = "parachute-look";
 export const LOOKS_FOLDER = "Parachute/Looks/";
 export const PREVIOUS_LOOK_NAME = "Previous";
 export const PREVIOUS_LOOK_PATH = "Parachute/Looks/Previous";
+/** The body a theme note gets when it holds no stylesheet (written on its first change, and by Keep of a look without one). */
+export const THEME_BODY = "The look of the Parachute app: its look, accent, corners, density and appearance. See docs/THEME.md.";
+const PREVIOUS_BODY = "Your previous Parachute look, saved automatically before keeping a new look. See docs/LOOK.md.";
 
 export type SavedLook = {
   id: string;
@@ -18,6 +22,10 @@ export type SavedLook = {
   /** Exact raw theme object stored on the look note (written back on Keep without stripping unknown keys). */
   raw: Record<string, unknown>;
   theme: Theme;
+  /** The note's body as read ("" when it has none, or it was not read): kept whole into `Parachute/Theme` on Keep. */
+  body: string;
+  /** Its stylesheet's source: the fenced `css` blocks of the body (sheet.ts), "" for none. */
+  sheet: string;
   updatedAt: string;
   /** Optional author label (e.g. "Claude") for the live offer banner. */
   by?: string;
@@ -26,7 +34,7 @@ export type SavedLook = {
 
 /** Structural subset of `VaultClient` needed for reading and keeping looks. */
 export type LookVaultClient = {
-  queryNotes(opts: { tag: string; includeMetadata?: boolean; limit?: number }): Promise<Note[]>;
+  queryNotes(opts: { tag: string; includeMetadata?: boolean; includeContent?: boolean; limit?: number }): Promise<Note[]>;
   /** By id or by path; null (or a 404) when there is none. */
   getNote(idOrPath: string): Promise<Note | null>;
   createNote(input: { path: string; content: string; tags: string[]; metadata: Record<string, unknown> }): Promise<Note>;
@@ -86,6 +94,7 @@ export function savedLookFromNote(n: Note): SavedLook | null {
 
   const raw = rawThemeFromNote(n) ?? flatThemeOf(n) ?? {};
   const theme = themeFrom({ theme: raw });
+  const body = typeof n.content === "string" ? n.content : "";
 
   let name = "";
   if (inFolder && cleanPath.toLowerCase().startsWith("parachute/looks/")) {
@@ -115,6 +124,8 @@ export function savedLookFromNote(n: Note): SavedLook | null {
     path: cleanPath || `${LOOKS_FOLDER}${name}`,
     raw,
     theme,
+    body,
+    sheet: sheetSourceOf(body),
     updatedAt: typeof (n as { updatedAt?: unknown }).updatedAt === "string" ? (n as { updatedAt: string }).updatedAt : "",
     ...(by ? { by } : {}),
     isPrevious,
@@ -147,32 +158,40 @@ async function previousNote(client: LookVaultClient): Promise<Note | null> {
   } catch (e) {
     if ((e as { status?: number } | null)?.status !== 404) throw e;
   }
-  const rows = await client.queryNotes({ tag: LOOK_TAG, includeMetadata: true, limit: 50 });
+  const rows = await client.queryNotes({ tag: LOOK_TAG, includeMetadata: true, includeContent: true, limit: 50 });
   return rows.find((r) => stripExt(r.path ?? "").toLowerCase() === PREVIOUS_LOOK_PATH.toLowerCase()) ?? null;
 }
 
+/** The body a look's stylesheet goes into `Parachute/Theme` or `Previous` with: the note's own body when it holds a
+ *  sheet (the words around it are the look's), else the plain sentence, so a look without a sheet leaves none behind. */
+const bodyFor = (body: string | undefined, plainBody: string) => (body && sheetSourceOf(body) ? body : plainBody);
+
 /** Save the prior theme record into `Parachute/Looks/Previous` (creating or updating it) so one tap on Previous
- *  restores the exact previous record. Gives back a way to put the old Previous back, should the theme's write fail. */
-export async function savePreviousLookOnClient(client: LookVaultClient, priorRaw: Record<string, unknown>): Promise<() => Promise<void>> {
+ *  restores the exact previous record, its stylesheet too (`priorBody`). Gives back a way to put the old Previous back,
+ *  should the theme's write fail. */
+export async function savePreviousLookOnClient(client: LookVaultClient, priorRaw: Record<string, unknown>, priorBody?: string): Promise<() => Promise<void>> {
   const existing = await previousNote(client);
   const theme = structuredClone(priorRaw);
+  const content = bodyFor(priorBody, PREVIOUS_BODY);
   if (existing) {
     const oldMeta = plain(existing.metadata) ? existing.metadata as Record<string, unknown> : {};
+    const oldContent = typeof existing.content === "string" ? existing.content : undefined;
     const tagged = Array.isArray(existing.tags) && existing.tags.includes(LOOK_TAG);
     const updatedAt = (existing as { updatedAt?: string }).updatedAt;
     const saved = await client.updateNote(existing.id, {
       metadata: { ...oldMeta, theme },
+      ...(oldContent !== content ? { content } : {}),
       ...(tagged ? {} : { tags: { add: [LOOK_TAG] } }),
       ...(updatedAt ? { if_updated_at: updatedAt } : {}),
     });
     const savedAt = (saved as { updatedAt?: string } | null)?.updatedAt;
     return async () => {
-      await client.updateNote(existing.id, { metadata: oldMeta, ...(tagged ? {} : { tags: { remove: [LOOK_TAG] } }), ...(savedAt ? { if_updated_at: savedAt } : {}) });
+      await client.updateNote(existing.id, { metadata: oldMeta, ...(oldContent !== undefined && oldContent !== content ? { content: oldContent } : {}), ...(tagged ? {} : { tags: { remove: [LOOK_TAG] } }), ...(savedAt ? { if_updated_at: savedAt } : {}) });
     };
   }
   await client.createNote({
     path: PREVIOUS_LOOK_PATH,
-    content: "Your previous Parachute look, saved automatically before keeping a new look. See docs/LOOK.md.",
+    content,
     tags: [LOOK_TAG],
     metadata: { theme },
   });
@@ -180,14 +199,16 @@ export async function savePreviousLookOnClient(client: LookVaultClient, priorRaw
   return async () => {};
 }
 
-/** Keep a previewed look: first back up the exact current `Parachute/Theme` record into `Parachute/Looks/Previous`,
- *  then write `nextRaw` into `Parachute/Theme`. */
+/** Keep a previewed look: first back up the exact current `Parachute/Theme` record (and body) into
+ *  `Parachute/Looks/Previous`, then write `nextRaw` into `Parachute/Theme`, and `nextBody` as its body: the look's own
+ *  when it holds a stylesheet, else the plain sentence (a look is kept whole: no sheet of the one before stays). */
 export async function keepLookOnClient(
   client: LookVaultClient,
   nextRaw: Record<string, unknown>,
   fallbackPrior?: Record<string, unknown>,
+  nextBody?: string,
 ): Promise<{ previous: Record<string, unknown>; kept: Record<string, unknown> }> {
-  const rows = await client.queryNotes({ tag: THEME_TAG, includeMetadata: true, limit: 20 });
+  const rows = await client.queryNotes({ tag: THEME_TAG, includeMetadata: true, includeContent: true, limit: 20 });
   const eligible = rows.filter(
     (r) => !isSavedLookPath(r.path) && !(Array.isArray(r.tags) && r.tags.includes(LOOK_TAG)),
   );
@@ -197,20 +218,24 @@ export async function keepLookOnClient(
   }
 
   const priorRaw = rawThemeFromNote(current) ?? structuredClone(fallbackPrior ?? recordOf(DEFAULT_THEME));
-  const undoPrevious = await savePreviousLookOnClient(client, priorRaw);
+  const priorBody = typeof current?.content === "string" ? current.content : undefined;
+  const undoPrevious = await savePreviousLookOnClient(client, priorRaw, priorBody);
 
   const kept = structuredClone(nextRaw);
+  const content = bodyFor(nextBody, THEME_BODY);
   try {
     if (current) {
       const updatedAt = (current as { updatedAt?: string }).updatedAt;
       await client.updateNote(current.id, {
         metadata: { ...(plain(current.metadata) ? current.metadata : {}), theme: kept },
+        // the body changes only when the sheet does: a theme note's own words stay when neither has one
+        ...(sheetSourceOf(priorBody) !== sheetSourceOf(content) ? { content } : {}),
         ...(updatedAt ? { if_updated_at: updatedAt } : {}),
       });
     } else {
       await client.createNote({
         path: THEME_PATH,
-        content: "The look of the Parachute app: its look, accent, corners, density and appearance. See docs/THEME.md.",
+        content,
         tags: [THEME_TAG],
         metadata: { theme: kept },
       });

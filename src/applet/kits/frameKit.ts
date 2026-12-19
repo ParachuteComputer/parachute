@@ -419,6 +419,9 @@ export const FRAME_KIT = String.raw`(function () {
     }
     if (m.event === "props") { applyProps(m.data); return; }
     if (m.event === "theme") { applyTheme(m.data); return; }
+    // the person's stylesheet (checked by the shell, in @layer parachute.theme): set again in its element, or emptied.
+    // Only a frame the shell gave one has the element (an applet's own screen); any other leaves this unheard
+    if (m.event === "sheet") { var sh = document.getElementById("pa-sheet"); if (sh && typeof m.data === "string" && sh.textContent !== m.data) sh.textContent = m.data; return; }
     if (m.event === "open") { applyOpen(m.data); return; }
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)

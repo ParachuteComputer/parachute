@@ -1649,7 +1649,7 @@ export default function AppletScreen() {
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}

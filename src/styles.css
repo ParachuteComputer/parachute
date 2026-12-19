@@ -3,7 +3,7 @@
    a place once at the top. Controls use calm 10px default radius (--radius-control / --radius-input); pills
    (--radius-pill) are reserved for chips and toasts. Daylight collapses tonal fills via derived tokens alone — zero
    per-component Daylight CSS overrides. */
-@layer parachute.base, parachute.parts, parachute.app;
+@layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 @layer parachute.base {
 :root { --bar-h: 58px; --update-h: 0px; --foot-h: calc(var(--bar-h) + var(--update-h)); }
 /* the line above the bar (an update offered, a recording going: shell/FootLine.tsx). The update's steps aside while one
@@ -723,6 +723,13 @@ footer.launcher-foot a { color: var(--ink-muted); }
 .look-yours-chip[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-fill); color: var(--accent-text); }
 .look-yours-swatch { width: 14px; height: 14px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); flex: none; }
 .look-yours-empty { margin: 0; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
+/* the theme's stylesheet (Settings → Look, Fable §4.2): size, state, Off on this device / Preview, and View */
+.look-sheet { margin-top: 14px; padding-top: 12px; border-top: var(--divider-w) solid var(--line); }
+.look-sheet-state { margin: 0 0 8px; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink); }
+.look-sheet-actions:empty { display: none; }
+.look-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.look-sheet-view summary { cursor: pointer; font: 500 var(--fs-small)/1.3 var(--sans); color: var(--accent-text); }
+.look-sheet-source { margin: 8px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--fill); color: var(--ink); font: 400 var(--fs-label)/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Settings bar pins, home choices, shell passing line */
 .choice { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 12px; }

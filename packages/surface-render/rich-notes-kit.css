@@ -1,6 +1,6 @@
 /* Parachute: in the parts' cascade layer (src/kit/base.css says the order), beside the kit's own note rules (.pa-note,
    .prose-note), so the two settle by specificity and by order as they did before there were layers. */
-@layer parachute.base, parachute.parts, parachute.app;
+@layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 @layer parachute.parts {
 /* rich-notes-kit: the look. A page of small serif text on a paper ground; live parts are quiet; one earthy accent;
    kinds told apart by word and shape, never by hue alone, so it holds in greyscale. One transition per tap; nothing

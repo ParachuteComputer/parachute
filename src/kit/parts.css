@@ -4,7 +4,7 @@
    Controls use 10px default radius (--radius-control / --radius-input); pills (--radius-pill) are reserved for chips
    and toasts. Daylight collapses tonal fills via derived tokens alone — per-part Daylight rules only where a token can't say it
    (icon stroke, tone tints, the Switch thumb, Days' today). */
-@layer parachute.base, parachute.parts, parachute.app;
+@layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 @layer parachute.parts {
 /* Semantic tone fallbacks (yield automatically when theme provides --success, --warning, --info, --danger-fill) */
 :root {

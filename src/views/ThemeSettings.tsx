@@ -28,6 +28,9 @@ import {
   setScreen,
   startPreview,
   personalThemeNow,
+  previewNoteSheet,
+  sheetStatusNow,
+  turnSheetOffHere,
   useTheme,
 } from "../theme/store";
 import { readLooks, useSavedLooks } from "../theme/lookStore";
@@ -432,7 +435,7 @@ export default function ThemeSettings() {
                     title={saved.isPrevious ? "Your look before the last Keep" : saved.path}
                     onClick={() => {
                       setError(null);
-                      startPreview({ name: saved.name, raw: saved.raw, source: "saved", noteId: saved.id });
+                      startPreview({ name: saved.name, raw: saved.raw, source: "saved", noteId: saved.id, body: saved.body });
                       say(`Previewing ${saved.name}. Tap Keep to save it.`);
                     }}
                   >
@@ -705,6 +708,58 @@ export default function ThemeSettings() {
           </details>
         </div>
       </div>
+
+      <StylesheetLine />
     </section>
+  );
+}
+
+const kb = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
+
+/** The theme note's stylesheet (Fable §4.2, 4): its size and rules, whether it runs on this device and why not, View
+ *  (the CSS as written), and Off on this device / Preview. Shown only when the note holds one. */
+export function StylesheetLine() {
+  const daylight = useTheme().tokens.daylight === "true";
+  const st = sheetStatusNow();
+  if (!st.note) return null;
+  const n = st.note;
+  const c = st.choice;
+  const builtIn = builtInHere();
+  const runsHere = c.run === "note";
+  const state = !n.ok
+    ? `Not used: ${n.why}`
+    : builtIn
+      ? "Not sent while this device draws the built-in look."
+      : c.run === "preview"
+        ? "In the preview on this device."
+        : c.ask === "stopped"
+          ? "Off: it was showing when Parachute stopped. Preview it, then Keep, to use it again."
+          : runsHere
+            ? "On, on this device: in your applets and your notes' screens, never in Settings or the bar."
+            : st.off
+              ? "Off on this device."
+              : c.look === "kept"
+                ? "Changed since you kept your look here. This device draws the look you kept until you Keep the new one."
+                : "Not on this device yet: it runs once you preview and Keep it here.";
+  return (
+    <div className="look-section look-sheet" role="group" aria-label="Stylesheet">
+      <div className="look-section-head">
+        <span className="pa-choice-label">Stylesheet</span>
+        <span className="look-section-sub">{n.ok ? `${kb(n.bytes)} · ${n.rules} ${n.rules === 1 ? "rule" : "rules"}${n.cut ? ` · ${n.cut} cut` : ""}` : kb(n.bytes)}</span>
+      </div>
+      <p className="look-sheet-state" role="status">
+        {state}{n.ok && daylight && (runsHere || c.look === "kept") ? " Not sent in Daylight." : ""}
+        {n.ok && n.cut ? ` ${n.cut === 1 ? "One part was" : `${n.cut} parts were`} cut: a stylesheet can't load anything or import, so links, imports and fonts by address never run.` : ""}
+      </p>
+      <div className="look-sheet-actions">
+        {n.ok && !builtIn && (runsHere
+          ? <Button kind="plain" onClick={() => turnSheetOffHere()}>Off on this device</Button>
+          : c.run !== "preview" && <Button kind="plain" onClick={() => previewNoteSheet()}>Preview</Button>)}
+      </div>
+      <details className="look-sheet-view">
+        <summary>View</summary>
+        <pre className="look-sheet-source">{n.source}</pre>
+      </details>
+    </div>
   );
 }

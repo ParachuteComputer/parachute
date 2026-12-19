@@ -163,6 +163,8 @@ export type Events = { location: FrameLocation;
   /** what: "note": the hub's answer for a note the frame read from the copy (`vault.note` with `kept`) differs from it;
    *  what: "notes": the hub's answer for a query the frame read from the copy (`vault.query`) differs from it */
   changed: { what: "vaults" | "applets" | "defaults" | "home" | "pointers" } | { what: "note"; vault: string; id: string } | { what: "notes"; vault: string }; /** the look's tokens (src/theme), each a CSS variable --<key> */ theme: Record<string, string>;
+  /** the person's stylesheet as it runs here now (theme/sheet.ts: checked, in `@layer parachute.theme`), "" for none */
+  sheet: string;
   /** the frame is on screen again (true) after a shell screen (an applet, Settings) hid it, or hidden (false): kept
    *  running meanwhile (shell/FrameArea.tsx), it draws what it read at once and reads it again behind */
   shown: boolean };
