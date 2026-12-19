@@ -400,6 +400,27 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(here.declined?.hash).toBe(sha256Hex(SHEET_A));
   });
 
+  it("a Keep that fails to write puts no old first-session mark back: what runs next is marked if a frame shows it", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    sheetFrameShown(); // A, in its first session, on an applet's screen
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_A));
+    startPreview({ name: "Saved", raw: INK, source: "saved", sheet: SHEET_B, body: body(SHEET_B) });
+    let fail!: (e: Error) => void;
+    const waits = () => new Promise<never>((_, rej) => { fail = rej; });
+    const client = { getNote: waits, queryNotes: waits, updateNote: waits, createNote: waits } as unknown as Parameters<typeof keepPreview>[0];
+    const k = keepPreview(client);
+    await new Promise((r) => setTimeout(r, 0));
+    background(); // the person switches away while it writes: A's session is seen through
+    fail(new Error("offline"));
+    await expect(k).rejects.toThrow("offline");
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeUndefined();
+    restart(); // killed in the background: no stop to report
+    expect(sheetChoiceNow().ask).toBe(null);
+  });
+
   it("a Keep that fails to write doesn't bring back a sheet turned off while it wrote", async () => {
     device({ raw: PAPER, sheet: SHEET_A });
     previewNoteSheet();

@@ -370,7 +370,8 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
     let kept = undo("kept");
     // a sheet turned off while the Keep wrote isn't brought back
     if (kept && declined && kept.vault === declined.vault && kept.hash === declined.hash) kept = undefined;
-    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect"), starting: undo("starting") });
+    // (a first-session mark is not put back: the next draw marks what runs then, if a frame shows it)
+    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect") });
     throw e;
   }
   // a preview started while Keep was writing is the person's newer choice: it stays
@@ -487,12 +488,12 @@ function bump() {
 
 /** A kept sheet running in its first session here is marked while a frame that gets it is on screen and the app is in
  *  sight, so a sheet that hangs the app is found at the next start (sheetChoice.ts). The mark goes, and the sheet is
- *  proven, when no such frame is on screen any more (the person left it) or the app goes to the background or closes:
- *  the sheet showed, and the app went on. As the person's frame is marked (FrameArea.tsx), so quitting from a list or
- *  Settings never reads as a stop. */
+ *  proven, when no such frame is on screen any more (the person left it, or its screen reads it again) or the app goes
+ *  to the background or closes: the sheet showed, and the app went on. As the person's frame is marked (FrameArea.tsx),
+ *  so quitting from a list or Settings never reads as a stop. */
 let sheetFramesShowing = 0;
-/** A screen whose frame gets the stylesheet is on screen (an applet's own, Parts, the frame's area): held by the screen,
- *  not its frame, so a frame read again proves nothing. Returns its leaving. */
+/** A frame that gets the stylesheet is on screen (an applet's own, Parts, the person's frame). Returns its leaving: once
+ *  no such frame is on screen after a render, the sheet showed and the app went on. */
 export function sheetFrameShown(): () => void {
   sheetFramesShowing++;
   markRunningSheet();

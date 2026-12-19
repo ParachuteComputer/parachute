@@ -18,7 +18,7 @@ import { openBundleNow, subscribeSettings } from "./homeSettings";
 import { subscribeNewPlaces } from "./newApplets";
 import { subscribeNewVaults } from "../vault/newVaults";
 import { homeNow } from "./frameDeps";
-import { sheetCssNow, subscribeTheme, tokensNow } from "../theme/store";
+import { sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { FONTS_CSS } from "../theme/fonts";
 import { onFresh } from "../vault/readCache";
@@ -29,6 +29,8 @@ const WATCHDOG_MS = 10_000;
 export default function FrameHost({ js, from, onFailed, shown: visible }: { js: string; from: "built-in" | "vault"; onFailed: (why: string, persist: boolean) => void; shown: boolean }) {
   const shownRef = useRef(visible);
   shownRef.current = visible;
+  // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
+  useEffect(() => (visible ? sheetFrameShown() : undefined), [visible]);
   // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`
   // or a `sheet` event
   const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow()), [js]);

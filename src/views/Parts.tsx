@@ -16,7 +16,7 @@ import { whoseOf } from "../vault/whose";
 import { createThemeModule } from "../applet/modules/theme";
 import { createRouter } from "../applet/router";
 import { deviceSaved } from "../shell/saved";
-import { sheetFrameShown, tokensNow } from "../theme/store";
+import { tokensNow } from "../theme/store";
 import { Bar } from "../ui/Bar";
 
 /** Where this page's own saved state is kept on the device (the tab it was on, the counter its useSaved example keeps). */
@@ -43,8 +43,6 @@ const LATE = Symbol("late");
 const inTime = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<typeof LATE>((done) => setTimeout(() => done(LATE), ms))]);
 
 export default function Parts() {
-  // its frame gets the stylesheet, as an applet's screen does (theme/store.ts)
-  useEffect(() => sheetFrameShown(), []);
   const [page, setPage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);

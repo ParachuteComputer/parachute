@@ -74,7 +74,7 @@ import { audioSegmentPaths, playableAudioMagicType, shellAudio } from "../shell/
 import { bareName, displayNameOfPath, fileKind, mediaType, pickMaxBytes } from "../applet/files";
 import { canVaultsReadRecord } from "../applet/tiers";
 import { createThemeModule } from "../applet/modules/theme";
-import { sheetFrameShown, tokensNow } from "../theme/store";
+import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
 import { longDepsFor, longSubjects, recordingSource, tellLive } from "../shell/recorder/forApplet";
@@ -339,9 +339,6 @@ export default function AppletScreen() {
   // Keep current: the release runs again, and its line shows at once
   const keptCurrent = useRef(false);
   const kept = useKept();
-  // on screen, its frame gets the stylesheet: a kept sheet's first session is marked while the screen shows, through
-  // its frame's reloads (theme/store.ts)
-  useEffect(() => (kept.shown ? sheetFrameShown() : undefined), [kept.shown]);
   // shown again after being kept hidden: its note is read again (below), quietly while nothing changed
   const [recheck, setRecheck] = useState(0);
   // this device's key: an applet that needs it, opened with none here, offers it first (key/KeyNeeded.tsx); `keyFlow`
@@ -1652,7 +1649,7 @@ export default function AppletScreen() {
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}

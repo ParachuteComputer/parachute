@@ -7,7 +7,7 @@ import { kitFor } from "./kits/kitFor";
 import { buildSrcdoc, NO_DEVICES } from "./srcdoc";
 import { buildKitSource } from "./kits";
 import { createSession, type Session } from "./session";
-import { sheetCssNow, subscribeTheme, tokensNow } from "../theme/store";
+import { sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import type { Router } from "./router";
@@ -44,7 +44,8 @@ export const frameSrcDoc = (html: string, { page = true, sheet = false }: { page
 export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Resolved; ready?: unknown; stopOnViolation?: boolean; onViolation?: () => void; onSession?: (s: Session | null) => void;
   /** What the frame said of its run (report.ts): it stopped, or it drew. Checked here; a frame without a listener's is dropped. */ onReport?: (r: FrameReport) => void;
   /** The look the frame gets (an embed's is narrower, embeds.ts `embedTokens`); the app's own by default. */ tokens?: () => Record<string, string>;
-  /** The person's stylesheet goes to this frame (an applet's own screen, whose srcdoc was made with `sheet: true`). */ sheet?: boolean }) {
+  /** The person's stylesheet goes to this frame (an applet's own screen, whose srcdoc was made with `sheet: true`). */ sheet?: boolean;
+  /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
   const loaded = useRef<string | null>(null);
@@ -71,6 +72,9 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const sheetRef = useRef(!!opts.sheet);
   sheetRef.current = !!opts.sheet;
+  // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
+  const sheetShown = !!opts.sheet && opts.shown !== false;
+  useEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
   useEffect(() => {
     setStopped(false);
@@ -133,16 +137,17 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
  * network, inside a host whose own CSP allows only `frame-src about:`. Its
  * only door is the contract session.
  */
-export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
+export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
   /** An applet's own screen (and Parts, which shows what an applet gets): it gets the person's stylesheet. An applet's
    *  section in Settings doesn't. */ sheet?: boolean;
+  /** Whether its screen is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
   /** What the frame said of its run (report.ts). */ onReport?: (r: FrameReport) => void;
   /** This frame's element, for the shell to tell a tap in it from a tap anywhere else. */ onElement?: (el: HTMLIFrameElement | null) => void;
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
   const srcDoc = useMemo(() => frameSrcDoc(html, { page: !sized, sheet }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet });
+  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet, shown });
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);

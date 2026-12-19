@@ -108,20 +108,39 @@ describe("the line above the bar: a stylesheet this device hasn't kept", () => {
   });
 });
 
-describe("a screen that shows the sheet and the kept sheet's first-session mark", () => {
-  it("Parts marks it while on screen, through its frame's reloads; leaving it proves the sheet", async () => {
-    const { default: Parts } = await import("./Parts");
+describe("an applet's frame and the kept sheet's first-session mark", () => {
+  it("is marked only while the frame is on screen, not while its screen is kept hidden; leaving it proves the sheet", async () => {
+    const { default: AppletFrame } = await import("../applet/frame");
+    const { createRouter } = await import("../applet/router");
     const { SHEET_KEY, previewNoteSheet } = await import("../theme/store");
     seed(SHEET);
     act(() => { previewNoteSheet(); });
     await act(async () => { await keepPreview(); });
     _resetThemeStoreForTest(); // a later start: kept, not yet shown
+    const frame = (shown: boolean) => <AppletFrame sheet shown={shown} html="<p>hi</p>" title="Notes" router={createRouter([])} grant={{}} ready={{}} />;
+    const view = render(frame(false));
     expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/starting/);
-    const view = render(<MemoryRouter><Parts /></MemoryRouter>);
-    await act(async () => {});
+    view.rerender(frame(true));
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeTruthy();
     view.unmount();
     await act(async () => {});
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).proven).toBeTruthy();
+  });
+});
+
+describe("the kept sheet that stopped the app, in Settings", () => {
+  it("in Daylight, the stopped state stands alone: no Daylight note under it", async () => {
+    const { SHEET_KEY, previewNoteSheet, sheetFrameShown, _takeThemeRowsForTest } = await import("../theme/store");
+    seed(SHEET);
+    act(() => { previewNoteSheet(); });
+    await act(async () => { await keepPreview(); });
+    // the note gets another sheet, and the one kept here stops the app
+    _takeThemeRowsForTest("home", [{ id: "t1", path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "ink" } }, content: "```css\n.pa-card{outline:1px solid}\n```\n", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" } as never]);
+    sheetFrameShown();
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeTruthy();
+    _resetThemeStoreForTest();
+    setScreen("daylight");
+    render(<StylesheetLine />);
+    expect(screen.getByRole("status").textContent).toMatch(/^Not on this device: the one kept here was showing when Parachute stopped, and is off\. The line above the bar brings it back; Preview here shows this one\.$/);
   });
 });
