@@ -11,8 +11,6 @@ import { Card, Choice, List, Said } from "../kit/parts";
 import { Tag } from "../kit/parts-figures";
 import {
   builtInHere,
-  endPreview,
-  keepPreview,
   makeThemeMine,
   personalDerivedNow,
   personalTokensNow,
@@ -26,7 +24,6 @@ import {
   setDensity,
   setLook,
   setMotion,
-  setPreviewShowing,
   setScheme,
   setScreen,
   startPreview,
@@ -257,7 +254,10 @@ export default function ThemeSettings() {
   const typePreset = typePresetOf(mine.theme.materials?.type);
   const depth = depthOf(mine.theme.materials?.shadow);
   const texture: Texture = mine.theme.materials?.texture ?? "none";
-  const activePalette = paletteOf(preview && preview.showing === "preview" ? preview.theme : mine.theme);
+  const previewing = preview?.showing === "preview" ? preview : null;
+  const activePalette = paletteOf(previewing?.theme ?? mine.theme);
+  // while a look is previewed the pane shows it, not the person's own: the dials wait for Keep, Mine or Done
+  const dialsLocked = busy || !!previewing;
   const of = (n: { theme: Theme; from: string }) =>
     `${n.theme.look} ${n.theme.palette ?? ""} ${n.theme.scheme} ${n.theme.accent} ${n.theme.corners} ${n.theme.density} ${n.theme.motion} ${n.theme.daylight} ${JSON.stringify(n.theme.materials ?? {})} ${n.from} ${screenNow()} ${builtInHere()}`;
   const choices = of(mine);
@@ -355,7 +355,7 @@ export default function ThemeSettings() {
             {builtIn
               ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it{daylight ? ", on Daylight" : ""}.</> : home ? <>The preview shows your own look{daylight ? ", on Daylight" : ""}.</> : null}</>
               : preview && preview.showing === "preview"
-              ? <>Previewing <strong>{preview.name}</strong> on this device only. Nothing is saved until you tap Keep.</>
+              ? <>Previewing <strong>{preview.name}</strong> on this device only. {home ? "Nothing is saved until you tap Keep on the line below; the dials wait till then." : "With no main vault there is nowhere to keep it."}</>
               : t.from === "bundle"
               ? <>Styled by your active setup <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to setups without a theme.</>
               : t.from === "vault"
@@ -448,57 +448,14 @@ export default function ThemeSettings() {
         </div>
       )}
 
-      {preview && (
-        <div className="look-preview-inline" data-safe="" role="region" aria-label="Active look preview">
-          <span>
-            <strong>{preview.showing === "preview" ? `Previewing ${preview.name}` : `Comparing ${preview.name}`}</strong>
-          </span>
-          <div className="look-preview-inline-acts">
-            <span className="look-preview-toggle" role="group" aria-label="Compare in settings">
-              <button
-                type="button"
-                className={`look-preview-seg${preview.showing === "mine" ? " look-preview-seg-on" : ""}`}
-                aria-pressed={preview.showing === "mine"}
-                disabled={busy}
-                onClick={() => setPreviewShowing("mine")}
-              >
-                Mine
-              </button>
-              <button
-                type="button"
-                className={`look-preview-seg${preview.showing === "preview" ? " look-preview-seg-on" : ""}`}
-                aria-pressed={preview.showing === "preview"}
-                disabled={busy}
-                onClick={() => setPreviewShowing("preview")}
-              >
-                Preview
-              </button>
-            </span>
-            {home && (
-              <Button
-                kind="primary"
-                small
-                disabled={busy}
-                onClick={act(() => keepPreview(), `Kept ${preview.name}. Your previous look is saved as Previous.`)}
-              >
-                Keep
-              </Button>
-            )}
-            <Button kind="quiet" small disabled={busy} onClick={() => { endPreview(); say("Ended preview."); }}>
-              Done
-            </Button>
-          </div>
-        </div>
-      )}
-
       <div className="look-grid">
         <div className="look-dials">
           {/* the theme lives in the main vault: without one, only this screen's own Daylight can change */}
           {home && (<>
           <Choice<LookName>
             label="Look"
-            disabled={busy}
-            value={mine.theme.look}
+            disabled={dialsLocked}
+            value={mine.theme.palette ? ("" as LookName) : mine.theme.look}
             onChange={(l) => { void act(() => setLook(l), here(`Look is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`, "look", true), (n) => n.look === l)(); }}
             options={[
               { value: "paper", label: "Paper", says: here(LOOK_SAYS.paper, "look") },
@@ -508,7 +465,7 @@ export default function ThemeSettings() {
 
           <Choice<Scheme>
             label="Appearance"
-            disabled={busy}
+            disabled={dialsLocked}
             value={mine.theme.scheme}
             onChange={(s) => { void act(() => setScheme(s), here(`Appearance is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`, "scheme", true), (n) => n.scheme === s)(); }}
             options={[
@@ -531,7 +488,7 @@ export default function ThemeSettings() {
                   <button
                     key={key}
                     type="button"
-                    disabled={busy}
+                    disabled={dialsLocked}
                     className={`look-swatch${selected ? " look-swatch-active" : ""}`}
                     aria-label={preset.label}
                     aria-pressed={selected}
@@ -546,7 +503,7 @@ export default function ThemeSettings() {
                 <input
                   ref={picker}
                   type="color"
-                  disabled={busy}
+                  disabled={dialsLocked}
                   value={picking ?? ownDerived.input.accentHex}
                   aria-label="Custom accent color"
                   onChange={(e) => setPicking(e.target.value)}
@@ -558,7 +515,7 @@ export default function ThemeSettings() {
 
           <Choice<Corners>
             label="Corners"
-            disabled={busy}
+            disabled={dialsLocked}
             value={mine.theme.corners}
             onChange={(c) => { void act(() => setCorners(c), here(`Corners are ${CORNERS_NAME[c]} now. ${CORNERS_SAYS[c]}`, "corners", true), (n) => n.corners === c)(); }}
             options={[
@@ -570,7 +527,7 @@ export default function ThemeSettings() {
 
           <Choice<Density>
             label="Density"
-            disabled={busy}
+            disabled={dialsLocked}
             value={mine.theme.density}
             onChange={(d) => { void act(() => setDensity(d), here(`Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, "density", true), (n) => n.density === d)(); }}
             options={[
@@ -582,7 +539,7 @@ export default function ThemeSettings() {
 
           <Choice<Motion>
             label="Motion"
-            disabled={busy}
+            disabled={dialsLocked}
             value={mine.theme.motion}
             onChange={(m) => {
               void act(
@@ -603,7 +560,7 @@ export default function ThemeSettings() {
           {/* materials (docs/THEME.md "Materials"): Type, Depth and Texture as dials; the rest an AI writes in the note */}
           <Choice<TypePreset>
             label="Type"
-            disabled={busy}
+            disabled={dialsLocked}
             value={typePreset ?? ("" as TypePreset)}
             onChange={(tp) => {
               void act(
@@ -622,7 +579,7 @@ export default function ThemeSettings() {
 
           <Choice<Depth>
             label="Depth"
-            disabled={busy}
+            disabled={dialsLocked}
             value={depth ?? ("" as Depth)}
             onChange={(d) => { void act(() => setMaterial("shadow", d === "soft" ? undefined : DEPTHS[d]), showsHere(`Depth is ${DEPTH_NAME[d]} now. ${DEPTH_SAYS[d]}`, setupDepth, false, true), (n) => depthOf(n.materials?.shadow) === d)(); }}
             options={[
@@ -635,7 +592,7 @@ export default function ThemeSettings() {
 
           <Choice<TextureChoice>
             label="Texture"
-            disabled={busy}
+            disabled={dialsLocked}
             value={texture as TextureChoice}
             onChange={(x) => { void act(() => setMaterial("texture", x === "none" ? undefined : x), showsHere(`Texture is ${TEXTURE_NAME[x]} now. ${TEXTURE_SAYS[x]}`, setupTexture, false, true), (n) => (n.materials?.texture ?? "none") === x)(); }}
             options={[

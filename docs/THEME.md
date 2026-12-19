@@ -95,7 +95,7 @@ value outside them is the built-in one, and the rest stand. No grammar admits `u
 | `motion` | `quick`, `state`, `sheet`: `0`–`400` ms; `ease` four numbers of a `cubic-bezier` (x `0`–`1`) | The times and the arriving curve. Still is still whatever they say: the still rules come after them. |
 | `ground` | `linear-gradient(…)` or `radial-gradient(…)`: an optional direction (`180deg`, `to bottom right`) or shape (`circle at top`), then two to six colours | The page's ground. Its colours are clamped so text keeps 4.5:1, and quiet marks and control borders 3:1, on every colour and everywhere between. |
 | `texture`, `textureStrength` | `none`, `grain`, `linen`, `dots` or `grid`; strength `0`–`0.12` (`0.05` if left out) | A fine texture over the ground, drawn by the app in the ink. Text on the ground is clamped to keep 4.5:1 where a mark falls too; where colour overrides (`colors`, `dark`) leave no room for that, the texture is drawn fainter, or not at all. |
-| `faces` | Up to 4 entries `{ family, file, weight?, style? }`: `file` is a WOFF2 attached to the theme note (`wOF2` magic, ≤ 400 KB); `family` may never match any carried app face or CSS generic | Registers `@font-face` rules as `data:` URLs for themed surfaces only; safety surfaces stay pinned to carried built-in faces. |
+| `faces` | Up to 4 entries `{ family, file, weight?, style? }`: `file` is a WOFF2 attached to the theme note (`wOF2` magic, ≤ 400 KB); `family` may never match any carried app face or CSS generic | Read and checked today (a carried name is refused); not drawn yet: reading the attached file and writing its `@font-face` as a `data:` URL comes with the font decision. Safety surfaces stay on the carried faces either way. |
 
 - **Daylight** keeps the corners and the type and draws its own borders, no shadows, no gradient and no texture.
 - **The safety surfaces** (below) draw none of them.
@@ -108,7 +108,7 @@ value outside them is the built-in one, and the rest stand. No grammar admits `u
 - **In the app:** Settings → Look. Five bundled Look tiles (**Paper**, **Ink**, **Studio**, **Gallery**, **Broadsheet**)
   and **Yours** (saved looks in `Parachute/Looks/`, including **Previous**) preview non-destructively on this device
   with the `data-safe` **Mine | Preview · Keep** bar — nothing writes to the vault until you tap **Keep**, which saves
-  your prior theme as `Parachute/Looks/Previous`. Below them sit six semantic dials (Look, Appearance, Accent, Corners,
+  your prior theme as `Parachute/Looks/Previous`; the dials wait while a look is previewed. Below them sit six semantic dials (Look, Appearance, Accent, Corners,
   Density, Daylight) plus Motion, Type, Depth and Texture, alongside a live preview built from real kit parts and a
   live WCAG AA contrast badge. Choosing any vault-synced dial copies the theme into your main vault on first change
   (copy-on-write). Daylight and **Built-in look here** are kept on this device only.

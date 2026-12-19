@@ -723,8 +723,6 @@ footer.launcher-foot a { color: var(--ink-muted); }
 .look-yours-chip[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-fill); color: var(--accent-text); }
 .look-yours-swatch { width: 14px; height: 14px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); flex: none; }
 .look-yours-empty { margin: 0; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
-.look-preview-inline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; margin: 0 0 12px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-card); background: var(--surface); }
-.look-preview-inline-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 /* Settings bar pins, home choices, shell passing line */
 .choice { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 12px; }

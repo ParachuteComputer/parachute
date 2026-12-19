@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // Settings → Look (src/views/ThemeSettings.tsx): Built-in look here, 6 semantic dials (Look, Appearance, Accent, Corners,
-// Density, Daylight) plus Motion, Depth and Texture, and a live preview in the person's own look.
+// Density, Daylight) plus Motion, Type, Depth and Texture, the five Looks and Yours, and a live preview in the person's own look.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import ThemeSettings, { DEPTHS, TYPE_PRESETS } from "./ThemeSettings";
-import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, previewNow, tokensNow } from "../theme/store";
+import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, previewNow, setPreviewShowing, tokensNow } from "../theme/store";
 import { LOOK_TAG, PREVIOUS_LOOK_PATH, _resetLookStoreForTest, _seedSavedLooksForTest } from "../theme/lookStore";
 import { DEFAULT_THEME, tokensOf } from "../theme/theme";
 import { VAULTS_KEY } from "../vault/store";
@@ -216,6 +216,13 @@ describe("ThemeSettings (Settings → Look)", () => {
   });
 
   it("shows the 5 bundled Look tiles, Yours (including Previous), and the Type dial; tapping a Look previews without writing", async () => {
+    const calls: { method: string; url: string }[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      calls.push({ method: (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(), url: String(input instanceof Request ? input.url : input) });
+      return new Response("{}", { status: 503 });
+    });
+    const hubWrites = () => calls.filter((c) => c.method !== "GET");
+    onTestFinished(() => fetchSpy.mockRestore());
     seedHome({ look: "paper", accent: "terracotta", materials: { type: TYPE_PRESETS.editorial } });
     _seedSavedLooksForTest("home", [
       { id: "prev-1", path: PREVIOUS_LOOK_PATH, content: "", tags: [LOOK_TAG], metadata: { theme: { look: "ink", accent: "sage" } }, createdAt: "2026-12-19T09:00:00Z", updatedAt: "2026-12-19T09:00:00Z" },
@@ -244,7 +251,16 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(previewNow()?.name).toBe("Studio");
     expect(previewNow()?.showing).toBe("preview");
     expect(localStorage.getItem(THEME_KEY)).toBe(beforeStorage);
-    expect(screen.getByRole("region", { name: "Active look preview" }).hasAttribute("data-safe")).toBe(true);
+    // one preview line, the foot line's: Settings says so and holds its dials until Keep, Mine or Done
+    expect(screen.queryByRole("region", { name: "Active look preview" })).toBeNull();
+    expect(document.querySelector(".look-status")?.textContent).toContain("Previewing Studio");
+    const typeRadio = screen.getByRole("radiogroup", { name: "Type" }).querySelector("button")!;
+    expect(typeRadio.disabled).toBe(true);
+    await act(async () => { setPreviewShowing("mine"); });
+    expect(screen.getByRole("radiogroup", { name: "Type" }).querySelector("button")!.disabled).toBe(false);
+    await act(async () => { setPreviewShowing("preview"); });
+    // previewing wrote nothing to the hub: no request but reads
+    expect(hubWrites()).toEqual([]);
 
     // Tapping Previous previews the saved Previous look
     await act(async () => {
@@ -253,5 +269,11 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(previewNow()?.name).toBe("Previous");
     expect(previewNow()?.source).toBe("saved");
   });
-});
 
+  it("on a Studio record the Look dial checks neither Paper nor Ink, so a tap on Ink goes back to plain Ink", () => {
+    seedHome({ look: "ink", palette: "studio" });
+    render(<ThemeSettings />);
+    const look = screen.getByRole("radiogroup", { name: "Look" });
+    expect(look.querySelector('[aria-checked="true"]')).toBeNull();
+  });
+});

@@ -1209,8 +1209,13 @@ export function recordOf(theme: Theme): Record<string, unknown> {
  *  note has it, whole: a later version's material (a face, a label style) is kept for it, and a value this one can't
  *  read is still ignored on reading. */
 export function withTodays(raw: Record<string, unknown>): Record<string, unknown> {
-  const { colors: _c, dark: _d, palette: _p, ...rest } = raw;
-  const out = { ...rest, ...recordOf(fromV1(raw)) };
+  const { colors: _c, dark: _d, ...rest } = raw;
+  const today = recordOf(fromV1(raw));
+  const out = { ...rest, ...today };
+  // a palette this version knows and dropped (an older app changed `look`: look wins) goes; one it doesn't know stays
+  // (a name only: anything else is dropped as before)
+  if (!Object.hasOwn(today, "palette") && (typeof raw.palette !== "string" || !/^[a-z][a-z-]{0,31}$/.test(raw.palette.trim().toLowerCase())
+    || (PALETTE_NAMES as readonly string[]).includes(raw.palette.trim().toLowerCase()))) delete out.palette;
   if (Object.hasOwn(raw, "materials")) out.materials = raw.materials;
   return out;
 }

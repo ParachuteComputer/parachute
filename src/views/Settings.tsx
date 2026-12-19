@@ -338,7 +338,7 @@ const TITLE: Record<SettingsPage, string> = {
 /** Where an older address's part of Settings is now (`/settings#account`, the update line's `#s-updates`). */
 const OLD_PARTS: Record<string, SettingsPage> = { "#account": "account", "#g-account": "account", "#s-updates": "about", "#g-updates": "about", "#s-look": "look" };
 
-const LOOK_NAME: Record<string, string> = { paper: "Paper", ink: "Ink" };
+const LOOK_NAME: Record<string, string> = { paper: "Paper", ink: "Ink", studio: "Studio", gallery: "Gallery", broadsheet: "Broadsheet" };
 
 /** The one place for what this device holds: the list, or one of its pages. */
 export default function Settings() {
@@ -361,7 +361,7 @@ export default function Settings() {
     const open = (p: SettingsPage) => () => navigate(`/settings/${p}`);
     const rows: { p: SettingsPage; aside?: string; show?: boolean }[] = [
       { p: "you", aside: shown.approving || shown.cards ? "Your key" : undefined },
-      { p: "look", aside: t.tokens.daylight === "true" ? `${LOOK_NAME[t.theme.look] ?? t.theme.look} · Daylight` : `${LOOK_NAME[t.theme.look] ?? t.theme.look} · ${t.tokens.scheme === "dark" ? "Dark" : "Light"}` },
+      { p: "look", aside: `${LOOK_NAME[t.theme.palette ?? t.theme.look] ?? t.theme.look} · ${t.tokens.daylight === "true" ? "Daylight" : t.tokens.scheme === "dark" ? "Dark" : "Light"}` },
       { p: "vaults", aside: vaults.length ? vaults.slice(0, 2).map((v) => v.vault).join(", ") + (vaults.length > 2 ? ` +${vaults.length - 2}` : "") : undefined },
       { p: "ai" },
       { p: "applets" },

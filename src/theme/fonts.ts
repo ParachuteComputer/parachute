@@ -81,16 +81,20 @@ export async function loadLookFonts(look: PaletteName): Promise<LookFontChunk> {
   if (inflight) return inflight;
   const load = (async (): Promise<LookFontChunk> => {
     let mod: { chunk: LookFontChunk };
-    switch (look) {
-      case "ink": mod = await import("./fonts/ink"); break;
-      case "studio": mod = await import("./fonts/studio"); break;
-      case "gallery": mod = await import("./fonts/gallery"); break;
-      case "broadsheet": mod = await import("./fonts/broadsheet"); break;
-      case "paper":
-      default: mod = await import("./fonts/paper"); break;
+    try {
+      switch (look) {
+        case "ink": mod = await import("./fonts/ink"); break;
+        case "studio": mod = await import("./fonts/studio"); break;
+        case "gallery": mod = await import("./fonts/gallery"); break;
+        case "broadsheet": mod = await import("./fonts/broadsheet"); break;
+        case "paper":
+        default: mod = await import("./fonts/paper"); break;
+      }
+    } finally {
+      // a failed load is asked again next time, not kept as a failure
+      pendingChunks.delete(look);
     }
     loadedChunks.set(look, mod.chunk);
-    pendingChunks.delete(look);
     return mod.chunk;
   })();
   pendingChunks.set(look, load);

@@ -11,11 +11,6 @@ export const LOOKS_FOLDER = "Parachute/Looks/";
 export const PREVIOUS_LOOK_NAME = "Previous";
 export const PREVIOUS_LOOK_PATH = "Parachute/Looks/Previous";
 
-const THEME_RECORD_KEYS = new Set([
-  "look", "palette", "scheme", "appearance", "accent", "corners", "density",
-  "motion", "daylight", "fonts", "colors", "dark", "materials", "tokens",
-]);
-
 export type SavedLook = {
   id: string;
   name: string;
@@ -32,8 +27,11 @@ export type SavedLook = {
 /** Structural subset of `VaultClient` needed for reading and keeping looks. */
 export type LookVaultClient = {
   queryNotes(opts: { tag: string; includeMetadata?: boolean; limit?: number }): Promise<Note[]>;
+  /** By id or by path; null (or a 404) when there is none. */
+  getNote(idOrPath: string): Promise<Note | null>;
   createNote(input: { path: string; content: string; tags: string[]; metadata: Record<string, unknown> }): Promise<Note>;
-  updateNote(id: string, input: { metadata?: Record<string, unknown>; content?: string; tags?: string[]; if_updated_at?: string }): Promise<Note>;
+  /** As the vault takes it: `metadata` replaces the note's, `tags` adds and removes. */
+  updateNote(id: string, input: { metadata?: Record<string, unknown>; content?: string; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string }): Promise<Note>;
 };
 
 /** True when a note path sits inside `Parachute/Looks/` (case-insensitive, extension-stripped). */
@@ -54,13 +52,24 @@ export function pickThemeNote(rows: Note[]): Note | null {
     : eligible.find((r) => stripExt(r.path ?? "") === THEME_PATH) ?? null;
 }
 
-/** Extract the raw theme record from a note's metadata (`metadata.theme` on legacy vaults, or flat theme keys). */
+/** The raw theme record a note holds (`metadata.theme`), as `Parachute/Theme` and a saved look both keep it. */
 export function rawThemeFromNote(n: Note | null): Record<string, unknown> | null {
   if (!n || !plain(n.metadata)) return null;
-  const meta = n.metadata as Record<string, unknown>;
-  if (plain(meta.theme)) return structuredClone(meta.theme);
+  const theme = (n.metadata as Record<string, unknown>).theme;
+  return plain(theme) ? structuredClone(theme) : null;
+}
+
+const THEME_RECORD_KEYS = new Set([
+  "look", "palette", "scheme", "appearance", "accent", "corners", "density",
+  "motion", "daylight", "fonts", "colors", "dark", "materials", "tokens",
+]);
+
+/** A look note written with the theme's keys as its own fields (an AI's plain write, or a schema-34 vault's shape):
+ *  read for saved looks only, never for `Parachute/Theme`, which is read as it always was. */
+function flatThemeOf(n: Note): Record<string, unknown> | null {
+  if (!plain(n.metadata)) return null;
   const flat: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(meta)) {
+  for (const [k, v] of Object.entries(n.metadata as Record<string, unknown>)) {
     if (THEME_RECORD_KEYS.has(k)) flat[k] = structuredClone(v);
   }
   return Object.keys(flat).length ? flat : null;
@@ -75,7 +84,7 @@ export function savedLookFromNote(n: Note): SavedLook | null {
   const hasTag = Array.isArray(n.tags) && n.tags.includes(LOOK_TAG);
   if (!inFolder && !hasTag) return null;
 
-  const raw = rawThemeFromNote(n) ?? {};
+  const raw = rawThemeFromNote(n) ?? flatThemeOf(n) ?? {};
   const theme = themeFrom({ theme: raw });
 
   let name = "";
@@ -129,26 +138,46 @@ export function detectNewOrChangedLook(seen: ReadonlyMap<string, string>, incomi
   return seen.get(incoming.id) !== incoming.updatedAt;
 }
 
-/** Save the prior theme record into `Parachute/Looks/Previous` (creating or updating it) so one tap on Previous
- *  restores the exact previous record. */
-export async function savePreviousLookOnClient(client: LookVaultClient, priorRaw: Record<string, unknown>): Promise<void> {
+/** The note at `Parachute/Looks/Previous`: by its path (it may lack the tag), else a tagged look whose path is it in
+ *  another case or with an extension; or null. */
+async function previousNote(client: LookVaultClient): Promise<Note | null> {
+  try {
+    const n = await client.getNote(PREVIOUS_LOOK_PATH);
+    if (n) return n;
+  } catch (e) {
+    if ((e as { status?: number } | null)?.status !== 404) throw e;
+  }
   const rows = await client.queryNotes({ tag: LOOK_TAG, includeMetadata: true, limit: 50 });
-  const existing = rows.find((r) => stripExt(r.path ?? "").toLowerCase() === PREVIOUS_LOOK_PATH.toLowerCase()) ?? null;
+  return rows.find((r) => stripExt(r.path ?? "").toLowerCase() === PREVIOUS_LOOK_PATH.toLowerCase()) ?? null;
+}
+
+/** Save the prior theme record into `Parachute/Looks/Previous` (creating or updating it) so one tap on Previous
+ *  restores the exact previous record. Gives back a way to put the old Previous back, should the theme's write fail. */
+export async function savePreviousLookOnClient(client: LookVaultClient, priorRaw: Record<string, unknown>): Promise<() => Promise<void>> {
+  const existing = await previousNote(client);
   const theme = structuredClone(priorRaw);
   if (existing) {
+    const oldMeta = plain(existing.metadata) ? existing.metadata as Record<string, unknown> : {};
+    const tagged = Array.isArray(existing.tags) && existing.tags.includes(LOOK_TAG);
     const updatedAt = (existing as { updatedAt?: string }).updatedAt;
-    await client.updateNote(existing.id, {
-      metadata: { ...(plain(existing.metadata) ? existing.metadata : {}), theme },
+    const saved = await client.updateNote(existing.id, {
+      metadata: { ...oldMeta, theme },
+      ...(tagged ? {} : { tags: { add: [LOOK_TAG] } }),
       ...(updatedAt ? { if_updated_at: updatedAt } : {}),
     });
-  } else {
-    await client.createNote({
-      path: PREVIOUS_LOOK_PATH,
-      content: "Your previous Parachute look, saved automatically before keeping a new look. See docs/LOOK.md.",
-      tags: [LOOK_TAG],
-      metadata: { theme },
-    });
+    const savedAt = (saved as { updatedAt?: string } | null)?.updatedAt;
+    return async () => {
+      await client.updateNote(existing.id, { metadata: oldMeta, ...(tagged ? {} : { tags: { remove: [LOOK_TAG] } }), ...(savedAt ? { if_updated_at: savedAt } : {}) });
+    };
   }
+  await client.createNote({
+    path: PREVIOUS_LOOK_PATH,
+    content: "Your previous Parachute look, saved automatically before keeping a new look. See docs/LOOK.md.",
+    tags: [LOOK_TAG],
+    metadata: { theme },
+  });
+  // a new Previous holds the theme still in use: nothing to undo
+  return async () => {};
 }
 
 /** Keep a previewed look: first back up the exact current `Parachute/Theme` record into `Parachute/Looks/Previous`,
@@ -168,22 +197,28 @@ export async function keepLookOnClient(
   }
 
   const priorRaw = rawThemeFromNote(current) ?? structuredClone(fallbackPrior ?? recordOf(DEFAULT_THEME));
-  await savePreviousLookOnClient(client, priorRaw);
+  const undoPrevious = await savePreviousLookOnClient(client, priorRaw);
 
   const kept = structuredClone(nextRaw);
-  if (current) {
-    const updatedAt = (current as { updatedAt?: string }).updatedAt;
-    await client.updateNote(current.id, {
-      metadata: { ...(plain(current.metadata) ? current.metadata : {}), theme: kept },
-      ...(updatedAt ? { if_updated_at: updatedAt } : {}),
-    });
-  } else {
-    await client.createNote({
-      path: THEME_PATH,
-      content: "The look of the Parachute app: its look, accent, corners, density and appearance. See docs/THEME.md.",
-      tags: [THEME_TAG],
-      metadata: { theme: kept },
-    });
+  try {
+    if (current) {
+      const updatedAt = (current as { updatedAt?: string }).updatedAt;
+      await client.updateNote(current.id, {
+        metadata: { ...(plain(current.metadata) ? current.metadata : {}), theme: kept },
+        ...(updatedAt ? { if_updated_at: updatedAt } : {}),
+      });
+    } else {
+      await client.createNote({
+        path: THEME_PATH,
+        content: "The look of the Parachute app: its look, accent, corners, density and appearance. See docs/THEME.md.",
+        tags: [THEME_TAG],
+        metadata: { theme: kept },
+      });
+    }
+  } catch (e) {
+    // the theme did not change: the Previous it replaced comes back (best effort; the vault keeps every version)
+    await undoPrevious().catch(() => {});
+    throw e;
   }
   return { previous: priorRaw, kept };
 }

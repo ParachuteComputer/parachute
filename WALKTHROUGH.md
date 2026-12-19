@@ -1,25 +1,21 @@
-# Materials, and the safety surfaces made one rule (T-1256 Slice 2)
+# Five Looks, the preview line and saved looks (T-1256 Slice 3)
 
-**What is judged:** that a theme can now set corners, borders, depth, a ground gradient and texture, the type scale and
-motion times, each held to a grammar; that Settings, the idle lock, the update line, the self-test, approval cards and
-sheets stay in the built-in look under any theme (fonts included), while Settings → Look's preview alone shows yours;
-and that **Built-in look here** is one tap back from a look nobody can read. Look at: the face and corners of Settings
-against the preview pane in step 1, and the switch at the top.
+**What is judged:** that a tap on a Look shows it across the app on this device and writes nothing; that the line above
+the bar (*Previewing Studio · Mine | Preview · Keep · Done*) stays in the built-in look whatever is previewed; that
+Keep saves what it replaces as **Previous**, so one tap and Keep bring the old look back exactly; and that a look an AI
+writes to `Parachute/Looks/` is offered on that line, never applied by itself. Look at: the tiles, the line at the
+foot, and the corners of the page as Mine and Preview flip.
 
-**Run it:** on a device, Settings → Look. To try a hostile look, write `Parachute/Theme` with
-`"fonts": { "sans": "Wingdings" }` and the most every material allows (docs/THEME.md "Materials"). The pictures are
-from the dev build (`npx vite`) at 1200 px, with a theme kept on the device; `e2e/theme.spec.ts` runs the same checks
-against a real hub (`PARACHUTE_CORE=<parachute-core> npx playwright test e2e/theme.spec.ts --project=phone`).
+**Run it:** Settings → Look in the app. The pictures come from the web build against a real hub, taken by
+`e2e/lookspreview.spec.ts` (`PARACHUTE_CORE=<parachute-core> npx playwright test e2e/lookspreview.spec.ts --project=phone`).
+The four new Looks use the faces the app already carries plus system fonts; their own fonts wait for the font decision.
 
-1. **Settings under a hostile theme** (`walkthrough/t1256-slice2/01-settings-under-a-hostile-theme.png`). *"My theme
-   asks for a symbol font, 28 px corners, heavy shadows and a loud gradient. The page around shows it. Settings doesn't:
-   it's drawn in Parachute's own look, so I can always read it. Only the preview pane shows my look."*
-2. **Built-in look here** (`02-built-in-look-here.png`). *"One switch at the top. This device draws the built-in look,
-   whatever the note says, and remembers it. My theme is kept, and the preview still shows it. On the web,
-   `?look=built-in` in the address does the same."*
-3. **Depth and Texture** (`03-depth-and-texture.png`). *"Two new dials. Depth: flat, soft or lifted. Texture: none,
-   grain, linen or dots. Each writes only its own value to the theme note."*
-4. **Materials in the app** (`04-materials-in-the-shell.png`). *"With lifted depth, 20 px cards and a grain over a warm
-   gradient, the whole app takes the look: the shell, the frame and every applet. Text is clamped to read on every stop
-   of the gradient."*
-5. **In greyscale** (`05-greyscale.png`). *"In monochrome the controls still read by weight and contrast."*
+1. **Five Looks** (`walkthrough/t1256-slice3/01-five-looks.png`). *"Settings → Look now opens on five Looks: Paper,
+   Ink, Studio, Gallery and Broadsheet. Each tile is drawn in its own look."*
+2. **Previewing Studio** (`02-previewing-studio.png`). *"One tap and the app is Studio: square corners, tracked caps.
+   Nothing is saved. The line at the foot says so and stays in Parachute's own look."*
+3. **Mine** (`03-mine.png`). *"Mine flips back to my own look on the same screen, so I can compare. Preview flips again."*
+4. **Keep, then Previous** (`04-previous-under-yours.png`). *"Keep makes Studio my look and saves the old one as
+   Previous, under Yours. One tap on Previous and Keep, and my old look is back, exactly."*
+5. **A look from Claude** (`05-a-look-offered.png`). *"When Claude writes a look into Parachute/Looks, the line offers
+   it. Nothing changes until I tap Preview."*

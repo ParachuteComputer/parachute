@@ -126,28 +126,39 @@ export type PreviewState = {
   showing: "preview" | "mine";
   source: "bundled" | "saved";
   noteId?: string;
+  /** The main vault it was started under: a preview never outlives a change of main vault. */
+  vault: string | null;
+  /** Which tap began it: Mine and Preview keep it, a new tap gives a new one. */
+  seq: number;
 };
+let previewSeq = 0;
 
 let preview: PreviewState | null = null;
 
 /** Current non-destructive Look preview on this device, or null. */
-export const previewNow = (): PreviewState | null => preview;
+export function previewNow(): PreviewState | null {
+  // a change of main vault ends a preview begun under another: it never comes back when the first is main again
+  if (preview && preview.vault !== (homeVault()?.key ?? null)) preview = null;
+  return preview;
+}
+/** The preview drawn now: one showing "Preview", not "Mine". */
+const previewShowing = (): PreviewState | null => { const p = previewNow(); return p?.showing === "preview" ? p : null; };
 
 /** Begin previewing a Look across the app without writing anything to the vault or localStorage. */
 export function startPreview(spec: { name: string; raw: Record<string, unknown>; source: "bundled" | "saved"; noteId?: string }) {
   const raw = structuredClone(spec.raw);
   const theme = themeFrom({ theme: raw });
-  preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, ...(spec.noteId ? { noteId: spec.noteId } : {}) };
+  preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, ...(spec.noteId ? { noteId: spec.noteId } : {}), vault: homeVault()?.key ?? null, seq: ++previewSeq };
   if (spec.noteId) dismissOfferedLook(spec.noteId);
   const pal = paletteOf(theme);
-  void loadLookFonts(pal).then(() => { if (lookFontsCss(pal)) bump(); });
+  void loadLookFonts(pal).then(() => { if (lookFontsCss(pal)) bump(); }, () => {});
   bump();
 }
 
 /** Toggle the active preview between `preview` and `mine` on the same screen. */
 export function setPreviewShowing(showing: "preview" | "mine") {
-  if (!preview || preview.showing === showing) return;
-  preview = { ...preview, showing };
+  if (!previewNow() || preview!.showing === showing) return;
+  preview = { ...preview!, showing };
   bump();
 }
 
@@ -160,15 +171,26 @@ export function endPreview() {
 
 /** Keep the currently previewed look: saves the exact prior `Parachute/Theme` into `Parachute/Looks/Previous`
  *  first, then writes the previewed look into `Parachute/Theme` and ends the preview. */
-export async function keepPreview(clientOverride?: LookVaultClient): Promise<void> {
-  if (!preview) return;
-  const next = preview;
+let keeping: Promise<void> | null = null;
+/** Whether a Keep is writing now (the line that started it may have been taken by another meanwhile). */
+export const keepingNow = (): boolean => keeping !== null;
+export function keepPreview(clientOverride?: LookVaultClient): Promise<void> {
+  // one Keep at a time: a second would save the look just kept as Previous, and lose the one before
+  if (keeping) return keeping;
+  keeping = keepOnce(clientOverride).finally(() => { keeping = null; bump(); });
+  bump();
+  return keeping;
+}
+async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
+  const next = previewNow();
+  if (!next) return;
   const home = homeVault();
   if (!clientOverride && !home) throw new Error("There's no main vault yet.");
-  const client = clientOverride ?? (clientFor(home!) as unknown as LookVaultClient);
+  const client = clientOverride ?? (clientFor(home!) satisfies LookVaultClient);
   const fallbackPrior = recordOf(personalThemeNow().theme);
   await keepLookOnClient(client, next.raw, fallbackPrior);
-  preview = null;
+  // a preview started while Keep was writing is the person's newer choice: it stays
+  if (preview?.seq === next.seq) preview = null;
   if (next.noteId) dismissOfferedLook(next.noteId);
   if (!clientOverride) {
     await Promise.all([readTheme(), readLooks()]);
@@ -182,7 +204,7 @@ export async function keepPreview(clientOverride?: LookVaultClient): Promise<voi
 export function themeNow(): { theme: Theme; from: "built-in" | "vault" | "bundle" | "preview"; noteId: string | null; bundleName?: string; previewName?: string } {
   const base = personalThemeNow();
   if (builtInHere()) return { theme: DEFAULT_THEME, from: "built-in", noteId: base.noteId };
-  const previewing = preview && preview.showing === "preview" ? preview : null;
+  const previewing = previewShowing();
   const personalOrPreview = previewing ? previewing.theme : base.theme;
   const bundle = openBundleNow();
   if (bundle.theme) {
@@ -257,7 +279,7 @@ export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery
 /** The person's own theme (or the active previewed look) as this screen would draw it (its Daylight, its reduced
  *  motion), whatever a setup or "Built-in look here" draws around it: what Settings → Look's preview shows. */
 const personalOnScreen = (): Theme => {
-  const active = preview && preview.showing === "preview" ? preview.theme : personalThemeNow().theme;
+  const active = previewShowing()?.theme ?? personalThemeNow().theme;
   const screened = onScreen(active, screenNow());
   return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
 };
@@ -329,7 +351,7 @@ export function applyToDocument() {
   } else if (existingLookFonts) {
     existingLookFonts.remove();
   }
-  void loadLookFonts(pal).then((chunk) => { if (chunk.css && lookFontsCss(pal) !== lookCss) bump(); });
+  void loadLookFonts(pal).then((chunk) => { if (chunk.css && lookFontsCss(pal) !== lookCss) bump(); }, () => {});
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;
   document.documentElement.dataset.look = t.look;
@@ -434,7 +456,8 @@ export const setMaterial = <K extends keyof Materials>(key: K, value: Materials[
 
 /** Signing out of a vault: the copy kept from it goes, and any active preview ends. */
 export function forgetVaultTheme(vault: string) {
-  if (kept()?.vault === vault) { memory = null; preview = null; storage()?.removeItem(THEME_KEY); bump(); }
+  if (preview?.vault === vault) { preview = null; bump(); }
+  if (kept()?.vault === vault) { memory = null; storage()?.removeItem(THEME_KEY); bump(); }
 }
 
 registerVaultForgetter("theme", (scope) => {

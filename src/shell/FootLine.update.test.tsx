@@ -83,7 +83,7 @@ describe("the update line on a Mac", () => {
     expect(previewNow()?.showing).toBe("mine");
     expect(mineBtn.getAttribute("aria-pressed")).toBe("true");
 
-    await act(async () => { screen.getByRole("button", { name: "Stop preview" }).click(); });
+    await act(async () => { screen.getByRole("button", { name: "Done" }).click(); });
     expect(previewNow()).toBeNull();
     endPreview();
   });

@@ -14,11 +14,12 @@ import { useLive, useSheetControl } from "./recorder";
 import { plainSubject } from "../services/shellNative";
 import { OutboxLine, useOutbox } from "./Outbox";
 import { going as outboxGoing, needsYou } from "../vault/outbox/types";
-import { endPreview, keepPreview, setPreviewShowing, startPreview, useTheme, type PreviewState } from "../theme/store";
+import { endPreview, keepPreview, keepingNow, setPreviewShowing, startPreview, useTheme, type PreviewState } from "../theme/store";
+import { homeVault } from "./frameSource";
 import { dismissOfferedLook, useSavedLooks, type SavedLook } from "../theme/lookStore";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a Look
- *  preview (Mine | Preview · Keep), else audio playing, else a new saved look offer, else a newer build or outbox. */
+ *  preview (Mine | Preview · Keep), else a sound playing, else a new saved look offered, else a newer build or outbox. */
 export default function FootLine() {
   useRecordingWatch();
   const navigate = useNavigate();
@@ -44,9 +45,10 @@ export default function FootLine() {
   const updating = u.kind === "offer" && laterAt() < u.offer.at;
   const waiting = useOutbox().some((i) => outboxGoing(i) || needsYou(i));
   if (recording || docked || (kept && !going)) return <RecordingLine live={recording} sheet={docked} onReturn={docked?.href ? () => void navigate(docked.href!) : undefined} onKept={() => setKept(true)} />;
-  // a live Look preview bar is always pinned to built-in safe tokens (`data-safe`) so the person can flip Mine | Preview or Keep
+  // a look's preview (drawn in the built-in tokens, `data-safe`) is the one way to keep or end it: it takes the line
+  // from a sound, until Keep, Mine and Done or a restart; a sound paused gives the line to an offered look, an update
+  // or what waits to be sent
   if (preview) return <LookPreviewLine preview={preview} />;
-  // a sound playing takes the line; a paused one gives it back to an offered look, an update or what waits to be sent
   if (playing && (playing.status !== "paused" || (!offered && !updating && !waiting))) return <PlayingLine active={playing} />;
   if (offered) return <LookOfferLine look={offered} />;
   return <><UpdateLine />{!updating && <OutboxLine />}</>;
@@ -54,7 +56,8 @@ export default function FootLine() {
 
 /** Non-destructive Look preview bar (`data-safe`, Fable §4.3): `Previewing <Name> · [ Mine | Preview ] · Keep`. */
 function LookPreviewLine({ preview }: { preview: PreviewState }) {
-  const [busy, setBusy] = useState(false);
+  const [mineBusy, setBusy] = useState(false);
+  const busy = mineBusy || keepingNow(); // a Keep begun before this line was drawn again is still writing
   const [error, setError] = useState<string | null>(null);
   useLayoutEffect(() => {
     document.documentElement.classList.add("update-showing");
@@ -101,10 +104,13 @@ function LookPreviewLine({ preview }: { preview: PreviewState }) {
           Preview
         </button>
       </span>
-      <button type="button" className="primary" disabled={busy} onClick={() => { void onKeep(); }}>
-        {busy ? "Keeping…" : "Keep"}
-      </button>
-      <button type="button" className="quiet-button" disabled={busy} onClick={() => endPreview()} aria-label="Stop preview">
+      {/* the look is kept in the main vault: with none, there is nowhere to keep it */}
+      {homeVault() && (
+        <button type="button" className="primary" disabled={busy} onClick={() => { void onKeep(); }}>
+          {busy ? "Keeping…" : "Keep"}
+        </button>
+      )}
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => endPreview()}>
         Done
       </button>
     </aside>

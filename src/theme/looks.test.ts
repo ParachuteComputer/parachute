@@ -27,6 +27,7 @@ import {
   resolveTheme,
   themeFrom,
   tokensOf,
+  withAccent,
   withLook,
   withTodays,
 } from "./theme";
@@ -113,6 +114,21 @@ describe("Five Bundled Looks (Fable §4.1)", () => {
         }
       }
     }
+  });
+
+  it("every palette's own ink holds AA on its surfaces before any clamp: the Look is drawn as designed, not rescued", () => {
+    for (const palette of PALETTE_NAMES) {
+      for (const appearance of ["light", "dark"] as const) {
+        const d = derive({ look: PALETTE_NEARER[palette], palette, appearance, accent: "terracotta", clamp: false });
+        const failures = auditContrast(d).filter((c) => /^ink/.test(c.name) && !c.pass);
+        expect(failures, `${palette}/${appearance}`).toEqual([]);
+      }
+    }
+  });
+
+  it("a dial change here keeps a known palette", () => {
+    expect(withTodays(bundledLookRecord("studio")).palette).toBe("studio");
+    expect(withAccent(bundledLookRecord("gallery"), "sage").palette).toBe("gallery");
   });
 
   it("keeps Paper and existing Ink records byte-for-byte identical to the baseline fixture", () => {
@@ -223,6 +239,15 @@ describe("palette older-app compatibility (Fable §§4.1 & 11)", () => {
     const switchedToInk = olderAppWithTodays(galleryRec, { look: "ink" });
     expect(fromV1(switchedToInk).look).toBe("ink");
     expect(fromV1(switchedToInk).palette).toBeUndefined();
+  });
+
+  it("a palette a later version names, which this one doesn't know, survives a dial change here", () => {
+    const later = { look: "ink", palette: "terminal", accent: "slate" };
+    expect(fromV1(later).palette).toBeUndefined(); // drawn as plain Ink here
+    expect(withTodays(later).palette).toBe("terminal"); // and kept for the app that knows it
+    expect(withAccent(later, "sage").palette).toBe("terminal");
+    expect(withTodays({ look: "ink", palette: 42 }).palette).toBeUndefined();
+    expect(withTodays({ look: "ink", palette: "url(x)" }).palette).toBeUndefined();
   });
 
   it("withLook clears palette, and resolveTheme handles setup palette overlays cleanly", () => {

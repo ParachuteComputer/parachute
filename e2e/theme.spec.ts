@@ -103,9 +103,9 @@ test("Settings → Look exposes 6 semantic dials, live kit parts preview, and Da
   await expect(look.locator(".look-aa-badge")).toContainText("AA ·");
 
   // Corners dial: Sharp -> 4px, Soft -> 10px
-  await look.getByRole("radio", { name: "Sharp" }).click();
+  await look.getByRole("radiogroup", { name: "Corners" }).getByRole("radio", { name: "Sharp" }).click();
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--radius-control").trim())).toBe("4px");
-  await look.getByRole("radio", { name: "Soft" }).click();
+  await look.getByRole("radiogroup", { name: "Corners" }).getByRole("radio", { name: "Soft" }).click();
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--radius-control").trim())).toBe("10px");
 
   // Accent: a preset, then a custom colour, each written to the theme note once

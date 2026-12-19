@@ -25,13 +25,21 @@ function makeFakeVault(initial: Note[] = []) {
   let seq = 1;
   const writes: { op: "create" | "update"; id: string; path?: string; metadata?: Record<string, unknown> }[] = [];
 
+  let failThemeWrite = false;
   const client: LookVaultClient = {
+    async getNote(idOrPath) {
+      const n = notes.get(idOrPath) ?? [...notes.values()].find((x) => x.path === idOrPath);
+      if (!n) throw Object.assign(new Error("Not found"), { status: 404 });
+      return structuredClone(n);
+    },
     async queryNotes({ tag }) {
       return [...notes.values()]
         .filter((n) => Array.isArray(n.tags) && n.tags.includes(tag))
         .map((n) => structuredClone(n));
     },
     async createNote(input) {
+      if ([...notes.values()].some((n) => n.path === input.path)) throw new Error(`Conflict: ${input.path} exists`);
+      if (failThemeWrite && input.path === THEME_PATH) throw new Error("offline");
       const id = `n-${seq++}`;
       const note: Note = {
         id,
@@ -49,6 +57,7 @@ function makeFakeVault(initial: Note[] = []) {
     async updateNote(id, input) {
       const cur = notes.get(id);
       if (!cur) throw new Error(`Not found: ${id}`);
+      if (failThemeWrite && cur.path === THEME_PATH) throw new Error("Conflict: stale if_updated_at");
       const curUpdated = (cur as { updatedAt?: string }).updatedAt;
       if (input.if_updated_at && curUpdated && input.if_updated_at !== curUpdated) {
         throw new Error("Conflict: stale if_updated_at");
@@ -56,7 +65,7 @@ function makeFakeVault(initial: Note[] = []) {
       const next: Note = {
         ...cur,
         ...(input.content !== undefined ? { content: input.content } : {}),
-        ...(input.tags !== undefined ? { tags: [...input.tags] } : {}),
+        ...(input.tags !== undefined ? { tags: [...(cur.tags ?? []).filter((t) => !input.tags!.remove?.includes(t)), ...(input.tags.add ?? []).filter((t) => !(cur.tags ?? []).includes(t))] } : {}),
         ...(input.metadata !== undefined ? { metadata: structuredClone(input.metadata) } : {}),
         updatedAt: `2026-12-19T12:01:0${seq++}Z`,
       } as Note;
@@ -66,7 +75,7 @@ function makeFakeVault(initial: Note[] = []) {
     },
   };
 
-  return { client, notes, writes };
+  return { client, notes, writes, failThemeWrites: () => { failThemeWrite = true; } };
 }
 
 const mkNote = (overrides: Partial<Note> & { id: string }): Note => ({
@@ -227,5 +236,36 @@ describe("Keep writes Parachute/Theme + saves Parachute/Looks/Previous for exact
       ["create", PREVIOUS_LOOK_PATH],
       ["create", THEME_PATH],
     ]);
+  });
+
+  it("finds a Previous written by path without the tag, and updates it rather than making a second", async () => {
+    const { client, writes, notes } = makeFakeVault([
+      mkNote({ id: "theme-1", path: THEME_PATH, tags: [THEME_TAG], metadata: { theme: recordOf(DEFAULT_THEME) }, updatedAt: "2026-12-19T08:00:00Z" }),
+      mkNote({ id: "prev-1", path: PREVIOUS_LOOK_PATH, tags: [], metadata: { theme: bundledLookRecord("ink") }, updatedAt: "2026-12-19T08:00:00Z" }),
+    ]);
+    await keepLookOnClient(client, bundledLookRecord("studio"));
+    expect(writes.map((w) => [w.op, w.id])).toEqual([["update", "prev-1"], ["update", "theme-1"]]);
+    expect(notes.get("prev-1")!.tags).toEqual([LOOK_TAG]);
+  });
+
+  it("a theme write that fails puts the old Previous back, so the look it held is not lost", async () => {
+    const older = bundledLookRecord("gallery");
+    const { client, notes, failThemeWrites } = makeFakeVault([
+      mkNote({ id: "theme-1", path: THEME_PATH, tags: [THEME_TAG], metadata: { theme: recordOf(DEFAULT_THEME) }, updatedAt: "2026-12-19T08:00:00Z" }),
+      mkNote({ id: "prev-1", path: PREVIOUS_LOOK_PATH, tags: [LOOK_TAG], metadata: { theme: older }, updatedAt: "2026-12-19T08:00:00Z" }),
+    ]);
+    failThemeWrites();
+    await expect(keepLookOnClient(client, bundledLookRecord("studio"))).rejects.toThrow();
+    expect(rawThemeFromNote(notes.get("prev-1")!)).toEqual(older);
+    expect(rawThemeFromNote(notes.get("theme-1")!)).toEqual(recordOf(DEFAULT_THEME));
+  });
+
+  it("finds a tagged Previous saved in another case or with an extension, rather than making a second", async () => {
+    const { client, writes } = makeFakeVault([
+      mkNote({ id: "theme-1", path: THEME_PATH, tags: [THEME_TAG], metadata: { theme: recordOf(DEFAULT_THEME) }, updatedAt: "2026-12-19T08:00:00Z" }),
+      mkNote({ id: "prev-1", path: "Parachute/Looks/previous.md", tags: [LOOK_TAG], metadata: { theme: bundledLookRecord("ink") }, updatedAt: "2026-12-19T08:00:00Z" }),
+    ]);
+    await keepLookOnClient(client, bundledLookRecord("studio"));
+    expect(writes.map((w) => [w.op, w.id])).toEqual([["update", "prev-1"], ["update", "theme-1"]]);
   });
 });

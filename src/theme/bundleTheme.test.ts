@@ -31,6 +31,7 @@ import {
   applyToDocument,
   effectiveThemeNow,
   endPreview,
+  keepPreview,
   previewNow,
   safeTokensNow,
   setPreviewShowing,
@@ -379,6 +380,35 @@ describe("theme resolution precedence & device overrides", () => {
     expect(st.getPropertyValue("--sans")).toBe(DEFAULT_THEME.fonts.sans);
     expect(st.getPropertyValue("--texture")).toBe("none");
     expect(st.getPropertyValue("--ground-image")).toBe("none");
+  });
+
+  it("Keep ends the preview it kept, but not a newer one started while it wrote (T-1256 Slice 3)", async () => {
+    seedHome({ personalTheme: { look: "paper" } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const written: string[] = [];
+    const client = {
+      getNote: async () => { throw Object.assign(new Error("Not found"), { status: 404 }); },
+      queryNotes: async () => [],
+      createNote: async (input: { path: string }) => { written.push(input.path); await gate; return { id: input.path, path: input.path } as never; },
+      updateNote: async () => ({}) as never,
+    };
+    startPreview({ name: "Studio", raw: { look: "ink", palette: "studio" }, source: "bundled" });
+    const keeping = keepPreview(client);
+    await Promise.resolve();
+    startPreview({ name: "Gallery", raw: { look: "paper", palette: "gallery" }, source: "bundled" });
+    release();
+    await keeping;
+    expect(written).toEqual(["Parachute/Looks/Previous", "Parachute/Theme"]);
+    expect(previewNow()?.name).toBe("Gallery");
+
+    // a flip to Mine and back while Keep writes is still the same preview: Keep ends it
+    const keeping2 = keepPreview(client);
+    await Promise.resolve();
+    setPreviewShowing("mine");
+    setPreviewShowing("preview");
+    await keeping2;
+    expect(previewNow()).toBeNull();
   });
 
   it("non-destructive preview: applies across the document with zero storage writes, flips Mine|Preview, shields safety surfaces, and resets on reload (T-1256 Slice 3)", () => {
