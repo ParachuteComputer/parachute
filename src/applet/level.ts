@@ -6,7 +6,7 @@
 /** This build's level. Raise it by one when the kit gains a part (kits/partLevel.ts PART_LEVEL), a provided import
  *  (code.ts PROVIDED_IMPORTS: YAML_LEVEL), or a record gains a field older builds can't do without, and give that
  *  part or field this number. */
-export const APP_LEVEL = 23;
+export const APP_LEVEL = 24;
 /** The level that runs an applet made of several files (imports.ts, `./name`): an older app can't load them. */
 export const FILES_LEVEL = 13;
 /** The level that gives an applet the `yaml` import (code.ts PROVIDED_IMPORTS, kits/kitFor.ts): an older app has none. */

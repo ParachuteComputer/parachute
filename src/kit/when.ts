@@ -11,6 +11,10 @@
 //   when.stamp(t)   2026-11-17 09-41: a moment in a note's name, sorted as text
 //   when.path(t)    2026/11-17/09-41: the same as folders, as Journal files its entries
 //   when.ymd(t?)    2026-11-17: local YYYY-MM-DD key (defaults to today; zero UTC off-by-one)
+//   when.md(t)      Nov 17, whatever day it is (an axis, a label that mustn't turn into "Mon" near today)
+//   when.month(t)   November (November 2025 when it isn't this year)
+//   when.until(t)   now · in 5m · in 3h · then as short(): how long until (a moment past says ago())
+//   when.duration(ms)  45s · 12m · 1h 20m · 2d 3h: a length of time, from milliseconds
 //   when.parse(t)   the Date, or null
 export type Moment = Date | string | number | null | undefined;
 
@@ -102,4 +106,59 @@ function ymd(t: Moment = new Date()): string {
   return d ? `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : "";
 }
 
-export const when = Object.freeze({ time, day, date, short, full, ago, stamp, path, ymd, parse });
+/** "Nov 17": the month and day alone, whatever day it is and in any year (level 24). */
+function md(t: Moment): string { const d = parse(t); return d ? f({ month: "short", day: "numeric" }).format(d) : ""; }
+
+/** "November", or "November 2025" when it isn't this year (level 24). */
+function month(t: Moment, now = new Date()): string {
+  const d = parse(t);
+  if (!d) return "";
+  return f(d.getFullYear() === now.getFullYear() ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
+}
+
+/** How long until a moment ahead: "now", "in 5m", "in 3h" today, then as `short` (Tomorrow, Fri, Dec 24). A moment
+ *  already past says `ago` (level 24). */
+function until(t: Moment, now = new Date()): string {
+  const d = parse(t);
+  if (!d) return "";
+  const m = Math.floor((d.getTime() - now.getTime()) / 60_000);
+  if (d.getTime() < now.getTime() - 60_000) return ago(d, now);
+  if (m < 1) return "now";
+  if (m < 60) return `in ${m}m`;
+  if (daysBack(d, now) === 0) return `in ${Math.floor(m / 60)}h`;
+  return short(d, now);
+}
+
+/** A length of time from milliseconds: "45s", "12m", "1h 20m", "2d 3h" (the two largest units; "" for nothing that
+ *  is a number; a negative length is said as its size) (level 24). */
+function duration(ms: number): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+  const s = Math.round(Math.abs(ms) / 1000);
+  if (s < 60) return `${s}s`;
+  const mins = Math.round(s / 60);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60), mm = mins % 60;
+  if (h < 24) return mm ? `${h}h ${mm}m` : `${h}h`;
+  const dd = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${dd}d ${hh}h` : `${dd}d`;
+}
+
+export const when = Object.freeze({ time, day, date, short, full, ago, stamp, path, ymd, md, month, until, duration, parse });
+
+// num: numbers said one way, in the person's language (level 24). A thing that isn't a finite number gives "".
+const nf = new Map<string, Intl.NumberFormat>();
+const n = (o: Intl.NumberFormatOptions) => { const k = JSON.stringify(o); let x = nf.get(k); if (!x) { x = new Intl.NumberFormat(undefined, o); nf.set(k, x); } return x; };
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+/** 1,204 · 3.5 (at most `digits` after the point, 1 by default). */
+function count(x: number, digits = 1): string { return finite(x) ? n({ maximumFractionDigits: Math.max(0, Math.min(6, digits)) }).format(x) : ""; }
+/** 1.2K · 3.4M: a figure short enough for a tile or an axis. */
+function compact(x: number): string { return finite(x) ? n({ notation: "compact", maximumFractionDigits: 1 }).format(x) : ""; }
+/** 42% from 0.42 (a share); `digits` after the point, 0 by default. */
+function percent(x: number, digits = 0): string { return finite(x) ? n({ style: "percent", maximumFractionDigits: Math.max(0, Math.min(4, digits)) }).format(x) : ""; }
+/** $1,234.50 · €12.00: an amount in a currency (its ISO code: "USD", "EUR"); an unknown code is said as the code. */
+function money(x: number, currency: string): string {
+  if (!finite(x)) return "";
+  try { return n({ style: "currency", currency: String(currency || "").toUpperCase() }).format(x); }
+  catch { return `${count(x, 2)} ${String(currency ?? "").toUpperCase()}`.trim(); }
+}
+export const num = Object.freeze({ count, compact, percent, money });

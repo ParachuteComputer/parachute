@@ -5,7 +5,8 @@
 // (parts.css, "Figure, Tag, Meter, Row"), so it follows the person's look. A promise to applets: add with care.
 //   Figure  a figure that matters, with its name: a count, a total
 //   Tag     a status as a word in a quiet box; `wants` for the one that wants the person (never colour alone)
-//   Meter   how far along, as a bar; said in words to a screen reader; it shows, it is not a control
+//   Meter   how far along, as a bar; said in words to a screen reader; it shows, it is not a control (level 24: a tone, a
+//           limit marked on it and what is past it hatched)
 //   Row     things on one line, apart, wrapping when there is no room
 import { useId, type ReactNode } from "react";
 import type { Tone } from "./parts-v2";
@@ -13,10 +14,10 @@ import "./parts.css";
 
 /** A figure that matters, with its name (a count, a total), in a block that stands apart. Several side by side go in a
  *  `pa-grid`. `note`: a quiet line under it. */
-export function Figure({ label, value, note }: { label: ReactNode; value: ReactNode; note?: ReactNode }) {
+export function Figure({ label, value, note, plain }: { label: ReactNode; value: ReactNode; note?: ReactNode; /** no box of its own: inside a Card, a Lead or a Section (level 24) */ plain?: boolean }) {
   const id = useId();
   return (
-    <div className="pa-figure" role="group" aria-labelledby={id}>
+    <div className={plain ? "pa-figure pa-figure-plain" : "pa-figure"} role="group" aria-labelledby={id}>
       <span className="pa-figure-label" id={id}>{label}</span>
       <span className="pa-figure-value">{value}</span>
       {note !== undefined && note !== null && note !== "" && <span className="pa-figure-note">{note}</span>}
@@ -33,15 +34,32 @@ export function Tag({ wants, tone, children }: { wants?: boolean; tone?: Tone; c
 }
 
 /** How far along (3 of 5 this week), as a bar. `label` is what a screen reader says ("Stretching: 3 of 5"). It shows;
- *  it is not a control. A value past `of` draws the bar full. */
-export function Meter({ value, of, label }: { value: number; of: number; label: string }) {
+ *  it is not a control. A value past `of` draws the bar full. Level 24: `tone` colours the bar (say the status in words
+ *  too); `limit` marks a line on it (a budget inside a longer bar), and past it the bar is over: what is past the limit
+ *  is hatched and in the danger colour, never colour alone. `over` says it is over whatever the numbers. */
+export function Meter({ value, of, label, tone, limit, over }: { value: number; of: number; label: string; tone?: Tone; limit?: number; over?: boolean }) {
   const max = Number.isFinite(of) && of > 0 ? of : 0;
   const now = Number.isFinite(value) ? Math.max(0, value) : 0;
   const part = max ? Math.min(1, now / max) : 0;
+  const lim = typeof limit === "number" && Number.isFinite(limit) && limit >= 0 && max ? Math.min(1, limit / max) : null;
+  const isOver = over === true || (lim !== null && now > (limit as number));
+  // today's props alone: today's markup
+  if (!tone && lim === null && !isOver) {
+    return (
+      // with no goal there is no value to say: a screen reader hears the label alone
+      <div className="pa-meter" role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
+        <span className="pa-meter-fill" style={{ transform: `scaleX(${part})` }} />
+      </div>
+    );
+  }
+  const cls = ["pa-meter", tone && tone !== "neutral" && `pa-meter-${tone}`, (lim !== null || isOver) && "pa-meter-marked", isOver && "pa-meter-over"].filter(Boolean).join(" ");
+  // over: the fill stops at the limit and the part past it is drawn apart (hatched), so it reads without colour
+  const upTo = isOver && lim !== null ? Math.min(part, lim) : part;
   return (
-    // with no goal there is no value to say: a screen reader hears the label alone
-    <div className="pa-meter" role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
-      <span className="pa-meter-fill" style={{ transform: `scaleX(${part})` }} />
+    <div className={cls} role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
+      <span className="pa-meter-fill" style={{ transform: `scaleX(${upTo})` }} />
+      {isOver && lim !== null && part > lim && <span className="pa-meter-past" style={{ left: `${lim * 100}%`, transform: `scaleX(${part - lim})` }} />}
+      {lim !== null && <span className="pa-meter-limit" style={{ left: `${lim * 100}%` }} />}
     </div>
   );
 }

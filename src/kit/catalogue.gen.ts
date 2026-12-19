@@ -6,12 +6,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { PART_LEVEL } from "../applet/kits/partLevel.ts";
-import { CATALOGUE, GROUPS, LAYOUT, type Entry } from "./catalogue.ts";
+import { ARCHETYPES, CATALOGUE, GROUPS, LAYOUT, type Archetype, type Entry } from "./catalogue.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 export const APPLET_PATH = "applets/parts.tsx";
 export const DOCS_PATH = "docs/PARTS.md";
 export const GUIDE_PATH = "docs/WRITE-AN-APPLET.md";
+/** How the parts make a screen: the layout classes, the type roles and the archetypes' skeletons (Kit v2.5). Apart from
+ *  docs/PARTS.md, which has to fit the docs site's one result. */
+export const SCREENS_PATH = "docs/SCREENS.md";
 /** The marks the guide's parts table sits between: everything between them is made from the catalogue. */
 export const GUIDE_START = "<!-- parts table: made from src/kit/catalogue.ts by `npm run catalogue`; don't edit between the marks -->";
 export const GUIDE_END = "<!-- /parts table -->";
@@ -89,16 +92,28 @@ export const exampleName = (name: string) => (/^[A-Z]/.test(name) ? `${name}Exam
 const indent = (s: string, by: string) => s.split("\n").map((l) => (l ? by + l : l)).join("\n");
 /** The example as an applet would write it: its state, then what it draws. */
 export const shownCode = (e: Entry) => (e.setup ? `${e.setup}\n\n${e.code}` : e.code);
+/** A screen's skeleton as an applet would write it: its state, then its Page and what is in it. */
+export const shownScreen = (a: Archetype) => {
+  const attrs = [`title=${JSON.stringify(a.page.title)}`, a.page.kicker ? `kicker=${JSON.stringify(a.page.kicker)}` : "", a.page.wide ? "wide" : ""].filter(Boolean).join(" ");
+  const page = `<Page ${attrs}>\n${indent(a.code, "  ")}\n</Page>`;
+  return a.setup ? `${a.setup}\n\n${page}` : page;
+};
+/** The kit's components (they draw), as against its calls (when, toast, useSaved…): the components are PARTS.md's. */
+export const isComponent = (e: Entry) => /^[A-Z]/.test(e.name);
+/** A screen's example function in the Parts applet: `DashboardScreen`. */
+const screenName = (a: Archetype) => `${a.name.replace(/[^A-Za-z0-9]/g, "")}Screen`;
 /** The parts and calls an example names, from the kit's own names. */
 const namesIn = (code: string, names: readonly string[]) => names.filter((n) => new RegExp(`(?<![\\w.])${n}\\b`).test(code));
 
 /** applets/parts.tsx: every part with a live example, drawn by the app in its own frame like any applet. */
 export function buildApplet(shapes = kitShapes()): string {
   const live = CATALOGUE.filter((e) => e.live !== false);
-  const drawn = live.map((e) => e.code + (e.setup ?? "")).join("\n") + LAYOUT.map((l) => l.code).join("\n");
+  const drawn = live.map((e) => e.code + (e.setup ?? "")).join("\n") + LAYOUT.map((l) => l.code).join("\n") + ARCHETYPES.map((a) => a.code + (a.setup ?? "")).join("\n");
   const kitNames = [...new Set([...namesIn(drawn, Object.keys(PART_LEVEL)), "Page", "Tabs", "List", "useSaved", "ready"])].sort((a, b) => a.localeCompare(b));
   const examples = live.map((e) => `function ${exampleName(e.name)}() {\n${e.setup ? `${indent(e.setup, "  ")}\n` : ""}  return (\n    <>\n${indent(e.code, "      ")}\n    </>\n  );\n}`).join("\n\n");
   const layout = LAYOUT.map((l) => `function ${exampleName(l.name.replace(/-(\w)/g, (_m, c: string) => c.toUpperCase()))}() {\n  return (\n    <>\n${indent(l.code, "      ")}\n    </>\n  );\n}`).join("\n\n");
+  const screens = ARCHETYPES.map((a) => `function ${screenName(a)}() {\n${a.setup ? `${indent(a.setup, "  ")}\n` : ""}  return (\n    <>\n${indent(a.code, "      ")}\n    </>\n  );\n}`).join("\n\n");
+  const screenRows = ARCHETYPES.map((a) => `  { name: ${JSON.stringify(a.name)}, for: ${JSON.stringify(a.for)}, from: ${JSON.stringify(a.from)}, code: ${JSON.stringify(shownScreen(a))}, Example: ${screenName(a)} },`).join("\n");
   const propsOf = (e: Entry) => { const s = shapes[e.name]; return s ? (s.kind === "function" ? [{ name: s.signature ?? e.name, type: "", optional: false }] : s.props) : []; };
   const rows = CATALOGUE.map((e) => `  { name: ${JSON.stringify(e.name)}, group: ${JSON.stringify(e.group)}, level: ${PART_LEVEL[e.name]}, what: ${JSON.stringify(e.what)}, use: ${JSON.stringify(e.use)}, instead: ${JSON.stringify(e.instead ?? "")}, detail: ${JSON.stringify(e.detail ?? "")}, why: ${JSON.stringify(e.why ?? "")},\n    code: ${JSON.stringify(shownCode(e))},\n    props: ${JSON.stringify(propsOf(e).map((p) => [p.name + (p.optional ? "?" : ""), p.type]))},\n    Example: ${e.live === false ? "null" : exampleName(e.name)} },`).join("\n");
   const layoutRows = LAYOUT.map((l) => `  { name: ${JSON.stringify(l.name)}, what: ${JSON.stringify(l.what)}, code: ${JSON.stringify(l.code)}, Example: ${exampleName(l.name.replace(/-(\w)/g, (_m, c: string) => c.toUpperCase()))} },`).join("\n");
@@ -114,6 +129,8 @@ ${examples}
 
 ${layout}
 
+${screens}
+
 type Part = { name: string; group: string; level: number; what: string; use: string; instead: string; detail: string; why: string; code: string; props: string[][]; Example: (() => ReactNode) | null };
 const PARTS: Part[] = [
 ${rows}
@@ -121,7 +138,10 @@ ${rows}
 const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNode }[] = [
 ${layoutRows}
 ];
-const GROUPS = ${JSON.stringify(["All", ...GROUPS, "Layout"])};
+const SCREENS: { name: string; for: string; from: string; code: string; Example: () => ReactNode }[] = [
+${screenRows}
+];
+const GROUPS = ${JSON.stringify(["All", ...GROUPS, "Layout", "Screens"])};
 
 /** A component of the person's own (a record tagged \`component\` in a vault of theirs), as the app hands it in \`ready\`. */
 type Own = { id: string; name: string; glyph?: string; note?: string; vault: string; props: string[] };
@@ -194,6 +214,14 @@ export default function Parts() {
           <details><summary>The code</summary><pre>{l.code}</pre></details>
         </section>
       ))}
+      {(group === "All" || group === "Screens") && SCREENS.map((sc) => (
+        <section className="parts-part" id={\`screen-\${sc.name}\`} key={sc.name} aria-label={\`\${sc.name} screen\`}>
+          <h2>{sc.name} screen</h2>
+          <p><Words>{sc.for}</Words> <Words>{\`Built from \${sc.from}.\`}</Words></p>
+          <div className="parts-example"><sc.Example /></div>
+          <details><summary>The code</summary><pre>{sc.code}</pre></details>
+        </section>
+      ))}
     </Page>
   );
 }
@@ -207,7 +235,9 @@ export function buildTypeProbe(): string {
     const lead = [e.given, e.setup].filter(Boolean).map((l) => indent(l!, "  ")).join("\n");
     return `export function ${exampleName(e.name)}() {\n${lead ? `${lead}\n` : ""}  return (\n    <>\n${indent(e.code, "      ")}\n    </>\n  );\n}`;
   }).join("\n\n");
-  return `import { useState } from "react";\nimport { ${[...new Set([...Object.keys(PART_LEVEL), "vault"])].join(", ")} } from "parachute";\nvoid useState;\n\n${body}\n`;
+  // each screen as an applet writes it: its state, its Page and what is in it
+  const screens = ARCHETYPES.map((a) => `export function ${screenName(a)}() {\n${a.setup ? `${indent(a.setup, "  ")}\n` : ""}  return (\n${indent(shownScreen(a).slice(a.setup ? a.setup.length + 2 : 0), "    ")}\n  );\n}`).join("\n\n");
+  return `import { useState } from "react";\nimport { ${[...new Set([...Object.keys(PART_LEVEL), "vault"])].join(", ")} } from "parachute";\nvoid useState;\n\n${body}\n\n${screens}\n`;
 }
 
 /** A part as the guide's table names it: a component with its props (\`<List label? rows more? />\`, children as …), a
@@ -228,10 +258,10 @@ export function signatureOf(name: string, s: Shape | undefined): string {
 /** The guide's parts table: one row a part, its signature from the types and its finer points from the catalogue. */
 export function buildGuideTable(shapes = kitShapes()): string {
   const cell = (t: string) => t.replace(/\|/g, "\\|").replace(/\n/g, " ");
-  const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
+  const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g && isComponent(x)).map((x) => x.name)));
   return ["| Part | What it draws |", "|---|---|",
-    ...CATALOGUE.map((e) => `| \`${signatureOf(e.name, shapes[e.name])}\` | ${cell(e.detail ?? e.what)} ([example](PARTS.md#${at[e.name]})) |`),
-    `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout helpers on the theme's rhythm: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. |`,
+    ...CATALOGUE.map((e) => `| \`${signatureOf(e.name, shapes[e.name])}\` | ${cell(e.detail ?? e.what)}${isComponent(e) ? ` ([example](PARTS.md#${at[e.name]}))` : ""} |`),
+    `| ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")} (class names) | Layout helpers on the theme's rhythm: ${LAYOUT.map((l) => `\`${l.name}\`, ${cell(l.what.charAt(0).toLowerCase() + l.what.slice(1).replace(/\.$/, ""))}`).join("; ")}. Each with an example, and five screens built from the parts: [SCREENS.md](SCREENS.md). |`,
   ].join("\n");
 }
 
@@ -249,10 +279,15 @@ function anchors(names: readonly string[]): Record<string, string> {
   return out;
 }
 
-/** docs/PARTS.md: the same catalogue as one page of markdown, for a person, the docs site and an AI. */
+/** docs/PARTS.md: the kit's components as one page of markdown, for a person, the docs site and an AI. Its calls (`when`,
+ *  `num`, `toast`, `useSaved`…) are in the guide's parts table, with their finer points, and in the Parts applet; the
+ *  layout classes and whole screens are docs/SCREENS.md. The page has to fit the docs site's one result. */
 export function buildDocs(shapes = kitShapes()): string {
   // in the order the headings come: by group
-  const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
+  const parts = CATALOGUE.filter(isComponent);
+  const calls = CATALOGUE.filter((e) => !isComponent(e));
+  const at = anchors(GROUPS.flatMap((g) => parts.filter((x) => x.group === g).map((x) => x.name)));
+  const groups = GROUPS.filter((g) => parts.some((e) => e.group === g));
   const out: string[] = [
     "# The parts",
     "",
@@ -260,27 +295,28 @@ export function buildDocs(shapes = kitShapes()): string {
     "",
     "Every part an applet draws with, from `\"parachute\"`: what it is, when to use it, what instead, its props and an",
     "example. Built from these, an applet looks like the rest of Parachute, in the person's look, light, dark and Daylight,",
-    "on a phone and a computer. A layout of your own uses the [theme's tokens](THEME.md).",
+    "on a phone and a computer. How they make a whole screen (layout, type roles, five screens to start from):",
+    "[SCREENS.md](SCREENS.md). A layout of your own uses the [theme's tokens](THEME.md).",
     "",
-        "- **Live:** most examples are drawn in your own look at Applets › Parts. **How an applet is made**, and each part's",
+    "- **Live:** most examples are drawn in your own look at Applets › Parts. **How an applet is made**, and each part's",
     "  finer points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
     "- **Level N** beside a part: not in older apps; fall back, or set `\"needs\": N` ([Older apps](WRITE-AN-APPLET.md)).",
     "",
     "## Find a part",
     "",
     // by group, by name: what each is says under its heading (the page has to fit the docs site's one result)
-    ...GROUPS.map((g) => `- **${g}:** ${CATALOGUE.filter((e) => e.group === g).map((e) => `[\`${e.name}\`](#${at[e.name]})`).join(", ")}`),
-    `- **Layout:** ${LAYOUT.map((l) => `[\`${l.name}\`](#${l.name})`).join(", ")}`,
+    ...groups.map((g) => `- **${g}:** ${parts.filter((e) => e.group === g).map((e) => `[\`${e.name}\`](#${at[e.name]})`).join(", ")}`),
+    `- **Calls** (in [the guide's table](WRITE-AN-APPLET.md#the-parts)): ${calls.map((e) => `\`${e.name}\``).join(", ")}`,
+    `- **Layout** ([SCREENS.md](SCREENS.md)): ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")}`,
     "",
   ];
-  for (const g of GROUPS) {
+  for (const g of groups) {
     out.push(`## ${g}`, "");
-    for (const e of CATALOGUE.filter((x) => x.group === g)) {
+    for (const e of parts.filter((x) => x.group === g)) {
       const s = shapes[e.name];
       const level = PART_LEVEL[e.name];
       out.push(`### ${e.name}`, "", `${e.what}${level > 1 ? ` *(level ${level})*` : ""}`, `**When.** ${e.use}${e.instead ? ` **Instead.** ${e.instead}` : ""}`, "");
       out.push("```tsx", shownCode(e), "```", "");
-      if (e.live === false) out.push(`Not drawn in Parts: ${e.why}.`, "");
       if (s?.kind === "function") out.push("```ts", s.signature ?? e.name, "```", "");
       else if (s?.props.length) {
         const heading = s.kind === "component" ? "Props" : "Calls";
@@ -290,8 +326,6 @@ export function buildDocs(shapes = kitShapes()): string {
       }
     }
   }
-  out.push("## Layout", "", "Class names that lay parts out, on the theme's spacing.", "");
-  for (const l of LAYOUT) out.push(`### ${l.name}`, "", l.what, "", "```tsx", l.code, "```", "");
   out.push(
     "## Plain HTML",
     "",
@@ -311,5 +345,33 @@ export function buildDocs(shapes = kitShapes()): string {
     "A newer prop is only ever added, never changed.",
     "",
   );
+  return out.join("\n");
+}
+
+/** docs/SCREENS.md: how the parts make a whole screen: the layout classes and type roles, then the archetypes, each a
+ *  skeleton to copy (Kit v2.5 §7.2). For a person, the docs site and an AI, beside docs/PARTS.md. */
+export function buildScreens(): string {
+  const slug = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const out: string[] = [
+    "# Compose a screen",
+    "",
+    "<!-- MADE FROM src/kit/catalogue.ts (LAYOUT, ARCHETYPES) by `npm run catalogue`. Don't edit this page: change the catalogue and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->",
+    "",
+    "How the [parts](PARTS.md) make a whole screen: the classes that lay them out, the type roles for markup of your own,",
+    "and five screens to start from. Why a screen is built this way: [DESIGN-RULES.md](DESIGN-RULES.md), \"Composition\".",
+    "Every class and part here is level 24: an applet that uses them says `\"needs\": 24`, or falls back.",
+    "",
+    "## Layout",
+    "",
+    "Class names that lay parts out, on the theme's spacing. Each track is `minmax(0, 1fr)`, so a table or a long word",
+    "inside never pushes the page sideways. Your own CSS for what is yours goes beside them, on the tokens.",
+    "",
+  ];
+  for (const l of LAYOUT) out.push(`### ${l.name}`, "", l.what, "", "```tsx", l.code, "```", "");
+  out.push("## Screens", "", "Pick the one closest to what the applet is for, copy it, and make it this thing: its own words, its own data,",
+    "its empty screen. Each is type-checked against the kit and drawn live at Applets › Parts › Screens.", "",
+    "| Screen | For | Built from |", "|---|---|---|",
+    ...ARCHETYPES.map((a) => `| [${a.name}](#${slug(a.name)}) | ${a.for} | ${a.from} |`), "");
+  for (const a of ARCHETYPES) out.push(`### ${a.name}`, "", `${a.for} Built from ${a.from}.`, "", "```tsx", shownScreen(a), "```", "");
   return out.join("\n");
 }

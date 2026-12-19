@@ -111,6 +111,8 @@ export function ChipGroup<T extends string>(props: {
   multiple?: false;
   /** Wrap chips across lines (default true); set false for a single horizontally scrollable row. */
   wrap?: boolean;
+  /** Show `label` above the chips, as a Choice's is (level 24); without it the label is said to a screen reader only. */
+  labelled?: boolean;
 }): ReactNode;
 export function ChipGroup<T extends string>(props: {
   label: string;
@@ -119,15 +121,18 @@ export function ChipGroup<T extends string>(props: {
   onChange: (value: T[]) => void;
   multiple: true;
   wrap?: boolean;
+  labelled?: boolean;
 }): ReactNode;
-export function ChipGroup<T extends string>({ label, options, value, onChange, multiple, wrap = true }: {
+export function ChipGroup<T extends string>({ label, options, value, onChange, multiple, wrap = true, labelled }: {
   label: string;
   options: readonly ChipOption<T>[];
   value: T | readonly T[];
   onChange: ((value: T) => void) | ((value: T[]) => void);
   multiple?: boolean;
   wrap?: boolean;
+  labelled?: boolean;
 }): ReactNode {
+  const labelId = useId();
   const selected = new Set<string>(multiple ? (Array.isArray(value) ? value : []) : [value as string]);
   const toggle = (v: T) => {
     if (multiple) {
@@ -156,8 +161,8 @@ export function ChipGroup<T extends string>({ label, options, value, onChange, m
     else if (e.key === "Home") { e.preventDefault(); go(-1, 1); }
     else if (e.key === "End") { e.preventDefault(); go(options.length, -1); }
   };
-  return (
-    <div className={`pa-chips${wrap ? " pa-chips-wrap" : ""}`} role={multiple ? "group" : "radiogroup"} aria-label={label} onKeyDown={onKeyDown}>
+  const chips = (
+    <div className={`pa-chips${wrap ? " pa-chips-wrap" : ""}`} role={multiple ? "group" : "radiogroup"} {...(labelled ? { "aria-labelledby": labelId } : { "aria-label": label })} onKeyDown={onKeyDown}>
       {options.map((o, i) => {
         const on = selected.has(o.value);
         return (
@@ -181,6 +186,9 @@ export function ChipGroup<T extends string>({ label, options, value, onChange, m
       })}
     </div>
   );
+  // today's markup unless the label is shown
+  if (!labelled) return chips;
+  return <div className="pa-chips-field"><span className="pa-chips-label" id={labelId}>{label}</span>{chips}</div>;
 }
 
 // ── Split ──

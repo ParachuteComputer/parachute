@@ -640,20 +640,29 @@ declare module "parachute" {
     /** a second, quiet button at the row's end, beside its tap ("Sort" by a capture the tap opens); `aria` is what a
      *  screen reader says for it. An app before 12-06 leaves it out: keep what it does reachable another way too */
     action?: { label: string; onPress: () => void; aria?: string };
+    /** finished: its title struck through and quiet (level 24; an older app draws it as any row) */
+    done?: boolean;
   }
   export function Page(props: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean; scroll?: boolean; start?: "first" | "last"; className?: string; children?: ReactNode }): ReactNode;
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
   export function List(props: { label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
-  export function Card(props: { title?: ReactNode; children?: ReactNode }): ReactNode;
-  /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 12). */
-  export function Figure(props: { label: ReactNode; value: ReactNode; note?: ReactNode }): ReactNode;
+  /** A block that stands apart, with a title. Level 24 adds `kicker`, `aside`, `footer`, `media` (a cover: an attachment,
+   *  or a `data:`/`blob:` picture with its size), `level`, `tone` (an edge: say the status in words too) and `onPress`
+   *  (the whole card one button, with a ›); an older app draws the title and children only. */
+  export function Card(props: { title?: ReactNode; children?: ReactNode; kicker?: ReactNode; aside?: ReactNode; footer?: ReactNode;
+    media?: { of: Attachment } | { src: string; alt: string; width: number; height: number }; level?: "sunken" | "flat" | "raised"; tone?: Tone; onPress?: () => void }): ReactNode;
+  /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 12). `plain`:
+   *  no box of its own, inside a Card or a Lead (level 24). */
+  export function Figure(props: { label: ReactNode; value: ReactNode; note?: ReactNode; plain?: boolean }): ReactNode;
   /** A status as a word in a quiet box; `tone` sets a semantic tint, `wants` marks what wants the person. Always paired with words (level 12; `tone` level 23). */
   export function Tag(props: { wants?: boolean; tone?: Tone; children?: ReactNode }): ReactNode;
-  /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 12). */
-  export function Meter(props: { value: number; of: number; label: string }): ReactNode;
+  /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 12). Level 24:
+   *  `tone`; `limit`, a mark on the bar, past which it is over (the part past it hatched); `over`, over in any case. */
+  export function Meter(props: { value: number; of: number; label: string; tone?: Tone; limit?: number; over?: boolean }): ReactNode;
   /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 12). */
   export function Row(props: { quiet?: boolean; children?: ReactNode }): ReactNode;
-  /** One of two to four, side by side, and a line under it saying what the chosen one does (level 10). */
+  /** One of two to four, side by side, and a line under it saying what the chosen one does (level 10); up to seven from
+   *  level 24 (they wrap where they don't fit). */
   export function Choice<T extends string>(props: { label: string; options: readonly { value: T; label: string; says?: ReactNode }[]; value: T; onChange: (value: T) => void; disabled?: boolean }): ReactNode;
   /** The one line that says what a tap just did, under the thing tapped; empty, it says nothing (level 10). */
   export function Said(props: { children?: ReactNode; then?: ReactNode }): ReactNode;
@@ -676,7 +685,9 @@ declare module "parachute" {
   export function Table(props: { label: string; columns: readonly TableColumn[]; rows?: readonly TableRow[]; groups?: readonly TableGroup[]; sort?: { by: string; dir: "asc" | "desc" }; onSort?: (key: string) => void; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
   export function Fields(props: { label?: string; fields: readonly FieldItem[]; onSave?: (name: string, value: unknown) => Promise<unknown> | void }): ReactNode;
   export function Drawer(props: { open: boolean; onClose: () => void; title?: ReactNode; label?: string; children?: ReactNode }): ReactNode;
-  export function Empty(props: { icon?: IconName; children?: ReactNode }): ReactNode;
+  /** What shows when there is nothing yet. Level 24: `title`, what this will become; `action`, the one thing that
+   *  starts it (an older app draws the line alone: say the way in the words too). */
+  export function Empty(props: { icon?: IconName; title?: ReactNode; action?: { label: string; onPress: () => void }; children?: ReactNode }): ReactNode;
   /** Bundled 1.5px stroke SVG icon (1.75px in Daylight; level 23). Decorative by default; give `label` when standalone. */
   export function Icon(props: { name: IconName; size?: number; strokeWidth?: number; label?: string; className?: string }): ReactNode;
   /** Compact responsive KPI strip: 2–3-up horizontally on a phone, up to 4-up on desktop (level 23). */
@@ -684,10 +695,31 @@ declare module "parachute" {
   /** Accessible toggle switch (`role="switch"`, 44px touch target; level 23). */
   export function Switch(props: { checked: boolean; onChange: (checked: boolean) => void; label?: ReactNode; says?: ReactNode; disabled?: boolean; busy?: boolean; id?: string }): ReactNode;
   /** Selectable pill/chip group for filters, tags, and type pickers (single or multi-select; level 23). */
-  export function ChipGroup<T extends string>(props: { label: string; options: readonly ChipOption<T>[]; value: T; onChange: (value: T) => void; multiple?: false; wrap?: boolean }): ReactNode;
-  export function ChipGroup<T extends string>(props: { label: string; options: readonly ChipOption<T>[]; value: readonly T[]; onChange: (value: T[]) => void; multiple: true; wrap?: boolean }): ReactNode;
+  /** `labelled`: the label shown above the chips (level 24); without it, said to a screen reader only. */
+  export function ChipGroup<T extends string>(props: { label: string; options: readonly ChipOption<T>[]; value: T; onChange: (value: T) => void; multiple?: false; wrap?: boolean; labelled?: boolean }): ReactNode;
+  export function ChipGroup<T extends string>(props: { label: string; options: readonly ChipOption<T>[]; value: readonly T[]; onChange: (value: T[]) => void; multiple: true; wrap?: boolean; labelled?: boolean }): ReactNode;
   /** Responsive master-detail container: side-by-side on desktop (>= 960px), stack + back button on phone (level 23). */
   export function Split(props: { list: ReactNode; detail?: ReactNode; open: boolean; onBack?: () => void; backLabel?: string; empty?: ReactNode; ratio?: "default" | "even"; className?: string }): ReactNode;
+  /** A titled group of the screen: an <h2> at the head size (`display`: the display face), a quiet `note`, an `aside`
+   *  (an action) at its right (level 24). */
+  export function Section(props: { title: ReactNode; note?: ReactNode; aside?: ReactNode; display?: boolean; children?: ReactNode }): ReactNode;
+  /** The one thing this screen is about: a `value` in the display face, its `title`, a `kicker`, a `note`, `actions` and a
+   *  `media` beside it, on the accent's tint or a `tone`'s; one per screen (level 24). */
+  export function Lead(props: { kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode }): ReactNode;
+  /** Something to know or to do, in the flow of the page: a tone's tint, an edge and an icon, a title, one action (level 24). */
+  export function Callout(props: { tone?: Tone; icon?: IconName; title?: ReactNode; action?: { label: string; onPress: () => void }; children?: ReactNode }): ReactNode;
+  /** A record's facts to read, label over value, one to three across (two from 640px by default; level 24). */
+  export function Facts(props: { items: readonly { label: ReactNode; value: ReactNode; icon?: IconName }[]; columns?: 1 | 2 | 3 }): ReactNode;
+  /** A line of values (oldest first), small, the last one dotted; `label` says the finding in words (level 24). */
+  export function Spark(props: { values: readonly number[]; label: string; tone?: Tone }): ReactNode;
+  /** One bar of `Bars`: its name, its value, a `tone`, and its own `limit` (marked; what is past it hatched). */
+  export interface BarItem { key?: string; label: string; value: number; tone?: Tone; limit?: number }
+  /** A few values as bars, named and with their figures: down, or `across`; `max` the full length; `format` writes each
+   *  figure; `target` a dashed line through them all, named; `label` the finding in words; `table` the figures as a table
+   *  for a screen reader (level 24). */
+  export function Bars(props: { items: readonly BarItem[]; label: string; max?: number; format?: (n: number) => string; across?: boolean; table?: boolean; target?: { value: number; label: string } }): ReactNode;
+  /** How far along as a ring (`value` of `of`), with `children` in its middle; `label` is what a screen reader says (level 24). */
+  export function Ring(props: { value: number; of: number; label: string; tone?: Tone; children?: ReactNode }): ReactNode;
   /** Tinted monogram or icon badge for Vaults, People, and Applets (level 23). */
   export function Mark(props: { icon?: IconName; text?: string; tone?: Tone; size?: "sm" | "md" | "lg"; label?: string }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;
@@ -788,13 +820,29 @@ declare module "parachute" {
     ago(t: unknown, now?: Date): string;
     stamp(t: unknown): string;
     path(t: unknown, seconds?: boolean): string;
-    parse(t: unknown): Date | null;
-  } & WhenYmd;
-  /** `when.ymd`, apart so the parts catalogue (made from `when`'s members above) is unchanged until it lists it too. */
-  export interface WhenYmd {
     /** The local day as `YYYY-MM-DD` (today when no moment is given), never the UTC one. */
     ymd(t?: unknown): string;
-  }
+    /** "Nov 17", whatever day it is: an axis, a label that mustn't become "Mon" near today (level 24). */
+    md(t: unknown): string;
+    /** "November", or "November 2025" in another year (level 24). */
+    month(t: unknown, now?: Date): string;
+    /** How long until: "now", "in 5m", "in 3h", then as `short`; a moment past says `ago` (level 24). */
+    until(t: unknown, now?: Date): string;
+    /** A length of time from milliseconds: "45s", "12m", "1h 20m", "2d 3h" (level 24). */
+    duration(ms: number): string;
+    parse(t: unknown): Date | null;
+  };
+  /** Numbers said one way, in the person's language (level 24); "" for what isn't a finite number. */
+  export const num: {
+    /** "1,204", at most `digits` (1) after the point. */
+    count(x: number, digits?: number): string;
+    /** "1.2K", "3.4M": short enough for a tile or an axis. */
+    compact(x: number): string;
+    /** "42%" from 0.42; `digits` (0) after the point. */
+    percent(x: number, digits?: number): string;
+    /** "$1,234.50" from 1234.5 and "USD": an amount in a currency, by its ISO code. */
+    money(x: number, currency: string): string;
+  };
 }
 
 /** A component from a vault (`import Events from "component:events"`): a React component, its props its own. */

@@ -5,14 +5,18 @@
 //   Days    what changed, a day at a time: a column of ink marks per day (a tally), weeks set apart, today marked
 //   List    rows under a label: a title, a line below, a word at the right, and an optional glyph or box to tick; a row may be tapped,
 //           and one that opens a page of its own says so with › (`go`)
-//   Choice  one of two to four, side by side, and a line under it saying what the one chosen does (T-476 coherence)
+//   Choice  one of two to seven, side by side, and a line under it saying what the one chosen does (T-476 coherence)
 //   Said    the one line that says what a tap just did: in ink, with a tick, under the thing tapped
-//   Card    a raised block with a title
+//   Card    a raised block with a title (level 24: a kicker, an aside, a footer, a cover, its level, a tone, one tap)
 //   Field   a line to write on, with one action (Enter does it too)
-//   Empty   what shows when there is nothing yet: a sprig and a line
+//   Empty   what shows when there is nothing yet: a sprig and a line (level 24: what it will become, and its first action)
 //   Note    in parts-note.tsx: a note's text drawn by surface-render, rich notes included (a heavier bundle)
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { AttachmentCover } from "./attachments";
+import { Button } from "./screen";
+import type { Attachment as AttachmentFile } from "../applet/files";
+import type { Tone } from "./parts-v2";
 import "./parts.css";
 
 const DAY = 86_400_000;
@@ -94,6 +98,8 @@ export type Row = {
   badge?: ReactNode;
   /** drawn bold: something new in it */
   strong?: boolean;
+  /** finished: its title struck through and quiet (a task done, a habit ticked) (level 24) */
+  done?: boolean;
   /** the one open now (aria-current) */
   current?: boolean;
   /** a line under the rest, in the coral of the next thing: what wants the person */
@@ -139,7 +145,7 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
           const data = Object.fromEntries(Object.entries(r.data ?? {}).filter(([k]) => /^[a-z][a-z0-9-]*$/.test(k)).map(([k, v]) => [`data-${k}`, v]));
           const ticks = typeof r.check === "boolean";
           const hasMark = ticks || !!r.glyph || !!r.icon;
-          const cls = ["pa-row", hasMark && "pa-has-mark", r.strong && "pa-strong", r.go && "pa-has-go"].filter(Boolean).join(" ");
+          const cls = ["pa-row", hasMark && "pa-has-mark", r.strong && "pa-strong", r.go && "pa-has-go", r.done && "pa-row-done"].filter(Boolean).join(" ");
           const inner = (
             <>
               {ticks ? (
@@ -169,9 +175,10 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
   );
 }
 
-/** One of two to four, side by side (a segment), and under it one line saying what the chosen one does, so a choice
+/** One of two to seven, side by side (a segment), and under it one line saying what the chosen one does, so a choice
  *  says what it is for before and after the tap (T-476: "changing Flowing to Still, theres no clear feedback").
- *  More than four, or long words: a List of rows with `check`. Each option is a radio to a screen reader. */
+ *  Five to seven (a 1–5 scale, the days of a week; level 24) wrap onto a second line where they don't fit. More, or
+ *  long words: a List of rows with `check`. Each option is a radio to a screen reader. */
 export function Choice<T extends string>({ label, options, value, onChange, disabled }: {
   label: string;
   options: readonly { value: T; label: string; says?: ReactNode }[];
@@ -188,7 +195,7 @@ export function Choice<T extends string>({ label, options, value, onChange, disa
   return (
     <div className="pa-choice">
       <span className="pa-choice-label" id={`${id}-l`}>{label}</span>
-      <div className="pa-seg" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={chosen?.says ? `${id}-s` : undefined}
+      <div className="pa-seg" data-many={options.length > 4 ? "" : undefined} role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={chosen?.says ? `${id}-s` : undefined}
         onKeyDown={(e) => {
           if (disabled || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
           const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: options.length - 1 }[e.key];
@@ -219,9 +226,43 @@ export function Said({ children, then }: { children?: ReactNode; then?: ReactNod
   );
 }
 
-/** A raised block with a title. */
-export function Card({ title, children }: { title?: ReactNode; children?: ReactNode }) {
-  return <section className="pa-card">{title && <h3 className="pa-card-title">{title}</h3>}{children}</section>;
+type CardMedia = { of: AttachmentFile } | { src: string; alt: string; width: number; height: number };
+/** A raised block with a title. Level 24 adds, each only drawn when given (a Card with only `title` and `children` is
+ *  drawn as it always was): `kicker` over the title, `aside` at its right, `footer` under the rest, `media` a cover at
+ *  its head (an attachment, or a `data:`/`blob:` picture with its size), `level` (`raised`, today's; `flat`, a hairline
+ *  and no fill; `sunken`, the quiet fill), `tone` (an edge in a status's colour: say the status in words too) and
+ *  `onPress`, which makes the whole card one button, with a › . */
+export function Card({ title, children, kicker, aside, footer, media, level, tone, onPress }: {
+  title?: ReactNode; children?: ReactNode; kicker?: ReactNode; aside?: ReactNode; footer?: ReactNode; media?: CardMedia;
+  level?: "sunken" | "flat" | "raised"; tone?: Tone; onPress?: () => void;
+}) {
+  const shown = (x: ReactNode) => x !== undefined && x !== null && x !== false && x !== "";
+  // today's props alone: today's markup, to the letter (an applet's own CSS may lean on it)
+  if (!shown(kicker) && !shown(aside) && !shown(footer) && !media && !level && !tone && !onPress) {
+    return <section className="pa-card">{title && <h3 className="pa-card-title">{title}</h3>}{children}</section>;
+  }
+  const cls = ["pa-card", level && level !== "raised" && `pa-card-${level}`, tone && tone !== "neutral" && `pa-card-tone pa-card-tone-${tone}`, onPress && "pa-card-press", media && "pa-card-has-media"].filter(Boolean).join(" ");
+  // a card that is a button: its title is the button (named by it), stretched over the whole card; anything else in it
+  // that takes a tap (an aside's Button) sits above that
+  const heading = onPress
+    ? <button type="button" className="pa-card-hit" onClick={onPress}>{title ?? <span className="pa-unseen">Open</span>}<svg className="pa-card-go" viewBox="0 0 8 14" width="8" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6.5 7l-5 5.5" /></svg></button>
+    : title;
+  return (
+    <section className={cls}>
+      {media && <div className="pa-card-media">{"of" in media ? <AttachmentCover of={media.of} /> : <img src={/^(?:data|blob):/i.test(media.src) ? media.src : undefined} alt={media.alt} width={media.width} height={media.height} loading="lazy" />}</div>}
+      {(shown(title) || shown(kicker) || shown(aside) || onPress) && (
+        <div className="pa-card-head">
+          <div className="pa-card-words">
+            {shown(kicker) && <p className="pa-card-kicker">{kicker}</p>}
+            {(shown(title) || onPress) && <h3 className="pa-card-title">{heading}</h3>}
+          </div>
+          {shown(aside) && <div className="pa-card-aside">{aside}</div>}
+        </div>
+      )}
+      {children}
+      {shown(footer) && <div className="pa-card-foot">{footer}</div>}
+    </section>
+  );
 }
 
 /** A line to write on, and its one action (a tap, or Enter). Keeps its own text unless `value` is given, and clears it
@@ -299,12 +340,15 @@ const sprig = (
     <rect x="81" y="45" width="7" height="6" rx="1.2" fill="currentColor" />
   </svg>
 );
-/** What shows when there is nothing yet. Give `icon` for a clean icon mark in place of the parachute sprig. */
-export function Empty({ icon, children }: { icon?: IconName; children?: ReactNode }) {
+/** What shows when there is nothing yet. Give `icon` for a clean icon mark in place of the parachute sprig. Level 24:
+ *  `title`, what this will become, over the line; `action`, the one thing that starts it (a primary button). */
+export function Empty({ icon, title, action, children }: { icon?: IconName; title?: ReactNode; action?: { label: string; onPress: () => void }; children?: ReactNode }) {
   return (
     <div className="pa-empty">
       {icon ? <span className="pa-empty-icon" aria-hidden="true"><Icon name={icon} size={28} /></span> : sprig}
+      {title !== undefined && title !== null && title !== false && title !== "" && <p className="pa-empty-title">{title}</p>}
       {children && <p>{children}</p>}
+      {action && <Button kind="primary" className="pa-empty-action" onClick={action.onPress}>{action.label}</Button>}
     </div>
   );
 }
