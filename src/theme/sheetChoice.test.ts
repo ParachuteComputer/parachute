@@ -274,16 +274,33 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(sheetChoiceNow()).toEqual({ look: "note", run: "note", ask: null });
     const leave = sheetFrameShown();
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_A));
-    leave(); // back to the list: it showed, and the app went on
-    await Promise.resolve();
+    leave(); // back to the list: the mark goes, unproven
+    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/starting|proven/);
+    restart(); // quit from the list
+    expect(sheetChoiceNow().ask).toBe(null);
+    // the app goes to the background with it drawn: proven, and not marked again
+    sheetFrameShown();
+    background();
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
     sheetFrameShown();
-    restart(); // quit straight from the applet's screen: a proven sheet isn't marked again
+    restart(); // quit straight from the applet's screen
     expect(sheetChoiceNow().ask).toBe(null);
     expect(runsSheet(SHEET_A)).toBe(true);
   });
 
-  it("a frame made again (its key changed) proves nothing; leaving its screen does", async () => {
+  it("shown, left, shown again and the app stops: the sheet is off at the next start (leaving proves nothing)", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    sheetFrameShown()(); // an applet's frame, read again or left
+    sheetFrameShown(); // shown again, and it hangs the app
+    restart();
+    expect(sheetChoiceNow().ask).toBe("stopped");
+    expect(sheetCssNow()).toBe("");
+  });
+
+  it("a frame made again (its key changed) keeps the mark; leaving its screen clears it, unproven", async () => {
     device({ raw: PAPER, sheet: SHEET_A });
     previewNoteSheet();
     await keepPreview();
@@ -297,7 +314,7 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ starting: sha256Hex(SHEET_A) });
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).proven).toBeUndefined();
     await act(async () => { view.rerender(screen(null)); });
-    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
+    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/starting|proven/);
     view.unmount();
   });
 

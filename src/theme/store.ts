@@ -70,7 +70,7 @@ import {
 } from "./lookRecords";
 import { dismissOfferedLook, readLooks } from "./lookStore";
 import { checkSheetCached, sheetSourceOf, type SheetCheck } from "./sheet";
-import { atStart, chooseSheet, declinedHere, keptHere, runningNow, sessionEnded, type SheetChoice, type SheetHere } from "./sheetChoice";
+import { atStart, chooseSheet, declinedHere, keptHere, runningNow, sessionEnded, unmarked, type SheetChoice, type SheetHere } from "./sheetChoice";
 
 export { THEME_PATH, THEME_TAG, pickThemeNote };
 export const THEME_KEY = "parachute.theme.v1";
@@ -370,8 +370,9 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
     let kept = undo("kept");
     // a sheet turned off while the Keep wrote isn't brought back
     if (kept && declined && kept.vault === declined.vault && kept.hash === declined.hash) kept = undefined;
-    // (a first-session mark is not put back: the next draw marks what runs then, if a frame shows it)
-    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect") });
+    // no old first-session mark is put back (the next draw marks what runs then), and none is left on the sheet not kept
+    const starting = now.starting && now.starting === after.kept?.hash && now.starting !== kept?.hash ? undefined : now.starting;
+    if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect"), starting });
     throw e;
   }
   // a preview started while Keep was writing is the person's newer choice: it stays
@@ -486,14 +487,14 @@ function bump() {
   listeners.forEach((f) => f());
 }
 
-/** A kept sheet running in its first session here is marked while a frame that gets it is on screen and the app is in
- *  sight, so a sheet that hangs the app is found at the next start (sheetChoice.ts). The mark goes, and the sheet is
- *  proven, when no such frame is on screen any more (the person left it, or its screen reads it again) or the app goes
- *  to the background or closes: the sheet showed, and the app went on. As the person's frame is marked (FrameArea.tsx),
- *  so quitting from a list or Settings never reads as a stop. */
+/** A kept sheet running in its first session here is marked while a frame draws it (an applet's own, Parts, the
+ *  person's frame in FrameHost.tsx) and the app is in sight, so a sheet that hangs the app is found at the next start
+ *  (sheetChoice.ts). The frames' own safeguard, reused (frameShown and frameHidden, shell/frameSource.ts): when no frame
+ *  draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list or Settings
+ *  never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off. Only the app
+ *  going to the background or closing with it drawn proves it: the session was seen through. */
 let sheetFramesShowing = 0;
-/** A frame that gets the stylesheet is on screen (an applet's own, Parts, the person's frame). Returns its leaving: once
- *  no such frame is on screen after a render, the sheet showed and the app went on. */
+/** A frame that draws the stylesheet is on screen. Returns its leaving. */
 export function sheetFrameShown(): () => void {
   sheetFramesShowing++;
   markRunningSheet();
@@ -502,8 +503,7 @@ export function sheetFrameShown(): () => void {
     if (gone) return;
     gone = true;
     sheetFramesShowing = Math.max(0, sheetFramesShowing - 1);
-    // after this render: a frame made again (its key changed) is on screen again by then, and proves nothing
-    queueMicrotask(() => { if (sheetFramesShowing === 0) sessionDone(); });
+    if (sheetFramesShowing === 0) { const here = sheetHere(); const next = unmarked(here); if (next !== here) saveSheetHere(next); }
   };
 }
 function markRunningSheet() {

@@ -109,7 +109,7 @@ describe("the line above the bar: a stylesheet this device hasn't kept", () => {
 });
 
 describe("an applet's frame and the kept sheet's first-session mark", () => {
-  it("is marked only while the frame is on screen, not while its screen is kept hidden; leaving it proves the sheet", async () => {
+  it("is marked only while the frame is on screen, not while its screen is kept hidden; leaving it clears the mark", async () => {
     const { default: AppletFrame } = await import("../applet/frame");
     const { createRouter } = await import("../applet/router");
     const { SHEET_KEY, previewNoteSheet } = await import("../theme/store");
@@ -123,8 +123,7 @@ describe("an applet's frame and the kept sheet's first-session mark", () => {
     view.rerender(frame(true));
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeTruthy();
     view.unmount();
-    await act(async () => {});
-    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).proven).toBeTruthy();
+    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/starting|proven/);
   });
 });
 

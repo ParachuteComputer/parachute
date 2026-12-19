@@ -73,7 +73,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const sheetRef = useRef(!!opts.sheet);
   sheetRef.current = !!opts.sheet;
   // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
-  const sheetShown = !!opts.sheet && opts.shown !== false;
+  const sheetShown = !!opts.sheet && opts.shown !== false && !stopped;
   useEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
   useEffect(() => {

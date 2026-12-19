@@ -102,6 +102,11 @@ export const atStart = (here: SheetHere): SheetHere =>
 export const runningNow = (here: SheetHere, hash: string): SheetHere =>
   here.proven === hash || here.starting === hash ? here : { ...here, starting: hash };
 
+/** No frame shows the sheet any more (left, read again, hidden behind another screen): the mark goes, unproven; the next
+ *  frame that shows it marks it again. */
+export const unmarked = (here: SheetHere): SheetHere =>
+  here.starting ? { ...here, starting: undefined } : here;
+
 /** The session went to the background, or closed, with the sheet showing: it has seen a session through. */
 export const sessionEnded = (here: SheetHere): SheetHere =>
   here.starting ? { ...here, starting: undefined, proven: here.starting } : here;
