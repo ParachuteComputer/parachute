@@ -265,8 +265,9 @@ describe("a record with every material set", () => {
       ["light", ["#ff0000", "#00ffff"]], ["light", ["#ff00ff", "#00ff00"]], ["light", ["#e0a0ff", "#a0ffa0"]], ["dark", ["#0000ff", "#ffff00"]],
       ["light", ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff"]],
     ] as const;
-    for (const [scheme, stops] of cases) {
-      const d = deriveFromTheme(withMaterials({ ground: `linear-gradient(${stops.join(", ")})`, texture: "dots", textureStrength: 0.12 }, { scheme }), false);
+    // with no texture the inks are clamped to the plain ground, so the gradient alone has to make room
+    for (const [scheme, stops] of cases) for (const textured of [false, true]) {
+      const d = deriveFromTheme(withMaterials({ ground: `linear-gradient(${stops.join(", ")})`, ...(textured ? { texture: "dots", textureStrength: 0.12 } : {}) }, { scheme }), false);
       const drawn = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
       expect(drawn, d.groundImage).toHaveLength(stops.length);
       // as the browser draws it: every stop, and 16 points between each two, in sRGB

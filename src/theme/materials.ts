@@ -294,14 +294,18 @@ const mix = (a: Rgb, b: Rgb, t: number): Rgb => ({ r: a.r + (b.r - a.r) * t, g: 
 const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const luminance = (c: Rgb) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
 
-/** Does everything drawn on the ground read on `c`? */
-export function readsOn(c: Rgb, r: GroundReaders): boolean {
-  if (r.mark && !readsOn(compositeOver(r.mark.rgb, r.mark.alpha, c), { ...r, mark: undefined })) return false;
+/** Does everything drawn on the ground read on `c`, with `slack` to spare? */
+export function readsOn(c: Rgb, r: GroundReaders, slack = 0): boolean {
+  if (r.mark && !readsOn(compositeOver(r.mark.rgb, r.mark.alpha, c), { ...r, mark: undefined }, slack)) return false;
   const q = quantizeRgb(c);
-  return r.inks.every((i) => contrastRatio(i, q) >= 4.5)
-    && r.subtle.every((i) => contrastRatio(i, q) >= 3)
-    && r.lines.every((l) => contrastRatio(quantizeRgb(compositeOver(l.rgb, l.alpha, q)), q) >= 3);
+  return r.inks.every((i) => contrastRatio(i, q) >= 4.5 + slack)
+    && r.subtle.every((i) => contrastRatio(i, q) >= 3 + slack)
+    && r.lines.every((l) => contrastRatio(quantizeRgb(compositeOver(l.rgb, l.alpha, q)), q) >= 3 + slack);
 }
+
+/** What the gradient keeps to spare: the browser rounds each colour it blends to 8 bits a channel, and a border's
+ *  colour over it too, which moves a ratio near the line by up to about 0.01 either way. */
+const ROUNDING = 0.03;
 
 /** The colours a gradient draws that are hardest to read on: its stops, and between each two the one nearest the
  *  inks. The browser blends stops in sRGB as written; along such a blend luminance is convex, so on a light ground
@@ -323,7 +327,8 @@ export function hardestOf(stops: readonly Rgb[], groundIsDark: boolean): Rgb[] {
 
 /** The ground's gradient clamped so all it carries reads on every stop and everywhere between two (a blend of two
  *  hues can be darker than either). A see-through stop is drawn over the ground, as a see-through `bg` is. Where
- *  clamping the stops alone leaves a blend short, they are pushed further, step by step; failing that, the gradient is
+ *  clamping the stops alone leaves a blend short, they are pushed further, step by step (each colour is held a little
+ *  past the line, for the browser's rounding); failing that, the gradient is
  *  the plain ground, which the inks were clamped to. Stops come back as #rrggbb. */
 export function clampedGround(g: Gradient, ground: Rgb, r: GroundReaders, groundIsDark: boolean): { css: string; hardest: Rgb[] } {
   const dir = groundIsDark ? "darker" : "lighter";
@@ -340,7 +345,7 @@ export function clampedGround(g: Gradient, ground: Rgb, r: GroundReaders, ground
   for (let margin = 0; margin <= 4; margin += 0.25) {
     const stops = clampAt(margin);
     const hardest = hardestOf(stops, groundIsDark);
-    if (hardest.every((c) => readsOn(c, r))) return { css: gradientCss({ ...g, stops: stops.map(rgbToHex) }), hardest };
+    if (hardest.every((c) => readsOn(c, r, ROUNDING))) return { css: gradientCss({ ...g, stops: stops.map(rgbToHex) }), hardest };
   }
   const plain = quantizeRgb(ground);
   return { css: gradientCss({ ...g, stops: seeds.map(() => rgbToHex(plain)) }), hardest: [plain] };
