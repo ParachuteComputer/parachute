@@ -131,8 +131,10 @@ const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s 
 function dayNumber(x: string | number): number | null {
   const m = typeof x === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(x) : null;
   if (!m) return null;
-  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]), d = new Date(t);
-  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? t / 86_400_000 : null;
+  // (setUTCFullYear, as Date.UTC reads the years 0 to 99 as 1900 to 1999)
+  const d = new Date(0);
+  d.setUTCFullYear(+m[1], +m[2] - 1, +m[3]);
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? d.getTime() / 86_400_000 : null;
 }
 
 /** Word x in order. The author's `order` first, then each series' order in turn, as far as it doesn't go against
@@ -205,9 +207,9 @@ function wordOrder(lists: readonly (readonly (string | number)[])[], order: read
 
 /** Up to four series over time (or any order), as lines: `series` is `[{ name, points: [{ x, y }], tone? }]`, oldest
  *  first. The first and last x are named under it, the lowest and highest y beside it (`format` writes a figure), and
- *  each line is named at its end. Numbers and dates ("2026-12-19") are on a scale; word x keep each series' order,
- *  and `order` gives it where they can't (one series has Mon, another Tue), winning over any series, as an earlier
- *  series wins over a later one, where they disagree. `area` shades under each line; `target` draws a dashed line across, named under it. `label` says
+ *  each line is named at its end. Numbers and dates ("2026-12-19") are on a scale, in their own order; word x keep
+ *  each series' order, and `order` (for words only) gives it where they can't (one series has Mon, another Tue),
+ *  winning over any series, as an earlier series wins over a later one, where they disagree. `area` shades under each line; `target` draws a dashed line across, named under it. `label` says
  *  the finding in words; `table` adds the figures as a table for a screen reader (level 25). */
 export function Trend({ series, label, area, format, table, target, order }: {
   series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean;

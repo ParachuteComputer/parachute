@@ -307,7 +307,9 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
   // on to something else (another control, or a click anywhere).
   const wantFocus = useRef<{ from: string; to: string; day: string; source: string } | null>(null);
   useLetGoOnPointer(wantFocus);
-  // (the window left: the next focus may be it coming back)
+  // (the window left: the next focus may be it coming back. A focus put back on the very day the walk left, after the
+  //  window was away, is taken as that, however it came: a screen reader's cursor back into an applet's frame onto
+  //  that day looks the same, and keeps the walk)
   const away = useRef(false);
   useEffect(() => {
     const gone = () => { away.current = true; };
@@ -339,6 +341,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
     if (!onMonth) return;
     onMonth(there);
     wantFocus.current = { from: prefix, to: there, day, source: dayOf(from) };
+    away.current = false;
     setFocus(day);
   };
   const keys = (e: KeyboardEvent) => {

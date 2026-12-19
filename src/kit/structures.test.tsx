@@ -166,6 +166,12 @@ describe("Trend", () => {
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["2026-12-01", "2026-12-02", "2026-12-10", "2026-12-11"]);
     const first = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
     expect(first, "Dec 1 at the start, Dec 10 nine tenths along").toEqual([0, 90]);
+    cleanup();
+    // the years 0 to 99 are those years, not 1900 to 1999
+    const { container: old } = render(<Trend label="Long ago" series={[{ name: "A", points: [{ x: "0050-01-01", y: 1 }, { x: "1950-01-02", y: 2 }, { x: "1950-01-01", y: 3 }] }]} />);
+    const xs = old.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
+    expect(xs[0]).toBe(0);
+    expect(xs[1], "1950-01-01, far along from the year 50").toBeGreaterThan(99);
   });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
