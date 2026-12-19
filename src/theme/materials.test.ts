@@ -272,6 +272,8 @@ describe("a record with every material set", () => {
       const d = deriveFromTheme(withMaterials({ ground: `linear-gradient(${stops.join(", ")})`, ...(textured ? { texture: "dots", textureStrength: 0.12 } : {}) }, { scheme }), false);
       const drawn = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
       expect(drawn, d.groundImage).toHaveLength(stops.length);
+      // and it stays a gradient: clamped, not given up for the plain ground
+      expect(new Set(d.groundImage.match(/#[0-9a-f]{6}/g)).size, d.groundImage).toBeGreaterThan(1);
       // as the browser draws it: every stop, and 16 points between each two, in sRGB
       const along = drawn.flatMap((a, i) => (i === 0 ? [a] : Array.from({ length: 17 }, (_, j) => { const b = drawn[i - 1], t = j / 16; return { r: b.r + (a.r - b.r) * t, g: b.g + (a.g - b.g) * t, b: b.b + (a.b - b.b) * t }; })))
         .map((c) => parseColor(`#${[c.r, c.g, c.b].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`)!.rgb);
