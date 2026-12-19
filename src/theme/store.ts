@@ -162,7 +162,7 @@ export const effectiveThemeNow = (): Theme => {
   return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
 };
 
-/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, sheets, Settings escape hatch), in
+/** The built-in tokens the safety surfaces are pinned to (styles.css, the shield: cards, sheets, Settings, the lock), in
  *  the light or dark of the ground as drawn (`scheme` follows it): a dark theme, or a dark `bg` under a light scheme,
  *  gets dark safe cards, and a light one light. */
 export const safeTokensNow = (drawn: Tokens = tokensNow()): Tokens =>

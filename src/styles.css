@@ -671,6 +671,7 @@ footer.launcher-foot a { color: var(--ink-muted); }
 /* the preview pane: the person's own tokens are set on it (ThemeSettings ownStyle), so all of this is in their look */
 .look-own { padding: 10px; border: var(--divider-w) solid var(--line); border-radius: var(--radius-card); background-color: var(--ground); background-image: var(--texture), var(--ground-image); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); }
 .look-builtin { margin: 0 0 12px; }
+.look-note { margin: -6px 0 12px; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
 .look-live-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .look-live-ratios { font: 500 var(--fs-label)/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
 .look-ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }

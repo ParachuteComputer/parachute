@@ -391,7 +391,7 @@ export default function ThemeSettings() {
               { value: "lifted", label: "Lifted", says: showsHere(DEPTH_SAYS.lifted) },
             ]}
           />
-          {depth === null && <p className="look-daylight-says">Your theme note sets its own shadows. Choosing one here replaces them.</p>}
+          {depth === null && <p className="look-note">Your theme note sets its own shadows. Choosing one here replaces them.</p>}
 
           <Choice<TextureChoice>
             label="Texture"
@@ -405,7 +405,7 @@ export default function ThemeSettings() {
               { value: "dots", label: "Dots", says: showsHere(TEXTURE_SAYS.dots) },
             ]}
           />
-          {texture === "grid" && <p className="look-daylight-says">{TEXTURE_SAYS.grid} (set in your theme note)</p>}
+          {texture === "grid" && <p className="look-note">{TEXTURE_SAYS.grid} (set in your theme note)</p>}
 
           </>)}
 

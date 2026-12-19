@@ -535,8 +535,8 @@ export function resolveTheme(base: Theme, overlay?: BundleTheme | null): Theme {
   return out;
 }
 
-/** Guaranteed-contrast shell tokens (derived purely from shipped defaults with no custom color/font overrides) for
- *  inviolable safety surfaces (permission/grant cards and Settings escape hatch). */
+/** The built-in theme's tokens (no colour, font or material of a record's), for the safety surfaces: approval cards,
+ *  sheets, Settings, the idle lock, the update line, the self-test and anything marked `data-safe` (styles.css). */
 export function safeTokensOf(systemDark: boolean, daylight: boolean, hour: Hour = "midday"): Tokens {
   const safeTheme: Theme = daylight ? onScreen(DEFAULT_THEME, "daylight") : DEFAULT_THEME;
   return tokensOf(safeTheme, systemDark, hour);

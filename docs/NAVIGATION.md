@@ -312,8 +312,9 @@ On a schema-34 Parachute that doesn't declare `parachute/setup` yet (every relea
   its code changes.
 - **`theme` (optional)** gives a setup its own visual world ([THEME.md](THEME.md#bundle-themes)), validated through the
   same strict parser as `Parachute/Theme`. Resolution order: shipped default → personal `Parachute/Theme` fallback →
-  active setup's `theme` → device-local overrides (Daylight e-paper, OS `prefers-reduced-motion`). Shell safety surfaces
-  (permission/grant cards, confirmation sheets, and Settings) always preserve guaranteed contrast.
+  active setup's `theme` → device-local overrides (Daylight e-paper, OS `prefers-reduced-motion`). The shell's safety
+  surfaces (approval cards, sheets, Settings, the idle lock, the update line) are drawn in the built-in look under any
+  setup's or personal theme, fonts and materials included ([THEME.md](THEME.md#bundle-themes)).
 - **`bar` and `start`** are this setup's, and live nowhere else. A pin or an Open on start made while this setup is
   open goes to its record. A place on the bar is an applet or one of the app's own: `{"screen":
   "home"}` (Vault at your notes, or the list, by `look`), `{"screen": "connect"}`, `{"shipped": "capture"}`. An older record's `{"shipped": "connect"}` reads as the Connect screen and `{"shipped": "recorder"}` as Capture; `journal`, `notes` and `home` entries are left out.

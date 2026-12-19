@@ -1,31 +1,25 @@
-# The Parachute PIN, made whole: its own sheet, dots and keypad, Lock now (T-765 Phase 2)
+# Materials, and the safety surfaces made one rule (T-1256 Slice 2)
 
-**What is judged:** that setting a PIN is a guided two-step sheet that starts on **Numbers only** (dots and a 0–9
-keypad; a numeric keyboard where a keyboard shows) with **Letters & numbers** one tap away; that every later PIN screen
-opens the keyboard that fits the PIN kept; that under the PIN, Security says what asks for it now and whether Lock after
-is Off, beside Lock now; and that Lock now shows the lock screen at once. Look at: the Numbers only / Letters & numbers
-choice, the "Asks for this PIN" box, and each screen in Light, Dark and Daylight.
+**What is judged:** that a theme can now set corners, borders, depth, a ground gradient and texture, the type scale and
+motion times, each held to a grammar; that Settings, the idle lock, the update line, the self-test, approval cards and
+sheets stay in the built-in look under any theme (fonts included), while Settings → Look's preview alone shows yours;
+and that **Built-in look here** is one tap back from a look nobody can read. Look at: the face and corners of Settings
+against the preview pane in step 1, and the switch at the top.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core> E2E_PORT=4637 SHOTS=walkthrough/t765-phase2 npx playwright test
-e2e/levels.spec.ts e2e/approvalqueue.spec.ts --project=phone`. It starts a throwaway hub and the web build with a test
-signer that follows the same rules as the app's Rust side. Screens are 390 px wide, each as `-light`, `-dark` and
-`-daylight`. On a device: Settings → This device → Security.
+**Run it:** on a device, Settings → Look. To try a hostile look, write `Parachute/Theme` with
+`"fonts": { "sans": "Wingdings" }` and the most every material allows (docs/THEME.md "Materials"). The pictures are
+from the dev build (`npx vite`) at 1200 px, with a theme kept on the device; `e2e/theme.spec.ts` runs the same checks
+against a real hub (`PARACHUTE_CORE=<parachute-core> npx playwright test e2e/theme.spec.ts --project=phone`).
 
-1. **Security, before a PIN** (`01-security-no-pin-*.png`). *"Security says plainly what it does. Each choice is a
-   label, one line on what it means now, and the options in full width. At the foot: Parachute PIN, Not set, and Set a
-   PIN."*
-2. **Set a PIN** (`02-set-pin-step1-*.png`, `03-set-pin-step2-mismatch-*.png`). *"Set a PIN opens a sheet on Numbers only,
-   with its own keypad; Letters & numbers is one tap if I'd rather a passphrase. Six dots fill as I tap; at six it says I can go on or keep adding. Next, then the same again. A slip says
-   'Those didn't match' and clears, so I just type it again."* (From Confirm with → Parachute PIN, the same sheet is titled
-   "Set a Parachute PIN", says the PIN replaces the screen lock here, and switches to it on Save.)
-3. **The PIN in charge** (`04-security-pin-on-*.png`, `04b-security-pin-row-*.png`). *"Confirm with now says
-   Parachute PIN. Approving code says Always Parachute PIN, as a line, not a lone button. Lock now sits under Lock
-   after. The PIN row says it's set, and what asks for it now: approval cards, applet code, the lock, my key. If Lock after
-   is Off, it says so, so I know why nothing locked; Lock now tries the PIN at once."*
-4. **Any gate asks on the same sheet** (`05-pin-sheet-*.png`; over an agent's cards, `03-approval-asks-pin.png`).
-   *"Turning the lock off is less careful, so the PIN sheet says exactly that, and asks. The screen behind it, bar and
-   all, is dimmed."*
-5. **The lock screen** (`06-idle-lock-*.png`, `07-forgot-pin-*.png`). *"Lock now: Parachute is locked. A wrong PIN says
-   so under the dots, and the dots clear. Forgot your PIN takes the recovery key; this device's own unlock can't."*
-6. **Wrong tries.** *"Five wrong PINs, then a minute's wait, doubling each time after. Restarting the app or setting the
-   clock back doesn't shorten it."* (Rust tests; no screen.)
+1. **Settings under a hostile theme** (`walkthrough/t1256-slice2/01-settings-under-a-hostile-theme.png`). *"My theme
+   asks for a symbol font, 28 px corners, heavy shadows and a loud gradient. The page around shows it. Settings doesn't:
+   it's drawn in Parachute's own look, so I can always read it. Only the preview pane shows my look."*
+2. **Built-in look here** (`02-built-in-look-here.png`). *"One switch at the top. This device draws the built-in look,
+   whatever the note says, and remembers it. My theme is kept, and the preview still shows it. On the web,
+   `?look=built-in` in the address does the same."*
+3. **Depth and Texture** (`03-depth-and-texture.png`). *"Two new dials. Depth: flat, soft or lifted. Texture: none,
+   grain, linen or dots. Each writes only its own value to the theme note."*
+4. **Materials in the app** (`04-materials-in-the-shell.png`). *"With lifted depth, 20 px cards and a grain over a warm
+   gradient, the whole app takes the look: the shell, the frame and every applet. Text is clamped to read on every stop
+   of the gradient."*
+5. **In greyscale** (`05-greyscale.png`). *"In monochrome the controls still read by weight and contrast."*
