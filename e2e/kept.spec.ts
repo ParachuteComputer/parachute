@@ -60,7 +60,7 @@ test("an applet left for another screen keeps running hidden, and is the same fr
     await expect(ready).toBeVisible();
     await expect(frame(page).locator("#booted")).toHaveText(booted);
     await ready.getByRole("button", { name: "Review" }).click();
-    await expect(page.getByText("code changed since you allowed it")).toBeVisible();
+    await expect(page.getByText("was updated since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();
     await expect(frame(page).getByRole("heading", { name: "Kept, changed" })).toBeVisible();

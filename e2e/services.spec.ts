@@ -168,7 +168,7 @@ test("an applet reaches only the servers it declared, the shell signing for it; 
     await record(hubState(), "update", { id: note.id, fields: applet(services(relay.url, http.origin), "").fields, body: `${code(theirs.id, http.origin)}<!-- changed -->`, if_updated_at: cur2.updatedAt });
     await open(page);
     await reviewUpdate(page);
-    await expect(page.getByText("code changed since you allowed it")).toBeVisible();
+    await expect(page.getByText("was updated since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
 });

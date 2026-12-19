@@ -64,12 +64,17 @@
 .vlt .vlt-row-title { display: inline-flex; align-items: flex-start; gap: var(--s2); min-width: 0; }
 .vlt .vlt-row-ico { flex: none; margin-top: 0.18em; color: var(--vlt-muted); }
 .vlt .vlt-row-text { min-width: 0; }
-.vlt .np .pa-row[aria-current="true"] .vlt-row-ico { color: currentColor; }
 .vlt .np .pa-row-meta { display: block; min-width: 0; color: var(--vlt-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vlt .np .pa-row-aside { color: var(--vlt-muted); }
+.vlt .np .pa-row[aria-current="true"] :is(.vlt-row-ico, .pa-row-meta, .pa-row-aside, .pa-row-go) { color: inherit; }
+/* the selected row keeps its own fill under a pointer (and a tap's sticky hover): the kit's hover tint would sit under
+   its current ink, white on white in Daylight */
+.vlt .np .pa-row[aria-current="true"]:hover { background: var(--current-bg); }
 /* an empty vault: one column at a reading width, New note beside its name; Start here says each thing whole */
 .pa-page.vlt-empty { max-width: calc(560px + var(--pad) * 2); }
 .vlt .np .welcome .pa-row-meta { white-space: normal; overflow: visible; text-overflow: clip; text-wrap: pretty; }
+.vlt .np .welcome > p { margin: var(--s2) 0 0; }
+.vlt .np .welcome .pa-link { display: inline-flex; align-items: center; min-height: 44px; }
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
 .vlt .np > :not(.paper) { --pa-row-pad-x: 12px; }
 .vlt .np > :not(.paper) .pa-list ul { margin-inline: 0; }
@@ -293,6 +298,7 @@
 /* the list beside a note: inset pill accent bar cleanly inside the rounded row, never clipping or protruding */
 .vlt .np.pair .pa-row[aria-current="true"] { box-shadow: none; }
 .vlt .np.pair .pa-row[aria-current="true"]::before { content: ""; position: absolute; left: 4px; top: 8px; bottom: 8px; width: 3px; border-radius: var(--radius-pill); background: var(--accent); pointer-events: none; }
+:root[data-daylight="true"] .vlt .np.pair .pa-row[aria-current="true"]::before { background: var(--current-ink); }
 .vlt .np.pair .pa-row[aria-current="true"]::after { display: none; }
 @supports selector(:has(a)) {
   .vlt .np > :not(.paper) .pa-list li:has(+ li > .pa-row[aria-current="true"]) .pa-row::after { display: none; }

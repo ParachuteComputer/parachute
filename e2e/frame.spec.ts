@@ -49,7 +49,7 @@ test("a change to the frame (one MCP update) shows the card again; the version a
   await mcp(hubState(), "update-note", { id: rec.id, content: changed, if_updated_at: rec.updatedAt });
   await page.goto("/applets");
   const card = page.getByRole("region", { name: /frame asks to run/ });
-  await expect(card).toContainText("Its code changed since you allowed it");
+  await expect(card).toContainText("It was updated since you allowed it");
   await expect(card).toContainText("Can read all your vaults.");
   await expect(frameEl(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Use this version" }).click();

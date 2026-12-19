@@ -50,7 +50,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
         <Link className="secondary" to="/add">Sign in with its address</Link>
         <p className="quiet small">Your own server, an org's or a friend's: its address, then its own sign-in.</p>
       </section>
-      <p className="screen-foot quiet small">Already sign in with a Nostr key? <Link to="/key?back=%2F">Bring your key</Link></p>
+      <p className="screen-foot quiet small">Already have a personal sign-in key? <Link to="/key?back=%2F">Bring your key</Link></p>
     </main>
   );
 
@@ -58,7 +58,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
     <main className="screen">
       <Bar title="Your new key" />
       <section className="card stack">
-        <p className="lead">This is your new key's public half.</p>
+        <p className="lead">This is your new key's public half — it's safe to share.</p>
         <Npub npub={key.npub} />
         <p>A Parachute signs you in with it once its owner links it to your account. Send them this.</p>
         <button type="button" className="primary" onClick={done}>Continue</button>
@@ -71,7 +71,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
       <Bar title="Your key" back={making ? undefined : back ?? "/settings/you"} />
       <section className="card stack">
         {!making && <>
-          <p className="lead">Parachute signs you in, and talks on Buzz and Techne, with your Nostr key.</p>
+          <p className="lead">Parachute signs you in, and talks on Buzz and Techne, with your personal key.</p>
           <PairLink back={back} primary />
           <p className="quiet small">The app that holds your key (Buzz desktop, say) sends it here, encrypted end to end.</p>
         </>}

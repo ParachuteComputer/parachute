@@ -34,11 +34,11 @@ export const whereNow = (): Where => {
   return p === "android" ? "android" : p === "ios" ? "ios" : "device";
 };
 const AT: Record<Where, string> = { browser: "in a browser", android: "on Android", ios: "on an iPhone", device: "on this device" };
-const WHY: Record<Where, string> = { browser: "a browser can't switch WebRTC off for it", android: "Android's webview can't switch that off", ios: "the iPhone's webview can't switch that off", device: "this device's webview can't switch that off" };
+const WHY: Record<Where, string> = { browser: "a browser can't fully block an applet's network connections", android: "Android can't fully block an applet's network connections", ios: "an iPhone can't fully block an applet's network connections", device: "this device can't fully block an applet's network connections" };
 const At = (w: Where) => AT[w][0].toUpperCase() + AT[w].slice(1);
-export const codeChangedLine = (w: Where) => `This applet's code changed since you allowed it. ${At(w)} an applet could send what it reads to the internet, so only code you've approved runs.`;
+export const codeChangedLine = (w: Where) => `This applet was updated since you allowed it. Only the version you allow runs, since ${AT[w]} an applet could reach the internet.`;
 /** Sealed: the frame can't reach the internet, so the line says only what changed. */
-export const CODE_CHANGED_SEALED_LINE = "This applet's code changed since you allowed it. Only the version you allow runs.";
+export const CODE_CHANGED_SEALED_LINE = "This applet was updated since you allowed it. Only the version you allow runs.";
 /** The whole truth, under Show details (and on the shell's frame card). */
 export const approvedCodeLine = (w: Where) => `${At(w)} an applet could send what it reads to the internet (${WHY[w]}), so it is only as safe as its code. Allow it only if you trust it.`;
 /** The face's short form of it: after what the applet does, quiet (T-476 gptsim: the bold "allow only code you trust"

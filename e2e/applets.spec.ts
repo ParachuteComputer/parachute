@@ -110,7 +110,7 @@ test("changed code asks again (approved code only): the version allowed runs unt
     // the version allowed runs (T-625); the new one waits for Review
     await expect(frame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
     await page.getByRole("status").filter({ hasText: "A new version of Recipe box is ready" }).getByRole("button", { name: "Review" }).click();
-    await expect(page.getByText("code changed since you allowed it")).toBeVisible();
+    await expect(page.getByText("was updated since you allowed it")).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow this version" })).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {

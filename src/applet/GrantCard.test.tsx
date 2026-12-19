@@ -38,11 +38,15 @@ describe("the card's face", () => {
     expect(approvedCodeShort("browser")).toBe("Only this version runs, since in a browser an applet could still send what it reads online.");
     expect(t).not.toMatch(/Android|allow only code you trust/);
     expect(c.querySelectorAll("section > .grant-rest strong")).toHaveLength(0);
-    // the whole truth stays under Show details, with why for where it runs
-    expect(c.querySelector(".grant-details")!.textContent).toContain("In a browser an applet could send what it reads to the internet (a browser can't switch WebRTC off for it), so it is only as safe as its code. Allow it only if you trust it.");
+    // the whole truth stays under Show details, with why for where it runs (plain wording, no WebRTC/webview jargon)
+    const browserDetails = c.querySelector(".grant-details")!.textContent!;
+    expect(browserDetails).toContain("In a browser an applet could send what it reads to the internet (a browser can't fully block an applet's network connections), so it is only as safe as its code. Allow it only if you trust it.");
+    expect(browserDetails).not.toMatch(/WebRTC|webview/i);
     const phone = card({ runs: "approved-code", where: "android" });
     expect(face(phone)).toContain("since on Android an applet could still send what it reads online");
-    expect(phone.querySelector(".grant-details")!.textContent).toContain("(Android's webview can't switch that off)");
+    const phoneDetails = phone.querySelector(".grant-details")!.textContent!;
+    expect(phoneDetails).toContain("(Android can't fully block an applet's network connections)");
+    expect(phoneDetails).not.toMatch(/WebRTC|webview/i);
   });
   it("an applet that reaches servers isn't told it can't reach the internet", () => {
     const t = face(card({ grant: ROOMS }));
@@ -75,8 +79,11 @@ describe("asking again says why", () => {
     expect(c.querySelector(".grant-new")).toBeNull();
     expect(c.querySelector("button.primary")!.textContent).toBe("Allow this version");
   });
-  it("approved code only: changed code says it could reach the internet", () => {
-    expect(face(card({ runs: "approved-code", status: "updated", was: kept(RECIPES, { grantedUnder: "approved-code" }) }))).toContain(`${codeChangedLine("browser")} ${NOTHING_NEW}`);
+  it("approved code only: changed code uses calm update wording while stating it could reach the internet", () => {
+    const t = face(card({ runs: "approved-code", status: "updated", was: kept(RECIPES, { grantedUnder: "approved-code" }) }));
+    expect(t).toContain(`${codeChangedLine("browser")} ${NOTHING_NEW}`);
+    expect(codeChangedLine("android")).toBe("This applet was updated since you allowed it. Only the version you allow runs, since on Android an applet could reach the internet.");
+    expect(t).not.toMatch(/WebRTC|webview/i);
   });
   it("changed code with a line that reads otherwise: never 'no new permissions' beside a New mark", () => {
     const c = card({ status: "updated", was: kept(RECIPES, { asked: { face: ["something else"], others: [] } }) });

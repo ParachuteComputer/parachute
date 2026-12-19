@@ -13,12 +13,13 @@ import { List, type Row } from "../kit/parts";
 import { Loading } from "../kit/screen";
 import { useVaults } from "../vault/hooks";
 import { heldHubs, heldVaults } from "../shell/vaultsDeps";
+import { openLinkOut } from "../shell/device";
 import type { HeldVault, HubRow } from "../applet/modules/vaults";
 
 /** What to ask the AI, to copy: the start of a sentence the person finishes with what they want. The guide's address
  *  stays as one quiet line under it, for an AI whose hub doesn't hand it the applet recipe yet. */
 export const ASK = "Make me an applet in my Parachute app that ";
-const GUIDE = "https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md";
+export const GUIDE = "https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md";
 
 type Held = Pick<HeldVault, "key" | "name" | "mine" | "home" | "connector">;
 type Hub = Pick<HubRow, "host" | "address" | "vaults">;
@@ -88,20 +89,22 @@ export default function ConnectAI() {
       </section>
       <section className="cnx-how" aria-label="ChatGPT">
         <h2>ChatGPT</h2>
-        <p>In Settings, <b>Apps &amp; Connectors</b>: create a custom connector (an MCP server) and paste the same address. It needs a paid plan, and may need Developer mode.</p>
+        <p>In Settings, <b>Apps &amp; Connectors</b>: add a custom connector and paste the same address. ChatGPT needs a paid plan for custom connectors (some accounts ask you to turn on Developer mode in those settings first).</p>
       </section>
       <section className="cnx-how" aria-label="Gemini">
         <h2>Gemini</h2>
         <p>On gemini.google.com: under <b>Custom apps</b>, <b>Add a custom app</b> and paste the same address. It needs Keep Activity on; once added, the phone app has it too.</p>
       </section>
-      <p className="small quiet">{ones.length ? "Cursor, Claude Code and any other MCP app take the same address." : "Each address reaches that one vault only. Cursor, Claude Code and any other MCP app take the same address."}</p>
+      <p className="small quiet">{ones.length ? "Cursor, Claude Code and other AI apps that connect to your tools take the same address." : "Each address reaches that one vault only. Cursor, Claude Code and other AI apps that connect to your tools take the same address."}</p>
       <section className="cnx-how" aria-label="Then ask it for an applet">
         <h2>Then ask it for an applet</h2>
         <p>Your AI can make you an applet: a small app here that keeps what it needs in your vault. Copy this to your AI and finish the sentence:</p>
         <p className="cnx-addr">{ASK}</p>
         {canCopy && <button type="button" className="quiet-button" aria-label={copied.ask === "yes" ? "Copied what to ask" : "Copy what to ask"} onClick={() => void copy("ask", ASK)}>{copied.ask === "yes" ? "Copied" : "Copy"}</button>}
         {(copied.ask === "failed" || !canCopy) && <p className="small quiet">Press and hold the line to select it.</p>}
-        <p className="small quiet">If your AI doesn't know how, give it this too: <span className="cnx-addr">{GUIDE}</span></p>
+        <p className="small quiet">If your AI doesn't know how, give it this guide too: <a className="cnx-addr" href={GUIDE} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); void openLinkOut(GUIDE).catch(() => undefined); }}>{GUIDE}</a></p>
+        {canCopy && <button type="button" className="quiet-button" aria-label={copied.guide === "yes" ? "Copied the guide link" : "Copy the guide link"} onClick={() => void copy("guide", GUIDE)}>{copied.guide === "yes" ? "Copied" : "Copy guide link"}</button>}
+        {(copied.guide === "failed" || !canCopy) && <p className="small quiet">Press and hold the link to copy it.</p>}
       </section>
       {ones.length > 0 && single.length > 0 && (
         <section className="cnx-how" aria-label="Just one vault">
