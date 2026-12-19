@@ -234,7 +234,7 @@ export function Timeline({ label, items }: { label: string; items: readonly Time
   const groups: { date: string; day: string; key: string; list: TimelineItem[] }[] = [];
   const seen = new Map<string, number>();
   for (const it of items) {
-    const date = when.ymd(it.at);
+    const date = when.parse(it.at) ? when.ymd(it.at) : "";
     const g = groups[groups.length - 1];
     if (g && g.date === date) { g.list.push(it); continue; }
     const n = seen.get(date) ?? 0;
@@ -307,6 +307,10 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
   // on to something else (another control, or a click anywhere).
   const wantFocus = useRef<{ from: string; to: string; day: string } | null>(null);
   useLetGoOnPointer(wantFocus);
+  // (the focus gone out of the grid: let go, though nothing draws until the month does)
+  const focusLeft = (e: { relatedTarget: EventTarget | null }) => {
+    if (wantFocus.current && e.relatedTarget && !grid.current?.contains(e.relatedTarget as Node)) wantFocus.current = null;
+  };
   useEffect(() => {
     const want = wantFocus.current;
     if (!want) return;
@@ -358,7 +362,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
           </div>
         )}
       </div>
-      <div className="pa-month-grid" role="grid" aria-labelledby={`${id}-t`} ref={grid} onKeyDown={keys}>
+      <div className="pa-month-grid" role="grid" aria-labelledby={`${id}-t`} ref={grid} onKeyDown={keys} onBlurCapture={focusLeft}>
         <div className="pa-month-row" role="row">
           {WEEK.map((w) => <span key={w} className="pa-month-dow" role="columnheader" aria-label={w}><span aria-hidden="true">{w[0]}</span></span>)}
         </div>

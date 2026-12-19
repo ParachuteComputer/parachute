@@ -418,7 +418,7 @@ Up to four lines over time, each its own dash and end mark, named at its end. *(
 ]} />
 ```
 
-**Props.** `series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string }`
+**Props.** `series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[]`
 
 ## Taking words
 

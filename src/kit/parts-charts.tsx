@@ -127,37 +127,47 @@ const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
+/** Word x in order: every series' own order kept, and where none says which of two comes first, the one met first.
+ *  `order` (the author's) comes before them all. Where the series disagree, the one met first wins. */
+function wordOrder(lists: readonly (readonly (string | number)[])[]): (string | number)[] {
+  const rank = new Map<string | number, number>(), after = new Map<string | number, Set<string | number>>(), before = new Map<string | number, number>();
+  for (const list of lists) {
+    for (const x of list) if (!rank.has(x)) { rank.set(x, rank.size); after.set(x, new Set()); before.set(x, 0); }
+    for (let k = 1; k < list.length; k++) {
+      const a = list[k - 1], b = list[k];
+      if (a !== b && !after.get(a)!.has(b)) { after.get(a)!.add(b); before.set(b, before.get(b)! + 1); }
+    }
+  }
+  const left = [...rank.keys()], out: (string | number)[] = [];
+  while (left.length) {
+    // the first met of those with nothing left before them; if the series go round in a circle, the first met of all
+    const free = left.filter((x) => before.get(x) === 0);
+    const x = (free.length ? free : left).reduce((a, b) => (rank.get(b)! < rank.get(a)! ? b : a));
+    left.splice(left.indexOf(x), 1);
+    out.push(x);
+    for (const y of after.get(x)!) before.set(y, before.get(y)! - 1);
+  }
+  return out;
+}
+
 /** Up to four series over time (or any order), as lines: `series` is `[{ name, points: [{ x, y }], tone? }]`, oldest
  *  first. The first and last x are named under it, the lowest and highest y beside it (`format` writes a figure), and
- *  each line is named at its end. `area` shades under each line; `target` draws a dashed line across, named under it.
- *  `label` says the finding in words; `table` adds the figures as a table for a screen reader (level 25). */
-export function Trend({ series, label, area, format, table, target }: {
+ *  each line is named at its end. Word x keep each series' order; `order` gives it where they can't (one series has
+ *  Mon, another Tue). `area` shades under each line; `target` draws a dashed line across, named under it. `label` says
+ *  the finding in words; `table` adds the figures as a table for a screen reader (level 25). */
+export function Trend({ series, label, area, format, table, target, order }: {
   series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean;
-  target?: { value: number; label: string };
+  target?: { value: number; label: string }; order?: readonly string[];
 }) {
   const id = useId();
   const say = (n: number) => (format ? format(n) : String(Math.round(n * 100) / 100));
   const lines = series.slice(0, 4).map((s) => ({ ...s, points: (s.points ?? []).filter((p) => finite(p?.y) && (typeof p.x === "string" || finite(p.x))) }));
-  // the x axis: numbers on a scale when every x is a number; else the series' orders merged: each new x placed after
-  // the one before it in its own series (so a series that starts later still lines up with the others), and those a
-  // series has before any x already placed just ahead of the first it shares (a gap filled). Words can't say more
-  // than that, so the series with the most x goes first.
-  const xs: (string | number)[] = [];
-  for (const s of lines) {
-    let prev = -1;
-    const waiting: (string | number)[] = [];
-    for (const p of s.points) {
-      const at = xs.indexOf(p.x);
-      if (at >= 0) {
-        if (waiting.length) { xs.splice(at, 0, ...waiting); prev = at + waiting.length; waiting.length = 0; }
-        else prev = at;
-      } else if (prev >= 0) xs.splice(++prev, 0, p.x);
-      else if (!waiting.includes(p.x)) waiting.push(p.x);
-    }
-    xs.push(...waiting);
-  }
-  const numeric = xs.length > 0 && xs.every((x) => typeof x === "number");
-  if (numeric) xs.sort((a, b) => (a as number) - (b as number));
+  // the x axis: numbers on a scale when every x is a number; else words in the series' order (and `order`'s)
+  const seen = new Set(lines.flatMap((s) => s.points.map((p) => p.x)));
+  const numeric = seen.size > 0 && [...seen].every((x) => typeof x === "number");
+  const xs: (string | number)[] = numeric
+    ? [...seen].sort((a, b) => (a as number) - (b as number))
+    : wordOrder([(order ?? []).filter((x) => seen.has(x)), ...lines.map((s) => s.points.map((p) => p.x))]);
   const x0 = numeric ? (xs[0] as number) : 0, x1 = numeric ? (xs[xs.length - 1] as number) : Math.max(0, xs.length - 1);
   const xAt = (x: string | number) => {
     const v = numeric ? (x as number) : xs.indexOf(x);

@@ -120,6 +120,24 @@ describe("Trend", () => {
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed"]);
     expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
   });
+  it("words on x the series can't order (one has Tue, another Mon) take `order`; series that disagree still draw", () => {
+    const series = [
+      { name: "Me", points: [{ x: "Tue", y: 3 }, { x: "Wed", y: 4 }, { x: "Thu", y: 4 }] },
+      { name: "You", points: [{ x: "Mon", y: 1 }, { x: "Wed", y: 3 }] },
+    ];
+    const rows = (c: HTMLElement) => [...c.querySelectorAll("tbody th")].map((th) => th.textContent);
+    const { container: guess } = render(<Trend label="Steps" table series={series} />);
+    expect(rows(guess), "every series' own order kept; the rest, as met").toEqual(["Tue", "Mon", "Wed", "Thu"]);
+    cleanup();
+    const { container: told } = render(<Trend label="Steps" table series={series} order={["Mon", "Tue", "Wed", "Thu", "Fri"]} />);
+    expect(rows(told), "the author's order; a word with no point is left out").toEqual(["Mon", "Tue", "Wed", "Thu"]);
+    expect(told.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Math.round(Number(p.split(",")[0])))).toEqual([33, 67, 100]);
+    cleanup();
+    const { container: round } = render(<Trend label="Steps" table series={[
+      { name: "A", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }] }, { name: "B", points: [{ x: "Tue", y: 1 }, { x: "Mon", y: 2 }] },
+    ]} />);
+    expect(rows(round)).toEqual(["Mon", "Tue"]);
+  });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
     expect(container.querySelector(".pa-trend-target")).toBeTruthy();
@@ -322,6 +340,15 @@ describe("Timeline", () => {
     expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday", "Today"]);
     expect([...document.querySelectorAll(".pa-timeline-title")].map((t) => t.textContent)).toEqual(["One", "Two", "Three"]);
   });
+  it("an item with no date is never today's", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 15, 0));
+    render(<Timeline label="Log" items={[
+      { key: "a", at: new Date(2026, 11, 19, 9), title: "Watered" },
+      { key: "b", at: undefined as unknown as string, title: "Gate" },
+    ]} />);
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "No date"]);
+  });
   it("a new day at the top, past midnight, redraws no other: a focused item keeps its focus", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 19, 23, 50));
@@ -427,6 +454,25 @@ describe("Month", () => {
     fireEvent.click(back);
     act(() => rerender(<Month label="Plans" month="2026-12" onMonth={onMonth} onSelect={() => {}} />));
     expect(document.activeElement).toBe(back);
+  });
+  it("a walk into a month drawn later is let go when the focus leaves the grid, or a month button is pressed", () => {
+    const onMonth = vi.fn();
+    const { container, rerender } = render(<><Month label="Plans" month="2026-12" onMonth={onMonth} onSelect={() => {}} /><button type="button">Elsewhere</button></>);
+    const at = (month: string) => rerender(<><Month label="Plans" month={month} onMonth={onMonth} onSelect={() => {}} /><button type="button">Elsewhere</button></>);
+    focusOn(container.querySelector('[data-day="2026-12-31"]'));
+    key("ArrowRight");
+    // the person goes elsewhere, and that goes too: the focus is on the page when January is drawn
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    act(() => elsewhere.blur());
+    act(() => at("2027-01"));
+    expect(document.activeElement).toBe(document.body);
+    // a walk back to December, then a month button pressed with no pointer (a screen reader's click)
+    focusOn(container.querySelector('[data-day="2027-01-01"]'));
+    key("ArrowLeft");
+    act(() => { screen.getByRole("button", { name: "Next month" }).click(); });
+    act(() => at("2026-12"));
+    expect(focused(), "December's 31st is not pulled into focus").not.toBe("2026-12-31");
   });
   it("a key that goes nowhere (Home on a Monday) leaves nothing waiting: the next day clicked keeps the focus", () => {
     const { container } = render(<Live />);
