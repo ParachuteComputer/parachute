@@ -335,6 +335,8 @@ describe("a record with every material set", () => {
     expect(contrastRatio(grey, onto(black, a, white))).toBeGreaterThanOrEqual(4.5);
     expect(fittedStrength(0.12, black, [parseColor("#949494")!.rgb], readers)).toBe(0);
     expect(fittedStrength(0.06, black, [white], { inks: [black], subtle: [], lines: [] })).toBe(0.06);
+    // never drawn above the strength checked: to three places, down
+    expect(fittedStrength(0.0995, black, [white], { inks: [black], subtle: [], lines: [] })).toBe(0.099);
   });
 
   it("Daylight draws its own borders, no shadow, no ground image or texture, and keeps the corners and the type", () => {
