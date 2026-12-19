@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JSDOM } from "jsdom";
 import { FRAME_KIT } from "./frameKit";
 
-type Report = { status: string; phase: string | null; message: string | null; stack: string | null; viewport: { w: number; h: number } };
+type Report = { status: string; phase: string | null; message: string | null; stack: string | null; viewport: { w: number; h: number }; layout: unknown };
 function frame(html = "<p>Hello</p>") {
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, { runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window as unknown as Window & typeof globalThis & { eval(s: string): unknown; __parachuteReport(phase: string, e: unknown): void; __parachuteMounted(): void; __parachuteModule?: boolean };
@@ -23,13 +23,33 @@ describe("the frame's report", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("plain HTML that loaded and stayed well: ok, with its size and nothing else", () => {
+  it("plain HTML that loaded and stayed well: ok, with its size and its layout, and nothing else", () => {
     const f = frame();
     f.w.dispatchEvent(new f.w.Event("load"));
     vi.advanceTimersByTime(1400);
     expect(f.reports).toEqual([]);
     vi.advanceTimersByTime(200);
-    expect(f.reports).toEqual([{ status: "ok", phase: null, message: null, stack: null, viewport: { w: f.w.innerWidth, h: f.w.innerHeight } }]);
+    expect(f.reports).toEqual([{ status: "ok", phase: null, message: null, stack: null, viewport: { w: f.w.innerWidth, h: f.w.innerHeight },
+      layout: { sideways: false, height: 0, depth: 0, focal: false } }]);
+  });
+
+  it("its layout: how many surfaces deep, and a focal part on the first screen, in numbers and yes/no only", () => {
+    const f = frame(`<div class="pa-card"><p>Private words</p><div class="pa-card"><div class="pa-figure pa-figure-plain">3</div></div></div>
+      <div class="pa-figure">12</div><section class="pa-section"><h2>Groceries</h2></section>`);
+    // jsdom lays nothing out: the section sits 100px down, on the first screen
+    f.w.HTMLElement.prototype.getBoundingClientRect = function () { return { top: 100, height: 40, left: 0, width: 10, right: 10, bottom: 140, x: 0, y: 100, toJSON() { return {}; } } as DOMRect; };
+    f.w.dispatchEvent(new f.w.Event("load"));
+    vi.advanceTimersByTime(1600);
+    expect(f.reports[0].layout).toEqual({ sideways: false, height: 0, depth: 2, focal: true });
+    expect(JSON.stringify(f.reports)).not.toMatch(/Private|Groceries|12/);
+  });
+
+  it("no focal part when the first one is below the first screen", () => {
+    const f = frame(`<section class="pa-section"><h2>Later</h2></section>`);
+    f.w.HTMLElement.prototype.getBoundingClientRect = function () { return { top: 5000, height: 40, left: 0, width: 10, right: 10, bottom: 5040, x: 0, y: 5000, toJSON() { return {}; } } as DOMRect; };
+    f.w.dispatchEvent(new f.w.Event("load"));
+    vi.advanceTimersByTime(1600);
+    expect(f.reports[0].layout).toMatchObject({ focal: false, depth: 0 });
   });
 
   it("a call refused that it didn't catch: an error of the call phase, and no ok after it", () => {

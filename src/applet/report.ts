@@ -12,7 +12,8 @@
 //     twice in a session (a render loop can't fill the vault). New code, or another outcome (it drew, then a tap made it
 //     stop), always reports: that is what the AI is waiting to see.
 // Nothing of the person's notes goes in it: the applet's own first error line and stack (cut short), the frame's size,
-// its code hash, the time and the device's kind.
+// its code hash, the time, the device's kind, and once it drew, how its screen is laid out, in numbers and yes/no
+// (`layout`: it scrolls sideways, its content's height, surfaces deep, a focal part on its first screen).
 import { clientFor } from "../vault/client";
 import { covers, levelIn } from "../vault/parachute";
 import { isMine } from "../vault/whose";
@@ -33,7 +34,10 @@ export const MESSAGE_MAX = 300;
 export const STACK_MAX = 1024;
 export const PHASES = ["compile", "render", "runtime", "call"] as const;
 export type Phase = (typeof PHASES)[number];
-export type FrameReport = { status: "ok" | "error"; phase: Phase | null; message: string | null; stack: string | null; viewport: { w: number; h: number } };
+/** How the screen it drew is laid out: numbers and yes/no only (frameKit.ts `layoutNow`). */
+export type Layout = { sideways: boolean; height: number; depth: number; focal: boolean };
+export type FrameReport = { status: "ok" | "error"; phase: Phase | null; message: string | null; stack: string | null; viewport: { w: number; h: number };
+  /** once it drew; null when it stopped, or from a frame before T-1256 */ layout?: Layout | null };
 export type ReportTarget = { rec: VaultRecord; slug: string; codeHash: string;
   /** the applet's record id: two records with one manifest id (a copy) share the note, and it says which one ran */ record: string };
 
@@ -48,6 +52,13 @@ const cut = (x: unknown, max: number): string | null => {
   return c.length > max ? `${c.slice(0, max - 1).join("")}…` : s;
 };
 const size = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.min(100_000, Math.round(x))) : 0);
+/** The layout facts, read as untrusted: each of its kind, or none at all. */
+function parseLayout(x: unknown): Layout | null {
+  if (!x || typeof x !== "object") return null;
+  const l = x as { sideways?: unknown; height?: unknown; depth?: unknown; focal?: unknown };
+  if (typeof l.sideways !== "boolean" || typeof l.focal !== "boolean" || typeof l.height !== "number" || typeof l.depth !== "number") return null;
+  return { sideways: l.sideways, height: size(l.height), depth: Math.min(20, size(l.depth)), focal: l.focal };
+}
 
 /** What the frame posted, read as untrusted: a report, or null. Every string cut to its size; nothing else kept. */
 export function parseFrameReport(data: unknown): FrameReport | null {
@@ -57,7 +68,7 @@ export function parseFrameReport(data: unknown): FrameReport | null {
   const r = d.report as { status?: unknown; phase?: unknown; message?: unknown; stack?: unknown; viewport?: { w?: unknown; h?: unknown } };
   if (r.status !== "ok" && r.status !== "error") return null;
   const v = r.viewport && typeof r.viewport === "object" ? r.viewport : {};
-  if (r.status === "ok") return { status: "ok", phase: null, message: null, stack: null, viewport: { w: size(v.w), h: size(v.h) } };
+  if (r.status === "ok") return { status: "ok", phase: null, message: null, stack: null, viewport: { w: size(v.w), h: size(v.h) }, layout: parseLayout((r as { layout?: unknown }).layout) };
   const phase = (PHASES as readonly unknown[]).includes(r.phase) ? r.phase as Phase : "runtime";
   return { status: "error", phase, message: cut(r.message, MESSAGE_MAX) ?? "It stopped without saying why.", stack: cut(r.stack, STACK_MAX), viewport: { w: size(v.w), h: size(v.h) } };
 }
@@ -69,9 +80,12 @@ export function reportsInto(rec: VaultRecord, online: boolean = typeof navigator
 
 /** The fields and body a report is written with. */
 export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record">, r: FrameReport, at: Date, device: string): { fields: Record<string, unknown>; body: string } {
-  const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, reported_at: at.toISOString(), device };
+  const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, layout: r.layout ?? null, reported_at: at.toISOString(), device };
+  const l = r.layout;
+  const screens = l && r.viewport.h ? Math.round((l.height / r.viewport.h) * 10) / 10 : 0;
+  const laidOut = l ? [`- Layout: ${l.sideways ? "it scrolls sideways (it shouldn't)" : "no sideways scroll"}; ${l.height}px tall${screens ? ` (${screens} screens)` : ""}; ${l.depth === 0 ? "no surfaces" : `${l.depth} surface${l.depth === 1 ? "" : "s"} deep${l.depth > 2 ? " (two at most reads best)" : ""}`}; ${l.focal ? "a focal part on its first screen" : "no focal part on its first screen (a Lead, a Section, a StatGrid or a Figure)"}`] : [];
   const head = r.status === "ok" ? `It ran on ${device}: it drew, and nothing went wrong.` : `It stopped on ${device} (${r.phase}): ${r.message}`;
-  const body = [`# ${t.slug}`, "", head, "", `- Code: \`${t.codeHash}\``, `- Screen: ${r.viewport.w}×${r.viewport.h}`, `- At: ${fields.reported_at}`,
+  const body = [`# ${t.slug}`, "", head, "", `- Code: \`${t.codeHash}\``, `- Screen: ${r.viewport.w}×${r.viewport.h}`, ...laidOut, `- At: ${fields.reported_at}`,
     ...(r.stack ? ["", "```", r.stack.replace(/```/g, "'''"), "```"] : []),
     "", "Written by Parachute after the applet ran. Write the fix to the applet; the next run on a device updates this note."].join("\n");
   return { fields, body };

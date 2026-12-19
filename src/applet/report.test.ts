@@ -24,7 +24,12 @@ describe("parseFrameReport", () => {
     expect(r).toEqual({ status: "error", phase: "call", message: "refused", stack: "at x", viewport: { w: 412, h: 0 } });
   });
   it("an ok says nothing but its size", () => {
-    expect(parseFrameReport(msg({ status: "ok", message: "x", stack: "y", viewport: { w: 1, h: 2 } }))).toEqual({ status: "ok", phase: null, message: null, stack: null, viewport: { w: 1, h: 2 } });
+    expect(parseFrameReport(msg({ status: "ok", message: "x", stack: "y", viewport: { w: 1, h: 2 } }))).toEqual({ status: "ok", phase: null, message: null, stack: null, viewport: { w: 1, h: 2 }, layout: null });
+    // the layout facts: each of its kind, sizes held, nothing else kept; one of the wrong kind drops them all
+    expect(parseFrameReport(msg({ status: "ok", viewport: { w: 1, h: 2 }, layout: { sideways: true, height: 2400.4, depth: 99, focal: false, text: "a note" } }))?.layout)
+      .toEqual({ sideways: true, height: 2400, depth: 20, focal: false });
+    expect(parseFrameReport(msg({ status: "ok", viewport: { w: 1, h: 2 }, layout: { sideways: "yes", height: 1, depth: 1, focal: true } }))?.layout).toBeNull();
+    expect(parseFrameReport(msg({ status: "error", phase: "render", message: "m", viewport: { w: 1, h: 2 }, layout: { sideways: true, height: 1, depth: 1, focal: true } }))?.layout).toBeUndefined();
   });
   it("cuts the stack and the message, and reads an unknown phase as runtime", () => {
     const r = parseFrameReport(msg({ status: "error", phase: "steal", message: "m".repeat(900), stack: "s".repeat(5000) }))!;
@@ -126,12 +131,21 @@ describe("createReporter", () => {
 describe("the record", () => {
   it("holds the report's fields and a short body, and says nothing twice", () => {
     const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc", record: "r1" }, { ...err("x is not defined", "runtime"), stack: "at A ```x```" }, new Date("2026-12-13T10:00:00Z"), "Android");
-    expect(fields).toEqual({ applet: "notes", record: "r1", status: "error", phase: "runtime", message: "x is not defined", stack: "at A ```x```", code_hash: "tsx:abc", viewport: { w: 400, h: 800 }, reported_at: "2026-12-13T10:00:00.000Z", device: "Android" });
+    expect(fields).toEqual({ applet: "notes", record: "r1", status: "error", phase: "runtime", message: "x is not defined", stack: "at A ```x```", code_hash: "tsx:abc", viewport: { w: 400, h: 800 }, layout: null, reported_at: "2026-12-13T10:00:00.000Z", device: "Android" });
     expect(body).toContain("It stopped on Android (runtime): x is not defined");
     // a stack can't close the body's code block
     expect(body.match(/```/g)).toHaveLength(2);
     expect(saysAlready(fields, { ...fields, reported_at: "later", viewport: { w: 1, h: 1 } })).toBe(true);
     expect(saysAlready(fields, { ...fields, status: "ok", phase: null, message: null })).toBe(false);
     expect(saysAlready(undefined, fields)).toBe(false);
+  });
+
+  it("says how the screen was laid out, once it drew", () => {
+    const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc", record: "r1" }, { ...OK, layout: { sideways: true, height: 2000, depth: 3, focal: false } }, new Date("2026-12-13T10:00:00Z"), "Android");
+    expect(fields.layout).toEqual({ sideways: true, height: 2000, depth: 3, focal: false });
+    expect(body).toContain("- Layout: it scrolls sideways (it shouldn't); 2000px tall (2.5 screens); 3 surfaces deep (two at most reads best); no focal part on its first screen");
+    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, layout: { sideways: false, height: 700, depth: 1, focal: true } }, new Date(0), "Mac").body)
+      .toContain("- Layout: no sideways scroll; 700px tall (0.9 screens); 1 surface deep; a focal part on its first screen");
+    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, OK, new Date(0), "Mac").body).not.toContain("Layout");
   });
 });
