@@ -131,8 +131,8 @@ A warmer evening look. Cards lift; the launcher's groups get more air.
   written into the note any other way (your AI, another device) waits: the line above the bar says *Your look has
   changed* with **Preview**, and the device goes on drawing the look it kept, sheet and dials together. A sheet is
   kept by its hash, on the device, so it holds offline and after a restart. **Off on this device** in Settings → Look
-  turns it off here until it changes. A kept sheet that was showing when the app stopped is off at the next start
-  until you keep it again.
+  turns it off here until it changes. A kept sheet that was on screen when the app stopped, the first time it showed, is
+  off at the next start until you keep it again.
 - **When it never runs:** in Daylight, and under **Built-in look here**.
 - **What it may do:** any CSS inside the frame: selectors, nesting, `@media`, `@supports`, `@container`, `@layer`,
   `@keyframes`, `@property`, `@starting-style`, `@scope`. It wins over the kit and the frame's screens; an applet's own
@@ -141,7 +141,8 @@ A warmer evening look. Cards lift; the launcher's groups get more air.
 - **What is cut:** anything that could load or send: `url()` (but a still `data:` image: JPEG, PNG, WebP or a plain
   SVG), `image()`, `image-set()`, `src()`, `element()`, `@import`, `@font-face` (a look's fonts come as `faces`),
   `@namespace`, `@page` and any other at-rule. A declaration holding one is cut, its neighbours stay. A sheet over
-  64 KB or 2,000 rules, or whose braces, brackets or strings don't close, is refused whole; Settings → Look says why.
+  64 KB or 2,000 rules, nested more than 64 deep, or whose braces, brackets or strings don't close, is refused whole
+  and nothing asks about it; Settings → Look says why.
 - **Still means still:** under reduce motion, an e-paper screen, a still theme or Daylight, nothing a stylesheet
   animates moves, whatever it says.
 - **While a stylesheet runs, the frame asks first:** a link out, a write and a save from the frame confirm on the

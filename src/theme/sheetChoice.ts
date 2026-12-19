@@ -9,6 +9,7 @@
 //   - it is another, and one was kept here   the whole look kept here (dials, materials and sheet: a sheet is written
 //                                            for its ground), and the line above the bar asks
 //   - it is another, and none was kept here  the note's look with no sheet, and the line asks
+// A sheet the check refuses (sheet.ts) can't run: nothing asks about it, and Settings says why.
 // A kept sheet showing when the app stopped (it never went to the background, or closed, after its first start) runs no
 // more until it is kept again, and the line says so: a sheet that hangs the app can't lock the person out of it.
 // Daylight and "Built-in look here" send no sheet at all.
@@ -43,6 +44,8 @@ export type SheetFacts = {
   home: string | null;
   /** The hash of the note's sheet (sheet.ts sha256 of its joined source), or null when it has none. */
   noteHash: string | null;
+  /** The note's sheet was refused by the check (too big, unbalanced): it can't run, so nothing asks about it. */
+  noteRefused?: boolean;
   here: SheetHere;
   /** A preview showing now ("Preview", not "Mine"), with the hash of its sheet or null. */
   preview: { hash: string | null } | null;
@@ -63,8 +66,8 @@ export function chooseSheet(o: SheetFacts): SheetChoice {
   if (!o.noteHash) c = NOTHING;
   else if (kept && kept.hash === o.noteHash) c = { look: "note", run: "note", ask: null };
   else if (declined && declined.hash === o.noteHash) c = NOTHING;
-  else if (kept) c = { look: "kept", run: "kept", ask: "changed" };
-  else c = { look: "note", run: null, ask: "changed" };
+  else if (kept) c = { look: "kept", run: "kept", ask: o.noteRefused ? null : "changed" };
+  else c = o.noteRefused ? NOTHING : { look: "note", run: null, ask: "changed" };
   // the app stopped while this sheet showed: not again until it is kept again
   const running = c.run === "note" ? o.noteHash : c.run === "kept" ? kept!.hash : null;
   if (running && o.here.suspect === running) c = { look: c.look, run: null, ask: "stopped" };

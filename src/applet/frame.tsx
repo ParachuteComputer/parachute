@@ -7,7 +7,7 @@ import { kitFor } from "./kits/kitFor";
 import { buildSrcdoc, NO_DEVICES } from "./srcdoc";
 import { buildKitSource } from "./kits";
 import { createSession, type Session } from "./session";
-import { sheetCssNow, subscribeTheme, tokensNow } from "../theme/store";
+import { sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import type { Router } from "./router";
@@ -71,6 +71,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const sheetRef = useRef(!!opts.sheet);
   sheetRef.current = !!opts.sheet;
+  // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
+  useEffect(() => (opts.sheet ? sheetFrameShown() : undefined), [opts.sheet]);
 
   useEffect(() => {
     setStopped(false);

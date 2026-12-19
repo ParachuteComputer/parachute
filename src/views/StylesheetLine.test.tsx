@@ -63,7 +63,7 @@ describe("Settings → Look: the Stylesheet line", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Preview" })); });
     await act(async () => { await keepPreview(); });
     await act(async () => { setScreen("daylight"); });
-    expect(screen.getByRole("status").textContent).toMatch(/Not sent in Daylight\./);
+    expect(screen.getByRole("status").textContent).toMatch(/^Kept on this device\. Not sent in Daylight\./);
     await act(async () => { setScreen("theme"); setBuiltInHere(true); });
     expect(screen.getByRole("status").textContent).toMatch(/^Not sent while this device draws the built-in look\./);
     expect(screen.queryByRole("button", { name: "Off on this device" })).toBeNull();

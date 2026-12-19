@@ -306,6 +306,8 @@ function findCommentEnd(cp: number[], from: number): number {
 
 type Node = Tok | { type: "block"; open: "{" | "(" | "["; kids: Node[] } | { type: "fn"; name: string; kids: Node[] };
 const CLOSE = { "{": "}", "(": ")", "[": "]" } as const;
+/** Brackets nest no deeper than this: real sheets nest a few levels; thousands would overflow the walk's stack. */
+export const SHEET_MAX_DEPTH = 64;
 
 function treeOf(toks: Tok[]): Node[] {
   const root: Node[] = [];
@@ -316,10 +318,12 @@ function treeOf(toks: Tok[]): Node[] {
       const node: Node = { type: "block", open: tok.type, kids: [] };
       top.kids.push(node);
       stack.push({ close: CLOSE[tok.type], kids: node.kids });
+      if (stack.length > SHEET_MAX_DEPTH) throw new Refused(`brackets nested more than ${SHEET_MAX_DEPTH} deep`);
     } else if (tok.type === "function") {
       const node: Node = { type: "fn", name: tok.v, kids: [] };
       top.kids.push(node);
       stack.push({ close: ")", kids: node.kids });
+      if (stack.length > SHEET_MAX_DEPTH) throw new Refused(`brackets nested more than ${SHEET_MAX_DEPTH} deep`);
     } else if (tok.type === "}" || tok.type === ")" || tok.type === "]") {
       if (top.close !== tok.type) throw new Refused(stack.length === 1 ? `a "${tok.type}" with nothing open` : `a "${tok.type}" where "${top.close}" was open`);
       stack.pop();
@@ -387,9 +391,11 @@ function stillWebp(b: Uint8Array): boolean {
   let off = 12;
   while (off + 8 <= b.length) {
     const type = ascii(b, off, 4);
-    const len = b[off + 4] | (b[off + 5] << 8) | (b[off + 6] << 16) | (b[off + 7] << 24);
+    // unsigned: a length read as negative would never move on
+    const len = (b[off + 4] | (b[off + 5] << 8) | (b[off + 6] << 16) | (b[off + 7] << 24)) >>> 0;
     if (type === "ANIM" || type === "ANMF") return false;
     if (type === "VP8X" && off + 8 < b.length && (b[off + 8] & 0x02)) return false;
+    if (off + 8 + len > b.length) return false; // a chunk past the end: not read as a still
     off += 8 + len + (len & 1);
   }
   return true;

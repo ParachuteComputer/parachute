@@ -731,10 +731,10 @@ export function StylesheetLine() {
       ? "Not sent while this device draws the built-in look."
       : c.run === "preview"
         ? "In the preview on this device."
-        : c.ask === "stopped"
+        : c.ask === "stopped" && c.look === "note"
           ? "Off: it was showing when Parachute stopped. Preview it, then Keep, to use it again."
           : st.kept
-            ? `${daylight ? "Kept on this device." : "On, on this device:"} in your applets and your notes' screens, never in Settings or the bar.`
+            ? daylight ? "Kept on this device." : "On, on this device: in your applets and your notes' screens, never in Settings or the bar."
             : st.off
               ? "Off on this device."
               : c.look === "kept"

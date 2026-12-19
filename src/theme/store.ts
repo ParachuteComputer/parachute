@@ -69,7 +69,7 @@ import {
   type LookVaultClient,
 } from "./lookRecords";
 import { dismissOfferedLook, readLooks } from "./lookStore";
-import { checkSheetCached, sha256Hex, sheetSourceOf, type SheetCheck } from "./sheet";
+import { checkSheetCached, sheetSourceOf, type SheetCheck } from "./sheet";
 import { atStart, chooseSheet, declinedHere, keptHere, runningNow, sessionEnded, type SheetChoice, type SheetHere } from "./sheetChoice";
 
 export { THEME_PATH, THEME_TAG, pickThemeNote };
@@ -136,21 +136,27 @@ function saveSheetHere(next: SheetHere) {
   try { if (empty) storage()?.removeItem(SHEET_KEY); else storage()?.setItem(SHEET_KEY, JSON.stringify(next)); } catch { /* for this session only */ }
 }
 
-const noteSheetHash = (k: Kept | null): string | null => (k?.sheet ? sha256Hex(k.sheet) : null);
+/** A sheet's hash, from the check's cache: the theme is read on every draw, and a sheet is hashed once per source. */
+const hashOf = (source: string): string => checkSheetCached(source).hash;
+const noteSheetHash = (k: Kept | null): string | null => (k?.sheet ? hashOf(k.sheet) : null);
+const noteRefused = (k: Kept | null): boolean => !!k?.sheet && !checkSheetCached(k.sheet).ok;
 
 /** Whose look is drawn (the note's, or the one kept here), with no preview, Daylight or "Built-in look here" weighed. */
 function lookChoice(): SheetChoice {
-  return chooseSheet({ home: homeVault()?.key ?? null, noteHash: noteSheetHash(noteNow()), here: sheetHere(), preview: null, builtIn: false, daylight: false });
+  const n = noteNow();
+  return chooseSheet({ home: homeVault()?.key ?? null, noteHash: noteSheetHash(n), noteRefused: noteRefused(n), here: sheetHere(), preview: null, builtIn: false, daylight: false });
 }
 
 /** The choice now, all weighed: which sheet the frames get, and what the line above the bar asks. */
 export function sheetChoiceNow(): SheetChoice {
   const p = previewShowing();
+  const n = noteNow();
   return chooseSheet({
     home: homeVault()?.key ?? null,
-    noteHash: noteSheetHash(noteNow()),
+    noteHash: noteSheetHash(n),
+    noteRefused: noteRefused(n),
     here: sheetHere(),
-    preview: p ? { hash: p.sheet ? sha256Hex(p.sheet) : null } : null,
+    preview: p ? { hash: p.sheet ? hashOf(p.sheet) : null } : null,
     builtIn: builtInHere(),
     daylight: tokensNow().daylight === "true",
   });
@@ -200,26 +206,39 @@ export function sheetStatusNow(): SheetStatus {
   };
 }
 
-/** "Off on this device": the note's sheet runs no more here, and is not asked about, until it changes or is kept again. */
-export function turnSheetOffHere() {
+/** The look a sheet comes with: the note's own (Settings' row), or what the line asks about: the note's, or, where the
+ *  sheet kept here stopped the app, that one. */
+function lookAsked(line: boolean): { vault: string; raw: Record<string, unknown>; source: string } | null {
   const n = noteNow();
-  const hash = noteSheetHash(n);
-  if (!n || !hash) return;
-  saveSheetHere(declinedHere(sheetHere(), n.vault, hash));
+  if (!n) return null;
+  const c = lookChoice();
+  const k = sheetHere().kept;
+  if (line && c.look === "kept" && c.ask === "stopped" && k) return { vault: k.vault, raw: k.raw, source: k.source };
+  return { vault: n.vault, raw: plain(n.raw) ? n.raw : recordOf(n.theme), source: n.sheet };
+}
+
+/** "Off on this device" (Settings, the note's sheet) and "Not here" (the line, `line`): that sheet runs no more here, and
+ *  is not asked about, until it changes or is kept again. Where the sheet kept here stopped the app, it goes, and the
+ *  note's look is drawn. */
+export function turnSheetOffHere(line = false) {
+  const l = lookAsked(line);
+  if (!l?.source) return;
+  saveSheetHere(declinedHere(sheetHere(), l.vault, hashOf(l.source)));
   bump();
 }
 
-/** Preview the note's own look with its stylesheet (the line's "Preview", or Settings'): Keep then keeps it here. */
-export function previewNoteSheet() {
-  const n = noteNow();
-  if (!n) return;
-  startPreview({ name: "Your look", raw: plain(n.raw) ? n.raw : recordOf(n.theme), source: "note", sheet: n.sheet });
+/** Preview the look with its stylesheet (the line's "Preview", or Settings'): the note's own, or the one kept here that
+ *  stopped the app. Keep then keeps it here, and writes nothing. */
+export function previewNoteSheet(line = false) {
+  const l = lookAsked(line);
+  if (!l) return;
+  startPreview({ name: "Your look", raw: l.raw, source: "note", sheet: l.source });
 }
 
-/** Keep this look, with its sheet, on this device (a Keep). */
+/** Keep this look, with its sheet, on this device (a Keep). A sheet the check refuses is not kept: it can't run. */
 function keepSheetHere(vault: string, raw: Record<string, unknown>, source: string) {
-  if (!source) return;
-  saveSheetHere(keptHere(sheetHere(), { vault, hash: sha256Hex(source), raw: structuredClone(raw), source }));
+  if (!source || !checkSheetCached(source).ok) return;
+  saveSheetHere(keptHere(sheetHere(), { vault, hash: hashOf(source), raw: structuredClone(raw), source }));
 }
 
 // "Built-in look here": this device draws the built-in theme, whatever the note or a setup says, until it is turned off.
@@ -252,7 +271,8 @@ export type PreviewState = {
   raw: Record<string, unknown>;
   theme: Theme;
   showing: "preview" | "mine";
-  /** `note`: the theme note's own look, whose sheet is not kept here; Keep keeps it here and writes nothing. */
+  /** `note`: a look already in the vault (the theme note's own, or the one kept here whose sheet stopped the app), with a
+   *  sheet not kept here; Keep keeps it here and writes nothing. */
   source: "bundled" | "saved" | "note";
   /** Its stylesheet's source ("" for none); `body`, the look note's body, written with it on Keep. */
   sheet: string;
@@ -332,11 +352,16 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
   const vault = home?.key ?? next.vault;
   const before = sheetHere();
   if (vault && next.sheet) keepSheetHere(vault, next.raw, next.sheet);
+  const after = sheetHere();
+  const keptNow = next.sheet ? after.kept : undefined;
   try {
     await keepLookOnClient(client, next.raw, fallbackPrior, next.body ?? "");
   } catch (e) {
-    // not written: this device keeps what it kept before
-    saveSheetHere(before);
+    // not written: this device keeps what it kept before; only what this Keep changed goes back (a mark or an Off
+    // made while it wrote stays)
+    const now = sheetHere();
+    const undo = <K extends keyof SheetHere>(key: K) => (now[key] === after[key] ? before[key] : now[key]);
+    if (keptNow && now.kept?.hash === keptNow.hash) saveSheetHere({ ...now, kept: before.kept, declined: undo("declined"), suspect: undo("suspect") });
     throw e;
   }
   // a preview started while Keep was writing is the person's newer choice: it stays
@@ -451,16 +476,31 @@ function bump() {
   listeners.forEach((f) => f());
 }
 
-/** A kept sheet running in its first session here is marked, so a sheet that hangs the app is found at the next start
- *  (sheetChoice.ts); the mark goes when the app goes to the background or closes. */
+/** A kept sheet running in its first session here is marked while a frame that gets it is on screen, so a sheet that
+ *  hangs the app is found at the next start (sheetChoice.ts). The mark goes, and the sheet is proven, when the person
+ *  leaves that frame or the app goes to the background or closes: the sheet showed, and the app went on. As the
+ *  person's frame is marked (FrameArea.tsx), so quitting from a list or Settings never reads as a stop. */
+let sheetFramesShowing = 0;
+/** A frame that gets the stylesheet is on screen (an applet's own, Parts, the person's frame). Returns its leaving. */
+export function sheetFrameShown(): () => void {
+  sheetFramesShowing++;
+  markRunningSheet();
+  let gone = false;
+  return () => {
+    if (gone) return;
+    gone = true;
+    sheetFramesShowing = Math.max(0, sheetFramesShowing - 1);
+    if (sheetFramesShowing === 0) sessionDone();
+  };
+}
 function markRunningSheet() {
-  if (typeof document === "undefined") return;
+  if (typeof document === "undefined" || sheetFramesShowing === 0 || document.visibilityState === "hidden") return;
   const c = sheetChoiceNow();
   if (c.run !== "note" && c.run !== "kept") return;
   const src = runningSource(c);
   if (!src || !checkSheetCached(src).ok) return;
   const here = sheetHere();
-  const next = runningNow(here, sha256Hex(src));
+  const next = runningNow(here, hashOf(src));
   if (next !== here) saveSheetHere(next);
 }
 const sessionDone = () => { const here = sheetHere(); const next = sessionEnded(here); if (next !== here) saveSheetHere(next); };
@@ -552,7 +592,7 @@ function take(vault: string, rows: Note[]) {
   keep(vault, raw, n?.id ?? null, sheet);
   // the note's sheet is the one kept here: its dials change live, and the look kept here follows them
   const here = sheetHere();
-  if (sheet && here.kept?.vault === vault && here.kept.hash === sha256Hex(sheet) && plain(raw) && JSON.stringify(raw) !== JSON.stringify(here.kept.raw)) {
+  if (sheet && here.kept?.vault === vault && here.kept.hash === hashOf(sheet) && plain(raw) && JSON.stringify(raw) !== JSON.stringify(here.kept.raw)) {
     saveSheetHere({ ...here, kept: { ...here.kept, raw: structuredClone(raw) } });
   }
   read = "read";
@@ -600,10 +640,13 @@ export function watchTheme(): () => void {
 
 /** Change the theme (a tap's): read the record as it is now, upgrade any v1 fields, change only what was asked, and
  *  write it back. The first change writes the built-in theme in full, with the change, as the person's own (copy-on-write). */
-async function changeTheme(change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+type ThemeClient = Pick<LookVaultClient, "queryNotes" | "updateNote" | "createNote">;
+async function changeTheme(change: (raw: Record<string, unknown>) => Record<string, unknown>, clientOverride?: ThemeClient): Promise<void> {
   const home = homeVault();
   if (!home) throw new Error("There's no main vault yet.");
-  const c = clientFor(home);
+  const c = clientOverride ?? clientFor(home);
+  // this device draws the look kept here, not the note's (the note's sheet isn't kept here): the tap changes it too
+  const keptDrawn = lookChoice().look === "kept";
   const rows = await c.queryNotes({ tag: THEME_TAG, includeMetadata: true, limit: 20 });
   const eligible = rows.filter((r) => !isSavedLookPath(r.path) && !(Array.isArray(r.tags) && r.tags.includes(LOOK_TAG)));
   const n = pickThemeNote(rows);
@@ -612,13 +655,17 @@ async function changeTheme(change: (raw: Record<string, unknown>) => Record<stri
     const was = rawThemeFromNote(n);
     const theme = change(plain(was) ? withTodays({ ...was }) : recordOf(DEFAULT_THEME));
     const updatedAt = (n as { updatedAt?: string }).updatedAt;
-    await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), theme }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
+    await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), theme }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) });
   } else {
     const theme = change(recordOf(DEFAULT_THEME));
-    await c.createNote({ path: THEME_PATH, content: THEME_BODY, tags: [THEME_TAG], metadata: { theme } } as Parameters<typeof c.createNote>[0]);
+    await c.createNote({ path: THEME_PATH, content: THEME_BODY, tags: [THEME_TAG], metadata: { theme } });
   }
-  await readTheme();
+  const k = sheetHere().kept;
+  if (keptDrawn && k) saveSheetHere({ ...sheetHere(), kept: { ...k, raw: change(withTodays({ ...k.raw })) } });
+  if (clientOverride) bump();
+  else await readTheme();
 }
+export const _changeThemeForTest = changeTheme;
 
 /** Copy the built-in theme into the home vault, to change it there (by hand, or by the person's agent). */
 export const makeThemeMine = () => changeTheme((r) => r);
@@ -658,5 +705,6 @@ export function _resetThemeStoreForTest() {
   builtInKept = undefined;
   builtInAsked = undefined;
   sheetMemory = undefined;
+  sheetFramesShowing = 0;
   appliedCss = "";
 }
