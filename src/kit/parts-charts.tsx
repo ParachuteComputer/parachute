@@ -56,12 +56,14 @@ export function Bars({ items, label, max, format, across, table, target }: {
   const part = (n: number) => Math.max(0, Math.min(1, n / top));
   // the target is drawn through each bar's track (a dashed line, read across them), and named once under them
   const tgt = target && finite(target.value) ? part(target.value) : null;
+  // across, every track is one length, so the bars compare: the figures' column is as wide as the longest of them
+  const figures = across ? Math.max(1, ...rows.map((b) => say(b.value).length + (finite(b.limit) && b.value > b.limit ? 5 : 0))) : null;
   return (
     // the drawing is one image with its finding as its name; the table beside it (not inside: an image's insides are
     // hidden from a screen reader) holds the figures
     <figure className={across ? "pa-bars pa-bars-across" : "pa-bars"}>
       <div className="pa-bars-plot" role="img" aria-label={label} aria-describedby={table ? `${id}-t` : undefined}
-        style={{ ...(!across ? { gridTemplateColumns: `repeat(${Math.max(1, rows.length)}, minmax(0, 1fr))` } : {}), ...(tgt !== null ? { ["--t" as string]: tgt } : {}) }}>
+        style={{ ...(!across ? { gridTemplateColumns: `repeat(${Math.max(1, rows.length)}, minmax(0, 1fr))` } : { ["--pa-bars-figures" as string]: figures }), ...(tgt !== null ? { ["--t" as string]: tgt } : {}) }}>
         {rows.map((b, i) => {
           const over = finite(b.limit) && b.value > b.limit;
           const cls = [toneCls("pa-bar", b.tone), over && "pa-bar-over"].filter(Boolean).join(" ");

@@ -202,6 +202,13 @@ describe("the charts say what they show, and never by colour alone", () => {
     const { container: c2 } = render(<Bars label="Hours" max={8} items={[{ label: "M", value: 2 }]} />);
     expect(c2.querySelector<HTMLElement>(".pa-bar")!.style.getPropertyValue("--v")).toBe("0.25");
   });
+  it("Bars across: every track one length, so the bars compare: the figures' column fits the longest, its 'over' too", () => {
+    const { container } = render(<Bars across label="Spent" format={(n) => `$${n.toFixed(2)}`}
+      items={[{ label: "Groceries", value: 412, limit: 380 }, { label: "Transport", value: 96, limit: 150 }]} />);
+    // "$412.00" and " over"
+    expect(container.querySelector<HTMLElement>(".pa-bars-plot")!.style.getPropertyValue("--pa-bars-figures")).toBe("12");
+    expect(css).toContain(".pa-bars-across .pa-bar { display: grid; grid-template-columns: minmax(4em, 32%) minmax(0, 1fr) calc(var(--pa-bars-figures, 6) * 1ch + 1ch);");
+  });
   it("Ring is one image named by its label: its done part in proportion, full past its goal, none at zero", () => {
     const C = 2 * Math.PI * 42;
     const dash = (el: Element) => Number(el.querySelector(".pa-ring-done")?.getAttribute("stroke-dasharray")?.split(" ")[0]);

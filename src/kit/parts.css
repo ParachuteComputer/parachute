@@ -830,7 +830,7 @@ select.pa-finput { appearance: auto; }
 .pa-bar-danger { --pa-mark: var(--danger); }
 .pa-bar-info { --pa-mark: var(--info, var(--pa-info)); }
 .pa-bars-across .pa-bars-plot { grid-template-columns: minmax(0, 1fr); gap: var(--s2, 8px); }
-.pa-bars-across .pa-bar { display: grid; grid-template-columns: minmax(4em, 32%) minmax(0, 1fr) minmax(3.5em, auto); align-items: center; gap: var(--s3, 12px); }
+.pa-bars-across .pa-bar { display: grid; grid-template-columns: minmax(4em, 32%) minmax(0, 1fr) calc(var(--pa-bars-figures, 6) * 1ch + 1ch); align-items: center; gap: var(--s3, 12px); }
 .pa-bars-across .pa-bar-name { order: 0; text-align: start; font-size: var(--fs-small); color: var(--ink); }
 .pa-bars-across .pa-bar-track { order: 1; height: 14px; border-bottom: 0; border-radius: 4px; background: var(--fill); }
 .pa-bars-across .pa-bar-value { order: 2; text-align: end; font-size: var(--fs-small); }
