@@ -139,7 +139,7 @@ describe("createReporter", () => {
 describe("the record", () => {
   it("holds the report's fields and a short body, and says nothing twice", () => {
     const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc", record: "r1" }, { ...err("x is not defined", "runtime"), stack: "at A ```x```" }, new Date("2026-12-13T10:00:00Z"), "Android");
-    expect(fields).toEqual({ applet: "notes", record: "r1", status: "error", phase: "runtime", message: "x is not defined", stack: "at A ```x```", code_hash: "tsx:abc", viewport: { w: 400, h: 800 }, layout: null, reported_at: "2026-12-13T10:00:00.000Z", device: "Android" });
+    expect(fields).toEqual({ applet: "notes", record: "r1", status: "error", phase: "runtime", message: "x is not defined", stack: "at A ```x```", code_hash: "tsx:abc", viewport: { w: 400, h: 800 }, layouts: [], reported_at: "2026-12-13T10:00:00.000Z", device: "Android" });
     expect(body).toContain("It stopped on Android (runtime): x is not defined");
     // a stack can't close the body's code block
     expect(body.match(/```/g)).toHaveLength(2);
@@ -155,19 +155,32 @@ describe("the record", () => {
     expect(saysAlready(f(L), f({ ...L, sideways: true }))).toBe(false);
     expect(saysAlready(f(L), f({ ...L, depth: 3 }))).toBe(false);
     expect(saysAlready(f(L), f({ ...L, focal: false }))).toBe(false);
-    // from another kind of screen, a different layout is that screen's, not news: two devices don't take turns rewriting
-    const on = (l: typeof L, device: string, w: number) => reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, viewport: { w, h: 800 }, layout: l }, new Date(0), device).fields;
-    expect(saysAlready(on(L, "Mac", 1440), on({ ...L, sideways: true }, "Android", 390))).toBe(true);
-    expect(saysAlready(on(L, "Mac", 1440), on({ ...L, sideways: true }, "Mac", 700))).toBe(true);
-    expect(saysAlready(on(L, "Android", 390), on({ ...L, sideways: true }, "Android", 412))).toBe(false);
+  });
+
+  it("each kind of screen keeps its own layout: a phone that scrolls sideways isn't hidden by a computer, and two devices never take turns", () => {
+    const L = { sideways: false, height: 900, depth: 1, focal: true };
+    const run = (l: typeof L, device: string, w: number, earlier?: unknown) => reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, viewport: { w, h: 800 }, layout: l }, new Date(0), device, earlier).fields;
+    const mac = run(L, "Mac", 1440);
+    // the phone's first run: news, and the note now holds both
+    const phone = run({ ...L, sideways: true }, "Android", 390, mac.layouts);
+    expect(saysAlready(mac, phone)).toBe(false);
+    expect(phone.layouts).toEqual([{ screen: "Mac, wide", ...L }, { screen: "Android, narrow", ...L, sideways: true }]);
+    // then each opens again as it was: nothing new, on either
+    expect(saysAlready(phone, run(L, "Mac", 1440, phone.layouts))).toBe(true);
+    expect(saysAlready(phone, run({ ...L, sideways: true, height: 1200 }, "Android", 412, phone.layouts))).toBe(true);
+    // an error keeps the layouts it had; what comes back from the vault is read as untrusted, and kept to a few
+    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, err("boom"), new Date(0), "Mac", phone.layouts).fields.layouts).toEqual(phone.layouts);
+    const junk = [{ screen: 3, ...L }, { screen: "x", sideways: "no" }, "y", ...Array.from({ length: 9 }, (_, i) => ({ screen: `S${i}`, ...L }))];
+    const kept = run(L, "Mac", 1440, junk).layouts as { screen: string }[];
+    expect(kept.map((l) => l.screen)).toEqual(["S4", "S5", "S6", "S7", "S8", "Mac, wide"]);
   });
 
   it("says how the screen was laid out, once it drew", () => {
     const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc", record: "r1" }, { ...OK, layout: { sideways: true, height: 2000, depth: 3, focal: false } }, new Date("2026-12-13T10:00:00Z"), "Android");
-    expect(fields.layout).toEqual({ sideways: true, height: 2000, depth: 3, focal: false });
-    expect(body).toContain("- Layout: it scrolls sideways (it shouldn't); 2000px tall (2.5 screens); 3 surfaces deep (two at most reads best); no focal part on its first screen");
-    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, layout: { sideways: false, height: 700, depth: 1, focal: true } }, new Date(0), "Mac").body)
-      .toContain("- Layout: no sideways scroll; 700px tall (0.9 screens); 1 surface deep; a focal part on its first screen");
+    expect(fields.layouts).toEqual([{ screen: "Android, narrow", sideways: true, height: 2000, depth: 3, focal: false }]);
+    expect(body).toContain("- Layout (Android, narrow): it scrolls sideways (it shouldn't); 2000px tall (2.5 screens); 3 surfaces deep (two at most reads best); no focal part on its first screen");
+    expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, viewport: { w: 1440, h: 800 }, layout: { sideways: false, height: 700, depth: 1, focal: true } }, new Date(0), "Mac").body)
+      .toContain("- Layout (Mac, wide): no sideways scroll; 700px tall (0.9 screens); 1 surface deep; a focal part on its first screen");
     expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, OK, new Date(0), "Mac").body).not.toContain("Layout");
   });
 });

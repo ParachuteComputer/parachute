@@ -78,12 +78,37 @@ export function reportsInto(rec: VaultRecord, online: boolean = typeof navigator
   return online && isMine(rec) && covers(levelIn(rec.scope, rec.vault), "write") && !sharedOn(rec.issuer).some((s) => s.name === rec.vault) && !unreachable(rec.key);
 }
 
-/** The fields and body a report is written with. */
-export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record">, r: FrameReport, at: Date, device: string): { fields: Record<string, unknown>; body: string } {
-  const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, layout: r.layout ?? null, reported_at: at.toISOString(), device };
-  const l = r.layout;
-  const screens = l && r.viewport.h ? Math.round((l.height / r.viewport.h) * 10) / 10 : 0;
-  const laidOut = l ? [`- Layout: ${l.sideways ? "it scrolls sideways (it shouldn't)" : "no sideways scroll"}; ${l.height}px tall${screens ? ` (${screens} screens)` : ""}; ${l.depth === 0 ? "no surfaces" : `${l.depth} surface${l.depth === 1 ? "" : "s"} deep${l.depth > 2 ? " (two at most reads best)" : ""}`}; ${l.focal ? "a focal part on its first screen" : "no focal part on its first screen (a Lead, a Section, a StatGrid or a Figure)"}`] : [];
+/** At most this many kinds of screen keep a layout in one report. */
+export const LAYOUTS_MAX = 6;
+/** The kind of screen a run was on: the device's kind and the frame's width, in three steps ("Android, narrow"). */
+export const screenOf = (device: string, w: number) => `${device}, ${w < 640 ? "narrow" : w < 1024 ? "middle" : "wide"}`;
+/** One kind of screen's layout as a report keeps it: a flat object in a list, as a field may hold one. */
+export type ScreenLayout = Layout & { screen: string };
+/** The layouts a report holds, one per kind of screen, read as untrusted (they come back from the vault). */
+function layoutsIn(x: unknown): ScreenLayout[] {
+  if (!Array.isArray(x)) return [];
+  const out: ScreenLayout[] = [];
+  for (const v of x.slice(-LAYOUTS_MAX)) {
+    const l = parseLayout(v), screen = (v as { screen?: unknown })?.screen;
+    if (l && typeof screen === "string" && screen.length <= 80 && !out.some((o) => o.screen === screen)) out.push({ screen, ...l });
+  }
+  return out;
+}
+
+/** The fields and body a report is written with. `earlier`: the layouts the note held, so each kind of screen keeps
+ *  its own (a phone that scrolls sideways is not hidden by a computer that doesn't, and two devices never take turns). */
+export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record">, r: FrameReport, at: Date, device: string, earlier?: unknown): { fields: Record<string, unknown>; body: string } {
+  // this screen's layout last (the newest); the oldest kind of screen goes past LAYOUTS_MAX
+  const here = screenOf(device, r.viewport.w);
+  const others = layoutsIn(earlier).filter((l) => l.screen !== here);
+  const layouts: ScreenLayout[] = r.layout ? [...others.slice(-(LAYOUTS_MAX - 1)), { screen: here, ...r.layout }] : layoutsIn(earlier);
+  const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, layouts, reported_at: at.toISOString(), device };
+  const said = (l: ScreenLayout) => {
+    const h = l.screen === here ? r.viewport.h : 0;
+    const screens = h ? Math.round((l.height / h) * 10) / 10 : 0;
+    return `- Layout (${l.screen}): ${l.sideways ? "it scrolls sideways (it shouldn't)" : "no sideways scroll"}; ${l.height}px tall${screens ? ` (${screens} screens)` : ""}; ${l.depth === 0 ? "no surfaces" : `${l.depth} surface${l.depth === 1 ? "" : "s"} deep${l.depth > 2 ? " (two at most reads best)" : ""}`}; ${l.focal ? "a focal part on its first screen" : "no focal part on its first screen (a Lead, a Section, a StatGrid or a Figure)"}`;
+  };
+  const laidOut = layouts.map(said);
   const head = r.status === "ok" ? `It ran on ${device}: it drew, and nothing went wrong.` : `It stopped on ${device} (${r.phase}): ${r.message}`;
   const body = [`# ${t.slug}`, "", head, "", `- Code: \`${t.codeHash}\``, `- Screen: ${r.viewport.w}×${r.viewport.h}`, ...laidOut, `- At: ${fields.reported_at}`,
     ...(r.stack ? ["", "```", r.stack.replace(/```/g, "'''"), "```"] : []),
@@ -96,14 +121,9 @@ type Row = { id: string; path?: string; updatedAt?: string; metadata?: Record<st
  *  applet opened every day that keeps working writes nothing after its first run. */
 export const saysAlready = (had: Record<string, unknown> | undefined, now: Record<string, unknown>) =>
   !!had && (["applet", "record", "status", "phase", "message", "code_hash"] as const).every((k) => (had[k] ?? null) === (now[k] ?? null))
-  // a layout is news only against one from the same kind of screen: a phone and a computer lay one applet out apart,
-  // and two devices taking turns would otherwise rewrite the note on every open
-  && (screenOf(had) !== screenOf(now) || layoutSays(had.layout) === layoutSays(now.layout));
-/** The kind of screen a report came from: the device's kind and the frame's width, in three steps. */
-function screenOf(f: Record<string, unknown>): string {
-  const w = f.viewport && typeof f.viewport === "object" ? (f.viewport as { w?: unknown }).w : 0;
-  return `${String(f.device ?? "")}/${typeof w !== "number" ? "" : w < 640 ? "narrow" : w < 1024 ? "middle" : "wide"}`;
-}
+  // a kind of screen whose layout is new, or changed in what matters, is news (`now` holds the note's others as they were)
+  && layoutsSay(had.layouts) === layoutsSay(now.layouts);
+const layoutsSay = (x: unknown) => layoutsIn(x).map((l) => `${l.screen}=${layoutSays(l)}`).sort().join("|");
 /** What of a layout is news: it scrolls sideways, how deep, a focal part (its height changes with every screen). */
 function layoutSays(l: unknown): string {
   if (!l || typeof l !== "object") return "";
@@ -112,7 +132,7 @@ function layoutSays(l: unknown): string {
 }
 /** Write the report: the one record at its path, changed in place, or made. Straight to the hub, never the outbox.
  *  Resolves to whether it wrote. */
-export async function writeReport(rec: VaultRecord, slug: string, rr: { fields: Record<string, unknown>; body: string }): Promise<boolean> {
+export async function writeReport(rec: VaultRecord, slug: string, make: (earlierLayouts: unknown) => { fields: Record<string, unknown>; body: string }): Promise<boolean> {
   // a vault of theirs they share with others: its door says so (vault/words.ts); asked only when there is something to write
   if ((await readWords(rec))?.shared) return false;
   const c = clientFor(rec);
@@ -120,6 +140,7 @@ export async function writeReport(rec: VaultRecord, slug: string, rr: { fields: 
   // (by its path: other applets' ids may begin with this one's, so enough rows to find it among them)
   const rows = await c.queryNotes({ pathPrefix: path, includeMetadata: true, limit: 50 }) as Row[];
   const was = rows.find((r) => stripExt(r.path ?? "") === path);
+  const rr = make(was?.metadata?.layouts);
   if (was && saysAlready(was.metadata, rr.fields)) return false;
   if (was) await c.updateNote(was.id, { content: rr.body, metadata: rr.fields, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
   else await c.createNote({ path, content: rr.body, tags: [REPORT_TAG], metadata: rr.fields } as Parameters<typeof c.createNote>[0]);
@@ -150,4 +171,4 @@ export function createReporter(o: { write: (t: ReportTarget, r: FrameReport, at:
 }
 
 /** This device's reporter: the applet screen hands it what each frame said. */
-export const deviceReporter = createReporter({ may: (rec) => reportsInto(rec), write: (t, r, at) => writeReport(t.rec, t.slug, reportRecord(t, r, at, deviceName())) });
+export const deviceReporter = createReporter({ may: (rec) => reportsInto(rec), write: (t, r, at) => writeReport(t.rec, t.slug, (earlier) => reportRecord(t, r, at, deviceName(), earlier)) });

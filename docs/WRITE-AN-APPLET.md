@@ -1284,10 +1284,10 @@ one note in the applet's own vault, `Parachute/Reports/<applet id>` (tagged `app
 | `message`, `stack` | the error's first line (300 characters at most) and a short stack (1 KB at most) |
 | `code_hash`, `record` | the hash of the code that ran (compare it with your version's before you trust an `ok`) and the applet's record id |
 | `viewport`, `device`, `reported_at` | the frame's size, the device's kind, and when |
-| `layout` | for an `ok`, how its screen is laid out, in numbers and yes/no only (level 24): `sideways` (it scrolls sideways: fix that), `height` (its content's height in px; against `viewport.h`, how many screens long), `depth` (how many surfaces deep it goes: a `Card` in a `Card` is 2; two at most), `focal` (a `Lead`, `Section`, `StatGrid` or `Figure` on its first screen). The body says it in words |
+| `layouts` | how its screen is laid out, one entry per kind of screen it ran on (`screen`: the device's kind and `narrow`, `middle` or `wide`; six at most), in numbers and yes/no only (level 24): `sideways` (it scrolls sideways: fix that), `height` (its content's height in px; against `viewport.h`, how many screens long), `depth` (how many surfaces deep it goes: a `Card` in a `Card` is 2; two at most), `focal` (a `Lead`, `Section`, `StatGrid` or `Figure` on its first screen). The body says each in words |
 
 It is written only in a vault of the person's own that the device may change and no one shares, never while offline,
-at most once every 30 seconds for the same code and outcome, and not again when it says the same thing (a layout that
-now scrolls sideways, goes deeper or loses its focal part on the same kind of screen is new; its height alone, or
-another device's layout, isn't). It holds nothing the applet
+at most once every 30 seconds for the same code and outcome, and not again when it says the same thing (a kind of
+screen not seen before, or one whose layout now scrolls sideways, goes deeper or loses its focal part, is new; its
+height alone isn't). It holds nothing the applet
 read, but its message is whatever the applet threw: don't put the person's notes in your errors.
