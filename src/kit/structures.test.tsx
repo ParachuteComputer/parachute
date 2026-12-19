@@ -1,0 +1,317 @@
+// Kit v2.5, level 25 (T-1256 Slice 1b): Trend, Board, Timeline, Month and the domain icons. What these prove: each
+// says what it shows to a screen reader (a chart its finding and, asked, its figures as a table); a Board's card moves
+// by keyboard and by its "Move to…" drawer, and keeps the focus where it lands; a Month is walked with the arrow keys,
+// into the next month too; nothing in a Trend is told by hue alone; and the icons of level 23 draw exactly as they did.
+// How they look in each look, and that they pass the bench's contrast, 44px and stillness gates, is the bench's.
+// @vitest-environment jsdom
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Trend } from "./parts-charts";
+import { Board, Month, Timeline, type BoardColumn } from "./parts-compose";
+import { Icon, ICON_NAMES } from "./icons";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+const css = readFileSync(join(process.cwd(), "src/kit/parts.css"), "utf8");
+
+describe("Trend", () => {
+  const two = [
+    { name: "This week", points: [{ x: "Mon", y: 6.5 }, { x: "Tue", y: 7 }, { x: "Wed", y: 8 }] },
+    { name: "Last week", points: [{ x: "Mon", y: 6 }, { x: "Tue", y: 6.5 }, { x: "Wed", y: 6 }] },
+  ];
+  it("is one image named by its finding; asked, its figures are a table beside it, a column a series and a row an x", () => {
+    const { container } = render(<Trend label="Sleep is up this week" table format={(n) => `${n} h`} series={two} />);
+    const img = screen.getByRole("img", { name: "Sleep is up this week" });
+    const table = container.querySelector("table")!;
+    expect(img.contains(table), "an image's insides are hidden from a screen reader").toBe(false);
+    expect(img.getAttribute("aria-describedby")).toBe(table.id);
+    expect(table.querySelector("caption")!.textContent).toBe("Sleep is up this week");
+    // hidden by a box that clips it, not by its own class: a table is never narrower than its words, so a wide one placed
+    // off the page's edge made a phone's page scroll sideways (the bench, 651px in 390px)
+    expect(table.parentElement!.className).toBe("pa-unseen");
+    expect(table.className).toBe("");
+    expect([...table.querySelectorAll("thead th")].map((t) => t.textContent)).toEqual(["This week", "Last week"]);
+    expect([...table.querySelectorAll("tbody tr")].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
+      ["Mon", "6.5 h", "6 h"], ["Tue", "7 h", "6.5 h"], ["Wed", "8 h", "6 h"],
+    ]);
+  });
+  it("without `table`, no table", () => {
+    const { container } = render(<Trend label="Sleep" series={two} />);
+    expect(container.querySelector("table")).toBeNull();
+    expect(screen.getByRole("img", { name: "Sleep" }).hasAttribute("aria-describedby")).toBe(false);
+  });
+  it("names the first and last x and the lowest and highest y, and each series at its end", () => {
+    const { container } = render(<Trend label="Sleep" format={(n) => `${n} h`} series={two} />);
+    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
+    expect(container.querySelector(".pa-trend-hi")!.textContent).toBe("8 h");
+    expect(container.querySelector(".pa-trend-lo")!.textContent).toBe("6 h");
+    expect([...container.querySelectorAll(".pa-trend-name")].map((n) => n.textContent)).toEqual(["This week", "Last week"]);
+  });
+  it("tells its series apart by more than hue: each its own dash, end mark and key, up to four", () => {
+    const four = ["A", "B", "C", "D", "E"].map((name, i) => ({ name, points: [{ x: 1, y: i }, { x: 2, y: i + 1 }] }));
+    const { container } = render(<Trend label="Five asked, four drawn" series={four} />);
+    const dashes = [...container.querySelectorAll(".pa-trend-line")].map((l) => l.getAttribute("stroke-dasharray"));
+    expect(dashes).toHaveLength(4);
+    expect(new Set(dashes).size, "four lines, four line styles").toBe(4);
+    const shape = (el: Element) => [...el.classList].find((c) => /^pa-trend-(circle|square|diamond|triangle)$/.test(c));
+    const ends = [...container.querySelectorAll(".pa-trend-end")].map(shape);
+    expect(new Set(ends).size, "four end marks, four shapes").toBe(4);
+    // each name sits at its own line's end, beside that line's mark, so it carries no second one
+    expect(container.querySelectorAll(".pa-trend-name .pa-trend-key")).toHaveLength(0);
+    expect(container.textContent).not.toContain("E");
+  });
+  it("names at the line's end are moved apart when two lines end at the same height", () => {
+    const { container } = render(<Trend label="Tied" series={[{ name: "A", points: [{ x: 1, y: 1 }, { x: 2, y: 5 }] }, { name: "B", points: [{ x: 1, y: 2 }, { x: 2, y: 5 }] }]} />);
+    const tops = [...container.querySelectorAll<HTMLElement>(".pa-trend-name")].map((n) => parseFloat(n.style.top));
+    expect(Math.abs(tops[0] - tops[1])).toBeGreaterThanOrEqual(12);
+    for (const t of tops) { expect(t).toBeGreaterThanOrEqual(0); expect(t).toBeLessThanOrEqual(100); }
+    // a name moved off its line's end carries its line's mark, so it is matched to its line by shape, not hue
+    const keys = [...container.querySelectorAll(".pa-trend-name")].map((n) => n.querySelector(".pa-trend-key")?.className ?? null);
+    expect(keys.filter(Boolean)).toHaveLength(1);
+    expect(keys.find(Boolean)).toMatch(/pa-trend-(circle|square)/);
+  });
+  it("is safe empty, with one point, and with numbers that aren't: never a NaN in what it draws", () => {
+    const { container: none } = render(<Trend label="Nothing yet" series={[]} />);
+    expect(screen.getByRole("img", { name: "Nothing yet" })).toBeTruthy();
+    expect(none.querySelector("polyline")).toBeNull();
+    expect(none.textContent).toContain("Nothing to show yet");
+    cleanup();
+    const { container: one } = render(<Trend label="One" table series={[{ name: "Only", points: [{ x: "Mon", y: 3 }, { x: "Tue", y: Number.NaN }] }]} />);
+    expect(one.querySelector("polyline"), "one point is a mark, not a line").toBeNull();
+    expect(one.querySelectorAll(".pa-trend-end")).toHaveLength(1);
+    expect(one.innerHTML).not.toMatch(/NaN|Infinity/);
+    expect([...one.querySelectorAll("tbody tr")].map((r) => r.textContent)).toEqual(["Mon3"]);
+  });
+  it("puts numbers on a scale: x in order whatever order the points came in", () => {
+    const { container } = render(<Trend label="By year" series={[{ name: "Rain", points: [{ x: 2025, y: 3 }, { x: 2023, y: 1 }, { x: 2024, y: 2 }] }]} />);
+    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["2023", "2025"]);
+    const xs = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
+    expect(xs).toEqual([0, 50, 100]);
+  });
+  it("a target is a dashed line across, named under it, and in the table's foot", () => {
+    const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
+    expect(container.querySelector(".pa-trend-target")).toBeTruthy();
+    expect(container.querySelector(".pa-bars-key")!.textContent).toBe("Goal: 8 hours");
+    expect(container.querySelector("tfoot")!.textContent).toBe("Goal: 8 hours8");
+  });
+});
+
+describe("Board", () => {
+  const start: BoardColumn[] = [
+    { key: "todo", title: "To do", items: [{ key: "rye", title: "Order rye", meta: "From the co-op", tags: ["Garden"] }, { key: "kale", title: "Sow kale" }] },
+    { key: "doing", title: "Doing", tone: "info", items: [] },
+    { key: "done", title: "Done", tone: "success", items: [{ key: "beans", title: "Save the beans" }] },
+  ];
+  /** A board whose moves land, as an applet's state would. */
+  function Live({ onMove }: { onMove?: (item: string, to: string) => void }) {
+    const [cols, setCols] = useState(start);
+    return <Board label="Garden jobs" columns={cols} onMove={(item, to) => {
+      onMove?.(item, to);
+      setCols((cs) => { const it = cs.flatMap((c) => c.items).find((i) => i.key === item)!; return cs.map((c) => ({ ...c, items: c.key === to ? [...c.items, it] : c.items.filter((i) => i.key !== item) })); });
+    }} />;
+  }
+  const columnOf = (title: string) => screen.getByRole("heading", { name: title }).closest("section")!;
+
+  it("draws each column under its heading with its count; an empty one says so; a card's tags are Tags", () => {
+    render(<Board label="Garden jobs" columns={start} />);
+    expect(screen.getByRole("region", { name: "Garden jobs" })).toBeTruthy();
+    expect(within(columnOf("To do")).getAllByRole("listitem")).toHaveLength(2);
+    expect(columnOf("To do").querySelector(".pa-board-count")!.textContent).toBe("2");
+    expect(columnOf("Doing").textContent).toContain("Nothing here");
+    expect(columnOf("To do").querySelector(".pa-board-tags .pa-tag")!.textContent).toBe("Garden");
+    expect(columnOf("Done").classList.contains("pa-board-col-success")).toBe(true);
+    // with no onMove, no Move buttons
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+  it("Shift and an arrow move the focused card a column over; it keeps the focus there, and a screen reader hears where it went", () => {
+    const onMove = vi.fn();
+    const { container } = render(<Live onMove={onMove} />);
+    const move = screen.getByRole("button", { name: "Move Order rye" });
+    move.focus();
+    fireEvent.keyDown(move, { key: "ArrowRight", shiftKey: true });
+    expect(onMove).toHaveBeenCalledWith("rye", "doing");
+    expect(within(columnOf("Doing")).getByText("Order rye")).toBeTruthy();
+    expect(document.activeElement, "the focus moved with the card").toBe(screen.getByRole("button", { name: "Move Order rye" }));
+    expect(columnOf("Doing").contains(document.activeElement)).toBe(true);
+    expect(container.querySelector('[aria-live="polite"]')!.textContent).toBe("Moved Order rye to Doing.");
+    // again, and once more past the last column: there is none, and it says so
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight", shiftKey: true });
+    expect(within(columnOf("Done")).getByText("Order rye")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight", shiftKey: true });
+    expect(onMove).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[aria-live="polite"]')!.textContent).toBe("Order rye is in the last column.");
+    // an arrow alone is the page's, not a move
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(onMove).toHaveBeenCalledTimes(2);
+  });
+  it("its Move button opens a drawer of the columns, the card's own marked; a pick moves it there", async () => {
+    const onMove = vi.fn();
+    render(<Live onMove={onMove} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Sow kale" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByText("Move to…")).toBeTruthy();
+    // the column it is in is no button: it says Here
+    expect(within(drawer).getByText("To do").closest("button")).toBeNull();
+    expect(within(drawer).getByText("Here")).toBeTruthy();
+    fireEvent.click(within(drawer).getByText("Done").closest("button")!);
+    expect(onMove).toHaveBeenCalledWith("kale", "done");
+    expect(within(columnOf("Done")).getByText("Sow kale")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Sow kale" }));
+  });
+  it("a card with onPress is one button named by its title, the Move button apart from it", () => {
+    const open = vi.fn();
+    render(<Board label="Jobs" onMove={() => {}} columns={[{ key: "a", title: "A", items: [{ key: "x", title: "Hall signage", onPress: open }] }, { key: "b", title: "B", items: [] }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hall signage" }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Hall signage" }).getAttribute("aria-keyshortcuts")).toBe("Shift+ArrowLeft Shift+ArrowRight");
+  });
+  it("in Daylight its columns are paper with a 2px ink rule between them", () => {
+    expect(css).toMatch(/:root\[data-daylight="true"\] \.pa-board-col \+ \.pa-board-col \{ border-inline-start: 2px solid var\(--ink\); \}/);
+  });
+});
+
+describe("Timeline", () => {
+  it("groups the items under a heading a day, in the order given, each with its time; a date alone has none", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 15, 0));
+    render(<Timeline label="The garden" items={[
+      { key: "3", at: new Date(2026, 11, 19, 9, 30), title: "Watered the beds", icon: "droplet" },
+      { key: "2", at: new Date(2026, 11, 18, 18, 0), title: "Frost overnight", tone: "warning", meta: "Covered the kale" },
+      { key: "1", at: "2026-12-18", title: "Garlic day" },
+      { key: "0", at: "not a date", title: "Some time" },
+    ]} />);
+    const region = screen.getByRole("region", { name: "The garden" });
+    expect(within(region).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday", "No date"]);
+    const lists = within(region).getAllByRole("list");
+    expect(within(lists[0]).getAllByRole("listitem").map((li) => li.querySelector(".pa-timeline-title")!.textContent)).toEqual(["Watered the beds"]);
+    expect(within(lists[1]).getAllByRole("listitem").map((li) => li.querySelector(".pa-timeline-title")!.textContent)).toEqual(["Frost overnight", "Garlic day"]);
+    expect(lists[0].querySelector("time")!.textContent).toMatch(/9:30/);
+    expect(within(lists[1]).getAllByRole("listitem")[1].querySelector("time"), "a date alone has no time").toBeNull();
+    expect(lists[0].querySelector(".pa-timeline-mark svg.pa-icon")).toBeTruthy();
+    expect(within(lists[1]).getAllByRole("listitem")[0].classList.contains("pa-timeline-warning")).toBe(true);
+  });
+  it("an item with onPress is one button named by its title", () => {
+    const open = vi.fn();
+    render(<Timeline label="Log" items={[{ key: "a", at: Date.now(), title: "Fixed the gate", onPress: open }, { key: "b", at: Date.now(), title: "Read" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Fixed the gate" }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Read" })).toBeNull();
+  });
+});
+
+describe("Month", () => {
+  // December 2026 starts on a Tuesday: one blank before it, in a week that starts on Monday, as Days does
+  function Live({ onSelect, start = "2026-12-19" }: { onSelect?: (d: string) => void; start?: string }) {
+    const [month, setMonth] = useState(start.slice(0, 7));
+    const [day, setDay] = useState(start);
+    return <Month label="Plans" month={month} onMonth={setMonth} selected={day} onSelect={(d) => { onSelect?.(d); setDay(d); }} counts={{ "2026-12-19": 3 }} marks={{ "2026-12-21": "danger" }} />;
+  }
+  const focused = () => (document.activeElement as HTMLElement).dataset.day;
+  const key = (k: string) => act(() => { fireEvent.keyDown(document.activeElement!, { key: k }); });
+  const focusOn = (el: Element | null) => act(() => { (el as HTMLElement).focus(); });
+
+  it("is a grid of the month's days under the weekdays from Monday; a day's count is a dot and its figure, today is the date", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 12));
+    const { container } = render(<Live />);
+    const grid = screen.getByRole("grid");
+    expect(within(grid).getAllByRole("columnheader").map((h) => h.getAttribute("aria-label"))).toEqual(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
+    const cells = within(grid).getAllByRole("gridcell");
+    expect(cells[0].textContent, "Monday Nov 30 is blank").toBe("");
+    expect(cells[1].textContent).toBe("1");
+    expect(container.querySelectorAll("[data-day]")).toHaveLength(31);
+    const today = container.querySelector('[data-day="2026-12-19"]')!;
+    expect(today.getAttribute("aria-current")).toBe("date");
+    expect(today.getAttribute("aria-label")).toMatch(/December 19, 3$/);
+    expect(today.querySelector(".pa-month-count .pa-month-dot")).toBeTruthy();
+    expect(container.querySelector('[data-day="2026-12-21"]')!.getAttribute("aria-label")).toMatch(/, marked$/);
+    expect(today.closest('[role="gridcell"]')!.getAttribute("aria-selected")).toBe("true");
+    // one day takes Tab: the picked one
+    expect(container.querySelectorAll('[data-day][tabindex="0"]')).toHaveLength(1);
+    expect((container.querySelector('[data-day][tabindex="0"]') as HTMLElement).dataset.day).toBe("2026-12-19");
+  });
+  it("the arrow keys walk the days and weeks, Home and End the week's ends; Enter and Space pick", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<Live onSelect={onSelect} />);
+    focusOn(container.querySelector('[data-day="2026-12-19"]'));
+    key("ArrowRight"); expect(focused()).toBe("2026-12-20");
+    key("ArrowDown"); expect(focused()).toBe("2026-12-27");
+    key("ArrowLeft"); expect(focused()).toBe("2026-12-26");
+    key("ArrowUp"); expect(focused()).toBe("2026-12-19");
+    key("Home"); expect(focused(), "the Monday of that week").toBe("2026-12-14");
+    key("End"); expect(focused(), "its Sunday").toBe("2026-12-20");
+    expect(container.querySelectorAll('[data-day][tabindex="0"]')).toHaveLength(1);
+    key("Enter"); expect(onSelect).toHaveBeenLastCalledWith("2026-12-20");
+    key("ArrowLeft"); key(" "); expect(onSelect).toHaveBeenLastCalledWith("2026-12-19");
+    expect(container.querySelector('[data-day="2026-12-19"]')!.closest('[role="gridcell"]')!.getAttribute("aria-selected")).toBe("true");
+  });
+  it("walks on into the next and the last month, where onMonth lets it, keeping the focus on the day it walked to", () => {
+    const { container } = render(<Live />);
+    focusOn(container.querySelector('[data-day="2026-12-31"]'));
+    key("ArrowRight");
+    expect(screen.getByRole("heading").textContent).toMatch(/January/);
+    expect(focused()).toBe("2027-01-01");
+    key("ArrowLeft");
+    expect(focused()).toBe("2026-12-31");
+    key("PageUp");
+    expect(focused(), "the same day a month back, or that month's last").toBe("2026-11-30");
+    key("Home"); key("ArrowUp"); key("ArrowUp");
+    expect(focused()).toBe("2026-11-16");
+  });
+  it("without onMonth the keys stop at the month's edge", () => {
+    const { container } = render(<Month label="Plans" month="2026-12" onSelect={() => {}} />);
+    focusOn(container.querySelector('[data-day="2026-12-01"]'));
+    key("ArrowLeft"); key("ArrowUp");
+    expect(focused()).toBe("2026-12-01");
+    expect(screen.queryByRole("button", { name: "Previous month" })).toBeNull();
+  });
+  it("its month buttons ask for the month before and after, across a year", () => {
+    const onMonth = vi.fn();
+    render(<Month label="Plans" month="2026-12" onMonth={onMonth} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(onMonth.mock.calls).toEqual([["2027-01"], ["2026-11"]]);
+  });
+  it("without onSelect a day is no button, and a month it can't read is this one", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 1, 3, 12));
+    const { container } = render(<Month label="Feb" month="2026-13" />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-day]")).toHaveLength(28);
+    expect(container.querySelector("[data-day]")!.getAttribute("data-day")).toBe("2026-02-01");
+  });
+});
+
+describe("the icons", () => {
+  it("the 63 of level 23 draw exactly as they did at 1839b6bf, in the same order", () => {
+    const old = ICON_NAMES.slice(0, 63);
+    const hash = createHash("sha256").update(old.map((n) => `${n}=${renderToStaticMarkup(<Icon name={n} />)}`).join("\n")).digest("hex");
+    expect(hash).toBe("1b287c90477e9941337d8f621050fdc3b5e81964682f2e61553d6348df2982ca");
+    expect(old.slice(0, 3)).toEqual(["plus", "search", "chevron-right"]);
+    expect(old[62]).toBe("info");
+  });
+  it("85 more by domain, each a 24px-grid drawing with something in it, every name once", () => {
+    expect(ICON_NAMES).toHaveLength(148);
+    expect(new Set(ICON_NAMES).size).toBe(148);
+    for (const n of ["wallet", "footprints", "droplet", "moon", "flame", "heart", "utensils", "plane", "sun", "cloud-rain", "book", "music", "user", "briefcase", "kanban", "sofa", "paw", "star-filled"]) expect(ICON_NAMES, n).toContain(n);
+    for (const n of ICON_NAMES.slice(63)) {
+      const { container } = render(<Icon name={n} size={20} label={n} />);
+      const svg = container.querySelector("svg")!;
+      expect(svg.getAttribute("viewBox"), n).toBe("0 0 24 24");
+      expect(svg.getAttribute("role"), n).toBe("img");
+      expect(svg.children.length, `${n} draws nothing`).toBeGreaterThan(0);
+      for (const d of [...svg.querySelectorAll("path")].map((p) => p.getAttribute("d")!)) expect(d, n).toMatch(/^M[-\d.\s,MmLlHhVvCcSsQqTtAaZz]+$/);
+      cleanup();
+    }
+  });
+  it("applets' types name every icon the kit draws, and no other", () => {
+    const dts = readFileSync(join(process.cwd(), "applets/parachute.d.ts"), "utf8");
+    const union = /export type IconName =([\s\S]*?);/.exec(dts)![1];
+    // (table, layers, list, code and panel-left were drawn from level 23 but missing here until 1b)
+    expect([...union.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]).sort()).toEqual([...ICON_NAMES].sort());
+  });
+});

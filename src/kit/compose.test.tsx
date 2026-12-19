@@ -204,6 +204,7 @@ describe("the charts say what they show, and never by colour alone", () => {
     const table = getByRole("table", { name: "Groceries over budget" });
     expect(img.contains(table)).toBe(false);
     expect(img.getAttribute("aria-describedby")).toBe(table.id);
+    expect(table.parentElement!.className, "clipped in a box of its own, so a wide table never widens the page").toBe("pa-unseen");
     expect([...table.querySelectorAll("tbody tr")].map((r) => r.textContent)).toEqual(["Groceries$412 of $380", "Transport$96 of $150"]);
     expect(table.querySelector("tfoot")?.textContent).toBe("Goal $300$300");
     // the one past its limit is hatched and says over, in words; the other isn't

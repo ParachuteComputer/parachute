@@ -604,14 +604,23 @@ declare module "parachute" {
   };
 
   // ── Kit UI parts & helpers (matches PART_NAMES in src/applet/kits/partLevel.ts) ──
-  /** Bundled SVG icon names shipped in `<Icon />` (level 23). */
+  /** Bundled SVG icon names shipped in `<Icon />` (level 23; the domain icons after `info`, level 25). */
   export type IconName =
     | "plus" | "search" | "chevron-right" | "chevron-down" | "chevron-left" | "chevron-up"
     | "arrow-left" | "arrow-right" | "arrow-up-right" | "more-horizontal" | "x" | "check" | "sliders" | "settings"
-    | "file-text" | "folder" | "folder-open" | "book-open" | "calendar" | "clock" | "tag" | "hash" | "link" | "paperclip"
+    | "file-text" | "folder" | "folder-open" | "table" | "layers" | "list" | "code" | "panel-left" | "book-open" | "calendar" | "clock" | "tag" | "hash" | "link" | "paperclip"
     | "image" | "mic" | "mic-off" | "play" | "pause" | "sparkles" | "star" | "flame" | "heart" | "home" | "inbox" | "mail"
     | "edit" | "trash" | "share" | "copy" | "download" | "upload" | "pin" | "refresh" | "filter" | "sort"
-    | "eye" | "eye-off" | "lock" | "users" | "bot" | "radio" | "send" | "bell" | "bookmark" | "check-circle" | "alert-circle" | "info";
+    | "eye" | "eye-off" | "lock" | "users" | "bot" | "radio" | "send" | "bell" | "bookmark" | "check-circle" | "alert-circle" | "info"
+    // level 25: by domain (an older app draws nothing for these: give the item words too)
+    | "wallet" | "coins" | "credit-card" | "receipt" | "piggy-bank" | "banknote" | "trending-up" | "trending-down" | "percent" | "bar-chart" | "calculator" | "shopping-cart"
+    | "footprints" | "droplet" | "moon" | "activity" | "heart-pulse" | "dumbbell" | "bed" | "pill" | "timer" | "weight" | "smile" | "meh"
+    | "frown" | "apple" | "sun" | "utensils" | "coffee" | "chef-hat" | "wine" | "cake" | "leaf" | "plane" | "car" | "bike"
+    | "train" | "map" | "map-pin" | "compass" | "globe" | "luggage" | "tent" | "mountain" | "ticket" | "cloud" | "cloud-rain" | "snowflake"
+    | "wind" | "thermometer" | "umbrella" | "zap" | "music" | "headphones" | "film" | "camera" | "video" | "book" | "newspaper" | "palette"
+    | "user" | "user-plus" | "message-circle" | "phone" | "gift" | "thumbs-up" | "briefcase" | "kanban" | "clipboard" | "list-checks" | "target" | "flag"
+    | "trophy" | "lightbulb" | "calendar-check" | "archive" | "circle" | "sofa" | "key" | "sprout" | "wrench" | "lamp" | "paw" | "star-filled"
+    | "heart-filled";
   /** Semantic status tone; collapses cleanly to ink/outline in Daylight (level 23). */
   export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
   /** One KPI tile inside `<StatGrid />` (level 23). */
@@ -720,6 +729,27 @@ declare module "parachute" {
   export function Bars(props: { items: readonly BarItem[]; label: string; max?: number; format?: (n: number) => string; across?: boolean; table?: boolean; target?: { value: number; label: string } }): ReactNode;
   /** How far along as a ring (`value` of `of`), with `children` in its middle; `label` is what a screen reader says (level 24). */
   export function Ring(props: { value: number; of: number; label: string; tone?: Tone; children?: ReactNode }): ReactNode;
+  /** One series of a `Trend`: its `name` (written at its line's end), its points (`x` a label or a number, oldest first), a `tone`. */
+  export interface TrendSeries { name: string; points: readonly { x: string | number; y: number }[]; tone?: Tone }
+  /** Up to four series as lines, each its own dash and end mark and named at its end; the first and last x and the lowest
+   *  and highest y written beside it (`format`); `area` shades under each; `target` a dashed line across, named; `label`
+   *  the finding in words; `table` the figures as a table for a screen reader (level 25). */
+  export function Trend(props: { series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string } }): ReactNode;
+  /** A card of a `Board`: `onPress` makes the whole card one button; `tags` are words (each drawn as a `Tag`) or parts. */
+  export interface BoardItem { key: string; title: ReactNode; meta?: ReactNode; tags?: readonly ReactNode[]; onPress?: () => void }
+  /** A column of a `Board`; a `tone` draws an edge (its title says the status). */
+  export interface BoardColumn { key: string; title: ReactNode; tone?: Tone; items: readonly BoardItem[] }
+  /** Stages of work as columns of cards, side by side from 960px, a column most of the screen on a phone. With `onMove`
+   *  a card moves by its Move button (a drawer of the columns) or Shift with an arrow key; no drag (level 25). */
+  export function Board(props: { label: string; columns: readonly BoardColumn[]; onMove?: (itemKey: string, toColumn: string) => void }): ReactNode;
+  /** One item of a `Timeline`: `at` its moment (a date alone has no time drawn), an `icon` or a dot in its `tone`. */
+  export interface TimelineItem { key: string; at: Date | string | number; title: ReactNode; meta?: ReactNode; icon?: IconName; tone?: Tone; body?: ReactNode; onPress?: () => void }
+  /** What happened, in the order given, under a heading a day (`when.day`), on a line with a mark per item (level 25). */
+  export function Timeline(props: { label: string; items: readonly TimelineItem[] }): ReactNode;
+  /** A month's days as a grid, weeks from Monday: `month` "2026-12"; `counts` a number a day ("2026-12-19": 3), a dot and
+   *  the figure; `marks` a tone a day (say what it means in words beside it); today outlined; `selected`. `onSelect` makes
+   *  each day a button, walked with the arrow keys, Home and End; `onMonth` adds previous and next (level 25). */
+  export function Month(props: { month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string }): ReactNode;
   /** Tinted monogram or icon badge for Vaults, People, and Applets (level 23). */
   export function Mark(props: { icon?: IconName; text?: string; tone?: Tone; size?: "sm" | "md" | "lg"; label?: string }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;

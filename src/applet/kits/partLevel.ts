@@ -31,6 +31,9 @@ export const PART_LEVEL = {
   // Kit v2.5 (T-1256, docs/design/2026-12-19-deep-customization-and-applet-craft.md §7.1a): a screen's shape (a titled
   // group, its one focal block, a note in the flow, a record's facts), small charts, and numbers said one way
   Section: 24, Lead: 24, Callout: 24, Facts: 24, Spark: 24, Bars: 24, Ring: 24, num: 24,
+  // Kit v2.5's structures (T-1256 Slice 1b, the same note §7.1b): lines over time, stages of work as columns, what
+  // happened day by day, a month to walk and pick from; and 85 more icons by domain (an older app draws none for them)
+  Trend: 25, Board: 25, Timeline: 25, Month: 25,
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;

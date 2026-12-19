@@ -7,6 +7,8 @@
 //   Spark  a line of values in a row, a stat or a sentence, the last one dotted
 //   Bars   a few values as bars, down or across, each named and with its figure; a target line, a limit per bar
 //   Ring   how far along as a ring, with what to say in its middle
+//   Trend  up to four lines over time (level 25), each its own dash and end mark and named at its end, so a greyscale
+//          screen reads every one; the first and last x and the lowest and highest y written beside it
 import { useId, type ReactNode } from "react";
 import type { Tone } from "./parts-v2";
 import "./parts.css";
@@ -84,11 +86,13 @@ export function Bars({ items, label, max, format, across, table, target }: {
       </div>
       {tgt !== null && <p className="pa-bars-key" aria-hidden="true"><span className="pa-bars-key-mark" />{target!.label}</p>}
       {table && (
-        <table className="pa-unseen" id={`${id}-t`}>
+        // (in a box that clips it: a table is never narrower than its words, and one placed past the page's edge
+        //  would make the page scroll sideways on a phone)
+        <div className="pa-unseen"><table id={`${id}-t`}>
           <caption>{label}</caption>
           <tbody>{rows.map((b, i) => <tr key={b.key ?? i}><th scope="row">{b.label}</th><td>{say(b.value)}{finite(b.limit) ? ` of ${say(b.limit)}` : ""}</td></tr>)}</tbody>
           {tgt !== null && <tfoot><tr><th scope="row">{target!.label}</th><td>{say(target!.value)}</td></tr></tfoot>}
-        </table>
+        </table></div>
       )}
     </figure>
   );
@@ -109,5 +113,114 @@ export function Ring({ value, of, label, tone, children }: { value: number; of: 
       </svg>
       {children !== undefined && children !== null && children !== "" && <div className="pa-ring-middle" aria-hidden="true">{children}</div>}
     </div>
+  );
+}
+
+export type TrendSeries = { name: string; points: readonly { x: string | number; y: number }[]; tone?: Tone };
+
+/** Each series' line style, by its place: solid, dashed, dotted, dash-dot. Its end mark is a circle, a square, a diamond
+ *  and a triangle. So no two series are told apart by hue alone. */
+const DASH = [undefined, "7 4", "1.5 4.5", "9 3.5 1.5 3.5"] as const;
+const SHAPE = ["circle", "square", "diamond", "triangle"] as const;
+/** The least room between two series' names at the line's end, as a share of the plot's height. */
+const NAME_GAP = 12;
+/** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
+const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
+
+/** Up to four series over time (or any order), as lines: `series` is `[{ name, points: [{ x, y }], tone? }]`, oldest
+ *  first. The first and last x are named under it, the lowest and highest y beside it (`format` writes a figure), and
+ *  each line is named at its end. `area` shades under each line; `target` draws a dashed line across, named under it.
+ *  `label` says the finding in words; `table` adds the figures as a table for a screen reader (level 25). */
+export function Trend({ series, label, area, format, table, target }: {
+  series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean;
+  target?: { value: number; label: string };
+}) {
+  const id = useId();
+  const say = (n: number) => (format ? format(n) : String(Math.round(n * 100) / 100));
+  const lines = series.slice(0, 4).map((s) => ({ ...s, points: (s.points ?? []).filter((p) => finite(p?.y) && (typeof p.x === "string" || finite(p.x))) }));
+  // the x axis: numbers on a scale when every x is a number; else each x in the order it first comes
+  const xs: (string | number)[] = [];
+  for (const s of lines) for (const p of s.points) if (!xs.includes(p.x)) xs.push(p.x);
+  const numeric = xs.length > 0 && xs.every((x) => typeof x === "number");
+  if (numeric) xs.sort((a, b) => (a as number) - (b as number));
+  const x0 = numeric ? (xs[0] as number) : 0, x1 = numeric ? (xs[xs.length - 1] as number) : Math.max(0, xs.length - 1);
+  const xAt = (x: string | number) => {
+    const v = numeric ? (x as number) : xs.indexOf(x);
+    return x1 === x0 ? 50 : ((v - x0) / (x1 - x0)) * 100;
+  };
+  const ys = lines.flatMap((s) => s.points.map((p) => p.y));
+  const tgt = target && finite(target.value) ? target.value : null;
+  const lo = Math.min(...ys, ...(tgt !== null ? [tgt] : [])), hi = Math.max(...ys, ...(tgt !== null ? [tgt] : []));
+  // y as a share of the plot's height from its top, with a little room at each end so a line never runs on the edge
+  const yAt = (y: number) => (hi === lo ? 50 : 4 + (1 - (y - lo) / (hi - lo)) * 92);
+  const W = 100, H = 100;
+  // each series' name at the height its line ends, moved apart where two would meet
+  const ends = lines.map((s, i) => ({ i, y: s.points.length ? yAt(s.points[s.points.length - 1].y) : null })).filter((e): e is { i: number; y: number } => e.y !== null).sort((a, b) => a.y - b.y);
+  for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < NAME_GAP) ends[k].y = ends[k - 1].y + NAME_GAP;
+  const over = ends.length ? ends[ends.length - 1].y - 100 : 0;
+  if (over > 0) for (const e of ends) e.y -= over;
+  for (let k = ends.length - 2; k >= 0; k--) if (ends[k + 1].y - ends[k].y < NAME_GAP) ends[k].y = ends[k + 1].y - NAME_GAP;
+  const nameY = new Map(ends.map((e) => [e.i, e.y]));
+  // a name moved off its line's end carries that line's mark, so it is still matched to its line without hue
+  const lineEndY = new Map(lines.map((s, i) => [i, s.points.length ? yAt(s.points[s.points.length - 1].y) : null] as const));
+  const has = ys.length > 0;
+  const longest = Math.max(4, ...lines.map((s) => Math.min(16, s.name.length)));
+  const xName = (x: string | number) => String(x);
+  return (
+    <figure className="pa-trend">
+      <div className="pa-trend-plot" role="img" aria-label={label} aria-describedby={table ? `${id}-t` : undefined} style={{ ["--pa-trend-names" as string]: longest }}>
+        <div className="pa-trend-y" aria-hidden="true">
+          {has && <span className="pa-trend-hi">{say(hi)}</span>}
+          {has && hi !== lo && <span className="pa-trend-lo">{say(lo)}</span>}
+        </div>
+        <div className="pa-trend-area">
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <line className="pa-trend-base" x1="0" x2={W} y1={H} y2={H} vectorEffect="non-scaling-stroke" />
+            {tgt !== null && <line className="pa-trend-target" x1="0" x2={W} y1={yAt(tgt)} y2={yAt(tgt)} vectorEffect="non-scaling-stroke" />}
+            {lines.map((s, i) => {
+              if (s.points.length < 2) return null;
+              const pts = [...s.points].sort((a, b) => xAt(a.x) - xAt(b.x)).map((p) => `${xAt(p.x).toFixed(2)},${yAt(p.y).toFixed(2)}`);
+              return (
+                <g key={i} className={seriesCls("pa-trend-series", i, s.tone)}>
+                  {area && <polygon className="pa-trend-fill" points={`${pts[0].split(",")[0]},${H} ${pts.join(" ")} ${pts[pts.length - 1].split(",")[0]},${H}`} />}
+                  <polyline className="pa-trend-line" points={pts.join(" ")} fill="none" vectorEffect="non-scaling-stroke" strokeDasharray={DASH[i]} />
+                </g>
+              );
+            })}
+          </svg>
+          {/* each series' end, a shape of its own, drawn in HTML so it stays its shape however the plot is stretched */}
+          {lines.map((s, i) => {
+            if (!s.points.length) return null;
+            const last = [...s.points].sort((a, b) => xAt(a.x) - xAt(b.x))[s.points.length - 1];
+            return <span key={i} className={`${seriesCls("pa-trend-end", i, s.tone)} pa-trend-${SHAPE[i]}`} aria-hidden="true" style={{ left: `${xAt(last.x)}%`, top: `${yAt(last.y)}%` }} />;
+          })}
+          {!has && <p className="pa-trend-none">Nothing to show yet</p>}
+        </div>
+        <div className="pa-trend-names" aria-hidden="true">
+          {lines.map((s, i) => nameY.has(i) && (
+            <span key={i} className={seriesCls("pa-trend-name", i, s.tone)} style={{ top: `${nameY.get(i)}%` }}>
+              {Math.abs((lineEndY.get(i) ?? 0) - nameY.get(i)!) > 1 && <span className={`pa-trend-key pa-trend-${SHAPE[i]}`} />}<span className="pa-trend-word">{s.name}</span>
+            </span>
+          ))}
+        </div>
+        <div className="pa-trend-x" aria-hidden="true">
+          {xs.length > 0 && <span>{xName(xs[0])}</span>}
+          {xs.length > 1 && <span>{xName(xs[xs.length - 1])}</span>}
+        </div>
+      </div>
+      {tgt !== null && <p className="pa-bars-key" aria-hidden="true"><span className="pa-bars-key-mark" />{target!.label}</p>}
+      {table && (
+        // (in a box that clips it: a table is never narrower than its words, and one placed past the page's edge
+        //  would make the page scroll sideways on a phone)
+        <div className="pa-unseen"><table id={`${id}-t`}>
+          <caption>{label}</caption>
+          <thead><tr><td />{lines.map((s, i) => <th scope="col" key={i}>{s.name}</th>)}</tr></thead>
+          <tbody>{xs.map((x) => (
+            <tr key={String(x)}><th scope="row">{xName(x)}</th>{lines.map((s, i) => { const p = s.points.find((q) => q.x === x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
+          ))}</tbody>
+          {tgt !== null && <tfoot><tr><th scope="row">{target!.label}</th><td colSpan={Math.max(1, lines.length)}>{say(tgt)}</td></tr></tfoot>}
+        </table></div>
+      )}
+    </figure>
   );
 }
