@@ -84,6 +84,17 @@ export const MOTION_SAYS: Record<Motion, string> = {
 export type Depth = "flat" | "soft" | "lifted";
 const SHADOW_PARTS = ["card", "sheet", "seg"] as const;
 const SHADOW_PART_NAME: Record<(typeof SHADOW_PARTS)[number], string> = { card: "card", sheet: "sheet", seg: "choice" };
+/** What a setup's theme holds of a dial while it is open, for the dial's note: the whole of it, or some of Depth's
+ *  shadows, named (a setup's materials lay over the person's value by value). */
+export type SetupHolds = { sets: string; shows: string };
+const HOLDS_WHOLE: SetupHolds = { sets: "its own", shows: "it shows" };
+export function setupHoldsDepth(shadow: Materials["shadow"]): SetupHolds | undefined {
+  const held = SHADOW_PARTS.filter((k) => shadow?.[k] !== undefined);
+  if (!held.length) return undefined;
+  if (held.length === SHADOW_PARTS.length) return HOLDS_WHOLE;
+  const named = `${held.map((k) => SHADOW_PART_NAME[k]).join(" and ")} shadow${held.length > 1 ? "s" : ""}`;
+  return { sets: `its own ${named}`, shows: `your ${named} ${held.length > 1 ? "show" : "shows"}` };
+}
 
 export const DEPTHS: Record<Exclude<Depth, "soft">, NonNullable<Materials["shadow"]>> = {
   flat: { card: "none", sheet: "none", seg: "none" },
@@ -185,10 +196,8 @@ export default function ThemeSettings() {
   // a setup's theme that gives a material wins over the person's, value by value, so while it's open a dial changes
   // only what the setup leaves: the note names what it holds
   const setupGives = t.from === "bundle" ? openBundleNow().theme?.materials : undefined;
-  const setupShadows = SHADOW_PARTS.filter((k) => setupGives?.shadow?.[k] !== undefined);
-  const setupDepth = !setupShadows.length ? undefined : setupShadows.length === SHADOW_PARTS.length ? "its own"
-    : `its own ${setupShadows.map((k) => SHADOW_PART_NAME[k]).join(" and ")} shadow${setupShadows.length > 1 ? "s" : ""}`;
-  const setupTexture = setupGives?.texture !== undefined ? "its own" : undefined;
+  const setupDepth = setupHoldsDepth(setupGives?.shadow);
+  const setupTexture = setupGives?.texture !== undefined ? HOLDS_WHOLE : undefined;
   const ownDerived = personalDerivedNow();
   const depth = depthOf(mine.theme.materials?.shadow);
   const texture: Texture = mine.theme.materials?.texture ?? "none";
@@ -213,10 +222,10 @@ export default function ThemeSettings() {
     }
   };
 
-  const showsHere = (line: string, setupSets?: string) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}`
+  const showsHere = (line: string, setup?: SetupHolds) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}`
     : previewDaylight ? `${line} This device draws the built-in look and your look is on Daylight, so it shows in neither.`
     : builtIn ? `${line} This device draws the built-in look, so it shows in the preview only.`
-    : setupSets ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets ${setupSets}, so ${setupSets === "its own" ? "it shows" : "yours shows"} in the preview and outside the setup.`
+    : setup ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets ${setup.sets}, so ${setup.shows} in the preview and outside the setup.`
     : line);
   const here = (line: string) => showsHere(line);
   commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
@@ -390,13 +399,13 @@ export default function ThemeSettings() {
             onChange={(m) => {
               void act(
                 () => setMotion(m),
-                `Motion is ${MOTION_NAME[m]} now. ${m === "flowing" && still ? still : MOTION_SAYS[m]}`,
+                m === "flowing" && still ? `Motion is ${MOTION_NAME[m]} now. ${still}` : showsHere(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`),
                 (n) => n.motion === m,
               )();
             }}
             options={[
-              { value: "flowing", label: "Flowing", says: still ? `${MOTION_SAYS.flowing} ${still}` : MOTION_SAYS.flowing },
-              { value: "still", label: "Still", says: MOTION_SAYS.still },
+              { value: "flowing", label: "Flowing", says: still ? `${MOTION_SAYS.flowing} ${still}` : showsHere(MOTION_SAYS.flowing) },
+              { value: "still", label: "Still", says: showsHere(MOTION_SAYS.still) },
             ]}
           />
 

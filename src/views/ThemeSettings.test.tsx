@@ -3,7 +3,7 @@
 // Density, Daylight) plus Motion, Depth and Texture, and a live preview in the person's own look.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import ThemeSettings, { DEPTHS } from "./ThemeSettings";
+import ThemeSettings, { DEPTHS, setupHoldsDepth } from "./ThemeSettings";
 import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, tokensNow } from "../theme/store";
 import { DEFAULT_THEME, tokensOf } from "../theme/theme";
 import { VAULTS_KEY } from "../vault/store";
@@ -138,6 +138,7 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(texture()).not.toMatch(/preview only|Daylight/);
     await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
     expect(texture()).toContain("shows in the preview only");
+    expect(screen.getByRole("radiogroup", { name: "Motion" }).parentElement!.textContent).toContain("shows in the preview only");
     cleanup();
     localStorage.clear();
 
@@ -153,6 +154,14 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
     expect(texture()).toContain("shows in neither");
     expect(texture()).not.toContain("This screen is on Daylight");
+  });
+
+  it("a setup's Depth note names the shadows it holds, and says the person's show only outside it", () => {
+    expect(setupHoldsDepth(undefined)).toBeUndefined();
+    expect(setupHoldsDepth({})).toBeUndefined();
+    expect(setupHoldsDepth({ card: "none", sheet: "none", seg: "none" })).toEqual({ sets: "its own", shows: "it shows" });
+    expect(setupHoldsDepth({ card: "none" })).toEqual({ sets: "its own card shadow", shows: "your card shadow shows" });
+    expect(setupHoldsDepth({ card: "none", seg: "none" })).toEqual({ sets: "its own card and choice shadows", shows: "your card and choice shadows show" });
   });
 
   it("?look=built-in in the address draws the built-in look for the visit, with nothing kept", () => {

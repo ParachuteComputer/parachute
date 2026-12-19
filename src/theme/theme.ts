@@ -69,8 +69,10 @@ import {
   scaleOf,
   textureImage,
   typeScaleOf,
+  drawnOver,
   type GroundReaders,
   type Materials,
+  type Paint,
 } from "./materials";
 
 export { isColor, materialsOf, type Materials };
@@ -570,10 +572,12 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
   const groundRgb = parseColor(d.colors.ground)?.rgb;
   const ink = parseColor(d.colors.ink);
   if (!groundRgb || !ink) return d;
-  const solid = (c: string) => { const p = parseColor(c); return p ? (p.alpha < 1 ? compositeOver(p.rgb, p.alpha, groundRgb) : p.rgb) : null; };
+  // a see-through colour is measured as drawn over each colour of the ground, not only the plain one
+  const paint = (c: string): Paint | null => { const p = parseColor(c); return p ? (p.alpha < 1 ? { rgb: p.rgb, alpha: p.alpha } : p.rgb) : null; };
+  const solid = (c: string) => { const p = paint(c); return p ? drawnOver(p, groundRgb) : null; };
   const readers: GroundReaders = {
-    inks: [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info].map(solid).filter((c): c is Rgb => !!c),
-    subtle: [solid(d.colors.inkSubtle)].filter((c): c is Rgb => !!c),
+    inks: [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info].map(paint).filter((c): c is Paint => !!c),
+    subtle: [paint(d.colors.inkSubtle)].filter((c): c is Paint => !!c),
     // a border is the ink as drawn (a see-through ink is laid over the ground first) at the strong line's alpha
     lines: [{ rgb: solid(d.colors.ink)!, alpha: d.colors.lineStrongAlpha }],
   };

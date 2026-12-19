@@ -293,6 +293,18 @@ describe("a record with every material set", () => {
     }
   });
 
+  it("measures a see-through text colour as drawn over each colour of the gradient, not only the plain ground", () => {
+    const t = themeFrom({ theme: { scheme: "light", colors: { text: "rgba(0, 0, 0, 0.75)" }, materials: { ground: "linear-gradient(#ffffff, #9a9a9a)" } } });
+    const d = deriveFromTheme(t, false);
+    const ink = parseColor(d.colors.ink)!;
+    expect(ink.alpha, d.colors.ink).toBeLessThan(1);
+    const [a, b] = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
+    for (let j = 0; j <= 32; j++) {
+      const bg = onto({ r: a.r + (b.r - a.r) * (j / 32), g: a.g + (b.g - a.g) * (j / 32), b: a.b + (b.b - a.b) * (j / 32) }, 1, a);
+      expect(contrastRatio(onto(ink.rgb, ink.alpha, bg), bg), `${d.colors.ink} over ${d.groundImage} at ${j / 32}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("finds the darkest colour between two stops, where a blend of two hues is darker than either (the gradient alone)", () => {
     const white = { r: 1, g: 1, b: 1 };
     // an ink that magenta and green each hold 4.5:1 against, and their sRGB midpoint (#808080) doesn't
