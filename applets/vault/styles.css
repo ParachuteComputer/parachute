@@ -249,8 +249,8 @@
 .vlt .words .pa-note .rn-plain-switch { display: none; }
 /* one name: when the reader draws the note's name, a rich note (a recipe, minutes) doesn't draw it again in its hero.
    Only the hero title taken from the path (no data-line); a heading or first line from its words stays (rich/kit/parse.js) */
-.vlt .paper .pa-title ~ .words .pa-note .rn-hero > .rn-title:not([data-line]) { display: none; }
-.vlt .paper .pa-title + .chips { margin-top: var(--s2); }
+.vlt .paper-col > .pa-title ~ .words .pa-note .rn-hero > .rn-title:not([data-line]) { display: none; }
+.vlt .paper-col > .pa-title + .chips { margin-top: var(--s2); }
 
 /* Backlinks & outbound links surfaced cleanly at the foot of a note, aligned to the reading column */
 .vlt .note-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin: var(--s5) 0 0; padding-top: var(--s4); border-top: var(--divider-w) solid var(--vlt-border); }
