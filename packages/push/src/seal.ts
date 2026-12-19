@@ -36,8 +36,14 @@ const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
 
 /** A P-256 private key from its scalar and public point (Web Crypto imports private EC keys as JWK, not raw). */
 export function importP256(d: Uint8Array, pub: Uint8Array, alg: EcKeyImportParams, usages: KeyUsage[]): Promise<CryptoKey> {
-  if (d.length !== 32 || pub.length !== 65 || pub[0] !== 4) throw new TypeError("a P-256 key is a 32-byte scalar and a 65-byte point");
-  return subtle().importKey("jwk", { kty: "EC", crv: "P-256", d: b64u.encode(d), x: b64u.encode(pub.slice(1, 33)), y: b64u.encode(pub.slice(33)), ext: true }, alg, true, usages);
+  if (d.length < 1 || d.length > 32 || pub.length !== 65 || pub[0] !== 4) throw new TypeError("a P-256 key is a 32-byte scalar and a 65-byte point");
+  // Big-endian scalars from OpenSSL / Node ECDH.getPrivateKey() omit leading zero bytes; JWK (RFC 7518 §6.2.2.1) wants 32 bytes.
+  let scalar = d;
+  if (d.length < 32) {
+    scalar = new Uint8Array(32);
+    scalar.set(d, 32 - d.length);
+  }
+  return subtle().importKey("jwk", { kty: "EC", crv: "P-256", d: b64u.encode(scalar), x: b64u.encode(pub.slice(1, 33)), y: b64u.encode(pub.slice(33)), ext: true }, alg, true, usages);
 }
 
 async function hkdf(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, bytes: number): Promise<Uint8Array<ArrayBuffer>> {

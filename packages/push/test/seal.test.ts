@@ -91,3 +91,27 @@ test("keysOk: an uncompressed P-256 point on the curve and a 16-byte secret, bas
   const big = new Uint8Array(65).fill(0xff); big[0] = 4;
   assert.equal(keysOk({ p256dh: b64u.encode(big), auth: RFC.auth }), false);
 });
+
+// (Node's createECDH().getPrivateKey() drops a scalar's leading zero bytes, about one key in 256: the gateway's test keys
+// came out 31 bytes now and then, and importP256 refused them, T-601)
+test("leading-zero P-256 scalars, 31 or 30 bytes, open and seal as their 32-byte form does", async () => {
+  for (const leadingZeros of [1, 2]) {
+    const padded = new Uint8Array(32);
+    for (let i = leadingZeros; i < 32; i++) padded[i] = i + 1;
+    const e = createECDH("prime256v1");
+    e.setPrivateKey(padded);
+    const short = padded.slice(leadingZeros);
+    const pub = new Uint8Array(e.getPublicKey());
+    const auth = b64u.decode(RFC.auth);
+    const salt = b64u.decode(RFC.salt);
+    const sealed = await seal(enc("leading zero"), { p256dh: pub, auth }, { salt, sender: { privateKey: short, publicKey: pub } });
+    const sealedPadded = await seal(enc("leading zero"), { p256dh: pub, auth }, { salt, sender: { privateKey: padded, publicKey: pub } });
+    assert.deepEqual(sealed, sealedPadded, "unpadded sender scalar seals identically to 32-byte padded");
+    assert.equal(dec(await open(sealed, { privateKey: short, publicKey: pub, auth })), "leading zero");
+    assert.equal(dec(await open(sealed, { privateKey: padded, publicKey: pub, auth })), "leading zero");
+  }
+  const r = await newReceiver();
+  const sealed = await seal(enc("bad scalar"), r.keys);
+  await assert.rejects(open(sealed, { privateKey: new Uint8Array(0), publicKey: r.receiver.publicKey, auth: r.receiver.auth }), TypeError);
+  await assert.rejects(open(sealed, { privateKey: new Uint8Array(33), publicKey: r.receiver.publicKey, auth: r.receiver.auth }), TypeError);
+});

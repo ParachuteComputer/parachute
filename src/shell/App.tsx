@@ -4,6 +4,7 @@
 // FrameHost and reaches the shell only through the bridge (src/bridge/protocol.ts).
 import { keepWanted, wantedVault } from "../links/wanted";
 import FootLine from "./FootLine";
+import HomeFromStart from "./homeFromStart";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import AddParachute from "../views/AddParachute";
@@ -324,7 +325,7 @@ function ShellRoutes() {
   // going to Vault first would drop the ask).
   const homeKey = homeVault(vaults)?.key;
   if (location.pathname === "/" && !location.search.includes("with=vault") && !(asksHost(location) && (hosted === undefined || hosted?.cloud)) && !shell && homeKey && openBundleNow().look === "notes" && offersOwn(openBundleNow(), SIMPLE_HOME))
-    return <Navigate to={ownHome(homeKey) ?? officialPath(homeKey, SIMPLE_HOME)} replace />;
+    return <HomeFromStart to={ownHome(homeKey) ?? officialPath(homeKey, SIMPLE_HOME)} />;
   // an address of one of Parachute's own retired in T-582 (a bookmark, a link an AI handed over, a bar made before):
   // where its work is done now (parachuteSource.ts RETIRED), with what it was asked to open
   const retired = retiredAddress(location.pathname, location.search);
