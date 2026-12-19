@@ -3,7 +3,7 @@
 // Density, Daylight) plus Motion, Depth and Texture, and a live preview in the person's own look.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import ThemeSettings, { DEPTHS, setupHoldsDepth } from "./ThemeSettings";
+import ThemeSettings, { DEPTHS } from "./ThemeSettings";
 import { BUILT_IN_KEY, THEME_KEY, _resetThemeStoreForTest, applyToDocument, builtInHere, tokensNow } from "../theme/store";
 import { DEFAULT_THEME, tokensOf } from "../theme/theme";
 import { VAULTS_KEY } from "../vault/store";
