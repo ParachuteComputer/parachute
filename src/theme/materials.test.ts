@@ -199,6 +199,17 @@ describe("the abuse corpus (T-1256 Slice 2: no grammar admits a way out)", () =>
   });
 });
 
+describe("a Theme made by hand, not read from a record", () => {
+  it("still can't put a material that doesn't read into CSS: the tokens are worked out from it again", () => {
+    const bad = { radius: { card: "var(--x)" }, border: "9px;}", shadow: { card: "url(https://x.example/a)" }, ground: "url(https://x.example/a)", texture: "url(x)", type: { titleWeight: "900;" }, motion: { ease: "url(x)" } };
+    const t = { ...DEFAULT_THEME, materials: bad } as unknown as Theme;
+    for (const dark of [false, true]) {
+      const drawn = tokensOf(t, dark, "midday");
+      for (const k of TOKEN_KEYS) expect(drawn[k], `--${k}`).toBe((dark ? BUILT_IN_DARK : BUILT_IN_LIGHT)[k]);
+    }
+  });
+});
+
 // ── What a record with materials draws ──
 
 describe("a record with every material set", () => {
