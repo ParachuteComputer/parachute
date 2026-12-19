@@ -84,7 +84,7 @@ export const CATALOGUE: readonly Entry[] = [
     setup: `const [where, setWhere] = useState<Record<string, string>>({ rye: "todo", kale: "doing", beans: "done" });
 const jobs = [{ key: "rye", title: "Order rye", meta: "From the co-op" }, { key: "kale", title: "Sow late kale", tags: ["Garden"] }, { key: "beans", title: "Save the striped beans" }];
 const column = (key: string, title: string) => ({ key, title, items: jobs.filter((j) => where[j.key] === key) });`,
-    detail: "Columns of cards (level 25): `columns` is `[{ key, title, tone?, items }]`, a card `{ key, title, meta?, tags?, onPress? }` (`tags` words, each drawn as a `Tag`; `onPress` makes the whole card one button). Side by side from 960px (with `Page wide`); on a phone each column is 86% of the screen and snaps as it scrolls. With `onMove(itemKey, toColumn)` each card has a Move button that opens a `Drawer` of the columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and a screen reader hears where it went. No drag in this version. An empty column says so. Daylight: 2px rules between the columns.",
+    detail: "Columns of cards (level 25): `columns` is `[{ key, title, tone?, items }]`, a card `{ key, title, meta?, tags?, tone?, onPress? }` (`tags` words, each drawn as a `Tag`; `tone` an edge at the card's start, said in its words too; `onPress` makes the whole card one button, named by its title). A column has no box: its title over a rule in its `tone`'s colour. Side by side from 960px (with `Page wide`); on a phone each column is 84% of the screen and snaps as it scrolls, and the edge fades where there are more columns to the side. With `onMove(itemKey, toColumn)` each card has a Move button that opens a `Drawer` of the columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and a screen reader hears where it went. No drag in this version. A card's Move button is named \"Move <title>\", and a column in its drawer reads with its count. An empty column says so. Daylight: ink rules under the column titles, a 1.5px ink line round each card.",
     code: `<Board label="Garden jobs" onMove={(job, to) => setWhere({ ...where, [job]: to })}
   columns={[column("todo", "To do"), column("doing", "Doing"), column("done", "Done")]} />` },
   { name: "Section", group: "The screen",
@@ -97,9 +97,9 @@ const column = (key: string, title: string) => ({ key, title, items: jobs.filter
 </Section>` },
   { name: "Lead", group: "The screen",
     what: "The one thing this screen is about, first: a figure in the display face, its name, a line and its action.",
-    use: "At the top of a dashboard or a tracker, once. `value` the figure or word, `kicker` over the title, `note` under, `actions` its buttons, `media` beside it (a `Ring`); `tone` for a status.",
+    use: "At the top of a dashboard or a tracker, once. `value` the figure or word, `kicker` over the title, `note` under, `actions` its buttons, `media` beside it (a `Ring`); `tone` for a status; `plain` for no box.",
     instead: "Several figures side by side are a `StatGrid`; one figure inside a card is a `Figure`.",
-    detail: "The screen's focal block (level 24): `title`, `value` in the display face at the display size, `kicker`, `note`, `actions` (Buttons), `media` beside it from 640px, on the accent's tint or a `tone`'s (`success`, `warning`…); paper with a 2px rule in Daylight. One per screen.",
+    detail: "The screen's focal block (level 24): `title`, `value` in the display face at the display size, `kicker`, `note`, `actions` (Buttons), `media` beside the kicker, title and figure, close to them, on a phone too (a `Ring` is smaller there; the note and actions run under both), on the accent's tint or a `tone`'s (`success`, `warning`…); paper with a 2px rule in Daylight. Level 25: `plain` puts it on the page with no surface, a rule under it (a `tone` is then an edge at its start), so every screen needn't open on a tinted card. One per screen.",
     code: `<Lead kicker="December" title="Spent so far" value="$1,204" note="$296 left of $1,500, with 12 days to go."
   actions={<Button kind="primary" icon="plus">Add a spend</Button>} />` },
   { name: "Pages", group: "The screen", live: false, given: `const messages = [{ id: "1", text: "Hello" }];`, why: "it fills the room its box gives it, so it needs a screen of its own",
@@ -165,7 +165,7 @@ const column = (key: string, title: string) => ({ key, title, items: jobs.filter
     what: "What happened, a day at a time: a tile a day in weeks under M T W T F S S, deeper for a busier day, today marked.",
     use: "A habit's last four weeks, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.",
     instead: "It shows; it is not a control. How far along toward one goal (3 of 5 this week) is a `Meter`.",
-    detail: "What changed, a day at a time: a tile a day in weeks under M T W T F S S, deeper in the accent for a busier day, today outlined. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last). `days` defaults to 28; `inline` draws a small strip inside a line (a row, a link).",
+    detail: "What changed, a day at a time: a tile a day in weeks under M T W T F S S, deeper in the accent for a busier day, today outlined. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last). `days` defaults to 28; `inline` draws a small strip inside a line (a row, a link). Level 25: `tone` draws the ramp in a status's colour, or `neutral`'s muted ink, so a screen needn't be all accent.",
     code: `<Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label="Stretching, last 4 weeks" />` },
   { name: "Timeline", group: "Showing things",
     what: "What happened, in order, under a heading a day, on a line with a mark per item.",
@@ -184,7 +184,7 @@ const column = (key: string, title: string) => ({ key, title, items: jobs.filter
     instead: "The last few weeks at a glance, not to pick from, are `Days`.",
     setup: `const [day, setDay] = useState(when.ymd());
 const [month, setMonth] = useState(day.slice(0, 7));`,
-    detail: "A month (level 25): `month` is `\"2026-12\"`, weeks start on Monday as `Days` does; `counts` a number a day (`{ \"2026-12-19\": 3 }`), drawn as a dot and the figure; `marks` a tone a day (say in words beside it what a mark means); today outlined; `selected` the day picked. With `onSelect(day)` each day is a button: the arrow keys walk the days and weeks, Home and End go to the week's ends, Enter or Space picks. `onMonth(month)` adds the previous and next month's buttons, and lets the keys (and Page Up, Page Down) walk on into them. Each day is 44px or more on a phone.",
+    detail: "A month (level 25): `month` is `\"2026-12\"`, weeks start on Monday as `Days` does; `counts` a number a day (`{ \"2026-12-19\": 3 }`), drawn as a dot and the figure, in the accent or `tone`'s colour; `marks` a tone a day (say in words beside it what a mark means); today's number on an ink disc; `selected` the day picked, outlined (never a block of colour). With `onSelect(day)` each day is a button: the arrow keys walk the days and weeks, Home and End go to the week's ends, Enter or Space picks. `onMonth(month)` adds the previous and next month's buttons, and lets the keys (and Page Up, Page Down) walk on into them. Each day is 44px or more on a phone. In Daylight the days have no box each: the picked day's ink outline is the only one.",
     code: `<Month label="Workouts" month={month} onMonth={setMonth} selected={day} onSelect={setDay}
   counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />` },
   { name: "Icon", group: "Showing things",
@@ -268,7 +268,7 @@ const [month, setMonth] = useState(day.slice(0, 7));`,
     what: "A few values as bars, each named and with its figure: down for a week, `across` for named things.",
     use: "Spending by category, hours by day. `format` writes each figure, `target` a dashed line through them all, a bar's `limit` hatches what is past it. `label` says the finding.",
     instead: "One value toward a goal is a `Meter` or a `Ring`; a run of days is `Days`.",
-    detail: "Bars (level 24): `items` is `[{ label, value, tone?, limit? }]`; `max` the full length (else the largest); `format(n)` each figure (`num.money`, `when.duration`); `across` lays them across; `target: { value, label }` a dashed line through them, named under them; a bar past its `limit` is hatched and says over, so it reads in Daylight and greyscale. `label` says the finding in words; `table` adds the figures as a table for a screen reader.",
+    detail: "Bars (level 24): `items` is `[{ label, value, tone?, limit? }]` (`tone: \"neutral\"` a muted bar, for the ones that aren't the point); `max` the full length (else the largest); `format(n)` each figure (`num.money`, `when.duration`), drawn on its bar's end, or across, in a column beside the bars; `across` lays them across; `target: { value, label }` a dashed line through them, named under them; a bar past its `limit` is hatched and says over, so it reads in Daylight and greyscale. Where the target line would run through a figure, the figure sits on the line. `label` says the finding in words; `table` adds the figures as a table for a screen reader.",
     code: `<Bars across label="December by category: groceries over its budget" format={(n) => num.money(n, "USD")} table items={[
   { label: "Groceries", value: 412, limit: 380 },
   { label: "Transport", value: 96, limit: 150 },
@@ -285,7 +285,7 @@ const [month, setMonth] = useState(day.slice(0, 7));`,
     what: "Up to four lines over time, each its own dash and end mark, named at its end.",
     use: "How a few things went over weeks or months: sleep against a goal, this year against last. `label` says the finding; `target` a dashed line across; `area` shades under each line.",
     instead: "One line beside a figure is a `Spark`; values compared one by one are `Bars`.",
-    detail: "Lines (level 25): `series` is `[{ name, points: [{ x, y }], tone? }]`, up to four, `x` a number, a date (`2026-12-19`, spaced by the days between) or a label, oldest first; labels keep each series' order, and `order` (the labels in order; for labels only) says it where they can't, as when one series has Mon and another Tue; `order` wins over any series, and an earlier series over a later one, where they disagree. The first and last x are written under it, the lowest and highest y beside it (`format(n)` writes them), and each line is named at its end, with its own dash (solid, dashed, dotted, dash-dot) and end mark (a circle, a square, a diamond, a triangle), so Daylight and greyscale read every one. `area` shades under each line (not in Daylight); `target: { value, label }` draws a dashed line across, named under it. `label` says the finding in words; `table` adds the figures as a table for a screen reader. A series of one point is a mark, no line.",
+    detail: "Lines (level 25): `series` is `[{ name, points: [{ x, y }], tone? }]`, up to four, `x` a number, a date (`2026-12-19`, spaced by the days between) or a label, oldest first; labels keep each series' order, and `order` (the labels in order; for labels only) says it where they can't, as when one series has Mon and another Tue; `order` wins over any series, and an earlier series over a later one, where they disagree. Up to five x are written under it, evenly spaced, the first and last always and three on a phone (`formatX(x)` writes one; a date is \"Nov 17\" by itself), the lowest and highest y beside it (`format(n)` writes them), and each line is named at its end's height (a name moved apart from another, or of a line that ends early, carries its line's end mark), with its own dash (solid, dashed, dotted, dash-dot) and end mark (a circle, a square, a diamond, a triangle), so Daylight and greyscale read every one. `area` shades under each line (not in Daylight); `target: { value, label }` draws a dashed line across, named under it. `label` says the finding in words; `table` adds the figures as a table for a screen reader. A series of one point is a mark, no line.",
     code: `<Trend label="Sleep is up to 7.5 hours, near the goal; last week was flat" table format={(n) => \`\${n} h\`}
   target={{ value: 8, label: "Goal: 8 hours" }} series={[
   { name: "This week", points: [{ x: "Mon", y: 6.5 }, { x: "Tue", y: 7 }, { x: "Wed", y: 6 }, { x: "Thu", y: 7.5 }, { x: "Fri", y: 7.5 }] },
@@ -475,10 +475,10 @@ const [month, setMonth] = useState(day.slice(0, 7));`,
   // ── time and state ──
   { name: "when", group: "Time and state",
     what: "Dates and times, said one way in every applet, in the person's language.",
-    use: "Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since, `when.md` for an axis, `when.until` for what is ahead. A date alone (`\"2026-11-21\"`) is that day on this device.",
-    instead: "Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`) or a slice of an ISO string.",
+    use: "Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since, `when.md` for an axis, `when.until` for what is ahead, `when.weekday` and `when.monthShort` for a day's or a month's name alone. A date alone (`\"2026-11-21\"`) is that day on this device.",
+    instead: "Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`, `getDay` and names of your own) or a slice of an ISO string.",
     setup: `const t = Date.now() - 26 * 60 * 60 * 1000;`,
-    detail: "Dates and times, one way in every applet, in the person's language: `when.short(t)` is \"9:41 AM\" today, \"Yesterday\", \"Mon\", \"Nov 17\"; `when.day(t)` \"Today\", \"Yesterday\" or the date; `when.date(t)` \"Saturday, November 21\"; `when.time(t)` \"9:41 AM\"; `when.full(t)` the date and time; `when.ago(t)` \"now\", \"5m\", \"3h\", then as `short`; `when.parse(t)` a `Date` (or null); level 24: `when.md(t)` \"Nov 17\" whatever day it is (an axis), `when.month(t)` \"November\", `when.until(t)` \"in 5m\", \"in 3h\", \"Tomorrow\", \"Tue\", then the date (a date alone as a day: \"Today\"), `when.duration(ms)` \"1h 20m\". `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`\"2026-11-21\"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.ymd()` (`\"2026-11-21\"`, this device's day; `when.ymd(t)` another's). `when.stamp` is `\"2026-11-21 09-41\"`, this device's day and time.",
+    detail: "Dates and times, one way in every applet, in the person's language: `when.short(t)` is \"9:41 AM\" today, \"Yesterday\", \"Mon\", \"Nov 17\"; `when.day(t)` \"Today\", \"Yesterday\" or the date; `when.date(t)` \"Saturday, November 21\"; `when.time(t)` \"9:41 AM\"; `when.full(t)` the date and time; `when.ago(t)` \"now\", \"5m\", \"3h\", then as `short`; `when.parse(t)` a `Date` (or null); level 24: `when.md(t)` \"Nov 17\" whatever day it is (an axis), `when.month(t)` \"November\", `when.until(t)` \"in 5m\", \"in 3h\", \"Tomorrow\", \"Tue\", then the date (a date alone as a day: \"Today\"), `when.duration(ms)` \"1h 20m\"; level 25: `when.weekday(t)` \"Mon\" (`\"long\"` Monday, `\"narrow\"` M), `when.monthShort(t)` \"Nov\" (`\"narrow\"` N), whatever the date. `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`\"2026-11-21\"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.ymd()` (`\"2026-11-21\"`, this device's day; `when.ymd(t)` another's). `when.stamp(t)` is `\"2026-11-21 09-41\"`, this device's day and time (`when.stamp()` now; \"\" for a `t` given that isn't a moment, so check a field before building a path from it).",
     code: `<List label="One time, six ways" rows={[
   { key: "short", title: "when.short(t)", aside: when.short(t) },
   { key: "day", title: "when.day(t)", aside: when.day(t) },
@@ -527,7 +527,7 @@ const [month, setMonth] = useState(day.slice(0, 7));`,
     what: "The person's look as values: its colours, `scheme`, `density`, `motion`.",
     use: "Rarely: when code, not CSS, needs a value (a canvas, a chart). CSS reads the same values as variables (`var(--accent)`).",
     setup: `const theme = useTheme();`,
-    detail: "The look as values (`accent`, `bg`, …, `scheme`, `density`, `motion`), or null until the app has sent it. Most applets need only the CSS variables.",
+    detail: "The look as values, or null until the app has sent it: every token by its CSS variable's name without the `--` (`theme.accent`, `theme[\"accent-solid\"]`, `theme.ink`, `theme.bg`, `theme.surface`, `theme.line`), and `scheme` (`light`, `dark`), `density` (`compact`, `regular`, `roomy`), `corners`, `motion` (`flowing`, `still`), `look` (`paper`, `ink`, `daylight`), `daylight` and `hour`. Every value is text: Daylight is `theme.daylight === \"true\"`. Most applets need only the CSS variables (`var(--accent)`); to draw differently in Daylight, CSS has `:root[data-daylight=\"true\"]`.",
     code: `<p>{theme ? \`This screen is \${theme.scheme}, \${theme.density}, \${theme.motion}.\` : "Asking the app for the look…"}</p>` },
   { name: "still", group: "Time and state",
     what: "Whether nothing should move now: reduced motion, an e-paper screen, a still theme.",
@@ -640,19 +640,21 @@ const count = habits.filter((h) => done[h.key]).length;`,
   <Days label="Habits done a day" counts={[1, 2, 3, 2, 0, 3, 3, 2, 1, 3, 3, 2, 2, 3, 1, 0, 2, 3, 3, 3, 2, 1, 3, 2, 3, 3, 2, 2]} />
 </Section>` },
   { name: "Board", for: "Stages of work: what is waiting, what is being done, what is done.", page: { title: "Studio", wide: true },
-    from: "a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts`",
+    from: "a `plain` `Lead` (an opening with no box) with how far along, a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts`",
     setup: `const [who, setWho] = useState("all");
 const [open, setOpen] = useState<string | null>(null);
 const [jobs, setJobs] = useState([
   { key: "poster", title: "Seed swap poster", meta: "For Dec 28", stage: "doing", who: "me", tags: ["Print"] },
   { key: "zine", title: "Cargo bike zine", meta: "Ines's idea", stage: "ideas", who: "ines", tags: [] as string[] },
-  { key: "signs", title: "Hall signage", meta: "Waiting on sizes", stage: "ideas", who: "me", tags: ["Print"] },
+  { key: "signs", title: "Hall signage", meta: "Waiting on sizes", stage: "ideas", who: "me", tags: ["Print"], tone: "warning" as const },
   { key: "brand", title: "Fernhill shop rebrand", meta: "Sent Monday", stage: "done", who: "ines", tags: ["Client"] },
 ]);
 const stages = [{ key: "ideas", title: "Ideas" }, { key: "doing", title: "Doing", tone: "info" as const }, { key: "done", title: "Done", tone: "success" as const }];
 const shown = jobs.filter((j) => who === "all" || j.who === who);
-const job = jobs.find((j) => j.key === open);`,
-    code: `<ChipGroup label="Whose" value={who} onChange={setWho} options={[
+const job = jobs.find((j) => j.key === open);
+const done = jobs.filter((j) => j.stage === "done").length;`,
+    code: `<Lead plain kicker="December" title="Done this month" value={\`\${done} of \${jobs.length}\`} note="One waiting on sizes from the hall." />
+<ChipGroup label="Whose" value={who} onChange={setWho} options={[
   { value: "all", label: "Everyone", count: jobs.length },
   { value: "me", label: "Mine" },
   { value: "ines", label: "Ines's" },

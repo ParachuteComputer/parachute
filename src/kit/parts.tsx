@@ -45,8 +45,9 @@ function dayLevel(v: number, max: number): 0 | 1 | 2 | 3 {
 }
 
 /** What changed, a day at a time: a 7-column weekly tile heatmap (`M T W T F S S`), or a compact tile strip with
- *  `inline`. Give `counts` (oldest first, today last), or `times` to bucket by day. */
-export function Days({ counts, times, days = 28, label, inline }: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; /** inside a line of text (a link, a row): drawn in a span, not a figure */ inline?: boolean }) {
+ *  `inline`. Give `counts` (oldest first, today last), or `times` to bucket by day. `tone`: the ramp in a status's
+ *  colour, or `neutral`'s muted ink, in place of the accent (level 25). */
+export function Days({ counts, times, days = 28, label, inline, tone }: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; /** inside a line of text (a link, a row): drawn in a span, not a figure */ inline?: boolean; tone?: Tone }) {
   const n = Math.max(1, Math.min(366, Math.floor(days) || 28));
   const values = useMemo(() => { const v = counts ? counts.slice(-n) : daysFrom(times ?? [], n); return v.length ? v : [0]; }, [counts, times, n]);
   const max = Math.max(0, ...values);
@@ -55,7 +56,7 @@ export function Days({ counts, times, days = 28, label, inline }: { counts?: rea
   if (inline) {
     const width = values.length * 9 + Math.floor((values.length - 1) / 7) * 4;
     return (
-      <span className="pa-days pa-days-inline" role="img" aria-label={said}>
+      <span className="pa-days pa-days-inline" role="img" aria-label={said} data-tone={tone && tone !== "accent" ? tone : undefined}>
         <svg viewBox={`0 0 ${width} 14`} preserveAspectRatio="xMinYMid meet" aria-hidden="true">
           {values.map((v, i) => {
             const x = i * 9 + Math.floor(i / 7) * 4;
@@ -72,7 +73,7 @@ export function Days({ counts, times, days = 28, label, inline }: { counts?: rea
   const todayDow = (new Date().getDay() + 6) % 7;
   const lead = ((todayDow - ((values.length - 1) % 7)) + 7) % 7;
   return (
-    <figure className="pa-days" role="img" aria-label={said}>
+    <figure className="pa-days" role="img" aria-label={said} data-tone={tone && tone !== "accent" ? tone : undefined}>
       <div className="pa-days-grid" aria-hidden="true">
         {WEEKDAYS.map((d, i) => <span key={`h-${i}`} className="pa-days-dow">{d}</span>)}
         {Array.from({ length: lead }, (_, i) => <span key={`pad-${i}`} className="pa-days-pad" />)}

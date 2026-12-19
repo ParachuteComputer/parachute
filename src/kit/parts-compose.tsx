@@ -43,13 +43,16 @@ export function Section({ title, note, aside, display, children }: { title: Reac
 }
 
 /** The one thing this screen is about, first: a `value` in the display face (a figure, a word), its `title`, a `kicker`
- *  over it, a `note` under it, `actions` (Buttons) and a `media` beside it. On the accent's tint, or a `tone`'s; in
- *  Daylight, paper with a 2px rule. One per screen. */
-export function Lead({ kicker, title, value, note, tone, media, actions }: { kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode }) {
+ *  over it, a `note` under it, `actions` (Buttons) and a `media` beside the figure (on a phone too; the note and the
+ *  actions go under both). On the accent's tint, or a `tone`'s; in Daylight, paper with a 2px rule. `plain`: no
+ *  surface, on the page itself with a rule under it (a `tone` is then an edge at its start). One per screen. */
+export function Lead({ kicker, title, value, note, tone, media, actions, plain }: { kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode; plain?: boolean }) {
   const id = useId();
-  const cls = ["pa-lead", tone && tone !== "accent" && `pa-lead-${tone}`, has(media) && "pa-lead-has-media"].filter(Boolean).join(" ");
+  const cls = ["pa-lead", tone && tone !== "accent" && `pa-lead-${tone}`, has(media) && "pa-lead-has-media", plain && "pa-lead-plain"].filter(Boolean).join(" ");
+  // (with media: the rows the media stands beside, the kicker, the title and the figure that are there)
+  const head = 1 + (has(kicker) ? 1 : 0) + (has(value) ? 1 : 0);
   return (
-    <section className={cls} aria-labelledby={id}>
+    <section className={cls} aria-labelledby={id} style={has(media) ? { ["--pa-lead-head" as string]: head } : undefined}>
       <div className="pa-lead-words">
         {has(kicker) && <p className="pa-lead-kicker">{kicker}</p>}
         <h2 className="pa-lead-title" id={id}>{title}</h2>
@@ -99,7 +102,7 @@ export function Facts({ items, columns }: { items: readonly { label: ReactNode; 
 const words = (x: ReactNode, or: string) => (typeof x === "string" || typeof x === "number" ? String(x) : or);
 const toned = (base: string, tone?: Tone) => (tone && tone !== "neutral" ? `${base} ${base}-${tone}` : base);
 
-export type BoardItem = { key: string; title: ReactNode; meta?: ReactNode; tags?: readonly ReactNode[]; onPress?: () => void };
+export type BoardItem = { key: string; title: ReactNode; meta?: ReactNode; tags?: readonly ReactNode[]; tone?: Tone; onPress?: () => void };
 export type BoardColumn = { key: string; title: ReactNode; tone?: Tone; items: readonly BoardItem[] };
 const MOVE_KEYS = "Shift+ArrowLeft Shift+ArrowRight";
 
@@ -114,14 +117,30 @@ function useLetGoOnPointer(want: { current: unknown }) {
 }
 
 /** Stages of work as columns of cards (to do, doing, done): side by side from 960px, and on a phone each column most of
- *  the screen's width, snapping as it scrolls. A card is `{ key, title, meta?, tags?, onPress? }` (`onPress`: the whole
- *  card is one button). With `onMove(itemKey, toColumn)` each card has a Move button that opens a drawer of the
+ *  the screen's width, snapping as it scrolls, its edge fading where there are more to the side. A column is its title
+ *  over a rule (a `tone`'s colour), with no box of its own. A card is `{ key, title, meta?, tags?, tone?, onPress? }`
+ *  (`tone`: an edge in a status's colour, said in its words too; `onPress`: the whole card is one button). With `onMove(itemKey, toColumn)` each card has a Move button that opens a drawer of the
  *  columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and
- *  a screen reader hears where it went. No drag in this version. Daylight: 2px rules between the columns (level 25). */
+ *  a screen reader hears where it went. No drag in this version. Daylight: ink rules under the column titles (level 25). */
 export function Board({ label, columns, onMove }: { label: string; columns: readonly BoardColumn[]; onMove?: (itemKey: string, toColumn: string) => void }) {
   const id = useId();
   const root = useRef<HTMLElement | null>(null);
+  const cols = useRef<HTMLDivElement | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  // where the columns go on past the edge (a phone, a narrow window): "start", "end", both or none, for the fade
+  useEffect(() => {
+    const el = cols.current;
+    if (!el) return;
+    const mark = () => {
+      const more = [el.scrollLeft > 1 && "start", el.scrollLeft + el.clientWidth < el.scrollWidth - 1 && "end"].filter(Boolean).join(" ");
+      if (el.dataset.more !== more) { if (more) el.dataset.more = more; else delete el.dataset.more; }
+    };
+    mark();
+    el.addEventListener("scroll", mark, { passive: true });
+    const seen = typeof ResizeObserver === "function" ? new ResizeObserver(mark) : null;
+    seen?.observe(el);
+    return () => { el.removeEventListener("scroll", mark); seen?.disconnect(); };
+  }, [columns.length]);
   const [said, setSaid] = useState("");
   // (the same words twice are told twice: a space that can't be seen makes them new to the live region)
   const say = (t: string) => setSaid((was) => (was === t ? `${t}\u00a0` : t));
@@ -173,7 +192,7 @@ export function Board({ label, columns, onMove }: { label: string; columns: read
   const openAt = open ? where(open.key) : -1;
   return (
     <section className="pa-board" aria-label={label} ref={root} onFocusCapture={focusMoved} onBlurCapture={focusLeft}>
-      <div className="pa-board-cols">
+      <div className="pa-board-cols" ref={cols}>
         {columns.map((c, ci) => (
           <section key={c.key} className={toned("pa-board-col", c.tone)} aria-labelledby={`${id}-c${ci}`} data-pa-col={c.key}>
             <div className="pa-board-head">
@@ -183,7 +202,7 @@ export function Board({ label, columns, onMove }: { label: string; columns: read
             {c.items.length ? (
               <ul className="pa-board-items">
                 {c.items.map((it) => (
-                  <li key={it.key} className={it.onPress ? "pa-board-card pa-board-press" : "pa-board-card"} data-pa-item={it.key} onKeyDown={(e) => keys(e, it)}>
+                  <li key={it.key} className={["pa-board-card", it.onPress && "pa-board-press", it.tone && it.tone !== "neutral" && `pa-board-card-tone pa-board-card-${it.tone}`].filter(Boolean).join(" ")} data-pa-item={it.key} onKeyDown={(e) => keys(e, it)}>
                     <div className="pa-board-words">
                       {it.onPress
                         ? <button type="button" className="pa-board-hit" onClick={it.onPress} aria-keyshortcuts={canMove ? MOVE_KEYS : undefined}>{it.title}</button>
@@ -251,7 +270,7 @@ export function Timeline({ label, items }: { label: string; items: readonly Time
               const time = dateOnly(it.at) ? "" : when.time(it.at);
               const at = when.parse(it.at);
               return (
-                <li key={it.key} className={["pa-timeline-item", it.tone && it.tone !== "neutral" && `pa-timeline-${it.tone}`, it.icon ? "pa-timeline-has-icon" : "", it.onPress ? "pa-timeline-press" : ""].filter(Boolean).join(" ")}>
+                <li key={it.key} className={["pa-timeline-item", it.tone && it.tone !== "accent" && `pa-timeline-${it.tone}`, it.icon ? "pa-timeline-has-icon" : "", it.onPress ? "pa-timeline-press" : ""].filter(Boolean).join(" ")}>
                   <span className="pa-timeline-mark" aria-hidden="true">{it.icon && <Icon name={it.icon} size={14} />}</span>
                   <div className="pa-timeline-words">
                     <p className="pa-timeline-head">
@@ -279,13 +298,13 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 const monthOf = (y: number, m: number, delta = 0) => { const d = new Date(y, m + delta, 1); return `${String(d.getFullYear()).padStart(4, "0")}-${pad2(d.getMonth() + 1)}`; };
 
 /** A month's days as a grid, weeks starting on Monday as `Days` does: `month` is "2026-12"; `counts` a number a day
- *  ("2026-12-19": 3), drawn as a dot and the figure; `marks` a tone a day (say in words beside it what a mark means);
- *  today outlined; `selected` the day picked. With `onSelect(day)` each day is a button; the arrow keys walk the days
+ *  ("2026-12-19": 3), drawn as a dot and the figure, in the accent or `tone`'s colour; `marks` a tone a day (say in words
+ *  beside it what a mark means); today's number on an ink disc; `selected` the day picked, outlined. With `onSelect(day)` each day is a button; the arrow keys walk the days
  *  (a week up or down), Home and End go to the week's ends, Enter or Space picks. `onMonth(month)` adds the previous and
  *  next month's buttons, and lets the keys (and Page Up, Page Down) walk on into them. `label` names it (level 25). */
-export function Month({ month, counts, marks, selected, onSelect, onMonth, label }: {
+export function Month({ month, counts, marks, selected, onSelect, onMonth, label, tone }: {
   month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string;
-  onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string;
+  onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string; tone?: Tone;
 }) {
   const id = useId();
   const now = new Date();
@@ -366,7 +385,7 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
   const weeks = Math.ceil((lead + length) / 7);
   const title = when.month(new Date(y, mo, 1));
   return (
-    <section className="pa-month" aria-label={label}>
+    <section className={tone && tone !== "accent" ? `pa-month pa-month-${tone}` : "pa-month"} aria-label={label}>
       <div className="pa-month-head">
         <h3 className="pa-month-title" id={`${id}-t`}>{title}</h3>
         {onMonth && (

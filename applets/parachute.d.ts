@@ -303,6 +303,9 @@ declare module "parachute" {
     unkeep?(opts: { pathPrefix: string } | string): Promise<{ ok: true }>;
     /** Folders kept on this device within this applet's own read grants. */
     kept?(): Promise<KeptFolderInfo[]>;
+    /** `if_updated_at` is the `updatedAt` it was read at. A record's `updatedAt` is null only from a vault that sends
+     *  none (an engine from before the stamps): there is no version to save against, so say so and read again
+     *  (`if (!rec.updatedAt) return;` narrows it to text for the call; never `rec.updatedAt!` or `?? ""`). */
     updateRecord(id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
     /** Batch-update up to 500 records in one frame call: every record is checked (grant, scope, types) before any is
      *  written, then the shell saves them in order. Not all-or-none: a conflict partway rejects (409) with the earlier
@@ -675,7 +678,8 @@ declare module "parachute" {
   export function Choice<T extends string>(props: { label: string; options: readonly { value: T; label: string; says?: ReactNode }[]; value: T; onChange: (value: T) => void; disabled?: boolean }): ReactNode;
   /** The one line that says what a tap just did, under the thing tapped; empty, it says nothing (level 10). */
   export function Said(props: { children?: ReactNode; then?: ReactNode }): ReactNode;
-  export function Days(props: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean }): ReactNode;
+  /** A tile a day in weeks under M T W T F S S, deeper for a busier day (level 1); `tone`, the ramp in a status's colour or `neutral`'s muted ink, not the accent (level 25). */
+  export function Days(props: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean; tone?: Tone }): ReactNode;
   export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean; secret?: boolean }): ReactNode;
   export function Search(props: { label: string; placeholder?: string; value?: string; onChange?: (text: string) => void; onSearch: (text: string) => void; live?: number }): ReactNode;
   export function Write(props: { label: string; labelled?: boolean; value: string; onChange: (text: string) => void; onSend?: () => unknown; send?: ReactNode; sendLabel?: string; canSend?: boolean; busy?: boolean; enter?: "send" | "newline"; line?: boolean; dock?: boolean; maxLength?: number; placeholder?: string; inputRef?: Ref<HTMLTextAreaElement | null>; onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void; onEscape?: () => void; children?: ReactNode }): ReactNode;
@@ -713,8 +717,9 @@ declare module "parachute" {
    *  (an action) at its right (level 24). */
   export function Section(props: { title: ReactNode; note?: ReactNode; aside?: ReactNode; display?: boolean; children?: ReactNode }): ReactNode;
   /** The one thing this screen is about: a `value` in the display face, its `title`, a `kicker`, a `note`, `actions` and a
-   *  `media` beside it, on the accent's tint or a `tone`'s; one per screen (level 24). */
-  export function Lead(props: { kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode }): ReactNode;
+   *  `media` beside the figure (on a phone too), on the accent's tint or a `tone`'s; one per screen (level 24). `plain`:
+   *  no surface, on the page with a rule under it (a `tone` an edge at its start; level 25). */
+  export function Lead(props: { kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode; plain?: boolean }): ReactNode;
   /** Something to know or to do, in the flow of the page: a tone's tint, an edge and an icon, a title, one action (level 24). */
   export function Callout(props: { tone?: Tone; icon?: IconName; title?: ReactNode; action?: { label: string; onPress: () => void }; children?: ReactNode }): ReactNode;
   /** A record's facts to read, label over value, one to three across (two from 640px by default; level 24). */
@@ -723,7 +728,7 @@ declare module "parachute" {
   export function Spark(props: { values: readonly number[]; label: string; tone?: Tone }): ReactNode;
   /** One bar of `Bars`: its name, its value, a `tone`, and its own `limit` (marked; what is past it hatched). */
   export interface BarItem { key?: string; label: string; value: number; tone?: Tone; limit?: number }
-  /** A few values as bars, named and with their figures: down, or `across`; `max` the full length; `format` writes each
+  /** A few values as bars, named and with their figures (down, on each bar's end; across, beside them): down, or `across`; `max` the full length; `format` writes each
    *  figure; `target` a dashed line through them all, named; `label` the finding in words; `table` the figures as a table
    *  for a screen reader (level 24). */
   export function Bars(props: { items: readonly BarItem[]; label: string; max?: number; format?: (n: number) => string; across?: boolean; table?: boolean; target?: { value: number; label: string } }): ReactNode;
@@ -731,16 +736,19 @@ declare module "parachute" {
   export function Ring(props: { value: number; of: number; label: string; tone?: Tone; children?: ReactNode }): ReactNode;
   /** One series of a `Trend`: its `name` (written at its line's end), its points (`x` a number, a date (`2026-12-19`) or a label, oldest first), a `tone`. */
   export interface TrendSeries { name: string; points: readonly { x: string | number; y: number }[]; tone?: Tone }
-  /** Up to four series as lines, each its own dash and end mark and named at its end; the first and last x and the lowest
-   *  and highest y written beside it (`format`); `area` shades under each; `target` a dashed line across, named; `label`
+  /** Up to four series as lines, each its own dash and end mark and named at its end; up to five x under it, evenly
+   *  spaced, the ends always, three on a phone (`formatX` writes one; a date is "Nov 17" by itself; level 25), the lowest
+   *  and highest y beside it (`format`); `area` shades under each; `target` a dashed line across, named; `label`
    *  the finding in words; `table` the figures as a table for a screen reader. Numbers and dates ("2026-12-19") are on a
    *  scale, in their own order; word x keep each series' order, and `order` (the words in order; for words only) says
    *  it where they can't, as when one series has Mon and another Tue; it wins over any series, as an earlier series
    *  wins over a later one (level 25). */
-  export function Trend(props: { series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[] }): ReactNode;
-  /** A card of a `Board`: `onPress` makes the whole card one button; `tags` are words (each drawn as a `Tag`) or parts. */
-  export interface BoardItem { key: string; title: ReactNode; meta?: ReactNode; tags?: readonly ReactNode[]; onPress?: () => void }
-  /** A column of a `Board`; a `tone` draws an edge (its title says the status). */
+  export function Trend(props: { series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; formatX?: (x: string | number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[] }): ReactNode;
+  /** A card of a `Board`: `onPress` makes the whole card one button; `tags` are words (each drawn as a `Tag`) or parts;
+   *  `tone` an edge at its start in a status's colour (say it in its words too; level 25). Its button is named by its
+   *  title; its Move button is "Move <title>". */
+  export interface BoardItem { key: string; title: ReactNode; meta?: ReactNode; tags?: readonly ReactNode[]; tone?: Tone; onPress?: () => void }
+  /** A column of a `Board`: its title over a rule, no box of its own; a `tone` colours the rule (its title says the status). */
   export interface BoardColumn { key: string; title: ReactNode; tone?: Tone; items: readonly BoardItem[] }
   /** Stages of work as columns of cards, side by side from 960px, a column most of the screen on a phone. With `onMove`
    *  a card moves by its Move button (a drawer of the columns) or Shift with an arrow key; no drag (level 25). */
@@ -750,9 +758,10 @@ declare module "parachute" {
   /** What happened, in the order given, under a heading a day (`when.day`), on a line with a mark per item (level 25). */
   export function Timeline(props: { label: string; items: readonly TimelineItem[] }): ReactNode;
   /** A month's days as a grid, weeks from Monday: `month` "2026-12"; `counts` a number a day ("2026-12-19": 3), a dot and
-   *  the figure; `marks` a tone a day (say what it means in words beside it); today outlined; `selected`. `onSelect` makes
-   *  each day a button, walked with the arrow keys, Home and End; `onMonth` adds previous and next (level 25). */
-  export function Month(props: { month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string }): ReactNode;
+   *  the figure, in the accent or `tone`'s colour; `marks` a tone a day (say what it means in words beside it); today's
+   *  number on an ink disc; `selected` outlined. `onSelect` makes each day a button, walked with the arrow keys, Home and
+   *  End; `onMonth` adds previous and next (level 25). */
+  export function Month(props: { month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string; tone?: Tone }): ReactNode;
   /** Tinted monogram or icon badge for Vaults, People, and Applets (level 23). */
   export function Mark(props: { icon?: IconName; text?: string; tone?: Tone; size?: "sm" | "md" | "lg"; label?: string }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;
@@ -841,7 +850,21 @@ declare module "parachute" {
    *  choices at once and keeps them in `Parachute/Settings/<name>`. With none there, it is written the first time with
    *  `initialSave` (or the defaults), in a vault of the person's own this device may change. */
   export function useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }];
-  export function useTheme(): Record<string, string> | null;
+  /** The look as values (null until the app has sent it): every token by its CSS variable's name without the `--`
+   *  (`theme.accent`, `theme["accent-solid"]`, `theme.ink`, `theme.bg`, `theme.surface`, `theme.line`, …), and these.
+   *  Each is text: Daylight is `theme.daylight === "true"`. */
+  export interface AppletTheme {
+    scheme: "light" | "dark";
+    density: "compact" | "regular" | "roomy";
+    corners: "sharp" | "soft" | "round";
+    /** "still": nothing should move (reduced motion, Daylight, a still theme); `still()` says the same */
+    motion: "flowing" | "still";
+    /** "daylight" on a Daylight screen, as `daylight` is "true" */
+    look: "paper" | "ink" | "daylight";
+    daylight: "true" | "false";
+    hour: "morning" | "midday" | "evening" | "night";
+  }
+  export function useTheme(): (AppletTheme & Record<string, string>) | null;
   export function voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean; diarize?: boolean | "auto" }): Promise<R>;
   export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void; /** the reads by themselves ran out with a note still waiting: offer "Check again" (again(), then read) */ stalled?: boolean };
   export const when: {

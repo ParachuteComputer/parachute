@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Trend } from "./parts-charts";
 import { Board, Month, Timeline, type BoardColumn } from "./parts-compose";
 import { Icon, ICON_NAMES } from "./icons";
+import { when } from "./when";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 const css = readFileSync(join(process.cwd(), "src/kit/parts.css"), "utf8");
@@ -46,7 +47,7 @@ describe("Trend", () => {
   });
   it("names the first and last x and the lowest and highest y, and each series at its end", () => {
     const { container } = render(<Trend label="Sleep" format={(n) => `${n} h`} series={two} />);
-    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
+    expect([...container.querySelectorAll(".pa-trend-x [data-end]")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
     expect(container.querySelector(".pa-trend-hi")!.textContent).toBe("8 h");
     expect(container.querySelector(".pa-trend-lo")!.textContent).toBe("6 h");
     expect([...container.querySelectorAll(".pa-trend-name")].map((n) => n.textContent)).toEqual(["This week", "Last week"]);
@@ -86,9 +87,25 @@ describe("Trend", () => {
     expect(one.innerHTML).not.toMatch(/NaN|Infinity/);
     expect([...one.querySelectorAll("tbody tr")].map((r) => r.textContent)).toEqual(["Mon3"]);
   });
+  it("writes a few x under the plot, evenly spaced, the ends always: `formatX`'s words, a date as its month and day, the middle ones marked to go on a phone", () => {
+    const days = Array.from({ length: 31 }, (_, i) => ({ x: `2026-10-${String(i + 1).padStart(2, "0")}`, y: i % 7 }));
+    const { container } = render(<Trend label="Steps in October" table series={[{ name: "Steps", points: days }]} />);
+    const ticks = [...container.querySelectorAll<HTMLElement>(".pa-trend-x .pa-trend-tick")];
+    expect(ticks.map((t) => t.textContent)).toEqual(["2026-10-01", "2026-10-08", "2026-10-16", "2026-10-23", "2026-10-31"].map((d) => when.md(d)));
+    expect(ticks.map((t) => Math.round(parseFloat(t.style.left)))).toEqual([0, 23, 50, 73, 100]);
+    expect(ticks.map((t) => t.classList.contains("pa-trend-tick-mid"))).toEqual([false, true, false, true, false]);
+    expect(ticks.map((t) => t.dataset.end ?? "")).toEqual(["first", "", "", "", "last"]);
+    // the table keeps the dates as given, every one
+    expect(container.querySelectorAll("tbody th")).toHaveLength(31);
+    cleanup();
+    const { container: told } = render(<Trend label="Steps" formatX={(x) => `Day ${String(x).slice(8)}`} series={[{ name: "Steps", points: days.slice(0, 3) }]} />);
+    expect([...told.querySelectorAll(".pa-trend-tick")].map((t) => t.textContent)).toEqual(["Day 01", "Day 02", "Day 03"]);
+    expect(told.querySelectorAll(".pa-trend-tick-mid")).toHaveLength(0);
+  });
+
   it("puts numbers on a scale: x in order whatever order the points came in", () => {
     const { container } = render(<Trend label="By year" series={[{ name: "Rain", points: [{ x: 2025, y: 3 }, { x: 2023, y: 1 }, { x: 2024, y: 2 }] }]} />);
-    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["2023", "2025"]);
+    expect([...container.querySelectorAll(".pa-trend-x [data-end]")].map((s) => s.textContent)).toEqual(["2023", "2025"]);
     const xs = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
     expect(xs).toEqual([0, 50, 100]);
   });
@@ -107,7 +124,7 @@ describe("Trend", () => {
       { name: "Me", points: [{ x: "Wed", y: 3 }, { x: "Thu", y: 4 }, { x: "Fri", y: 5 }] },
       { name: "You", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }, { x: "Wed", y: 3 }, { x: "Thu", y: 2 }, { x: "Fri", y: 1 }] },
     ]} />);
-    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Fri"]);
+    expect([...container.querySelectorAll(".pa-trend-x [data-end]")].map((s) => s.textContent)).toEqual(["Mon", "Fri"]);
     const first = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
     expect(first, "Me starts halfway, at Wed").toEqual([50, 75, 100]);
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri"]);
@@ -118,7 +135,7 @@ describe("Trend", () => {
       { name: "You", points: [{ x: "Tue", y: 1 }, { x: "Wed", y: 3 }] },
     ]} />);
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed"]);
-    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
+    expect([...container.querySelectorAll(".pa-trend-x [data-end]")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
   });
   it("words on x the series can't order (one has Tue, another Mon) take `order`; series that disagree still draw", () => {
     const series = [
@@ -333,8 +350,17 @@ describe("Board", () => {
     expect(open).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Hall signage" }).getAttribute("aria-keyshortcuts")).toBe("Shift+ArrowLeft Shift+ArrowRight");
   });
-  it("in Daylight its columns are paper with a 2px ink rule between them", () => {
-    expect(css).toMatch(/:root\[data-daylight="true"\] \.pa-board-col \+ \.pa-board-col \{ border-inline-start: 2px solid var\(--ink\); \}/);
+  it("has no box round a column, only its title over a rule (ink in Daylight); a card is the one box, and a card's tone is an edge", () => {
+    expect(css).toMatch(/\.pa-board-col \{[^}]*--pa-edge: var\(--line-strong\)[^}]*\}/);
+    expect(css).not.toMatch(/\.pa-board-col \{[^}]*background/);
+    expect(css).toMatch(/\.pa-board-head \{[^}]*border-bottom: 2px solid var\(--pa-edge\)/);
+    expect(css).toMatch(/:root\[data-daylight="true"\] \.pa-board-col \{ --pa-edge: var\(--ink\); \}/);
+    expect(css).not.toMatch(/\.pa-board-col \+ \.pa-board-col/);
+    const { container } = render(<Board label="Jobs" columns={[{ key: "a", title: "A", items: [
+      { key: "x", title: "Late one", tone: "danger" }, { key: "y", title: "Quiet one", tone: "neutral" }, { key: "z", title: "Plain one" },
+    ] }]} />);
+    const cards = [...container.querySelectorAll(".pa-board-card")];
+    expect(cards.map((c) => c.className)).toEqual(["pa-board-card pa-board-card-tone pa-board-card-danger", "pa-board-card", "pa-board-card"]);
   });
 });
 

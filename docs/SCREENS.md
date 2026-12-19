@@ -101,7 +101,7 @@ its empty screen. Each is type-checked against the kit and drawn live at Applets
 |---|---|---|
 | [Dashboard](#dashboard) | How am I doing: a budget, a week, a project. | `Lead` with a `Ring`, a `StatGrid`, `Bars` in a `Section`, a short `List` of what needs you, side by side in `pa-cols` |
 | [Tracker](#tracker) | Habits, a log, a streak: today's few things and how the weeks went. | `Lead` with a `Ring`, today's rows with `check` and `done` in a `Section`, `Days` for the weeks |
-| [Board](#board) | Stages of work: what is waiting, what is being done, what is done. | a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts` |
+| [Board](#board) | Stages of work: what is waiting, what is being done, what is done. | a `plain` `Lead` (an opening with no box) with how far along, a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts` |
 | [Collection](#collection) | Recipes, books, places: things to browse, find and open. | `Search`, a `ChipGroup` of kinds, `Card`s with `onPress` (and `media` for a cover) in a `pa-grid`, an `Empty` with its first action |
 | [Record](#record) | One thing in full: a client, a plant, a trip. Its note, its facts, what happened. | `Split`: a `List` of them, and the one open as its `Note` (its name and words), its `Facts` and a `Section` with its `Timeline` |
 | [Feed](#feed) | A journal, a log, notes over time: the newest first, grouped by day, and a way to add one. | `Write` to add one (`dock` on a screen of its own), then a `Timeline`, newest first, under a heading a day |
@@ -176,7 +176,7 @@ const count = habits.filter((h) => done[h.key]).length;
 
 ### Board
 
-Stages of work: what is waiting, what is being done, what is done. Built from a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts`.
+Stages of work: what is waiting, what is being done, what is done. Built from a `plain` `Lead` (an opening with no box) with how far along, a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts`.
 
 ```tsx
 const [who, setWho] = useState("all");
@@ -184,14 +184,16 @@ const [open, setOpen] = useState<string | null>(null);
 const [jobs, setJobs] = useState([
   { key: "poster", title: "Seed swap poster", meta: "For Dec 28", stage: "doing", who: "me", tags: ["Print"] },
   { key: "zine", title: "Cargo bike zine", meta: "Ines's idea", stage: "ideas", who: "ines", tags: [] as string[] },
-  { key: "signs", title: "Hall signage", meta: "Waiting on sizes", stage: "ideas", who: "me", tags: ["Print"] },
+  { key: "signs", title: "Hall signage", meta: "Waiting on sizes", stage: "ideas", who: "me", tags: ["Print"], tone: "warning" as const },
   { key: "brand", title: "Fernhill shop rebrand", meta: "Sent Monday", stage: "done", who: "ines", tags: ["Client"] },
 ]);
 const stages = [{ key: "ideas", title: "Ideas" }, { key: "doing", title: "Doing", tone: "info" as const }, { key: "done", title: "Done", tone: "success" as const }];
 const shown = jobs.filter((j) => who === "all" || j.who === who);
 const job = jobs.find((j) => j.key === open);
+const done = jobs.filter((j) => j.stage === "done").length;
 
 <Page title="Studio" wide>
+  <Lead plain kicker="December" title="Done this month" value={`${done} of ${jobs.length}`} note="One waiting on sizes from the hall." />
   <ChipGroup label="Whose" value={who} onChange={setWho} options={[
     { value: "all", label: "Everyone", count: jobs.length },
     { value: "me", label: "Mine" },

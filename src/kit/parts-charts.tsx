@@ -3,18 +3,21 @@
 // one, 150 to 250 lines each). Each is drawn on the theme's tokens (parts.css, "Charts"), says its finding in words to a
 // screen reader (`label`, role="img"), and is read without hue: values are written beside the marks, a series end is a
 // dot, a bar past its limit is hatched, the ring's done part is thicker than its track. In Daylight every mark is ink.
+// A `tone` of "neutral" draws a mark in the muted ink (never the accent it would otherwise get).
 // Nothing moves: a chart is drawn where it lands.
 //   Spark  a line of values in a row, a stat or a sentence, the last one dotted
-//   Bars   a few values as bars, down or across, each named and with its figure; a target line, a limit per bar
+//   Bars   a few values as bars, down or across, each named and with its figure on its bar; a target line, a limit per bar
 //   Ring   how far along as a ring, with what to say in its middle
 //   Trend  up to four lines over time (level 25), each its own dash and end mark and named at its end, so a greyscale
-//          screen reads every one; the first and last x and the lowest and highest y written beside it
+//          screen reads every one; a few x written under it (`formatX`), the lowest and highest y beside it
 import { useId, type ReactNode } from "react";
 import type { Tone } from "./parts-v2";
+import { when } from "./when";
 import "./parts.css";
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
-const toneCls = (base: string, tone?: Tone) => (tone && tone !== "neutral" && tone !== "accent" ? `${base} ${base}-${tone}` : base);
+// (the accent is a mark's own colour; every other tone, neutral too, is a class of its own)
+const toneCls = (base: string, tone?: Tone) => (tone && tone !== "accent" ? `${base} ${base}-${tone}` : base);
 
 /** A line of `values` (oldest first), small enough for a row's aside, a stat or a sentence; the last value is dotted.
  *  `label` says what the line shows, in words ("Mood, last 14 days: rising"). */
@@ -37,11 +40,15 @@ export function Spark({ values, label, tone }: { values: readonly number[]; labe
   );
 }
 
+/** How much of a down bar's height its figure takes (one line of label type in an 8rem track), as a share. */
+const FIGURE_ROOM = 0.16;
+
 export type BarItem = { key?: string; label: string; value: number; tone?: Tone;
   /** this bar's own limit (a budget): a mark on it, and the part past it hatched */
   limit?: number };
 
-/** A few values as bars, each named, with its figure. Down by default (one per column, for a week, months); `across`
+/** A few values as bars, each named, with its figure: down, on its bar's end (lifted over the `target` line where the
+ *  two would meet); across, beside the bars. Down by default (one per column, for a week, months); `across`
  *  for named things (categories, people). `max` sets the full length (the largest value by default); `format` writes
  *  each figure (`num.money`, `when.duration`…); `target` draws one dashed line across them all, with its words; a bar's
  *  `limit` marks it and hatches what is past it. `label` says the finding in words; `table` adds the figures as a table
@@ -70,16 +77,22 @@ export function Bars({ items, label, max, format, across, table, target }: {
           const over = finite(b.limit) && b.value > b.limit;
           const cls = [toneCls("pa-bar", b.tone), over && "pa-bar-over"].filter(Boolean).join(" ");
           const lim = finite(b.limit) ? part(b.limit) : null;
+          const v = part(b.value);
+          // down, the figure sits on its bar's end; where the target line would run through it (the line within the
+          // figure's height over the bar), it sits on the line instead
+          const at = !across && tgt !== null && tgt >= v - 0.02 && tgt < v + FIGURE_ROOM ? tgt : v;
+          const value = <span className="pa-bar-value">{say(b.value)}{over ? <span className="pa-bar-over-word"> over</span> : null}</span>;
           return (
-            <div className={cls} key={b.key ?? i} aria-hidden="true" style={{ ["--v" as string]: part(b.value), ...(lim !== null ? { ["--lim" as string]: lim } : {}) }}>
+            <div className={cls} key={b.key ?? i} aria-hidden="true" style={{ ["--v" as string]: v, ...(at !== v ? { ["--at" as string]: at } : {}), ...(lim !== null ? { ["--lim" as string]: lim } : {}) }}>
               <span className="pa-bar-name">{b.label}</span>
               <span className="pa-bar-track">
                 <span className="pa-bar-fill" />
                 {over && <span className="pa-bar-past" />}
                 {lim !== null && <span className="pa-bar-limit" />}
                 {tgt !== null && <span className="pa-bar-target" />}
+                {!across && value}
               </span>
-              <span className="pa-bar-value">{say(b.value)}{over ? <span className="pa-bar-over-word"> over</span> : null}</span>
+              {across && value}
             </div>
           );
         })}
@@ -126,6 +139,23 @@ const SHAPE = ["circle", "square", "diamond", "triangle"] as const;
 const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
+
+/** The x to write under a plot: up to five, at even places across it (the x drawn nearest each), the first and last
+ *  always, none twice. The middle one (of five) and the ends stay on a phone; the other two are `mid`, for wider. */
+function xTicks(xs: readonly (string | number)[], xAt: (x: string | number) => number): { x: string | number; at: number; mid: boolean }[] {
+  if (xs.length <= 2) return xs.map((x) => ({ x, at: xAt(x), mid: false }));
+  const n = Math.min(5, xs.length);
+  const out: { x: string | number; at: number; mid: boolean }[] = [];
+  for (let k = 0; k < n; k++) {
+    const want = (k * 100) / (n - 1);
+    let best = xs[0];
+    for (const x of xs) if (Math.abs(xAt(x) - want) < Math.abs(xAt(best) - want)) best = x;
+    if (out.some((t) => t.x === best)) continue;
+    // (of five: the second and fourth go on a phone; of four, the middle two; of three, none)
+    out.push({ x: best, at: xAt(best), mid: n >= 4 && k > 0 && k < n - 1 && (n === 4 || k !== 2) });
+  }
+  return out;
+}
 
 /** A date's day count ("2026-12-19"), or null for anything else. */
 function dayNumber(x: string | number): number | null {
@@ -206,13 +236,14 @@ function wordOrder(lists: readonly (readonly (string | number)[])[], order: read
 }
 
 /** Up to four series over time (or any order), as lines: `series` is `[{ name, points: [{ x, y }], tone? }]`, oldest
- *  first. The first and last x are named under it, the lowest and highest y beside it (`format` writes a figure), and
- *  each line is named at its end. Numbers and dates ("2026-12-19") are on a scale, in their own order; word x keep
+ *  first. A few x are written under it, evenly spaced, the first and last always, fewer on a phone (`formatX` writes
+ *  one; a date is "Nov 17" by itself), the lowest and highest y beside it (`format` writes a figure), and each line is
+ *  named at its end's height (a name moved off it, or of a line that ends early, carries the line's end mark). Numbers and dates ("2026-12-19") are on a scale, in their own order; word x keep
  *  each series' order, and `order` (for words only) gives it where they can't (one series has Mon, another Tue),
  *  winning over any series, as an earlier series wins over a later one, where they disagree. `area` shades under each line; `target` draws a dashed line across, named under it. `label` says
  *  the finding in words; `table` adds the figures as a table for a screen reader (level 25). */
-export function Trend({ series, label, area, format, table, target, order }: {
-  series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean;
+export function Trend({ series, label, area, format, formatX, table, target, order }: {
+  series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; formatX?: (x: string | number) => string; table?: boolean;
   target?: { value: number; label: string }; order?: readonly string[];
 }) {
   const id = useId();
@@ -254,7 +285,10 @@ export function Trend({ series, label, area, format, table, target, order }: {
   const lineEndY = new Map(lines.map((s, i) => [i, s.points.length ? yAt(lastOf(i).y) : null] as const));
   const has = ys.length > 0;
   const longest = Math.max(4, ...lines.map((s) => Math.min(16, s.name.length)));
-  const xName = (x: string | number) => String(x);
+  // an x as words: the author's, else a date as "Nov 17", else itself
+  const xName = (x: string | number) => (formatX ? formatX(x) : dated ? when.md(x) : String(x));
+  // the x written under the plot: up to five, evenly spaced (the x nearest each even place), the first and last always
+  const ticks = xTicks(xs, xAt);
   // each series' point at an x, for the table (the first, where a series gives an x twice)
   const byX = lines.map((s) => { const m = new Map<string | number, { y: number }>(); for (const p of s.points) if (!m.has(p.x)) m.set(p.x, p); return m; });
   return (
@@ -290,13 +324,15 @@ export function Trend({ series, label, area, format, table, target, order }: {
         <div className="pa-trend-names" aria-hidden="true">
           {lines.map((s, i) => nameY.has(i) && (
             <span key={i} className={seriesCls("pa-trend-name", i, s.tone)} style={{ top: `${nameY.get(i)}%` }}>
-              {Math.abs((lineEndY.get(i) ?? 0) - nameY.get(i)!) > 1 && <span className={`pa-trend-key pa-trend-${SHAPE[i]}`} />}<span className="pa-trend-word">{s.name}</span>
+              {(Math.abs((lineEndY.get(i) ?? 0) - nameY.get(i)!) > 1 || xAt(lastOf(i).x) < 99) && <span className={`pa-trend-key pa-trend-${SHAPE[i]}`} />}<span className="pa-trend-word">{s.name}</span>
             </span>
           ))}
         </div>
         <div className="pa-trend-x" aria-hidden="true">
-          {xs.length > 0 && <span>{xName(xs[0])}</span>}
-          {xs.length > 1 && <span>{xName(xs[xs.length - 1])}</span>}
+          {ticks.map((t, k) => (
+            <span key={k} className={t.mid ? "pa-trend-tick pa-trend-tick-mid" : "pa-trend-tick"} data-end={k === 0 ? "first" : k === ticks.length - 1 ? "last" : undefined}
+              style={{ left: `${t.at}%`, ["--pa-trend-ticks" as string]: ticks.length }}>{xName(t.x)}</span>
+          ))}
         </div>
       </div>
       {tgt !== null && <p className="pa-bars-key" aria-hidden="true"><span className="pa-bars-key-mark" />{target!.label}</p>}
@@ -307,7 +343,7 @@ export function Trend({ series, label, area, format, table, target, order }: {
           <caption>{label}</caption>
           <thead><tr><td />{lines.map((s, i) => <th scope="col" key={i}>{s.name}</th>)}</tr></thead>
           <tbody>{xs.map((x, k) => (
-            <tr key={k}><th scope="row">{xName(x)}</th>{byX.map((m, i) => { const p = m.get(x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
+            <tr key={k}><th scope="row">{formatX ? formatX(x) : String(x)}</th>{byX.map((m, i) => { const p = m.get(x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
           ))}</tbody>
           {tgt !== null && <tfoot><tr><th scope="row">{target!.label}</th><td colSpan={Math.max(1, lines.length)}>{say(tgt)}</td></tr></tfoot>}
         </table></div>

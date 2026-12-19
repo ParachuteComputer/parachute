@@ -120,14 +120,14 @@ A titled group of the screen: the level between the page's title and a list's la
 ### Lead
 
 The one thing this screen is about, first: a figure in the display face, its name, a line and its action. *(level 24)*
-**When.** At the top of a dashboard or a tracker, once. `value` the figure or word, `kicker` over the title, `note` under, `actions` its buttons, `media` beside it (a `Ring`); `tone` for a status. **Instead.** Several figures side by side are a `StatGrid`; one figure inside a card is a `Figure`.
+**When.** At the top of a dashboard or a tracker, once. `value` the figure or word, `kicker` over the title, `note` under, `actions` its buttons, `media` beside it (a `Ring`); `tone` for a status; `plain` for no box. **Instead.** Several figures side by side are a `StatGrid`; one figure inside a card is a `Figure`.
 
 ```tsx
 <Lead kicker="December" title="Spent so far" value="$1,204" note="$296 left of $1,500, with 12 days to go."
   actions={<Button kind="primary" icon="plus">Add a spend</Button>} />
 ```
 
-**Props.** `kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode`
+**Props.** `kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode; plain?: boolean`
 
 ### Pages
 
@@ -228,7 +228,7 @@ What happened, a day at a time: a tile a day in weeks under M T W T F S S, deepe
 <Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label="Stretching, last 4 weeks" />
 ```
 
-**Props.** `counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean`
+**Props.** `counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean; tone?: Tone`
 
 ### Timeline
 
@@ -260,7 +260,7 @@ const [month, setMonth] = useState(day.slice(0, 7));
   counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />
 ```
 
-**Props.** `month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string`
+**Props.** `month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string; tone?: Tone`
 
 ### Icon
 
@@ -418,7 +418,7 @@ Up to four lines over time, each its own dash and end mark, named at its end. *(
 ]} />
 ```
 
-**Props.** `series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[]`
+**Props.** `series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; formatX?: (x: string | number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[]`
 
 ## Taking words
 
