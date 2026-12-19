@@ -127,8 +127,8 @@ const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
-/** Word x in order: every series' own order kept, and where none says which of two comes first, the one met first.
- *  `order` (the author's) comes before them all. Where the series disagree, the one met first wins. */
+/** Word x in order: every list's own order kept (the series', then the author's `order`), and where none says which of
+ *  two comes first, the one met first in the series. Where the lists disagree, the one met first wins. */
 function wordOrder(lists: readonly (readonly (string | number)[])[]): (string | number)[] {
   const rank = new Map<string | number, number>(), after = new Map<string | number, Set<string | number>>(), before = new Map<string | number, number>();
   for (const list of lists) {
@@ -167,10 +167,11 @@ export function Trend({ series, label, area, format, table, target, order }: {
   const numeric = seen.size > 0 && [...seen].every((x) => typeof x === "number");
   const xs: (string | number)[] = numeric
     ? [...seen].sort((a, b) => (a as number) - (b as number))
-    : wordOrder([(order ?? []).filter((x) => seen.has(x)), ...lines.map((s) => s.points.map((p) => p.x))]);
+    : wordOrder([...lines.map((s) => s.points.map((p) => p.x)), (order ?? []).filter((x) => seen.has(x))]);
   const x0 = numeric ? (xs[0] as number) : 0, x1 = numeric ? (xs[xs.length - 1] as number) : Math.max(0, xs.length - 1);
+  const place = new Map(xs.map((x, k) => [x, k]));
   const xAt = (x: string | number) => {
-    const v = numeric ? (x as number) : xs.indexOf(x);
+    const v = numeric ? (x as number) : place.get(x)!;
     return x1 === x0 ? 50 : ((v - x0) / (x1 - x0)) * 100;
   };
   const ys = lines.flatMap((s) => s.points.map((p) => p.y));
@@ -194,6 +195,8 @@ export function Trend({ series, label, area, format, table, target, order }: {
   const has = ys.length > 0;
   const longest = Math.max(4, ...lines.map((s) => Math.min(16, s.name.length)));
   const xName = (x: string | number) => String(x);
+  // each series' point at an x, for the table (the first, where a series gives an x twice)
+  const byX = lines.map((s) => { const m = new Map<string | number, { y: number }>(); for (const p of s.points) if (!m.has(p.x)) m.set(p.x, p); return m; });
   return (
     <figure className="pa-trend">
       <div className="pa-trend-plot" role="img" aria-label={label} aria-describedby={table ? `${id}-t` : undefined} style={{ ["--pa-trend-names" as string]: longest }}>
@@ -244,7 +247,7 @@ export function Trend({ series, label, area, format, table, target, order }: {
           <caption>{label}</caption>
           <thead><tr><td />{lines.map((s, i) => <th scope="col" key={i}>{s.name}</th>)}</tr></thead>
           <tbody>{xs.map((x, k) => (
-            <tr key={k}><th scope="row">{xName(x)}</th>{lines.map((s, i) => { const p = s.points.find((q) => q.x === x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
+            <tr key={k}><th scope="row">{xName(x)}</th>{byX.map((m, i) => { const p = m.get(x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
           ))}</tbody>
           {tgt !== null && <tfoot><tr><th scope="row">{target!.label}</th><td colSpan={Math.max(1, lines.length)}>{say(tgt)}</td></tr></tfoot>}
         </table></div>

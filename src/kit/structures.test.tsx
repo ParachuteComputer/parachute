@@ -137,6 +137,12 @@ describe("Trend", () => {
       { name: "A", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }] }, { name: "B", points: [{ x: "Tue", y: 1 }, { x: "Mon", y: 2 }] },
     ]} />);
     expect(rows(round)).toEqual(["Mon", "Tue"]);
+    cleanup();
+    // an `order` of some words only orders those; it pulls none ahead of what the series already order
+    const { container: some } = render(<Trend label="Steps" table order={["Wed"]} series={[
+      { name: "A", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }] }, { name: "B", points: [{ x: "Wed", y: 1 }, { x: "Thu", y: 2 }] },
+    ]} />);
+    expect(rows(some)).toEqual(["Mon", "Tue", "Wed", "Thu"]);
   });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
@@ -473,6 +479,13 @@ describe("Month", () => {
     act(() => { screen.getByRole("button", { name: "Next month" }).click(); });
     act(() => at("2026-12"));
     expect(focused(), "December's 31st is not pulled into focus").not.toBe("2026-12-31");
+    // a walk into February, then another day focused some other way (a screen reader's cursor) before it is drawn
+    act(() => at("2027-01"));
+    focusOn(container.querySelector('[data-day="2027-01-31"]'));
+    key("ArrowRight");
+    focusOn(container.querySelector('[data-day="2027-01-10"]'));
+    act(() => at("2027-02"));
+    expect(focused(), "February 1st is not pulled into focus").not.toBe("2027-02-01");
   });
   it("a key that goes nowhere (Home on a Monday) leaves nothing waiting: the next day clicked keeps the focus", () => {
     const { container } = render(<Live />);

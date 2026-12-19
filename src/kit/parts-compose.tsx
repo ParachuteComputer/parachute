@@ -383,7 +383,11 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
                   {n > 0 && <span className="pa-month-count" aria-hidden="true"><span className="pa-month-dot" />{n}</span>}
                 </>
               );
-              const common = { className: cls, "data-day": day, tabIndex: d === here ? 0 : -1, "aria-label": said, "aria-current": isToday ? ("date" as const) : undefined, onFocus: () => { if (focus !== day) setFocus(day); } };
+              const common = { className: cls, "data-day": day, tabIndex: d === here ? 0 : -1, "aria-label": said, "aria-current": isToday ? ("date" as const) : undefined, onFocus: () => {
+                // (a day focused some other way than the walk: the walk's day is let go)
+                if (wantFocus.current && wantFocus.current.day !== day) wantFocus.current = null;
+                if (focus !== day) setFocus(day);
+              } };
               return (
                 <span key={c} role="gridcell" aria-selected={onSelect ? isPicked : undefined} className="pa-month-cell">
                   {onSelect ? <button type="button" {...common} onClick={() => onSelect(day)}>{inside}</button> : <span {...common}>{inside}</span>}
