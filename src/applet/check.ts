@@ -204,9 +204,14 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         warnings.push(`"${part}" requires app level ${partLvl} (record needs ${needs}): add "needs": ${partLvl} in fields, or alias and fall back with ??`);
       }
       // a newer member of an older call (`when.until`): not a prop an older app ignores, a function it doesn't have
+      // (one it falls back from, `w.until?.(t) ?? w.short(t)` or `(w.until ?? w.short)(t)`, runs on an older app)
       for (const [member, lvl] of Object.entries(MEMBER_LEVEL[part] ?? {})) {
-        if (lvl > needs && new RegExp(`(^|[^\\w$.])${escapeRe(as)}\\s*\\??\\.\\s*${member}\\b`).test(clean))
-          warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields`);
+        if (lvl <= needs) continue;
+        const a = escapeRe(as);
+        const called = new RegExp(`(^|[^\\w$.])${a}\\s*\\??\\.\\s*${member}\\b(?!\\s*(\\?\\.|\\?\\?))`).test(clean)
+          || new RegExp(`(^|[^\\w$.])${a}\\s*\\[\\s*["'\`]${member}["'\`]\\s*\\]`).test(clean)
+          || new RegExp(`\\{[^{}]*\\b${member}\\b[^{}]*\\}\\s*=\\s*${a}\\b`).test(clean);
+        if (called) warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields, or fall back with ?? (\`${as}.${member}?.(t) ?? ${as}.short(t)\`)`);
       }
     }
 

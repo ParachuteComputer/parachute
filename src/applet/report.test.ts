@@ -155,6 +155,11 @@ describe("the record", () => {
     expect(saysAlready(f(L), f({ ...L, sideways: true }))).toBe(false);
     expect(saysAlready(f(L), f({ ...L, depth: 3 }))).toBe(false);
     expect(saysAlready(f(L), f({ ...L, focal: false }))).toBe(false);
+    // from another kind of screen, a different layout is that screen's, not news: two devices don't take turns rewriting
+    const on = (l: typeof L, device: string, w: number) => reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, viewport: { w, h: 800 }, layout: l }, new Date(0), device).fields;
+    expect(saysAlready(on(L, "Mac", 1440), on({ ...L, sideways: true }, "Android", 390))).toBe(true);
+    expect(saysAlready(on(L, "Mac", 1440), on({ ...L, sideways: true }, "Mac", 700))).toBe(true);
+    expect(saysAlready(on(L, "Android", 390), on({ ...L, sideways: true }, "Android", 412))).toBe(false);
   });
 
   it("says how the screen was laid out, once it drew", () => {

@@ -108,6 +108,10 @@ describe("when, level 24: a fixed day, a month, what is ahead, how long", () => 
     // a day alone (a due field) is said as a day: today is Today, not the hours since midnight
     expect(when.until(when.ymd(now), now)).toBe("Today");
     expect(when.until(when.ymd(at(20, 9, 0)), now)).toBe("Tomorrow");
+    // later this week, a weekday; a date alone in the past, a day as short says it
+    expect(when.until(at(22, 9, 0), now)).toMatch(/^[A-Z][a-z]{2}\.?$/);
+    expect(when.until(when.ymd(at(22, 9, 0)), now)).toBe(when.until(at(22, 9, 0), now));
+    expect(when.until(when.ymd(at(18, 9, 0)), now)).toBe("Yesterday");
   });
   it("duration says a length of time from milliseconds, its two largest units", () => {
     expect(when.duration(45_000)).toBe("45s");
@@ -136,6 +140,8 @@ describe("num (level 24): figures said one way", () => {
     for (const x of [NaN, Infinity, "3" as unknown as number, null as unknown as number]) { expect(num.count(x)).toBe(""); expect(num.money(x, "USD")).toBe(""); }
     // places that aren't a number fall back to the default, never a RangeError
     expect(num.count(3.14159, NaN)).toMatch(/^3\D1$/);
-    expect(num.percent(0.425, "2" as unknown as number)).toMatch(/^43\s?%$/);
+    expect(num.percent(0.425, "x" as unknown as number)).toMatch(/^43\s?%$/);
+    // a number's text, as a settings field may hold it, still counts
+    expect(num.percent(0.425, "1" as unknown as number)).toMatch(/^42\D5\s?%$/);
   });
 });

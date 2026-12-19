@@ -59,8 +59,8 @@ describe("Card's and Empty's newer props", () => {
     expect(open).toHaveBeenCalledTimes(1);
     expect(card.querySelector(".pa-card-kicker")?.textContent).toBe("Richard Powers");
     // a title that says nothing still leaves the button a name
-    const { getAllByRole } = render(<Card title="" onPress={open}>x</Card>);
-    expect(getAllByRole("button", { name: "Open" })).toHaveLength(1);
+    const { getAllByRole } = render(<><Card title="" onPress={open}>x</Card><Card title="  " onPress={open}>y</Card></>);
+    expect(getAllByRole("button", { name: "Open" })).toHaveLength(2);
     // an accent Lead's kicker is in the accent's text; a toned one's in ink
     expect(css).not.toContain(".pa-lead:not(.pa-lead-accent)");
     expect(card.querySelector(".pa-card-foot")?.textContent).toBe("Page 212");
@@ -108,6 +108,9 @@ describe("the newer props of List, Meter, Figure, Choice and ChipGroup", () => {
     // from the start of the line, as the fill grows (right to left as well)
     expect((m.querySelector(".pa-meter-past") as HTMLElement).getAttribute("style")).toContain(`inset-inline-start: ${(380 / 600) * 100}%`);
     expect(m.getAttribute("data-past")).toBe("part");
+    // sized, not scaled: its hatch keeps its stripes however little is over
+    expect(parseFloat((m.querySelector(".pa-meter-past") as HTMLElement).style.width)).toBeCloseTo(((450 - 380) / 600) * 100, 3);
+    expect((m.querySelector(".pa-meter-past") as HTMLElement).style.transform).toBe("");
     expect(m.querySelector(".pa-meter-limit")).toBeTruthy();
     expect(m.getAttribute("aria-valuenow")).toBe("450");
     // under the limit: not over, the limit still marked
@@ -122,7 +125,10 @@ describe("the newer props of List, Meter, Figure, Choice and ChipGroup", () => {
       expect(el.className).toContain("pa-meter-over");
       expect(el.getAttribute("data-past")).toBe("all");
       expect(el.querySelector(".pa-meter-past")).toBeNull();
+      expect((el.querySelector(".pa-meter-fill") as HTMLElement).style.transform).toBe("none");
     }
+    const { container: little } = render(<Meter value={1} of={10} over label="Over" />);
+    expect((little.querySelector(".pa-meter-fill") as HTMLElement).style.width).toBe("10%");
     expect(css).toMatch(/\.pa-meter-over\[data-past="all"\] \.pa-meter-fill \{ background: repeating-linear-gradient/);
     expect(css).toMatch(/:root\[data-daylight="true"\] \.pa-meter-over\[data-past="all"\] \.pa-meter-fill,/);
   });

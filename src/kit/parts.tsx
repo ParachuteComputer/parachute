@@ -245,7 +245,7 @@ export function Card({ title, children, kicker, aside, footer, media, level, ton
   // a card that is a button: its title is the button (named by it), stretched over the whole card; anything else in it
   // that takes a tap (an aside's Button) sits above that
   const heading = onPress
-    ? <button type="button" className="pa-card-hit" onClick={onPress}>{shown(title) ? title : <span className="pa-unseen">Open</span>}<svg className="pa-card-go" viewBox="0 0 8 14" width="8" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6.5 7l-5 5.5" /></svg></button>
+    ? <button type="button" className="pa-card-hit" onClick={onPress}>{(typeof title === "string" ? title.trim() : shown(title)) ? title : <span className="pa-unseen">Open</span>}<svg className="pa-card-go" viewBox="0 0 8 14" width="8" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6.5 7l-5 5.5" /></svg></button>
     : title;
   return (
     <section className={cls}>

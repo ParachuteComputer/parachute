@@ -96,7 +96,14 @@ type Row = { id: string; path?: string; updatedAt?: string; metadata?: Record<st
  *  applet opened every day that keeps working writes nothing after its first run. */
 export const saysAlready = (had: Record<string, unknown> | undefined, now: Record<string, unknown>) =>
   !!had && (["applet", "record", "status", "phase", "message", "code_hash"] as const).every((k) => (had[k] ?? null) === (now[k] ?? null))
-  && layoutSays(had.layout) === layoutSays(now.layout);
+  // a layout is news only against one from the same kind of screen: a phone and a computer lay one applet out apart,
+  // and two devices taking turns would otherwise rewrite the note on every open
+  && (screenOf(had) !== screenOf(now) || layoutSays(had.layout) === layoutSays(now.layout));
+/** The kind of screen a report came from: the device's kind and the frame's width, in three steps. */
+function screenOf(f: Record<string, unknown>): string {
+  const w = f.viewport && typeof f.viewport === "object" ? (f.viewport as { w?: unknown }).w : 0;
+  return `${String(f.device ?? "")}/${typeof w !== "number" ? "" : w < 640 ? "narrow" : w < 1024 ? "middle" : "wide"}`;
+}
 /** What of a layout is news: it scrolls sideways, how deep, a focal part (its height changes with every screen). */
 function layoutSays(l: unknown): string {
   if (!l || typeof l !== "object") return "";

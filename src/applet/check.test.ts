@@ -153,7 +153,13 @@ describe("checkAppletRecord", () => {
   it("warns for a newer member of an older call (when.until is level 24, when is level 1): an older app has no such function", async () => {
     const body = (call: string) => `import { Page, when as w } from "parachute";\nexport default function Demo({ due }) { return <Page title={${call}} />; }\n`;
     const at = async (call: string, needs?: number) => (await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, ...(needs ? { needs } : {}) }, body: body(call) })).warnings;
-    expect(await at("w.until(due)", 23)).toContain('"when.until" requires app level 24 (record needs 23): add "needs": 24 in fields');
+    expect((await at("w.until(due)", 23)).some((x) => x.startsWith('"when.until" requires app level 24 (record needs 23): add "needs": 24 in fields'))).toBe(true);
+    // taken apart or by its name in brackets, the same
+    expect((await at("(() => { const { until } = w; return until(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect((await at('w["month"](due)')).some((x) => x.includes('"when.month"'))).toBe(true);
+    // one it falls back from runs on an older app
+    expect(await at("w.until?.(due) ?? w.short(due)", 23)).toEqual([]);
+    expect(await at("(w.until ?? w.short)(due)", 23)).toEqual([]);
     expect((await at("w?.duration(due)")).some((x) => x.includes('"when.duration"'))).toBe(true);
     expect(await at("w.until(due)", 24)).toEqual([]);
     expect(await at("w.short(due)")).toEqual([]);

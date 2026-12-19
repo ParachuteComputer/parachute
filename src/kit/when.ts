@@ -13,7 +13,7 @@
 //   when.ymd(t?)    2026-11-17: local YYYY-MM-DD key (defaults to today; zero UTC off-by-one)
 //   when.md(t)      Nov 17, whatever day it is (an axis, a label that mustn't turn into "Mon" near today)
 //   when.month(t)   November (November 2025 when it isn't this year)
-//   when.until(t)   now · in 5m · in 3h · then as short(): how long until (a moment past says ago())
+//   when.until(t)   now · in 5m · in 3h · Tomorrow · Tue · Dec 24: how long until (a moment past says ago(); a date alone, a day)
 //   when.duration(ms)  45s · 12m · 1h 20m · 2d 3h: a length of time, from milliseconds
 //   when.parse(t)   the Date, or null
 export type Moment = Date | string | number | null | undefined;
@@ -116,19 +116,21 @@ function month(t: Moment, now = new Date()): string {
   return f(d.getFullYear() === now.getFullYear() ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
-/** How long until a moment ahead: "now", "in 5m", "in 3h" today, then as `short` (Tomorrow, Fri, Dec 24). A moment
- *  already past says `ago` (level 24). */
+/** How long until a moment ahead: "now", "in 5m", "in 3h" today, then "Tomorrow", a weekday within the week ("Tue"),
+ *  then the date ("Dec 24"). A moment already past says `ago`; a date alone ("2026-12-19", a due field) is said as a
+ *  day: "Today", never the hours since its midnight (level 24). */
 function until(t: Moment, now = new Date()): string {
   const d = parse(t);
   if (!d) return "";
-  const m = Math.floor((d.getTime() - now.getTime()) / 60_000);
-  // a day without a time ("2026-12-19", a due field) is said as a day: today is "Today", not hours since midnight
-  if (dateOnly(t)) return short(t, now);
+  const back = daysBack(d, now);
+  const ahead = back < -1 && back > -7 ? f({ weekday: "short" }).format(d) : null;
+  if (dateOnly(t)) return ahead ?? short(t, now);
   if (d.getTime() < now.getTime() - 60_000) return ago(d, now);
+  const m = Math.floor((d.getTime() - now.getTime()) / 60_000);
   if (m < 1) return "now";
   if (m < 60) return `in ${m}m`;
-  if (daysBack(d, now) === 0) return `in ${Math.floor(m / 60)}h`;
-  return short(d, now);
+  if (back === 0) return `in ${Math.floor(m / 60)}h`;
+  return ahead ?? short(d, now);
 }
 
 /** A length of time from milliseconds: "45s", "12m", "1h 20m", "2d 3h" (the two largest units; "" for nothing that
@@ -151,8 +153,9 @@ export const when = Object.freeze({ time, day, date, short, full, ago, stamp, pa
 const nf = new Map<string, Intl.NumberFormat>();
 const n = (o: Intl.NumberFormatOptions) => { const k = JSON.stringify(o); let x = nf.get(k); if (!x) { x = new Intl.NumberFormat(undefined, o); nf.set(k, x); } return x; };
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+/** Places after the point: a number (or a number's text, as a field may hold it) held to `most`, else `fallback`. */
+const places = (d: unknown, fallback: number, most: number) => { const v = typeof d === "string" && d.trim() ? Number(d) : d; return finite(v) ? Math.max(0, Math.min(most, Math.round(v))) : fallback; };
 /** 1,204 · 3.5 (at most `digits` after the point, 1 by default). */
-const places = (d: unknown, fallback: number, most: number) => (finite(d) ? Math.max(0, Math.min(most, Math.round(d))) : fallback);
 function count(x: number, digits = 1): string { return finite(x) ? n({ maximumFractionDigits: places(digits, 1, 6) }).format(x) : ""; }
 /** 1.2K · 3.4M: a figure short enough for a tile or an axis. */
 function compact(x: number): string { return finite(x) ? n({ notation: "compact", maximumFractionDigits: 1 }).format(x) : ""; }

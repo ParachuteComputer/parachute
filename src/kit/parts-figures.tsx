@@ -59,8 +59,9 @@ export function Meter({ value, of, label, tone, limit, over }: { value: number; 
   const past = isOver && lim !== null && part > lim;
   return (
     <div className={cls} data-past={isOver ? (past ? "part" : "all") : undefined} role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
-      <span className="pa-meter-fill" style={{ transform: `scaleX(${upTo})` }} />
-      {past && <span className="pa-meter-past" style={{ insetInlineStart: `${lim! * 100}%`, transform: `scaleX(${part - lim!})` }} />}
+      {/* a hatch is sized by width, not scaled, so its stripes stay stripes however little is over */}
+      <span className="pa-meter-fill" style={isOver && !past ? { width: `${upTo * 100}%`, transform: "none" } : { transform: `scaleX(${upTo})` }} />
+      {past && <span className="pa-meter-past" style={{ insetInlineStart: `${lim! * 100}%`, width: `${(part - lim!) * 100}%` }} />}
       {lim !== null && <span className="pa-meter-limit" style={{ insetInlineStart: `${lim * 100}%` }} />}
     </div>
   );
