@@ -27,8 +27,10 @@ import {
 import {
   RANGES,
   borderOf,
+  clampedGround,
   easeOf,
   fittedStrength,
+  gradientOf,
   groundOf,
   materialsOf,
   msOf,
@@ -288,6 +290,21 @@ describe("a record with every material set", () => {
         for (const ink of [d.colors.ink, d.colors.inkMuted, d.colors.accent]) expect(contrastRatio(parseColor(ink)!.rgb, under), `${ink} on a mark at ${a} (${stops.join(" → ")})`).toBeGreaterThanOrEqual(4.5);
       }
       expect(auditContrast(d).every((c) => c.pass)).toBe(true);
+    }
+  });
+
+  it("finds the darkest colour between two stops, where a blend of two hues is darker than either (the gradient alone)", () => {
+    const white = { r: 1, g: 1, b: 1 };
+    // an ink that magenta and green each hold 4.5:1 against, and their sRGB midpoint (#808080) doesn't
+    const grey = parseColor("#222222")!.rgb;
+    for (const stops of [["#ff00ff", "#00ff00"], ["#ff0000", "#00ffff"], ["#0000ff", "#ffff00"]]) {
+      const { css } = clampedGround(gradientOf(`linear-gradient(${stops.join(", ")})`)!, white, { inks: [grey], subtle: [], lines: [] }, false);
+      const [a, b] = [...css.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
+      for (let j = 0; j <= 64; j++) {
+        const t = j / 64;
+        const c = parseColor(`#${(["r", "g", "b"] as const).map((k) => Math.round((a[k] + (b[k] - a[k]) * t) * 255).toString(16).padStart(2, "0")).join("")}`)!.rgb;
+        expect(contrastRatio(grey, c), `${css} at ${t}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 
