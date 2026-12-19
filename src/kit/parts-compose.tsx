@@ -385,9 +385,10 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
               );
               const common = { className: cls, "data-day": day, tabIndex: d === here ? 0 : -1, "aria-label": said, "aria-current": isToday ? ("date" as const) : undefined, onFocus: () => {
                 // (another day focused some other way than the walk: the walk is let go; the day it left, focused
-                //  again as the window comes back, is not another)
+                //  again once as the window comes back, is not another, but a second time it is)
                 const want = wantFocus.current;
-                if (want && day !== want.day && day !== want.source) wantFocus.current = null;
+                if (want && day === want.source) want.source = "";
+                else if (want && day !== want.day) wantFocus.current = null;
                 if (focus !== day) setFocus(day);
               } };
               return (

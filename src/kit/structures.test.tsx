@@ -150,10 +150,13 @@ describe("Trend", () => {
     ]} />);
     expect(rows(settled)).toEqual(["Mon", "Tue"]);
     cleanup();
+    const { container: between } = render(<Trend label="Steps" table order={["Mon", "Tue", "Mon"]} series={[{ name: "A", points: [{ x: "Tue", y: 1 }, { x: "Wed", y: 2 }, { x: "Mon", y: 3 }] }]} />);
+    expect(rows(between), "`order` wins with a word between, and a word given twice counts once").toEqual(["Mon", "Tue", "Wed"]);
+    cleanup();
     const { container: circle } = render(<Trend label="Steps" table series={[
       { name: "A", points: [{ x: "Fri", y: 1 }] }, { name: "B", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }, { x: "Fri", y: 3 }] }, { name: "C", points: [{ x: "Tue", y: 1 }, { x: "Mon", y: 2 }] },
     ]} />);
-    expect(rows(circle), "Fri, after the circle, stays last").toEqual(["Mon", "Tue", "Fri"]);
+    expect(rows(circle), "the earlier series wins; Fri stays last").toEqual(["Mon", "Tue", "Fri"]);
   });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
@@ -504,6 +507,13 @@ describe("Month", () => {
     focusOn(container.querySelector('[data-day="2027-02-28"]'));
     act(() => at("2027-03"));
     expect(focused()).toBe("2027-03-01");
+    // but the day it left focused a second time is the person's choice: the walk is let go
+    key("ArrowLeft");
+    const left = container.querySelector<HTMLElement>('[data-day="2027-03-01"]')!;
+    act(() => left.blur()); focusOn(left);
+    act(() => left.blur()); focusOn(left);
+    act(() => at("2027-02"));
+    expect(focused()).not.toBe("2027-02-28");
   });
   it("a key that goes nowhere (Home on a Monday) leaves nothing waiting: the next day clicked keeps the focus", () => {
     const { container } = render(<Live />);

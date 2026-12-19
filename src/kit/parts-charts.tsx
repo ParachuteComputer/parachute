@@ -127,31 +127,25 @@ const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
-/** Word x in order: every series' own order kept, and the author's `order` over any series it disagrees with; where
- *  nothing says which of two comes first, the one met first. Where the series go round in a circle (one gives Mon then
- *  Tue, another Tue then Mon), the circle is broken at the word in it met first; no word outside it moves. */
+/** Word x in order. The author's `order` first, then each series' order in turn, as far as it doesn't go against
+ *  what is already said (so `order` wins over any series, and an earlier series over a later one); where nothing says
+ *  which of two comes first, the one met first. */
 function wordOrder(lists: readonly (readonly (string | number)[])[], order: readonly (string | number)[]): (string | number)[] {
   type X = string | number;
   const rank = new Map<X, number>(), after = new Map<X, Set<X>>(), before = new Map<X, number>();
-  const told = new Map(order.map((x, k) => [x, k]));
-  const link = (a: X, b: X) => { if (a !== b && !after.get(a)!.has(b)) { after.get(a)!.add(b); before.set(b, before.get(b)! + 1); } };
   for (const list of [...lists, order]) for (const x of list) if (!rank.has(x)) { rank.set(x, rank.size); after.set(x, new Set()); before.set(x, 0); }
-  for (const list of lists) for (let k = 1; k < list.length; k++) {
-    const a = list[k - 1], b = list[k];
-    if (!(told.has(a) && told.has(b) && told.get(a)! > told.get(b)!)) link(a, b);
-  }
-  for (let k = 1; k < order.length; k++) link(order[k - 1], order[k]);
-  const left = new Set(rank.keys()), out: X[] = [];
-  const first = (xs: X[]) => xs.reduce((a, b) => (rank.get(b)! < rank.get(a)! ? b : a));
-  // (a word on a circle: one it comes before, among those left, comes before it again)
-  const circles = (x: X) => {
-    const seen = new Set<X>(), todo = [...after.get(x)!];
-    while (todo.length) { const y = todo.pop()!; if (y === x) return true; if (!left.has(y) || seen.has(y)) continue; seen.add(y); todo.push(...after.get(y)!); }
+  const reaches = (from: X, to: X) => {
+    const seen = new Set<X>(), todo = [from];
+    while (todo.length) { const y = todo.pop()!; if (y === to) return true; if (seen.has(y)) continue; seen.add(y); todo.push(...after.get(y)!); }
     return false;
   };
+  // a before b, unless b already comes before a (or they are the same word)
+  const link = (a: X, b: X) => { if (a !== b && !after.get(a)!.has(b) && !reaches(b, a)) { after.get(a)!.add(b); before.set(b, before.get(b)! + 1); } };
+  for (const list of [order, ...lists]) for (let k = 1; k < list.length; k++) link(list[k - 1], list[k]);
+  const left = new Set(rank.keys()), out: X[] = [];
   while (left.size) {
-    const free = [...left].filter((x) => before.get(x) === 0);
-    const x = first(free.length ? free : [...left].filter(circles));
+    // (nothing goes round in a circle, so some word always has nothing left before it)
+    const x = [...left].filter((y) => before.get(y) === 0).reduce((a, b) => (rank.get(b)! < rank.get(a)! ? b : a));
     left.delete(x);
     out.push(x);
     for (const y of after.get(x)!) before.set(y, before.get(y)! - 1);
