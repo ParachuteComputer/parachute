@@ -92,6 +92,8 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(shown.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("working rules");
     expect(shown.wordsOf({ title: "Tea", types: ["skill"], shape: "v34" })).toBe("skill");
     expect(shown.wordsOf({ title: "Tea", types: ["skill"] })).toBe("working rules");
+    // the label it shows is what a folder could echo: "working rules" isn't "Skills"
+    expect(shown.wordsOf({ title: "Tea", path: "Skills/Tea", types: ["parachute/skill"], shape: "v34" })).toBe("working rules");
   });
 });
 

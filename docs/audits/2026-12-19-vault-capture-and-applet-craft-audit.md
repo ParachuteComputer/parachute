@@ -33,7 +33,7 @@ Edit, Move, Save, the mode buttons).
 | | Before | After | Where |
 |---|---|---|---|
 | Search field | A square box drawn around the rounded field (light: a white band; dark: a flat square; Daylight: two 2px borders, one square, one round). Kit v2 made `.pa-search` the wrapper and the field `.pa-search-input`; Vault still styled `.pa-search`. | One rounded raised field in every look; Daylight one crisp 2px border; the kit's focus ring is untouched. | `applets/vault/styles.css` |
-| A recipe's name | Drawn twice: Vault's title, then the rich recipe view's own, larger title right under it. | One title. When Vault draws the name, the rich note's hero doesn't (minutes and practice notes likewise). | `applets/vault/styles.css` |
+| A recipe's name | Drawn twice: Vault's title, then the rich recipe view's own, larger title right under it. | One title. When Vault draws the name, the rich note's hero doesn't draw it again (minutes and practice notes likewise). A heading of the note's own ("# Grandma's tomato soup" in Recipes/Tomato soup) still shows under Vault's name. | `applets/vault/styles.css` |
 | Type chips under the title | Touching the title (≈2px). | 8px apart. | `applets/vault/styles.css` |
 | List rows | "Journal · journal", "Recipes · recipe", "Meetings · meeting", "Recordings · recording": the folder, then the same word as its type. | The type is left out when it only repeats its folder's name (or its plural). "People · person" stays. | `applets/vault/helpers.tsx` `echoesFolder`, tested in `src/applet/vaultNotes.test.ts` |
 | Stale rules | `.pa-search` cancel-button and 44px rules duplicated what the kit already does. | Removed. | `applets/vault/styles.css` |

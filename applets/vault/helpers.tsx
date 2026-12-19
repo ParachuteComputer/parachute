@@ -265,7 +265,7 @@ export function wordsOf(r: { title: string; preview?: string; types: string[]; s
     if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
   }
   // a type its folder already says ("journal" in Journal/, "recipe" in Recipes/) isn't said twice on its line
-  const shownTypes = r.types.filter((t) => t.toLowerCase() !== "note" && !(r.path && echoesFolder(t, r.path)));
+  const shownTypes = r.types.filter((t) => t.toLowerCase() !== "note" && !(r.path && echoesFolder(typeLabel(t, r), r.path)));
   return [...shownTypes.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** Does a type only repeat the name of the folder a record is in: the folder is the type, or its plural ("journal" in
