@@ -30,8 +30,8 @@ export type CellResult = Cell & {
 
 /** The bench page's address for an applet in one cell. The Daylight DC-1's screen gets its WebView too (older than
  *  Chromium 108: e2e/oldwebview.ts), so its cells read the kit's sheets as that WebView does. */
-export const cellUrl = (applet: string, c: Cell) =>
-  `./?applet=${encodeURIComponent(applet)}&theme=${c.theme}&state=${c.state}${c.viewport === "daylight" ? "&webview=old" : ""}`;
+export const cellUrl = (applet: string, c: Cell, sheet?: string) =>
+  `./?applet=${encodeURIComponent(applet)}&theme=${c.theme}&state=${c.state}${c.viewport === "daylight" ? "&webview=old" : ""}${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`;
 
 /** What is wrong with what the bench saw: nothing, for a clean cell. */
 export function problemsOf(s: BenchStatus): string[] {
@@ -47,10 +47,10 @@ export function problemsOf(s: BenchStatus): string[] {
 }
 
 /** Run one cell in `page` (whose base URL is the bench's server). `applet`: a custom one, handed in before the page loads. */
-export async function runCell(page: Page, appletName: string, c: Cell, o: { applet?: BenchApplet; screenshot?: string; timeoutMs?: number } = {}): Promise<CellResult> {
+export async function runCell(page: Page, appletName: string, c: Cell, o: { applet?: BenchApplet; screenshot?: string; timeoutMs?: number; /** A stylesheet kept on the device (bench/sheets.ts). */ sheet?: string } = {}): Promise<CellResult> {
   if (o.applet) await page.addInitScript((a) => { (window as { __BENCH_APPLET__?: unknown }).__BENCH_APPLET__ = a; }, o.applet);
   await page.setViewportSize(VIEWPORTS[c.viewport]);
-  await page.goto(cellUrl(o.applet ? "custom" : appletName, c));
+  await page.goto(cellUrl(o.applet ? "custom" : appletName, c, o.sheet));
   await page.waitForFunction(() => (window as { __BENCH__?: BenchStatus }).__BENCH__?.ready === true, undefined, { timeout: o.timeoutMs ?? 40_000 });
   const status = await page.evaluate(() => JSON.parse(JSON.stringify((window as { __BENCH__?: BenchStatus }).__BENCH__)) as BenchStatus);
   if (o.screenshot) await page.screenshot({ path: o.screenshot });
