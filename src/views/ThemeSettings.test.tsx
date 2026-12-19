@@ -128,6 +128,22 @@ describe("ThemeSettings (Settings → Look)", () => {
     // each older name is worked out where it is declared: declared again here, from the 0s above
     expect(own.getPropertyValue("--t-press")).toBe("var(--t-quick)");
     expect(own.getPropertyValue("--t-page")).toBe("var(--t-state)");
+    expect(own.getPropertyValue("--shift")).toBe("0px");
+  });
+
+  it("says Daylight holds a dial only while the screen is drawn on it; the switch says whether the person's look asks for it", async () => {
+    seedHome({ ...MINE, daylight: true });
+    render(<ThemeSettings />);
+    const holds = "This screen is on Daylight";
+    const texture = () => screen.getByRole("radiogroup", { name: "Texture" }).parentElement!.textContent ?? "";
+    expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
+    expect(texture()).toContain(holds);
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
+    // the built-in look is drawn, not Daylight: the note is about the preview, and the switch still reads the person's look
+    expect(tokensNow().daylight).toBe("false");
+    expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
+    expect(texture()).not.toContain(holds);
+    expect(texture()).toContain("shows in the preview only");
   });
 
   it("?look=built-in in the address draws the built-in look for the visit, with nothing kept", () => {

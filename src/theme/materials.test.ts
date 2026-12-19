@@ -28,6 +28,7 @@ import {
   RANGES,
   borderOf,
   easeOf,
+  fittedStrength,
   groundOf,
   materialsOf,
   msOf,
@@ -44,6 +45,9 @@ import { embedTokens } from "../applet/embeds";
 
 const BUILT_IN_LIGHT = tokensOf(DEFAULT_THEME, false, "midday");
 const BUILT_IN_DARK = tokensOf(DEFAULT_THEME, true, "midday");
+/** `fg` at `alpha` over `bg`, rounded to 8 bits a channel as drawn. */
+const onto = (fg: { r: number; g: number; b: number }, alpha: number, bg: { r: number; g: number; b: number }) =>
+  parseColor(`#${(["r", "g", "b"] as const).map((k) => Math.round((fg[k] * alpha + bg[k] * (1 - alpha)) * 255).toString(16).padStart(2, "0")).join("")}`)!.rgb;
 const withMaterials = (materials: unknown, extra: Record<string, unknown> = {}): Theme => themeFrom({ theme: { ...extra, materials } });
 
 /** A record with every material set, each inside its range. */
@@ -262,7 +266,7 @@ describe("a record with every material set", () => {
       ["light", ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff"]],
     ] as const;
     for (const [scheme, stops] of cases) {
-      const d = deriveFromTheme(withMaterials({ ground: `linear-gradient(${stops.join(", ")})` }, { scheme }), false);
+      const d = deriveFromTheme(withMaterials({ ground: `linear-gradient(${stops.join(", ")})`, texture: "dots", textureStrength: 0.12 }, { scheme }), false);
       const drawn = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
       expect(drawn, d.groundImage).toHaveLength(stops.length);
       // as the browser draws it: every stop, and 16 points between each two, in sRGB
@@ -273,8 +277,46 @@ describe("a record with every material set", () => {
         expect(worst, `${ink} along ${stops.join(" → ")} (${scheme}): ${d.groundImage}`).toBeGreaterThanOrEqual(4.5);
       }
       expect(Math.min(...along.map((s) => contrastRatio(parseColor(d.colors.inkSubtle)!.rgb, s))), `subtle along ${stops.join(" → ")}`).toBeGreaterThanOrEqual(3);
+      // a control's border, the ink at its alpha, as drawn over each colour
+      const inkRgb = parseColor(d.colors.ink)!.rgb;
+      expect(Math.min(...along.map((s) => contrastRatio(onto(inkRgb, d.colors.lineStrongAlpha, s), s))), `line along ${stops.join(" → ")}`).toBeGreaterThanOrEqual(3);
+      // and where a texture mark falls (the ink at the drawn strength over the colour), text still reads
+      const a = Number(/(?:fill-opacity|stroke-opacity|opacity)='([\d.]+)'/.exec(decodeURIComponent(d.texture))?.[1] ?? 0);
+      for (const s of along) {
+        const under = onto(inkRgb, a, s);
+        for (const ink of [d.colors.ink, d.colors.inkMuted, d.colors.accent]) expect(contrastRatio(parseColor(ink)!.rgb, under), `${ink} on a mark at ${a} (${stops.join(" → ")})`).toBeGreaterThanOrEqual(4.5);
+      }
       expect(auditContrast(d).every((c) => c.pass)).toBe(true);
     }
+  });
+
+  it("clamps the inks to read where a texture mark falls, so the texture is drawn as strong as asked", () => {
+    const strengthOf = (t: Theme) => Number(/opacity='([\d.]+)'/.exec(decodeURIComponent(deriveFromTheme(t, false).texture))?.[1] ?? 0);
+    expect(strengthOf(withMaterials({ texture: "dots", textureStrength: 0.06 }))).toBe(0.06);
+    for (const scheme of ["light", "dark"] as const) {
+      // muted ink set right at the line on a plain ground is pushed further, to read on the strongest mark too
+      const colors = scheme === "light" ? { bg: "#ffffff", muted: "#767676" } : { bg: "#000000", muted: "#767676" };
+      const tight = withMaterials({ texture: "dots", textureStrength: 0.12 }, { scheme, [scheme === "light" ? "colors" : "dark"]: colors });
+      const d = deriveFromTheme(tight, false);
+      expect(strengthOf(tight), scheme).toBe(0.12);
+      const under = onto(parseColor(d.colors.ink)!.rgb, 0.12, parseColor(d.colors.ground)!.rgb);
+      for (const ink of [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info])
+        expect(contrastRatio(parseColor(ink)!.rgb, under), `${ink} on a mark (${scheme})`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(parseColor(d.colors.inkSubtle)!.rgb, under)).toBeGreaterThanOrEqual(3);
+      expect(auditContrast(d).every((c) => c.pass)).toBe(true);
+    }
+  });
+
+  it("fits the texture fainter, or out, where the colours drawn leave no room for its mark (the guard)", () => {
+    const white = { r: 1, g: 1, b: 1 }, black = { r: 0, g: 0, b: 0 };
+    const grey = parseColor("#767676")!.rgb; // 4.54:1 on white
+    const readers = { inks: [grey], subtle: [], lines: [] };
+    const a = fittedStrength(0.12, black, [white], readers);
+    expect(a).toBeGreaterThan(0);
+    expect(a).toBeLessThan(0.01);
+    expect(contrastRatio(grey, onto(black, a, white))).toBeGreaterThanOrEqual(4.5);
+    expect(fittedStrength(0.12, black, [parseColor("#949494")!.rgb], readers)).toBe(0);
+    expect(fittedStrength(0.06, black, [white], { inks: [black], subtle: [], lines: [] })).toBe(0.06);
   });
 
   it("Daylight draws its own borders, no shadow, no ground image or texture, and keeps the corners and the type", () => {

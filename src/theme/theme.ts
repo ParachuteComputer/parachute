@@ -39,6 +39,7 @@ import {
   contrastOver,
   contrastRatio,
   derive,
+  markedGround,
   oklchToRgb,
   parseColor,
   parseHex,
@@ -55,9 +56,11 @@ import {
   type Rgb,
 } from "./derive";
 import {
+  RANGES,
   TEXTURE_STRENGTH,
   clampedGround,
   easeOf,
+  fittedStrength,
   gradientOf,
   isColor,
   materialsOf,
@@ -66,6 +69,7 @@ import {
   scaleOf,
   textureImage,
   typeScaleOf,
+  type GroundReaders,
   type Materials,
 } from "./materials";
 
@@ -561,20 +565,26 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
   const materials = materialsOf(theme.materials);
   const d = deriveColours(theme, systemDark, materials, opts?.clamp !== false);
   if (d.daylight || !materials) return d;
-  // the ground's gradient, every stop clamped so the inks drawn on the ground read on all of it, and the texture in
-  // the ink: both made after the colours, from what is drawn
-  const g = gradientOf(materials.ground);
+  // the ground's gradient and texture, made after the colours, from what is drawn: the gradient clamped so all the
+  // ground carries reads on every part of it, the texture in the ink, as strong as it can be and still let that read
   const groundRgb = parseColor(d.colors.ground)?.rgb;
-  const inks = [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info]
-    .map((c) => parseColor(c)).filter((p): p is ParsedColor => !!p).map((p) => (groundRgb && p.alpha < 1 ? compositeOver(p.rgb, p.alpha, groundRgb) : p.rgb));
-  const subtle = [d.colors.inkSubtle, d.colors.lineStrongOnGround].map((c) => parseColor(c)?.rgb).filter((c): c is Rgb => !!c);
-  const groundIsDark = groundRgb ? contrastRatio(WHITE_RGB, groundRgb) > contrastRatio(BLACK_RGB, groundRgb) : false;
   const ink = parseColor(d.colors.ink);
-  return {
-    ...d,
-    groundImage: g && groundRgb ? clampedGround(g, groundRgb, inks, subtle, groundIsDark) : "none",
-    texture: ink ? textureImage(materials.texture, rgbToHex(quantizeRgb(ink.rgb)), materials.textureStrength ?? TEXTURE_STRENGTH) : "none",
+  if (!groundRgb || !ink) return d;
+  const solid = (c: string) => { const p = parseColor(c); return p ? (p.alpha < 1 ? compositeOver(p.rgb, p.alpha, groundRgb) : p.rgb) : null; };
+  const readers: GroundReaders = {
+    inks: [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info].map(solid).filter((c): c is Rgb => !!c),
+    subtle: [solid(d.colors.inkSubtle)].filter((c): c is Rgb => !!c),
+    lines: [{ rgb: ink.rgb, alpha: d.colors.lineStrongAlpha }],
   };
+  const asked = materials.texture && materials.texture !== "none" ? Math.min(RANGES.textureStrength[1], materials.textureStrength ?? TEXTURE_STRENGTH) : 0;
+  const groundIsDark = contrastRatio(WHITE_RGB, groundRgb) > contrastRatio(BLACK_RGB, groundRgb);
+  const g = gradientOf(materials.ground);
+  // the gradient leaves room for the texture's mark; the strength is then fitted to what is drawn (a guard: the
+  // colours were clamped to read on the marked ground already, so it is the strength asked but at an extreme)
+  const ground = g ? clampedGround(g, groundRgb, asked ? { ...readers, mark: { rgb: ink.rgb, alpha: asked } } : readers, groundIsDark) : null;
+  const inkHex = rgbToHex(quantizeRgb(ink.rgb));
+  const strength = asked ? fittedStrength(asked, quantizeRgb(ink.rgb), [quantizeRgb(groundRgb), ...(ground?.hardest ?? [])], readers) : 0;
+  return { ...d, groundImage: ground?.css ?? "none", texture: textureImage(materials.texture, inkHex, strength) };
 }
 
 function deriveColours(theme: Theme, systemDark: boolean, materials: Materials | null, clamp: boolean): DerivedTheme {
@@ -639,7 +649,9 @@ function deriveColours(theme: Theme, systemDark: boolean, materials: Materials |
     }
     surface = rgbToHex(surfaceRgb);
   }
-  const surfacePair = [groundRgb, surfaceRgb] as const;
+  // a texture's marks are ground too (derive.ts `markedGround`)
+  const marked = markedGround(materials, groundRgb, groundIsDark);
+  const surfacePair = marked ? [groundRgb, surfaceRgb, marked] : [groundRgb, surfaceRgb];
 
   // Clamp a foreground color only when it fails minRatio against bgs; already-passing values stay verbatim.
   const clampFg = (

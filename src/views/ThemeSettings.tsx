@@ -127,7 +127,7 @@ function ownStyle(t: Tokens, rootStill: boolean): CSSProperties {
   for (const k of Object.keys(TYPE_SCALE) as TypeStep[]) out[`--fs-${k}`] = typeStepCss(k);
   // (the older names are worked out where they are declared too, so each is declared again from these)
   const aliases = { "--t-press": "var(--t-quick)", "--t-swap": "var(--t-quick)", "--t-page": "var(--t-state)", "--t-turn": "var(--t-state)" };
-  if (t.motion === "still") Object.assign(out, { "--t-instant": "0ms", "--t-quick": "0ms", "--t-state": "0ms", "--t-sheet": "0ms", "--t-step": "0ms" }, aliases);
+  if (t.motion === "still") Object.assign(out, { "--t-instant": "0ms", "--t-quick": "0ms", "--t-state": "0ms", "--t-sheet": "0ms", "--t-step": "0ms", "--shift": "0px" }, aliases);
   else if (!rootStill) Object.assign(out, { "--t-quick": "var(--m-quick)", "--t-state": "var(--m-state)", "--t-sheet": "var(--m-sheet)", "--ease-out": "var(--m-ease)" }, aliases);
   out.colorScheme = t.scheme;
   return out as CSSProperties;
@@ -174,9 +174,13 @@ export default function ThemeSettings() {
   // (Daylight too: under Built-in look here, the switch still says whether the person's look is on Daylight)
   const own = personalTokensNow();
   const daylight = own.daylight === "true";
-  const still = heldStill(daylight);
-  // a setup's theme that gives a material wins over the person's, so that dial changes nothing on screen while it's open
+  // the notes say what this screen draws: Daylight holds a dial only when the screen is drawn on it
+  const drawnDaylight = t.tokens.daylight === "true";
+  const still = heldStill(drawnDaylight);
+  // a setup's theme that gives a material wins over the person's, so that dial changes nothing on screen while it's
+  // open: Depth sets all three shadows, so a setup holds it only when it gives all three
   const setupGives = t.from === "bundle" ? openBundleNow().theme?.materials : undefined;
+  const setupDepth = setupGives?.shadow && (["card", "sheet", "seg"] as const).every((k) => setupGives.shadow?.[k] !== undefined) ? setupGives.shadow : undefined;
   const ownDerived = personalDerivedNow();
   const depth = depthOf(mine.theme.materials?.shadow);
   const texture: Texture = mine.theme.materials?.texture ?? "none";
@@ -201,7 +205,7 @@ export default function ThemeSettings() {
     }
   };
 
-  const here = (line: string) => (daylight ? `${line} ${DAYLIGHT_HOLDS}` : line);
+  const here = (line: string) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}` : line);
   commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
 
   const contrastChecks = auditContrast(ownDerived);
@@ -241,7 +245,7 @@ export default function ThemeSettings() {
     ? ACCENT_PRESETS[ownDerived.input.accentPreset].label
     : ownDerived.input.accentHex.toUpperCase();
   // a material shows on a screen in a theme's colours, not in Daylight (it draws its own rules and no shadow or texture)
-  const showsHere = (line: string, setupSets?: unknown) => (daylight ? `${line} ${DAYLIGHT_HOLDS}`
+  const showsHere = (line: string, setupSets?: unknown) => (drawnDaylight ? `${line} ${DAYLIGHT_HOLDS}`
     : builtIn ? `${line} This device draws the built-in look, so it shows in the preview only.`
     : setupSets !== undefined ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets its own, so it shows in the preview and outside the setup.`
     : line);
@@ -393,11 +397,11 @@ export default function ThemeSettings() {
             label="Depth"
             disabled={busy}
             value={depth ?? ("" as Depth)}
-            onChange={(d) => { void act(() => setMaterial("shadow", d === "soft" ? undefined : DEPTHS[d]), showsHere(`Depth is ${DEPTH_NAME[d]} now. ${DEPTH_SAYS[d]}`, setupGives?.shadow), (n) => depthOf(n.materials?.shadow) === d)(); }}
+            onChange={(d) => { void act(() => setMaterial("shadow", d === "soft" ? undefined : DEPTHS[d]), showsHere(`Depth is ${DEPTH_NAME[d]} now. ${DEPTH_SAYS[d]}`, setupDepth), (n) => depthOf(n.materials?.shadow) === d)(); }}
             options={[
-              { value: "flat", label: "Flat", says: showsHere(DEPTH_SAYS.flat, setupGives?.shadow) },
-              { value: "soft", label: "Soft", says: showsHere(DEPTH_SAYS.soft, setupGives?.shadow) },
-              { value: "lifted", label: "Lifted", says: showsHere(DEPTH_SAYS.lifted, setupGives?.shadow) },
+              { value: "flat", label: "Flat", says: showsHere(DEPTH_SAYS.flat, setupDepth) },
+              { value: "soft", label: "Soft", says: showsHere(DEPTH_SAYS.soft, setupDepth) },
+              { value: "lifted", label: "Lifted", says: showsHere(DEPTH_SAYS.lifted, setupDepth) },
             ]}
           />
           {depth === null && <p className="look-note">Your theme note sets its own shadows. Choosing one here replaces them.</p>}

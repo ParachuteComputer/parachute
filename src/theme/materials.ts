@@ -24,6 +24,7 @@ import {
   quantizeRgb,
   rgbToHex,
   rgbToOklch,
+  TEXTURE_STRENGTH,
   type Rgb,
 } from "./derive";
 
@@ -67,8 +68,7 @@ export const RANGES = {
   textureStrength: [0, 0.12],
 } as const;
 export const BORDERS = ["1px", "1.5px", "2px"] as const;
-/** A texture named with no strength is drawn at this. */
-export const TEXTURE_STRENGTH = 0.05;
+export { TEXTURE_STRENGTH } from "./derive";
 
 const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 /** The record's own key only: it is free text, and `constructor` or `__proto__` must not answer. */
@@ -280,33 +280,82 @@ export type TypeStepName = keyof typeof TYPE_POWERS;
 export const typeScaleOf = (ratio: number): Record<TypeStepName, string> =>
   Object.fromEntries(Object.entries(TYPE_POWERS).map(([k, p]) => [k, String(Number((ratio ** p).toFixed(3)))])) as Record<TypeStepName, string>;
 
-/** Where a gradient is measured between two stops: as the browser blends them (in sRGB, as written), eight points. */
-const BETWEEN = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
-const mix = (a: Rgb, b: Rgb, t: number): Rgb => ({ r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t });
+/** What is drawn on the page's ground, and must read there: text (4.5:1), quiet marks such as subtle icons (3:1), and
+ *  control borders, drawn as the ink at an alpha over whatever is beneath (3:1 as drawn). */
+export type GroundReaders = {
+  inks: readonly Rgb[];
+  subtle: readonly Rgb[];
+  lines: readonly { rgb: Rgb; alpha: number }[];
+  /** A texture's mark, which must leave all the rest reading where it falls. */
+  mark?: { rgb: Rgb; alpha: number };
+};
 
-/** The ground's gradient clamped to what is drawn on it: text (`inks`) keeps 4.5:1 and quiet marks (`subtle`) 3:1 on
- *  every stop and everywhere between two (a blend of two hues can be darker than either). A see-through stop is drawn
- *  over the ground, as a see-through `bg` is. Where clamping the stops alone leaves a blend short, the stops are pushed
- *  further, step by step; failing that, the gradient is the plain ground, which the inks were clamped to. Stops come
- *  back as #rrggbb. */
-export function clampedGround(g: Gradient, ground: Rgb, inks: readonly Rgb[], subtle: readonly Rgb[], groundIsDark: boolean): string {
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => ({ r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t });
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const luminance = (c: Rgb) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+
+/** Does everything drawn on the ground read on `c`? */
+export function readsOn(c: Rgb, r: GroundReaders): boolean {
+  if (r.mark && !readsOn(compositeOver(r.mark.rgb, r.mark.alpha, c), { ...r, mark: undefined })) return false;
+  const q = quantizeRgb(c);
+  return r.inks.every((i) => contrastRatio(i, q) >= 4.5)
+    && r.subtle.every((i) => contrastRatio(i, q) >= 3)
+    && r.lines.every((l) => contrastRatio(quantizeRgb(compositeOver(l.rgb, l.alpha, q)), q) >= 3);
+}
+
+/** The colours a gradient draws that are hardest to read on: its stops, and between each two the one nearest the
+ *  inks. The browser blends stops in sRGB as written; along such a blend luminance is convex, so on a light ground
+ *  (dark inks) the darkest point is found by a ternary search, and on a dark ground the lightest is a stop. */
+export function hardestOf(stops: readonly Rgb[], groundIsDark: boolean): Rgb[] {
+  const out = [...stops];
+  if (groundIsDark) return out;
+  for (let i = 1; i < stops.length; i++) {
+    const a = stops[i - 1], b = stops[i];
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 40; k++) {
+      const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+      if (luminance(mix(a, b, m1)) < luminance(mix(a, b, m2))) hi = m2; else lo = m1;
+    }
+    out.push(mix(a, b, (lo + hi) / 2));
+  }
+  return out;
+}
+
+/** The ground's gradient clamped so all it carries reads on every stop and everywhere between two (a blend of two
+ *  hues can be darker than either). A see-through stop is drawn over the ground, as a see-through `bg` is. Where
+ *  clamping the stops alone leaves a blend short, they are pushed further, step by step; failing that, the gradient is
+ *  the plain ground, which the inks were clamped to. Stops come back as #rrggbb. */
+export function clampedGround(g: Gradient, ground: Rgb, r: GroundReaders, groundIsDark: boolean): { css: string; hardest: Rgb[] } {
   const dir = groundIsDark ? "darker" : "lighter";
-  const reads = (c: Rgb) => { const q = quantizeRgb(c); return inks.every((i) => contrastRatio(i, q) >= 4.5) && subtle.every((i) => contrastRatio(i, q) >= 3); };
   const seeds = g.stops.map((s) => {
     const p = parseColor(s);
     return p ? (p.alpha < 1 ? compositeOver(p.rgb, p.alpha, ground) : p.rgb) : ground;
   });
   const clampAt = (margin: number) => seeds.map((rgb) => {
-    if (margin === 0 && reads(rgb)) return quantizeRgb(rgb);
-    const text = clampOklchContrast(rgbToOklch(rgb), inks, 4.5 + margin, dir);
-    return quantizeRgb(subtle.length ? clampOklchContrast(rgbToOklch(text), subtle, 3 + margin, dir) : text);
+    if (margin === 0 && readsOn(rgb, r)) return quantizeRgb(rgb);
+    let c = clampOklchContrast(rgbToOklch(rgb), r.inks, 4.5 + margin, dir);
+    if (r.subtle.length) c = clampOklchContrast(rgbToOklch(c), r.subtle, 3 + margin, dir);
+    return quantizeRgb(c);
   });
-  for (let margin = 0; margin <= 3; margin += 0.25) {
+  for (let margin = 0; margin <= 4; margin += 0.25) {
     const stops = clampAt(margin);
-    const all = stops.every(reads) && stops.slice(1).every((b, i) => BETWEEN.every((t) => reads(mix(stops[i], b, t))));
-    if (all) return gradientCss({ ...g, stops: stops.map(rgbToHex) });
+    const hardest = hardestOf(stops, groundIsDark);
+    if (hardest.every((c) => readsOn(c, r))) return { css: gradientCss({ ...g, stops: stops.map(rgbToHex) }), hardest };
   }
-  return gradientCss({ ...g, stops: seeds.map(() => rgbToHex(quantizeRgb(ground))) });
+  const plain = quantizeRgb(ground);
+  return { css: gradientCss({ ...g, stops: seeds.map(() => rgbToHex(plain)) }), hardest: [plain] };
+}
+
+/** The texture's strength, at most the one asked, at which all the ground carries still reads where a mark falls (a
+ *  mark is the ink at the strength, over the ground or the gradient's hardest colours): a look near the limit gets a
+ *  fainter texture, or none. */
+export function fittedStrength(strength: number, mark: Rgb, under: readonly Rgb[], r: GroundReaders): number {
+  const reads = (a: number) => under.every((c) => readsOn(compositeOver(mark, a, c), { ...r, mark: undefined }));
+  const top = Math.min(RANGES.textureStrength[1], Math.max(0, strength));
+  if (reads(top)) return top;
+  let lo = 0, hi = top;
+  for (let k = 0; k < 16; k++) { const m = (lo + hi) / 2; if (reads(m)) lo = m; else hi = m; }
+  return Math.floor(lo * 1000) / 1000;
 }
 
 /** The four textures, as small tiles the app draws in the ink at a strength: an SVG the app writes, never one a

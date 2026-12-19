@@ -421,6 +421,17 @@ export function hexContrast(a: string, b: string): number {
   return contrastOver(pa, pb.rgb);
 }
 
+/** A texture named with no strength is drawn at this (materials.ts re-exports it). */
+export const TEXTURE_STRENGTH = 0.05;
+
+/** Where a texture is drawn on the ground, the colour under its strongest mark, taken as black (white on a dark
+ *  ground) at the texture's strength: text on the ground is clamped to read there too. Null with no texture. */
+export function markedGround(m: Materials | null | undefined, ground: Rgb, groundIsDark: boolean): Rgb | null {
+  if (!m?.texture || m.texture === "none") return null;
+  const a = Math.min(0.12, Math.max(0, m.textureStrength ?? TEXTURE_STRENGTH));
+  return a ? compositeOver(groundIsDark ? { r: 1, g: 1, b: 1 } : { r: 0, g: 0, b: 0 }, a, ground) : null;
+}
+
 export function compositeOver(fg: Rgb, alpha: number, bg: Rgb): Rgb {
   const a = clamp01(alpha);
   return quantizeRgb({
@@ -719,8 +730,10 @@ export function derive(input: DeriveInput): DerivedTheme {
   const surfaceRaisedRgb = oklchToRgb(seed.surfaceRaised);
   const fillRgb = oklchToRgb(seed.fill);
   const trackRgb = oklchToRgb(seed.track);
-  const surfacePair = [groundRgb, surfaceRgb];
-  const allSurfaces = [groundRgb, surfaceRgb, surfaceRaisedRgb, fillRgb, trackRgb];
+  // a texture's marks are ground too: what reads on the ground reads where one falls
+  const marked = markedGround(m, groundRgb, isDark);
+  const surfacePair = marked ? [groundRgb, surfaceRgb, marked] : [groundRgb, surfaceRgb];
+  const allSurfaces = [...surfacePair, surfaceRaisedRgb, fillRgb, trackRgb];
 
   const inkRgb = clamp
     ? clampOklchContrast(seed.ink, allSurfaces, 4.5, dir)
