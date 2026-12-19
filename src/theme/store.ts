@@ -492,9 +492,8 @@ function bump() {
  *  (sheetChoice.ts). Marked and cleared as the person's frame is (frameShown and frameHidden, shell/frameSource.ts):
  *  when no frame draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list
  *  or Settings never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off.
- *  Unlike a frame, a sheet is then proven, and not marked again, once a session with it drawn is seen through (the app
- *  went to the background, or the page closed, with it showing), or once the person keeps it again after it stopped the
- *  app (sheetChoice.ts `keptHere`: a computer's window may close telling the page nothing). */
+ *  Unlike a frame, a sheet is then proven, and not marked again, once a session with it drawn is seen through: the app
+ *  went to the background or closed with it showing. */
 let sheetFramesShowing = 0;
 /** A frame that draws the stylesheet is on screen. Returns its leaving. */
 export function sheetFrameShown(): () => void {

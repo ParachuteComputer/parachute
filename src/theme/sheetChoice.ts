@@ -11,8 +11,7 @@
 //   - it is another, and none was kept here  the note's look with no sheet, and the line asks
 // A sheet the check refuses (sheet.ts) can't run: nothing asks about it, and Settings says why.
 // A kept sheet showing when the app stopped (it never went to the background, or closed, after its first start) runs no
-// more until it is kept again, and the line says so: a sheet that hangs the app can't lock the person out of it. Kept
-// again, it is the person's call, and isn't asked about again.
+// more until it is kept again, and the line says so: a sheet that hangs the app can't lock the person out of it.
 // Daylight and "Built-in look here" send no sheet at all.
 
 /** The whole look kept on this device with its stylesheet: the theme record as it was kept, and the sheet's source. */
@@ -78,15 +77,12 @@ export function chooseSheet(o: SheetFacts): SheetChoice {
   return c;
 }
 
-/** The device's state after the person keeps a look with this sheet here (a Keep, from the line or Settings). Kept
- *  again after the line said it stopped the app, it is the person's call: they saw it drawn again, and it isn't asked
- *  about again (so a quit that tells the page nothing, as a computer's window may, can't ask at every start). */
+/** The device's state after the person keeps a look with this sheet here (a Keep, from the line or Settings). */
 export const keptHere = (here: SheetHere, kept: KeptSheet): SheetHere => ({
   ...here,
   kept,
   declined: undefined,
   suspect: here.suspect === kept.hash ? undefined : here.suspect,
-  proven: here.suspect === kept.hash ? kept.hash : here.proven,
   starting: undefined,
 });
 
