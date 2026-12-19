@@ -21,7 +21,7 @@ const api = new Function(`const when = { stamp: () => "2026-12-15 23-30" }; ${co
   notePath(text: string): string;
   namingLineDone(text: string): boolean;
   makeNamed<T>(create: (path: string) => Promise<T>, path: string): Promise<T>;
-  wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
+  wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34"; path?: string }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
@@ -70,6 +70,16 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(api.wordsOf({ title: "No preview", types: ["reading_list"] })).toBe("reading list");
     // working rules hidden (SHOW_WORKING_RULES_UI, T-657): a skill note says its type as any other
     expect(api.wordsOf({ title: "How we work", types: ["skill"] })).toBe("skill");
+  });
+  it("doesn't say a type its folder already says (Journal · journal), and says one the folder doesn't", () => {
+    expect(api.wordsOf({ title: "2026-12-18", path: "Journal/2026-12-18", types: ["journal"] })).toBe("");
+    expect(api.wordsOf({ title: "Soup", path: "Recipes/Soup", preview: "Roast it.", types: ["recipe"] })).toBe("Roast it.");
+    expect(api.wordsOf({ title: "Walk", path: "Recordings/Walk", types: ["recording"] })).toBe("");
+    expect(api.wordsOf({ title: "Fox", path: "Lore/Stories/Fox", types: ["story"] })).toBe("");
+    expect(api.wordsOf({ title: "Box", path: "Studio/Project Tasks/Box", types: ["project-task"] })).toBe("");
+    expect(api.wordsOf({ title: "Mira", path: "People/Mira", types: ["person"] })).toBe("person");
+    expect(api.wordsOf({ title: "Weekly", path: "Work/Weekly", types: ["meeting"] })).toBe("meeting");
+    expect(api.wordsOf({ title: "Loose", path: "Loose", types: ["journal"] })).toBe("journal");
   });
   it("a schema-34 vault's parachute/skill says skill while working rules are hidden, never its machine name", () => {
     expect(api.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("skill");
