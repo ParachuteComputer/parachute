@@ -327,6 +327,8 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
     if (a && a !== document.body && !grid.current?.contains(a)) { wantFocus.current = null; return; }
     if (prefix !== want.to) { if (prefix !== want.from) wantFocus.current = null; return; }
     wantFocus.current = null;
+    // (the state too: a day drawn in the button that had the focus gets no focus event)
+    setFocus(want.day);
     grid.current?.querySelector<HTMLElement>(`[data-day="${want.day}"]`)?.focus();
   });
   const go = (d: Date, from: number) => {

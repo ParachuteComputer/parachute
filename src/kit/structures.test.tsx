@@ -545,6 +545,16 @@ describe("Month", () => {
     key("ArrowRight");
     expect(container.querySelector<HTMLElement>('[data-day][tabindex="0"]')!.dataset.day).toBe("2026-12-31");
   });
+  it("once the month is drawn, the walk's day is the tab stop, even drawn in the button that had the focus", () => {
+    // February and March 2027 both start on a Monday: the 10th is the same cell in each
+    const draw = (month: string) => <Month label="Plans" month={month} onMonth={() => {}} onSelect={() => {}} />;
+    const { container, rerender } = render(draw("2027-02"));
+    focusOn(container.querySelector('[data-day="2027-02-10"]'));
+    key("PageDown");
+    act(() => rerender(draw("2027-03")));
+    expect(focused()).toBe("2027-03-10");
+    expect(container.querySelector<HTMLElement>('[data-day][tabindex="0"]')!.dataset.day).toBe("2027-03-10");
+  });
   it("a key that goes nowhere (Home on a Monday) leaves nothing waiting: the next day clicked keeps the focus", () => {
     const { container } = render(<Live />);
     focusOn(container.querySelector('[data-day="2026-12-14"]'));
