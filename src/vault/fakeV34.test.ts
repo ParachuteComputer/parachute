@@ -86,4 +86,43 @@ describe("the bench's vault answers as core does (T-1256)", () => {
     const page = await (await v.fetch(`${v.api}/records?path_prefix=Books/&order_by=path&sort=asc&offset=1&limit=1`)).json();
     expect(page.map((r: Row) => r.path)).toEqual(["Books/Emma"]);
   });
+
+  it("stamps every write a second apart on a real clock: the 61st and later are real times, each newer than the last", async () => {
+    const v = fakeV34(ORIGIN, "home");
+    const made = Array.from({ length: 70 }, (_, i) => v.plant({ path: `Log/${i}` }));
+    const stamps = made.map((r) => r.updated_at);
+    for (const s of stamps) expect(Number.isNaN(Date.parse(s)), s).toBe(false);
+    expect(stamps[60]).toBe("2026-12-08T10:01:00.000Z");
+    expect(stamps[69]).toBe("2026-12-08T10:01:09.000Z");
+    for (let k = 1; k < stamps.length; k++) expect(Date.parse(stamps[k])).toBeGreaterThan(Date.parse(stamps[k - 1]));
+    // and a save past the 60th still lands on the version it read
+    const last = made[69];
+    const saved = await v.fetch(`${v.api}/records/${last.id}`, { method: "PATCH", body: JSON.stringify({ fields: { n: 1 }, if_updated_at: last.updated_at }) });
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).updatedAt).toBe("2026-12-08T10:01:10.000Z");
+  });
+
+  it("a field filter (eq, exists, gte, lte, a list) narrows a list as core's does, through the applet's queryRecords words", async () => {
+    const { v, call } = shelf();
+    v.plant({ path: "Books/Middlemarch", types: ["book"], fields: { title: "Middlemarch", year: 1871, read: "2026-12-01" } });
+    v.plant({ path: "Books/Piranesi", types: ["book"], fields: { title: "Piranesi", year: 2020, read: "2026-12-15" } });
+    const paths = async (q: string) => {
+      const { status, rows } = await call("GET", `/api/notes?path_prefix=Books/&include_metadata=true&${q}`);
+      expect(status, q).toBe(200);
+      return rows.map((r) => r.path).sort();
+    };
+    expect(await paths("meta[year][gte]=1866")).toEqual(["Books/Dune", "Books/Middlemarch", "Books/Piranesi"]);
+    expect(await paths("meta[year][lte]=1871")).toEqual(["Books/Emma", "Books/Middlemarch"]);
+    expect(await paths("meta[year][gte]=1866&meta[year][lte]=2000")).toEqual(["Books/Dune", "Books/Middlemarch"]);
+    expect(await paths("meta[read][gte]=2026-12-10")).toEqual(["Books/Piranesi"]);
+    expect(await paths("meta[read][exists]=true")).toEqual(["Books/Middlemarch", "Books/Piranesi"]);
+    expect(await paths("meta[read][exists]=false")).toEqual(["Books/Dune", "Books/Emma", "Books/Notes on reading"]);
+    expect(await paths("meta[title]=Emma")).toEqual(["Books/Emma"]);
+    expect(await paths("meta[year][eq]=1965")).toEqual(["Books/Dune"]);
+    expect(await paths("meta[year][ne]=1965&meta[year][exists]=true")).toEqual(["Books/Emma", "Books/Middlemarch", "Books/Piranesi"]);
+    expect(await paths("meta[year][in][]=1815&meta[year][in][]=2020")).toEqual(["Books/Emma", "Books/Piranesi"]);
+    // the hub's JSON form (the vaults door sends it so a value keeps its type)
+    const json = encodeURIComponent(JSON.stringify({ year: { gt: 1900, lt: 2021 } }));
+    expect((await (await v.fetch(`${v.api}/records?path_prefix=Books/&metadata=${json}`)).json()).map((r: Row) => r.path).sort()).toEqual(["Books/Dune", "Books/Piranesi"]);
+  });
 });

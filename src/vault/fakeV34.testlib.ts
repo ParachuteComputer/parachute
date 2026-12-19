@@ -11,7 +11,8 @@
 // `updatedAt` beside the snake-case pair (the app's client reads the camel ones, and a save's `if_updated_at` is one);
 // a list takes `search` (a word in its path, body or text fields), `order_by` (`updated_at`, `created_at`, `path` or a
 // field) with `sort`, then `offset` and `limit`; a `tag` asked matches a record's types too (a type is a kind of tag,
-// so `queryRecords({ type })` finds them); `GET /types` counts each type's records.
+// so `queryRecords({ type })` finds them); `GET /types` counts each type's records; a list's field filters (`meta[field]`,
+// `meta[field][op]`, or the JSON `metadata`) narrow it; and a write is stamped a second after the last, on a real clock.
 import { BUILTINS, isBuiltinType } from "./builtins";
 
 export type FakeRecord = { id: string; path: string; body: string; extension?: string; types: string[]; tags: string[]; fields: Record<string, unknown>; created_at: string; updated_at: string };
@@ -24,6 +25,61 @@ function mergePatch(target: unknown, patch: unknown): unknown {
   for (const [k, v] of Object.entries(patch)) { if (v === null) delete out[k]; else out[k] = mergePatch(out[k], v); }
   return out;
 }
+/** The fake's clock starts here; each write is a second after the one before. */
+const CLOCK_START = Date.parse("2026-12-08T10:00:00.000Z");
+
+type FieldTest = (fields: Record<string, unknown>) => boolean;
+/** A field value against a filter's: as numbers when both are, else as text (dates as "2026-12-19" order as text). */
+const compare = (have: unknown, want: unknown) => {
+  const a = typeof have === "number" ? have : typeof have === "string" && have.trim() && Number.isFinite(Number(have)) ? Number(have) : NaN;
+  const b = typeof want === "number" ? want : typeof want === "string" && want.trim() && Number.isFinite(Number(want)) ? Number(want) : NaN;
+  if (!Number.isNaN(a) && !Number.isNaN(b)) return a - b;
+  const x = String(have), y = String(want);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+const present = (v: unknown) => v !== undefined && v !== null;
+/** One filter on one field, as core reads it: `eq` (the bare value), `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, `in`,
+ *  `not_in`. A field the record lacks passes only `exists: false`, `ne` and `not_in`. */
+function fieldTest(field: string, op: string, want: unknown): FieldTest {
+  const list = (Array.isArray(want) ? want : [want]);
+  return (fields) => {
+    const have = fields[field];
+    switch (op) {
+      case "exists": return present(have) === (want === true || want === "true");
+      case "ne": return !present(have) || compare(have, want) !== 0;
+      case "not_in": return !present(have) || !list.some((w) => compare(have, w) === 0);
+      case "in": return present(have) && list.some((w) => compare(have, w) === 0);
+      case "gt": return present(have) && compare(have, want) > 0;
+      case "gte": return present(have) && compare(have, want) >= 0;
+      case "lt": return present(have) && compare(have, want) < 0;
+      case "lte": return present(have) && compare(have, want) <= 0;
+      default: return present(have) && compare(have, want) === 0;
+    }
+  };
+}
+/** A list's field filters: the query words `meta[field]`, `meta[field][op]` and `meta[field][in][]` (as the applet's
+ *  vault module asks), and the JSON form `metadata={"field":{"op":value}}` (as the vaults door asks). */
+function fieldFilters(q: URLSearchParams): FieldTest[] {
+  const out: FieldTest[] = [];
+  const lists = new Map<string, unknown[]>();
+  for (const [k, v] of q) {
+    const m = /^meta\[([^\]]+)\](?:\[([a-z_]+)\](\[\])?)?$/.exec(k);
+    if (!m) continue;
+    if (m[3]) { const key = `${m[1]}\u0000${m[2]}`; lists.set(key, [...(lists.get(key) ?? []), v]); }
+    else out.push(fieldTest(m[1], m[2] ?? "eq", v));
+  }
+  for (const [key, vs] of lists) { const [field, op] = key.split("\u0000"); out.push(fieldTest(field, op, vs)); }
+  const json = q.get("metadata");
+  if (json) {
+    const m = JSON.parse(json) as Record<string, unknown>;
+    for (const [field, f] of Object.entries(m)) {
+      if (plain(f)) for (const [op, want] of Object.entries(f)) out.push(fieldTest(field, op, want));
+      else out.push(fieldTest(field, "eq", f));
+    }
+  }
+  return out;
+}
+
 const BLOBS = new Map(BUILTINS.filter((b) => b.blob).map((b) => [b.type, b.blob!.name]));
 
 /** `schema`: what `GET /api/vault` says, or null for an engine that says nothing (before 0.9.2). */
@@ -37,7 +93,8 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
   /** Types the person hid (`PUT /types/<name> {hidden: true}`); every built-in is hidden too, as on core 34. */
   const hidden = new Set<string>();
   let n = 0, clock = 0;
-  const stamp = () => `2026-12-08T10:00:${String(clock++).padStart(2, "0")}.000Z`;
+  // a write a second, on a real clock (the 61st is 10:01:00, never "10:00:60", which no Date reads)
+  const stamp = () => new Date(CLOCK_START + clock++ * 1000).toISOString();
   /** Why this engine refuses the record, or null. */
   const refusal = (r: Pick<FakeRecord, "types" | "tags" | "fields">): string | null => {
     if (o.oldShape) return null;
@@ -73,10 +130,11 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     const tagged = (r: FakeRecord, t: string) => r.tags.includes(t) || r.types.includes(t);
     const words = (q.get("search") ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
     const text = (r: FakeRecord) => [r.path, r.body, ...Object.values(r.fields).filter((v) => typeof v === "string")].join("\n").toLowerCase();
+    const where = fieldFilters(q);
     const found = [...records.values()].filter((r) => (!id || r.id === id) && !(unnamed && !id && r.types.some(isHidden)) && (!prefix || r.path.startsWith(prefix))
       && (!types.length || types.some((t) => r.types.includes(t))) && (!tags.length || tags.some((t) => tagged(r, t)))
       && !noTypes.some((t) => r.types.includes(t)) && !noTags.some((t) => tagged(r, t))
-      && words.every((w) => text(r).includes(w)));
+      && words.every((w) => text(r).includes(w)) && where.every((w) => w(r.fields)));
     const by = q.get("order_by"), sort = q.get("sort");
     if (by || sort) {
       const key = by ?? "created_at";
