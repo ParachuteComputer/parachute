@@ -168,6 +168,7 @@ describe("checkAppletRecord", () => {
     expect(await at("(() => { const { until: u = w.short } = w; return u(due); })()")).toEqual([]);
     expect(await at("(() => { const { short: until } = w; return until(due); })()")).toEqual([]);
     expect(await at('w["until"]?.(due) ?? w.short(due)', 23)).toEqual([]);
+    expect(await at("w.until?. (due) ?? w.short(due)", 23)).toEqual([]);
     // a member of something else taken apart; a type on the pattern; an optional chain that still calls it
     expect(await at("(() => { const { until } = w?.parse; return 1; })()")).toEqual([]);
     expect(await at("(() => { const { until } = w\n.parse; return 1; })()")).toEqual([]);

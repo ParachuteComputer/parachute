@@ -13,7 +13,7 @@
 //     stop), always reports: that is what the AI is waiting to see.
 // Nothing of the person's notes goes in it: the applet's own first error line and stack (cut short), the frame's size,
 // its code hash, the time, the device's kind, and once it drew, how its screen is laid out, in numbers and yes/no
-// (`layouts`, one per kind of screen this code ran on: it scrolls sideways, its content's height, surfaces deep, a
+// (`layouts`, one per kind of screen, each with the code it was measured on: it scrolls sideways, its content's height, surfaces deep, a
 // focal part on its first screen).
 import { clientFor } from "../vault/client";
 import { covers, levelIn } from "../vault/parachute";
@@ -91,11 +91,11 @@ export type ScreenLayout = Layout & { screen: string; code: string };
 function layoutsIn(x: unknown): ScreenLayout[] {
   if (!Array.isArray(x)) return [];
   const out: ScreenLayout[] = [];
-  for (const v of [...x].reverse()) {
+  for (const v of x.slice(-LAYOUTS_MAX * 4).reverse()) {
     if (out.length >= LAYOUTS_MAX) break;
     const l = parseLayout(v), { screen, code } = (v ?? {}) as { screen?: unknown; code?: unknown };
-    if (l && typeof screen === "string" && screen.length <= 80 && typeof code === "string" && code.length <= 200 && !out.some((o) => o.screen === screen))
-      out.push({ screen, code, ...l });
+    if (l && typeof screen === "string" && screen.length <= 80 && !out.some((o) => o.screen === screen))
+      out.push({ screen, code: typeof code === "string" ? code.slice(0, 200) : "", ...l });
   }
   return out.reverse();
 }
@@ -110,7 +110,7 @@ export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record
   const layouts: ScreenLayout[] = r.layout ? [...prior.filter((l) => l.screen !== here).slice(-(LAYOUTS_MAX - 1)), { screen: here, code: t.codeHash, ...r.layout }] : prior;
   const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, layouts, reported_at: at.toISOString(), device };
   const said = (l: ScreenLayout) => {
-    const h = l.screen === here ? r.viewport.h : 0;
+    const h = r.layout && l.screen === here ? r.viewport.h : 0;
     const screens = h ? Math.round((l.height / h) * 10) / 10 : 0;
     return `- Layout (${l.screen}${l.code === t.codeHash ? "" : ", other code"}): ${l.sideways ? "it scrolls sideways (it shouldn't)" : "no sideways scroll"}; ${l.height}px tall${screens ? ` (${screens} screens)` : ""}; ${l.depth === 0 ? "no surfaces" : `${l.depth} surface${l.depth === 1 ? "" : "s"} deep${l.depth > 2 ? " (two at most reads best)" : ""}`}; ${l.focal ? "a focal part on its first screen" : "no focal part on its first screen (a Lead, a Section, a StatGrid or a Figure)"}`;
   };
