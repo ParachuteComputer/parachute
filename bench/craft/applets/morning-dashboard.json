@@ -1,0 +1,25 @@
+{
+  "path": "Parachute/Applets/Morning Dashboard",
+  "extension": "tsx",
+  "types": ["parachute/applet"],
+  "fields": {
+    "contract": 2,
+    "slug": "morning-dashboard",
+    "name": "Morning Dashboard",
+    "glyph": "☀",
+    "note": "What today holds, at a glance, first thing in the morning.",
+    "needs": 25,
+    "access": [
+      {
+        "vault": "here",
+        "allow": [
+          { "path": "Calendar/", "verbs": ["read"] },
+          { "path": "Tasks/", "verbs": ["read", "create", "update"] },
+          { "path": "Inbox/", "verbs": ["read"] }
+        ]
+      }
+    ],
+    "screens": [{ "id": "home", "name": "Morning Dashboard" }],
+    "opens": [{ "type": "task", "path": "Tasks/" }]
+  }
+}
