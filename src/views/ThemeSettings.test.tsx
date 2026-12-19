@@ -158,16 +158,25 @@ describe("ThemeSettings (Settings → Look)", () => {
   });
 
   it("with a setup open, a dial the setup's theme holds says so, naming the shadows it holds of Depth", () => {
-    seedHome(MINE);
-    const bundle = { contract: 1, id: "studio", name: "Studio", sources: [], theme: { motion: "flowing", materials: { shadow: { card: "none", seg: "none" }, texture: "none" } } };
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ vault: "home", settings: { bar: [], start: null, hubs: [], services: [], bundle: "studio" }, noteId: "s1", updatedAt: "2026-12-01T00:00:00Z", found: {}, apps: [{ app: bundle, path: "Parachute/Bundles/studio", noteId: "b1" }] }));
-    _resetThemeStoreForTest();
-    render(<ThemeSettings />);
+    const open = (theme: Record<string, unknown>) => {
+      cleanup();
+      seedHome(MINE);
+      const bundle = { contract: 1, id: "studio", name: "Studio", sources: [], theme };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ vault: "home", settings: { bar: [], start: null, hubs: [], services: [], bundle: "studio" }, noteId: "s1", updatedAt: "2026-12-01T00:00:00Z", found: {}, apps: [{ app: bundle, path: "Parachute/Bundles/studio", noteId: "b1" }] }));
+      _resetThemeStoreForTest();
+      render(<ThemeSettings />);
+    };
     const note = (name: string) => screen.getByRole("radiogroup", { name }).parentElement!.textContent ?? "";
+    open({ motion: "flowing", materials: { shadow: { card: "none", seg: "none" }, texture: "none" } });
     expect(note("Depth")).toContain("Your setup Studio sets its own card and choice shadows, so your card and choice shadows show in the preview and outside the setup.");
     expect(note("Texture")).toContain("Your setup Studio sets its own, so it shows in the preview and outside the setup.");
     expect(note("Motion")).toContain("Your setup Studio sets its own");
     expect(note("Look")).not.toContain("Your setup");
+    open({ materials: { shadow: { card: "none" } } });
+    expect(note("Depth")).toContain("sets its own card shadow, so your card shadow shows in the preview");
+    open({ materials: { shadow: { card: "none", sheet: "none", seg: "none" } } });
+    expect(note("Depth")).toContain("sets its own, so it shows in the preview");
+    expect(note("Motion")).not.toContain("Your setup");
   });
 
   it("on a screen that is still already, Still doesn't say it is held: only Flowing is", async () => {

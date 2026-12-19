@@ -193,10 +193,14 @@ export default function ThemeSettings() {
   const drawnDaylight = t.tokens.daylight === "true";
   const previewDaylight = builtIn && daylight && !drawnDaylight;
   const still = previewDaylight ? "Your look is on Daylight, which is always still." : heldStill(drawnDaylight);
+  const daylightStill = drawnDaylight || previewDaylight;
   // a setup's theme that gives a material wins over the person's, value by value, so while it's open a dial changes
   // only what the setup leaves: the note names what it holds
   const setupTheme = t.from === "bundle" ? openBundleNow().theme : undefined;
-  const setupHolds = (k: "look" | "scheme" | "accent" | "corners" | "density" | "motion") => (setupTheme?.[k] !== undefined ? HOLDS_WHOLE : undefined);
+  // (a setup holds the accent through its palette for the scheme drawn too)
+  const setupPalette = t.tokens.scheme === "dark" ? setupTheme?.dark : setupTheme?.colors;
+  const setupHolds = (k: "look" | "scheme" | "accent" | "corners" | "density" | "motion") =>
+    (setupTheme?.[k] !== undefined || (k === "accent" && setupPalette?.accent !== undefined) ? HOLDS_WHOLE : undefined);
   const setupDepth = setupHoldsDepth(setupTheme?.materials?.shadow);
   const setupTexture = setupTheme?.materials?.texture !== undefined ? HOLDS_WHOLE : undefined;
   const ownDerived = personalDerivedNow();
@@ -401,14 +405,16 @@ export default function ThemeSettings() {
             onChange={(m) => {
               void act(
                 () => setMotion(m),
-                // a screen that is still already shows Still: only Flowing is held there
-                still ? `Motion is ${MOTION_NAME[m]} now. ${m === "flowing" ? still : MOTION_SAYS[m]}` : here(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`, "motion"),
+                // on Daylight, Still is what is drawn already: only Flowing is held there
+                m === "flowing" && still ? `Motion is ${MOTION_NAME[m]} now. ${still}`
+                  : m === "still" && daylightStill ? `Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`
+                  : here(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`, "motion"),
                 (n) => n.motion === m,
               )();
             }}
             options={[
               { value: "flowing", label: "Flowing", says: still ? `${MOTION_SAYS.flowing} ${still}` : here(MOTION_SAYS.flowing, "motion") },
-              { value: "still", label: "Still", says: still ? MOTION_SAYS.still : here(MOTION_SAYS.still, "motion") },
+              { value: "still", label: "Still", says: daylightStill ? MOTION_SAYS.still : here(MOTION_SAYS.still, "motion") },
             ]}
           />
 

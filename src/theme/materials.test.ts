@@ -293,6 +293,20 @@ describe("a record with every material set", () => {
     }
   });
 
+  it("a see-through text colour, measured over the plain ground, still reads over each colour of the gradient as drawn", () => {
+    // the stops are pushed away from the ink, so over each the ink as drawn reads at least as well as over the ground
+    for (const [scheme, text, stops] of [["light", "rgba(0, 0, 0, 0.62)", "#ffffff, #8a8a8a"], ["dark", "rgba(255, 255, 255, 0.7)", "#000000, #6a6a6a"]] as const) {
+      const d = deriveFromTheme(themeFrom({ theme: { scheme, [scheme === "light" ? "colors" : "dark"]: { text }, materials: { ground: `linear-gradient(${stops})` } } }), false);
+      const ink = parseColor(d.colors.ink)!;
+      expect(ink.alpha, d.colors.ink).toBeLessThan(1);
+      const [a, b] = [...d.groundImage.matchAll(/#[0-9a-f]{6}/g)].map((m) => parseColor(m[0])!.rgb);
+      for (let j = 0; j <= 32; j++) {
+        const bg = onto({ r: a.r + (b.r - a.r) * (j / 32), g: a.g + (b.g - a.g) * (j / 32), b: a.b + (b.b - a.b) * (j / 32) }, 1, a);
+        expect(contrastRatio(onto(ink.rgb, ink.alpha, bg), bg), `${d.colors.ink} over ${d.groundImage} at ${j / 32}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it("finds the darkest colour between two stops, where a blend of two hues is darker than either (the gradient alone)", () => {
     const white = { r: 1, g: 1, b: 1 };
     // an ink that magenta and green each hold 4.5:1 against, and their sRGB midpoint (#808080) doesn't
