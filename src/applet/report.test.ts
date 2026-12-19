@@ -164,23 +164,29 @@ describe("the record", () => {
     // the phone's first run: news, and the note now holds both
     const phone = run({ ...L, sideways: true }, "Android", 390, mac);
     expect(saysAlready(mac, phone)).toBe(false);
-    expect(phone.layouts).toEqual([{ screen: "Mac, wide", ...L }, { screen: "Android, narrow", ...L, sideways: true }]);
+    expect(phone.layouts).toEqual([{ screen: "Mac, wide", code: "c", ...L }, { screen: "Android, narrow", code: "c", ...L, sideways: true }]);
     // then each opens again as it was: nothing new, on either
     expect(saysAlready(phone, run(L, "Mac", 1440, phone))).toBe(true);
     expect(saysAlready(phone, run({ ...L, sideways: true, height: 1200 }, "Android", 412, phone))).toBe(true);
-    // new code, or another copy of the applet: the other screens' layouts were measured on something else, and go
-    expect(run(L, "Mac", 1440, phone, "c2").layouts).toEqual([{ screen: "Mac, wide", ...L }]);
-    expect(run(L, "Mac", 1440, phone, "c", "r2").layouts).toEqual([{ screen: "Mac, wide", ...L }]);
+    // new code: each screen's layout says the code it was measured on, kept until that screen runs again, and the
+    // body says which are from other code
+    const fixed = reportRecord({ slug: "n", codeHash: "c2", record: "r" }, { ...OK, viewport: { w: 1440, h: 800 }, layout: L }, new Date(0), "Mac", phone);
+    expect(fixed.fields.layouts).toEqual([{ screen: "Android, narrow", code: "c", ...L, sideways: true }, { screen: "Mac, wide", code: "c2", ...L }]);
+    expect(fixed.body).toContain("- Layout (Android, narrow, other code): it scrolls sideways");
+    expect(fixed.body).toContain("- Layout (Mac, wide): no sideways scroll");
     // an error keeps the layouts it had; what comes back from the vault is read as untrusted, and kept to a few
     expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, err("boom"), new Date(0), "Mac", phone).fields.layouts).toEqual(phone.layouts);
-    const junk = [{ screen: 3, ...L }, { screen: "x", sideways: "no" }, "y", ...Array.from({ length: 9 }, (_, i) => ({ screen: `S${i}`, ...L }))];
+    const junk = [{ screen: 3, code: "c", ...L }, { screen: "x", code: "c", sideways: "no" }, { screen: "y", ...L }, "z", ...Array.from({ length: 9 }, (_, i) => ({ screen: `S${i}`, code: "c", ...L }))];
     const kept = run(L, "Mac", 1440, { code_hash: "c", record: "r", layouts: junk }).layouts as { screen: string }[];
     expect(kept.map((l) => l.screen)).toEqual(["S2", "S3", "S4", "S5", "S6", "S7", "S8", "Mac, wide"]);
+    // one screen twice (an older write): the newest is kept
+    const twice = run(L, "Mac", 1440, { layouts: [{ screen: "A", code: "c", ...L, depth: 1 }, { screen: "A", code: "c", ...L, depth: 2 }] }).layouts as { screen: string; depth: number }[];
+    expect(twice.map((l) => [l.screen, l.depth])).toEqual([["A", 2], ["Mac, wide", 1]]);
   });
 
   it("says how the screen was laid out, once it drew", () => {
     const { fields, body } = reportRecord({ slug: "notes", codeHash: "tsx:abc", record: "r1" }, { ...OK, layout: { sideways: true, height: 2000, depth: 3, focal: false } }, new Date("2026-12-13T10:00:00Z"), "Android");
-    expect(fields.layouts).toEqual([{ screen: "Android, narrow", sideways: true, height: 2000, depth: 3, focal: false }]);
+    expect(fields.layouts).toEqual([{ screen: "Android, narrow", code: "tsx:abc", sideways: true, height: 2000, depth: 3, focal: false }]);
     expect(body).toContain("- Layout (Android, narrow): it scrolls sideways (it shouldn't); 2000px tall (2.5 screens); 3 surfaces deep (two at most reads best); no focal part on its first screen");
     expect(reportRecord({ slug: "n", codeHash: "c", record: "r" }, { ...OK, viewport: { w: 1440, h: 800 }, layout: { sideways: false, height: 700, depth: 1, focal: true } }, new Date(0), "Mac").body)
       .toContain("- Layout (Mac, wide): no sideways scroll; 700px tall (0.9 screens); 1 surface deep; a focal part on its first screen");

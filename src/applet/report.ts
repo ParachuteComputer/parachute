@@ -83,32 +83,36 @@ export function reportsInto(rec: VaultRecord, online: boolean = typeof navigator
 export const LAYOUTS_MAX = 8;
 /** The kind of screen a run was on: the device's kind and the frame's width, in three steps ("Android, narrow"). */
 export const screenKind = (device: string, w: number) => `${device}, ${w < 640 ? "narrow" : w < 1024 ? "middle" : "wide"}`;
-/** One kind of screen's layout as a report keeps it: a flat object in a list, as a field may hold one. */
-export type ScreenLayout = Layout & { screen: string };
-/** The layouts a report holds, one per kind of screen, read as untrusted (they come back from the vault). */
+/** One kind of screen's layout as a report keeps it, with the code it was measured on: a flat object in a list, as a
+ *  field may hold one. */
+export type ScreenLayout = Layout & { screen: string; code: string };
+/** The layouts a report holds, one per kind of screen (the newest of each), oldest first, at most LAYOUTS_MAX: read
+ *  as untrusted, since they come back from the vault. */
 function layoutsIn(x: unknown): ScreenLayout[] {
   if (!Array.isArray(x)) return [];
   const out: ScreenLayout[] = [];
-  for (const v of x.slice(-LAYOUTS_MAX)) {
-    const l = parseLayout(v), screen = (v as { screen?: unknown })?.screen;
-    if (l && typeof screen === "string" && screen.length <= 80 && !out.some((o) => o.screen === screen)) out.push({ screen, ...l });
+  for (const v of [...x].reverse()) {
+    if (out.length >= LAYOUTS_MAX) break;
+    const l = parseLayout(v), { screen, code } = (v ?? {}) as { screen?: unknown; code?: unknown };
+    if (l && typeof screen === "string" && screen.length <= 80 && typeof code === "string" && code.length <= 200 && !out.some((o) => o.screen === screen))
+      out.push({ screen, code, ...l });
   }
-  return out;
+  return out.reverse();
 }
 
 /** The fields and body a report is written with. `earlier`: the note's fields as they were, so each kind of screen
  *  keeps its layout (a phone that scrolls sideways is not hidden by a computer that doesn't, and two devices never take
- *  turns), but only for this code of this record: a layout measured on other code says nothing of this. */
+ *  turns). Each says the code it was measured on; the body marks one from other code. */
 export function reportRecord(t: Pick<ReportTarget, "slug" | "codeHash" | "record">, r: FrameReport, at: Date, device: string, earlier?: Record<string, unknown>): { fields: Record<string, unknown>; body: string } {
-  const prior = earlier && earlier.code_hash === t.codeHash && earlier.record === t.record ? layoutsIn(earlier.layouts) : [];
+  const prior = layoutsIn(earlier?.layouts);
   // this screen's layout last (the newest); past LAYOUTS_MAX the oldest kind of screen goes
   const here = screenKind(device, r.viewport.w);
-  const layouts: ScreenLayout[] = r.layout ? [...prior.filter((l) => l.screen !== here).slice(-(LAYOUTS_MAX - 1)), { screen: here, ...r.layout }] : prior;
+  const layouts: ScreenLayout[] = r.layout ? [...prior.filter((l) => l.screen !== here).slice(-(LAYOUTS_MAX - 1)), { screen: here, code: t.codeHash, ...r.layout }] : prior;
   const fields = { applet: t.slug, record: t.record, status: r.status, phase: r.phase, message: r.message, stack: r.stack, code_hash: t.codeHash, viewport: r.viewport, layouts, reported_at: at.toISOString(), device };
   const said = (l: ScreenLayout) => {
     const h = l.screen === here ? r.viewport.h : 0;
     const screens = h ? Math.round((l.height / h) * 10) / 10 : 0;
-    return `- Layout (${l.screen}): ${l.sideways ? "it scrolls sideways (it shouldn't)" : "no sideways scroll"}; ${l.height}px tall${screens ? ` (${screens} screens)` : ""}; ${l.depth === 0 ? "no surfaces" : `${l.depth} surface${l.depth === 1 ? "" : "s"} deep${l.depth > 2 ? " (two at most reads best)" : ""}`}; ${l.focal ? "a focal part on its first screen" : "no focal part on its first screen (a Lead, a Section, a StatGrid or a Figure)"}`;
+    return `- Layout (${l.screen}${l.code === t.codeHash ? "" : ", other code"}): ${l.sideways ? "it scrolls sideways (it shouldn't)" : "no sideways scroll"}; ${l.height}px tall${screens ? ` (${screens} screens)` : ""}; ${l.depth === 0 ? "no surfaces" : `${l.depth} surface${l.depth === 1 ? "" : "s"} deep${l.depth > 2 ? " (two at most reads best)" : ""}`}; ${l.focal ? "a focal part on its first screen" : "no focal part on its first screen (a Lead, a Section, a StatGrid or a Figure)"}`;
   };
   const laidOut = layouts.map(said);
   const head = r.status === "ok" ? `It ran on ${device}: it drew, and nothing went wrong.` : `It stopped on ${device} (${r.phase}): ${r.message}`;
@@ -125,7 +129,7 @@ export const saysAlready = (had: Record<string, unknown> | undefined, now: Recor
   !!had && (["applet", "record", "status", "phase", "message", "code_hash"] as const).every((k) => (had[k] ?? null) === (now[k] ?? null))
   // a kind of screen whose layout is new, or changed in what matters, is news (`now` holds the note's others as they were)
   && layoutsSay(had.layouts) === layoutsSay(now.layouts);
-const layoutsSay = (x: unknown) => layoutsIn(x).map((l) => `${l.screen}=${layoutSays(l)}`).sort().join("|");
+const layoutsSay = (x: unknown) => layoutsIn(x).map((l) => `${l.screen}=${l.code}/${layoutSays(l)}`).sort().join("|");
 /** What of a layout is news: it scrolls sideways, how deep, a focal part (its height changes with every screen). */
 function layoutSays(l: unknown): string {
   if (!l || typeof l !== "object") return "";
