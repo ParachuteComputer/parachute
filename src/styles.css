@@ -13,6 +13,9 @@
 * { box-sizing: border-box; }
 html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--ground, #f4f0e7); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
+/* the ground's texture over its gradient (materials; `none` unless the theme gives them), fixed to the screen so the
+   page's and the body's line up; the body's opaque ground hides the page's beneath it, so nothing is drawn twice */
+html, body { background-image: var(--texture, none), var(--ground-image, none); background-attachment: fixed; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--update-h)) env(safe-area-inset-left); }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }
@@ -665,6 +668,9 @@ footer.launcher-foot a { color: var(--ink-muted); }
 .look-switch-knob { width: 18px; height: 18px; border-radius: var(--radius-pill); background: var(--ink); display: block; }
 .look-switch-on .look-switch-knob { background: var(--on-accent); }
 .look-live { display: flex; flex-direction: column; gap: 10px; }
+/* the preview pane: the person's own tokens are set on it (ThemeSettings ownStyle), so all of this is in their look */
+.look-own { padding: 10px; border: var(--divider-w) solid var(--line); border-radius: var(--radius-card); background-color: var(--ground); background-image: var(--texture), var(--ground-image); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); }
+.look-builtin { margin: 0 0 12px; }
 .look-live-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .look-live-ratios { font: 500 var(--fs-label)/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
 .look-ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
@@ -842,84 +848,82 @@ main.settings-page.settings-look { max-width: 920px; }
 .connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
 }
 
-/* Inviolable shell safety surfaces (T-625, T-798): permission/grant cards, confirmation sheets, and the Settings escape
-   hatch always preserve guaranteed WCAG AA contrast and legibility under any non-built-in theme (setup or personal
-   vault). Under a setup theme, Settings itself stays on the safe palette too; under a personal vault theme,
-   `main.settings` stays in the personal theme so Settings → Look previews it live (contrast clamping keeps it readable). */
+/* The safety surfaces, one rule (T-625, T-798, T-1256): what asks the person something or is their way back (an approval
+   card, every sheet, the way to Settings and Settings itself, the idle lock, the update line, the self-test, and
+   anything marked `data-safe`, such as the Look preview line to come) is drawn in the built-in theme under any theme
+   that isn't it, a setup's or the person's own: every token (colours, fonts, corners, borders, shadows, the type scale,
+   motion times, the ground's image) pinned to the built-in one (`--safe-*`, store.ts applyToDocument; theme.ts
+   SAFE_TOKEN_KEYS lists them, and src/theme/bundleTheme.test.ts holds this rule to that list), in the light or dark of
+   the ground as drawn. Only density stays the person's: it is their text size, one of three built-in scales.
+   A type step and a time are worked out where they are declared, so each is worked out again here from the pinned
+   values; the built-in times still go to 0 under the four still asks (theme.ts MOTION_CSS). Settings → Look's preview
+   sets the person's own tokens on itself: the one place inside Settings that draws them (views/ThemeSettings.tsx). */
 @layer parachute.app {
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings),
-:root[data-theme-source="vault"] :is(.grant-card, .sheet, .home-bar-settings) {
-  --ground: var(--safe-ground);
-  --bg: var(--safe-ground);
-  --surface: var(--safe-surface);
-  --surface-raised: var(--safe-surface-raised);
-  --fill: var(--safe-fill);
-  --track: var(--safe-track);
-  --tint: var(--safe-tint);
-  --ink: var(--safe-ink);
-  --text: var(--safe-ink);
-  --ink-muted: var(--safe-ink-muted);
-  --muted: var(--safe-ink-muted);
-  --line: var(--safe-line);
-  --line-strong: var(--safe-line-strong);
-  --card-border: var(--safe-card-border);
-  --field-border: var(--safe-field-border);
-  --accent: var(--safe-accent);
-  --accent-solid: var(--safe-accent-solid);
-  --primary: var(--safe-accent-solid);
-  --on-accent: var(--safe-on-accent);
-  --on-primary: var(--safe-on-accent);
-  --danger: var(--safe-danger);
-  --danger-fill: var(--safe-danger-fill);
-  --success: var(--safe-success);
-  --success-fill: var(--safe-success-fill);
-  --warning: var(--safe-warning);
-  --warning-fill: var(--safe-warning-fill);
-  --info: var(--safe-info);
-  --info-fill: var(--safe-info-fill);
-  --current-bg: var(--safe-current-bg);
-  --current-ink: var(--safe-current-ink);
-  --accent-fill: var(--safe-accent-fill);
-  --accent-text: var(--safe-accent-text);
-  --ink-subtle: var(--safe-ink-subtle);
-  --seg-track: var(--safe-seg-track);
-  --seg-active-bg: var(--safe-seg-active-bg);
-  --seg-active-ink: var(--safe-seg-active-ink);
-  --bar-bg: var(--safe-bar-bg);
-  --meter-border: var(--safe-meter-border);
-  --tag-wants-bg: var(--safe-tag-wants-bg);
-  --tag-wants-ink: var(--safe-tag-wants-ink);
-  --bubble-mine: var(--safe-bubble-mine);
-  --bubble-mine-ink: var(--safe-bubble-mine-ink);
-  --bubble-theirs: var(--safe-bubble-theirs);
-  --bubble-theirs-ink: var(--safe-bubble-theirs-ink);
-  --bubble-border: var(--safe-bubble-border);
-  --sans: var(--safe-sans);
-  --serif: var(--safe-serif);
-  --display: var(--safe-display);
-  --mono: var(--safe-mono);
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"]) :is(.grant-card, .sheet, .home-bar-settings, main.settings, .idle-lock, .update-line, .selftest, [data-safe]) {
+  --ground: var(--safe-ground); --bg: var(--safe-bg); --surface: var(--safe-surface);
+  --surface-raised: var(--safe-surface-raised); --fill: var(--safe-fill); --track: var(--safe-track);
+  --tint: var(--safe-tint); --accent-fill: var(--safe-accent-fill); --ink: var(--safe-ink); --text: var(--safe-text);
+  --ink-muted: var(--safe-ink-muted); --muted: var(--safe-muted); --ink-subtle: var(--safe-ink-subtle);
+  --accent: var(--safe-accent); --accent-solid: var(--safe-accent-solid); --primary: var(--safe-primary);
+  --on-accent: var(--safe-on-accent); --on-primary: var(--safe-on-primary); --accent-text: var(--safe-accent-text);
+  --danger: var(--safe-danger); --danger-fill: var(--safe-danger-fill); --success: var(--safe-success);
+  --success-fill: var(--safe-success-fill); --warning: var(--safe-warning); --warning-fill: var(--safe-warning-fill);
+  --info: var(--safe-info); --info-fill: var(--safe-info-fill); --line: var(--safe-line);
+  --line-strong: var(--safe-line-strong); --field-border: var(--safe-field-border);
+  --card-border: var(--safe-card-border); --seg-track: var(--safe-seg-track);
+  --seg-active-bg: var(--safe-seg-active-bg); --seg-active-ink: var(--safe-seg-active-ink);
+  --bar-bg: var(--safe-bar-bg); --current-bg: var(--safe-current-bg); --current-ink: var(--safe-current-ink);
+  --meter-border: var(--safe-meter-border); --tag-wants-bg: var(--safe-tag-wants-bg);
+  --tag-wants-ink: var(--safe-tag-wants-ink); --bubble-mine: var(--safe-bubble-mine);
+  --bubble-mine-ink: var(--safe-bubble-mine-ink); --bubble-theirs: var(--safe-bubble-theirs);
+  --bubble-theirs-ink: var(--safe-bubble-theirs-ink); --bubble-border: var(--safe-bubble-border);
+  --radius-control: var(--safe-radius-control); --radius-input: var(--safe-radius-input);
+  --radius-card: var(--safe-radius-card); --radius-pill: var(--safe-radius-pill);
+  --radius-seg: var(--safe-radius-seg); --radius-seg-inner: var(--safe-radius-seg-inner);
+  --border-w: var(--safe-border-w); --divider-w: var(--safe-divider-w); --shadow-card: var(--safe-shadow-card);
+  --shadow-sheet: var(--safe-shadow-sheet); --shadow-seg: var(--safe-shadow-seg);
+  --title-weight: var(--safe-title-weight); --measure: var(--safe-measure); --card-fill: var(--safe-card-fill);
+  --field-fill: var(--safe-field-fill); --entry-fill: var(--safe-entry-fill); --button-fill: var(--safe-button-fill);
+  --label-ink: var(--safe-label-ink); --line-head: var(--safe-line-head); --line-row: var(--safe-line-row);
+  --line-card: var(--safe-line-card); --line-quote: var(--safe-line-quote); --field-line: var(--safe-field-line);
+  --entry-line: var(--safe-entry-line); --button-line: var(--safe-button-line); --card-edges: var(--safe-card-edges);
+  --field-edges: var(--safe-field-edges); --field-pad: var(--safe-field-pad);
+  --radius-field: var(--safe-radius-field); --radius-entry: var(--safe-radius-entry);
+  --radius-button: var(--safe-radius-button); --label-transform: var(--safe-label-transform);
+  --label-caps: var(--safe-label-caps); --label-track: var(--safe-label-track); --sky-top: var(--safe-sky-top);
+  --sky-mid: var(--safe-sky-mid); --sky-foot: var(--safe-sky-foot); --serif: var(--safe-serif);
+  --sans: var(--safe-sans); --mono: var(--safe-mono); --display: var(--safe-display);
+  --k-display: var(--safe-k-display); --k-title: var(--safe-k-title); --k-head: var(--safe-k-head);
+  --k-lead: var(--safe-k-lead); --k-body: var(--safe-k-body); --k-small: var(--safe-k-small);
+  --k-label: var(--safe-k-label); --m-quick: var(--safe-m-quick); --m-state: var(--safe-m-state);
+  --m-sheet: var(--safe-m-sheet); --m-ease: var(--safe-m-ease); --ground-image: var(--safe-ground-image);
+  --texture: var(--safe-texture);
+  --fs-display: calc(var(--size) * var(--k-display)); --fs-title: calc(var(--size) * var(--k-title));
+  --fs-head: calc(var(--size) * var(--k-head)); --fs-lead: calc(var(--size) * var(--k-lead));
+  --fs-body: calc(var(--size) * var(--k-body)); --fs-small: calc(var(--size) * var(--k-small));
+  --fs-label: calc(var(--size) * var(--k-label));
+  --t-instant: var(--safe-t-instant); --t-quick: var(--safe-t-quick); --t-state: var(--safe-t-state);
+  --t-sheet: var(--safe-t-sheet); --t-press: var(--t-quick); --t-swap: var(--t-quick); --t-page: var(--t-state);
+  --t-turn: var(--t-state); --ease-out: var(--safe-ease-out);
   color: var(--safe-ink);
+  font-family: var(--safe-sans); /* text that sets no face of its own takes the card's, not the page's */
   color-scheme: var(--safe-scheme); /* native controls in a safe card draw in its light or dark */
 }
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet),
-:root[data-theme-source="vault"] :is(.grant-card, .sheet) {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"]) :is(.grant-card, .sheet) {
   background: var(--safe-surface);
 }
-:root[data-theme-source="bundle"] main.settings {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"]) main.settings {
   background: var(--safe-ground);
 }
-:root[data-theme-source="bundle"] .home-bar-settings:not([aria-current="page"]),
-:root[data-theme-source="vault"] .home-bar-settings:not([aria-current="page"]) {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"]) .home-bar-settings:not([aria-current="page"]) {
   background: var(--safe-ground);
   color: var(--safe-ink);
 }
-:root[data-theme-source="bundle"] .home-bar-settings[aria-current="page"],
-:root[data-theme-source="vault"] .home-bar-settings[aria-current="page"] {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"]) .home-bar-settings[aria-current="page"] {
   background: var(--safe-current-bg);
   color: var(--safe-current-ink);
 }
-:root[data-theme-source="bundle"] .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"],
-:root[data-theme-source="vault"] .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"] {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"]) .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"] {
   background: var(--safe-ground);
   color: var(--safe-ink);
   font-weight: 500;

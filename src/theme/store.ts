@@ -7,6 +7,8 @@
 //   copy-on-write  the built-in theme until the first change: "Make this look mine" (or a change made in Settings) writes it
 //                  into the home vault; from then on that note is the theme.
 //   applied        the shell sets the derived tokens on its own document; the frame and applets receive them as theme events.
+//   built-in here  a device can draw the built-in look whatever the note says ("Built-in look here" in Settings → Look,
+//                  or `?look=built-in` on the web): the way back from a look nobody can read.
 import { useSyncExternalStore } from "react";
 import type { Note } from "@openparachute/surface-client";
 import { plain, stripExt } from "../applet/contract";
@@ -18,6 +20,7 @@ import { registerVaultForgetter } from "../vault/forget";
 import {
   DEFAULT_THEME,
   MOTION_CSS,
+  SAFE_TOKEN_KEYS,
   SPACE,
   TOKEN_KEYS,
   TYPE_SCALE,
@@ -32,17 +35,21 @@ import {
   tokensOf,
   withAccent,
   withLook,
+  withMaterial,
   withTodays,
   type Corners,
   type Density,
   type DerivedTheme,
   type Hour,
   type LookName,
+  type Materials,
   type Motion,
   type Scheme,
   type ScreenChoice,
   type Theme,
   type Tokens,
+  type TypeStep,
+  typeStepCss,
 } from "./theme";
 import { FONTS_CSS } from "./fonts";
 
@@ -76,9 +83,34 @@ export function personalThemeNow(): { theme: Theme; from: "built-in" | "vault"; 
   return { theme: k.theme, from: "vault", noteId: k.noteId };
 }
 
-/** The theme now: shipped default → personal `Parachute/Theme` fallback → active bundle's `theme` (if present). */
+// "Built-in look here": this device draws the built-in theme, whatever the note or a setup says, until it is turned off.
+// Kept on the device only, beside the screen's choice; on the web `?look=built-in` in the address does the same for the
+// visit (for a look nobody can read, before Settings can be reached).
+export const BUILT_IN_KEY = "parachute.builtInLook.v1";
+let builtInKept: boolean | undefined;
+let builtInAsked: boolean | undefined;
+/** Whether this device draws the built-in look now. */
+export function builtInHere(): boolean {
+  if (builtInAsked === undefined) {
+    try { builtInAsked = typeof location !== "undefined" && new URLSearchParams(location.search).get("look") === "built-in"; } catch { builtInAsked = false; }
+  }
+  if (builtInKept === undefined) {
+    try { builtInKept = storage()?.getItem(BUILT_IN_KEY) === "true"; } catch { builtInKept = false; }
+  }
+  return builtInAsked || builtInKept;
+}
+export function setBuiltInHere(on: boolean) {
+  builtInKept = on;
+  if (!on) builtInAsked = false; // turning it off here ends the address's ask too
+  try { if (on) storage()?.setItem(BUILT_IN_KEY, "true"); else storage()?.removeItem(BUILT_IN_KEY); } catch { /* for this session only */ }
+  bump();
+}
+
+/** The theme now: shipped default → personal `Parachute/Theme` fallback → active bundle's `theme` (if present); the
+ *  built-in one on a device that asks for it ("Built-in look here"). */
 export function themeNow(): { theme: Theme; from: "built-in" | "vault" | "bundle"; noteId: string | null; bundleName?: string } {
   const base = personalThemeNow();
+  if (builtInHere()) return { theme: DEFAULT_THEME, from: "built-in", noteId: base.noteId };
   const bundle = openBundleNow();
   if (bundle.theme) {
     return { theme: resolveTheme(base.theme, bundle.theme), from: "bundle", noteId: base.noteId, bundleName: bundle.name };
@@ -142,6 +174,16 @@ export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(
 /** The tokens as applied now: OKLCH-derived from the effective theme and the device's light/dark scheme. */
 export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery()?.matches, hourHere);
 
+/** The person's own theme as this screen would draw it (its Daylight, its reduced motion), whatever a setup or
+ *  "Built-in look here" draws around it: what Settings → Look's preview shows, the one place in Settings that does. */
+const personalOnScreen = (): Theme => {
+  const screened = onScreen(personalThemeNow().theme, screenNow());
+  return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
+};
+export const personalTokensNow = (): Tokens => tokensOf(personalOnScreen(), !!darkQuery()?.matches, hourHere);
+/** The derived model of the same (for the preview's contrast readout). */
+export const personalDerivedNow = (): DerivedTheme => deriveFromTheme(personalOnScreen(), !!darkQuery()?.matches);
+
 // ── the store ──
 
 let rev = 0;
@@ -155,14 +197,6 @@ function bump() {
   listeners.forEach((f) => f());
 }
 
-const SAFE_TOKEN_KEYS = [
-  "ground", "surface", "surface-raised", "fill", "track", "tint", "ink", "ink-muted", "line", "line-strong",
-  "card-border", "field-border", "accent", "accent-solid", "on-accent",
-  "danger", "danger-fill", "success", "success-fill", "warning", "warning-fill", "info", "info-fill",
-  "current-bg", "current-ink", "sans", "serif", "display", "mono",
-  "accent-fill", "accent-text", "ink-subtle", "seg-track", "seg-active-bg", "seg-active-ink", "bar-bg", "meter-border",
-  "scheme", "tag-wants-bg", "tag-wants-ink", "bubble-mine", "bubble-mine-ink", "bubble-theirs", "bubble-theirs-ink", "bubble-border",
-] as const;
 
 let followingBundles = false;
 function followBundles() {
@@ -183,8 +217,9 @@ export function applyToDocument() {
   appliedCss = css;
   const s = document.documentElement.style;
   for (const k of TOKEN_KEYS) s.setProperty(`--${k}`, t[k]);
+  // every token a safe surface pins (theme.ts SAFE_TOKEN_KEYS), as the built-in theme's (styles.css, the shield)
   for (const k of SAFE_TOKEN_KEYS) s.setProperty(`--safe-${k}`, safe[k]);
-  for (const [k, v] of Object.entries(TYPE_SCALE)) s.setProperty(`--fs-${k}`, `calc(var(--size) * ${v})`);
+  for (const k of Object.keys(TYPE_SCALE) as TypeStep[]) s.setProperty(`--fs-${k}`, typeStepCss(k));
   for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
   s.setProperty("--row", "calc(var(--size) * 3.5)");
   s.setProperty("color-scheme", t.scheme);
@@ -304,6 +339,8 @@ export const setCorners = (corners: Corners) => changeTheme((r) => ({ ...r, corn
 export const setDensity = (density: Density) => changeTheme((r) => ({ ...r, density }));
 export const setMotion = (motion: Motion) => changeTheme((r) => ({ ...r, motion }));
 export const setDaylight = (daylight: boolean) => changeTheme((r) => ({ ...r, daylight }));
+/** One material, or none (`undefined`: the built-in value): Settings → Look's Depth and Texture. */
+export const setMaterial = <K extends keyof Materials>(key: K, value: Materials[K] | undefined) => changeTheme((r) => withMaterial(r, key, value));
 
 /** Signing out of a vault: the copy kept from it goes. */
 export function forgetVaultTheme(vault: string) {
@@ -318,5 +355,7 @@ registerVaultForgetter("theme", (scope) => {
 export function _resetThemeStoreForTest() {
   memory = undefined;
   screenHere = undefined;
+  builtInKept = undefined;
+  builtInAsked = undefined;
   appliedCss = "";
 }

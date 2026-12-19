@@ -124,7 +124,8 @@ export function SelfTestRunner() {
 
   if (stage === null) return null;
   return (
-    <div className="selftest-frames" aria-hidden="true">
+    // `selftest`: one of the safety surfaces, drawn in the built-in look whatever the theme (styles.css, the shield)
+    <div className="selftest selftest-frames" aria-hidden="true">
       <ProbeFrame key={STAGES[stage].id} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} onDone={(o) => onStage(stage, o)} />
     </div>
   );

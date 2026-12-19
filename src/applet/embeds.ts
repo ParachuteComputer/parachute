@@ -13,7 +13,13 @@ import { canonical as canonicalJson } from "./grant.ts";
 import { sha256Hex } from "./needs.ts";
 import type { Rule } from "./manifest.ts";
 import type { AppWord } from "./app.ts";
-import { ACCENT_PRESET_KEYS, COLOR_KEYS, CORNERS, DEFAULT_ACCENT, DEFAULT_LOOK, DEFAULT_THEME, DENSITIES, FONT_KEYS, HOURS, LOOK_NAMES, tokensOf, type Corners, type Density, type Hour, type LookName, type Palette } from "../theme/theme.ts";
+import { ACCENT_PRESET_KEYS, COLOR_KEYS, CORNERS, DEFAULT_ACCENT, DEFAULT_LOOK, DEFAULT_THEME, DENSITIES, FONT_KEYS, HOURS, LOOK_NAMES, MATERIAL_KEYS, tokensOf, type Corners, type Density, type Hour, type LookName, type Palette } from "../theme/theme.ts";
+
+/** The built-in values of the material tokens (theme.ts MATERIAL_KEYS), light or dark alike. */
+const BUILT_IN_MATERIALS: Record<string, string> = (() => {
+  const t = tokensOf(DEFAULT_THEME, false);
+  return Object.fromEntries(MATERIAL_KEYS.map((k) => [k, t[k]]));
+})();
 
 export type Embed = { name: string; record: string; props: Record<string, unknown> };
 export const MAX_EMBEDS = 8;
@@ -66,7 +72,9 @@ export const embedKey = (what: { hub: string; vault: string; record: string; all
 
 /** The look an embed gets: derived from the host's look/scheme/accent/corners/density/daylight with colours sanitized to
  *  #rrggbb and always the app's own fonts. The theme record is free text an agent can write, so only safe derived values
- *  cross (docs/design/EMBED.md). */
+ *  cross (docs/design/EMBED.md). A theme's materials don't cross either: an embed sits in someone's page in the
+ *  built-in corners, borders, shadows, type scale and times, with no ground image or texture (its body is see-through
+ *  to the page around it). */
 export function embedTokens(t: Record<string, string>, accentSeed?: string): Record<string, string> {
   const rawLook = typeof t.look === "string" ? t.look.trim().toLowerCase() : "";
   const look: LookName = (LOOK_NAMES as readonly string[]).includes(rawLook) ? (rawLook as LookName) : DEFAULT_LOOK;
@@ -114,5 +122,8 @@ export function embedTokens(t: Record<string, string>, accentSeed?: string): Rec
     else if (typeof v === "boolean") out[k] = v ? "true" : "false";
   }
   for (const k of FONT_KEYS) out[k] = DEFAULT_THEME.fonts[k];
+  // (made with no materials, so each of those tokens is already the built-in one; said again, so no later change to
+  // the call above can let a host's material through)
+  for (const [k, v] of Object.entries(BUILT_IN_MATERIALS)) out[k] = v;
   return out;
 }

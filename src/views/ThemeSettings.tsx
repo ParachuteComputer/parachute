@@ -1,16 +1,24 @@
-// Settings → Look: six semantic dials (Look, Appearance, Accent, Corners, Density, Daylight) plus Motion,
-// paired with a live preview built from real kit parts and live WCAG AA contrast verification.
+// Settings → Look: "Built-in look here" (this device draws the built-in look), then six semantic dials (Look,
+// Appearance, Accent, Corners, Density, Daylight) plus Motion, and two materials, Depth and Texture, paired with a live
+// preview built from real kit parts and live WCAG AA contrast verification.
 // Changes sync to `Parachute/Theme` in the main vault (copy-on-write on first change), so the dials need one; Daylight
-// is this screen's own choice and works without a vault.
-import { useEffect, useMemo, useRef, useState } from "react";
+// and Built-in look here are this screen's own choices and work without a vault.
+// Settings is a safety surface (styles.css, the shield): under any theme but the built-in one it is drawn in the
+// built-in tokens. The preview sets the person's own tokens on itself, the one place in Settings that draws them.
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button, Search } from "../kit/screen";
 import { Card, Choice, List, Said } from "../kit/parts";
 import { Tag } from "../kit/parts-figures";
 import {
+  builtInHere,
   makeThemeMine,
+  personalDerivedNow,
+  personalTokensNow,
   readTheme,
   screenNow,
   setAccent,
+  setBuiltInHere,
+  setMaterial,
   setCorners,
   setDaylight,
   setDensity,
@@ -24,7 +32,10 @@ import {
 import {
   ACCENT_PRESETS,
   ACCENT_PRESET_KEYS,
+  TOKEN_KEYS,
+  TYPE_SCALE,
   auditContrast,
+  typeStepCss,
   type AccentPresetKey,
   type Corners,
   type Density,
@@ -32,7 +43,10 @@ import {
   type Motion,
   type Scheme,
   type Theme,
+  type Tokens,
+  type TypeStep,
 } from "../theme/theme";
+import type { Materials, Texture } from "../theme/materials";
 import { homeVault } from "../shell/frameSource";
 
 const LOOK_NAME: Record<LookName, string> = { paper: "Paper", ink: "Ink" };
@@ -64,7 +78,57 @@ export const MOTION_SAYS: Record<Motion, string> = {
   still: "Nothing moves: sheets and screens change at once.",
 };
 
+/** Depth: the shadows of cards, sheets and the segmented control, as `materials.shadow`. Soft is the built-in one
+ *  (no material: light and dark each have theirs). */
+export type Depth = "flat" | "soft" | "lifted";
+export const DEPTHS: Record<Exclude<Depth, "soft">, NonNullable<Materials["shadow"]>> = {
+  flat: { card: "none", sheet: "none", seg: "none" },
+  lifted: {
+    card: "0 1px 2px rgb(0 0 0 / 0.10), 0 12px 32px -12px rgb(0 0 0 / 0.34)",
+    sheet: "0 -1px 0 rgb(0 0 0 / 0.10), 0 -20px 48px -20px rgb(0 0 0 / 0.45)",
+    seg: "0 1px 3px rgb(0 0 0 / 0.22), 0 0 0 1px rgb(0 0 0 / 0.06)",
+  },
+};
+export const DEPTH_SAYS: Record<Depth, string> = {
+  flat: "No shadows: cards and sheets sit on the page.",
+  soft: "A faint lift on cards and sheets.",
+  lifted: "Cards and sheets float, with deeper shadows.",
+};
+const DEPTH_NAME: Record<Depth, string> = { flat: "Flat", soft: "Soft", lifted: "Lifted" };
+/** What the record's shadows are, as a Depth; null for shadows written by hand (or by an agent). */
+export function depthOf(shadow: Materials["shadow"] | undefined): Depth | null {
+  if (!shadow || !Object.keys(shadow).length) return "soft";
+  for (const d of ["flat", "lifted"] as const) {
+    const p = DEPTHS[d];
+    if (shadow.card === p.card && shadow.sheet === p.sheet && shadow.seg === p.seg) return d;
+  }
+  return null;
+}
+/** Texture in Settings: four of the five (a choice holds at most four); `grid` comes by the record. */
+type TextureChoice = Exclude<Texture, "grid">;
+export const TEXTURE_SAYS: Record<Texture, string> = {
+  none: "A plain ground.",
+  grain: "A fine grain over the ground, like paper.",
+  linen: "A woven line over the ground.",
+  dots: "A quiet dot grid over the ground.",
+  grid: "A fine square grid over the ground.",
+};
+const TEXTURE_NAME: Record<Texture, string> = { none: "None", grain: "Grain", linen: "Linen", dots: "Dots", grid: "Grid" };
+
 const DAYLIGHT_HOLDS = "This screen is on Daylight, so it doesn't show here.";
+
+/** The person's own tokens as CSS on the preview, over the built-in ones Settings is drawn in. A type step and a time
+ *  are worked out where they are declared, so they are declared here again; still stays still (rootStill: the screen
+ *  around is still, so the built-in times it inherits are 0 already). */
+function ownStyle(t: Tokens, rootStill: boolean): CSSProperties {
+  const out: Record<string, string> = {};
+  for (const k of TOKEN_KEYS) out[`--${k}`] = t[k];
+  for (const k of Object.keys(TYPE_SCALE) as TypeStep[]) out[`--fs-${k}`] = typeStepCss(k);
+  if (t.motion === "still") for (const k of ["t-instant", "t-quick", "t-state", "t-sheet"]) out[`--${k}`] = "0ms";
+  else if (!rootStill) Object.assign(out, { "--t-quick": "var(--m-quick)", "--t-state": "var(--m-state)", "--t-sheet": "var(--m-sheet)", "--ease-out": "var(--m-ease)" });
+  out.colorScheme = t.scheme;
+  return out as CSSProperties;
+}
 
 function heldStill(daylightActive: boolean): string | null {
   if (daylightActive) return "This screen is on Daylight, which is always still.";
@@ -104,15 +168,17 @@ export default function ThemeSettings() {
 
   const daylight = t.tokens.daylight === "true";
   const still = heldStill(daylight);
-  const choices = `${mine.theme.look} ${mine.theme.scheme} ${mine.theme.accent} ${mine.theme.corners} ${mine.theme.density} ${mine.theme.motion} ${mine.theme.daylight} ${mine.from} ${screenNow()}`;
+  const builtIn = builtInHere();
+  // the person's own look, as the preview draws it, and its contrast: the dials say what it is, whatever is drawn
+  const own = personalTokensNow();
+  const ownDerived = personalDerivedNow();
+  const depth = depthOf(mine.theme.materials?.shadow);
+  const texture: Texture = mine.theme.materials?.texture ?? "none";
+  const of = (n: { theme: Theme; from: string }) =>
+    `${n.theme.look} ${n.theme.scheme} ${n.theme.accent} ${n.theme.corners} ${n.theme.density} ${n.theme.motion} ${n.theme.daylight} ${JSON.stringify(n.theme.materials ?? {})} ${n.from} ${screenNow()} ${builtInHere()}`;
+  const choices = of(mine);
 
-  const say = (line: string) => {
-    const now = personalThemeNow();
-    setSaid({
-      line,
-      of: `${now.theme.look} ${now.theme.scheme} ${now.theme.accent} ${now.theme.corners} ${now.theme.density} ${now.theme.motion} ${now.theme.daylight} ${now.from} ${screenNow()}`,
-    });
-  };
+  const say = (line: string) => setSaid({ line, of: of(personalThemeNow()) });
 
   const act = (f: () => Promise<void>, changed: string, holds: (now: Theme) => boolean = () => true) => async () => {
     setBusy(true);
@@ -132,16 +198,10 @@ export default function ThemeSettings() {
   const here = (line: string) => (daylight ? `${line} ${DAYLIGHT_HOLDS}` : line);
   commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
 
-  const contrastChecks = useMemo(() => auditContrast(t.derived), [t.derived]);
+  const contrastChecks = auditContrast(ownDerived);
   const failingChecks = contrastChecks.filter((c) => !c.pass).length;
-  const minTextRatio = useMemo(
-    () => Math.min(...contrastChecks.filter((c) => c.kind === "text").map((c) => c.ratio)),
-    [contrastChecks],
-  );
-  const minControlRatio = useMemo(
-    () => Math.min(...contrastChecks.filter((c) => c.kind === "control").map((c) => c.ratio)),
-    [contrastChecks],
-  );
+  const minTextRatio = Math.min(...contrastChecks.filter((c) => c.kind === "text").map((c) => c.ratio));
+  const minControlRatio = Math.min(...contrastChecks.filter((c) => c.kind === "control").map((c) => c.ratio));
 
   const toggleDaylight = async () => {
     setError(null);
@@ -165,17 +225,46 @@ export default function ThemeSettings() {
     }
   };
 
-  const accentLabel = t.derived.input.accentPreset
-    ? ACCENT_PRESETS[t.derived.input.accentPreset].label
-    : t.derived.input.accentHex.toUpperCase();
+  const toggleBuiltIn = () => {
+    setError(null);
+    setBuiltInHere(!builtIn);
+    say(builtIn ? "This device draws your look again." : "This device draws the built-in look now. Your look is kept, and shows in the preview.");
+  };
+
+  const accentLabel = ownDerived.input.accentPreset
+    ? ACCENT_PRESETS[ownDerived.input.accentPreset].label
+    : ownDerived.input.accentHex.toUpperCase();
+  // a material shows on a screen in a theme's colours, not in Daylight (it draws its own rules and no shadow or texture)
+  const showsHere = (line: string) => (daylight || builtIn ? `${line} ${daylight ? DAYLIGHT_HOLDS : "This device draws the built-in look, so it shows in the preview only."}` : line);
+  const rootStill = t.tokens.motion === "still" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce), (update: slow)").matches);
 
   return (
     <section className="card" aria-labelledby="s-look">
+      {/* the way back from a look nobody can read: first, and drawn in the built-in look whatever the theme */}
+      <div className="look-daylight look-builtin" data-safe="">
+        <div>
+          <span className="look-daylight-title" id="s-builtin-label">Built-in look here</span>
+          <p className="look-daylight-says">This device draws the built-in look, whatever your theme says. Your theme is kept.</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-labelledby="s-builtin-label"
+          aria-checked={builtIn}
+          className={`look-switch${builtIn ? " look-switch-on" : ""}`}
+          onClick={toggleBuiltIn}
+        >
+          <span className="look-switch-knob" />
+        </button>
+      </div>
+
       <div className="look-head">
         <div>
           <h3 id="s-look" className="sr-only">Look</h3>
           <p role="status" className="look-status">
-            {t.from === "bundle"
+            {builtIn
+              ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it.</> : null}</>
+              : t.from === "bundle"
               ? <>Styled by your active setup <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to setups without a theme.</>
               : t.from === "vault"
                 ? <>Your own theme, kept in <strong>{home?.vault}</strong>. Change it here or in your vault.</>
@@ -219,7 +308,7 @@ export default function ThemeSettings() {
             <div className="look-accents" role="group" aria-label="Accent">
               {ACCENT_PRESET_KEYS.map((key: AccentPresetKey) => {
                 const preset = ACCENT_PRESETS[key];
-                const selected = t.derived.input.accentPreset === key;
+                const selected = ownDerived.input.accentPreset === key;
                 return (
                   <button
                     key={key}
@@ -240,7 +329,7 @@ export default function ThemeSettings() {
                   ref={picker}
                   type="color"
                   disabled={busy}
-                  value={picking ?? t.derived.input.accentHex}
+                  value={picking ?? ownDerived.input.accentHex}
                   aria-label="Custom accent color"
                   onChange={(e) => setPicking(e.target.value)}
                 />
@@ -290,6 +379,34 @@ export default function ThemeSettings() {
             ]}
           />
 
+          {/* materials (docs/THEME.md "Materials"): two of them as dials; the rest an AI writes in the note */}
+          <Choice<Depth>
+            label="Depth"
+            disabled={busy}
+            value={depth ?? ("" as Depth)}
+            onChange={(d) => { void act(() => setMaterial("shadow", d === "soft" ? undefined : DEPTHS[d]), showsHere(`Depth is ${DEPTH_NAME[d]} now. ${DEPTH_SAYS[d]}`), (n) => depthOf(n.materials?.shadow) === d)(); }}
+            options={[
+              { value: "flat", label: "Flat", says: showsHere(DEPTH_SAYS.flat) },
+              { value: "soft", label: "Soft", says: showsHere(DEPTH_SAYS.soft) },
+              { value: "lifted", label: "Lifted", says: showsHere(DEPTH_SAYS.lifted) },
+            ]}
+          />
+          {depth === null && <p className="look-daylight-says">Your theme note sets its own shadows. Choosing one here replaces them.</p>}
+
+          <Choice<TextureChoice>
+            label="Texture"
+            disabled={busy}
+            value={texture as TextureChoice}
+            onChange={(x) => { void act(() => setMaterial("texture", x === "none" ? undefined : x), showsHere(`Texture is ${TEXTURE_NAME[x]} now. ${TEXTURE_SAYS[x]}`), (n) => (n.materials?.texture ?? "none") === x)(); }}
+            options={[
+              { value: "none", label: "None", says: showsHere(TEXTURE_SAYS.none) },
+              { value: "grain", label: "Grain", says: showsHere(TEXTURE_SAYS.grain) },
+              { value: "linen", label: "Linen", says: showsHere(TEXTURE_SAYS.linen) },
+              { value: "dots", label: "Dots", says: showsHere(TEXTURE_SAYS.dots) },
+            ]}
+          />
+          {texture === "grid" && <p className="look-daylight-says">{TEXTURE_SAYS.grid} (set in your theme note)</p>}
+
           </>)}
 
           <div className="look-daylight">
@@ -328,6 +445,8 @@ export default function ThemeSettings() {
             <span className="pa-choice-label">Live preview</span>
           </div>
 
+          {/* the person's own look, on this pane alone */}
+          <div className="look-own" style={ownStyle(own, rootStill)}>
           <Card>
             <Search
               label="Preview search"
@@ -362,6 +481,7 @@ export default function ThemeSettings() {
               <Tag wants>Needs review</Tag>
             </div>
           </Card>
+          </div>
 
           <details className="look-a11y">
             <summary>Accessibility details</summary>
@@ -374,12 +494,13 @@ export default function ThemeSettings() {
                   Text ≥ {minTextRatio.toFixed(1)}:1 · Controls ≥ {minControlRatio.toFixed(1)}:1
                 </span>
               </div>
+              {/* the person's own colours, named in Settings' own type */}
               <div className="look-ladder" aria-label="Surface ladder">
-                <div className="look-ladder-chip" style={{ background: "var(--ground)" }}><span>ground</span></div>
-                <div className="look-ladder-chip" style={{ background: "var(--surface)" }}><span>surface</span></div>
-                <div className="look-ladder-chip" style={{ background: "var(--fill)" }}><span>fill</span></div>
-                <div className="look-ladder-chip" style={{ background: "var(--accent-fill)", color: "var(--accent-text)" }}><span>wash</span></div>
-                <div className="look-ladder-chip look-ladder-chip-solid" style={{ background: "var(--accent-solid)", color: "var(--on-accent)" }}>
+                <div className="look-ladder-chip" style={{ background: own.ground, color: own.ink }}><span>ground</span></div>
+                <div className="look-ladder-chip" style={{ background: own.surface, color: own.ink }}><span>surface</span></div>
+                <div className="look-ladder-chip" style={{ background: own.fill, color: own.ink }}><span>fill</span></div>
+                <div className="look-ladder-chip" style={{ background: own["accent-fill"], color: own["accent-text"] }}><span>wash</span></div>
+                <div className="look-ladder-chip look-ladder-chip-solid" style={{ background: own["accent-solid"], color: own["on-accent"] }}>
                   <span>accent</span>
                 </div>
               </div>

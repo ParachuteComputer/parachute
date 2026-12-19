@@ -1406,8 +1406,8 @@ export default function AppletScreen() {
   if (mode === "closed" && !asOfficial && loaded.state === "loading") return shell(<p className="quiet" role="status">Opening…</p>);
   // closed while the self-test is still deciding (its facts unread at a start, a run about to start or running): it
   // opens by itself once the check passes, as the gate opens (T-590: it read "off" for those seconds after each update)
-  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
-  if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status">
+  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card selftest" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
+  if (mode === "closed" && !asOfficial) return shell(<div className="card selftest" role="status">
     <p>Applets are off on this device: {selfTest.last ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "the self-test couldn't run"}.</p>
     <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
     {plainNote}</div>);

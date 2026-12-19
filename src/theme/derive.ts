@@ -3,6 +3,9 @@
 //   Look (paper | ink) × Appearance (light | dark | daylight) × Accent (preset or hex)
 //   × Corners (sharp | soft | round, 10px default) × Density (compact | regular | roomy).
 // Zero external dependencies; all color math is exact Björn Ottosson OKLab/OKLCH + sRGB gamut mapping.
+// Materials (materials.ts) take the place of a dial's value where a record gives one: corners, borders, shadows and
+// the title's weight here; the ground's image and texture after the colours are clamped (theme.ts deriveFromTheme).
+import type { Materials } from "./materials";
 
 export const LOOK_NAMES = ["paper", "ink"] as const;
 export type LookName = (typeof LOOK_NAMES)[number];
@@ -44,6 +47,9 @@ export type DeriveInput = {
   daylight?: boolean;
   /** Internal/testing switch (default true). Disabling proves contrast clamping is what guarantees WCAG AA. */
   clamp?: boolean;
+  /** Values held to their grammars (materials.ts `materialsOf`): each wins over the dial it refines. Daylight keeps
+   *  the shape and type ones (corners, title weight) and draws its own borders and no shadows. */
+  materials?: Materials | null;
 };
 
 export type DensityScale = {
@@ -144,6 +150,9 @@ export type DerivedTheme = {
   shadowSegment: string;
   titleWeight: string;
   measure: string;
+  /** The page's ground image (a clamped gradient) and texture, as CSS images: `none` unless materials give one. */
+  groundImage: string;
+  texture: string;
   daylight: boolean;
 };
 
@@ -566,6 +575,18 @@ const LOOK_SEEDS: Record<LookName, { light: LookPaletteSeed; dark: LookPaletteSe
   },
 };
 
+/** A dial's corners with a record's own laid over them: a control's corner moves the segmented control's with it. */
+function cornersWith(base: CornerScale, r?: Materials["radius"]): CornerScale {
+  if (!r) return base;
+  const control = r.control === "pill" ? "999px" : r.control ?? base.control;
+  const out: CornerScale = { ...base, control, input: r.input ?? base.input, card: r.card ?? base.card };
+  if (r.control) {
+    out.segOuter = control;
+    out.segInner = control === "999px" ? "999px" : `${Math.max(0, parseFloat(control) - 3)}px`;
+  }
+  return out;
+}
+
 export function resolveAccent(accent: AccentPresetKey | string): { hex: string; preset: AccentPresetKey | null } {
   if (Object.hasOwn(ACCENT_PRESETS, accent)) {
     const key = accent as AccentPresetKey;
@@ -594,8 +615,10 @@ export function derive(input: DeriveInput): DerivedTheme {
   const clamp = input.clamp !== false;
   const resolved = resolveAccent(input.accent);
 
-  const corners = CORNER_SCALES[cornersKey];
+  const m = input.materials ?? null;
+  const corners = cornersWith(CORNER_SCALES[cornersKey], m?.radius);
   const density = DENSITY_SCALES[densityKey];
+  const titleWeight = m?.type?.titleWeight !== undefined ? String(m.type.titleWeight) : "500";
 
   // Daylight e-paper mode: collapses tonal fills to crisp 2px ink rules, high-contrast black-on-white inversion, 0ms motion.
   // Handled entirely in `derive()` so zero per-component Daylight CSS hacks are required.
@@ -679,8 +702,10 @@ export function derive(input: DeriveInput): DerivedTheme {
       shadowCard: "none",
       shadowSheet: "none",
       shadowSegment: "none",
-      titleWeight: "500",
+      titleWeight,
       measure: "760px",
+      groundImage: "none",
+      texture: "none",
       daylight: true,
     };
   }
@@ -900,19 +925,21 @@ export function derive(input: DeriveInput): DerivedTheme {
     surfaces,
     corners,
     density,
-    borderWidth: "1px",
-    dividerWidth: "1px",
-    shadowCard: isDark
+    borderWidth: m?.border ?? "1px",
+    dividerWidth: m?.border ?? "1px",
+    shadowCard: m?.shadow?.card ?? (isDark
       ? "inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.40), 0 8px 24px -12px rgb(0 0 0 / 0.60)"
-      : "0 1px 2px rgb(20 16 12 / 0.05), 0 6px 18px -10px rgb(20 16 12 / 0.12)",
-    shadowSheet: isDark
+      : "0 1px 2px rgb(20 16 12 / 0.05), 0 6px 18px -10px rgb(20 16 12 / 0.12)"),
+    shadowSheet: m?.shadow?.sheet ?? (isDark
       ? "0 -1px 0 rgb(255 255 255 / 0.10), 0 -16px 40px -24px rgb(0 0 0 / 0.72)"
-      : "0 -1px 0 rgb(20 16 12 / 0.08), 0 -16px 40px -24px rgb(20 16 12 / 0.30)",
-    shadowSegment: isDark
+      : "0 -1px 0 rgb(20 16 12 / 0.08), 0 -16px 40px -24px rgb(20 16 12 / 0.30)"),
+    shadowSegment: m?.shadow?.seg ?? (isDark
       ? "inset 0 1px 0 rgb(255 255 255 / 0.10), 0 1px 3px rgb(0 0 0 / 0.50)"
-      : "0 1px 2px rgb(20 16 12 / 0.08), inset 0 0 0 1px rgb(20 16 12 / 0.06)",
-    titleWeight: "500",
+      : "0 1px 2px rgb(20 16 12 / 0.08), inset 0 0 0 1px rgb(20 16 12 / 0.06)"),
+    titleWeight,
     measure: "760px",
+    groundImage: "none",
+    texture: "none",
     daylight: false,
   };
 }
