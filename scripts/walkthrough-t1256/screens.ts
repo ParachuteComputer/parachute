@@ -1,4 +1,5 @@
-// T-1256 walkthrough: each screen of docs/SCREENS.md as an applet file of its own, so the bench can draw it:
+// T-1256 walkthrough: each screen of docs/SCREENS.md as an applet file of its own, so the bench can draw it (its
+// function is `<Name>Screen`: a screen named for a part, Board, would otherwise hide the part it imports):
 //   npx vite-node scripts/walkthrough-t1256/screens.ts <dir>
 //   npm run bench -- <dir>/dashboard.tsx --shots <dir>/shots/dashboard --states sample
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,7 +19,7 @@ for (const m of screens.matchAll(/### (\w+)\n[\s\S]*?```tsx\n([\s\S]*?)```/g)) {
   const file = [
     ...(/\buseState\b/.test(code) ? ['import { useState } from "react";'] : []),
     `import { ${[...kit].sort().join(", ")} } from "parachute";`, "",
-    `export default function ${name}() {`, indent(code.slice(0, at), "  "), "  return (", indent(code.slice(at), "    "), "  );", "}", "",
+    `export default function ${name}Screen() {`, indent(code.slice(0, at), "  "), "  return (", indent(code.slice(at), "    "), "  );", "}", "",
   ].join("\n");
   writeFileSync(join(out, `${name.toLowerCase()}.tsx`), file);
   console.log(join(out, `${name.toLowerCase()}.tsx`));
