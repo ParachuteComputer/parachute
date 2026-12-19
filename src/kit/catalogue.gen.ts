@@ -306,7 +306,7 @@ export function buildDocs(shapes = kitShapes()): string {
     "",
     // by group, by name: what each is says under its heading (the page has to fit the docs site's one result)
     ...groups.map((g) => `- **${g}:** ${parts.filter((e) => e.group === g).map((e) => `[\`${e.name}\`](#${at[e.name]})`).join(", ")}`),
-    `- **Calls** (in [the guide's table](WRITE-AN-APPLET.md#the-parts)): ${calls.map((e) => `\`${e.name}\``).join(", ")}`,
+    `- **Calls** (in the parts table of [the guide](WRITE-AN-APPLET.md)): ${calls.map((e) => `\`${e.name}\``).join(", ")}`,
     `- **Layout** ([SCREENS.md](SCREENS.md)): ${LAYOUT.map((l) => `\`${l.name}\``).join(", ")}`,
     "",
   ];

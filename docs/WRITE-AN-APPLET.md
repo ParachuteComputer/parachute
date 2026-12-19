@@ -9,11 +9,48 @@ single source of truth for building applets. A Parachute hub's `docs` tool (`doc
 `pages-and-applets` skill sync from them (`e2e/airecipe.spec.ts` checks the served recipe in the app). **Vocabulary:**
 **theme** (tokens) → **parts** (the kit) → **components** (vault records) → **applets** (screens) → **setups** (which
 applets, where); styles use **theme tokens** and **your own CSS**. **Changing one:** read the record, then
-`update-record` with `body_edit` (or `body`) for the code. A hub's `fields` merge at **any depth** (RFC 7386: nested
-objects merge, a list is replaced whole, `null` removes a key). An older pre-0.9.2 / pre-Schema-34 hub merges one level
-deep and nests the manifest under `fields.applet`, so there send the whole `applet` object. From #180 a write that leaves a record the
+`update-record` with `body_edit` (or `body`) for the code. When you (the AI) update a record, the hub merges its
+`fields` at **any depth** (RFC 7386: nested objects merge, a list is replaced whole, `null` removes a key). An older pre-0.9.2 / pre-Schema-34 hub merges one level
+deep and nests the manifest under `fields.applet`, so there send the whole `applet` object. What an applet's own code
+saves is plainer: a field holds a value or a list, and a list's objects hold only values, never an object inside
+("Keep state in fields", under The parts). From #180 a write that leaves a record the
 app can't read answers with a warning (`applet_manifest`). The approval card always shows again before changed code runs
 — the running applet keeps the version already allowed and says a new one is ready to review.
+
+## Compose the screen
+
+Before any code, say in one sentence what the screen is for. Then make that the first thing seen. The kit makes a screen
+look like Parachute; these rules make it look made. [DESIGN-RULES.md](DESIGN-RULES.md) holds them as rules to check.
+
+1. **One focal point.** The thing the screen is for comes first: a `Lead` (the one figure or state, in the display
+   face), a `StatGrid` when three or four numbers matter equally, or the thing itself (the note, the list for today).
+2. **Three levels of type, at least:** the `Page` title, a `Section` title per group, then the body. Labels are the
+   fourth. If everything is one size, nothing is read first.
+3. **Group by nearness, then by a `Section`, then by a surface.** Most things need no box. At most two surfaces deep: a
+   box inside a box is almost always a `Section`.
+4. **A number as a figure, a set of numbers as a chart.** `Figure` and `StatGrid` for one value; `Spark`, `Bars` or
+   `Ring` when the shape says it faster than rows do. A chart says its finding in words (`label`).
+5. **Use the width.** On a computer, put side by side what belongs together (`Page wide` with `pa-aside`, `pa-cols`
+   or `Split`). On a phone, one column, the action in reach.
+6. **Spend the accent once or twice:** the next thing to do (one `primary` button) and the one figure that matters. A
+   tone (`success`, `warning`, `danger`, `info`) means a status, never decoration.
+7. **Design the empty screen:** say what this will become and give the one action that starts it (`Empty` with
+   `title` and `action`).
+
+**Pick an archetype.** Most applets are one of these. Each links to a whole screen built from the parts, type-checked
+against the kit and drawn live in Applets › Parts › Screens. Start from it and change what is yours.
+
+| Archetype | For | Built from |
+|---|---|---|
+| [Dashboard](SCREENS.md#dashboard) | "how am I doing" | `Lead` with a `Ring`, `StatGrid`, `Bars` in a `Section`, a short `List` of what needs you |
+| [Tracker](SCREENS.md#tracker) | habits, a log, a streak | `Lead` with a `Ring`, today's rows with `check` and `done`, `Days` |
+| [Collection](SCREENS.md#collection) | recipes, books, places | `Search`, `ChipGroup`, `Card`s with `onPress` in `pa-grid`, `Empty` with an action |
+| [Feed](SCREENS.md#feed) | a journal, a room, notes over time | a `Section` per day (`when.day`), a `List`, `Write dock` |
+| [Form](SCREENS.md#form) | adding or setting up | `Section`s, `Field`, `Choice`, `Switch`, one `primary` `Button`, `Said` |
+
+The layout classes (`pa-stack`, `pa-cluster`, `pa-aside`, `pa-cols`, the `pa-t-*` type roles) are in
+[SCREENS.md](SCREENS.md#layout), each with an example. Before you hand it over, check it against
+[What to leave out](#what-to-leave-out) and look at it: [See it before you hand it over](#see-it-before-you-hand-it-over).
 
 ## The record
 
@@ -245,24 +282,32 @@ section, not the applet. Older apps leave the field out and show nothing ([desig
 
 The kit is the standard library: for each thing an applet needs, there is one part, and every applet uses it, so they
 all look and behave as one app and follow the person's theme. The one place to look is the catalogue,
-[PARTS.md](PARTS.md): every part with when to use it, what to use instead, its props and an example. It is
+[PARTS.md](PARTS.md): every part with when to use it, what to use instead, its props and an example; the layout
+classes and whole screens to start from are in [SCREENS.md](SCREENS.md). Both are
 made from the kit itself (`src/kit/catalogue.ts`, `npm run catalogue`), and the app draws it live in the person's look
 at Applets › Parts for building applets. Reach for the part before writing your own:
 
 | To | Use |
 |---|---|
 | lay out the screen: its width, title, a way back, pull to refresh | `Page` |
+| say what the screen is about, first | `Lead` (one per screen), or a `StatGrid` of three or four figures |
+| name a group of things on the screen | `Section` (a title, a note, an action at its right) |
+| show a set of numbers | `Spark` (a line in a row), `Bars` (amounts against each other or a limit), `Ring` (how far along) |
+| show a record's facts, to read | `Facts` (`Fields` is for changing them) |
+| say something to know or to do, in the page | `Callout` |
+| say a number or an amount of money | `num` (`num.count`, `num.percent`, `num.money(x, "EUR")`) |
 | say a date or a time | `when` (`when.short(t)`, `when.day`, `when.time`, …): never `Intl`, `toLocale…` or `getHours` |
 | show rows of things, short or long | `List` (a long one draws only what is on screen; `more` for the next page) |
 | say it is reading, there is nothing yet, or it failed | `Loading`, `Empty`, `Problem` (with Try again) |
 | say what an action did ("Saved", "Not sent: …") | `Said` where the tap was (a setting, a form that stays); `toast` after an action that leaves |
-| choose one of two to four (a setting) | `Choice` (it says what the chosen one does) |
+| choose one of two to seven (a setting) | `Choice` (it says what the chosen one does) |
 | show a choice, a short form or a detail over the page | `Drawer` |
 | take words: a line, a box, a chat's composer | `Field`, `Write` |
 | search | `Search` |
 | switch between places in one screen | `Tabs` |
 | a button | `Button` (`kind="primary"` for the one main action; a row's or a card's own action is plain and `small`) |
 | put buttons side by side, or groups in columns | `<div className="pa-actions">`, `<div className="pa-grid">` (with `Page wide` for a board) |
+| lay out your own markup | `pa-stack`, `pa-cluster`, `pa-aside`, `pa-cols`, and the type roles `pa-t-display` … `pa-t-num` ([SCREENS.md](SCREENS.md#layout)) |
 | record a voice note | `Record` with `note` (the hub writes the words in), and `useTranscripts` while they come |
 | link to a note, or open one | `Link`, `Linked`, `Note`, `link.open` |
 | keep a draft, or where it was | `useSaved` |
@@ -270,7 +315,8 @@ at Applets › Parts for building applets. Reach for the part before writing you
 | space things | the steps `--s1` … `--s6` (4, 8, 12, 16, 24, 32 px), the density's `--pad` and `--gap`; a row someone taps is at least `--row` tall |
 | move something | nothing, mostly: the parts already arrive, give under a press and rise as sheets. Your own: `transform` and `opacity` on the theme's curves and times (`--ease-out`, `--t-state`, …) |
 
-Your own CSS is for what no part draws (a chart, a calendar grid) on those theme tokens; columns and rows of buttons are `pa-grid` and `pa-actions`. What makes a screen feel good, as short
+Your own CSS and layout are welcome for what is yours (a board, a calendar grid, a hero), on those theme tokens
+([Make it look like Parachute](#make-it-look-like-parachute)). What makes a screen feel good, as short
 rules an agent can check its work against, is in [DESIGN-RULES.md](DESIGN-RULES.md). The applets this repo ships are held to
 this: `src/kit/conformance.ts` fails one that formats a date itself, draws its own list, input, button, error or status
 line, picks its own colour, font or text size, or moves something on times of its own, and says which part to use (`npm test`). Write yours the same way:
@@ -466,7 +512,7 @@ kit's ([THEME.md](THEME.md#the-order-of-styles)).
 older apps ([docs/design/VERSIONS.md](design/VERSIONS.md)). Each part has the level of the app it came in. All the
 parts above are level 1, the floor: the kit of 11-20, with every prop it lists, but `Table` and `Fields`, which are level 3
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
-the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14; a rule naming `Parachute/Settings/<Name>` is level 15 (level 14 reads only `Settings/<Name>`); the `yaml` import is level 16; `methods` and `notify` on an http service are level 17 (an older app refuses every service of an applet that declares them; `scripts/check-applet.ts` asks for `needs`). `useQueued` (and `vault.queue`, `vault.queued`, `onQueued`, `vault.queueAttach`, `vault.queueAttachRecording`, `vaults.queue`, `vaults.queued`, `vaults.onQueued`, `vaults.openCompare`) is level 18. `Attachments`, `Attachment`, `Gallery`, `Player`, `Attach`, `useAttachments`, `vault.view`, and `vaults.view` are level 19. Room admin in `publish` (kinds 9000, 9002, 9007) is level 20 (an older app refuses every service of an applet that declares it; `scripts/check-applet.ts` asks for `needs`). `Markdown` is level 21. `Icon`, `StatGrid`, `Switch`, `ChipGroup`, `Split`, and `Mark` (plus `Tag`'s `tone`, and `icon` on `Button`, `List`, `Tabs`, and `Empty`) are level 23. A newer prop counts as a newer part,
+the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14; a rule naming `Parachute/Settings/<Name>` is level 15 (level 14 reads only `Settings/<Name>`); the `yaml` import is level 16; `methods` and `notify` on an http service are level 17 (an older app refuses every service of an applet that declares them; `scripts/check-applet.ts` asks for `needs`). `useQueued` (and `vault.queue`, `vault.queued`, `onQueued`, `vault.queueAttach`, `vault.queueAttachRecording`, `vaults.queue`, `vaults.queued`, `vaults.onQueued`, `vaults.openCompare`) is level 18. `Attachments`, `Attachment`, `Gallery`, `Player`, `Attach`, `useAttachments`, `vault.view`, and `vaults.view` are level 19. Room admin in `publish` (kinds 9000, 9002, 9007) is level 20 (an older app refuses every service of an applet that declares it; `scripts/check-applet.ts` asks for `needs`). `Markdown` is level 21. `Icon`, `StatGrid`, `Switch`, `ChipGroup`, `Split`, and `Mark` (plus `Tag`'s `tone`, and `icon` on `Button`, `List`, `Tabs`, and `Empty`) are level 23. `Section`, `Lead`, `Callout`, `Facts`, `Spark`, `Bars`, `Ring` and `num` (plus `when.md`, `.month`, `.until` and `.duration`; `Card`'s `kicker`, `aside`, `footer`, `media`, `level`, `tone` and `onPress`; `Empty`'s `title` and `action`; a List row's `done`; `Meter`'s `tone`, `limit` and `over`; `Figure`'s `plain`; `ChipGroup`'s `labelled`; `Choice` with five to seven; and the `pa-stack`, `pa-cluster`, `pa-aside`, `pa-cols` and `pa-t-*` classes) are level 24. A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
 `"needs": <its level>` in `fields` (`"fields": { "contract": 2, "slug": …, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).
@@ -717,40 +763,109 @@ the kit (`src/kit/links.test.ts` checks it): no `<a>` of their own, no `app.open
 
 ## Make it look like Parachute
 
-An applet looks like the rest of Parachute without any CSS of its own. Three steps, in this order:
+An applet looks like the rest of Parachute without any CSS of its own, and it may have a layout of its own as well.
+Three steps, in this order:
 
 1. **Draw it with the parts.** `Page` is the screen: its title in the display serif, its width and margins, a column
-   that scrolls ([LOOK.md](LOOK.md)); a line to write in is pinned at its foot (`Write dock`). `List` holds rows, `Card` a block
+   that scrolls ([LOOK.md](LOOK.md)); a line to write in is pinned at its foot (`Write dock`). `Section` names a
+   group and `Lead` says the one thing the screen is about. `List` holds rows, `Card` a block
    that stands apart, `Field`, `Search` and `Write` take words, `Button` acts (one `primary` on a screen), `Tabs`
-   switch places, `Table` and `Fields` show records, `Empty`, `Loading` and `Problem` say what state it is in,
+   switch places, `Table` and `Fields` show records, `Facts` reads them, `Spark`, `Bars` and `Ring` chart them,
+   `Empty`, `Loading` and `Problem` say what state it is in, `Callout` says what to know or do,
    `Drawer` holds a detail or a short form, and `toast` says what an action did. Each part follows the person's
    theme and their look (Paper or Ink, with Daylight as a mode), light and dark, on a phone and a computer. Every part,
-   with when to use it and the code that draws it: [PARTS.md](PARTS.md); drawn live in the app at
-   Applets › Parts for building applets.
+   with when to use it and the code that draws it: [PARTS.md](PARTS.md); whole screens: [SCREENS.md](SCREENS.md);
+   drawn live in the app at Applets › Parts for building applets.
 2. **Plain HTML is drawn too.** `<h1>`, `<p>`, `<ul>`, `<table>`, `<blockquote>`, `<button>`, `<input>` and
    `<select>` come out in the theme. That is for an applet written as an HTML page, where the parts' classes give
    the same look as the parts (`<button class="pa-button pa-primary">`, `<div class="pa-card">`), and for text in
    TSX (a heading, a paragraph). In TSX, what a part draws (a button, an input, a list, a link) is the part.
-3. **Your own CSS only for what is yours** (a board, a chart, a grid of days), written on the tokens, never on fixed
-   values: colours `var(--text)`, `var(--muted)`, `var(--line)`, `var(--accent)`, `var(--surface)`; space
-   `var(--pad)` and `var(--gap)`; rules `var(--line-row)` and `var(--line-head)`; corners `var(--radius-card)`,
-   `var(--radius-field)`; type `var(--fs-display)` … `var(--fs-label)` in `var(--display)`, `var(--serif)` or `var(--sans)`. A fixed
-   colour or size breaks in dark mode and on an e-paper screen. The tokens: [THEME.md](THEME.md#in-an-applet).
-   What you write wins over the kit's own rules ([THEME.md](THEME.md#the-order-of-styles)).
+3. **Your own layout is welcome.** A board, a week of days, a hero with a picture beside a list: arrange the parts
+   and your own markup as the screen needs. The safe way:
+   - **One root class.** Give the screen's outer element one class of your own (`className="habits"` on `Page`) and
+     start every rule with it (`.habits .week`), so your names never meet the kit's or another applet's.
+   - **Layout with grid and flex**, or the kit's classes first: `pa-stack`, `pa-cluster`, `pa-aside`, `pa-cols`,
+     `pa-grid`, `pa-actions` ([SCREENS.md](SCREENS.md#layout)).
+   - **Text with the type roles**, never a `font:` of your own: `pa-t-display`, `pa-t-title`, `pa-t-head`,
+     `pa-t-lead`, `pa-t-body`, `pa-t-small`, `pa-t-label`, and `pa-t-num` for figures that line up.
+   - **Colour, space, corners and depth from tokens**, never fixed values: colours `var(--ink)`, `var(--ink-muted)`,
+     `var(--line)`, `var(--accent)`, `var(--accent-fill)`, `var(--surface)`, `var(--fill)`; space `var(--s1)` …
+     `var(--s6)`, `var(--pad)` and `var(--gap)`; rules `var(--border-w)`, `var(--line-row)`; corners
+     `var(--radius-card)`, `var(--radius-field)`; depth `var(--shadow-card)`. A fixed colour or size breaks in dark
+     mode and on an e-paper screen. The tokens: [THEME.md](THEME.md#in-an-applet).
+   - **The four rules** of [THEME.md](THEME.md#for-your-ai) for a style of your own: a colour that is not a token goes
+     inside `:root:not([data-daylight="true"])`, so Daylight stays black on white; motion follows the theme's times or
+     `still()`; fonts and pictures are `data:` URLs (the frame fetches nothing); a colour of your own comes in a light
+     and a dark value, never your text on a token's background or the other way round.
 
-Before you hand it over, check it the way a person sees it:
+   What you write wins over the kit's own rules ([THEME.md](THEME.md#the-order-of-styles)). Vault's stylesheet,
+   `applets/vault/styles.css`, is a full example: everything under `.vlt`, columns from 1000 px wide, all on tokens.
 
-- One title (the `Page`'s, the applet's own name), and the content starts at the top of the screen: no empty hero, no
-  big gaps.
-- One main action, as `kind="primary"` (it is the accent on the screen); the rest plain or quiet.
-- A place scrolls, as on any phone: the `Page` holds the column; what the person writes in as they read (a chat's
-  reply, a line for today) is a `Write dock`, pinned at the foot. Motion of your own asks `still()`.
-- Rows, not boxes: a `List` for things of a kind; a `Card` only for a block that stands apart.
-- Every state has words: `Loading` while reading, `Empty` with what to do next, `Problem` with Try again, a `toast`
-  after an action.
-- It works at 390 px (a phone) and 1600 px (a computer): `Page` holds the width at a reading measure; `wide` lets a
-  board grow there, and `pa-grid` makes its columns.
-- No fixed colour, size or font anywhere: it reads in light, in dark and on the Daylight's black and white.
+```tsx
+import { Page, Section, List, when } from "parachute";
+
+const css = `
+.habits .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s2); }
+.habits .day { padding: var(--s2); border: var(--border-w) solid var(--line); border-radius: var(--radius-field); }
+.habits .day[data-done] { background: var(--accent-fill); color: var(--accent-text); }
+`;
+
+export default function Habits({ days, rows }: { days: { key: string; at: string; done: boolean }[]; rows: { key: string; title: string }[] }) {
+  return (
+    <Page title="Habits" className="habits">
+      <style>{css}</style>
+      <Section title="This week">
+        <div className="week">
+          {days.map((d) => (
+            <div key={d.key} className="day" data-done={d.done || undefined}>
+              <span className="pa-t-label">{when.md(d.at)}</span>
+            </div>
+          ))}
+        </div>
+      </Section>
+      <List label="Today" rows={rows} />
+    </Page>
+  );
+}
+```
+
+### What to leave out
+
+Check the screen against this list before you hand it over. Each is a thing a made screen doesn't do:
+
+- every block in a card, or a card inside a card (a group is a `Section`);
+- three equal stat tiles and nothing else (say what they mean: a `Lead`, a chart, what needs the person);
+- the page's title said again in a card under it;
+- an icon on every row that means nothing, or emoji where an `Icon` exists;
+- everything centred, or labels in capitals everywhere;
+- a gradient, or a tone used as decoration (a tone is a status, with a word or an icon);
+- a second `primary` button;
+- made-up sample rows left in;
+- an empty screen that says only "Nothing yet" (say what will be here, and give the action that starts it);
+- a computer's width filled by one stretched phone column (`Page` keeps a reading measure; `wide` with `pa-aside` or
+  `pa-cols` for more);
+- a fixed colour, size or font anywhere: it must read in light, in dark and on the Daylight's black and white.
+
+And keep what a person expects: one title, with the content starting at the top (no empty hero, no big gaps); the
+`Page` holds the column that scrolls, and what the person writes in as they read is a `Write dock`; every state has
+words (`Loading`, `Empty` with what to do, `Problem` with Try again, a `toast` after an action); it works at 390 px (a
+phone) and 1440 px (a computer); motion of your own asks `still()`.
+
+With this repo checked out, `npx vite-node scripts/check-applet.ts applets/<name> --craft` reports what of this list
+it can see in the code (more than one primary, a `Card` in a `Card`, an `Empty` with no action, many parts and no focal
+one). It is advice: it never fails the check.
+
+### See it before you hand it over
+
+With this repo checked out, draw it: `npm run bench -- applets/<name>.tsx --shots <dir>` runs the applet in the real
+frame on a phone, a tablet, a computer and the Daylight's black and white, in each theme, empty and with sample data,
+and writes a picture of each (`<theme>-<viewport>-<state>.png`; [BENCH.md](BENCH.md)). **Look at the pictures**, every
+one: a test passes a screen nobody would want. It fails what a person would trip on: an error, sideways scroll, a
+blank band, text under 4.5:1 contrast, a control under 44 px on a phone, motion when the person asked for none.
+
+A chat AI without the repo sees the device's report instead ([below](#after-you-change-it-the-change-note-and-the-devices-report)):
+whether the screen scrolled sideways, how tall it was against the screen, how many surfaces deep it went, and whether
+it had a focal part.
 
 ## Start from the template, check before it goes in
 
@@ -767,7 +882,10 @@ With this repo checked out, the shortest way in is to copy the starter and check
   Schema 34 `parachute/applet` flat-fields shape and the legacy `tags: ["applet"]` + `fields.applet` shape), compiles the
   code with the app's compiler, refuses what the frame won't load (an npm
   package, a relative file), and says which parts need a higher `needs` and what the kit would draw instead.
-  `--strict` fails on a warning too.
+  `--strict` fails on a warning too. `--craft` also says what of [What to leave out](#what-to-leave-out) it can see
+  (advice: it never fails the check).
+- `npm run bench -- applets/<name>.tsx --shots <dir>`: draws it on each screen, look and vault, and writes the
+  pictures; look at them ([See it before you hand it over](#see-it-before-you-hand-it-over)).
 
 ## An applet of several files
 
@@ -1166,7 +1284,9 @@ one note in the applet's own vault, `Parachute/Reports/<applet id>` (tagged `app
 | `message`, `stack` | the error's first line (300 characters at most) and a short stack (1 KB at most) |
 | `code_hash`, `record` | the hash of the code that ran (compare it with your version's before you trust an `ok`) and the applet's record id |
 | `viewport`, `device`, `reported_at` | the frame's size, the device's kind, and when |
+| `layout` | for an `ok`, how its screen is laid out, in numbers and yes/no only (level 24): `sideways` (it scrolls sideways: fix that), `height` (its content's height in px; against `viewport.h`, how many screens long), `depth` (how many surfaces deep it goes: a `Card` in a `Card` is 2; two at most), `focal` (a `Lead`, `Section`, `StatGrid` or `Figure` on its first screen). The body says it in words |
 
 It is written only in a vault of the person's own that the device may change and no one shares, never while offline,
-at most once every 30 seconds for the same code and outcome, and not again when it says the same thing. It holds nothing the applet
+at most once every 30 seconds for the same code and outcome, and not again when it says the same thing (its layout on
+another screen size doesn't count as new). It holds nothing the applet
 read, but its message is whatever the applet threw: don't put the person's notes in your errors.

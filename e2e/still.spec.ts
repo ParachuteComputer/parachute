@@ -1,4 +1,4 @@
-// Still means still (docs/LOOK.md "Still", docs/DESIGN-RULES.md 11): on the Daylight screen choice and under the device's
+// Still means still (docs/LOOK.md "Still", docs/DESIGN-RULES.md 18): on the Daylight screen choice and under the device's
 // reduce-motion setting, no animation runs anywhere, in the shell, in the frame or in an applet, through a day's moves
 // (a place opened from the bar, a press, a drawer, a toast, a drag); a finger drags nothing, and a drag far enough does at
 // once what letting go would; and an applet's own motion asks the kit's still() first. The same moves flowing do move,

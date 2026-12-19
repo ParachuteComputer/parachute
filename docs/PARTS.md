@@ -21,7 +21,7 @@ on a phone and a computer. How they make a whole screen (layout, type roles, fiv
 - **States:** [`Empty`](#empty), [`Callout`](#callout), [`Loading`](#loading), [`Problem`](#problem)
 - **Notes and links:** [`Note`](#note), [`Markdown`](#markdown), [`Link`](#link), [`Linked`](#linked)
 - **Files and media:** [`Attachments`](#attachments), [`Attachment`](#attachment), [`Gallery`](#gallery), [`Player`](#player), [`Attach`](#attach)
-- **Calls** (in [the guide's table](WRITE-AN-APPLET.md#the-parts)): `toast`, `link`, `useAttachments`, `when`, `num`, `useSaved`, `useSettings`, `useQueued`, `settings`, `useTheme`, `still`, `voiceNote`, `useTranscripts`
+- **Calls** (in the parts table of [the guide](WRITE-AN-APPLET.md)): `toast`, `link`, `useAttachments`, `when`, `num`, `useSaved`, `useSettings`, `useQueued`, `settings`, `useTheme`, `still`, `voiceNote`, `useTranscripts`
 - **Layout** ([SCREENS.md](SCREENS.md)): `pa-actions`, `pa-grid`, `pa-stack`, `pa-cluster`, `pa-aside`, `pa-cols`, `pa-t`, `pa-tight`
 
 ## The screen
