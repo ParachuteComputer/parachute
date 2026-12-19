@@ -725,7 +725,6 @@ export function StylesheetLine() {
   const n = st.note;
   const c = st.choice;
   const builtIn = builtInHere();
-  const runsHere = c.run === "note";
   const state = !n.ok
     ? `Not used: ${n.why}`
     : builtIn
@@ -734,8 +733,8 @@ export function StylesheetLine() {
         ? "In the preview on this device."
         : c.ask === "stopped"
           ? "Off: it was showing when Parachute stopped. Preview it, then Keep, to use it again."
-          : runsHere
-            ? "On, on this device: in your applets and your notes' screens, never in Settings or the bar."
+          : st.kept
+            ? `${daylight ? "Kept on this device." : "On, on this device:"} in your applets and your notes' screens, never in Settings or the bar.`
             : st.off
               ? "Off on this device."
               : c.look === "kept"
@@ -748,11 +747,11 @@ export function StylesheetLine() {
         <span className="look-section-sub">{n.ok ? `${kb(n.bytes)} · ${n.rules} ${n.rules === 1 ? "rule" : "rules"}${n.cut ? ` · ${n.cut} cut` : ""}` : kb(n.bytes)}</span>
       </div>
       <p className="look-sheet-state" role="status">
-        {state}{n.ok && daylight && (runsHere || c.look === "kept") ? " Not sent in Daylight." : ""}
+        {state}{n.ok && !builtIn && daylight && (st.kept || c.look === "kept") ? " Not sent in Daylight." : ""}
         {n.ok && n.cut ? ` ${n.cut === 1 ? "One part was" : `${n.cut} parts were`} cut: a stylesheet can't load anything or import, so links, imports and fonts by address never run.` : ""}
       </p>
       <div className="look-sheet-actions">
-        {n.ok && !builtIn && (runsHere
+        {n.ok && !builtIn && (st.kept && c.ask !== "stopped"
           ? <Button kind="plain" onClick={() => turnSheetOffHere()}>Off on this device</Button>
           : c.run !== "preview" && <Button kind="plain" onClick={() => previewNoteSheet()}>Preview</Button>)}
       </div>

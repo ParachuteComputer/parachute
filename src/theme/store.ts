@@ -182,6 +182,8 @@ export type SheetStatus = {
   note: (SheetCheck & { source: string }) | null;
   /** What runs here now, and what the line asks. */
   choice: SheetChoice;
+  /** The note's sheet is the one kept on this device (whether or not Daylight or a preview lets it run now). */
+  kept: boolean;
   /** The note's sheet was turned off on this device. */
   off: boolean;
 };
@@ -193,6 +195,7 @@ export function sheetStatusNow(): SheetStatus {
   return {
     note: n?.sheet ? { ...checkSheetCached(n.sheet), source: n.sheet } : null,
     choice: sheetChoiceNow(),
+    kept: lookChoice().run === "note",
     off: !!hash && here.declined?.vault === n?.vault && here.declined?.hash === hash,
   };
 }
