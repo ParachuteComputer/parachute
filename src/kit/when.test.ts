@@ -18,6 +18,22 @@ describe("when", () => {
   it("gives nothing for what isn't a moment", () => {
     for (const t of [null, undefined, "", "soon", NaN, new Date("x")]) { expect(when.parse(t)).toBeNull(); expect(when.short(t)).toBe(""); expect(when.stamp(t)).toBe(""); }
   });
+  it("stamp() with no moment is now, as ymd() is today; a moment given that isn't one is still nothing", () => {
+    expect(when.stamp()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}$/);
+    expect(when.stamp().slice(0, 10)).toBe(when.ymd());
+    expect(when.stamp(undefined)).toBe("");
+    expect(when.stamp(at(17))).toBe("2026-11-17 09-41");
+  });
+  it("monthShort and weekday name a month or a day alone, whatever the date, in any year", () => {
+    expect(when.monthShort(at(17))).toMatch(/^Nov/);
+    expect(when.monthShort(at(17, 9, 41, 2024))).toMatch(/^Nov/);
+    expect(when.monthShort(at(17, 9, 41, 2024))).not.toMatch(/2024/);
+    expect(when.monthShort("2026-01-05", "narrow")).toBe("J");
+    expect(when.weekday("2026-11-17")).toMatch(/^Tue/);
+    expect(when.weekday("2026-11-17", "long")).toBe("Tuesday");
+    expect(when.weekday("2026-11-17", "narrow")).toBe("T");
+    for (const t of [null, undefined, "soon"]) { expect(when.monthShort(t)).toBe(""); expect(when.weekday(t)).toBe(""); }
+  });
   it("names the day: today, yesterday by the calendar, else the date (with the year when not this one)", () => {
     expect(when.day(at(19, 0, 5), now)).toBe("Today");
     expect(when.day(at(18, 23, 59), now)).toBe("Yesterday");

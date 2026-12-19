@@ -851,7 +851,8 @@ declare module "parachute" {
     short(t: unknown, now?: Date): string;
     full(t: unknown, now?: Date): string;
     ago(t: unknown, now?: Date): string;
-    stamp(t: unknown): string;
+    /** "2026-11-17 09-41", a moment in a note's name; now when no moment is given, "" for one given that isn't a moment (a field not there). */
+    stamp(t?: unknown): string;
     path(t: unknown, seconds?: boolean): string;
     /** The local day as `YYYY-MM-DD` (today when no moment is given), never the UTC one. */
     ymd(t?: unknown): string;
@@ -859,6 +860,10 @@ declare module "parachute" {
     md(t: unknown): string;
     /** "November", or "November 2025" in another year (level 24). */
     month(t: unknown, now?: Date): string;
+    /** "Nov", whatever year ("N" with `"narrow"`): an axis, a strip of months (level 25). */
+    monthShort(t: unknown, form?: "short" | "narrow"): string;
+    /** "Mon", whatever day it is ("Monday" with `"long"`, "M" with `"narrow"`); never `getDay` and words of your own (level 25). */
+    weekday(t: unknown, form?: "short" | "long" | "narrow"): string;
     /** How long until: "now", "in 5m", "in 3h", then as `short`; a moment past says `ago` (level 24). */
     until(t: unknown, now?: Date): string;
     /** A length of time from milliseconds: "45s", "12m", "1h 20m", "2d 3h" (level 24). */

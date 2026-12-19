@@ -8,11 +8,13 @@
 //   when.short(t)   9:41 AM today (Today for a date alone) · Yesterday · Tomorrow · Mon this week · Nov 17 this year · Nov 17, 2025
 //   when.full(t)    Mon, Nov 17, 9:41 AM (the year too when it isn't this one)
 //   when.ago(t)     now · 5m · 3h · then as short()
-//   when.stamp(t)   2026-11-17 09-41: a moment in a note's name, sorted as text
+//   when.stamp(t?)  2026-11-17 09-41: a moment in a note's name, sorted as text (now when no moment is given)
 //   when.path(t)    2026/11-17/09-41: the same as folders, as Journal files its entries
 //   when.ymd(t?)    2026-11-17: local YYYY-MM-DD key (defaults to today; zero UTC off-by-one)
 //   when.md(t)      Nov 17, whatever day it is (an axis, a label that mustn't turn into "Mon" near today)
 //   when.month(t)   November (November 2025 when it isn't this year)
+//   when.monthShort(t)  Nov, whatever year (an axis, a strip of months); "narrow" gives N
+//   when.weekday(t)     Mon, whatever day it is; "long" gives Monday, "narrow" M (never getDay and words of your own)
 //   when.until(t)   now · in 5m · in 3h · Tomorrow · Tue · Dec 24: how long until (a moment past says ago(); a date alone, a day)
 //   when.duration(ms)  45s · 12m · 1h 20m · 2d 3h: a length of time, from milliseconds
 //   when.parse(t)   the Date, or null
@@ -91,8 +93,10 @@ function ago(t: Moment, now = new Date()): string {
   return short(d, now);
 }
 
-function stamp(t: Moment): string {
-  const d = parse(t);
+/** Now when called with no moment (`when.stamp()`, as `ymd()`); "" for something given that isn't one (a field not
+ *  there), so a missing date is never stamped as now. */
+function stamp(...a: [t?: Moment]): string {
+  const d = a.length ? parse(a[0]) : new Date();
   return d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}` : "";
 }
 
@@ -114,6 +118,18 @@ function month(t: Moment, now = new Date()): string {
   const d = parse(t);
   if (!d) return "";
   return f(d.getFullYear() === now.getFullYear() ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
+}
+
+/** "Nov" ("N" `narrow`): the month alone, short, in any year: an axis, a strip of months (level 25). */
+function monthShort(t: Moment, form: "short" | "narrow" = "short"): string {
+  const d = parse(t);
+  return d ? f({ month: form === "narrow" ? "narrow" : "short" }).format(d) : "";
+}
+
+/** "Mon" ("Monday" `long`, "M" `narrow`): the day of the week, whatever day it is (level 25). */
+function weekday(t: Moment, form: "short" | "long" | "narrow" = "short"): string {
+  const d = parse(t);
+  return d ? f({ weekday: form === "long" || form === "narrow" ? form : "short" }).format(d) : "";
 }
 
 /** How long until a moment ahead: "now", "in 5m", "in 3h" today, then "Tomorrow", a weekday within the week ("Tue"),
@@ -147,7 +163,7 @@ function duration(ms: number): string {
   return hh ? `${dd}d ${hh}h` : `${dd}d`;
 }
 
-export const when = Object.freeze({ time, day, date, short, full, ago, stamp, path, ymd, md, month, until, duration, parse });
+export const when = Object.freeze({ time, day, date, short, full, ago, stamp, path, ymd, md, month, monthShort, weekday, until, duration, parse });
 
 // num: numbers said one way, in the person's language (level 24). A thing that isn't a finite number gives "".
 const nf = new Map<string, Intl.NumberFormat>();
