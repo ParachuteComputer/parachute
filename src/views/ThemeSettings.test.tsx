@@ -132,14 +132,14 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(own.getPropertyValue("--shift")).toBe("0px");
   });
 
-  it("says where a choice shows: here, in the preview only under Built-in look here, or nowhere when the look is on Daylight", async () => {
+  it("under Built-in look here, says once at the top that the choices show in the preview, on Daylight when the look is", async () => {
     const texture = () => screen.getByRole("radiogroup", { name: "Texture" }).parentElement!.textContent ?? "";
+    const top = () => document.querySelector(".look-status")!.textContent ?? "";
     seedHome(MINE);
     render(<ThemeSettings />);
-    expect(texture()).not.toMatch(/preview only|Daylight/);
     await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
-    expect(texture()).toContain("shows in the preview only");
-    expect(screen.getByRole("radiogroup", { name: "Motion" }).parentElement!.textContent).toContain("shows in the preview only");
+    expect(top()).toContain("Your own theme stays in home; the preview shows it.");
+    expect(texture()).not.toMatch(/preview|Daylight/);
     cleanup();
     localStorage.clear();
 
@@ -148,12 +148,12 @@ describe("ThemeSettings (Settings → Look)", () => {
     render(<ThemeSettings />);
     expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
     expect(texture()).toContain("This screen is on Daylight");
-    // under Built-in look here the screen draws the built-in look, and the preview draws that look on Daylight: the
-    // choice shows in neither, and the switch still reads the person's look
+    // under Built-in look here the screen draws the built-in look and the preview that look on Daylight; the switch
+    // still reads the person's look
     await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
     expect(tokensNow().daylight).toBe("false");
     expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
-    expect(texture()).toContain("shows in neither");
+    expect(top()).toContain("the preview shows it, on Daylight.");
     expect(texture()).not.toContain("This screen is on Daylight");
   });
 

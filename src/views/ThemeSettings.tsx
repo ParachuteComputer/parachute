@@ -188,8 +188,9 @@ export default function ThemeSettings() {
   // (Daylight too: under Built-in look here, the switch still says whether the person's look is on Daylight)
   const own = personalTokensNow();
   const daylight = own.daylight === "true";
-  // the notes say where a choice shows: on this screen unless it is drawn on Daylight; under Built-in look here, in the
-  // preview only, which draws the person's look, so not there either when that look is on Daylight
+  // the notes say where a choice shows: on this screen unless it is drawn on Daylight. Under Built-in look here it
+  // shows in the preview, which draws the person's look (on Daylight when that look is): the line at the top says so
+  // once, for every dial
   const drawnDaylight = t.tokens.daylight === "true";
   const previewDaylight = builtIn && daylight && !drawnDaylight;
   const still = previewDaylight ? "Your look is on Daylight, which is always still." : heldStill(drawnDaylight);
@@ -229,8 +230,7 @@ export default function ThemeSettings() {
 
   // (Daylight keeps the corners and the density: they show on it)
   const showsHere = (line: string, setup?: SetupHolds, daylightKeeps = false) => (drawnDaylight && !daylightKeeps ? `${line} ${DAYLIGHT_HOLDS}`
-    : previewDaylight && !daylightKeeps ? `${line} This device draws the built-in look and your look is on Daylight, so it shows in neither.`
-    : builtIn ? `${line} This device draws the built-in look, so it shows in the preview only.`
+    : builtIn ? line
     : setup ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets ${setup.sets}, so ${setup.shows} in the preview and outside the setup.`
     : line);
   const here = (line: string, k?: Parameters<typeof setupHolds>[0]) => showsHere(line, k && setupHolds(k), k === "corners" || k === "density");
@@ -299,7 +299,7 @@ export default function ThemeSettings() {
           <h3 id="s-look" className="sr-only">Look</h3>
           <p role="status" className="look-status">
             {builtIn
-              ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it.</> : null}</>
+              ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it{daylight ? ", on Daylight" : ""}.</> : null}</>
               : t.from === "bundle"
               ? <>Styled by your active setup <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to setups without a theme.</>
               : t.from === "vault"
