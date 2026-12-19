@@ -144,7 +144,7 @@ describe("Trend", () => {
     ]} />);
     expect(rows(some)).toEqual(["Mon", "Tue", "Wed", "Thu"]);
     cleanup();
-    // series that disagree: `order` settles them; without it, only the words on the circle are reordered
+    // series that disagree: `order` settles them; without it, the earlier series wins
     const { container: settled } = render(<Trend label="Steps" table order={["Mon", "Tue"]} series={[
       { name: "A", points: [{ x: "Tue", y: 1 }, { x: "Mon", y: 2 }] }, { name: "B", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }] },
     ]} />);
@@ -157,6 +157,15 @@ describe("Trend", () => {
       { name: "A", points: [{ x: "Fri", y: 1 }] }, { name: "B", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }, { x: "Fri", y: 3 }] }, { name: "C", points: [{ x: "Tue", y: 1 }, { x: "Mon", y: 2 }] },
     ]} />);
     expect(rows(circle), "the earlier series wins; Fri stays last").toEqual(["Mon", "Tue", "Fri"]);
+  });
+  it("dates on x are on a time line: in order, spaced by the days between, whatever order the series give them", () => {
+    const { container } = render(<Trend label="Weight" table series={[
+      { name: "A", points: [{ x: "2026-12-10", y: 1 }, { x: "2026-12-01", y: 2 }] },
+      { name: "B", points: [{ x: "2026-12-02", y: 1 }, { x: "2026-12-11", y: 2 }] },
+    ]} />);
+    expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["2026-12-01", "2026-12-02", "2026-12-10", "2026-12-11"]);
+    const first = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
+    expect(first, "Dec 1 at the start, Dec 10 nine tenths along").toEqual([0, 90]);
   });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
@@ -500,18 +509,17 @@ describe("Month", () => {
     focusOn(container.querySelector('[data-day="2027-01-10"]'));
     act(() => at("2027-02"));
     expect(focused(), "February 1st is not pulled into focus").not.toBe("2027-02-01");
-    // a walk into March, and the day it left focused again (the window comes back): the walk still lands
-    focusOn(container.querySelector('[data-day="2027-02-28"]'));
+    // a walk into March, and the window left and come back, twice, before it is drawn: the walk still lands
+    const feb28 = container.querySelector<HTMLElement>('[data-day="2027-02-28"]')!;
+    focusOn(feb28);
     key("ArrowRight");
-    act(() => (document.activeElement as HTMLElement).blur());
-    focusOn(container.querySelector('[data-day="2027-02-28"]'));
+    for (let k = 0; k < 2; k++) { act(() => { fireEvent.blur(window); feb28.blur(); }); focusOn(feb28); }
     act(() => at("2027-03"));
     expect(focused()).toBe("2027-03-01");
-    // but the day it left focused a second time is the person's choice: the walk is let go
+    // but the day it left focused again with the window never gone (a screen reader's cursor) lets the walk go
     key("ArrowLeft");
-    const left = container.querySelector<HTMLElement>('[data-day="2027-03-01"]')!;
-    act(() => left.blur()); focusOn(left);
-    act(() => left.blur()); focusOn(left);
+    const mar1 = container.querySelector<HTMLElement>('[data-day="2027-03-01"]')!;
+    act(() => mar1.blur()); focusOn(mar1);
     act(() => at("2027-02"));
     expect(focused()).not.toBe("2027-02-28");
   });

@@ -307,6 +307,13 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
   // on to something else (another control, or a click anywhere).
   const wantFocus = useRef<{ from: string; to: string; day: string; source: string } | null>(null);
   useLetGoOnPointer(wantFocus);
+  // (the window left: the next focus may be it coming back)
+  const away = useRef(false);
+  useEffect(() => {
+    const gone = () => { away.current = true; };
+    window.addEventListener("blur", gone);
+    return () => window.removeEventListener("blur", gone);
+  }, []);
   // (the focus gone out of the grid: let go, though nothing draws until the month does)
   const focusLeft = (e: { relatedTarget: EventTarget | null }) => {
     if (wantFocus.current && e.relatedTarget && !grid.current?.contains(e.relatedTarget as Node)) wantFocus.current = null;
@@ -384,11 +391,11 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
                 </>
               );
               const common = { className: cls, "data-day": day, tabIndex: d === here ? 0 : -1, "aria-label": said, "aria-current": isToday ? ("date" as const) : undefined, onFocus: () => {
-                // (another day focused some other way than the walk: the walk is let go; the day it left, focused
-                //  again once as the window comes back, is not another, but a second time it is)
-                const want = wantFocus.current;
-                if (want && day === want.source) want.source = "";
-                else if (want && day !== want.day) wantFocus.current = null;
+                // (a day focused some other way than the walk lets the walk go, but for the day it left, focused
+                //  again as the window comes back)
+                const want = wantFocus.current, back = away.current;
+                away.current = false;
+                if (want && day !== want.day && !(day === want.source && back)) wantFocus.current = null;
                 if (focus !== day) setFocus(day);
               } };
               return (

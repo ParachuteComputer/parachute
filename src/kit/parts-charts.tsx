@@ -127,6 +127,14 @@ const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
+/** A date's day count ("2026-12-19"), or null for anything else. */
+function dayNumber(x: string | number): number | null {
+  const m = typeof x === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(x) : null;
+  if (!m) return null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]), d = new Date(t);
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? t / 86_400_000 : null;
+}
+
 /** Word x in order. The author's `order` first, then each series' order in turn, as far as it doesn't go against
  *  what is already said (so `order` wins over any series, and an earlier series over a later one); where nothing says
  *  which of two comes first, the one met first. */
@@ -135,28 +143,71 @@ function wordOrder(lists: readonly (readonly (string | number)[])[], order: read
   const rank = new Map<X, number>(), after = new Map<X, Set<X>>(), before = new Map<X, number>();
   for (const list of [...lists, order]) for (const x of list) if (!rank.has(x)) { rank.set(x, rank.size); after.set(x, new Set()); before.set(x, 0); }
   const reaches = (from: X, to: X) => {
+    if (!after.get(from)!.size) return false;
     const seen = new Set<X>(), todo = [from];
     while (todo.length) { const y = todo.pop()!; if (y === to) return true; if (seen.has(y)) continue; seen.add(y); todo.push(...after.get(y)!); }
     return false;
   };
+  // a place for each word that every link so far goes forward in (at first, the order met): a link forward in it can't
+  // close a circle, so only one backward is searched, and the places are worked out again after one is added
+  let place = new Map(rank);
+  let stale = false;
+  const replace = () => {
+    const into = new Map([...before].map(([x]) => [x, 0]));
+    for (const ys of after.values()) for (const y of ys) into.set(y, into.get(y)! + 1);
+    const free = [...rank.keys()].filter((x) => into.get(x) === 0), next = new Map<X, number>();
+    for (let k = 0; k < free.length; k++) { const x = free[k]; next.set(x, next.size); for (const y of after.get(x)!) { into.set(y, into.get(y)! - 1); if (into.get(y) === 0) free.push(y); } }
+    place = next;
+    stale = false;
+  };
   // a before b, unless b already comes before a (or they are the same word)
-  const link = (a: X, b: X) => { if (a !== b && !after.get(a)!.has(b) && !reaches(b, a)) { after.get(a)!.add(b); before.set(b, before.get(b)! + 1); } };
+  const link = (a: X, b: X) => {
+    if (a === b || after.get(a)!.has(b)) return;
+    if (stale) replace();
+    const forward = place.get(a)! < place.get(b)!;
+    if (!forward && reaches(b, a)) return;
+    after.get(a)!.add(b);
+    before.set(b, before.get(b)! + 1);
+    if (!forward) stale = true;
+  };
   for (const list of [order, ...lists]) for (let k = 1; k < list.length; k++) link(list[k - 1], list[k]);
-  const left = new Set(rank.keys()), out: X[] = [];
-  while (left.size) {
-    // (nothing goes round in a circle, so some word always has nothing left before it)
-    const x = [...left].filter((y) => before.get(y) === 0).reduce((a, b) => (rank.get(b)! < rank.get(a)! ? b : a));
-    left.delete(x);
+  // then the words out, each time the first met of those with nothing left before them (nothing goes round in a
+  // circle, so there always is one), kept in a heap by when they were met
+  const byRank = [...rank.keys()], heap: number[] = [], out: X[] = [];
+  const push = (r: number) => {
+    heap.push(r);
+    for (let k = heap.length - 1; k > 0;) { const up = (k - 1) >> 1; if (heap[up] <= heap[k]) break; [heap[up], heap[k]] = [heap[k], heap[up]]; k = up; }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      for (let k = 0; ;) {
+        const l = 2 * k + 1, r = l + 1;
+        let m = k;
+        if (l < heap.length && heap[l] < heap[m]) m = l;
+        if (r < heap.length && heap[r] < heap[m]) m = r;
+        if (m === k) break;
+        [heap[m], heap[k]] = [heap[k], heap[m]];
+        k = m;
+      }
+    }
+    return top;
+  };
+  for (const [x, n] of before) if (n === 0) push(rank.get(x)!);
+  while (heap.length) {
+    const x = byRank[pop()];
     out.push(x);
-    for (const y of after.get(x)!) before.set(y, before.get(y)! - 1);
+    for (const y of after.get(x)!) { before.set(y, before.get(y)! - 1); if (before.get(y) === 0) push(rank.get(y)!); }
   }
   return out;
 }
 
 /** Up to four series over time (or any order), as lines: `series` is `[{ name, points: [{ x, y }], tone? }]`, oldest
  *  first. The first and last x are named under it, the lowest and highest y beside it (`format` writes a figure), and
- *  each line is named at its end. Word x keep each series' order; `order` gives it where they can't (one series has
- *  Mon, another Tue). `area` shades under each line; `target` draws a dashed line across, named under it. `label` says
+ *  each line is named at its end. Numbers and dates ("2026-12-19") are on a scale; word x keep each series' order,
+ *  and `order` gives it where they can't (one series has Mon, another Tue), winning over any series, as an earlier
+ *  series wins over a later one, where they disagree. `area` shades under each line; `target` draws a dashed line across, named under it. `label` says
  *  the finding in words; `table` adds the figures as a table for a screen reader (level 25). */
 export function Trend({ series, label, area, format, table, target, order }: {
   series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean;
@@ -165,16 +216,20 @@ export function Trend({ series, label, area, format, table, target, order }: {
   const id = useId();
   const say = (n: number) => (format ? format(n) : String(Math.round(n * 100) / 100));
   const lines = series.slice(0, 4).map((s) => ({ ...s, points: (s.points ?? []).filter((p) => finite(p?.y) && (typeof p.x === "string" || finite(p.x))) }));
-  // the x axis: numbers on a scale when every x is a number; else words in the series' order (and `order`'s)
+  // the x axis: on a scale when every x is a number, or a date ("2026-12-19", spaced by the days between); else words
+  // in the series' order (and `order`'s), evenly spaced
   const seen = new Set(lines.flatMap((s) => s.points.map((p) => p.x)));
+  const dated = seen.size > 0 && [...seen].every((x) => dayNumber(x) !== null);
   const numeric = seen.size > 0 && [...seen].every((x) => typeof x === "number");
-  const xs: (string | number)[] = numeric
-    ? [...seen].sort((a, b) => (a as number) - (b as number))
+  const valueOf = (x: string | number) => (numeric ? (x as number) : dayNumber(x)!);
+  const scaled = numeric || dated;
+  const xs: (string | number)[] = scaled
+    ? [...seen].sort((a, b) => valueOf(a) - valueOf(b))
     : wordOrder(lines.map((s) => s.points.map((p) => p.x)), (order ?? []).filter((x) => seen.has(x)));
-  const x0 = numeric ? (xs[0] as number) : 0, x1 = numeric ? (xs[xs.length - 1] as number) : Math.max(0, xs.length - 1);
-  const place = new Map(xs.map((x, k) => [x, k]));
+  const place = new Map(xs.map((x, k) => [x, scaled ? valueOf(x) : k]));
+  const x0 = place.get(xs[0]) ?? 0, x1 = place.get(xs[xs.length - 1]) ?? 0;
   const xAt = (x: string | number) => {
-    const v = numeric ? (x as number) : place.get(x)!;
+    const v = place.get(x)!;
     return x1 === x0 ? 50 : ((v - x0) / (x1 - x0)) * 100;
   };
   const ys = lines.flatMap((s) => s.points.map((p) => p.y));

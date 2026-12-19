@@ -733,9 +733,9 @@ declare module "parachute" {
   export interface TrendSeries { name: string; points: readonly { x: string | number; y: number }[]; tone?: Tone }
   /** Up to four series as lines, each its own dash and end mark and named at its end; the first and last x and the lowest
    *  and highest y written beside it (`format`); `area` shades under each; `target` a dashed line across, named; `label`
-   *  the finding in words; `table` the figures as a table for a screen reader. Word x keep each series' order; `order`
-   *  (the words in order) says it where they can't, as when one series has Mon and another Tue, and wins over any
-   *  series, as an earlier series wins over a later one, where they disagree (level 25). */
+   *  the finding in words; `table` the figures as a table for a screen reader. Numbers and dates ("2026-12-19") are on a
+   *  scale; word x keep each series' order, and `order` (the words in order) says it where they can't, as when one
+   *  series has Mon and another Tue; it wins over any series, as an earlier series wins over a later one (level 25). */
   export function Trend(props: { series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[] }): ReactNode;
   /** A card of a `Board`: `onPress` makes the whole card one button; `tags` are words (each drawn as a `Tag`) or parts. */
   export interface BoardItem { key: string; title: ReactNode; meta?: ReactNode; tags?: readonly ReactNode[]; onPress?: () => void }
