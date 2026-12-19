@@ -118,6 +118,18 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(tokensNow().sans).toBe("Wingdings, serif");
   });
 
+  it("the preview goes still with the person's look, older time names too, while the screen around it flows", async () => {
+    seedHome({ ...MINE, motion: "still" });
+    render(<ThemeSettings />);
+    await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
+    expect(tokensNow().motion).toBe("flowing");
+    const own = document.querySelector<HTMLElement>(".look-own")!.style;
+    for (const k of ["--t-instant", "--t-quick", "--t-state", "--t-sheet", "--t-step"]) expect(own.getPropertyValue(k), k).toBe("0ms");
+    // each older name is worked out where it is declared: declared again here, from the 0s above
+    expect(own.getPropertyValue("--t-press")).toBe("var(--t-quick)");
+    expect(own.getPropertyValue("--t-page")).toBe("var(--t-state)");
+  });
+
   it("?look=built-in in the address draws the built-in look for the visit, with nothing kept", () => {
     seedHome(MINE);
     window.history.replaceState(null, "", "/settings/look?look=built-in");
