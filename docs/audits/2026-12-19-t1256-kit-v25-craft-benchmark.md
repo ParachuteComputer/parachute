@@ -186,3 +186,12 @@ A code review after the build found these; the first three were fixed, the rest 
   `applets/parachute.d.ts` in the repo's type check.
 - `bench/craft/run.ts`, `bench/craft/scenario.ts`, `bench/craft/scenarios/<name>.ts`: the seeded run and its saves.
 - `walkthrough/t1256-craft-v25/`: 15 pictures, desktop Light and Dark and phone Daylight for each.
+
+## Since (Slice 1c, same day)
+
+Closed in the kit, the recipe and the bench, with the five applets unchanged: items 1 to 5 of "What would close the gap
+next", the recipe's `useTheme` keys, `when.weekday` and `when.monthShort`, `when.stamp()` as now, the null-safe save,
+`--craft`'s Drawer and Board cases, and the bench's clock and field filters. Not closed: `opens` for types on create,
+`includeFields`, reading by path (`?id=`), and the parts' accessible names in the guide. The pictures in
+`walkthrough/t1256-craft-v25/` are redrawn after it; the scores above are of the pictures before it (not re-judged).
+
