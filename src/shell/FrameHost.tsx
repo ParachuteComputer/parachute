@@ -3,7 +3,7 @@
 // once (FrameArea.tsx). Only messages from its own window are read. The shell sends it each address it should show
 // while it is shown (never a shell screen's), tells it when it is shown again or hidden, and when vaults, applets or the
 // person's choices change.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { NO_DEVICES } from "../applet/frame";
 import { useLocation, useNavigate } from "react-router";
 import frameKit from "virtual:frame-kit";
@@ -30,7 +30,7 @@ export default function FrameHost({ js, from, onFailed, shown: visible }: { js: 
   const shownRef = useRef(visible);
   shownRef.current = visible;
   // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
-  useEffect(() => (visible ? sheetFrameShown() : undefined), [visible]);
+  useLayoutEffect(() => (visible ? sheetFrameShown() : undefined), [visible]);
   // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`
   // or a `sheet` event
   const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow()), [js]);

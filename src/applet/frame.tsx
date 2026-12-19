@@ -1,6 +1,6 @@
 // The sealed frame (copied from the Uni app's src/interface/frame.tsx). The app's faces go in with the look, as data:
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import vaultClientSource from "virtual:vault-client-kit";
 import { modulePage, type CodeKind } from "./code";
 import { kitFor } from "./kits/kitFor";
@@ -74,7 +74,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   sheetRef.current = !!opts.sheet;
   // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
   const sheetShown = !!opts.sheet && opts.shown !== false && !stopped;
-  useEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
+  // before the frame is painted with it: a sheet that hangs its first layout is marked already
+  useLayoutEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
   useEffect(() => {
     setStopped(false);

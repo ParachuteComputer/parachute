@@ -288,6 +288,23 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(runsSheet(SHEET_A)).toBe(true);
   });
 
+  it("the person using the app's own controls with the sheet drawn proves it; with none drawn, nothing", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    const leave = sheetFrameShown();
+    leave();
+    sheetFrameShown()(); // shown and gone: nothing drawn now
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(localStorage.getItem(SHEET_KEY)).not.toMatch(/proven/);
+    sheetFrameShown();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); // a tap on the bar, with the sheet drawn
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
+    restart(); // a desktop quit, no pagehide
+    expect(sheetChoiceNow().ask).toBe(null);
+  });
+
   it("shown, left, shown again and the app stops: the sheet is off at the next start (leaving proves nothing)", async () => {
     device({ raw: PAPER, sheet: SHEET_A });
     previewNoteSheet();
@@ -436,6 +453,29 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeUndefined();
     restart(); // killed in the background: no stop to report
     expect(sheetChoiceNow().ask).toBe(null);
+  });
+
+  it("a Keep that fails to write leaves no mark on the sheet it didn't keep (its preview ended while it wrote)", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    startPreview({ name: "Saved", raw: INK, source: "saved", sheet: SHEET_B, body: body(SHEET_B) });
+    let fail!: (e: Error) => void;
+    const waits = () => new Promise<never>((_, rej) => { fail = rej; });
+    const client = { getNote: waits, queryNotes: waits, updateNote: waits, createNote: waits } as unknown as Parameters<typeof keepPreview>[0];
+    sheetFrameShown(); // an applet's screen is open
+    const k = keepPreview(client);
+    await new Promise((r) => setTimeout(r, 0));
+    endPreview(); // B, kept here while it writes, now runs: marked
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(sha256Hex(SHEET_B));
+    // the write fails as the app goes out of sight (before its event: nothing marks anew while hidden)
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    fail(new Error("offline"));
+    await expect(k).rejects.toThrow("offline");
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    const here = JSON.parse(localStorage.getItem(SHEET_KEY)!);
+    expect(here.kept.hash).toBe(sha256Hex(SHEET_A));
+    expect(here.starting).toBeUndefined();
   });
 
   it("a Keep that fails to write doesn't bring back a sheet turned off while it wrote", async () => {

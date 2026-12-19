@@ -489,10 +489,12 @@ function bump() {
 
 /** A kept sheet running in its first session here is marked while a frame draws it (an applet's own, Parts, the
  *  person's frame in FrameHost.tsx) and the app is in sight, so a sheet that hangs the app is found at the next start
- *  (sheetChoice.ts). The frames' own safeguard, reused (frameShown and frameHidden, shell/frameSource.ts): when no frame
- *  draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list or Settings
- *  never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off. Only the app
- *  going to the background or closing with it drawn proves it: the session was seen through. */
+ *  (sheetChoice.ts). Marked and cleared as the person's frame is (frameShown and frameHidden, shell/frameSource.ts):
+ *  when no frame draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list
+ *  or Settings never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off.
+ *  Unlike a frame, a sheet is then proven, and not marked again, once a session with it drawn is seen through: the app
+ *  went to the background or closed, or the person used the app's own controls (a desktop quit fires neither of the
+ *  first two; a shell that answers a tap hasn't been locked out). */
 let sheetFramesShowing = 0;
 /** A frame that draws the stylesheet is on screen. Returns its leaving. */
 export function sheetFrameShown(): () => void {
@@ -518,6 +520,9 @@ function markRunningSheet() {
 }
 const sessionDone = () => { const here = sheetHere(); const next = sessionEnded(here); if (next !== here) saveSheetHere(next); };
 if (typeof document !== "undefined") {
+  // a tap or a key in the app's own document (a mark is there only while a frame draws the sheet)
+  addEventListener("pointerdown", sessionDone, { capture: true, passive: true });
+  addEventListener("keydown", sessionDone, { capture: true, passive: true });
   // in sight again (a start in the background, then brought forward): a frame on screen marks it now
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sessionDone(); else markRunningSheet(); });
   addEventListener("pagehide", sessionDone);
