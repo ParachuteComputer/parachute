@@ -181,7 +181,15 @@ export default function HabitRhythm() {
             saved = await vault.updateRecord(cur.id, { fields: { day: today, level }, if_updated_at: fresh.updatedAt! });
           }
         } else {
-          saved = await vault.createRecord({ path: `${ENERGY}${today}`, body: "", types: ["energy"], fields: { day: today, level } });
+          try {
+            saved = await vault.createRecord({ path: `${ENERGY}${today}`, body: "", types: ["energy"], fields: { day: today, level } });
+          } catch (e) {
+            // logged meanwhile on another device: today's record is there, so change it instead
+            if ((e as { status?: number })?.status !== 409) throw e;
+            const there = (await vault.queryRecords({ pathPrefix: ENERGY, includeFields: true })).find((r) => r.path === `${ENERGY}${today}`);
+            if (!there) throw e;
+            saved = await vault.updateRecord(there.id, { fields: { day: today, level }, if_updated_at: there.updatedAt! });
+          }
         }
         const back = energyOf(saved) ?? { id: saved.id, path: saved.path, updatedAt: saved.updatedAt, day: today, level };
         // the next log starts from this version at once, before the screen draws again

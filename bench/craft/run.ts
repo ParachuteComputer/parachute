@@ -1,6 +1,6 @@
 // The craft run (T-1256): one of the five benchmark applets in bench/craft/applets/, on the applet bench (docs/BENCH.md)
 // with a lived-in vault of its own kind, then its saves tried for real.
-//   npx vite-node bench/craft/run.ts <name> [--shots <dir>] [--cells light:desktop,dark:desktop,daylight:phone] [--no-save] [--full]
+//   npx vite-node bench/craft/run.ts <name> [--shots <dir>] [--cells light:desktop,dark:desktop,daylight:phone] [--no-save] [--full] [--no-build]
 // <name> is a file stem in bench/craft/applets/ (morning-dashboard, reading-shelf, habit-rhythm, budget-pulse,
 // project-board). Its data comes from bench/craft/scenarios/<name>.ts: `seed(now)`, the records put into the bench's
 // empty vault before the applet's first read, and `save(ctx)`, taps in the applet that must change the vault, checked
@@ -28,6 +28,7 @@ const opt = (n: string) => { const i = argv.indexOf(`--${n}`); if (i < 0) return
 const shots = opt("shots");
 const cellsArg = opt("cells") ?? "light:desktop,dark:desktop,daylight:phone";
 const noSave = argv.includes("--no-save");
+const noBuild = argv.includes("--no-build");
 // --full: a second picture of each cell, the screen made as tall as the applet, so what is under the fold is seen too
 const full = argv.includes("--full");
 const name = argv.find((a) => !a.startsWith("--")) ?? die("Usage: npx vite-node bench/craft/run.ts <name> [--shots <dir>] [--cells theme:viewport,…] [--no-save]");
@@ -65,9 +66,11 @@ const vaultOf = (page: Page): VaultRead => ({
 const freePort = () => new Promise<number>((ok, no) => { const s = createServer(); s.once("error", no); s.listen(0, "127.0.0.1", () => { const a = s.address(); s.close(() => ok(typeof a === "object" && a ? a.port : 0)); }); });
 
 async function main() {
-  if (!existsSync(join(ROOT, "dist-bench/index.html"))) {
+  // built fresh each run (a few seconds), so a changed kit is never judged by an old page; --no-build when it can't
+  // have changed (several runs at once would race over dist-bench/)
+  if (!noBuild || !existsSync(join(ROOT, "dist-bench/index.html"))) {
     const b = spawnSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "-c", CONFIG, "--logLevel", "error"], { cwd: ROOT, env: { ...process.env, NODE_ENV: "production" }, stdio: ["ignore", "ignore", "inherit"] });
-    if (b.status !== 0) die("The bench page didn't build: run `npm run bench -- applets/starter.tsx` once");
+    if (b.status !== 0) die("The bench page didn't build (vite build -c vite.bench.config.ts)");
   }
   const port = await freePort();
   const server = await preview({ configFile: CONFIG, logLevel: "error", preview: { port, strictPort: true, host: "127.0.0.1" } });

@@ -43,7 +43,19 @@ const scenario: Scenario = {
       if (r.fields.amount !== 23.75 || r.fields.category !== "Groceries" || r.fields.date !== ymd(new Date())) throw new Error(`its fields are ${JSON.stringify(r.fields)}`);
       return r;
     }, "the new spend");
+    // the same spend again in the same minute: a second record, not "Not added" (its name is taken)
+    await frame.getByRole("button", { name: "Add a spend" }).first().click();
+    await add.getByLabel("Amount (USD)").fill("23.75");
+    await add.getByLabel("What for").fill("Bakery run");
+    await add.getByRole("radio", { name: "Groceries" }).or(add.getByRole("button", { name: "Groceries" })).or(add.getByRole("checkbox", { name: "Groceries" })).first().click();
+    await add.getByRole("button", { name: "Add the spend" }).click();
+    const twice = await until(async () => {
+      const rs = (await vault.list("Budget/Spends/")).filter((x) => x.fields.what === "Bakery run");
+      if (rs.length !== 2) throw new Error(`${rs.length} spends named Bakery run, not 2`);
+      return rs;
+    }, "the same spend again");
     said.push(`created ${made.path} (23.75, Groceries, today)`);
+    said.push(`created it again in the same minute: ${twice.map((r) => r.path).join(", ")}`);
 
     // change the month's budget, then a category's limit, in the plan's drawer
     const before = await vault.get("Budget/Plan");

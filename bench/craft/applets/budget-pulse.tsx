@@ -145,7 +145,13 @@ export default function BudgetPulse() {
     const date = when.ymd();
     const what = cleanName(s.what) || s.category;
     try {
-      const made: Rec = await vault.createRecord({ path: `${SPENDS}${when.stamp(Date.now())} ${what}`, body: "", types: ["spend"], fields: { date, amount: s.amount, category: s.category, what } });
+      // the same spend twice in a minute has the same name: the second is "… (2)", as a copy of a file is
+      const base = `${SPENDS}${when.stamp(Date.now())} ${what}`;
+      let made: Rec | null = null;
+      for (let n = 1; !made; n++) {
+        try { made = await vault.createRecord({ path: n === 1 ? base : `${base} (${n})`, body: "", types: ["spend"], fields: { date, amount: s.amount, category: s.category, what } }); }
+        catch (e) { if ((e as { status?: number })?.status !== 409 || n >= 5) throw e; }
+      }
       setSpends((all) => [...(all ?? []), { id: made.id, date, amount: s.amount, category: s.category, what }]);
       toast(`Added ${money(s.amount)} for ${what}.`);
       return true;

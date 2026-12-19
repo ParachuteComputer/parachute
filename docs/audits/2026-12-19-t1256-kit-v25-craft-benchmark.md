@@ -67,7 +67,7 @@ Pictures (desktop Light and Dark, phone Daylight full height, after the fix roun
 | | Kit v2.3 baseline (`9v2gvvkj`) | Kit v2.5 (this run) |
 |---|---|---|
 | Charts | Hand-drawn SVG in four of five, 150–250 lines each (axes, gridlines, legends); Reading Shelf's month strip the weakest thing on any screen | None hand-drawn. `Trend`, `Bars` (with `target` and `limit`), `Ring`, `Spark`, `Meter` with `limit`, `Month`, `Days`. The only SVG left is Reading Shelf's covers, which no part draws |
-| Saves on the bench | None could be seen to land: the fake vault sent no `updatedAt`, so `if_updated_at` was always wrong | Every applet creates and updates for real (12 saves across the five, each read back): create, `updateRecord` with `if_updated_at`, and a second update on the version the first returned |
+| Saves on the bench | None could be seen to land: the fake vault sent no `updatedAt`, so `if_updated_at` was always wrong | Every applet creates and updates for real (13 saves across the five, each read back): create, `updateRecord` with `if_updated_at`, and a second update on the version the first returned |
 | Openings | All five the same: kicker, display title, four white `StatGrid` tiles | A `Lead` in all five, a `StatGrid` in two. The opening varies in what it holds (the next event, a goal, a spend against pace, a board's progress), but it is one tinted card every time: the second judge's top repeated complaint |
 | Layout | Every agent hand-wrote a 2:1 or 3-column grid; one hit sideways scroll from a `Table` in a grid | `pa-cols`, `pa-aside`, `Page wide`, `Board`: no applet wrote a grid of its own; no sideways scroll in any cell |
 | Strict check | Clean for three of five (raw `<button>` cards, a `<ul>` grid, own sizes) | Clean for five of five; `Card onPress` and `Board` replaced the hand-made cards |
@@ -152,6 +152,19 @@ These recur across applets, so a builder can't fix them; they are the next craft
    a second, full-height picture per cell (the screen made as tall as the applet).
 5. **Editing an applet under `bench/` rebuilds the bench page** on the next `npm run bench` (it watches the whole
    folder). With several builders at once that races; `--no-build` avoids it.
+
+## Known limits of the five applets
+
+A code review after the build found these; the first three were fixed, the rest are left as they are benchmark applets:
+
+- Fixed: Budget Pulse lost a second identical spend added in the same minute (its path was taken); it is now "… (2)",
+  and the craft run adds the same spend twice (red before the fix, green after). Habit Rhythm retried a create of
+  today's energy forever when another device had logged it; it now changes that record. Project Board's drawer could
+  show the note of a card tapped earlier when its read came back last.
+- Left: Morning Dashboard reads at most 500 calendar and task records (the newest changed), with no server-side date
+  filter, which the bench's vault couldn't answer anyway (see the bench gaps). Four of the five declare `opens` (for
+  the types they create) but don't act on `onOpen`, so a note tapped elsewhere opens the applet, not that note. A fast
+  double tap on a habit can tick it twice.
 
 ## What would close the gap next (in order)
 

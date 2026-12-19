@@ -86,7 +86,7 @@ export default function MorningDashboard() {
   const isNow = (e: Event) => ms(e.start) <= now && endOf(e) > now;
 
   const all = tasks ?? [];
-  const late = all.filter((t) => !t.done && t.due !== null && t.due < today);
+  const late = all.filter((t) => !t.done && t.due !== null && t.due < today).sort((a, b) => (a.due! < b.due! ? -1 : a.due! > b.due! ? 1 : 0));
   // what is for today: late and due today, open first (late at the head), then what was done today
   const rank = (t: Task) => (t.done ? 2 : t.due !== null && t.due < today ? 0 : 1);
   const nowList = all

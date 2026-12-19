@@ -4,7 +4,8 @@ import { until, ymd, type Scenario } from "../scenario.ts";
 const scenario: Scenario = {
   seed: (now) => {
     const y = now.getFullYear();
-    const inMonth = (m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    // a day this year, never after yesterday (run in February, the books "finished" later are finished yesterday)
+    const inMonth = (m: number, d: number) => { const day = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`; return day < ymd(now) ? day : ymd(now, -1); };
     const books = [
       { title: "The Overstory", author: "Richard Powers", shelf: "reading", pages: 502, page: 212, started: ymd(now, -20), genre: "Fiction" },
       { title: "Piranesi", author: "Susanna Clarke", shelf: "reading", pages: 272, page: 40, started: ymd(now, -4), genre: "Fiction" },

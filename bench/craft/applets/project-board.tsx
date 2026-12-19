@@ -72,14 +72,19 @@ export default function ProjectBoard() {
     }
   };
 
+  // the card asked last: a slower read of one tapped before it never takes its place
+  const opening = useRef<string | null>(null);
   const openCard = async (id: string) => {
+    opening.current = id;
     setOpenId(id);
     setDetail(null);
     try {
       const r: Rec | null = await vault.getRecord(id);
+      if (opening.current !== id) return;
       if (r) setDetail(r);
       else { setOpenId(null); toast("That card is gone.", { error: true }); }
     } catch (e) {
+      if (opening.current !== id) return;
       setOpenId(null);
       toast(`Couldn't open the card: ${errText(e)}`, { error: true });
     }
