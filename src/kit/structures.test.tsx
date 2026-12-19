@@ -92,6 +92,26 @@ describe("Trend", () => {
     const xs = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
     expect(xs).toEqual([0, 50, 100]);
   });
+  it("a line's name and end mark sit where the line stops, not at the point given last", () => {
+    // given last is x 2 at the middle height; the line stops at x 3, at the top
+    const { container } = render(<Trend label="Out of order" series={[{ name: "Rain", points: [{ x: 3, y: 10 }, { x: 1, y: 0 }, { x: 2, y: 5 }] }]} />);
+    const end = container.querySelector<HTMLElement>(".pa-trend-end")!;
+    const name = container.querySelector<HTMLElement>(".pa-trend-name")!;
+    expect(end.style.left).toBe("100%");
+    expect(parseFloat(end.style.top)).toBe(4);
+    expect(parseFloat(name.style.top), "the name beside the line's end").toBe(4);
+    expect(name.querySelector(".pa-trend-key"), "at its line's end, so no second mark").toBeNull();
+  });
+  it("words on x: a series that starts later lines up with the others, and the table's rows keep that order", () => {
+    const { container } = render(<Trend label="Steps" table series={[
+      { name: "Me", points: [{ x: "Wed", y: 3 }, { x: "Thu", y: 4 }, { x: "Fri", y: 5 }] },
+      { name: "You", points: [{ x: "Mon", y: 1 }, { x: "Tue", y: 2 }, { x: "Wed", y: 3 }, { x: "Thu", y: 2 }, { x: "Fri", y: 1 }] },
+    ]} />);
+    expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Fri"]);
+    const first = container.querySelector(".pa-trend-line")!.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0]));
+    expect(first, "Me starts halfway, at Wed").toEqual([50, 75, 100]);
+    expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri"]);
+  });
   it("a target is a dashed line across, named under it, and in the table's foot", () => {
     const { container } = render(<Trend label="Sleep" table target={{ value: 8, label: "Goal: 8 hours" }} series={two} />);
     expect(container.querySelector(".pa-trend-target")).toBeTruthy();
@@ -162,6 +182,44 @@ describe("Board", () => {
     expect(within(columnOf("Done")).getByText("Sow kale")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move Sow kale" }));
   });
+  it("a move its applet makes later still takes the focus with the card; one that never lands takes nothing", async () => {
+    let land: () => void = () => {};
+    function Later() {
+      const [cols, setCols] = useState(start);
+      return <><Board label="Garden jobs" columns={cols} onMove={(item, to) => {
+        // the applet saves first, and moves the card when the save is done
+        land = () => setCols((cs) => { const it = cs.flatMap((c) => c.items).find((i) => i.key === item)!; return cs.map((c) => ({ ...c, items: c.key === to ? [...c.items, it] : c.items.filter((i) => i.key !== item) })); });
+      }} /><button type="button">Elsewhere</button></>;
+    }
+    render(<Later />);
+    const move = screen.getByRole("button", { name: "Move Order rye" });
+    act(() => move.focus());
+    act(() => { fireEvent.keyDown(move, { key: "ArrowRight", shiftKey: true }); });
+    // drawn again, still in its old column: the focus waits on it
+    expect(document.activeElement).toBe(move);
+    await act(async () => { land(); });
+    expect(within(columnOf("Doing")).getByText("Order rye")).toBeTruthy();
+    expect(document.activeElement, "the focus followed the card when it landed").toBe(screen.getByRole("button", { name: "Move Order rye" }));
+    // a move that is slow to land, while the person has gone on to something else: the focus stays where they put it
+    act(() => { fireEvent.keyDown(document.activeElement!, { key: "ArrowRight", shiftKey: true }); });
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    await act(async () => { land(); });
+    expect(within(columnOf("Done")).getByText("Order rye")).toBeTruthy();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+  it("the same words twice are told twice", () => {
+    const { container } = render(<Live />);
+    const move = screen.getByRole("button", { name: "Move Order rye" });
+    move.focus();
+    fireEvent.keyDown(move, { key: "ArrowLeft", shiftKey: true });
+    const live = container.querySelector('[aria-live="polite"]')!;
+    const once = live.textContent;
+    expect(once).toBe("Order rye is in the first column.");
+    fireEvent.keyDown(move, { key: "ArrowLeft", shiftKey: true });
+    expect(live.textContent!.trim()).toBe(once);
+    expect(live.textContent, "changed, so the live region speaks again").not.toBe(once);
+  });
   it("a card with onPress is one button named by its title, the Move button apart from it", () => {
     const open = vi.fn();
     render(<Board label="Jobs" onMove={() => {}} columns={[{ key: "a", title: "A", items: [{ key: "x", title: "Hall signage", onPress: open }] }, { key: "b", title: "B", items: [] }]} />);
@@ -200,6 +258,17 @@ describe("Timeline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fixed the gate" }));
     expect(open).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Read" })).toBeNull();
+  });
+  it("a day given twice, apart, is two headings: the items are never moved out of the order given", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 19, 15, 0));
+    render(<Timeline label="Mixed" items={[
+      { key: "a", at: new Date(2026, 11, 19, 9), title: "One" },
+      { key: "b", at: new Date(2026, 11, 18, 9), title: "Two" },
+      { key: "c", at: new Date(2026, 11, 19, 8), title: "Three" },
+    ]} />);
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday", "Today"]);
+    expect([...document.querySelectorAll(".pa-timeline-title")].map((t) => t.textContent)).toEqual(["One", "Two", "Three"]);
   });
 });
 
@@ -275,6 +344,24 @@ describe("Month", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next month" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     expect(onMonth.mock.calls).toEqual([["2027-01"], ["2026-11"]]);
+  });
+  it("a month its applet draws later takes the focus to the day walked to; one it never draws leaves no focus waiting", () => {
+    const onMonth = vi.fn();
+    const { container, rerender } = render(<Month label="Plans" month="2026-12" onMonth={onMonth} onSelect={() => {}} />);
+    focusOn(container.querySelector('[data-day="2026-12-31"]'));
+    key("ArrowRight");
+    expect(onMonth).toHaveBeenLastCalledWith("2027-01");
+    expect(focused(), "still December until the applet draws January").toBe("2026-12-31");
+    act(() => rerender(<Month label="Plans" month="2027-01" onMonth={onMonth} onSelect={() => {}} />));
+    expect(focused()).toBe("2027-01-01");
+    // asked again, never drawn; then the person turns the month with its button: the focus stays on the button
+    key("ArrowLeft");
+    expect(onMonth).toHaveBeenLastCalledWith("2026-12");
+    const back = screen.getByRole("button", { name: "Previous month" });
+    act(() => back.focus());
+    fireEvent.click(back);
+    act(() => rerender(<Month label="Plans" month="2026-12" onMonth={onMonth} onSelect={() => {}} />));
+    expect(document.activeElement).toBe(back);
   });
   it("without onSelect a day is no button, and a month it can't read is this one", () => {
     vi.useFakeTimers({ toFake: ["Date"] });

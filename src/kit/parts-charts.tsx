@@ -138,9 +138,23 @@ export function Trend({ series, label, area, format, table, target }: {
   const id = useId();
   const say = (n: number) => (format ? format(n) : String(Math.round(n * 100) / 100));
   const lines = series.slice(0, 4).map((s) => ({ ...s, points: (s.points ?? []).filter((p) => finite(p?.y) && (typeof p.x === "string" || finite(p.x))) }));
-  // the x axis: numbers on a scale when every x is a number; else each x in the order it first comes
+  // the x axis: numbers on a scale when every x is a number; else the series' orders merged, each new x placed
+  // after the one before it in its own series (so a series that starts later still lines up with the others)
   const xs: (string | number)[] = [];
-  for (const s of lines) for (const p of s.points) if (!xs.includes(p.x)) xs.push(p.x);
+  for (const s of lines) {
+    let prev = -1;
+    const waiting: (string | number)[] = [];
+    for (const p of s.points) {
+      const at = xs.indexOf(p.x);
+      if (at >= 0) {
+        // x this series had before any it shares go just ahead of the first shared one
+        if (waiting.length) { xs.splice(at, 0, ...waiting); prev = at + waiting.length; waiting.length = 0; }
+        else prev = at;
+      } else if (prev >= 0) xs.splice(++prev, 0, p.x);
+      else if (!waiting.includes(p.x)) waiting.push(p.x);
+    }
+    xs.push(...waiting);
+  }
   const numeric = xs.length > 0 && xs.every((x) => typeof x === "number");
   if (numeric) xs.sort((a, b) => (a as number) - (b as number));
   const x0 = numeric ? (xs[0] as number) : 0, x1 = numeric ? (xs[xs.length - 1] as number) : Math.max(0, xs.length - 1);
@@ -154,15 +168,18 @@ export function Trend({ series, label, area, format, table, target }: {
   // y as a share of the plot's height from its top, with a little room at each end so a line never runs on the edge
   const yAt = (y: number) => (hi === lo ? 50 : 4 + (1 - (y - lo) / (hi - lo)) * 92);
   const W = 100, H = 100;
+  // each series' points left to right, and its end: where its line stops, whatever order the points came in
+  const sorted = lines.map((s) => [...s.points].sort((a, b) => xAt(a.x) - xAt(b.x)));
+  const lastOf = (i: number) => sorted[i][sorted[i].length - 1];
   // each series' name at the height its line ends, moved apart where two would meet
-  const ends = lines.map((s, i) => ({ i, y: s.points.length ? yAt(s.points[s.points.length - 1].y) : null })).filter((e): e is { i: number; y: number } => e.y !== null).sort((a, b) => a.y - b.y);
+  const ends = lines.map((s, i) => ({ i, y: s.points.length ? yAt(lastOf(i).y) : null })).filter((e): e is { i: number; y: number } => e.y !== null).sort((a, b) => a.y - b.y);
   for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < NAME_GAP) ends[k].y = ends[k - 1].y + NAME_GAP;
   const over = ends.length ? ends[ends.length - 1].y - 100 : 0;
   if (over > 0) for (const e of ends) e.y -= over;
   for (let k = ends.length - 2; k >= 0; k--) if (ends[k + 1].y - ends[k].y < NAME_GAP) ends[k].y = ends[k + 1].y - NAME_GAP;
   const nameY = new Map(ends.map((e) => [e.i, e.y]));
   // a name moved off its line's end carries that line's mark, so it is still matched to its line without hue
-  const lineEndY = new Map(lines.map((s, i) => [i, s.points.length ? yAt(s.points[s.points.length - 1].y) : null] as const));
+  const lineEndY = new Map(lines.map((s, i) => [i, s.points.length ? yAt(lastOf(i).y) : null] as const));
   const has = ys.length > 0;
   const longest = Math.max(4, ...lines.map((s) => Math.min(16, s.name.length)));
   const xName = (x: string | number) => String(x);
@@ -179,7 +196,7 @@ export function Trend({ series, label, area, format, table, target }: {
             {tgt !== null && <line className="pa-trend-target" x1="0" x2={W} y1={yAt(tgt)} y2={yAt(tgt)} vectorEffect="non-scaling-stroke" />}
             {lines.map((s, i) => {
               if (s.points.length < 2) return null;
-              const pts = [...s.points].sort((a, b) => xAt(a.x) - xAt(b.x)).map((p) => `${xAt(p.x).toFixed(2)},${yAt(p.y).toFixed(2)}`);
+              const pts = sorted[i].map((p) => `${xAt(p.x).toFixed(2)},${yAt(p.y).toFixed(2)}`);
               return (
                 <g key={i} className={seriesCls("pa-trend-series", i, s.tone)}>
                   {area && <polygon className="pa-trend-fill" points={`${pts[0].split(",")[0]},${H} ${pts.join(" ")} ${pts[pts.length - 1].split(",")[0]},${H}`} />}
@@ -191,7 +208,7 @@ export function Trend({ series, label, area, format, table, target }: {
           {/* each series' end, a shape of its own, drawn in HTML so it stays its shape however the plot is stretched */}
           {lines.map((s, i) => {
             if (!s.points.length) return null;
-            const last = [...s.points].sort((a, b) => xAt(a.x) - xAt(b.x))[s.points.length - 1];
+            const last = lastOf(i);
             return <span key={i} className={`${seriesCls("pa-trend-end", i, s.tone)} pa-trend-${SHAPE[i]}`} aria-hidden="true" style={{ left: `${xAt(last.x)}%`, top: `${yAt(last.y)}%` }} />;
           })}
           {!has && <p className="pa-trend-none">Nothing to show yet</p>}
@@ -215,8 +232,8 @@ export function Trend({ series, label, area, format, table, target }: {
         <div className="pa-unseen"><table id={`${id}-t`}>
           <caption>{label}</caption>
           <thead><tr><td />{lines.map((s, i) => <th scope="col" key={i}>{s.name}</th>)}</tr></thead>
-          <tbody>{xs.map((x) => (
-            <tr key={String(x)}><th scope="row">{xName(x)}</th>{lines.map((s, i) => { const p = s.points.find((q) => q.x === x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
+          <tbody>{xs.map((x, k) => (
+            <tr key={k}><th scope="row">{xName(x)}</th>{lines.map((s, i) => { const p = s.points.find((q) => q.x === x); return <td key={i}>{p ? say(p.y) : ""}</td>; })}</tr>
           ))}</tbody>
           {tgt !== null && <tfoot><tr><th scope="row">{target!.label}</th><td colSpan={Math.max(1, lines.length)}>{say(tgt)}</td></tr></tfoot>}
         </table></div>

@@ -113,40 +113,53 @@ export function Board({ label, columns, onMove }: { label: string; columns: read
   const root = useRef<HTMLElement | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [said, setSaid] = useState("");
-  // the card just moved: drawn again in its new column, it takes the focus back (on the same control it had)
-  const refocus = useRef<{ key: string; move: boolean } | null>(null);
+  // (the same words twice are told twice: a space that can't be seen makes them new to the live region)
+  const say = (t: string) => setSaid((was) => (was === t ? `${t}\u00a0` : t));
+  // the card just moved: drawn again in its new column, it takes the focus back (on the same control it had). It
+  // waits while the card is still in its old column (`onMove` may answer later), and is dropped once the card is
+  // anywhere else or gone, or the focus has gone on to something else.
+  const refocus = useRef<{ key: string; move: boolean; from: string; to: string; had: Element | null } | null>(null);
   useEffect(() => {
     const want = refocus.current;
     if (!want || !root.current) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== want.had && !root.current.contains(a)) { refocus.current = null; return; }
     const card = [...root.current.querySelectorAll<HTMLElement>("[data-pa-item]")].find((el) => el.dataset.paItem === want.key);
-    if (!card) return;
+    const col = card?.closest<HTMLElement>("[data-pa-col]")?.dataset.paCol;
+    if (col === want.from) return;
     refocus.current = null;
+    if (!card || col !== want.to) return;
     const to = (want.move ? card.querySelector<HTMLElement>(".pa-board-move") : null) ?? card.querySelector<HTMLElement>(".pa-board-hit, .pa-board-move");
     to?.focus({ preventScroll: true });
     card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
+  const focusMoved = (e: { target: EventTarget }) => {
+    const want = refocus.current, el = e.target as HTMLElement;
+    if (want && el !== want.had && el.closest?.("[data-pa-item]")?.getAttribute("data-pa-item") !== want.key) refocus.current = null;
+  };
   const where = (item: string) => columns.findIndex((c) => c.items.some((i) => i.key === item));
   const move = (item: BoardItem, to: BoardColumn, viaMoveButton: boolean) => {
-    if (!onMove) return;
-    refocus.current = { key: item.key, move: viaMoveButton };
+    const from = columns[where(item.key)];
+    if (!onMove || !from) return;
+    refocus.current = { key: item.key, move: viaMoveButton, from: from.key, to: to.key, had: document.activeElement };
     onMove(item.key, to.key);
-    setSaid(`Moved ${words(item.title, "the card")} to ${words(to.title, to.key)}.`);
+    say(`Moved ${words(item.title, "the card")} to ${words(to.title, to.key)}.`);
   };
   const keys = (e: KeyboardEvent, item: BoardItem) => {
     if (!onMove || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
     const from = where(item.key), to = from + (e.key === "ArrowRight" ? 1 : -1);
     e.preventDefault();
-    if (from < 0 || to < 0 || to >= columns.length) { setSaid(`${words(item.title, "The card")} is in the ${to < 0 ? "first" : "last"} column.`); return; }
+    if (from < 0 || to < 0 || to >= columns.length) { say(`${words(item.title, "The card")} is in the ${to < 0 ? "first" : "last"} column.`); return; }
     move(item, columns[to], (e.target as HTMLElement).classList.contains("pa-board-move"));
   };
   const canMove = !!onMove && columns.length > 1;
   const open = moving === null ? null : columns.flatMap((c) => c.items).find((i) => i.key === moving) ?? null;
   const openAt = open ? where(open.key) : -1;
   return (
-    <section className="pa-board" aria-label={label} ref={root}>
+    <section className="pa-board" aria-label={label} ref={root} onFocusCapture={focusMoved}>
       <div className="pa-board-cols">
         {columns.map((c, ci) => (
-          <section key={c.key} className={toned("pa-board-col", c.tone)} aria-labelledby={`${id}-c${ci}`}>
+          <section key={c.key} className={toned("pa-board-col", c.tone)} aria-labelledby={`${id}-c${ci}`} data-pa-col={c.key}>
             <div className="pa-board-head">
               <h3 className="pa-board-title" id={`${id}-c${ci}`}>{c.title}</h3>
               <span className="pa-board-count">{c.items.length}</span>
@@ -199,16 +212,17 @@ const dateOnly = (t: unknown) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.
  *  is `{ key, at, title, meta?, icon?, tone?, body?, onPress? }`; its time is written beside its title (none for a date
  *  alone); `onPress` makes the whole item one button. In Daylight the marks are ink outlines on paper (level 25). */
 export function Timeline({ label, items }: { label: string; items: readonly TimelineItem[] }) {
-  const groups = new Map<string, TimelineItem[]>();
+  // a heading wherever the day changes, so items given out of order are never moved under another day's heading
+  const groups: [string, TimelineItem[]][] = [];
   for (const it of items) {
     const d = when.day(it.at) || "No date";
-    const g = groups.get(d);
-    if (g) g.push(it); else groups.set(d, [it]);
+    const g = groups[groups.length - 1];
+    if (g && g[0] === d) g[1].push(it); else groups.push([d, [it]]);
   }
   return (
     <section className="pa-timeline" aria-label={label}>
-      {[...groups].map(([day, list]) => (
-        <div className="pa-timeline-group" key={day}>
+      {groups.map(([day, list], gi) => (
+        <div className="pa-timeline-group" key={gi}>
           <h3 className="pa-timeline-day">{day}</h3>
           <ol className="pa-timeline-items">
             {list.map((it) => {
@@ -266,18 +280,23 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
   const [focus, setFocus] = useState<string | null>(null);
   const here = inHere(focus ?? undefined) || inHere(selected) || inHere(today) || 1;
   const grid = useRef<HTMLDivElement | null>(null);
-  const wantFocus = useRef(false);
+  // the day a key walked to takes the focus once it is drawn; one in another month waits while this month is still
+  // drawn (`onMonth` may answer later), and is dropped once some other month is drawn or the focus has gone elsewhere
+  const wantFocus = useRef<{ from: string; to: string; day: string } | null>(null);
   useEffect(() => {
-    // (a key that walked into another month waits for that month to be drawn)
-    if (!wantFocus.current || !inHere(focus ?? undefined)) return;
-    const el = grid.current?.querySelector<HTMLElement>(`[data-day="${dayOf(here)}"]`);
-    if (el) { wantFocus.current = false; el.focus(); }
+    const want = wantFocus.current;
+    if (!want) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && !grid.current?.contains(a)) { wantFocus.current = null; return; }
+    if (prefix !== want.to) { if (prefix !== want.from) wantFocus.current = null; return; }
+    wantFocus.current = null;
+    grid.current?.querySelector<HTMLElement>(`[data-day="${want.day}"]`)?.focus();
   });
   const go = (d: Date) => {
     const there = monthOf(d.getFullYear(), d.getMonth());
     const day = `${there}-${pad2(d.getDate())}`;
     if (there !== prefix) { if (!onMonth) return; onMonth(there); }
-    wantFocus.current = true;
+    wantFocus.current = { from: prefix, to: there, day };
     setFocus(day);
   };
   const keys = (e: KeyboardEvent) => {
@@ -303,8 +322,8 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
         <h3 className="pa-month-title" id={`${id}-t`}>{title}</h3>
         {onMonth && (
           <div className="pa-month-nav">
-            <button type="button" className="pa-month-go" aria-label="Previous month" onClick={() => onMonth(monthOf(y, mo, -1))}><Icon name="chevron-left" size={18} /></button>
-            <button type="button" className="pa-month-go" aria-label="Next month" onClick={() => onMonth(monthOf(y, mo, 1))}><Icon name="chevron-right" size={18} /></button>
+            <button type="button" className="pa-month-go" aria-label="Previous month" onClick={() => { wantFocus.current = null; onMonth(monthOf(y, mo, -1)); }}><Icon name="chevron-left" size={18} /></button>
+            <button type="button" className="pa-month-go" aria-label="Next month" onClick={() => { wantFocus.current = null; onMonth(monthOf(y, mo, 1)); }}><Icon name="chevron-right" size={18} /></button>
           </div>
         )}
       </div>
