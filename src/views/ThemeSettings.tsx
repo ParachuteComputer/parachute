@@ -229,12 +229,15 @@ export default function ThemeSettings() {
   };
 
   // (Daylight keeps the corners and the density: they show on it)
-  const showsHere = (line: string, setup?: SetupHolds, daylightKeeps = false) => (drawnDaylight && !daylightKeeps ? `${line} ${DAYLIGHT_HOLDS}`
-    : builtIn ? line
+  // (said: the line said after a change, which a screen reader announces, says where it shows under Built-in look here
+  // too; the notes leave that to the line at the top)
+  const showsHere = (line: string, setup?: SetupHolds, daylightKeeps = false, said = false) => (drawnDaylight && !daylightKeeps ? `${line} ${DAYLIGHT_HOLDS}`
+    : previewDaylight && !daylightKeeps ? `${line} Your look is on Daylight, so it shows in neither the screen nor the preview.`
+    : builtIn ? (said ? `${line} It shows in the preview.` : line)
     : setup ? `${line} Your setup${t.bundleName ? ` ${t.bundleName}` : ""} sets ${setup.sets}, so ${setup.shows} in the preview and outside the setup.`
     : line);
-  const here = (line: string, k?: Parameters<typeof setupHolds>[0]) => showsHere(line, k && setupHolds(k), k === "corners" || k === "density");
-  commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`, "accent"), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
+  const here = (line: string, k?: Parameters<typeof setupHolds>[0], said = false) => showsHere(line, k && setupHolds(k), k === "corners" || k === "density", said);
+  commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`, "accent", true), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
 
   const contrastChecks = auditContrast(ownDerived);
   const failingChecks = contrastChecks.filter((c) => !c.pass).length;
@@ -299,7 +302,7 @@ export default function ThemeSettings() {
           <h3 id="s-look" className="sr-only">Look</h3>
           <p role="status" className="look-status">
             {builtIn
-              ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it{daylight ? ", on Daylight" : ""}.</> : null}</>
+              ? <>This device draws the built-in look. {mine.from === "vault" ? <>Your own theme stays in <strong>{home?.vault}</strong>; the preview shows it{daylight ? ", on Daylight" : ""}.</> : home ? <>The preview shows your own look{daylight ? ", on Daylight" : ""}.</> : null}</>
               : t.from === "bundle"
               ? <>Styled by your active setup <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to setups without a theme.</>
               : t.from === "vault"
@@ -317,7 +320,7 @@ export default function ThemeSettings() {
             label="Look"
             disabled={busy}
             value={mine.theme.look}
-            onChange={(l) => { void act(() => setLook(l), here(`Look is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`, "look"), (n) => n.look === l)(); }}
+            onChange={(l) => { void act(() => setLook(l), here(`Look is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`, "look", true), (n) => n.look === l)(); }}
             options={[
               { value: "paper", label: "Paper", says: here(LOOK_SAYS.paper, "look") },
               { value: "ink", label: "Ink", says: here(LOOK_SAYS.ink, "look") },
@@ -328,7 +331,7 @@ export default function ThemeSettings() {
             label="Appearance"
             disabled={busy}
             value={mine.theme.scheme}
-            onChange={(s) => { void act(() => setScheme(s), here(`Appearance is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`, "scheme"), (n) => n.scheme === s)(); }}
+            onChange={(s) => { void act(() => setScheme(s), here(`Appearance is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`, "scheme", true), (n) => n.scheme === s)(); }}
             options={[
               { value: "system", label: "System", says: here(SCHEME_SAYS.system, "scheme") },
               { value: "light", label: "Light", says: here(SCHEME_SAYS.light, "scheme") },
@@ -354,7 +357,7 @@ export default function ThemeSettings() {
                     aria-label={preset.label}
                     aria-pressed={selected}
                     title={`${preset.label} — ${preset.note}`}
-                    onClick={act(() => setAccent(key), here(`Accent is ${preset.label} now.`, "accent"), (n) => n.accent === key)}
+                    onClick={act(() => setAccent(key), here(`Accent is ${preset.label} now.`, "accent", true), (n) => n.accent === key)}
                   >
                     <span className="look-swatch-dot" style={{ background: preset.hex }} />
                   </button>
@@ -378,7 +381,7 @@ export default function ThemeSettings() {
             label="Corners"
             disabled={busy}
             value={mine.theme.corners}
-            onChange={(c) => { void act(() => setCorners(c), here(`Corners are ${CORNERS_NAME[c]} now. ${CORNERS_SAYS[c]}`, "corners"), (n) => n.corners === c)(); }}
+            onChange={(c) => { void act(() => setCorners(c), here(`Corners are ${CORNERS_NAME[c]} now. ${CORNERS_SAYS[c]}`, "corners", true), (n) => n.corners === c)(); }}
             options={[
               { value: "sharp", label: "Sharp", says: here(CORNERS_SAYS.sharp, "corners") },
               { value: "soft", label: "Soft", says: here(CORNERS_SAYS.soft, "corners") },
@@ -390,7 +393,7 @@ export default function ThemeSettings() {
             label="Density"
             disabled={busy}
             value={mine.theme.density}
-            onChange={(d) => { void act(() => setDensity(d), here(`Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, "density"), (n) => n.density === d)(); }}
+            onChange={(d) => { void act(() => setDensity(d), here(`Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, "density", true), (n) => n.density === d)(); }}
             options={[
               { value: "compact", label: "Compact", says: here(DENSITY_SAYS.compact, "density") },
               { value: "regular", label: "Regular", says: here(DENSITY_SAYS.regular, "density") },
@@ -408,7 +411,7 @@ export default function ThemeSettings() {
                 // on Daylight, Still is what is drawn already: only Flowing is held there
                 m === "flowing" && still ? `Motion is ${MOTION_NAME[m]} now. ${still}`
                   : m === "still" && daylightStill ? `Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`
-                  : here(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`, "motion"),
+                  : here(`Motion is ${MOTION_NAME[m]} now. ${MOTION_SAYS[m]}`, "motion", true),
                 (n) => n.motion === m,
               )();
             }}
@@ -423,7 +426,7 @@ export default function ThemeSettings() {
             label="Depth"
             disabled={busy}
             value={depth ?? ("" as Depth)}
-            onChange={(d) => { void act(() => setMaterial("shadow", d === "soft" ? undefined : DEPTHS[d]), showsHere(`Depth is ${DEPTH_NAME[d]} now. ${DEPTH_SAYS[d]}`, setupDepth), (n) => depthOf(n.materials?.shadow) === d)(); }}
+            onChange={(d) => { void act(() => setMaterial("shadow", d === "soft" ? undefined : DEPTHS[d]), showsHere(`Depth is ${DEPTH_NAME[d]} now. ${DEPTH_SAYS[d]}`, setupDepth, false, true), (n) => depthOf(n.materials?.shadow) === d)(); }}
             options={[
               { value: "flat", label: "Flat", says: showsHere(DEPTH_SAYS.flat, setupDepth) },
               { value: "soft", label: "Soft", says: showsHere(DEPTH_SAYS.soft, setupDepth) },
@@ -436,7 +439,7 @@ export default function ThemeSettings() {
             label="Texture"
             disabled={busy}
             value={texture as TextureChoice}
-            onChange={(x) => { void act(() => setMaterial("texture", x === "none" ? undefined : x), showsHere(`Texture is ${TEXTURE_NAME[x]} now. ${TEXTURE_SAYS[x]}`, setupTexture), (n) => (n.materials?.texture ?? "none") === x)(); }}
+            onChange={(x) => { void act(() => setMaterial("texture", x === "none" ? undefined : x), showsHere(`Texture is ${TEXTURE_NAME[x]} now. ${TEXTURE_SAYS[x]}`, setupTexture, false, true), (n) => (n.materials?.texture ?? "none") === x)(); }}
             options={[
               { value: "none", label: "None", says: showsHere(TEXTURE_SAYS.none, setupTexture) },
               { value: "grain", label: "Grain", says: showsHere(TEXTURE_SAYS.grain, setupTexture) },

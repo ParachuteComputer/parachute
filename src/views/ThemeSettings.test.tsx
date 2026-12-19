@@ -132,11 +132,13 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(own.getPropertyValue("--shift")).toBe("0px");
   });
 
-  it("under Built-in look here, says once at the top that the choices show in the preview, on Daylight when the look is", async () => {
+  it("under Built-in look here, says once at the top that the choices show in the preview, and on a dial Daylight drops that it shows in neither", async () => {
     const texture = () => screen.getByRole("radiogroup", { name: "Texture" }).parentElement!.textContent ?? "";
     const top = () => document.querySelector(".look-status")!.textContent ?? "";
     seedHome(MINE);
     render(<ThemeSettings />);
+    expect(top()).not.toContain("preview");
+    expect(texture()).not.toMatch(/preview|Daylight/);
     await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Built-in look here" })); });
     expect(top()).toContain("Your own theme stays in home; the preview shows it.");
     expect(texture()).not.toMatch(/preview|Daylight/);
@@ -155,6 +157,9 @@ describe("ThemeSettings (Settings → Look)", () => {
     expect(screen.getByRole("switch", { name: "Daylight" }).getAttribute("aria-checked")).toBe("true");
     expect(top()).toContain("the preview shows it, on Daylight.");
     expect(texture()).not.toContain("This screen is on Daylight");
+    // Daylight draws no texture, so the choice shows in neither; it keeps the corners, so those show in the preview
+    expect(texture()).toContain("Your look is on Daylight, so it shows in neither the screen nor the preview.");
+    expect(screen.getByRole("radiogroup", { name: "Corners" }).parentElement!.textContent).not.toContain("neither");
   });
 
   it("with a setup open, a dial the setup's theme holds says so, naming the shadows it holds of Depth", () => {
