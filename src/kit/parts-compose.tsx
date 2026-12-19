@@ -103,11 +103,6 @@ export type BoardItem = { key: string; title: ReactNode; meta?: ReactNode; tags?
 export type BoardColumn = { key: string; title: ReactNode; tone?: Tone; items: readonly BoardItem[] };
 const MOVE_KEYS = "Shift+ArrowLeft Shift+ArrowRight";
 
-/** Stages of work as columns of cards (to do, doing, done): side by side from 960px, and on a phone each column most of
- *  the screen's width, snapping as it scrolls. A card is `{ key, title, meta?, tags?, onPress? }` (`onPress`: the whole
- *  card is one button). With `onMove(itemKey, toColumn)` each card has a Move button that opens a drawer of the
- *  columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and
- *  a screen reader hears where it went. No drag in this version. Daylight: 2px rules between the columns (level 25). */
 /** A focus waiting to be put back (after a move an applet makes later) is let go when the person points anywhere,
  *  even at words that take no focus: they have moved on. */
 function useLetGoOnPointer(want: { current: unknown }) {
@@ -118,6 +113,11 @@ function useLetGoOnPointer(want: { current: unknown }) {
   }, [want]);
 }
 
+/** Stages of work as columns of cards (to do, doing, done): side by side from 960px, and on a phone each column most of
+ *  the screen's width, snapping as it scrolls. A card is `{ key, title, meta?, tags?, onPress? }` (`onPress`: the whole
+ *  card is one button). With `onMove(itemKey, toColumn)` each card has a Move button that opens a drawer of the
+ *  columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and
+ *  a screen reader hears where it went. No drag in this version. Daylight: 2px rules between the columns (level 25). */
 export function Board({ label, columns, onMove }: { label: string; columns: readonly BoardColumn[]; onMove?: (itemKey: string, toColumn: string) => void }) {
   const id = useId();
   const root = useRef<HTMLElement | null>(null);
@@ -127,7 +127,7 @@ export function Board({ label, columns, onMove }: { label: string; columns: read
   const say = (t: string) => setSaid((was) => (was === t ? `${t}\u00a0` : t));
   // the card just moved: drawn again wherever it lands, it takes the focus back (on the same control it had). It
   // waits while the card is still in its old column (`onMove` may answer later), and is let go once the card is gone,
-  // or the person has gone on to something else (another control, or a click anywhere).
+  // or the person has gone on to something else (the focus off the control they moved it from, or a click anywhere).
   const refocus = useRef<{ key: string; move: boolean; from: string; had: Element | null } | null>(null);
   useLetGoOnPointer(refocus);
   useEffect(() => {
@@ -148,6 +148,11 @@ export function Board({ label, columns, onMove }: { label: string; columns: read
     const want = refocus.current, el = e.target as HTMLElement;
     if (want && el !== want.had && el.closest?.("[data-pa-item]")?.getAttribute("data-pa-item") !== want.key) refocus.current = null;
   };
+  // (and the focus gone out of the board altogether: no focus event reaches it, only this)
+  const focusLeft = (e: { relatedTarget: EventTarget | null }) => {
+    const want = refocus.current, to = e.relatedTarget as Node | null;
+    if (want && to && to !== want.had && !root.current?.contains(to)) refocus.current = null;
+  };
   const where = (item: string) => columns.findIndex((c) => c.items.some((i) => i.key === item));
   const move = (item: BoardItem, to: BoardColumn, viaMoveButton: boolean) => {
     const from = columns[where(item.key)];
@@ -167,7 +172,7 @@ export function Board({ label, columns, onMove }: { label: string; columns: read
   const open = moving === null ? null : columns.flatMap((c) => c.items).find((i) => i.key === moving) ?? null;
   const openAt = open ? where(open.key) : -1;
   return (
-    <section className="pa-board" aria-label={label} ref={root} onFocusCapture={focusMoved}>
+    <section className="pa-board" aria-label={label} ref={root} onFocusCapture={focusMoved} onBlurCapture={focusLeft}>
       <div className="pa-board-cols">
         {columns.map((c, ci) => (
           <section key={c.key} className={toned("pa-board-col", c.tone)} aria-labelledby={`${id}-c${ci}`} data-pa-col={c.key}>
@@ -224,16 +229,17 @@ const dateOnly = (t: unknown) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.
  *  alone); `onPress` makes the whole item one button. In Daylight the marks are ink outlines on paper (level 25). */
 export function Timeline({ label, items }: { label: string; items: readonly TimelineItem[] }) {
   // a heading wherever the day changes, so items given out of order are never moved under another day's heading;
-  // each group known by its day (and which time that day comes), so a new day at the top redraws no other
-  const groups: { day: string; key: string; list: TimelineItem[] }[] = [];
+  // each group known by its date (and which time that date comes), not its heading's word, so a new day at the top,
+  // even past midnight, redraws no other
+  const groups: { date: string; day: string; key: string; list: TimelineItem[] }[] = [];
   const seen = new Map<string, number>();
   for (const it of items) {
-    const day = when.day(it.at) || "No date";
+    const date = when.ymd(it.at);
     const g = groups[groups.length - 1];
-    if (g && g.day === day) { g.list.push(it); continue; }
-    const n = seen.get(day) ?? 0;
-    seen.set(day, n + 1);
-    groups.push({ day, key: `${day}#${n}`, list: [it] });
+    if (g && g.date === date) { g.list.push(it); continue; }
+    const n = seen.get(date) ?? 0;
+    seen.set(date, n + 1);
+    groups.push({ date, day: when.day(it.at) || "No date", key: `${date || "none"}#${n}`, list: [it] });
   }
   return (
     <section className="pa-timeline" aria-label={label}>
@@ -347,8 +353,8 @@ export function Month({ month, counts, marks, selected, onSelect, onMonth, label
         <h3 className="pa-month-title" id={`${id}-t`}>{title}</h3>
         {onMonth && (
           <div className="pa-month-nav">
-            <button type="button" className="pa-month-go" aria-label="Previous month" onClick={() => onMonth(monthOf(y, mo, -1))}><Icon name="chevron-left" size={18} /></button>
-            <button type="button" className="pa-month-go" aria-label="Next month" onClick={() => onMonth(monthOf(y, mo, 1))}><Icon name="chevron-right" size={18} /></button>
+            <button type="button" className="pa-month-go" aria-label="Previous month" onClick={() => { wantFocus.current = null; onMonth(monthOf(y, mo, -1)); }}><Icon name="chevron-left" size={18} /></button>
+            <button type="button" className="pa-month-go" aria-label="Next month" onClick={() => { wantFocus.current = null; onMonth(monthOf(y, mo, 1)); }}><Icon name="chevron-right" size={18} /></button>
           </div>
         )}
       </div>

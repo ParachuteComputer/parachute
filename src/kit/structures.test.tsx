@@ -112,10 +112,10 @@ describe("Trend", () => {
     expect(first, "Me starts halfway, at Wed").toEqual([50, 75, 100]);
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri"]);
   });
-  it("words on x: a series that reaches further back starts the axis", () => {
+  it("words on x: a series that fills another's gap puts its x in the gap", () => {
     const { container } = render(<Trend label="Steps" table series={[
-      { name: "Me", points: [{ x: "Tue", y: 3 }, { x: "Wed", y: 4 }] },
-      { name: "You", points: [{ x: "Mon", y: 1 }, { x: "Wed", y: 3 }] },
+      { name: "Me", points: [{ x: "Mon", y: 3 }, { x: "Wed", y: 4 }] },
+      { name: "You", points: [{ x: "Tue", y: 1 }, { x: "Wed", y: 3 }] },
     ]} />);
     expect([...container.querySelectorAll("tbody th")].map((th) => th.textContent)).toEqual(["Mon", "Tue", "Wed"]);
     expect([...container.querySelectorAll(".pa-trend-x span")].map((s) => s.textContent)).toEqual(["Mon", "Wed"]);
@@ -216,6 +216,25 @@ describe("Board", () => {
     expect(within(columnOf("Done")).getByText("Order rye")).toBeTruthy();
     expect(document.activeElement).toBe(elsewhere);
   });
+  it("a move the applet turns down leaves nothing waiting once the focus has left the card", async () => {
+    let land: () => void = () => {};
+    function Refuses() {
+      const [cols, setCols] = useState(start);
+      // (it says no to the move; later another device moves the card anyway)
+      land = () => setCols((cs) => { const it = cs.flatMap((c) => c.items).find((i) => i.key === "rye")!; return cs.map((c) => ({ ...c, items: c.key === "done" ? [...c.items, it] : c.items.filter((i) => i.key !== "rye") })); });
+      return <><Board label="Garden jobs" columns={cols} onMove={() => {}} /><button type="button">Elsewhere</button></>;
+    }
+    render(<Refuses />);
+    const move = screen.getByRole("button", { name: "Move Order rye" });
+    act(() => move.focus());
+    act(() => { fireEvent.keyDown(move, { key: "ArrowRight", shiftKey: true }); });
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    act(() => elsewhere.blur());
+    await act(async () => { land(); });
+    expect(within(columnOf("Done")).getByText("Order rye")).toBeTruthy();
+    expect(document.activeElement, "no focus pulled to a card the person didn't move").toBe(document.body);
+  });
   it("a waiting move is let go when the person clicks anywhere, even words; one the applet puts in another column still takes the focus", async () => {
     let land: (col?: string) => void = () => {};
     function Later() {
@@ -303,14 +322,16 @@ describe("Timeline", () => {
     expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday", "Today"]);
     expect([...document.querySelectorAll(".pa-timeline-title")].map((t) => t.textContent)).toEqual(["One", "Two", "Three"]);
   });
-  it("a new day at the top redraws no other: a focused item keeps its focus", () => {
+  it("a new day at the top, past midnight, redraws no other: a focused item keeps its focus", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 11, 19, 15, 0));
-    const older = { key: "b", at: new Date(2026, 11, 18, 9), title: "Fixed the gate", onPress: () => {} };
+    vi.setSystemTime(new Date(2026, 11, 19, 23, 50));
+    const older = { key: "b", at: new Date(2026, 11, 19, 23, 0), title: "Fixed the gate", onPress: () => {} };
     const { rerender } = render(<Timeline label="Log" items={[older]} />);
+    expect(screen.getByRole("heading").textContent).toBe("Today");
     const button = screen.getByRole("button", { name: "Fixed the gate" });
     act(() => button.focus());
-    rerender(<Timeline label="Log" items={[{ key: "a", at: new Date(2026, 11, 19, 9), title: "Watered" }, older]} />);
+    vi.setSystemTime(new Date(2026, 11, 20, 0, 10));
+    rerender(<Timeline label="Log" items={[{ key: "a", at: new Date(2026, 11, 20, 0, 5), title: "Watered" }, older]} />);
     expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Today", "Yesterday"]);
     expect(document.activeElement).toBe(button);
   });

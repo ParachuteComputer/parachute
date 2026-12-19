@@ -138,9 +138,10 @@ export function Trend({ series, label, area, format, table, target }: {
   const id = useId();
   const say = (n: number) => (format ? format(n) : String(Math.round(n * 100) / 100));
   const lines = series.slice(0, 4).map((s) => ({ ...s, points: (s.points ?? []).filter((p) => finite(p?.y) && (typeof p.x === "string" || finite(p.x))) }));
-  // the x axis: numbers on a scale when every x is a number; else the series' orders merged, each new x placed
-  // after the one before it in its own series (so a series that starts later still lines up with the others), and
-  // those a series has before any x already placed at the axis' start (it reaches further back)
+  // the x axis: numbers on a scale when every x is a number; else the series' orders merged: each new x placed after
+  // the one before it in its own series (so a series that starts later still lines up with the others), and those a
+  // series has before any x already placed just ahead of the first it shares (a gap filled). Words can't say more
+  // than that, so the series with the most x goes first.
   const xs: (string | number)[] = [];
   for (const s of lines) {
     let prev = -1;
@@ -148,7 +149,7 @@ export function Trend({ series, label, area, format, table, target }: {
     for (const p of s.points) {
       const at = xs.indexOf(p.x);
       if (at >= 0) {
-        if (waiting.length) { xs.unshift(...waiting); prev = xs.indexOf(p.x); waiting.length = 0; }
+        if (waiting.length) { xs.splice(at, 0, ...waiting); prev = at + waiting.length; waiting.length = 0; }
         else prev = at;
       } else if (prev >= 0) xs.splice(++prev, 0, p.x);
       else if (!waiting.includes(p.x)) waiting.push(p.x);
