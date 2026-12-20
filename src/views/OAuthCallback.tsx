@@ -10,9 +10,10 @@ import { afterSignIn, listWaiting } from "../shell/parachutes";
 import { homeVault } from "../shell/frameSource";
 import { listVaults } from "../vault/store";
 import { hostedNow } from "../vault/hosted";
-import { CLOUD } from "../vault/parachute";
+import { CLOUD, CLOUD_NAME } from "../vault/parachute";
 import { markTap } from "../open/mark";
 import { goTo } from "../vault/hubPage";
+import { openLinkOut } from "../shell/device";
 import { registerVaultForgetter } from "../vault/forget";
 
 /** The sign-ins whose return this tab took (their `state`), this session: a return page reached again (Back, after the
@@ -33,6 +34,7 @@ export default function OAuthCallback() {
   const [params] = useSearchParams();
   const nav = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const [cloudBrowser, setCloudBrowser] = useState<string | null>(null);
   const [approve, setApprove] = useState<string | null>(null);
   const [saying, setSaying] = useState("Finishing the sign-in…");
   const [back, setBack] = useState<string | null>(null);
@@ -46,16 +48,22 @@ export default function OAuthCallback() {
     once.current = true;
     const code = params.get("code"), state = params.get("state"), denied = params.get("error");
     const pending = peekPending(state);
+    const cloud = pending?.parachute.door === "cloud" || pending?.issuer === CLOUD || params.get("iss") === CLOUD || !!hostedNow()?.cloud;
+    // Cloud's own address unless the pending sign-in is to Cloud by another (https) address: never some other hub's
+    const cloudUrl = pending?.parachute.door === "cloud" && pending.parachute.hub?.startsWith("https://") ? pending.parachute.hub : CLOUD;
     // where the ask came from: the way back after a no, too
     // (with no vault held there is nowhere inside to go back to: the first screen)
     const from = listVaults().length ? pending?.back ?? null : null;
     setBack(from);
     if (denied) {
-      const cloud = pending?.parachute.door === "cloud" || pending?.issuer === CLOUD || params.get("iss") === CLOUD || !!hostedNow()?.cloud;
       dropPending();
-      setError(denied === "access_denied" ? "You said no on your Parachute. Nothing changed."
-        : denied === "invalid_scope" && cloud && inShell() ? "Parachute Cloud opens a vault shared with you in the browser for now."
-        : "Your Parachute stopped the sign-in. Nothing changed.");
+      if (denied === "invalid_scope" && cloud && inShell()) {
+        setCloudBrowser(cloudUrl);
+        setError("Parachute Cloud opens a vault shared with you in the browser for now.");
+      } else {
+        setError(denied === "access_denied" ? "You said no on your Parachute. Nothing changed."
+          : "Your Parachute stopped the sign-in. Nothing changed.");
+      }
       return;
     }
     if (!code || !state) { setError("This page needs a sign-in from your Parachute."); return; }
@@ -87,7 +95,11 @@ export default function OAuthCallback() {
       // it isn't kept in history or shared with a copied address
       try { window.history.replaceState(window.history.state, "", window.location.pathname); } catch { /* left as it is */ }
       if (e instanceof PendingApprovalError) setApprove(e.approveUrl);
-      else setError(e instanceof Error ? e.message : "The sign-in didn't finish.");
+      else {
+        const msg = e instanceof Error ? e.message : "The sign-in didn't finish.";
+        if (cloud && inShell() && /in your browser|Parachute Cloud's website/i.test(msg)) setCloudBrowser(cloudUrl);
+        setError(msg);
+      }
     });
   }, [params, nav]);
   return (
@@ -99,6 +111,7 @@ export default function OAuthCallback() {
           <a className="primary" href={approve}>Approve on your Parachute</a>
         </> : error ? <>
           <p className="error" role="alert">{error}</p>
+          {cloudBrowser && <p><button type="button" className="primary" onClick={() => void openLinkOut(cloudBrowser).catch(() => undefined)}>Open {CLOUD_NAME}</button></p>}
           {/* in this page's place: the screen they go to has no spent sign-in page behind its Back */}
           {back ? <Link to={back} state={error ? { error } : undefined} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
         </> : <p>{saying}</p>}

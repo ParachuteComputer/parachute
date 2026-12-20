@@ -232,4 +232,17 @@ describe("the shell's approval sheet", () => {
       wrap.remove();
     }
   });
+
+  it("RevealSheet describes the AI key in plain wording without Bearer token jargon", async () => {
+    const s = mount();
+    let done: Promise<void> = Promise.resolve();
+    act(() => {
+      done = s().reveal({ name: "Claude", vault: "notes", token: "secret-key", address: "https://box.example/vault/notes/mcp", until: "2027-01-01T00:00:00Z" });
+    });
+    const sheet = screen.getByRole("dialog", { name: "Claude's key" });
+    expect(sheet.textContent).toContain("Its address (use the key above as its access token):");
+    expect(sheet.textContent).not.toMatch(/Bearer token/i);
+    act(() => { screen.getByRole("button", { name: "Done" }).click(); });
+    await expect(done).resolves.toBeUndefined();
+  });
 });

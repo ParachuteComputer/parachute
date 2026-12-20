@@ -51,7 +51,7 @@ test("a TSX applet written with one MCP create-note call shows, asks, and runs a
     await openChip(page, /Recipe cards/);
     await expect(frame(page).getByRole("heading", { name: "Recipe cards" })).toBeVisible();
     await reviewUpdate(page);
-    await expect(page.getByText("code changed since you allowed it")).toBeVisible();
+    await expect(page.getByText("was updated since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();
     await expect(frame(page).getByRole("heading", { name: "Recipe cards, changed" })).toBeVisible();
@@ -147,7 +147,7 @@ test("the same code run another way is new code: an extension changed alone asks
     await expect(frame(page).locator("#kind")).toContainText("tsx");
     await expect(frame(page).locator("#ran")).toHaveCount(0);
     await reviewUpdate(page);
-    await expect(page.getByText("code changed since you allowed it")).toBeVisible();
+    await expect(page.getByText("was updated since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   });
 });

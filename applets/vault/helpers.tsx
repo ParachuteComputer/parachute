@@ -235,7 +235,7 @@ export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
-export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string {
+export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34"; path?: string }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); image embeds (complete or truncated by
   // the hub's preview) are stripped so storage UUIDs never leak into list rows; a name keeps its own underscores
   // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
@@ -264,8 +264,17 @@ export function wordsOf(r: { title: string; preview?: string; types: string[]; s
     // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
     if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
   }
-  const shownTypes = r.types.filter((t) => t.toLowerCase() !== "note");
+  // a type its folder already says ("journal" in Journal/, "recipe" in Recipes/) isn't said twice on its line
+  const shownTypes = r.types.filter((t) => t.toLowerCase() !== "note" && !(r.path && echoesFolder(typeLabel(t, r), r.path)));
   return [...shownTypes.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
+}
+/** Does a type only repeat the name of the folder a record is in: the folder is the type, or its plural ("journal" in
+ *  Journal/, "recipe" in Recipes/, "story" in Stories/)? */
+export function echoesFolder(type: string, path: string): boolean {
+  const plain = (x: string) => x.toLowerCase().replace(/[-_]+/g, " ").trim();
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const f = plain(dir.slice(dir.lastIndexOf("/") + 1)), t = plain(type.slice(type.lastIndexOf("/") + 1));
+  return !!f && !!t && (f === t || f === `${t}s` || f === `${t}es` || (t.endsWith("y") && f === `${t.slice(0, -1)}ies`));
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */

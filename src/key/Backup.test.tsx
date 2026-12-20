@@ -121,6 +121,7 @@ describe("Back up your key", () => {
     const done = vi.fn();
     render(<BackUp fresh onDone={done} />);
     await flush();
+    expect(screen.getByText("Later is in Settings → You → Your key.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "I saved it" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
     await flush();

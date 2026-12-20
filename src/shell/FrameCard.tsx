@@ -93,7 +93,7 @@ export default function FrameCard({ vault, noteId, path, hash, changed: asked, o
       <Bar title="Your frame" />
       <section className="card grant-card" role="region" aria-label="Your main vault's frame asks to run">
         <header className="grant-head"><span className="grant-glyph" aria-hidden="true">◠</span><h2>{changed === "stopped" ? "Use your frame again?" : changed ? "Your frame changed" : "Your main vault has its own frame"}</h2></header>
-        {changed === "code" && <p className="grant-changed" role="status"><strong>Its code changed since you allowed it. Only the version you allow runs.</strong></p>}
+        {changed === "code" && <p className="grant-changed" role="status"><strong>It was updated since you allowed it. Only the version you allow runs.</strong></p>}
         {changed === "stopped" && <p className="grant-changed" role="status"><strong>Parachute stopped while your frame was showing. If it stopped the app, use the built-in frame and change yours.</strong></p>}
         {changed === "mode" && <p className="grant-changed" role="status"><strong>You allowed it when frames here were sealed. This device now runs approved code only, so it asks again.</strong></p>}
         {changed === "navigation" && <p className="grant-changed" role="status"><strong>Its code is the one you allowed. It draws your navigation now, so it asks again.</strong></p>}
