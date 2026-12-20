@@ -47,6 +47,81 @@ const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The keys of every pattern taken apart from `from` (`const { until, stamp: s = f } = when`, a parameter's
+ *  `{ until }: T = when`, a pattern's own `a: { until } = when`): each key, the name it is bound to (none when it is
+ *  taken apart further) and whether it has a default of its own. Found from each `= from` back to its pattern, with
+ *  brackets paired, so a broken record costs no more than a whole one. Best effort: a computed key or a rest is
+ *  skipped, a `const w = when` alias isn't followed. */
+export function takenApart(code: string, from: string): { key: string; name: string | null; fallback: boolean }[] {
+  const SPAN = 2000;
+  const back = (k: number) => { while (k >= 0 && /\s/.test(code[k])) k--; return k; };
+  // where the `{` of the `}` at j is (-1 if none near)
+  const opener = (j: number) => {
+    for (let k = j - 1, depth = 0; k >= 0 && j - k < SPAN; k--) {
+      if (code[k] === "}") depth++;
+      else if (code[k] === "{") { if (depth === 0) return k; depth--; }
+    }
+    return -1;
+  };
+  // the pattern before the `=` at i: [its `{`, its `}`], past a type on it
+  const pattern = (i: number): [number, number] | null => {
+    let j = back(i - 1);
+    if (code[j] === "}") {
+      const o = opener(j), p = back(o - 1);
+      if (o < 0) return null;
+      if (p < 0 || !/[:|&<]/.test(code[p])) return [o, j];
+      if (code[p] === ":") { const q = back(p - 1); return code[q] === "}" ? (opener(q) < 0 ? null : [opener(q), q]) : [o, j]; }
+      j = p - 1;
+    }
+    // a type: back to its `:`, after the pattern's `}` (on the same line)
+    for (let k = j, depth = 0; k >= 0 && j - k < SPAN; k--) {
+      const c = code[k];
+      if (/[}\])]/.test(c) || (c === ">" && code[k - 1] !== "=")) depth++;
+      else if (/[{[(<]/.test(c)) { if (depth === 0) return null; depth--; }
+      else if (depth === 0 && (c === ";" || c === "\n" || c === "`" || (c === "=" && code[k + 1] !== ">"))) return null;
+      else if (depth === 0 && c === ":") { const q = back(k - 1), o = code[q] === "}" ? opener(q) : -1; return o < 0 ? null : [o, q]; }
+    }
+    return null;
+  };
+  // a pattern's entries: split at its own commas
+  const entries = (body: string) => {
+    const out: string[] = [];
+    let depth = 0, from = 0, quote = "";
+    for (let k = 0; k < body.length; k++) {
+      const c = body[k];
+      if (quote) { if (c === "\\") k++; else if (c === quote) quote = ""; }
+      else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (/[{[(]/.test(c)) depth++;
+      else if (/[}\])]/.test(c)) depth--;
+      else if (c === "," && depth === 0) { out.push(body.slice(from, k)); from = k + 1; }
+    }
+    return [...out, body.slice(from)];
+  };
+  // an `=` of a default (not `==`, `=>`, `<=`, `!=`), outside brackets
+  const hasDefault = (rest: string) => {
+    for (let k = 0, depth = 0; k < rest.length; k++) {
+      const c = rest[k];
+      if (/[{[(]/.test(c)) depth++;
+      else if (/[}\])]/.test(c)) depth--;
+      else if (c === "=" && depth === 0 && !/[=>]/.test(rest[k + 1] ?? "") && !/[=!<>]/.test(rest[k - 1] ?? "")) return true;
+    }
+    return false;
+  };
+  const out: { key: string; name: string | null; fallback: boolean }[] = [];
+  const at = new RegExp(String.raw`(?<![=!<>+\-*/%&|^?])=(?![=>])\s*${escapeRe(from)}(?![\w$])(?!\s*(\?\.|\.|\[|\())`, "g");
+  for (const m of code.matchAll(at)) {
+    const span = pattern(m.index!);
+    if (!span) continue;
+    for (const entry of entries(code.slice(span[0] + 1, span[1]))) {
+      const e = entry.trim(), key = /^(?:(["'])(.*?)\1|([\w$]+))\s*/.exec(e);
+      if (!key || e.startsWith("...")) continue;
+      const rest = e.slice(key[0].length), target = /^:\s*([\w$]+)?/.exec(rest);
+      out.push({ key: key[2] ?? key[3], name: target ? target[1] ?? null : key[3] ?? null, fallback: hasDefault(rest) });
+    }
+  }
+  return out;
+}
+
 /** Imported local identifiers (excluding `import type`). Linear-time scan via scanImports. */
 function importedNames(clean: string): string[] {
   const out: string[] = [];
@@ -203,12 +278,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       if (partLvl > needs && !(as !== part && new RegExp(`(^|[^\\w$])${escapeRe(as)}\\s*\\?\\?`).test(clean))) {
         warnings.push(`"${part}" requires app level ${partLvl} (record needs ${needs}): add "needs": ${partLvl} in fields, or alias and fall back with ??`);
       }
-      // (in a pattern taken apart, never one after a `:`, a type or a pattern in a pattern: the keys before one, a
-      //  bracketed or parenthesised group stepped over whole, and the rest of it to its close, braces one deep in each;
-      //  best effort: a call in a call before the key, or braces two deep in a type on it, isn't followed. Every brace
-      //  in a match is paired, so a scan of a broken record ends at the next unpaired one, as before)
-      const paired = String.raw`\{[^{}]*\}`, open = String.raw`(?<!:\s*)\{`;
-      const keysBefore = String.raw`(?:(?:[^{}[\]()]|\[(?:[^[\]{}]|${paired})*\]|\((?:[^(){}]|${paired})*\))*,)?`, rest = String.raw`(?:[^{}]|${paired})*\}`;
+      const apart = takenApart(clean, as);
       // a newer member of an older call (`when.until`): not a prop an older app ignores, a function it doesn't have
       // (one it falls back from, `w.until?.(t) ?? w.short(t)` or `(w.until ?? w.short)(t)`, runs on an older app)
       for (const [member, lvl] of Object.entries(MEMBER_LEVEL[part] ?? {})) {
@@ -217,17 +287,16 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         const called = new RegExp(`(^|[^\\w$.])${a}\\s*\\??\\.\\s*${member}\\b(?!\\s*(\\?\\.\\s*\\(|\\?\\?))`).test(clean)
           || new RegExp(`(^|[^\\w$.])${a}\\s*(\\?\\.)?\\[\\s*["'\`]${member}["'\`]\\s*\\](?!\\s*(\\?\\.\\s*\\(|\\?\\?))`).test(clean)
           // taken apart (`const { until } = when`, `{ until: u }`), unless it has a default of its own
-          || new RegExp(`${open}${keysBefore}\\s*(["']?)${member}(?![\\w$])\\1(?!\\s*(:\\s*([\\w$]+|${paired}|\\[[^\\]]*\\])\\s*)?=(?!=))${rest}\\s*(:\\s*(?:[^=;{}(),]|${paired})+)?=\\s*${a}(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[|\\())`).test(clean);
+          || apart.some((t) => t.key === member && !t.fallback);
         if (called) warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields, or fall back: \`${as}.${member}?.(…) ?? …\``);
       }
       // a member called bare where that is newer (`when.stamp()` is now from 25; an older app answers "")
       for (const [member, lvl] of Object.entries(BARE_CALL_LEVEL[part] ?? {})) {
         if (lvl <= needs) continue;
         const a = escapeRe(as), bare = String.raw`\s*(\?\.\s*)?\(\s*\)`;
-        // (best effort, as the member check above: every `{ stamp }` or `{ stamp: s }` taken from it, then a bare call of
-        //  that name anywhere; a default doesn't help, as every app has stamp; a `const w = when` alias, a rest, a
-        //  computed key, braces two deep or one key taken twice in one pattern isn't followed)
-        const taken = [...clean.matchAll(new RegExp(String.raw`${open}${keysBefore}\s*(["']?)${member}(?![\w$])\1(?!\s*:\s*[{[])(?:\s*:\s*([\w$]+))?${rest}\s*(?::\s*(?:[^=;{}(),]|${paired})+)?=\s*${a}(?![\w$])(?!\s*(\?\.|\.|\[|\())`, "g"))].map((m) => m[2] ?? member);
+        // (every `{ stamp }` or `{ stamp: s }` taken from it, then a bare call of that name anywhere; a default doesn't
+        //  help, as every app has stamp)
+        const taken = apart.flatMap((t) => (t.key === member && t.name ? [t.name] : []));
         if (new RegExp(String.raw`(^|[^\w$.])${a}\s*\??\.\s*${member}${bare}`).test(clean)
           || new RegExp(String.raw`(^|[^\w$.])${a}\s*(\?\.)?\[\s*["'\`]${member}["'\`]\s*\]${bare}`).test(clean)
           || taken.some((name) => new RegExp(String.raw`(^|[^\w$.])${escapeRe(name)}${bare}`).test(clean)))
