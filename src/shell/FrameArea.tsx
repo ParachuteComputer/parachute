@@ -10,7 +10,7 @@
 import { useSettledPress } from "../ui/press";
 import { useEffect, useRef, useState } from "react";
 import { KeptHolder } from "./keptHolder";
-import { answerLinkOut, type FrameCode, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed, frameHidden, frameShown, previewCode, readFrameRecord, useFrameSource } from "./frameSource";
+import { answerLinkOut, type FrameCode, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed, frameHidden, frameShown, previewCode, previewShown, readFrameRecord, useFrameSource } from "./frameSource";
 import FrameHost from "./FrameHost";
 import FrameCard from "./FrameCard";
 import { readSettings } from "./homeSettings";
@@ -30,7 +30,7 @@ export function KeptFrame({ shown }: { shown: boolean }) {
 }
 
 export default function FrameArea({ shown }: { shown: boolean }) {
-  const { choice, linkOut, writeAsk, gate } = useFrameSource();
+  const { choice, linkOut, writeAsk, gate, previewStopped } = useFrameSource();
   const [code, setCode] = useState<Code | null>(null);
   // the card's preview: only for the code on the card now, only where frames run sealed, only while shown
   const card = "card" in choice ? choice.card : null;
@@ -38,7 +38,7 @@ export default function FrameArea({ shown }: { shown: boolean }) {
   const previewing = !!preview && !!card && shown && gate === "sealed" && preview.hash === card.hash && !preview.error;
   useEffect(() => { if (preview && (!card || !shown || gate !== "sealed" || preview.hash !== card.hash)) setPreview(null); }, [card?.hash, shown, gate]); // eslint-disable-line react-hooks/exhaustive-deps
   const startPreview = () => {
-    if (!card || gate !== "sealed") return;
+    if (!card || gate !== "sealed" || previewStopped === card.hash) return;
     const hash = card.hash;
     setPreview({ hash });
     void previewCode(card).then((r) => setPreview((p) => (p?.hash !== hash ? p : "error" in r ? { hash, error: r.error } : { hash, code: r })));
@@ -74,6 +74,17 @@ export default function FrameArea({ shown }: { shown: boolean }) {
     addEventListener("pagehide", left);
     return () => { document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); frameHidden(hash); answerLinkOut(false); };
   }, [ready?.hash, ready?.from]);
+  // a preview's code on screen is marked, as a frame's is: if it hangs the app, the next start doesn't offer it again
+  const previewOn = previewing && preview?.code ? preview.hash : null;
+  useEffect(() => {
+    if (!previewOn) return;
+    const seen = () => previewShown(document.visibilityState === "hidden" ? null : previewOn);
+    const left = () => previewShown(null);
+    seen();
+    document.addEventListener("visibilitychange", seen);
+    addEventListener("pagehide", left);
+    return () => { document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); previewShown(null); };
+  }, [previewOn]);
   if (card && shown && previewing) return (
     <>
       <aside className="update-line frame-preview-line" data-safe="" aria-label="Frame preview">
@@ -84,7 +95,8 @@ export default function FrameArea({ shown }: { shown: boolean }) {
         onFailed={(why) => setPreview((p) => (p ? { ...p, code: undefined, error: why } : p))} />}
     </>
   );
-  if (card && shown) return <FrameCard {...card} onPreview={gate === "sealed" ? startPreview : undefined} previewError={preview?.hash === card.hash ? preview.error ?? null : null} />;
+  if (card && shown) return <FrameCard {...card} onPreview={gate === "sealed" && previewStopped !== card.hash ? startPreview : undefined}
+    previewError={preview?.hash === card.hash ? preview.error ?? null : previewStopped === card.hash ? "Parachute stopped while it showed, so it isn't offered again for this version" : null} />;
   if (!ready) return null;
   const vault = ready.from === "vault";
   return (

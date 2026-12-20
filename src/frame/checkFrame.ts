@@ -3,7 +3,7 @@
 // when it reads `Parachute/Frame` (shell/frameSource.ts) and draws its card (shell/FrameCard.tsx); `check-applet --frame`
 // runs them on a file before it goes into a vault (`checkFrameFile`, below). Pure, but for that last one.
 import { codeHash, transpile } from "../applet/code";
-import { compositeHash, fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, stringsAfter } from "../applet/imports";
+import { compositeHash, fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports } from "../applet/imports";
 import { withoutComments } from "../kit/conformance";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { FRAME_IMPORTS } from "../shell/frameDoc";
@@ -37,10 +37,19 @@ export async function frameHash(kind: "tsx" | "jsx", source: string, imports: re
   return compositeHash(kind, source, [...imports.map((i) => ({ id: i.id, hash: i.hash })), ...(bar ? [BAR_MARK] : [])]);
 }
 
-/** Each module a frame's code names (`import … from`, a bare `import "…"`, `import(…)`, `require(…)`). */
+// where a statement starts (a line, or after `;` or `}`), as scanImports has it: "copied from "Kitchen"" in a paragraph's
+// text is not an import
+const AT_STATEMENT = String.raw`(?:^|[;}\n])[ \t]*`;
+const BARE_IMPORT = new RegExp(String.raw`${AT_STATEMENT}import\s*(["'])([^"'\n]+)\1`, "g");
+const RE_EXPORT = new RegExp(String.raw`${AT_STATEMENT}export\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(["'])([^"'\n]+)\1`, "g");
+// a call in code: after an operator or bracket, or `await` / `return` (in a paragraph's text a word comes before it)
+const CALLED = /(?:^|[=(,:;{}[!&|?+\n]|\b(?:await|return|void|yield))\s*(?:import|require)\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g;
+
+/** Each module a frame's code names (`import … from`, a bare `import "…"`, `export … from`, `import(…)`, `require(…)`). */
 function specifiers(source: string): string[] {
   const clean = withoutComments(source);
-  return [...new Set([...scanImports(clean).map((i) => i.source), ...stringsAfter(source, String.raw`\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*`)])];
+  const found = (re: RegExp) => [...clean.matchAll(re)].map((m) => m[2]);
+  return [...new Set([...scanImports(clean).map((i) => i.source), ...found(BARE_IMPORT), ...found(RE_EXPORT), ...found(CALLED)])];
 }
 
 /** What is wrong with what one module imports, by its place: the frame's main record (`main`, which may import components

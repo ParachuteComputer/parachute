@@ -19,8 +19,11 @@ const styles = (body = ".week { color: var(--accent); }") => ({ id: "s1", path: 
 const week = (body = "export function Week() { return <p className=\"week\">This week</p>; }") => ({ id: "w1", path: "Parachute/Frame/week", extension: "tsx", tags: [], content: body, createdAt: "2026-12-19T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" });
 
 let notes: { id: string; path: string; tags: string[]; content?: string }[] = [];
+/** The hub drops the read of the vault's components (a flaky connection): every other read is answered. */
+let componentsFail = false;
 const answer = async (input: RequestInfo | URL) => {
   const url = String(input instanceof Request ? input.url : input);
+  if (componentsFail && new URL(url).searchParams.get("tag") === "component") throw new TypeError("Failed to fetch");
   if (url.includes("/api/records") || url.endsWith("/api/vault")) return new Response('{"error":"not_found"}', { status: 404, headers: { "content-type": "application/json" } });
   if (url.includes("/api/notes")) {
     const q = new URL(url).searchParams;
@@ -35,6 +38,7 @@ const answer = async (input: RequestInfo | URL) => {
 beforeEach(() => {
   localStorage.clear(); dropAllKept();
   notes = [frame, clock(), styles(), week()];
+  componentsFail = false;
   vi.stubGlobal("fetch", vi.fn(answer));
   saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "tok", scope: "vault:home:read vault:home:write", addedAt: "2026-12-01T00:00:00Z" });
 });
@@ -97,6 +101,36 @@ describe("a frame's imports are inside its approval", () => {
     await readFrameRecord();
     expect(vi.mocked(fetch).mock.calls.length - calls).toBe(1);
     expect(currentReadFound()).toMatchObject({ hash: await codeHash("tsx", plain), imports: [], bar: false });
+  });
+
+  it("a read of the components that doesn't arrive isn't the frame's fault: the version allowed keeps running", async () => {
+    await readFrameRecord();
+    const r = currentReadFound();
+    expect(await allowFrame("home", r.noteId, r.hash)).toEqual({ ok: true });
+    componentsFail = true;
+    await readFrameRecord();
+    expect(useFrameSourceNow().read).toMatchObject({ state: "unreachable" });
+    expect(currentChoice()).toMatchObject({ run: "vault", hash: r.hash });
+    // and a component that really is gone is the frame's to fix
+    componentsFail = false;
+    notes = notes.filter((n) => n.id !== "c1");
+    await readFrameRecord();
+    expect(useFrameSourceNow().read).toMatchObject({ state: "bad", error: expect.stringContaining("clock") });
+  });
+
+  it("a frame too big for this device's storage isn't said to be allowed", async () => {
+    await readFrameRecord();
+    const r = currentReadFound();
+    // (tests' localStorage is src/test-setup.ts's: its setItem, as a full browser's throws)
+    const setItem = localStorage.setItem.bind(localStorage);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === FRAMES_KEY && v.length > 2000) throw new DOMException("full", "QuotaExceededError");
+      setItem(k, v);
+    });
+    const res = await allowFrame("home", r.noteId, r.hash);
+    full.mockRestore();
+    expect(res).toMatchObject({ ok: false, error: expect.stringContaining("storage is full") });
+    expect(currentChoice()).toMatchObject({ run: "built-in", why: "ask" });
   });
 });
 

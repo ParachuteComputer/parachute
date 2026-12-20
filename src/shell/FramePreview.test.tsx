@@ -3,7 +3,7 @@
 // only, no preview at all. A preview keeps nothing on the device: no approval, no "shown" mark, no failure. Here the
 // real frame area, frame store and bridge; the hub is faked at fetch and the self-test's verdict is given. (jsdom runs
 // no script in the frame's iframe: its messages are played to the shell from its window, as a hostile frame's would be.)
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
@@ -74,7 +74,30 @@ describe("Preview on the frame's card", () => {
     expect(line.textContent).toContain("Preview · not approved");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(view.queryByRole("region", { name: /asks to run/ })).toBeNull();
-    expect(JSON.parse(localStorage.getItem(FRAMES_KEY) ?? "{}")).toEqual({});
+    // nothing kept but the mark that a preview is on screen (a preview that hangs the app is known at the next start)
+    const card = (await readFrameRecord(), JSON.parse(localStorage.getItem(FRAMES_KEY) ?? "{}"));
+    expect(Object.keys(card)).toEqual(["previewing"]);
+    await act(async () => { view.getByRole("button", { name: "Back to its card" }).click(); });
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY) ?? "{}").previewing).toBeUndefined();
+  });
+
+  it("a preview on screen when the app stopped isn't offered again for that code", async () => {
+    const view = await showCard();
+    await startPreview(view);
+    const hash = JSON.parse(localStorage.getItem(FRAMES_KEY)!).previewing as string;
+    expect(hash).toMatch(/^tsx:/);
+    // the app hangs and starts again: nothing took the mark off (this screen stays as the hung one was; the new start's
+    // screen is looked at alone)
+    vi.resetModules();
+    const { default: Area } = await import("./FrameArea");
+    const src = await import("./frameSource");
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!)).toMatchObject({ previewStopped: hash });
+    await src.readFrameRecord();
+    const again = within(render(<MemoryRouter initialEntries={["/"]}><Area shown /></MemoryRouter>).container);
+    await flush();
+    expect(again.getByRole("region", { name: /asks to run/ })).toBeTruthy();
+    expect(again.queryByRole("button", { name: "Preview it first" })).toBeNull();
+    expect(again.getByRole("alert").textContent).toContain("isn't offered again for this version");
   });
 
   it("every call in MOVES from the previewed frame is refused, even during a tap", async () => {
@@ -95,7 +118,8 @@ describe("Preview on the frame's card", () => {
       if (method === "link.out") expect(byId(`m${i}`).result, method).toBe(false);
       else expect(byId(`m${i}`).error, method).toBe("not_allowed");
     }
-    expect(JSON.parse(localStorage.getItem(FRAMES_KEY) ?? "{}")).toEqual({});
+    // nothing allowed, failed or marked, but that a preview is on screen
+    expect(Object.keys(JSON.parse(localStorage.getItem(FRAMES_KEY) ?? "{}"))).toEqual(["previewing"]);
     Reflect.deleteProperty(navigator, "userActivation");
   });
 

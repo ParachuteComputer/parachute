@@ -26,7 +26,7 @@ vi.mock("./InboxSheet", () => ({ default: () => null, BELL: "🔔", useInboxCoun
 import BottomBar from "./BottomBar";
 import { WATCHDOG_MS } from "./FrameHost";
 import { MOVES, READS } from "./frameBridge";
-import { allowFrame, askAgain, FRAMES_KEY, FRAME_TAG, readFrameRecord, useFrameSource } from "./frameSource";
+import { allowFrame, FRAMES_KEY, retryBar, FRAME_TAG, readFrameRecord, useFrameSource } from "./frameSource";
 import { saveVault } from "../vault/store";
 import { dropAllKept } from "../vault/readCache";
 import { renderHook } from "@testing-library/react";
@@ -194,9 +194,16 @@ describe("a frame's Bar in the bar's slot", () => {
     expect(slotOf(container)).toBeNull();
     expect(builtIn(container)).toBe(true);
     expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!).barFailed).toMatchObject({ why: "TypeError: boom" });
-    act(() => { askAgain(); });
+    act(() => { retryBar(); });
     await flush();
     expect(slotOf(container)).not.toBeNull();
+  });
+
+  it("Try its navigation again clears only that: the frame's own marks (a hang, a choice) stay", () => {
+    const declined = { vault: "home", noteId: "f0", hash: "tsx:old" };
+    localStorage.setItem(FRAMES_KEY, JSON.stringify({ starting: "tsx:x", declined, barFailed: { hash: "tsx:x", why: "boom" } }));
+    retryBar();
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!)).toEqual({ starting: "tsx:x", declined });
   });
 
   it("a Bar that leaves its page gives way", async () => {

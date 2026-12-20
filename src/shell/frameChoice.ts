@@ -19,7 +19,9 @@ export type Approved = { vault: string; noteId: string; hash: string; js: string
 /** What this device keeps about the person's frame. `starting`: the hash of a frame from a vault shown in the foreground
  *  now; found at the next start, it becomes `suspect` (the app stopped while it showed), and its card asks again. */
 /** `barFailed`: the frame whose `Bar` stopped with an error: the app's own bar is drawn until its code changes. */
-export type Kept = { approved?: Approved; declined?: { vault: string; noteId: string; hash: string }; keptMine?: string; failed?: { hash: string; why: string }; starting?: string; suspect?: string; barFailed?: { hash: string; why: string } };
+export type Kept = { approved?: Approved; declined?: { vault: string; noteId: string; hash: string }; keptMine?: string; failed?: { hash: string; why: string }; starting?: string; suspect?: string; barFailed?: { hash: string; why: string };
+  /** a card's Preview on screen (its hash), and one that was when the app last stopped: not offered again for that code */
+  previewing?: string; previewStopped?: string };
 export type Card = { vault: string; noteId: string; path: string; hash: string; changed: "code" | "mode" | "stopped" | null };
 export type Choice =
   | { run: "built-in"; why: "no-home" | "gate" | "no-record" | "many" | "bad" | "declined" | "unreachable" | "failed" | "waiting" }

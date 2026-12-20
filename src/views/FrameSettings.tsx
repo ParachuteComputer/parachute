@@ -4,7 +4,7 @@
 // built-in one, and a newer built-in frame when one is on offer (never written over theirs without their tap).
 import { useState } from "react";
 import { useVaults } from "../vault/hooks";
-import { askAgain, useBuiltIn, homeVault, keepMine, makeThisMine, readFrameRecord, takeNewDefault, useFrameBar, useFrameSource } from "../shell/frameSource";
+import { askAgain, retryBar, useBuiltIn, homeVault, keepMine, makeThisMine, readFrameRecord, takeNewDefault, useFrameBar, useFrameSource } from "../shell/frameSource";
 
 const WHY: Record<string, string> = {
   "no-home": "The built-in frame runs.",
@@ -41,7 +41,7 @@ export default function FrameSettings() {
         <button type="button" className="quiet-button" disabled={busy} onClick={act(makeThisMine)}>Make this mine</button>
       )}
       {found && fs.choice.run === "vault" && <button type="button" className="quiet-button" disabled={busy} onClick={() => useBuiltIn()}>Use the built-in frame</button>}
-      {bar.failedWhy && <button type="button" className="quiet-button" disabled={busy} onClick={() => askAgain()}>Try its navigation again</button>}
+      {bar.failedWhy && <button type="button" className="quiet-button" disabled={busy} onClick={() => retryBar()}>Try its navigation again</button>}
       {found && fs.choice.run === "built-in" && (fs.choice.why === "declined" || fs.choice.why === "failed") && (
         <button type="button" className="quiet-button" disabled={busy} onClick={act(async () => { askAgain(); await readFrameRecord(); })}>Look at my frame again</button>
       )}

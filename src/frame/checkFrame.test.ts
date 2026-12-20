@@ -1,7 +1,7 @@
 // The guide's worked frames (docs/CHANGE-YOUR-FRAME.md) are frames the app takes: each passes check-applet --frame with
 // no error and no warning, and the one with a `Bar` is known to draw the navigation (its card says so, its hash says so).
 import { describe, expect, it } from "vitest";
-import { checkFrame } from "./checkFrame";
+import { checkFrame, importProblems } from "./checkFrame";
 import { readFileSync } from "node:fs";
 
 /** Each ```tsx block of the guide that is a whole frame (as src/frame/types.test.ts reads them). */
@@ -21,5 +21,14 @@ describe("the guide's worked frames", () => {
     expect(r.ok).toBe(false);
     expect(r.errors.join("\n")).toMatch(/"@parachute\/frame"/);
     expect(r.warnings.join("\n")).toMatch(/network/);
+  });
+
+  it("words in its text are not imports; every way of importing is", () => {
+    const words = 'export default function Frame() {\n  return <p>Copied from "the vault", and import "nothing" else; see require("me")</p>;\n}';
+    expect(importProblems(words, "main")).toEqual([]);
+    for (const [code, name] of [['import "lodash";', "lodash"], ['export { x } from "lodash";', "lodash"], ['export {\n  a,\n  b,\n} from "left-pad";', "left-pad"],
+      ['const fs = require("fs");', "fs"], ['const m = await import("react-dom/server");', "react-dom/server"], ['import Clock from "component:clock";\nimport x from "zod";', "zod"]]) {
+      expect(importProblems(`${code}\nexport default function Frame() { return null; }`, "main").join("\n"), code).toContain(`«${name}»`);
+    }
   });
 });

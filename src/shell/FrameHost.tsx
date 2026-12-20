@@ -180,7 +180,8 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   const said = JSON.stringify(state);
   useEffect(tell, [location.key, location.pathname, location.search, said]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a srcdoc iframe loads once; a second load is its page gone (it navigated itself away): the app's own bar, now
+  // a srcdoc iframe loads once; a second load is its page gone (it navigated itself away): the app's own bar, now, for
+  // this session. The same rule as an applet's frame (applet/frame.tsx onLoad), which runs in WebKit too
   const loads = useRef(0);
   const onLoad = () => { loads.current++; if (loads.current > 1) failedRef.current("it left its page", false); };
   return <iframe ref={ref} className="home-bar-slot" data-frame="bar" title="Your navigation" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={doc} onLoad={onLoad} />;

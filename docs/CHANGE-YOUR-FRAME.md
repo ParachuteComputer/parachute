@@ -334,7 +334,8 @@ export default function Frame() {
    when it can't be signed. "Make this mine" and a newer built-in frame run without a card: that code is the app's own.
 3. Where frames run sealed, **Preview it first** runs the card's code under the app's own line **Preview · not
    approved**. It can read, to draw itself; everything that moves or writes is refused, and nothing is kept. **Back to
-   its card** ends it. A device that runs approved code only has no preview: the diff is there instead.
+   its card** ends it. If the app stops while a preview shows, that version isn't offered a preview again. A device that
+   runs approved code only has no preview: the diff is there instead.
 4. A frame can't open anything outside the app by itself: when it asks to, the app shows the whole address and asks,
    one question at a time. Settings is always on the bar, under a frame of yours too, and its `Bar` can't hide it.
 5. The last version allowed is kept on the device, so it also runs when the vault can't be reached. It is dropped when

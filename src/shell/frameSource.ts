@@ -78,6 +78,8 @@ const keep = (k: Kept) => { writeJson(FRAMES_KEY, k); set({}); };
 // a frame still marked as shown when the app starts: the app stopped while it showed (it may have hung the app, or the
 // app was closed in a way that leaves no time to say so). Its card asks before it runs again.
 { const k = kept(); if (k.starting) writeJson(FRAMES_KEY, { ...k, starting: undefined, suspect: k.starting }); }
+// and a preview still marked as on screen: the code on its card may hang the app, so Preview isn't offered for it again
+{ const k = kept(); if (k.previewing) writeJson(FRAMES_KEY, { ...k, previewing: undefined, previewStopped: k.previewing }); }
 void defaultFrameHash().then((h) => set({ defaultHash: h }));
 
 /** The gate for a frame from a vault: the self-test's mode, or closed while it runs (a frame mounted during the
@@ -146,7 +148,12 @@ async function frameImports(home: VaultRecord, source: string, path: string): Pr
   // (loaded only here: the resolver reaches pointers.ts, which reads the home vault through this module)
   const { readImports } = await import("../applet/resolveImports");
   const r = await readImports(home, source, path, { fresh: true });
-  if (!r.ok) return { ok: false, error: r.error };
+  if (!r.ok) {
+    // the home vault's components couldn't be listed (out of reach, say): no fault of the frame's, so not "bad"; the
+    // read throws, as one of the frame record does, and the copy allowed here runs (readFrameRecord's catch: unreachable)
+    if (importsOf(source).length && (await import("../applet/useComponents")).componentsNow(home.key)?.state === "error") throw new Error("its components couldn't be read");
+    return { ok: false, error: r.error };
+  }
   const out: FrameImport[] = [];
   for (const i of r.imports) {
     const file = i.id.startsWith("./");
@@ -245,6 +252,8 @@ export async function allowFrame(vault: string, noteId: string, hash: string, co
   }
   const approved: Approved = { vault, noteId, hash, js: p.compiled.js, t: TRANSPILER, source: r.source, kind: r.kind, mode: g, ...(m.mods.length ? { imports: m.mods } : {}), ...(r.bar ? { bar: true } : {}) };
   keep({ ...kept(), approved, declined: undefined, failed: undefined, starting: undefined, suspect: undefined, barFailed: undefined });
+  // the device's storage full (a frame and all it imports is kept whole, so it runs offline): nothing was kept, so say so
+  if (kept().approved?.hash !== hash) return { ok: false, error: "this device couldn't keep it: its storage is full. Make room, or make the frame smaller" };
   barFailedNow = null;
   failedNow = null;
   return { ok: true };
@@ -257,6 +266,11 @@ export function declineFrame(vault: string, noteId: string, hash: string) {
 }
 /** Ask again about the person's frame: forget that they chose the built-in one, or that theirs (or its navigation) stopped. */
 export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined, barFailed: undefined }); }
+/** Try the frame's navigation again (Settings): only that; the frame's own marks stay as they are. */
+export function retryBar() { barFailedNow = null; keep({ ...kept(), barFailed: undefined }); }
+/** A card's Preview is on screen (its code's hash), or no longer (null): kept, so a preview that hangs the app is known
+ *  at the next start (`previewStopped`). */
+export function previewShown(hash: string | null) { const k = kept(); if ((k.previewing ?? null) !== hash) keep({ ...k, previewing: hash ?? undefined }); }
 /** Stop using the person's frame on this device: the built-in one runs until they ask for theirs again. */
 export function useBuiltIn() {
   const r = state.read;
@@ -413,5 +427,7 @@ export function useFrameSource() {
   const k = kept();
   return { choice: currentChoice(), read: state.read, reading: state.reading, failedWhy: k.failed?.why ?? failedNow?.why ?? "", proposal: proposal(), defaultHash: state.defaultHash, linkOut: state.linkOut, writeAsk: state.writeAsk,
     /** how frames from a vault run here now ("closed" also while the self-test runs): a preview is offered only "sealed" */
-    gate: gate() };
+    gate: gate(),
+    /** the hash of a card's code whose Preview was on screen when the app last stopped */
+    previewStopped: k.previewStopped ?? null };
 }

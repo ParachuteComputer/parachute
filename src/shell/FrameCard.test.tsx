@@ -14,6 +14,7 @@ import { FRAMES_KEY, FRAME_TAG, LINK_OUT_HOLD_MS, readFrameRecord, useFrameSourc
 import { saveVault } from "../vault/store";
 import { dropAllKept } from "../vault/readCache";
 import { renderHook } from "@testing-library/react";
+import { codeHash } from "../applet/code";
 
 // jsdom can't make a trusted event: call the button's own handlers as a real tap would (isTrusted, a pointer down first)
 type Handlers = { onPointerDown: (e: unknown) => void; onClick: (e: unknown) => void };
@@ -98,9 +99,9 @@ describe("the frame's card: what changed, the navigation, and Preview", () => {
   const settle = () => { vi.useFakeTimers(); for (const ms of [16, 16]) act(() => { now += ms; vi.advanceTimersByTime(ms); [...rafs.values()].forEach((cb) => cb(now)); rafs.clear(); }); act(() => { now += LINK_OUT_HOLD_MS + 60; vi.advanceTimersByTime(LINK_OUT_HOLD_MS + 60); }); };
   const tapOn = async (b: Element) => { const h = handlers(b); await act(async () => { h.onPointerDown({ timeStamp: now, isTrusted: true }); h.onClick({ timeStamp: now + 1, isTrusted: true, detail: 1 }); await Promise.resolve(); }); };
   /** The record as the hub has it now, read; and the copy this device allowed before (its code `BEFORE`). */
-  const changedFrame = async (source = AFTER, note: string | null = "Draws the bar as tabs") => {
+  const changedFrame = async (source = AFTER, note: string | null = "Draws the bar as tabs", allowed: { source: string; hash: string } = { source: BEFORE, hash: "tsx:before" }) => {
     notes = [{ id: "f1", path: "Parachute/Frame", extension: "tsx", tags: [FRAME_TAG], content: source, metadata: { frame: {}, ...(note ? { change_note: note } : {}) }, createdAt: "2026-12-19T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" }];
-    localStorage.setItem(FRAMES_KEY, JSON.stringify({ approved: { vault: "home", noteId: "f1", hash: "tsx:before", js: "", t: "t", source: BEFORE, kind: "tsx", mode: "sealed" } }));
+    localStorage.setItem(FRAMES_KEY, JSON.stringify({ approved: { vault: "home", noteId: "f1", hash: allowed.hash, js: "", t: "t", source: allowed.source, kind: "tsx", mode: "sealed" } }));
     await readFrameRecord();
     const r = renderHook(() => useFrameSource()).result.current.read;
     if (r?.state !== "found") throw new Error("not read");
@@ -148,5 +149,15 @@ describe("the frame's card: what changed, the navigation, and Preview", () => {
     const { queryByRole, getByRole } = render(<MemoryRouter><FrameCard vault="home" noteId="f1" path="Parachute/Frame" hash={r.hash} changed="code" onPreview={() => {}} /></MemoryRouter>);
     expect(queryByRole("button", { name: "Preview it first" })).toBeNull();
     expect(getByRole("button", { name: "See code diff" })).toBeTruthy();
+  });
+
+  it("the same code, allowed before it was counted as drawing the navigation: asks again without saying its code changed", async () => {
+    const r = await changedFrame(AFTER, null, { source: AFTER, hash: await codeHash("tsx", AFTER) });
+    expect(r.hash).not.toBe(await codeHash("tsx", AFTER));
+    const { container, queryByRole } = render(<MemoryRouter><FrameCard vault="home" noteId="f1" path="Parachute/Frame" hash={r.hash} changed="code" /></MemoryRouter>);
+    expect(container.textContent).toContain("Its code is the one you allowed. It draws your navigation now, so it asks again.");
+    expect(container.textContent).not.toContain("Its code changed since you allowed it");
+    expect(queryByRole("button", { name: "See code diff" })).toBeNull();
+    expect(container.querySelector(".grant-bar-line")?.textContent).toContain(BAR_LINE);
   });
 });
