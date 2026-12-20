@@ -10,8 +10,9 @@
 //                                            for its ground), and the line above the bar asks
 //   - it is another, and none was kept here  the note's look with no sheet, and the line asks
 // A sheet the check refuses (sheet.ts) can't run: nothing asks about it, and Settings says why.
-// A kept sheet showing when the app stopped (it never went to the background, or closed, after its first start) runs no
-// more until it is kept again, and the line says so: a sheet that hangs the app can't lock the person out of it.
+// A kept sheet showing when the app stopped (in its first session: before the app went to the background with it, or the
+// page was told it closed) runs no more until it is kept again, and the line says so: a sheet that hangs the app can't
+// lock the person out of it.
 // Daylight and "Built-in look here" send no sheet at all.
 
 /** The whole look kept on this device with its stylesheet: the theme record as it was kept, and the sheet's source. */
@@ -107,6 +108,7 @@ export const runningNow = (here: SheetHere, hash: string): SheetHere =>
 export const unmarked = (here: SheetHere): SheetHere =>
   here.starting ? { ...here, starting: undefined } : here;
 
-/** The session went to the background, or closed, with the sheet showing: it has seen a session through. */
+/** The app went to the background, or the page was told it closed (`pagehide`), with the sheet showing: it has seen a
+ *  session through. */
 export const sessionEnded = (here: SheetHere): SheetHere =>
   here.starting ? { ...here, starting: undefined, proven: here.starting } : here;

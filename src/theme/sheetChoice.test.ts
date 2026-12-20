@@ -288,6 +288,18 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(runsSheet(SHEET_A)).toBe(true);
   });
 
+  it("the page told it closes (a reload, a tab closed) with the sheet showing: proven, nothing asked at the next start", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    restart();
+    sheetFrameShown();
+    dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!)).toMatchObject({ proven: sha256Hex(SHEET_A) });
+    restart();
+    expect(sheetChoiceNow().ask).toBe(null);
+  });
+
   it("shown, left, shown again and the app stops: the sheet is off at the next start (leaving proves nothing)", async () => {
     device({ raw: PAPER, sheet: SHEET_A });
     previewNoteSheet();
