@@ -1,22 +1,26 @@
-# The look's own stylesheet (T-1256 Slice 4)
+# A frame that draws your navigation (T-1256 Slice 5)
 
-**What is judged:** that a stylesheet in the theme note never runs on a device until that device previews it and
-taps Keep; that it reaches only applets and Parts, never the app's own screens; that a `url(…)` in it is cut; and
-that Daylight turns it off. Look at: the line above the bar, the card's left edge and the uppercase headings in
-Parts, and the Stylesheet row in Settings → Look.
+**What is judged:** that a frame's own `Bar` draws the bar's places, while Applets, the Inbox and Settings stay the
+app's, outside its box and always reachable; that it moves you only on your tap and can ask for nothing else; and that
+when it stops, the app's own places come back. Look at: the card's bold line, the red box (the hostile Bar painting all
+it can), and the two places to its right or below it.
 
 **Run it:** `npm run build && npx vite preview --port 4192 --strictPort`, then
-`node scripts/walkthrough-t1256-slice4.mjs walkthrough/t1256-slice4`. The script seeds a vault and a theme note whose
-stylesheet gives cards a 4px accent edge, puts headings in caps and tries `background: url(https://example.com/steal)`.
-It works offline (the hub is `hub.invalid`) and prints the card's left border at each step: 1px, 4px, 4px, 2px.
+`node scripts/walkthrough-t1256-slice5.mjs walkthrough/t1256-slice5`. It works offline (the hub is faked at the
+network). The frame's `Bar` is hostile on purpose: it paints a fixed box three screens wide, and at start it calls
+`home.pin`, `nav.go`, `vaults.list` and `link.out`. The script prints what came back: each `not_allowed`. (Screens that read the vault say it couldn't be read: the faked hub
+answers only the frame note.)
 
-1. **Your look has changed** (`walkthrough/t1256-slice4/01-your-look-has-changed.png`). *"My theme note now holds a
-   stylesheet. This phone hasn't kept it, so Parts still looks as before, and the line at the foot asks."*
-2. **Preview** (`02-previewing-the-stylesheet.png`). *"Preview runs it, here only: the card gets its accent edge and
-   the headings go to caps. Mine and Preview flip between them."*
-3. **Kept on this device** (`03-kept-on-this-device.png`). *"Keep, and it stays on this phone, after a restart and
-   offline. Another device keeps its own look until I keep it there too."*
-4. **The Stylesheet row** (`04-settings-stylesheet-line.png`). *"Settings → Look says what runs: 257 bytes, 3 rules,
-   1 cut. The cut is the web address; a stylesheet can't load anything. View shows the source; Off turns it off here."*
-5. **Daylight** (`05-daylight-not-sent.png`). *"In Daylight the stylesheet isn't sent at all: the card is Daylight's
-   plain black outline."*
+1. **The card** (`walkthrough/t1256-slice5/01-card.png`). *"My AI changed my frame. The card says what changed in its
+   words, and in bold: Draws your navigation. Applets, the Inbox and Settings stay the app's own."*
+2. **Its bar** (`02-phone-bar.png`). *"Allowed, its Bar draws my places in the strip at the foot. It tries to paint the
+   whole screen red; it gets its own box and nothing more. Applets and Settings are beside it, and a tap on Settings
+   goes to Settings."*
+3. **It stops** (`03-stalled-back.png`). *"A tap on Stall stops its heartbeat. Within ten seconds the app's own places
+   are back."*
+4. **On a computer** (`04-wide-column.png`). *"From 960 pixels wide it is a column in the sidebar, with the Inbox above
+   and Applets and Settings below, the app's own."*
+
+Not shown: **Preview it first**. It is offered only where frames run sealed (the Mac, iOS and Android apps); a browser
+runs approved code only, so the card there has no Preview, as the script checks. Preview is tested in
+`src/shell/FramePreview.test.tsx`.
