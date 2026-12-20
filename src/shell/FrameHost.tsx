@@ -83,7 +83,7 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
       if (e.source === null || e.source !== ref.current?.contentWindow) return;
       const d = e.data as { pf?: unknown; hello?: unknown; failed?: unknown } | null;
       // listening now: its address, and the look as it is now (a change while it loaded was sent before it listened)
-      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { if (heard.current) return; heard.current = true; sendLocation(); sendLook(host, look.current); return; }
+      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; sendLocation(); sendLook(host, look.current); return; }
       if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") { failedRef.current(d.failed.slice(0, 300), true); return; }
       host.handle(e.data);
     };

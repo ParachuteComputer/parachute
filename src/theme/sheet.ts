@@ -356,7 +356,7 @@ export function isStillDataImage(url: string): boolean {
   }
   let bytes: Uint8Array;
   try { bytes = base64 ? fromBase64(m[2]) : fromPercent(m[2]); } catch { return false; }
-  if (mime === "image/jpeg") return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === "image/jpeg" || mime === "image/jpg") return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   if (mime === "image/png") return bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((b, k) => bytes[k] === b) && stillPng(bytes);
   if (mime === "image/webp") return bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP" && stillWebp(bytes);
   if (mime === "image/svg+xml") return stillSvg(bytes);
@@ -430,8 +430,11 @@ function stillSvg(b: Uint8Array): boolean {
   if (/<(?:[\w.-]+:)?(?:animate[\w-]*|set|discard|style|script|foreignobject|image|filter|fe[a-z][\w-]*|handler|listener)(?=[\s/>])/i.test(rest)) return false;
   if (/[\s/"']on[a-z]+\s*=/i.test(rest)) return false;
   if (/[\s/"']style\s*=/i.test(rest)) return false;
-  if (/[\s/"'](?:[\w.-]+:)?href\s*=/i.test(rest)) return false;
-  if (/url\s*\(/i.test(rest)) return false;
+  // a link or a reference that leaves the picture (a local `#id`, as a gradient's, stays); no backslash, so no CSS escape
+  // in a presentation attribute spells `url(`; no `filter=` (a CSS blur with no <filter> element)
+  if (/[\s/"'](?:[\w.-]+:)?href\s*=(?!\s*["']#)/i.test(rest)) return false;
+  if (/url\s*\((?!\s*["']?#)/i.test(rest) || rest.includes("\\")) return false;
+  if (/[\s/"']filter\s*=/i.test(rest)) return false;
   // a CSS animation or an entity/doctype declaration: not a plain picture
   if (/animation|transition|<!entity|<!doctype/i.test(rest)) return false;
   return true;

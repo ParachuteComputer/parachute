@@ -60,7 +60,7 @@ safety surfaces always use the three carried faces (Fraunces, Literata, Instrume
   `.launcher-group`, `.pa-list`), stylesheets can target the kit's stable part classes inside frames and applets:
   `.pa-page`, `.pa-section`, `.pa-lead`, `.pa-callout`, `.pa-facts`, `.pa-stat-grid`, `.pa-stat`, `.pa-board`,
   `.pa-timeline`, `.pa-month`, `.pa-bars`, `.pa-ring`, `.pa-spark`, `.pa-trend`, `.pa-table`, `.pa-button`,
-  `.pa-field`, `.pa-fields`, `.pa-write`, `.pa-search`, `.pa-tabs`, `.pa-choice`, `.pa-chips`, `.pa-tag`, `.pa-mark`,
+  `.pa-field`, `.pa-fields`, `.pa-write`, `.pa-search`, `.pa-tabs`, `.pa-choice`, `.pa-chips`, `.pa-tag`, `.pa-mark-badge`,
   `.pa-meter`, `.pa-drawer`, `.pa-empty`, `.pa-problem`, `.pa-loading`, `.pa-note`, and the launcher's `.launcher-head`.
 
 ## Structure

@@ -200,6 +200,10 @@ describe("isStillDataImage", () => {
       `data:image/svg+xml,${encodeURIComponent('<!--c--><?xml version="1.0" encoding="ISO-8859-1"?><svg></svg>')}`,
       `data:image/svg+xml,${encodeURIComponent('<svg><filter id="b"><feGaussianBlur stdDeviation="10000"/></filter><rect/></svg>')}`,
       `data:image/svg+xml,${encodeURIComponent('<svg><text>&#x75;</text></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><rect width="9999" height="9999" filter="blur(10000px)"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><rect fill="\\75rl(https://evil.example/g#x)"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><rect fill="url(#g), url(https://evil.example/x)"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><use href="#a"/><use href="https://evil.example/s.svg#x"/></svg>')}`,
     ];
     for (const p of probes) {
       expect(isStillDataImage(p), p).toBe(false);
@@ -210,6 +214,9 @@ describe("isStillDataImage", () => {
       expect(r.css, p).not.toContain("data:image/svg+xml");
       expect(r.css, p).toContain("color:red");
     }
+    // a plain picture's own references stay: a gradient by its local #id, and a JPEG called image/jpg
+    expect(isStillDataImage(`data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g"/><linearGradient id="h" href="#g"/><rect fill="url(#h)" stroke="url( \'#g\')"/></svg>')}`)).toBe(true);
+    expect(isStillDataImage("data:image/jpg;base64,/9j/4AAQSkZJRgAAAAAAAAAAAAD/2Q==")).toBe(true);
     const flood = checkSheet("@layer a;".repeat(2001));
     expect(flood.ok).toBe(false);
   });

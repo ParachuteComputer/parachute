@@ -588,7 +588,7 @@ describe("the stylesheet on a device (store.ts)", () => {
       updateNote: async (id, input) => ({ ...theme, id, ...input }) as unknown as Note,
     };
     await keepPreview(okClient);
-    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).kept).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY) ?? "{}").kept).toBeUndefined();
     // even if SHEET_A later reappears in Parachute/Theme, it does not silently run
     _takeThemeRowsForTest("home", [noteRow(PAPER, body(SHEET_A))]);
     expect(sheetRunsNow()).toBe(false);

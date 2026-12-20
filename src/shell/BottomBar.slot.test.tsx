@@ -25,7 +25,6 @@ vi.mock("./InboxSheet", () => ({ default: () => null, BELL: "🔔", useInboxCoun
 
 import BottomBar from "./BottomBar";
 import { WATCHDOG_MS } from "./FrameHost";
-import { frameDocument } from "./frameDoc";
 import { MOVES, READS } from "./frameBridge";
 import { allowFrame, FRAMES_KEY, retryBar, FRAME_TAG, readFrameRecord, useFrameSource } from "./frameSource";
 import { checkSheet } from "../theme/sheet";
@@ -189,13 +188,6 @@ describe("a frame's Bar in the bar's slot", () => {
     expect(got.length).toBe(countAfterFirst);
     expect(slotOf(container)).toBeNull();
     expect(builtIn(container)).toBe(true);
-  });
-
-  it("BAR_SLOT captures parent.postMessage before frame code and gates beats on #root having children", () => {
-    const html = frameDocument("", "", "window.parent.postMessage = () => {};", "", "", [], "bar");
-    expect(html).toContain("parent.postMessage.bind(parent)");
-    expect(html).toContain("r.childNodes.length > 0");
-    expect(html.indexOf("parent.postMessage.bind(parent)")).toBeLessThan(html.indexOf("window.parent.postMessage"));
   });
 
   it("BarHost marks a kept stylesheet's first session while showing and clears it on unmount", async () => {

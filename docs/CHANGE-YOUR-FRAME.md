@@ -79,7 +79,8 @@ places ([NAVIGATION.md](NAVIGATION.md#a-frames-own-navigation)):
 - `useBar()` gives it what to draw: the places (`href`, `name`, `glyph`, `count`, `current`, and `home` or `fresh`),
   where you are (`here`), and `layout` (`strip` or `column`). Navigation on a tap — either `<Link to={p.href}>` or
   `call("nav.go", { to })` — is the only bridge call answered for a `Bar`: it reads no vault and writes nothing.
-- If it throws, leaves its page, or goes quiet for 10 seconds, the app's own places come back. Settings says what it
+- If it throws, leaves its page, or goes quiet for 10 seconds (a hung loop, or drawing nothing at all: a `Bar` that
+  returns `null` counts as quiet), the app's own places come back. Settings says what it
   said and offers **Try its navigation again**.
 - The card says **Draws your navigation.** for a frame that has one.
 

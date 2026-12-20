@@ -499,10 +499,10 @@ function bump() {
 }
 
 /** A kept sheet running in its first session here is marked while a frame draws it (an applet's own, Parts, the
- *  person's frame in FrameHost.tsx) and the app is in sight, so a sheet that hangs the app is found at the next start
+ *  person's frame in FrameHost.tsx, and their frame's Bar in the bar's slot, on every screen while it runs) and the app is in sight, so a sheet that hangs the app is found at the next start
  *  (sheetChoice.ts). Marked and cleared as the person's frame is (frameShown and frameHidden, shell/frameSource.ts):
  *  when no frame draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list
- *  or Settings never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off.
+ *  or Settings never reads as a stop (unless a Bar draws it there), and a gap (a frame read again, a card, a load) never switches the guard off.
  *  Unlike a frame, a sheet is then proven, and not marked again, once a session with it drawn is seen through: the app
  *  went to the background with it showing, or the page was told it closed (`pagehide`; a computer's window may close
  *  telling the page nothing, and then the next start asks). */
