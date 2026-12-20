@@ -117,7 +117,7 @@ export async function checkFrameFile(path: string | undefined, strict = false): 
   console.log(`Checked the frame ${path}${res.files.length ? `, with ${res.files.length} file${res.files.length === 1 ? "" : "s"} of its own` : ""}`);
   for (const e of res.errors) console.error(`  ERROR: ${e}`);
   for (const w of res.warnings) console.warn(`  WARN:  ${w}`);
-  for (const c of res.components) console.log(`  NOTE:  imports the component «${c}»: read from your main vault (or a pointer there) when the frame is approved`);
+  for (const c of res.components) console.log(`  NOTE:  imports the component «${c}»: read from your main vault (its own component, not a pointer) and inside the approval`);
   if (res.bar) console.log("  NOTE:  exports Bar: it draws your navigation, and its card says so");
   const failed = !res.ok || (strict && res.warnings.length > 0);
   if (!failed) console.log(`OK (${res.errors.length} errors, ${res.warnings.length} warnings)`);

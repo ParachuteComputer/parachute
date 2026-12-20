@@ -29,7 +29,7 @@ function declared(kit = false): Set<string> {
 }
 
 /** The worked frames in the guide: each ```tsx block that is a whole frame (it has a default export). */
-export const workedFrames = (): string[] => [...readFileSync(join(root, "docs", "CHANGE-YOUR-FRAME.md"), "utf8").matchAll(/```tsx\n([\s\S]*?)```/g)].map((m) => m[1]).filter((c) => /\bexport default\b/.test(c));
+const workedFrames = (): string[] => [...readFileSync(join(root, "docs", "CHANGE-YOUR-FRAME.md"), "utf8").matchAll(/```tsx\n([\s\S]*?)```/g)].map((m) => m[1]).filter((c) => /\bexport default\b/.test(c));
 
 const STRICT: ts.CompilerOptions = {
   strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
@@ -64,9 +64,11 @@ describe("src/frame/parachute-frame.d.ts", () => {
     const cfg = ts.getParsedCommandLineOfConfigFile(join(root, "tsconfig.json"), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })!;
     const paths = { ...(cfg.options.paths ?? {}) };
     delete paths["@parachute/frame"];
-    const probe = join(root, "src", "frame", "__types_probe__.ts");
-    writeFileSync(probe, `/// <reference path="./parachute-frame.d.ts" />
-import * as real from "./lib";
+    // (outside src/, where other tests read every file: under node_modules, removed after)
+    const dir = mkdtempSync(join(root, "node_modules", ".frame-fit-"));
+    const probe = join(dir, "probe.ts");
+    writeFileSync(probe, `/// <reference path=${JSON.stringify(DTS)} />
+import * as real from ${JSON.stringify(join(root, "src", "frame", "lib"))};
 import * as declared from "@parachute/frame";
 type D = Omit<typeof declared, ${[...declared(true)].map((n) => JSON.stringify(n)).join(" | ")}>;
 export const fits: { [K in keyof D]: D[K] } = real;
@@ -74,6 +76,6 @@ export const fits: { [K in keyof D]: D[K] } = real;
     try {
       const program = ts.createProgram([probe, DTS, APPLET_DTS, join(root, "src", "vite-env.d.ts")], { ...cfg.options, paths, noUnusedLocals: false, composite: false, incremental: false, tsBuildInfoFile: undefined });
       expect(said(program, probe)).toEqual([]);
-    } finally { rmSync(probe, { force: true }); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 120_000);
 });

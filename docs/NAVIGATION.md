@@ -16,6 +16,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 | `/parts` | **Parts for building applets**: every part of the kit drawn live, and the person's own components. Its way in is a line on Applets; Back goes there. |
 | `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault under `Parachute/Applets/` ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine); legacy copies under `Applets/` stay discovered by tag). `?mine=back` is **Go back** to Parachute's. |
 | `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Vault and Capture (Notes, Journal, Home and Recorder were retired 12-05: their addresses open Vault, or Capture for Recorder). `/capture`, `/journal` and `/vault` lead there; `/connect` is the app's Connect screen, not an applet. |
+| `/f/<slug>` | A page of your frame's own ([CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md#pages-of-your-own)): a slug of lower-case words joined by `-`. One the app uses for itself (`/f/settings`, `/f/applets`, `/f/inbox`…) is refused. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
 
 ### Addresses that stay: what an AI hands a person
@@ -54,7 +55,8 @@ Three layers, from what no record can touch to what is most yours.
    (an applet's access, a frame, the self-test). No record removes them (a setup's bar may place its home, Vault, itself).
 2. **The bar.** The rest of the bar is the open setup's `bar`: its places in its order, or none (`"bar": []` leaves
    only the app's own). A frame of your own ([CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md)) replaces the list, a vault
-   and a note, never the bar or what every Parachute has.
+   and a note, never what every Parachute has. A frame that exports `Bar` draws these places its own way
+   ([below](#a-frames-own-navigation)); what is on the bar is still the setup's.
 3. **The first screen.** What the app opens on: the setup's `start`, one of your applets, or the list (`null`; Vault, at your
    notes, in the starting layout and any setup that looks like it). Home is one choice; Rooms is another. You change it in Settings →
    **Your setup** → **Opens on** (the list, or one of your applets pinned on the bar), or by long-pressing a place: **Open on start**.
@@ -373,9 +375,30 @@ An example your AI can write (on a Parachute that doesn't declare `parachute/set
 ] }] }
 ```
 
+## A frame's own navigation
+
+A frame that exports **`Bar`** ([CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md#the-navigation-bar)) draws the bar's places
+its own way. The app still owns the bar; the `Bar` gets a slot in it.
+
+- **Where.** A second sealed frame, in the box the places take: a strip at the foot on a phone, a column in the sidebar
+  from 960 px. Applets, the Inbox and Settings stay the app's own, beside the slot and outside it, in the app's look
+  (`data-safe`). The slot can't cover, resize or remove them.
+- **What it is told.** The places as the app finds them (the setup's bar, the app's own places on it, an applet just
+  made), each with its name, glyph, unread count and whether it is in front; the address; and `strip` or `column`.
+- **What it may do.** Go to an address the app has (or a page of the frame's own, `/f/<slug>`), on the person's tap in
+  it. It reads no vault, pins nothing and opens nothing outside the app.
+- **When it stops.** If it throws, leaves its page, or says nothing for 10 seconds (it says it is running every 2), the
+  app's own places come back. A `Bar` that threw stays off until its code changes, or until Settings → You → Frame →
+  **Try its navigation again**; one that went quiet gets another go at the next start.
+- **A frame without `Bar`** keeps the app's own places, exactly as before.
+
+Whether frames get this slot at all is decision 3 of the deep-customization design (T-1256): built, and
+waiting on that decision.
+
 ## What is whose
 
 The bar is drawn by the app itself, under the frame and under applets, so it is there on every screen, even under a
-frame of your own (in the Android app it steps aside while the keyboard is up). What is on it is yours: the open setup's record (or the settings note). The list, a vault and a note are the frame
+frame of your own (in the Android app it steps aside while the keyboard is up). What is on it is yours: the open setup's record (or the settings note). A frame's `Bar` may draw its places, in a slot the app gives it
+([above](#a-frames-own-navigation)). The list, a vault and a note are the frame
 ([CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md)), which you can make your own. A home applet is an ordinary applet
 ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)).

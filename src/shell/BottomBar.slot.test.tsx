@@ -177,6 +177,8 @@ describe("a frame's Bar in the bar's slot", () => {
     fromSlot(frame, { pf: 1, hello: 1 });
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    // (a beat may still come while the app is in the background, then none: timers there are slowed or stopped)
+    fromSlot(frame, { pf: 1, beat: 1 });
     act(() => { vi.advanceTimersByTime(WATCHDOG_MS * 3); });
     expect(slotOf(container)).toBe(frame);
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
