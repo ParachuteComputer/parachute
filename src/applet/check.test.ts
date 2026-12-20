@@ -165,6 +165,8 @@ describe("checkAppletRecord", () => {
     expect(await at("(() => { const { until } = w.parse; return 1; })()")).toEqual([]);
     expect((await at("(() => { const { until: u } = w; return u(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
     expect((await at("(() => { const { \"until\": u } = w; return u(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect(await at("(() => { const { \"until\": u = w.short } = w; return u(due); })()")).toEqual([]);
+    expect(await at("(() => { const { \"until-x\": u } = w as any; return u(due); })()")).toEqual([]);
     expect((await at("(() => { const { until } = w ?? {}\n return until(due) })()")).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { until: u = w.short } = w; return u(due); })()")).toEqual([]);
     expect(await at("(() => { const { short: until } = w; return until(due); })()")).toEqual([]);
@@ -193,6 +195,8 @@ describe("checkAppletRecord", () => {
     expect((await at("(() => { const { stamp: a } = when; const { stamp: b } = when; return a(due) + b(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect((await at("(() => { const { \"stamp\": s } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect((await at("(() => { const { stamps: s } = when; const stamp = () => 1; return stamp() + s; })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    expect((await at("(() => { const { \"stamp-x\": s } = when as any; const stamp = () => 1; return stamp() + s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    expect((await at("(() => { const { stamp = () => \"\" } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
     expect(await at("when.stamp()", 25)).toEqual([]);
   });
 

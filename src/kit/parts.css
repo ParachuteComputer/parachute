@@ -940,7 +940,8 @@ select.pa-finput { appearance: auto; }
    the ends and the middle only */
 .pa-trend-x { grid-column: 2; grid-row: 2; position: relative; height: calc(var(--fs-label) * 1.2); min-width: 0;
   font: 500 var(--fs-label)/1.2 var(--sans); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-/* (each at most its room, --pa-tick-room: half the way to each neighbour, worked out from where they really are) */
+/* (each at most its room, --pa-tick-room: the width its label may take without meeting a neighbour's, worked out in
+   Trend from where they really are) */
 .pa-trend-tick { position: absolute; top: 0; max-width: calc(var(--pa-tick-room, 50) * 1% - 6px); transform: translateX(-50%);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pa-trend-tick[data-end="first"] { transform: none; }

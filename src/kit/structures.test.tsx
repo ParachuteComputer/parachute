@@ -125,7 +125,7 @@ describe("Trend", () => {
     expect(at[0]).toBe(0);
     expect(at[at.length - 1]).toBe(100);
     for (let k = 1; k < at.length; k++) expect(at[k] - at[k - 1]).toBeGreaterThanOrEqual(12.5);
-    // each label's room is half the way to its neighbours as they really are, so no two can meet
+    // each label's room is worked out from where its neighbours really are, so no two can meet
     // (on a desktop, and among the ones a phone keeps)
     cleanup();
     const { container: uneven } = render(<Trend label="Uneven" series={[{ name: "A", points: ["2026-01-01", "2026-01-20", "2026-02-01", "2026-03-01", "2026-06-01", "2026-12-31"].map((x, i) => ({ x, y: i })) }]} />);
