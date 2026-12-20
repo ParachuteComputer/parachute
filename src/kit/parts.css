@@ -82,8 +82,8 @@
 /* the rules between rows are one weight and start at one x: in a list with marks the first starts where the rest do,
    at the words; in Daylight every rule is 1px of ink (a 1.5px rule was drawn 1px or 2px by where the row fell) */
 .pa-list.pa-has-marks ul { border-top: 0; }
-.pa-list.pa-has-marks ul::before { content: ""; display: block; height: var(--pa-rule, var(--divider-w)); background: var(--line); }
-@supports selector(:has(a)) { .pa-list.pa-has-marks ul:has(> li:first-child .pa-row-mark)::before { margin-left: calc(var(--pa-row-pad-x, 0px) + 50px); } }
+.pa-list.pa-has-marks ul::before { content: ""; display: block; height: var(--pa-rule, var(--divider-w)); margin-left: calc(var(--pa-row-pad-x, 0px) + 50px); background: var(--line); }
+@supports selector(:has(a)) { .pa-list.pa-has-marks ul:not(:has(> li:first-child .pa-row-mark))::before { margin-left: 0; } }
 :root[data-daylight="true"] .pa-list { --pa-rule: 1px; }
 /* an unrendered row is guessed a little taller than a row with a meta line (about 3.9em): a guess under the real height
    leaves a scroll to the end short of it, one over is clamped by the browser */
@@ -946,7 +946,7 @@ select.pa-finput { appearance: auto; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pa-trend-tick[data-end="first"] { max-width: calc(var(--pa-trend-slot) / 2 - 4px); transform: none; }
 .pa-trend-tick[data-end="last"] { max-width: calc(var(--pa-trend-slot) / 2 - 4px); transform: translateX(-100%); }
-@media (max-width: 639px) { .pa-trend-tick-mid { display: none; } .pa-trend-x { --pa-trend-slot: 50%; } }
+@media (max-width: 639px) { .pa-trend-tick-mid { display: none; } .pa-trend-x { --pa-trend-slot: calc(100% / max(1, var(--pa-trend-ticks-phone, 2) - 1)); } }
 .pa-trend .pa-trend-none { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink-muted); }
 :root[data-daylight="true"] .pa-trend-s { --pa-mark: var(--ink); }
 :root[data-daylight="true"] .pa-trend-fill { display: none; }

@@ -141,19 +141,23 @@ const NAME_GAP = 12;
 const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
 /** The x to write under a plot: up to five, at even places across it (the x drawn nearest each), the first and last
- *  always, none twice. The middle one (of five) and the ends stay on a phone; the other two are `mid`, for wider. */
+ *  always, none twice, and none within half a place of another (x unevenly spaced would put two on one spot). The
+ *  middle one (of five) and the ends stay on a phone; the other two are `mid`, for wider. */
 function xTicks(xs: readonly (string | number)[], xAt: (x: string | number) => number): { x: string | number; at: number; mid: boolean }[] {
   if (xs.length <= 2) return xs.map((x) => ({ x, at: xAt(x), mid: false }));
-  const n = Math.min(5, xs.length);
-  const out: { x: string | number; at: number; mid: boolean }[] = [];
-  for (let k = 0; k < n; k++) {
+  const n = Math.min(5, xs.length), room = 50 / (n - 1);
+  const first = xs[0], last = xs[xs.length - 1];
+  const out: { x: string | number; at: number; mid: boolean }[] = [{ x: first, at: xAt(first), mid: false }];
+  for (let k = 1; k < n - 1; k++) {
     const want = (k * 100) / (n - 1);
     let best = xs[0];
     for (const x of xs) if (Math.abs(xAt(x) - want) < Math.abs(xAt(best) - want)) best = x;
-    if (out.some((t) => t.x === best)) continue;
+    const at = xAt(best);
+    if (at - out[out.length - 1].at < room || xAt(last) - at < room) continue;
     // (of five: the second and fourth go on a phone; of four, the middle two; of three, none)
-    out.push({ x: best, at: xAt(best), mid: n >= 4 && k > 0 && k < n - 1 && (n === 4 || k !== 2) });
+    out.push({ x: best, at, mid: n >= 4 && (n === 4 || k !== 2) });
   }
+  out.push({ x: last, at: xAt(last), mid: false });
   return out;
 }
 
@@ -330,10 +334,11 @@ export function Trend({ series, label, area, format, formatX, table, target, ord
             </span>
           ))}
         </div>
-        <div className="pa-trend-x" aria-hidden="true">
+        {/* (how many are written, and how many of them on a phone, so each knows its room) */}
+        <div className="pa-trend-x" aria-hidden="true" style={{ ["--pa-trend-ticks" as string]: ticks.length, ["--pa-trend-ticks-phone" as string]: ticks.filter((t) => !t.mid).length }}>
           {ticks.map((t, k) => (
             <span key={k} className={t.mid ? "pa-trend-tick pa-trend-tick-mid" : "pa-trend-tick"} data-end={ticks.length < 2 ? undefined : k === 0 ? "first" : k === ticks.length - 1 ? "last" : undefined}
-              style={{ left: `${t.at}%`, ["--pa-trend-ticks" as string]: ticks.length }}>{xName(t.x)}</span>
+              style={{ left: `${t.at}%` }}>{xName(t.x)}</span>
           ))}
         </div>
       </div>

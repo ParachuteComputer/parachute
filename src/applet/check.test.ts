@@ -185,6 +185,10 @@ describe("checkAppletRecord", () => {
     expect((await at("when.stamp()", 24)).some((x) => x.startsWith('"when.stamp()" with nothing given is now from app level 25 (record needs 24'))).toBe(true);
     expect((await at("when.stamp( )")).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect(await at("when.stamp(due)", 24)).toEqual([]);
+    expect((await at('when["stamp"]()', 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { stamp } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { stamp: s } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect(await at("(() => { const { stamp } = when; return stamp(due); })()", 24)).toEqual([]);
     expect(await at("when.stamp()", 25)).toEqual([]);
   });
 

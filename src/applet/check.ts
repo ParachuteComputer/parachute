@@ -216,7 +216,12 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       }
       // a member called bare where that is newer (`when.stamp()` is now from 25; an older app answers "")
       for (const [member, lvl] of Object.entries(BARE_CALL_LEVEL[part] ?? {})) {
-        if (lvl > needs && new RegExp(`(^|[^\\w$.])${escapeRe(as)}\\s*\\??\\.\\s*${member}\\s*(\\?\\.\\s*)?\\(\\s*\\)`).test(clean))
+        if (lvl <= needs) continue;
+        const a = escapeRe(as), bare = String.raw`\s*(\?\.\s*)?\(\s*\)`;
+        const taken = new RegExp(String.raw`\{([^{}]*,)?\s*${member}\b(\s*:\s*([\w$]+))?[^{}]*\}\s*(:\s*[^=;{}(),]+)?=\s*${a}(?![\w$])`).exec(clean);
+        if (new RegExp(String.raw`(^|[^\w$.])${a}\s*\??\.\s*${member}${bare}`).test(clean)
+          || new RegExp(String.raw`(^|[^\w$.])${a}\s*(\?\.)?\[\s*["'\`]${member}["'\`]\s*\]${bare}`).test(clean)
+          || (!!taken && new RegExp(String.raw`(^|[^\w$.])${escapeRe(taken[3] ?? member)}${bare}`).test(clean)))
           warnings.push(`"${part}.${member}()" with nothing given is now from app level ${lvl} (record needs ${needs}; an older app answers ""): give the moment (\`${as}.${member}(Date.now())\`), or add "needs": ${lvl} in fields`);
       }
     }

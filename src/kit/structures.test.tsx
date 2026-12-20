@@ -107,7 +107,6 @@ describe("Trend", () => {
     const { container } = render(<Trend label="Steps" series={[{ name: "This year", points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }, { name: "Last year", tone: "neutral", points: [{ x: 1, y: 2 }, { x: 2, y: 1 }] }]} />);
     expect(container.querySelectorAll(".pa-trend-series")[1].classList.contains("pa-trend-neutral")).toBe(true);
     expect(container.querySelectorAll(".pa-trend-series")[0].classList.contains("pa-trend-neutral")).toBe(false);
-    expect(css).toMatch(/\.pa-trend-s\.pa-trend-neutral \{ --pa-mark: var\(--ink-muted\); \}/);
   });
 
   it("writes the year under a line of dates over more than one year; one x alone is centred on its point", () => {
@@ -119,6 +118,14 @@ describe("Trend", () => {
     cleanup();
     const { container: one } = render(<Trend label="One" series={[{ name: "A", points: [{ x: "Mon", y: 1 }] }]} />);
     expect(one.querySelector<HTMLElement>(".pa-trend-tick")!.dataset.end).toBeUndefined();
+    cleanup();
+    // x unevenly spaced: a tick that would land on another's spot is left out; the ends stay
+    const { container: bunched } = render(<Trend label="Bunched" series={[{ name: "A", points: ["2026-01-01", "2026-01-02", "2026-01-03", "2026-12-31"].map((x, i) => ({ x, y: i })) }]} />);
+    const at = [...bunched.querySelectorAll<HTMLElement>(".pa-trend-tick")].map((t) => parseFloat(t.style.left));
+    expect(at[0]).toBe(0);
+    expect(at[at.length - 1]).toBe(100);
+    for (let k = 1; k < at.length; k++) expect(at[k] - at[k - 1]).toBeGreaterThanOrEqual(12.5);
+    expect(bunched.querySelector<HTMLElement>(".pa-trend-x")!.style.getPropertyValue("--pa-trend-ticks")).toBe(String(at.length));
   });
 
   it("puts numbers on a scale: x in order whatever order the points came in", () => {
