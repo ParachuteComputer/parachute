@@ -138,8 +138,9 @@ A warmer evening look. Cards lift; the launcher's groups get more air.
   `@keyframes`, `@property`, `@starting-style`, `@scope`. It wins over the kit and the frame's screens; an applet's own
   CSS wins over it, unless it says `!important`. Inside a frame it answers for its own legibility: the AA clamp holds
   for the dials and materials, not for what a stylesheet writes.
-- **What is cut:** anything that could load or send: `url()` (but a still `data:` image: JPEG, PNG, WebP or a plain
-  SVG), `image()`, `image-set()`, `src()`, `element()`, `@import`, `@font-face` (a look's fonts come as `faces`),
+- **What is cut:** anything that could load or send: `url()` (but a still `data:` image whose declared type matches its
+  bytes: JPEG, PNG, WebP, or a plain UTF-8 SVG with no script, style, animation, filter, `<use>`, `<pattern>`, `<mask>`,
+  `<marker>`, entity, processing instruction other than a leading `<?xml?>`, or reference beyond its own `#id`s), `image()`, `image-set()`, `src()`, `element()`, `@import`, `@font-face` (a look's fonts come as `faces`),
   `@namespace`, `@page` and any other at-rule. A declaration holding one is cut, its neighbours stay. A sheet over
   64 KB or 2,000 rules, nested more than 64 deep, or whose braces, brackets or strings don't close, is refused whole
   and nothing asks about it; Settings → Look says why. Keeping a look whose sheet is refused draws that look with no
