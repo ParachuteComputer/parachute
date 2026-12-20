@@ -159,7 +159,8 @@ async function frameImports(home: VaultRecord, source: string, path: string, kin
   for (const i of r.imports) {
     const file = i.id.startsWith("./");
     if (!i.own || i.vault !== home.vault) return { ok: false, error: `it imports «${i.id}» from ${i.vault}: a frame imports only components in your main vault` };
-    const p = importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`, i.kind === "jsx" ? "jsx" : "tsx")[0];
+    // (a CSS file is the app's own wrapper of its sheet: nothing of the author's to judge)
+    const p = i.id.endsWith(".css") ? undefined : importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`, i.kind === "jsx" ? "jsx" : "tsx")[0];
     if (p) return { ok: false, error: p };
     out.push({ id: i.id, name: i.name, kind: i.kind, source: i.source, hash: i.hash });
   }

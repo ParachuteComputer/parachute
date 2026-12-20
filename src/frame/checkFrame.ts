@@ -45,29 +45,41 @@ export async function frameHash(kind: "tsx" | "jsx", source: string, imports: re
  *  `require("…")`. Read from the tokens of sucrase, the compiler the app runs (applet/code.ts): what is a string, a
  *  template, a regular expression or a paragraph's text is decided as the compiler decides it, so words in them are
  *  never taken for an import. Code that doesn't parse: its plain `import … from` lines (it won't compile anyway). */
-function specifiers(source: string, kind: "tsx" | "jsx"): string[] {
+function specifiers(source: string, kind: "tsx" | "jsx"): { names: string[]; computed: boolean } {
   let tokens: { type: number; start: number; end: number }[];
   // parsed as it is compiled: TypeScript only for tsx (valid JSX can be invalid TypeScript)
   try { tokens = parse(source, true, kind === "tsx", false).tokens; }
-  catch { return [...new Set(scanImports(withoutComments(source)).map((i) => i.source))]; }
+  catch { return { names: [...new Set(scanImports(withoutComments(source)).map((i) => i.source))], computed: false }; }
   const text = (t: { start: number; end: number } | undefined) => (t ? source.slice(t.start, t.end) : "");
   const out = new Set<string>();
   const called = (i: number) => tokens[i - 1]?.type === tt.parenL && (tokens[i - 2]?.type === tt._import
     || (tokens[i - 2]?.type === tt.name && text(tokens[i - 2]) === "require" && tokens[i - 3]?.type !== tt.dot && tokens[i - 3]?.type !== tt.questionDot));
+  // `import type … from` and `export type … from`: types only, gone once compiled (`import type from "x"` is a value)
+  const typeOnly = (from: number) => {
+    let k = from - 1;
+    while (k >= 0 && tokens[k].type !== tt._import && tokens[k].type !== tt._export && tokens[k].type !== tt.semi) k--;
+    const [w, next] = [tokens[k + 1], tokens[k + 2]];
+    return k >= 0 && tokens[k].type !== tt.semi && w?.type === tt.name && text(w) === "type" && !(next?.type === tt.name && text(next) === "from") && next?.type !== tt.comma && next?.type !== tt.eq;
+  };
+  let computed = false;
   tokens.forEach((t, i) => {
     const p1 = tokens[i - 1];
-    if (t.type === tt.string && ((p1?.type === tt.name && text(p1) === "from") || p1?.type === tt._import || called(i))) out.add(text(t).slice(1, -1));
+    if (t.type === tt.string && ((p1?.type === tt.name && text(p1) === "from" && !typeOnly(i - 1)) || p1?.type === tt._import || called(i))) out.add(text(t).slice(1, -1));
     // import(`…`) and require(`…`), a template with nothing worked into it: its text
-    if (t.type === tt.backQuote && called(i) && tokens[i + 1]?.type === tt.template && tokens[i + 2]?.type === tt.backQuote) out.add(text(tokens[i + 1]));
+    else if (t.type === tt.backQuote && called(i) && tokens[i + 1]?.type === tt.template && tokens[i + 2]?.type === tt.backQuote) out.add(text(tokens[i + 1]));
+    // any other: a module named as it runs
+    else if (called(i)) computed = true;
   });
-  return [...out];
+  return { names: [...out], computed };
 }
 
 /** What is wrong with what one module imports, by its place: the frame's main record (`main`, which may import components
  *  and files of its own), a file of its own, or a component it imports (which may import only the runtime). */
 export function importProblems(source: string, place: "main" | "file" | "component", who = "it", kind: "tsx" | "jsx" = "tsx"): string[] {
   const out: string[] = [];
-  for (const s of specifiers(source, kind)) {
+  const { names, computed } = specifiers(source, kind);
+  if (computed) out.push(`${who} imports a module by a name worked out as it runs: a frame names each import as written, import("…")`);
+  for (const s of names) {
     if (FRAME_MODULE_IMPORTS.includes(s)) continue;
     if (s.startsWith(IMPORT_PREFIX)) {
       if (place !== "main") out.push(`${who} imports «${s}»: only the frame's own note may import a component`);
@@ -112,9 +124,10 @@ export async function checkFrame(source: string, kind: "tsx" | "jsx" = "tsx", fi
       const f = files.find((x) => x.name === name && (css ? x.extension === "css" : x.extension === "tsx" || x.extension === "jsx"));
       if (!f) { errors.push(`it imports «${spec}», and there is no ${css ? "CSS" : "TSX or JSX"} file Parachute/Frame/${name} beside it`); continue; }
       if (css) continue;
-      const c = await transpile(f.body, f.extension as "tsx" | "jsx");
+      const ext = f.extension === "jsx" ? "jsx" : "tsx";
+      const c = await transpile(f.body, ext);
       if (!c.ok) errors.push(`«${spec}» doesn't compile: ${c.error}`);
-      errors.push(...importProblems(f.body, "file", `«${spec}»`, f.extension === "jsx" ? "jsx" : "tsx"));
+      errors.push(...importProblems(f.body, "file", `«${spec}»`, ext));
       queue.push(...filesOf(f.body).filter(plainFile));
     }
   }

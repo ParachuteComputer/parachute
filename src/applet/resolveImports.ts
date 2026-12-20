@@ -130,9 +130,10 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   }
   pointerList.list ??= await readPointers().catch(() => { pointerList.failed = true; return []; });
   const named = pointerList.list.filter((p) => p.pointer.kind === "component" && p.pointer.id === id);
-  const no = (error: string, more: { newer?: true; unreachable?: true } = {}) => ({ ok: false as const, error, ...more });
-  // (not found where a list wasn't read, this vault's components or the pointers: maybe only not read)
-  if (!named.length) return no(`${who} imports «${id}», and there is no component by that id here or brought in`, !own || pointerList.failed ? { unreachable: true } : {});
+  // past here, while a list wasn't read (this vault's components, which come before any pointer, or the pointers),
+  // a refusal may only be not read: the component may be in the list unread
+  const no = (error: string, more: { newer?: true; unreachable?: true } = {}) => ({ ok: false as const, error, ...more, ...(!own || pointerList.failed ? { unreachable: true as const } : {}) });
+  if (!named.length) return no(`${who} imports «${id}», and there is no component by that id here or brought in`);
   if (named.length > 1) return no(`two pointers name «${id}»; keep one`);
   const p = named[0].pointer;
   const from = listVaults().find((v) => originOf(v.issuer) === p.hub && v.vault === p.vault);
@@ -140,7 +141,7 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   const whose = whoseOf(from);
   if (whose === "theirs" && from.key !== rec.key) return no(`${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings`);
   let n: Note | null;
-  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return no(`${p.vault} can't be reached right now, so «${id}» can't be checked`); }
+  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return no(`${p.vault} can't be reached right now, so «${id}» can't be checked`, { unreachable: true }); }
   if (!n) return no(`«${id}» is gone from ${p.vault}`);
   const ext = String((n as { extension?: string }).extension ?? "md").replace(/^\./, "").toLowerCase();
   const body = n.content ?? "";
