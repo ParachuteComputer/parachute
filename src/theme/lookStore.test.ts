@@ -4,6 +4,7 @@ import type { Note } from "@openparachute/surface-client";
 import { describe, expect, it } from "vitest";
 import {
   LOOK_TAG,
+  LOOKS_FOLDER,
   PREVIOUS_LOOK_PATH,
   THEME_PATH,
   THEME_TAG,
@@ -19,6 +20,14 @@ import {
 import { bundledLookRecord } from "./looks";
 import { DEFAULT_THEME, recordOf } from "./theme";
 
+/** Core 0.9.1 keeps `parachute-*` for its registered types: a note given any other such tag is refused (422
+ *  `reserved_namespace`). `parachute-theme` is registered (vault/builtins.ts); `parachute-look` is not. */
+const REGISTERED = new Set(["parachute-theme", "parachute-frame", "parachute-settings", "parachute-bundle", "parachute-setup"]);
+function reserved(tags: readonly string[] | undefined) {
+  const bad = (tags ?? []).find((t) => t.startsWith("parachute-") && !REGISTERED.has(t));
+  if (bad) throw Object.assign(new Error(`reserved_namespace: ${bad}`), { status: 422, code: "reserved_namespace" });
+}
+
 /** Minimal fake in-memory vault client that records every write so tests assert zero writes during preview. */
 function makeFakeVault(initial: Note[] = []) {
   const notes = new Map<string, Note>(initial.map((n) => [n.id, structuredClone(n)]));
@@ -32,12 +41,13 @@ function makeFakeVault(initial: Note[] = []) {
       if (!n) throw Object.assign(new Error("Not found"), { status: 404 });
       return structuredClone(n);
     },
-    async queryNotes({ tag }) {
+    async queryNotes({ tag, pathPrefix }) {
       return [...notes.values()]
-        .filter((n) => Array.isArray(n.tags) && n.tags.includes(tag))
+        .filter((n) => (tag === undefined || (Array.isArray(n.tags) && n.tags.includes(tag))) && (pathPrefix === undefined || (n.path ?? "").toLowerCase().startsWith(pathPrefix.toLowerCase())))
         .map((n) => structuredClone(n));
     },
     async createNote(input) {
+      reserved(input.tags);
       if ([...notes.values()].some((n) => n.path === input.path)) throw new Error(`Conflict: ${input.path} exists`);
       if (failThemeWrite && input.path === THEME_PATH) throw new Error("offline");
       const id = `n-${seq++}`;
@@ -45,7 +55,7 @@ function makeFakeVault(initial: Note[] = []) {
         id,
         path: input.path,
         content: input.content,
-        tags: [...input.tags],
+        tags: [...(input.tags ?? [])],
         metadata: structuredClone(input.metadata),
         createdAt: `2026-12-19T12:00:0${seq}Z`,
         updatedAt: `2026-12-19T12:00:0${seq}Z`,
@@ -57,6 +67,7 @@ function makeFakeVault(initial: Note[] = []) {
     async updateNote(id, input) {
       const cur = notes.get(id);
       if (!cur) throw new Error(`Not found: ${id}`);
+      reserved(input.tags?.add);
       if (failThemeWrite && cur.path === THEME_PATH) throw new Error("Conflict: stale if_updated_at");
       const curUpdated = (cur as { updatedAt?: string }).updatedAt;
       if (input.if_updated_at && curUpdated && input.if_updated_at !== curUpdated) {
@@ -208,7 +219,7 @@ describe("Keep writes Parachute/Theme + saves Parachute/Looks/Previous for exact
     ]);
 
     // Read Previous back as a saved look
-    const lookNotes = await client.queryNotes({ tag: LOOK_TAG, includeMetadata: true });
+    const lookNotes = await client.queryNotes({ pathPrefix: LOOKS_FOLDER, includeMetadata: true });
     const prevSaved = lookNotes.map(savedLookFromNote).find((l) => l?.isPrevious)!;
     expect(prevSaved).toBeTruthy();
     expect(prevSaved.raw).toEqual(priorRecord);
@@ -222,7 +233,7 @@ describe("Keep writes Parachute/Theme + saves Parachute/Looks/Previous for exact
     const restoredNotes = await client.queryNotes({ tag: THEME_TAG, includeMetadata: true });
     expect(rawThemeFromNote(pickThemeNote(restoredNotes))).toEqual(priorRecord);
 
-    const updatedLooks = await client.queryNotes({ tag: LOOK_TAG, includeMetadata: true });
+    const updatedLooks = await client.queryNotes({ pathPrefix: LOOKS_FOLDER, includeMetadata: true });
     const prevNow = updatedLooks.map(savedLookFromNote).find((l) => l?.isPrevious)!;
     expect(prevNow.raw).toEqual(studioRecord);
   });
@@ -238,11 +249,22 @@ describe("Keep writes Parachute/Theme + saves Parachute/Looks/Previous for exact
     ]);
   });
 
-  it("finds a Previous written by path without the tag, and updates it rather than making a second", async () => {
+  it("finds a Previous with no tag by its path, updates it rather than making a second, and adds no tag", async () => {
     const { client, writes, notes } = makeFakeVault([
       mkNote({ id: "theme-1", path: THEME_PATH, tags: [THEME_TAG], metadata: { theme: recordOf(DEFAULT_THEME) }, updatedAt: "2026-12-19T08:00:00Z" }),
       mkNote({ id: "prev-1", path: PREVIOUS_LOOK_PATH, tags: [], metadata: { theme: bundledLookRecord("ink") }, updatedAt: "2026-12-19T08:00:00Z" }),
     ]);
+    await keepLookOnClient(client, bundledLookRecord("studio"));
+    expect(writes.map((w) => [w.op, w.id])).toEqual([["update", "prev-1"], ["update", "theme-1"]]);
+    expect(notes.get("prev-1")!.tags).toEqual([]);
+  });
+
+  it("a Previous an older build tagged parachute-look still reads, and Keep updates it leaving its tags alone", async () => {
+    const { client, writes, notes } = makeFakeVault([
+      mkNote({ id: "theme-1", path: THEME_PATH, tags: [THEME_TAG], metadata: { theme: recordOf(DEFAULT_THEME) }, updatedAt: "2026-12-19T08:00:00Z" }),
+      mkNote({ id: "prev-1", path: PREVIOUS_LOOK_PATH, tags: [LOOK_TAG], metadata: { theme: bundledLookRecord("ink") }, updatedAt: "2026-12-19T08:00:00Z" }),
+    ]);
+    expect(savedLookFromNote(notes.get("prev-1")!)?.isPrevious).toBe(true);
     await keepLookOnClient(client, bundledLookRecord("studio"));
     expect(writes.map((w) => [w.op, w.id])).toEqual([["update", "prev-1"], ["update", "theme-1"]]);
     expect(notes.get("prev-1")!.tags).toEqual([LOOK_TAG]);

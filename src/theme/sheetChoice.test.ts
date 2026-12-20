@@ -569,7 +569,7 @@ describe("keepLookOnClient and the body", () => {
   function fake(themeContent: string) {
     const notes = new Map<string, Note>([["t1", noteRow(PAPER, themeContent)]]);
     const client: LookVaultClient = {
-      queryNotes: async ({ tag }) => [...notes.values()].filter((n) => n.tags?.includes(tag)).map((n) => structuredClone(n)),
+      queryNotes: async ({ tag, pathPrefix }) => [...notes.values()].filter((n) => (tag === undefined || n.tags?.includes(tag)) && (pathPrefix === undefined || (n.path ?? "").startsWith(pathPrefix))).map((n) => structuredClone(n)),
       getNote: async (p) => [...notes.values()].find((n) => n.id === p || n.path === p) ?? null,
       createNote: async (input) => { const n = { id: `n${notes.size + 1}`, ...structuredClone(input) } as unknown as Note; notes.set(n.id, n); return n; },
       updateNote: async (id, input) => { const n = { ...notes.get(id)!, ...(input.content !== undefined ? { content: input.content } : {}), ...(input.metadata ? { metadata: input.metadata } : {}) } as Note; notes.set(id, n); return n; },

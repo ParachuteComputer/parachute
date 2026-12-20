@@ -161,7 +161,7 @@ A warmer evening look. Cards lift; the launcher's groups get more air.
 - **By your agent:** for a small dial change, read `Parachute/Theme` first and write back in the shape the vault uses —
   flat top-level `fields` on a schema-34 vault (`type: "parachute/theme"`), or nested `fields.theme` on an older vault —
   e.g. `{ "look": "ink", "accent": "sage", "density": "roomy" }`. To propose a whole new look without changing the
-  person's active theme, write a note at `Parachute/Looks/<Name>` tagged `parachute-look` (see [LOOK.md](LOOK.md)),
+  person's active theme, write a note at `Parachute/Looks/<Name>`, with no tag (see [LOOK.md](LOOK.md)),
   its stylesheet, if any, in its body.
 
 The app follows the note live over WebSocket and keeps the last copy locally so it opens in your look even offline.
@@ -172,8 +172,8 @@ When the person asks to change how Parachute looks, do it yourself; do not send 
 
 - **A small change** ("make the accent sage", "roomier"): read `Parachute/Theme` and write the dial back. It applies at
   once, on every device.
-- **A whole new look, or any CSS:** write a look of its own, `Parachute/Looks/<Name>`, tagged `parachute-look`, in the
-  theme's shape: its dials and materials in the fields, its stylesheet in fenced `css` blocks in the body. Writing it
+- **A whole new look, or any CSS:** write a look of its own, `Parachute/Looks/<Name>`, with no tag (the folder makes it a
+  look; Core refuses a `parachute-look` tag), in the theme's shape: its dials and materials in the fields, its stylesheet in fenced `css` blocks in the body. Writing it
   changes nothing on screen: the app offers it on the line above the bar (*Claude made a look: <Name> · Preview*), and
   the person previews it, compares it with theirs, and keeps it or not. Keep writes it into `Parachute/Theme`, and
   saves the one before as `Parachute/Looks/Previous`.

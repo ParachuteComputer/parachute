@@ -1,4 +1,5 @@
-// Saved looks store (`Parachute/Looks/<Name>`, tagged `parachute-look`, Fable §4.3):
+// Saved looks store (`Parachute/Looks/<Name>`, Fable §4.3): ordinary notes found by their folder, never by a tag
+// (Core 0.9 refuses a `parachute-look` tag as a reserved name, so none is written; an older look carrying it still reads):
 // reads and follows saved looks in the home vault over WebSocket, surfaces newly arrived/changed looks on the
 // `data-safe` preview line without applying them automatically, and exposes **Yours** (including `Previous`) to Settings → Look.
 import { useSyncExternalStore } from "react";
@@ -8,7 +9,7 @@ import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
 import { registerVaultForgetter } from "../vault/forget";
 import {
-  LOOK_TAG,
+  LOOKS_FOLDER,
   detectNewOrChangedLook,
   savedLookFromNote,
   sortSavedLooks,
@@ -105,12 +106,17 @@ function applyRows(vault: string, rows: Note[], { offerChanges = false }: { offe
   bump();
 }
 
+/** The query that finds saved looks: everything in their folder. */
+const LOOKS_QUERY = { pathPrefix: LOOKS_FOLDER, includeMetadata: true, includeContent: true, limit: 50 } as const;
+/** A read of that query (as `onFresh` names it: its path and query, `path_prefix=Parachute%2FLooks%2F`). */
+export const LOOKS_READ = /[?&]path_prefix=Parachute(?:%2F|\/)Looks(?:%2F|\/)(?:&|$)/i;
+
 let generation = 0;
 onFresh((vault, key) => {
-  if (vault === homeVault()?.key && /[?&]tag=parachute-look(?:&|$)/.test(key)) void readLooks();
+  if (vault === homeVault()?.key && LOOKS_READ.test(key)) void readLooks();
 });
 
-/** Read all saved looks in the home vault (`tag: parachute-look`). */
+/** Read all saved looks in the home vault (every note in `Parachute/Looks/`). */
 export async function readLooks(): Promise<void> {
   const home = homeVault();
   const mine = ++generation;
@@ -124,7 +130,7 @@ export async function readLooks(): Promise<void> {
     return;
   }
   try {
-    const rows = await keptClientFor(home).queryNotes({ tag: LOOK_TAG, includeMetadata: true, includeContent: true, limit: 50 });
+    const rows = await keptClientFor(home).queryNotes(LOOKS_QUERY);
     if (mine !== generation || homeVault()?.key !== home.key) return;
     applyRows(home.key, rows, { offerChanges: false });
   } catch {
@@ -149,7 +155,7 @@ export function watchLooks(): () => void {
   };
   let stop: () => void = () => {};
   try {
-    stop = clientFor(home).subscribe({ tag: LOOK_TAG, includeMetadata: true, includeContent: true, limit: 50 }, {
+    stop = clientFor(home).subscribe(LOOKS_QUERY, {
       onSnapshot: (notes) => {
         rows.clear();
         for (const n of notes) rows.set(n.id, n);

@@ -14,8 +14,13 @@ async function notesTagged(tag: string): Promise<{ id: string; path: string; met
   const rows = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`);
   return Array.isArray(rows) ? rows : rows.notes;
 }
+/** The saved looks: every note in their folder (Core 0.9 refuses a `parachute-look` tag, so they carry none). */
+async function looksNow(): Promise<{ id: string }[]> {
+  const rows = await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Parachute/Looks/")}`);
+  return Array.isArray(rows) ? rows : rows.notes;
+}
 async function dropAll() {
-  for (const tag of ["parachute-theme", "parachute-look"]) for (const n of await notesTagged(tag)) await api(hubState(), "DELETE", `notes/${n.id}`);
+  for (const n of [...await notesTagged("parachute-theme"), ...await looksNow()]) await api(hubState(), "DELETE", `notes/${n.id}`);
 }
 const source = (page: Page) => page.evaluate(() => document.documentElement.dataset.themeSource);
 const rootVar = (page: Page, v: string) => page.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), v);
@@ -63,7 +68,7 @@ test("a Look previews with no write, Keep saves Previous then the theme, and Pre
   await expect.poll(async () => (await themeNow())?.palette).toBe("studio");
   expect((await themeNow()).look).toBe("ink");
   const prev = await api(hubState(), "GET", `notes?id=${encodeURIComponent("Parachute/Looks/Previous")}`);
-  expect(prev.tags).toContain("parachute-look");
+  expect(prev.tags ?? []).not.toContain("parachute-look");
   expect(prev.metadata.theme).toEqual(MINE);
   await expect.poll(() => source(page)).toBe("vault");
   await expect.poll(() => rootVar(page, "--radius-card")).toBe("2px");
@@ -82,7 +87,7 @@ test("a look another client writes to Parachute/Looks/ is offered on the line, a
   await page.goto("/settings/look");
   await expect.poll(() => source(page)).toBeTruthy();
   const before = await rootVar(page, "--radius-card");
-  await api(hubState(), "POST", "notes", { path: "Parachute/Looks/Midnight Gallery", tags: ["parachute-look"], metadata: { by: "Claude", theme: { look: "paper", palette: "gallery", accent: "plum", scheme: "dark" } } });
+  await api(hubState(), "POST", "notes", { path: "Parachute/Looks/Midnight Gallery", metadata: { by: "Claude", theme: { look: "paper", palette: "gallery", accent: "plum", scheme: "dark" } } });
   const offer = page.getByLabel("A new look");
   await expect(offer).toContainText("Claude made a look: Midnight Gallery");
   await expect(offer).toHaveAttribute("data-safe", "");

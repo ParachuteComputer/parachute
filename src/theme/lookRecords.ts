@@ -7,7 +7,11 @@ import { sheetSourceOf } from "./sheet";
 
 export const THEME_TAG = "parachute-theme";
 export const THEME_PATH = "Parachute/Theme";
+/** A tag only older builds wrote on a saved look. Core 0.9 keeps `parachute-*` for its registered types and refuses
+ *  a note tagged with any other (422 `reserved_namespace`), so a look is found by its folder and written with no tag; a
+ *  look still carrying this one is read as before. */
 export const LOOK_TAG = "parachute-look";
+/** Where saved looks live: ordinary notes in this folder, found by it (`pathPrefix`), never by a tag. */
 export const LOOKS_FOLDER = "Parachute/Looks/";
 export const PREVIOUS_LOOK_NAME = "Previous";
 export const PREVIOUS_LOOK_PATH = "Parachute/Looks/Previous";
@@ -34,10 +38,10 @@ export type SavedLook = {
 
 /** Structural subset of `VaultClient` needed for reading and keeping looks. */
 export type LookVaultClient = {
-  queryNotes(opts: { tag: string; includeMetadata?: boolean; includeContent?: boolean; limit?: number }): Promise<Note[]>;
+  queryNotes(opts: { tag?: string; pathPrefix?: string; includeMetadata?: boolean; includeContent?: boolean; limit?: number }): Promise<Note[]>;
   /** By id or by path; null (or a 404) when there is none. */
   getNote(idOrPath: string): Promise<Note | null>;
-  createNote(input: { path: string; content: string; tags: string[]; metadata: Record<string, unknown> }): Promise<Note>;
+  createNote(input: { path: string; content: string; tags?: string[]; metadata: Record<string, unknown> }): Promise<Note>;
   /** As the vault takes it: `metadata` replaces the note's, `tags` adds and removes. */
   updateNote(id: string, input: { metadata?: Record<string, unknown>; content?: string; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string }): Promise<Note>;
 };
@@ -83,8 +87,8 @@ function flatThemeOf(n: Note): Record<string, unknown> | null {
   return Object.keys(flat).length ? flat : null;
 }
 
-/** Parse a saved look note (`Parachute/Looks/<Name>`, tagged `parachute-look`). Returns null for `Parachute/Theme`
- *  or notes that carry neither the look path nor the `parachute-look` tag. */
+/** Parse a saved look note (`Parachute/Looks/<Name>`; an older build also tagged it `parachute-look`). Returns null for
+ *  `Parachute/Theme` or notes that are neither in the folder nor carry that older tag. */
 export function savedLookFromNote(n: Note): SavedLook | null {
   const cleanPath = stripExt(n.path ?? "");
   if (cleanPath.toLowerCase() === THEME_PATH.toLowerCase()) return null;
@@ -149,8 +153,8 @@ export function detectNewOrChangedLook(seen: ReadonlyMap<string, string>, incomi
   return seen.get(incoming.id) !== incoming.updatedAt;
 }
 
-/** The note at `Parachute/Looks/Previous`: by its path (it may lack the tag), else a tagged look whose path is it in
- *  another case or with an extension; or null. */
+/** The note at `Parachute/Looks/Previous`: by its path, else a note in the folder whose path is it in another case or
+ *  with an extension; or null. */
 async function previousNote(client: LookVaultClient): Promise<Note | null> {
   try {
     const n = await client.getNote(PREVIOUS_LOOK_PATH);
@@ -158,7 +162,7 @@ async function previousNote(client: LookVaultClient): Promise<Note | null> {
   } catch (e) {
     if ((e as { status?: number } | null)?.status !== 404) throw e;
   }
-  const rows = await client.queryNotes({ tag: LOOK_TAG, includeMetadata: true, includeContent: true, limit: 50 });
+  const rows = await client.queryNotes({ pathPrefix: LOOKS_FOLDER, includeMetadata: true, includeContent: true, limit: 50 });
   return rows.find((r) => stripExt(r.path ?? "").toLowerCase() === PREVIOUS_LOOK_PATH.toLowerCase()) ?? null;
 }
 
@@ -176,23 +180,21 @@ export async function savePreviousLookOnClient(client: LookVaultClient, priorRaw
   if (existing) {
     const oldMeta = plain(existing.metadata) ? existing.metadata as Record<string, unknown> : {};
     const oldContent = typeof existing.content === "string" ? existing.content : undefined;
-    const tagged = Array.isArray(existing.tags) && existing.tags.includes(LOOK_TAG);
     const updatedAt = (existing as { updatedAt?: string }).updatedAt;
     const saved = await client.updateNote(existing.id, {
       metadata: { ...oldMeta, theme },
       ...(oldContent !== content ? { content } : {}),
-      ...(tagged ? {} : { tags: { add: [LOOK_TAG] } }),
       ...(updatedAt ? { if_updated_at: updatedAt } : {}),
     });
     const savedAt = (saved as { updatedAt?: string } | null)?.updatedAt;
     return async () => {
-      await client.updateNote(existing.id, { metadata: oldMeta, ...(oldContent !== undefined && oldContent !== content ? { content: oldContent } : {}), ...(tagged ? {} : { tags: { remove: [LOOK_TAG] } }), ...(savedAt ? { if_updated_at: savedAt } : {}) });
+      await client.updateNote(existing.id, { metadata: oldMeta, ...(oldContent !== undefined && oldContent !== content ? { content: oldContent } : {}), ...(savedAt ? { if_updated_at: savedAt } : {}) });
     };
   }
   await client.createNote({
+    // no tag: the folder is what makes it a look (a `parachute-look` tag is refused by Core 0.9)
     path: PREVIOUS_LOOK_PATH,
     content,
-    tags: [LOOK_TAG],
     metadata: { theme },
   });
   // a new Previous holds the theme still in use: nothing to undo

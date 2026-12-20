@@ -11,7 +11,7 @@ look stays. How each part is built:
 **Ink** (cool stone, flat and exact), **Studio** (a crisp square drafting table with tracked caps), **Gallery** (soft
 white cards afloat on pale grey), and **Broadsheet** (editorial printed page with large serif heads and crisp rules) —
 all derived from one OKLCH `derive()` ([THEME.md](THEME.md)) with automatic WCAG AA contrast clamping. Saved looks
-live in `Parachute/Looks/<Name>` (tagged `parachute-look`), preview non-destructively via the `data-safe`
+live in `Parachute/Looks/<Name>` (plain notes, found by their folder), preview non-destructively via the `data-safe`
 **Mine | Preview · Keep** bar, and keeping any look saves the prior theme into `Parachute/Looks/Previous` for one-tap
 restoration. The old Almanac, Book and Daylight looks are gone, and Daylight is a mode. In: the faces and terracotta;
 motion and still; the tabs; places that scroll; Home, the rooms, Settings and the app's own screens, and every official
@@ -46,12 +46,12 @@ safety surfaces always use the three carried faces (Fraunces, Literata, Instrume
   Parachute's built-in tokens) lets you flip between **Mine** and **Preview** on any screen, **Keep** the previewed
   look, or tap **Done** to stop.
 - **Automatic `Previous` backup:** pressing **Keep** first saves the exact prior `Parachute/Theme` record into
-  `Parachute/Looks/Previous` (tagged `parachute-look`), then writes the kept look to `Parachute/Theme`. One tap on
+  `Parachute/Looks/Previous`, then writes the kept look to `Parachute/Theme`. One tap on
   **Previous** under **Yours** (then **Keep**) restores the exact prior record.
-- **Proposing a look (for an AI or another device):** write a note at `Parachute/Looks/<Name>` tagged `parachute-look`
-  with the theme fields in `metadata.theme` (or flat theme keys), and its stylesheet, if any, in fenced `css` blocks in
+- **Proposing a look (for an AI or another device):** write a note at `Parachute/Looks/<Name>`, with no tag (the folder
+  makes it a look; Core 0.9 refuses a made-up `parachute-…` tag with `reserved_namespace`), with the theme fields in `metadata.theme` (or flat theme keys), and its stylesheet, if any, in fenced `css` blocks in
   its body ([THEME.md](THEME.md#the-stylesheet)): previewed with the look, and kept whole with it. `Parachute/Looks/` is Tier 2 (no ordinary applet can
-  read or write it) and is never mistaken for the active `Parachute/Theme`. The app watches `parachute-look` live and
+  read or write it) and is never mistaken for the active `Parachute/Theme`. The app follows the folder live and
   surfaces new or updated looks on the foot line (*&lt;Author&gt; made a look: &lt;Name&gt; · Preview*) and under **Yours**.
 
 ## Structure
