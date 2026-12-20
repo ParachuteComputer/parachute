@@ -24,7 +24,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (!argv[i].startsWith("-")) rest.push(argv[i]);
 }
 const target = rest[0];
-if (argv.includes("--frame")) {
+if (argv.includes("--frame") && target) {
   if (craftToo) console.error("--craft reads applets, not frames: ignored");
   process.exit(await checkFrameFile(target, strict));
 }

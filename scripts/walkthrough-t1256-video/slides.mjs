@@ -72,7 +72,7 @@ body { background: radial-gradient(120% 90% at 30% 0%, #1f1d1a 0%, #141311 60%, 
 `;
 
 function shotHtml(shots) {
-  const maxH = 760, gap = 48, maxW = 1920 - 192;
+  const maxH = 720, gap = 48, maxW = 1920 - 192;
   // one height for all shots in the row (crop: the visible height of a tall shot), scaled down to fit the width
   let h = maxH;
   const widthAt = (hh) => shots.reduce((s, x) => s + x.w * hh / (x.crop ?? x.h), 0) + gap * (shots.length - 1);
@@ -99,7 +99,9 @@ for (const s of SLIDES) {
   await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
   // nothing may spill past the frame
   const spill = await page.evaluate(() => [...document.querySelectorAll(".shot,.lower,.card,.titlecard,.title")].filter((e) => { const r = e.getBoundingClientRect(); return r.right > 1920 || r.bottom > 1080 || r.left < 0; }).map((e) => e.className));
-  if (spill.length) console.error(s.id, "spills:", spill);
+  // nor may the screens reach the title below them
+  const overlap = await page.evaluate(() => { const a = document.querySelector(".stage"), b = document.querySelector(".lower"); if (!a || !b) return false; const shots = [...a.querySelectorAll(".shot")].map((e) => e.getBoundingClientRect()); return shots.some((r) => r.top < 0 || r.bottom > b.getBoundingClientRect().top); });
+  if (spill.length || overlap) { console.error(s.id, "spills:", spill, overlap ? "(screens reach the title)" : ""); process.exitCode = 1; }
   await page.screenshot({ path: `${out}/${s.id}.png` });
   console.log(s.id);
 }

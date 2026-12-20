@@ -14,8 +14,8 @@ export const LAYERS = "@layer parachute.guard, parachute.base, parachute.parts, 
 
 // Still means still (docs/DESIGN-RULES.md), for stylesheets as well as the tokens: under the four asks that zero the
 // times (theme.ts MOTION_CSS: reduce motion, an e-paper screen, a still theme, Daylight) no animation or transition
-// runs, none is scroll-driven and no scroll is smooth, whatever a theme's sheet or an applet's own CSS says (an inline
-// `style` animation too: the guard's `!important` wins over it). A script's own motion (`element.animate`, a
+// runs, none is scroll-driven and no scroll is smooth, whatever a theme's sheet or an applet's own CSS says (a plain
+// inline `style` animation too: the guard's `!important` wins over it; an inline `!important` doesn't lose). A script's own motion (`element.animate`, a
 // requestAnimationFrame loop) is the applet's, held by `still()` and its card; the bench's still check catches it.
 const STILL_RULES = "animation-duration:0s!important;animation-delay:0s!important;transition-duration:0s!important;transition-delay:0s!important;animation-timeline:auto!important;scroll-behavior:auto!important;";
 const everything = (root: string) => [root, `${root} *`, `${root}::before`, `${root}::after`, `${root} *::before`, `${root} *::after`].join(",");

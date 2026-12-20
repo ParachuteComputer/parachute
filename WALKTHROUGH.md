@@ -10,9 +10,9 @@ inside its box, and the closing list of decisions.
 To make it again (the TTS server on `127.0.0.1:8890`, nothing else on the network):
 
 ```sh
-node scripts/walkthrough-t1256-video/slides.mjs "$PWD" "$TMPDIR/t1256v/slides"
-python3 scripts/walkthrough-t1256-video/speak.py "$TMPDIR/t1256v"
-python3 scripts/walkthrough-t1256-video/assemble.py "$TMPDIR/t1256v" "$TMPDIR/t1256-complete-walkthrough.mp4"
+node scripts/walkthrough-t1256-video/slides.mjs "$PWD" "${TMPDIR:-/tmp}/t1256v/slides"
+python3 scripts/walkthrough-t1256-video/speak.py "${TMPDIR:-/tmp}/t1256v"
+python3 scripts/walkthrough-t1256-video/assemble.py "${TMPDIR:-/tmp}/t1256v" "${TMPDIR:-/tmp}/t1256-complete-walkthrough.mp4"
 ```
 
 1. **The beta fixes** (`walkthrough/friends-beta-p0/01-vault-selected-daylight.png`, `03-empty-vault-guide-link.png`).
