@@ -167,6 +167,8 @@ describe("checkAppletRecord", () => {
     expect((await at("(() => { const { \"until\": u } = w; return u(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { \"until\": u = w.short } = w; return u(due); })()")).toEqual([]);
     expect(await at("(() => { const { x: [a, until] } = w as any; return until; })()")).toEqual([]);
+    for (const before of ["a = Math.max(1, 2), ", "a = [], ", "[\"x\" + 1]: v, "])
+      expect((await at(`(() => { const { ${before}until } = w as any; return until(due); })()`)).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { \"until-x\": u } = w as any; return u(due); })()")).toEqual([]);
     expect((await at("(() => { const { until } = w ?? {}\n return until(due) })()")).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { until: u = w.short } = w; return u(due); })()")).toEqual([]);
@@ -200,6 +202,8 @@ describe("checkAppletRecord", () => {
     // (a default doesn't help: every app has stamp, only a bare call of it is new)
     expect((await at("(() => { const { stamp = () => \"\" } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect((await at("(() => { const { stamp } = when.fmt; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    for (const pattern of ["{ a = Math.max(1, 2), stamp }", "{ stamp = () => { return \"\"; } }", "{ stamp, x: { y } }"])
+      expect((await at(`(() => { const ${pattern} = when as any; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect(await at("when.stamp()", 25)).toEqual([]);
   });
 
