@@ -158,7 +158,8 @@ declare module "@parachute/frame" {
   // ── the kit's parts, as applets have them (applets/parachute.d.ts) ──
   export {
     Card, Choice, Days, Empty, Field, List, Said, Figure, Meter, Row, Tag, Icon, ChipGroup, Mark, Split, StatGrid, Switch,
+    Board, Callout, Facts, Lead, Month, Section, Timeline, Bars, Ring, Spark, Trend,
     Fields, Table, Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write,
-    when, Drawer, Markdown, Note, Attach, Attachment, Attachments, Gallery, Player, useAttachments,
+    num, when, Drawer, Markdown, Note, Attach, Attachment, Attachments, Gallery, Player, useAttachments,
   } from "parachute";
 }
