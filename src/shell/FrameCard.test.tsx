@@ -159,15 +159,19 @@ describe("the frame's card: what changed, the navigation, and Preview", () => {
     // (and only that: not the line of a code that changed, whatever its words)
     expect(container.querySelectorAll(".grant-changed")).toHaveLength(1);
     expect(queryByRole("button", { name: "See code diff" })).toBeNull();
+    // nothing new to allow: Use it, not Use this version
+    expect(queryByRole("button", { name: "Use it" })).toBeTruthy();
     expect(container.querySelector(".grant-bar-line")?.textContent).toContain(BAR_LINE);
   });
 
   it("the same words with another reason for a new hash (another kind, or no Bar) say its code changed", async () => {
     for (const [source, kind] of [[AFTER, "jsx"], ["export default function Frame() { return <p>hi</p>; }", "tsx"]] as const) {
       const r = await changedFrame(source, null, { source, hash: "tsx:counted-otherwise", kind });
-      const { container, unmount } = render(<MemoryRouter><FrameCard vault="home" noteId="f1" path="Parachute/Frame" hash={r.hash} changed="code" /></MemoryRouter>);
-      expect(container.querySelector(".grant-changed")?.textContent, kind).toMatch(/since you allowed it\. Only the version you allow runs/);
-      expect(container.textContent, kind).not.toContain("It draws your navigation now");
+      const { container, getByRole, unmount } = render(<MemoryRouter><FrameCard vault="home" noteId="f1" path="Parachute/Frame" hash={r.hash} changed="code" /></MemoryRouter>);
+      // the line of a code that changed (whatever its words), and its button
+      expect(container.querySelectorAll(".grant-changed"), kind).toHaveLength(1);
+      expect(container.querySelector(".grant-changed")?.textContent, kind).not.toContain("It draws your navigation now");
+      expect(getByRole("button", { name: "Use this version" }), kind).toBeTruthy();
       unmount();
     }
   });

@@ -38,8 +38,8 @@ export async function frameHash(kind: "tsx" | "jsx", source: string, imports: re
 }
 
 // sucrase's own parser, from the build the app's `import "sucrase"` already holds (sucrase-parser.d.ts), loaded when
-// first needed: everything that reads a frame's record loads this file. Its modules name one another without extensions,
-// so it loads through Vite only (the app, vitest, vite-node)
+// first needed: every screen loads this file. (In the build it is in the main chunk with sucrase, so this import fetches
+// nothing.) Its modules name one another without extensions, so it loads through Vite only (the app, vitest, vite-node)
 let parser: Promise<[typeof import("sucrase/dist/esm/parser/index.js"), typeof import("sucrase/dist/esm/parser/tokenizer/types.js")]> | null = null;
 // (a load that failed is tried again next time)
 const loadParser = () => (parser ??= Promise.all([import("sucrase/dist/esm/parser/index.js"), import("sucrase/dist/esm/parser/tokenizer/types.js")])
