@@ -6,16 +6,6 @@ import { allCells, contextOptions, problemsOf, runCell, VIEWPORT_NAMES, type Cel
 import type { BenchStatus } from "./main";
 import type { CascadeReport, CorpusRow } from "./sheets";
 
-// What the gate's newer checks (T-1256) found in files another branch holds, each with the fix and who owns it. Such
-// a cell is expected to fail, so the matrix stays green while it waits; once fixed it passes, and Playwright fails it
-// as "expected to fail": then take its line out. Nothing else goes here.
-const KNOWN: readonly { applet: string; when: (c: Cell) => boolean; why: string }[] = [
-  { applet: "vault", when: (c) => c.state === "empty" && c.viewport !== "desktop",
-    why: "applets/vault.tsx (T-679): 'Read the five-minute guide' is a lone 19px link on a touch screen; make it a List row or a Button" },
-  { applet: "vault", when: (c) => c.theme === "daylight" && c.viewport === "desktop" && c.state === "sample",
-    why: "applets/vault/styles.css (Vault polish): `.vlt .np .pa-row-meta/-aside` muted colour beats the current row's `inherit` in Daylight (1.2:1); add `.vlt .np .pa-row[aria-current=\"true\"] :is(.pa-row-meta, .pa-row-aside) { color: inherit; }`" },
-];
-
 // each screen opens its pages as that device would (its size; a touch screen on the phone, the tablet and the DC-1)
 for (const viewport of VIEWPORT_NAMES)
   test.describe(viewport, () => {
@@ -23,8 +13,6 @@ for (const viewport of VIEWPORT_NAMES)
     for (const applet of SHIPPED)
       for (const cell of allCells(undefined, [viewport]))
         test(`${applet} · ${cell.theme} · ${cell.viewport} · ${cell.state}`, async ({ page }) => {
-          const known = KNOWN.find((k) => k.applet === applet && k.when(cell));
-          test.fail(!!known, known?.why);
           const r = await runCell(page, applet, cell);
           expect(r.problems, JSON.stringify({ misses: r.status?.misses, consoleErrors: r.status?.consoleErrors })).toEqual([]);
         });

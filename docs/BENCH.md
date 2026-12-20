@@ -60,8 +60,10 @@ settled:
   touch screen (Playwright's `hasTouch`). A touch screen's cell whose pointer isn't coarse fails, so the rule can't be
   skipped without a word.
 - **Still.** In Daylight every motion token is 0ms, so once the frame has settled nothing may be running: no
-  animation or transition with a duration (`document.getAnimations()`). An applet's own keyframes that ignore the
-  tokens are what this catches.
+  animation or transition with a duration (`document.getAnimations()`). The frame's guard layer already sets every CSS
+  animation and transition to 0s there (`GUARD_CSS`, `src/kit/frameCss.ts`), whatever the applet's CSS or a theme's
+  stylesheet says; motion an applet starts from its script (`element.animate`) that ignores `still()` is what this
+  catches.
 
 Each failure is a line in plain words, five of a kind at most, then how many more:
 
@@ -83,16 +85,11 @@ runs Starter, Capture, Vault and Parts × light, dark, Daylight × phone (390×8
 DC-1 are touch screens. Then the fixtures in `bench/fixtures/`, which must fail for the right reason: code that doesn't
 compile, an applet that throws when it draws, one that tries every way out of its frame (none of its requests may reach
 the network), one that scrolls sideways, one with a bar pinned 56px short of the foot, pale grey words (2:1), a 30px
-button on the phone, and a spinner that turns forever in Daylight. A clean fixture passes as the control. Then the
+button on the phone, and a spinner its script turns forever in Daylight. A clean fixture passes as the control. Then the
 theme's stylesheet: every hostile sheet as Chromium reads the check's output (one `parachute.theme` layer, no import,
 no font face, no address), the layers' order and the guard as Chromium applies them, a hostile sheet kept on Parts (no
 request leaves, and the frame's policy has nothing to refuse), and the spec's example on Parts' cards, absent in
 Daylight. About 1.5 minutes on 10 workers.
-
-A shipped applet's cell that fails for a fix held by another branch is listed in `KNOWN` at the head of
-`bench/matrix.spec.ts`, with the fix and its owner: it runs as expected to fail, and once fixed Playwright reports it
-as passing unexpectedly, so its line comes out. Today: Vault's lone guide link on a touch screen, and its current row's
-grey meta in Daylight.
 
 ## One applet, from the command line
 

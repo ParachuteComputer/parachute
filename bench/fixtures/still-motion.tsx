@@ -1,12 +1,19 @@
-// A bench fixture (docs/BENCH.md): a spinner that turns forever, written with its own CSS animation rather than the
-// motion tokens, so it keeps turning in a still look (Daylight) where every token is 0ms.
+// A bench fixture (docs/BENCH.md): a spinner that turns forever, started by its own script (`element.animate`) rather
+// than the motion tokens or CSS. A CSS animation can't keep moving in a still look any more: the frame's guard layer
+// (kit/frameCss.ts GUARD_CSS) sets every one to 0s there. A script's own motion is the applet's to hold (`still()`), so it
+// keeps turning in Daylight, and that is what the bench must catch.
+import { useEffect, useRef } from "react";
 import { Page } from "parachute";
 
 export default function StillMotion() {
+  const spin = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const a = spin.current?.animate([{ transform: "rotate(0turn)" }, { transform: "rotate(1turn)" }], { id: "bench-spin", duration: 1000, iterations: Infinity });
+    return () => a?.cancel();
+  }, []);
   return (
     <Page title="Still motion">
-      <style>{"@keyframes bench-spin { to { transform: rotate(1turn); } }"}</style>
-      <p>Waiting <span aria-hidden="true" style={{ display: "inline-block", animation: "bench-spin 1s linear infinite" }}>◐</span></p>
+      <p>Waiting <span ref={spin} aria-hidden="true" style={{ display: "inline-block" }}>◐</span></p>
     </Page>
   );
 }
