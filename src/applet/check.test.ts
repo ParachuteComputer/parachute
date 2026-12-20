@@ -202,6 +202,7 @@ describe("checkAppletRecord", () => {
     // (a default doesn't help: every app has stamp, only a bare call of it is new)
     expect((await at("(() => { const { stamp = () => \"\" } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect((await at("(() => { const { stamp } = when.fmt; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    expect((await at("(() => { const { stamp: { length } } = when as any; const stamp = () => 1; return stamp() + length; })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
     for (const pattern of ["{ a = Math.max(1, 2), stamp }", "{ stamp = () => { return \"\"; } }", "{ stamp, x: { y } }"])
       expect((await at(`(() => { const ${pattern} = when as any; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect(await at("when.stamp()", 25)).toEqual([]);
