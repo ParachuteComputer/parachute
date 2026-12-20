@@ -72,6 +72,13 @@ export type BenchStatus = {
   /** `sheets=`: what Chromium made of the check's output. */
   corpus?: CorpusRow[];
   cascade?: CascadeReport;
+  /** The rubric's checks, as the probe read them once the frame settled (probe.ts): whether the pointer is coarse (a
+   *  touch screen, where `targets` is judged), each text's contrast, each control's hit box, and what is still moving
+   *  (judged in a still look). */
+  coarse: boolean;
+  contrast: ProbeReport["contrast"];
+  targets: ProbeReport["targets"];
+  animations: ProbeReport["animations"];
 };
 
 const ORIGIN = "https://bench.invalid";
@@ -83,7 +90,8 @@ const state = (STATES as readonly string[]).includes(params.get("state") ?? "") 
 const old = params.get("webview") === "old";
 
 const status: BenchStatus = { applet: which, theme, state, webview: old ? "old" : "current", ready: false, mounted: false, errors: [], cspViolations: [], consoleErrors: [], misses: [],
-  horizontalOverflow: false, scrollWidth: 0, clientWidth: 0, bodyHeight: 0, viewportHeight: 0, frameGap: 0, pinnedGap: 0, hasVisibleContent: false };
+  horizontalOverflow: false, scrollWidth: 0, clientWidth: 0, bodyHeight: 0, viewportHeight: 0, frameGap: 0, pinnedGap: 0, hasVisibleContent: false,
+  coarse: false, contrast: { checked: 0, total: 0, failing: [] }, targets: { checked: 0, total: 0, small: [] }, animations: { total: 0, running: [] } };
 (window as { __BENCH__?: BenchStatus }).__BENCH__ = status;
 
 const root = document.getElementById("root")!;
@@ -179,6 +187,8 @@ function judge(r: ProbeReport, frame: HTMLIFrameElement) {
   status.frameGap = Math.round(window.innerHeight - frame.getBoundingClientRect().bottom);
   status.hasVisibleContent = r.mounted && !r.failure && (r.textLength > 0 || r.media > 0);
   status.misses = [...mem.misses];
+  status.coarse = r.coarse;
+  status.contrast = r.contrast; status.targets = r.targets; status.animations = r.animations;
   if (r.settled) status.ready = true;
 }
 

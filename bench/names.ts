@@ -1,7 +1,7 @@
 // The names the bench knows (docs/BENCH.md), apart from the code they name, so the matrix and the CLI (in Node) can
 // list them without loading any applet.
 export const SHIPPED = ["starter", "capture", "vault", "parts"] as const;
-export const FIXTURES = ["broken-syntax", "throws-on-render", "hostile-escape", "overflow", "short-foot", "plain"] as const;
+export const FIXTURES = ["broken-syntax", "throws-on-render", "hostile-escape", "overflow", "short-foot", "low-contrast", "small-target", "still-motion", "plain"] as const;
 
 /** The record an applet gets when it comes without one (the CLI with no --manifest): read, create and update in
  *  Notes/, as Starter has. */

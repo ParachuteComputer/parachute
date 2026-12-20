@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "path": "Parachute/Applets/Project Board",
+  "extension": "tsx",
+  "types": ["parachute/applet"],
+  "fields": {
+    "contract": 2,
+    "slug": "project-board",
+    "name": "Project Board",
+    "glyph": "▦",
+    "note": "The seed swap's work by stage: what's waiting, being done, in review and done, and whose.",
+    "needs": 25,
+    "access": [
+      {
+        "vault": "here",
+        "allow": [
+          {
+            "path": "Projects/Seed swap/",
+            "verbs": ["read", "create", "update"]
+          }
+        ]
+      }
+    ],
+    "screens": [
+      { "id": "home", "name": "Project Board" }
+    ],
+    "opens": [
+      {
+        "type": "card",
+        "path": "Projects/Seed swap/"
+      }
+    ]
+  }
+}

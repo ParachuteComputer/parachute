@@ -1374,7 +1374,26 @@ export const FRAME_KIT = String.raw`(function () {
     if (status === "error") { stopped = true; if (okTimer) { clearTimeout(okTimer); okTimer = null; } }
     reports++;
     var stack = e && typeof e.stack === "string" ? e.stack.slice(0, 1024) : "";
-    try { post({ uni: 1, type: "applet-report", report: { status: status, phase: phase || null, message: status === "error" ? firstLine(e) : null, stack: status === "error" ? stack : null, viewport: { w: innerWidth || 0, h: innerHeight || 0 } } }); } catch (x) { /* nothing to say it with */ }
+    try { post({ uni: 1, type: "applet-report", report: { status: status, phase: phase || null, message: status === "error" ? firstLine(e) : null, stack: status === "error" ? stack : null, viewport: { w: innerWidth || 0, h: innerHeight || 0 }, layout: status === "ok" ? layoutNow() : null } }); } catch (x) { /* nothing to say it with */ }
+  }
+  // How the screen it drew is laid out (docs/WRITE-AN-APPLET.md "See it before you hand it over"), as numbers and yes/no
+  // only, never a word of it: whether it scrolls sideways, its content's height, how many surfaces deep it goes (a
+  // Card in a Card is 2), and whether its first screen has a focal part (a Lead, a Section, a StatGrid or a Figure).
+  function layoutNow() {
+    try {
+      var root = document.documentElement, body = document.body;
+      if (!root || !body || typeof document.querySelectorAll !== "function") return null;
+      var SURFACE = ".pa-card, .pa-lead, .pa-callout, .pa-figure:not(.pa-figure-plain)";
+      var surfaces = document.querySelectorAll(SURFACE), depth = 0;
+      for (var i = 0; i < surfaces.length && i < 500; i++) {
+        var d = 1, up = surfaces[i].parentElement;
+        while (up && d < 20) { if (up.matches && up.matches(SURFACE)) d++; up = up.parentElement; }
+        if (d > depth) depth = d;
+      }
+      var focal = false, first = document.querySelectorAll(".pa-lead, .pa-section, .pa-stat-grid, .pa-figure");
+      for (var j = 0; j < first.length && j < 200 && !focal; j++) { var r = first[j].getBoundingClientRect(); focal = r.height > 0 && r.top < (innerHeight || 0); }
+      return { sideways: Math.max(root.scrollWidth, body.scrollWidth) > (innerWidth || 0) + 1, height: Math.max(root.scrollHeight, body.scrollHeight), depth: depth, focal: focal };
+    } catch (x) { return null; }
   }
   function drewOk() { if (!okTimer && !stopped) okTimer = setTimeout(function () { okTimer = null; reportNow("ok"); }, 1500); }
   Object.defineProperty(window, "__parachuteReport", { value: function (phase, e) { reportNow("error", phase, e); } });

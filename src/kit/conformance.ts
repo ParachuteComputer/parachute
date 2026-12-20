@@ -83,11 +83,30 @@ export const RULES: readonly Rule[] = [
 const BEFORE_REGEX = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "~", "^"]);
 const WORDS_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "yield", "await"]);
 /** The code with its comments blanked (a comment may name what a rule catches), lines kept where they were. Strings,
- *  template text (CSS is in it) and regular expressions stay as they are: a `//` or `/*` inside one isn't a comment. */
-export function withoutComments(src: string): string {
+ *  template text (CSS is in it) and regular expressions stay as they are: a `//` or `/*` inside one isn't a comment.
+ *  With `bracketsInLiterals: false` (for compiled code, no JSX in it), a template's `${…}` is read as code and the
+ *  brackets and quotes inside each literal are spaces, so none pairs with the code's own (their words stay). */
+export function withoutComments(src: string, bracketsInLiterals = true): string {
   let out = "", i = 0, prev = "", word = "";
   const n = src.length;
+  const text = (s: string) => (bracketsInLiterals ? s : s.replace(/[{}[\]()"'`]/g, " "));
   const keep = (j: number) => { out += src.slice(i, j); i = j; };
+  const literal = (j: number) => {
+    if (j - i < 2) return keep(j);
+    out += src[i] + text(src.slice(i + 1, j - 1)) + src[j - 1]; i = j;
+  };
+  // each open `${`, and how many of its code's own braces are open (a stack, not recursion: any depth is safe)
+  const subs: number[] = [];
+  // template text from i, after a backtick or a `${…}`'s `}`: to the closing backtick, or into the next `${`
+  const template = () => {
+    let j = i;
+    while (j < n && src[j] !== "`" && !(src[j] === "$" && src[j + 1] === "{")) j += src[j] === "\\" ? 2 : 1;
+    j = Math.min(j, n);
+    out += text(src.slice(i, j)); i = j;
+    if (i >= n) return;
+    if (src[i] === "`") { out += "`"; i++; prev = "`"; word = ""; return; }
+    out += "${"; i += 2; subs.push(0); prev = "{"; word = "";
+  };
   while (i < n) {
     const c = src[i], d = src[i + 1];
     if (c === "/" && d === "/") { const end = src.indexOf("\n", i); i = end < 0 ? n : end; continue; }
@@ -95,9 +114,11 @@ export function withoutComments(src: string): string {
     if (c === '"' || c === "'") {
       let j = i + 1;
       while (j < n && src[j] !== c && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1;
-      keep(Math.min(n, j + 1)); prev = c; word = ""; continue;
+      literal(Math.min(n, j + 1)); prev = c; word = ""; continue;
     }
+    if (c === "`" && !bracketsInLiterals) { out += "`"; i++; template(); continue; }
     if (c === "`") {
+      // (code as written may hold JSX, whose text isn't code: its template's `${…}` is passed over by its braces)
       let j = i + 1, depth = 0;
       while (j < n && !(depth === 0 && src[j] === "`")) {
         if (src[j] === "\\") { j += 2; continue; }
@@ -108,6 +129,9 @@ export function withoutComments(src: string): string {
       }
       keep(Math.min(n, j + 1)); prev = "`"; word = ""; continue;
     }
+    if (subs.length && c === "}" && subs[subs.length - 1] === 0) { subs.pop(); out += "}"; i++; template(); continue; }
+    if (subs.length && c === "{") subs[subs.length - 1]++;
+    else if (subs.length && c === "}") subs[subs.length - 1]--;
     if (c === "/" && (BEFORE_REGEX.has(prev) || WORDS_BEFORE_REGEX.has(word))) {
       let j = i + 1, inClass = false;
       while (j < n && src[j] !== "\n" && (inClass || src[j] !== "/")) {
@@ -115,7 +139,7 @@ export function withoutComments(src: string): string {
         if (src[j] === "[") inClass = true; else if (src[j] === "]") inClass = false;
         j++;
       }
-      if (src[j] === "/") { j++; while (j < n && /[a-z]/i.test(src[j])) j++; keep(j); prev = "/"; word = ""; continue; }
+      if (src[j] === "/") { j++; while (j < n && /[a-z]/i.test(src[j])) j++; literal(j); prev = "/"; word = ""; continue; }
     }
     if (/\s/.test(c)) { out += c; i++; continue; }
     if (/[\w$]/.test(c)) { let j = i; while (j < n && /[\w$]/.test(src[j])) j++; word = src.slice(i, j); prev = "w"; keep(j); continue; }

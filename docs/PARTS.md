@@ -4,7 +4,8 @@
 
 Every part an applet draws with, from `"parachute"`: what it is, when to use it, what instead, its props and an
 example. Built from these, an applet looks like the rest of Parachute, in the person's look, light, dark and Daylight,
-on a phone and a computer. A layout of your own uses the [theme's tokens](THEME.md).
+on a phone and a computer. How they make a whole screen (layout, type roles, five screens to start from):
+[SCREENS.md](SCREENS.md). A layout of your own uses the [theme's tokens](THEME.md).
 
 - **Live:** most examples are drawn in your own look at Applets › Parts. **How an applet is made**, and each part's
   finer points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).
@@ -12,15 +13,16 @@ on a phone and a computer. A layout of your own uses the [theme's tokens](THEME.
 
 ## Find a part
 
-- **The screen:** [`Page`](#page), [`Tabs`](#tabs), [`Drawer`](#drawer), [`Split`](#split), [`Pages`](#pages)
-- **Showing things:** [`List`](#list), [`Card`](#card), [`Table`](#table), [`Fields`](#fields), [`Days`](#days), [`Icon`](#icon), [`StatGrid`](#statgrid), [`Mark`](#mark), [`Figure`](#figure), [`Tag`](#tag), [`Meter`](#meter), [`Row`](#row)
+- **The screen:** [`Page`](#page), [`Tabs`](#tabs), [`Drawer`](#drawer), [`Split`](#split), [`Board`](#board), [`Section`](#section), [`Lead`](#lead), [`Pages`](#pages)
+- **Showing things:** [`List`](#list), [`Card`](#card), [`Table`](#table), [`Fields`](#fields), [`Facts`](#facts), [`Days`](#days), [`Timeline`](#timeline), [`Month`](#month), [`Icon`](#icon), [`StatGrid`](#statgrid), [`Mark`](#mark), [`Figure`](#figure), [`Tag`](#tag), [`Meter`](#meter), [`Row`](#row)
+- **Charts:** [`Spark`](#spark), [`Bars`](#bars), [`Ring`](#ring), [`Trend`](#trend)
 - **Taking words:** [`Field`](#field), [`Write`](#write), [`Search`](#search), [`Record`](#record)
-- **Actions:** [`Button`](#button), [`Switch`](#switch), [`ChipGroup`](#chipgroup), [`toast`](#toast), [`Choice`](#choice), [`Said`](#said)
-- **States:** [`Empty`](#empty), [`Loading`](#loading), [`Problem`](#problem)
-- **Notes and links:** [`Note`](#note), [`Markdown`](#markdown), [`Link`](#link), [`Linked`](#linked), [`link`](#link-1)
-- **Files and media:** [`Attachments`](#attachments), [`Attachment`](#attachment), [`Gallery`](#gallery), [`Player`](#player), [`Attach`](#attach), [`useAttachments`](#useattachments)
-- **Time and state:** [`when`](#when), [`useSaved`](#usesaved), [`useSettings`](#usesettings), [`useQueued`](#usequeued), [`settings`](#settings), [`useTheme`](#usetheme), [`still`](#still), [`voiceNote`](#voicenote), [`useTranscripts`](#usetranscripts)
-- **Layout:** [`pa-actions`](#pa-actions), [`pa-grid`](#pa-grid), [`pa-tight`](#pa-tight)
+- **Actions:** [`Button`](#button), [`Switch`](#switch), [`ChipGroup`](#chipgroup), [`Choice`](#choice), [`Said`](#said)
+- **States:** [`Empty`](#empty), [`Callout`](#callout), [`Loading`](#loading), [`Problem`](#problem)
+- **Notes and links:** [`Note`](#note), [`Markdown`](#markdown), [`Link`](#link), [`Linked`](#linked)
+- **Files and media:** [`Attachments`](#attachments), [`Attachment`](#attachment), [`Gallery`](#gallery), [`Player`](#player), [`Attach`](#attach)
+- **Calls** (in the parts table of [the guide](WRITE-AN-APPLET.md)): `toast`, `link`, `useAttachments`, `when`, `num`, `useSaved`, `useSettings`, `useQueued`, `settings`, `useTheme`, `still`, `voiceNote`, `useTranscripts`
+- **Layout** ([SCREENS.md](SCREENS.md)): `pa-actions`, `pa-grid`, `pa-stack`, `pa-cluster`, `pa-aside`, `pa-cols`, `pa-t`, `pa-tight`
 
 ## The screen
 
@@ -34,8 +36,6 @@ The applet's screen: its title, one width and margin, a way back, pull to read a
   <List label="Reading" rows={rows} />
 </Page>
 ```
-
-Not drawn in Parts: the Parts page is itself a Page.
 
 **Props.** `title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean; scroll?: boolean; start?: "first" | "last"; className?: string; children?: ReactNode`
 
@@ -88,6 +88,47 @@ const [picked, setPicked] = useState<string | null>("1");
 
 **Props.** `list: ReactNode; detail?: ReactNode; open: boolean; onBack?: () => void; backLabel?: string; empty?: ReactNode; ratio?: "default" | "even"; className?: string`
 
+### Board
+
+Stages of work as columns of cards: side by side on a computer, a column a screen on a phone. *(level 25)*
+**When.** To do, doing, done; a pipeline; a reading list by shelf. `onMove(item, column)` lets a card move, by its Move button (a drawer of the columns) or Shift with an arrow key. A card's `onPress` opens it, in a `Drawer`. **Instead.** Things of one kind in one list are a `List`; places to switch between are `Tabs`.
+
+```tsx
+const [where, setWhere] = useState<Record<string, string>>({ rye: "todo", kale: "doing", beans: "done" });
+const jobs = [{ key: "rye", title: "Order rye", meta: "From the co-op" }, { key: "kale", title: "Sow late kale", tags: ["Garden"] }, { key: "beans", title: "Save the striped beans" }];
+const column = (key: string, title: string) => ({ key, title, items: jobs.filter((j) => where[j.key] === key) });
+
+<Board label="Garden jobs" onMove={(job, to) => setWhere({ ...where, [job]: to })}
+  columns={[column("todo", "To do"), column("doing", "Doing"), column("done", "Done")]} />
+```
+
+**Props.** `label: string; columns: readonly BoardColumn[]; onMove?: (itemKey: string, toColumn: string) => void`
+
+### Section
+
+A titled group of the screen: the level between the page's title and a list's label. *(level 24)*
+**When.** To group what belongs together under a heading, with a quiet `note` and an `aside` action (Add, See all). A box inside a box is almost always a Section instead. **Instead.** Not a `Card` round every group: cards are for things that stand apart.
+
+```tsx
+<Section title="This week" note="3 of 5 days" aside={<Button small kind="quiet" icon="plus">Add</Button>}>
+  <List rows={[{ key: "1", title: "Stretch", check: true, done: true }, { key: "2", title: "Walk", check: false }]} />
+</Section>
+```
+
+**Props.** `title: ReactNode; note?: ReactNode; aside?: ReactNode; display?: boolean; children?: ReactNode`
+
+### Lead
+
+The one thing this screen is about, first: a figure in the display face, its name, a line and its action. *(level 24)*
+**When.** At the top of a dashboard or a tracker, once. `value` the figure or word, `kicker` over the title, `note` under, `actions` its buttons, `media` beside it (a `Ring`); `tone` for a status; `plain` for no box. **Instead.** Several figures side by side are a `StatGrid`; one figure inside a card is a `Figure`.
+
+```tsx
+<Lead kicker="December" title="Spent so far" value="$1,204" note="$296 left of $1,500, with 12 days to go."
+  actions={<Button kind="primary" icon="plus">Add a spend</Button>} />
+```
+
+**Props.** `kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode; plain?: boolean`
+
 ### Pages
 
 A part of a screen that scrolls on its own: a talk between a head and the line you write in. *(level 7)*
@@ -98,8 +139,6 @@ A part of a screen that scrolls on its own: a talk between a head and the line y
   {messages.map((m) => <p key={m.id}>{m.text}</p>)}
 </Pages>
 ```
-
-Not drawn in Parts: it fills the room its box gives it, so it needs a screen of its own.
 
 **Props.** `start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode`
 
@@ -118,7 +157,7 @@ Things of a kind, as rows under a label.
 ]} />
 ```
 
-**Props.** `label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean }; rows[].key?: string; rows[].title: ReactNode; rows[].meta?: ReactNode; rows[].aside?: ReactNode; rows[].glyph?: string; rows[].icon?: IconName; rows[].check?: boolean; rows[].onPress?: () => void; rows[].badge?: ReactNode; rows[].strong?: boolean; rows[].current?: boolean; rows[].under?: ReactNode; rows[].label?: string; rows[].data?: Record<string, string>; rows[].go?: boolean; rows[].action?: { label: string; onPress: () => void; aria?: string }`
+**Props.** `label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean }; rows[].key?: string; rows[].title: ReactNode; rows[].meta?: ReactNode; rows[].aside?: ReactNode; rows[].glyph?: string; rows[].icon?: IconName; rows[].check?: boolean; rows[].onPress?: () => void; rows[].badge?: ReactNode; rows[].strong?: boolean; rows[].current?: boolean; rows[].under?: ReactNode; rows[].label?: string; rows[].data?: Record<string, string>; rows[].go?: boolean; rows[].action?: { label: string; onPress: () => void; aria?: string }; rows[].done?: boolean`
 
 ### Card
 
@@ -132,7 +171,7 @@ A block that stands apart from the rows around it, with a title.
 </Card>
 ```
 
-**Props.** `title?: ReactNode; children?: ReactNode`
+**Props.** `title?: ReactNode; children?: ReactNode; kicker?: ReactNode; aside?: ReactNode; footer?: ReactNode; media?: { of: Attachment } | { src: string; alt: string; width: number; height: number }; level?: "sunken" | "flat" | "raised"; tone?: Tone; onPress?: () => void`
 
 ### Table
 
@@ -164,6 +203,22 @@ A record's fields, name and value, each changed where it stands. *(level 3)*
 
 **Props.** `label?: string; fields: readonly FieldItem[]; onSave?: (name: string, value: unknown) => Promise<unknown> | void`
 
+### Facts
+
+A record's facts to read: label over value, one to three across. *(level 24)*
+**When.** A record's detail when it is read, not changed: an author, a due date, a total. `icon` beside a label. **Instead.** To change them, `Fields`; things of a kind, a `List`.
+
+```tsx
+<Facts items={[
+  { label: "Author", value: "Richard Powers" },
+  { label: "Started", value: "Nov 12", icon: "calendar" },
+  { label: "Pages", value: "212 of 502" },
+  { label: "Shelf", value: "Reading" },
+]} />
+```
+
+**Props.** `items: readonly { label: ReactNode; value: ReactNode; icon?: IconName }[]; columns?: 1 | 2 | 3`
+
 ### Days
 
 What happened, a day at a time: a tile a day in weeks under M T W T F S S, deeper for a busier day, today marked.
@@ -173,11 +228,43 @@ What happened, a day at a time: a tile a day in weeks under M T W T F S S, deepe
 <Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label="Stretching, last 4 weeks" />
 ```
 
-**Props.** `counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean`
+**Props.** `counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean; tone?: Tone`
+
+### Timeline
+
+What happened, in order, under a heading a day, on a line with a mark per item. *(level 25)*
+**When.** A record's history, a log, a journal: an item is `{ key, at, title, meta?, icon?, tone?, body?, onPress? }`, given newest first (or oldest). Its time is written beside its title. **Instead.** Rows to pick from are a `List`; a count a day is `Days` or `Month`.
+
+```tsx
+const hour = 3_600_000;
+
+<Timeline label="The garden this week" items={[
+  { key: "3", at: Date.now() - 2 * hour, title: "Watered the beds", icon: "droplet" },
+  { key: "2", at: Date.now() - 26 * hour, title: "Frost overnight", meta: "Covered the kale", icon: "snowflake", tone: "warning" },
+  { key: "1", at: Date.now() - 30 * hour, title: "Planted the garlic", body: "Two rows along the fence." },
+]} />
+```
+
+**Props.** `label: string; items: readonly TimelineItem[]`
+
+### Month
+
+A month's days as a grid: a count a day as a dot and a figure, today outlined, a day to pick. *(level 25)*
+**When.** Plans ahead, a habit's month, bookings. `onSelect(day)` picks a day (walked with the arrow keys too); `onMonth(month)` adds previous and next. **Instead.** The last few weeks at a glance, not to pick from, are `Days`.
+
+```tsx
+const [day, setDay] = useState(when.ymd());
+const [month, setMonth] = useState(day.slice(0, 7));
+
+<Month label="Workouts" month={month} onMonth={setMonth} selected={day} onSelect={setDay}
+  counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />
+```
+
+**Props.** `month: string; counts?: Readonly<Record<string, number>>; marks?: Readonly<Record<string, Tone>>; selected?: string; onSelect?: (day: string) => void; onMonth?: (month: string) => void; label: string; tone?: Tone`
 
 ### Icon
 
-A small line drawing from the app's own set: plus, search, folder, calendar, trash and fifty more. *(level 23)*
+A small line drawing from the app's own set: actions (plus, search, trash) and things by domain (wallet, droplet, plane, sun, book, briefcase). *(level 23)*
 **When.** Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says. **Instead.** Never an icon font or package of your own, nor an emoji for an action.
 
 ```tsx
@@ -186,6 +273,10 @@ A small line drawing from the app's own set: plus, search, folder, calendar, tra
   <Icon name="folder-open" size={18} />
   <Icon name="calendar" size={18} />
   <Icon name="flame" size={18} />
+  <Icon name="wallet" size={18} />
+  <Icon name="footprints" size={18} />
+  <Icon name="plane" size={18} />
+  <Icon name="star-filled" size={18} />
 </div>
 ```
 
@@ -230,7 +321,7 @@ A figure that matters, with its name: a count, a total. *(level 12)*
 <Figure label="Budget remaining" value="4,500" note="Q4 garden fund" />
 ```
 
-**Props.** `label: ReactNode; value: ReactNode; note?: ReactNode`
+**Props.** `label: ReactNode; value: ReactNode; note?: ReactNode; plain?: boolean`
 
 ### Tag
 
@@ -261,7 +352,7 @@ How far along, as a bar. *(level 12)*
 </Card>
 ```
 
-**Props.** `value: number; of: number; label: string`
+**Props.** `value: number; of: number; label: string; tone?: Tone; limit?: number; over?: boolean`
 
 ### Row
 
@@ -274,6 +365,60 @@ Things on one line, apart, wrapping when there is no room. *(level 12)*
 ```
 
 **Props.** `quiet?: boolean; children?: ReactNode`
+
+## Charts
+
+### Spark
+
+A line of values, small: in a row, a stat or a sentence. The last one is dotted. *(level 24)*
+**When.** How something went lately, beside its figure. `label` says the finding in words ("Mood, two weeks: rising"). **Instead.** Values you compare one by one are `Bars`.
+
+```tsx
+<Row><span>Sleep, 14 nights</span><Spark values={[6.5, 7, 6, 7.5, 8, 7, 6.5, 7, 8, 8.5, 7.5, 8, 7, 8]} label="Sleep, 14 nights: up from 6.5 to 8 hours" /></Row>
+```
+
+**Props.** `values: readonly number[]; label: string; tone?: Tone`
+
+### Bars
+
+A few values as bars, each named and with its figure: down for a week, `across` for named things. *(level 24)*
+**When.** Spending by category, hours by day. `format` writes each figure, `target` a dashed line through them all, a bar's `limit` hatches what is past it. `label` says the finding. **Instead.** One value toward a goal is a `Meter` or a `Ring`; a run of days is `Days`.
+
+```tsx
+<Bars across label="December by category: groceries over its budget" format={(n) => num.money(n, "USD")} table items={[
+  { label: "Groceries", value: 412, limit: 380 },
+  { label: "Transport", value: 96, limit: 150 },
+  { label: "Eating out", value: 140, limit: 200 },
+]} />
+```
+
+**Props.** `items: readonly BarItem[]; label: string; max?: number; format?: (n: number) => string; across?: boolean; table?: boolean; target?: { value: number; label: string }`
+
+### Ring
+
+How far along as a ring, with a figure or a word in its middle. *(level 24)*
+**When.** One goal for today (5 of 8 glasses, 3 of 5 habits), often as a `Lead`'s `media`. `label` is what a screen reader says. **Instead.** Several goals in a list, a `Meter` each.
+
+```tsx
+<Ring value={5} of={8} label="Water today: 5 of 8 glasses"><span className="pa-t-head">5</span><span className="pa-t-label">of 8</span></Ring>
+```
+
+**Props.** `value: number; of: number; label: string; tone?: Tone; children?: ReactNode`
+
+### Trend
+
+Up to four lines over time, each its own dash and end mark, named at its end. *(level 25)*
+**When.** How a few things went over weeks or months: sleep against a goal, this year against last. `label` says the finding; `target` a dashed line across; `area` shades under each line. **Instead.** One line beside a figure is a `Spark`; values compared one by one are `Bars`.
+
+```tsx
+<Trend label="Sleep is up to 7.5 hours, near the goal; last week was flat" table format={(n) => `${n} h`}
+  target={{ value: 8, label: "Goal: 8 hours" }} series={[
+  { name: "This week", points: [{ x: "Mon", y: 6.5 }, { x: "Tue", y: 7 }, { x: "Wed", y: 6 }, { x: "Thu", y: 7.5 }, { x: "Fri", y: 7.5 }] },
+  { name: "Last week", points: [{ x: "Mon", y: 6 }, { x: "Tue", y: 6.5 }, { x: "Wed", y: 6 }, { x: "Thu", y: 6.5 }, { x: "Fri", y: 6 }] },
+]} />
+```
+
+**Props.** `series: readonly TrendSeries[]; label: string; area?: boolean; format?: (n: number) => string; formatX?: (x: string | number) => string; table?: boolean; target?: { value: number; label: string }; order?: readonly string[]`
 
 ## Taking words
 
@@ -327,8 +472,6 @@ The microphone button: the app's own recorder.
 </Write>
 ```
 
-Not drawn in Parts: it opens the app's recorder (`reach: [voice]` on its card).
-
 **Props.** `note?: (body: string, at: Date) => Promise<R>; onRecorded?: ((r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown) | ((r: { note: R; type: string; duration: number; again?: true }) => unknown); label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode; transcribe?: boolean; diarize?: boolean | "auto"`
 
 ## Actions
@@ -379,28 +522,12 @@ const [kind, setKind] = useState("book");
 ]} />
 ```
 
-**Props.** `label: string; options: readonly ChipOption<T>[]; value: T | readonly T[]; onChange: ((value: T) => void) | ((value: T[]) => void); multiple?: false | true; wrap?: boolean`
-
-### toast
-
-A short word after an action, rising at the foot of the screen and gone by itself.
-**When.** Saying what a tap did: "Saved", "Not sent: offline". With `{ error: true }` for what failed after an action. **Instead.** Not for what failed while reading: that is `Problem`, which stays and offers Try again.
-
-```tsx
-<div className="pa-actions">
-  <Button onClick={() => toast("Saved")}>Say it worked</Button>
-  <Button onClick={() => toast("Not saved: it changed somewhere else", { error: true })}>Say it failed</Button>
-</div>
-```
-
-```ts
-toast(text: string, opts?: { error?: boolean }): void
-```
+**Props.** `label: string; options: readonly ChipOption<T>[]; value: T | readonly T[]; onChange: ((value: T) => void) | ((value: T[]) => void); multiple?: false | true; wrap?: boolean; labelled?: boolean`
 
 ### Choice
 
-One of two to four, side by side, with a line under it saying what the chosen one does. *(level 10)*
-**When.** A setting: light or dark, how often, which view. Each option may say what it does (`says`), before and after the tap. **Instead.** More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.
+One of two to seven, side by side, with a line under it saying what the chosen one does. *(level 10)*
+**When.** A setting: light or dark, how often, which view. Each option may say what it does (`says`), before and after the tap. **Instead.** More than seven, or options with long words: a `List` of rows with `check`. Never radios of your own.
 
 ```tsx
 const [motion, setMotion] = useState<"flowing" | "still">("flowing");
@@ -434,13 +561,24 @@ const [said, setSaid] = useState("");
 ### Empty
 
 What shows when there is nothing yet: a sprig, or an `icon`, and a line.
-**When.** An empty list. Say what to do next, in the person's words.
+**When.** An empty list or a first run: what this will become (`title`), how, and the one `action` that starts it, in the person's words.
 
 ```tsx
-<Empty icon="book-open">No books yet. Add one above, or ask your AI.</Empty>
+<Empty icon="book-open" title="Your shelf" action={{ label: "Add a book", onPress: () => {} }}>Books you are reading, want to read and have read. Or ask your AI.</Empty>
 ```
 
-**Props.** `icon?: IconName; children?: ReactNode`
+**Props.** `icon?: IconName; title?: ReactNode; action?: { label: string; onPress: () => void }; children?: ReactNode`
+
+### Callout
+
+Something to know or to do, in the flow of the page: a tint, an edge, an icon and one action. *(level 24)*
+**When.** What is late, what changed, what to do first. `tone` says what kind (`info`, `warning`, `danger`, `success`, `accent`); `title`, its words, one `action`. **Instead.** A read that failed is a `Problem`; what a tap just did is `Said`; a passing word, `toast`.
+
+```tsx
+<Callout tone="warning" title="Two bills are late" action={{ label: "See them", onPress: () => {} }}>The phone and the water bill were due on Friday.</Callout>
+```
+
+**Props.** `tone?: Tone; icon?: IconName; title?: ReactNode; action?: { label: string; onPress: () => void }; children?: ReactNode`
 
 ### Loading
 
@@ -497,8 +635,6 @@ One link to a note or a web address.
 <p>See <Link to="[[Rye bread]]" from="Recipes/Index">the rye bread</Link> for the timings.</p>
 ```
 
-Not drawn in Parts: it asks the app where a note lives (`open` on its card).
-
 **Props.** `to: string; from?: string; children?: ReactNode`
 
 ### Linked
@@ -510,22 +646,7 @@ Plain text with the links in it drawn as `Link`s.
 <Linked text="Proofs are in [[Autumn catalogue]]; the brief is at https://example.com/brief" web />
 ```
 
-Not drawn in Parts: it asks the app where each note lives (`open` on its card).
-
 **Props.** `text: string; web?: boolean`
-
-### link
-
-The links as calls: open a note, follow a link, find the links in text.
-**When.** `link.open(record)` in a row's `onPress` opens that note in the app. `link.follow(target, { from })` follows a link as written.
-
-```tsx
-<List label="Books" rows={books.map((b) => ({ key: b.id, title: b.path.replace("Books/", ""), onPress: () => link.open(b) }))} />
-```
-
-Not drawn in Parts: it opens notes in the app (`open` on its card).
-
-**Calls.** `to: (record: string | { id: string }) => Promise<string>; follow: (target: string, opts?: { from?: string; choose?: boolean }) => Promise<boolean>; open: (record: string | { id: string }) => Promise<boolean>; parse: (text: string) => unknown; find: (text: string) => unknown[]`
 
 ## Files and media
 
@@ -538,8 +659,6 @@ Every file on a record that a `Note` above it doesn't already show. *(level 19)*
 <Attachments record={rec.id} add />
 ```
 
-Not drawn in Parts: it reads a vault.
-
 **Props.** `record: string; add?: boolean | { accept?: string; camera?: boolean; multiple?: boolean; label?: ReactNode }; onRemove?: (attachment: Attachment) => unknown`
 
 ### Attachment
@@ -550,8 +669,6 @@ One file, drawn for its kind: `thumb`, `row` or `full`. *(level 19)*
 ```tsx
 <Attachment of={file} as="row" />
 ```
-
-Not drawn in Parts: it reads a vault.
 
 **Props.** `of: Attachment; as?: "thumb" | "row" | "full"; record?: string; among?: readonly Attachment[]; onPress?: (attachment: Attachment) => void; onRemove?: (attachment: Attachment) => unknown`
 
@@ -564,8 +681,6 @@ Pictures in a grid; a tap opens them full screen, to swipe through. *(level 19)*
 <Gallery of={photos} />
 ```
 
-Not drawn in Parts: it reads a vault.
-
 **Props.** `of: readonly Attachment[]; record?: string; columns?: number; onPress?: (attachment: Attachment) => void; onRemove?: (attachment: Attachment) => unknown`
 
 ### Player
@@ -576,8 +691,6 @@ A sound to play, on the app's one player. *(level 19)*
 ```tsx
 <Player of={clip} transcript />
 ```
-
-Not drawn in Parts: it plays from a vault.
 
 **Props.** `of: Attachment; transcript?: boolean | string; record?: string; vault?: string`
 
@@ -590,204 +703,7 @@ A button that picks a file or takes a photo and attaches it. *(level 19)*
 <Attach to={rec.id} accept="image/*" camera>Add photo</Attach>
 ```
 
-Not drawn in Parts: it opens the picker and writes to a vault.
-
 **Props.** `to: string | ((files: (PickedFile | { name: string; type: string; bytes: ArrayBuffer })[]) => unknown); accept?: string; camera?: boolean; multiple?: boolean; onAttached?: (attached: Attachment[]) => void; kind?: "primary" | "plain" | "quiet"; small?: boolean; disabled?: boolean; children?: ReactNode`
-
-### useAttachments
-
-A record's files, read again when one is added: `[files, { ready, error, reload }]`. *(level 19)*
-**When.** Files on a screen of your own: pick by `kind`, then `Gallery`, `Attachment`, `Player`.
-
-```tsx
-const [files, { ready }] = useAttachments(rec.id);
-
-<span>{ready ? files.length : "…"} files</span>
-```
-
-Not drawn in Parts: it reads a vault.
-
-```ts
-useAttachments(recordId: string | null | undefined): [Attachment[], { ready: boolean; error: unknown; reload(): Promise<void> }]
-```
-
-## Time and state
-
-### when
-
-Dates and times, said one way in every applet, in the person's language.
-**When.** Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since. A date alone (`"2026-11-21"`) is that day on this device. **Instead.** Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`) or a slice of an ISO string.
-
-```tsx
-const t = Date.now() - 26 * 60 * 60 * 1000;
-
-<List label="One time, six ways" rows={[
-  { key: "short", title: "when.short(t)", aside: when.short(t) },
-  { key: "day", title: "when.day(t)", aside: when.day(t) },
-  { key: "date", title: "when.date(t)", aside: when.date(t) },
-  { key: "time", title: "when.time(t)", aside: when.time(t) },
-  { key: "ago", title: "when.ago(t)", aside: when.ago(t) },
-  { key: "full", title: "when.full(t)", aside: when.full(t) },
-]} />
-```
-
-**Calls.** `time: (t: unknown) => string; day: (t: unknown, now?: Date) => string; date: (t: unknown, now?: Date) => string; short: (t: unknown, now?: Date) => string; full: (t: unknown, now?: Date) => string; ago: (t: unknown, now?: Date) => string; stamp: (t: unknown) => string; path: (t: unknown, seconds?: boolean) => string; parse: (t: unknown) => Date | null`
-
-### useSaved
-
-`useState` that the app keeps on this device.
-**When.** A draft, the tab it was on, the item open: anything that should be there when the applet opens again. **Instead.** Never the browser's own storage: the frame has none. What should follow the person to another device is a field on a record.
-
-```tsx
-const [count, setCount] = useSaved("catalogue-count", 0);
-
-<div className="pa-actions">
-  <Button onClick={() => setCount(count + 1)}>Count one more</Button>
-  <span>{count} so far</span>
-</div>
-```
-
-```ts
-useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void]
-```
-
-### useSettings
-
-An applet's settings as state: its choices, kept in a record of their own, `Parachute/Settings/<Name>`. *(level 14)*
-**When.** For how the applet works that the person chooses once (where things land, what shows): it follows them to every device, and their AI can read and change it. **Instead.** Not `useSaved` (one device only), and never a field on the applet's own record (a change there asks to allow it again, and an update writes over it).
-
-```tsx
-const [choices, save, state] = useSettings("Capture", { folder: "Inbox/" }, { explain: (v) => `Captures land in ${v.folder}.` });
-
-<Field label="Captures land in" value={choices.folder} onChange={(folder) => void save({ ...choices, folder })} />
-```
-
-Not drawn in Parts: it reads and keeps the applet's settings record, so it needs a vault.
-
-```ts
-useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }]
-```
-
-### useQueued
-
-Its writes kept on this device until its vault is reached (`vault.queue`). *(level 18)*
-**When.** To say in its own screen what hasn't gone yet: the app's foot line already says it for every applet. **Instead.** Not `useSaved` for a write that should reach the vault.
-
-```tsx
-const queued = useQueued();
-
-<span>{queued.length} kept</span>
-```
-
-Not drawn in Parts: it needs a vault.
-
-```ts
-useQueued(): Queued[]
-```
-
-### settings
-
-An applet's settings record, `Parachute/Settings/<Name>`, outside React: read it, save it. *(level 14)*
-**When.** Where `useSettings` doesn't fit (a job, a load before the screen). `store: settings.vaults(key)` for an applet working through `vaults` on a picked vault. **Instead.** In a screen, `useSettings`.
-
-```tsx
-<Button onClick={() => void settings("Capture", DEFAULTS, { store: settings.vaults(key) }).save({ folder: "Ideas/" })}>Land in Ideas/</Button>
-```
-
-Not drawn in Parts: it reads and keeps the applet's settings record, so it needs a vault.
-
-**Calls.** `vaults: (key: string) => SettingsStore`
-
-### useTheme
-
-The person's look as values: its colours, `scheme`, `density`, `motion`.
-**When.** Rarely: when code, not CSS, needs a value (a canvas, a chart). CSS reads the same values as variables (`var(--accent)`).
-
-```tsx
-const theme = useTheme();
-
-<p>{theme ? `This screen is ${theme.scheme}, ${theme.density}, ${theme.motion}.` : "Asking the app for the look…"}</p>
-```
-
-```ts
-useTheme(): Record<string, string> | null
-```
-
-### still
-
-Whether nothing should move now: reduced motion, an e-paper screen, a still theme. *(level 7)*
-**When.** Before any motion your own code makes (a drag, `requestAnimationFrame`). CSS on the theme's times needs nothing: they are 0 then.
-
-```tsx
-<p>{still() ? "Nothing moves on this screen." : "This screen may move."}</p>
-```
-
-```ts
-still(): boolean
-```
-
-### voiceNote
-
-A recording made a note: the record is created, the sound attached, your Parachute asked for its words.
-**When.** For sound you have as bytes (a Record's `onRecorded` without `note`; with `note`, Record does this itself). `create(body)` makes the record at a path of yours; it returns that record.
-
-```tsx
-<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />
-```
-
-Not drawn in Parts: it writes a record and attaches the recording, so it needs a vault.
-
-```ts
-voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string | null }>(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<R>, opts?: { transcribe?: boolean; diarize?: boolean | "auto" }): Promise<R>
-```
-
-### useTranscripts
-
-While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.
-**When.** With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without Parachute's marker. Once its reads run out with a note still waiting, `stalled` is true: offer a quiet "Check again" that calls `again()` and reads once.
-
-```tsx
-const words = useTranscripts(notes.map((n) => n.body), load);
-
-<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />
-```
-
-Not drawn in Parts: it reads a vault again while your Parachute writes a voice note's words.
-
-```ts
-useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { say(body: string | null | undefined): string | null; strip(body: string | null | undefined): string; again(): void; stalled?: boolean }
-```
-
-## Layout
-
-Class names that lay parts out, on the theme's spacing.
-
-### pa-actions
-
-Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's.
-
-```tsx
-<div className="pa-actions"><Button kind="primary">Save</Button><Button kind="quiet">Cancel</Button></div>
-```
-
-### pa-grid
-
-Lists or cards side by side where there is room (about 280 px each), stacked on a phone. With `Page wide` for a board.
-
-```tsx
-<div className="pa-grid">
-  <List label="Doing" rows={[{ key: "1", title: "Seed swap poster" }, { key: "2", title: "Fernhill shop rebrand" }]} />
-  <List label="Ideas" rows={[{ key: "3", title: "Cargo bike zine" }, { key: "4", title: "Hall signage" }]} />
-</div>
-```
-
-### pa-tight
-
-For buttons your own CSS stacks with no gap (a picker's choices): on a phone each tap stays in its own button. It lays nothing out.
-
-```tsx
-<div className="pa-tight"><Button small>Mon</Button><Button small>Tue</Button></div>
-```
 
 ## Plain HTML
 

@@ -1,0 +1,30 @@
+{
+  "path": "Parachute/Applets/Reading Shelf",
+  "extension": "tsx",
+  "types": ["parachute/applet"],
+  "fields": {
+    "contract": 2,
+    "slug": "reading-shelf",
+    "name": "Reading Shelf",
+    "glyph": "❧",
+    "note": "My books: what I'm reading, what's next, and how the year's reading goes.",
+    "needs": 25,
+    "access": [
+      {
+        "vault": "here",
+        "allow": [
+          { "path": "Books/", "verbs": ["read", "create", "update"] }
+        ]
+      }
+    ],
+    "opens": [
+      { "type": "book", "path": "Books/" }
+    ],
+    "search": [
+      { "what": "books", "vault": "here", "path": "Books/" }
+    ],
+    "screens": [
+      { "id": "home", "name": "Reading Shelf" }
+    ]
+  }
+}

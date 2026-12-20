@@ -2,6 +2,8 @@
 // It runs through vite-node, which resolves the app's own modules (src/applet/check.ts):
 //   npx vite-node scripts/check-applet.ts applets/starter
 //   npx vite-node scripts/check-applet.ts ../example-applet/fieldbook.json --strict   (warnings fail too)
+//   npx vite-node scripts/check-applet.ts applets/starter --craft   (also says what of "What to leave out" it can see;
+//   advice only: it never changes whether the check passes)
 // One of this repo's applets/ with {{placeholders}} is read as install-applets.ts reads it, filled from --set k=v.
 //   npx vite-node scripts/check-applet.ts --frame my-frame.tsx   (a Parachute/Frame: src/frame/checkFrame.ts)
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -10,9 +12,11 @@ import { fileURLToPath } from "node:url";
 import { checkFrameFile } from "../src/frame/checkFrame.ts";
 import { appletRecord, filesOfApplet } from "../applets/record.ts";
 import { checkAppletRecord, type AppletRecordInput } from "../src/applet/check.ts";
+import { craft } from "../src/kit/craft.ts";
 
 const argv = process.argv.slice(2);
 const strict = argv.includes("--strict");
+const craftToo = argv.includes("--craft");
 const vars: Record<string, string> = {};
 const rest: string[] = [];
 for (let i = 0; i < argv.length; i++) {
@@ -23,7 +27,7 @@ const target = rest[0];
 if (argv.includes("--frame")) process.exit(await checkFrameFile(target, strict));
 
 if (!target) {
-  console.error("Usage: npx vite-node scripts/check-applet.ts <stem | path/to/applet.json> [--strict] [--set name=value …]");
+  console.error("Usage: npx vite-node scripts/check-applet.ts <stem | path/to/applet.json> [--strict] [--craft] [--set name=value …]");
   process.exit(2);
 }
 
@@ -76,6 +80,15 @@ console.log(`Checked ${record.path} (${record.extension}, ${(res.bytes / 1024).t
 for (const e of res.errors) console.error(`  ERROR: ${e}`);
 for (const w of res.warnings) console.warn(`  WARN:  ${w}`);
 for (const f of res.conformance) console.warn(`  KIT:${f.line} ${f.what} — use ${f.use}`);
+
+if (craftToo) {
+  // Advice (docs/WRITE-AN-APPLET.md "What to leave out"): printed, never counted in `failed`.
+  const kind = record.extension === "html" ? "html" : record.extension === "jsx" ? "jsx" : "tsx";
+  const notes = craft(record.body, kind).map((n) => ({ ...n, where: "" }));
+  for (const f of record.files ?? []) if (f.extension === "tsx" || f.extension === "jsx") notes.push(...craft(f.body, f.extension).map((n) => ({ ...n, where: `${f.name}:` })));
+  for (const n of notes) console.log(`  CRAFT:${n.where}${n.line} ${n.what} — ${n.try}`);
+  console.log(notes.length ? `Craft: ${notes.length} to look at (advice; it doesn't fail the check)` : "Craft: nothing from the leave-out list seen");
+}
 
 const failed = !res.ok || (strict && (res.warnings.length > 0 || res.conformance.length > 0));
 if (!failed) {

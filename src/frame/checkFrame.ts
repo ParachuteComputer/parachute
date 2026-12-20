@@ -136,7 +136,7 @@ export async function checkFrame(source: string, kind: "tsx" | "jsx" = "tsx", fi
       queue.push(...filesOf(f.body).filter(plainFile));
     }
   }
-  const all = [source, ...(files ?? []).filter((f) => f.extension !== "css").map((f) => f.body)].map(withoutComments).join("\n");
+  const all = [source, ...(files ?? []).filter((f) => f.extension !== "css").map((f) => f.body)].map((s) => withoutComments(s)).join("\n");
   if (/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(|\bnew\s+(?:XMLHttpRequest|WebSocket|EventSource)\b/.test(all)) warnings.push("it reaches for the network, which a frame has none of: read the vaults with useVaultQuery or readerFor");
   if (/\b(?:localStorage|sessionStorage|indexedDB)\b/.test(all)) warnings.push("it uses the browser's storage, which a sealed frame has none of (it throws): keep what it needs in a note");
   if (/\b(?:window\.)?(?:top|parent)\.(?:location|document)\b/.test(all)) warnings.push("it reaches for the app's own page, which a frame can't: send the person on with a link or call(\"nav.go\")");

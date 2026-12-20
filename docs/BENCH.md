@@ -37,12 +37,39 @@ A probe goes into the frame first. Once the frame has been still for a moment af
 `window.__BENCH__` holds the verdict: `ready`, `mounted`, `errors` (compile errors, uncaught errors, rejected promises,
 the kit's "This applet stopped", leaving the frame), `cspViolations` (the frame's policy and the page's),
 `horizontalOverflow`, `bodyHeight`, `viewportHeight`, `pinnedGap` (a blank band under a bar pinned to the frame's foot),
-`hasVisibleContent`. It also lists `consoleErrors`, `misses` (calls the vault in memory
+`hasVisibleContent`, and the rubric's three checks: `contrast`, `targets` (with `coarse`, whether the pointer is a
+finger) and `animations`. It also lists `consoleErrors`, `misses` (calls the vault in memory
 had no route for) and `frameGap`, which it reports but doesn't judge (the bench's page always fills the screen; the
 app's own screen is `e2e/safearea.spec.ts`'s).
 
 A cell passes when it mounted, shows something, and has no errors, no policy violations, no sideways scroll and no
-blank band at the foot (2px at most).
+blank band at the foot (2px at most). And it passes the rubric's three checks, which the probe reads once the frame has
+settled:
+
+- **Contrast.** Every visible text is at 4.5:1 against what is behind it; large text (24px, or 18.66px bold) at 3:1, as
+  WCAG asks. The probe takes the text's computed colour and walks up to the first opaque background, compositing the
+  see-through ones on the way (and an inset shadow that fills a box, as the kit's current table row has). Where nothing
+  is opaque it is the look's `--bg` (the frame is see-through over the app's screen). Text behind an image or a gradient, a blend mode, a filter or a faded layer with its own
+  background is skipped rather than guessed. So is text that is hidden (`aria-hidden`, clipped away, not drawn) or in a
+  disabled control.
+- **Touch targets.** On a touch screen every control (`button`, `a[href]`, `input`, `select`, `textarea`, `summary`,
+  and the button, switch, radio, checkbox and tab roles) has a hit box 44px each way. The hit box is the control's box
+  joined with a positioned `::before` or `::after` of its own (the kit's hit extension on a coarse pointer, or a card's
+  whole-card button) and its labels; a visually hidden input counts through its labels alone. A link inside a sentence and a disabled control are
+  exempt. The check runs where the pointer is coarse: the phone, the tablet and the DC-1, which the bench opens with a
+  touch screen (Playwright's `hasTouch`). A touch screen's cell whose pointer isn't coarse fails, so the rule can't be
+  skipped without a word.
+- **Still.** In Daylight every motion token is 0ms, so once the frame has settled nothing may be running: no
+  animation or transition with a duration (`document.getAnimations()`). An applet's own keyframes that ignore the
+  tokens are what this catches.
+
+Each failure is a line in plain words, five of a kind at most, then how many more:
+
+```
+text at 3.9:1 contrast: 'Overdue' (#bc4727 on #eeded3, span.pa-tag)
+a control 52×30px on a touch screen: button.pa-button 'Mon'
+moves in a still look: bench-spin on span (1000ms, forever)
+```
 
 ## The matrix
 
@@ -51,20 +78,27 @@ npx playwright test -c playwright.bench.config.ts
 ```
 
 It builds the page (`vite.bench.config.ts` → `dist-bench/`), serves it on port 4184 (`BENCH_PORT` to change it; `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` runs it in another Chromium), and
-runs Starter, Capture, Vault and Parts × light, dark, Daylight × phone (390×844), Daylight DC-1 (600×800, with
-`webview=old`) and desktop (1440×900) × empty, sample, refused: 108 cells. Then the fixtures in `bench/fixtures/`,
-which must fail for the right reason: code that doesn't compile, an applet that throws when it draws, one that tries
-every way out of its frame (none of its requests may reach the network), one that scrolls sideways, and one with a bar
-pinned 56px short of the foot. A clean fixture passes as the control. Then the theme's stylesheet: every hostile sheet as
-Chromium reads the check's output (one `parachute.theme` layer, no import, no font face, no address), the layers' order
-and the guard as Chromium applies them, a hostile sheet kept on Parts (no request leaves, and the frame's policy has
-nothing to refuse), and the spec's example on Parts' cards, absent in Daylight. About 1.5 minutes on 10 workers.
+runs Starter, Capture, Vault and Parts × light, dark, Daylight × phone (390×844), tablet (820×1180), Daylight DC-1
+(600×800, with `webview=old`) and desktop (1440×900) × empty, sample, refused: 144 cells. The phone, the tablet and the
+DC-1 are touch screens. Then the fixtures in `bench/fixtures/`, which must fail for the right reason: code that doesn't
+compile, an applet that throws when it draws, one that tries every way out of its frame (none of its requests may reach
+the network), one that scrolls sideways, one with a bar pinned 56px short of the foot, pale grey words (2:1), a 30px
+button on the phone, and a spinner that turns forever in Daylight. A clean fixture passes as the control. Then the
+theme's stylesheet: every hostile sheet as Chromium reads the check's output (one `parachute.theme` layer, no import,
+no font face, no address), the layers' order and the guard as Chromium applies them, a hostile sheet kept on Parts (no
+request leaves, and the frame's policy has nothing to refuse), and the spec's example on Parts' cards, absent in
+Daylight. About 1.5 minutes on 10 workers.
+
+A shipped applet's cell that fails for a fix held by another branch is listed in `KNOWN` at the head of
+`bench/matrix.spec.ts`, with the fix and its owner: it runs as expected to fail, and once fixed Playwright reports it
+as passing unexpectedly, so its line comes out. Today: Vault's lone guide link on a touch screen, and its current row's
+grey meta in Daylight.
 
 ## One applet, from the command line
 
 ```sh
 npm run bench -- path/to/applet.tsx [--manifest path/to/manifest.json] \
-  [--themes light,dark,daylight] [--viewports phone,daylight,desktop] [--states empty,sample,refused] \
+  [--themes light,dark,daylight] [--viewports phone,tablet,daylight,desktop] [--states empty,sample,refused] \
   [--shots <dir>] [--json] [--no-build]
 ```
 
@@ -80,7 +114,7 @@ npm run bench -- path/to/applet.tsx [--manifest path/to/manifest.json] \
 - Exit 0 when every cell is clean, 1 when any isn't, 2 when it couldn't run (no such file, a bad option).
 
 ```sh
-npm run bench -- applets/starter.tsx --json                       # 27 cells, exit 0
+npm run bench -- applets/starter.tsx --json                       # 36 cells, exit 0
 npm run bench -- bench/fixtures/broken-syntax.tsx --states sample  # exit 1: "couldn't be read: Unexpected token …"
 ```
 
@@ -110,4 +144,9 @@ this for how it draws, and read `problems` for each failing cell.
 - `webview=old` rewrites the kit's sheets and an applet's own CSS files, not the note renderer's sheet (its kit adds it
   at run time; `src/kit/oldWebviewCss.test.ts` guards it) or styles an applet writes inline.
 - CSS nesting (`.a { &:has(x) {} }`) isn't walked by the CSS guard: the kit doesn't nest.
+- The contrast check walks the DOM, not what is painted: a background drawn by a `::before`, or a part placed over
+  another, isn't seen. Text in a form field (its value, its placeholder) isn't checked.
+- A hit box doesn't see a part laid over the control that takes its taps first.
+- Text whose element or a parent is still animating when the frame settles (a fade-in caught halfway) isn't judged
+  for contrast; in Daylight, the still check fails it anyway.
 - Services, Techne, other vaults beyond the one it runs in, files and the microphone answer as refused.

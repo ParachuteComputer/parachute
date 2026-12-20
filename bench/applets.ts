@@ -15,6 +15,9 @@ import hostileEscape from "./fixtures/hostile-escape.tsx?raw";
 import plain from "./fixtures/plain.tsx?raw";
 import overflow from "./fixtures/overflow.tsx?raw";
 import shortFoot from "./fixtures/short-foot.tsx?raw";
+import lowContrast from "./fixtures/low-contrast.tsx?raw";
+import smallTarget from "./fixtures/small-target.tsx?raw";
+import stillMotion from "./fixtures/still-motion.tsx?raw";
 import { OFFICIAL_FILES } from "../src/applet/officialFiles";
 import { defaultManifest } from "./names";
 
@@ -50,6 +53,9 @@ export function benchApplet(which: string): BenchApplet | null {
     case "fixture:hostile-escape": return fixture("Hostile escape", hostileEscape);
     case "fixture:overflow": return fixture("Overflow", overflow);
     case "fixture:short-foot": return fixture("Short foot", shortFoot);
+    case "fixture:low-contrast": return fixture("Low contrast", lowContrast);
+    case "fixture:small-target": return fixture("Small target", smallTarget);
+    case "fixture:still-motion": return fixture("Still motion", stillMotion);
     case "fixture:plain": return fixture("Plain", plain);
     case "custom": {
       const a = (window as { __BENCH_APPLET__?: BenchApplet }).__BENCH_APPLET__;

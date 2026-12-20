@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { checkAppletRecord, requiresOf, type AppletRecordInput } from "./check";
+import { withoutComments } from "../kit/conformance";
+import { checkAppletRecord, requiresOf, takenApart, type AppletRecordInput } from "./check";
 import { usesNote, usesYaml } from "./code";
 import { filesOf, importsOf, scanImports } from "./imports";
 import { PART_NAMES } from "./kits/modules";
@@ -148,6 +149,96 @@ describe("checkAppletRecord", () => {
     });
     expect(res.ok).toBe(true);
     expect(res.warnings.some((w) => w.includes('"Drawer"') && w.includes("level 4"))).toBe(true);
+  });
+
+  it("warns for a newer member of an older call (when.until is level 24, when is level 1): an older app has no such function", async () => {
+    const body = (call: string) => `import { Page, when as w } from "parachute";\nexport default function Demo({ due }) { return <Page title={${call}} />; }\n`;
+    const at = async (call: string, needs?: number) => (await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, ...(needs ? { needs } : {}) }, body: body(call) })).warnings;
+    expect((await at("w.until(due)", 23)).some((x) => x.startsWith('"when.until" requires app level 24 (record needs 23): add "needs": 24 in fields'))).toBe(true);
+    // taken apart or by its name in brackets, the same
+    expect((await at("(() => { const { until } = w; return until(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect((await at('w["month"](due)')).some((x) => x.includes('"when.month"'))).toBe(true);
+    // one it falls back from runs on an older app
+    expect(await at("w.until?.(due) ?? w.short(due)", 23)).toEqual([]);
+    expect(await at("(w.until ?? w.short)(due)", 23)).toEqual([]);
+    expect((await at('w?.["until"](due)')).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect(await at("(() => { const { until = w.short } = w; return until(due); })()")).toEqual([]);
+    expect(await at("(() => { const { until } = w.parse; return 1; })()")).toEqual([]);
+    expect((await at("(() => { const { until: u } = w; return u(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect((await at("(() => { const { \"until\": u } = w; return u(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect(await at("(() => { const { \"until\": u = w.short } = w; return u(due); })()")).toEqual([]);
+    expect(await at("(() => { const { x: [a, until] } = w as any; return until; })()")).toEqual([]);
+    expect(await at("(() => { const { until: { length } = {} } = w as any; return length; })()")).toEqual([]);
+    expect(await at("(() => { const { short }: { short: any; until?: any } = w as any; return short(due); })()")).toEqual([]);
+    expect((await at("(() => { const { a: { until } = w } = {} as any; return until(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect(await at("(() => { const { until: [a, [b]] = [] } = w as any; return a + b; })()")).toEqual([]);
+    expect(await at("(() => { const { short }: { a: any } | { until: any } = w as any; return short(due); })()")).toEqual([]);
+    for (const notTaken of ["const v: { until?: any } = w as any; return v;", "const Row = ({ until }: any, f = w) => until; return Row;", "class A { f: { until: any } = w as any } return A;"])
+      expect(await at(`(() => { ${notTaken} })()`), notTaken).toEqual([]);
+    for (const notTaken of ["const row = due ? { until: 1 } : {}\n let v = w\n return row;", "const use = (o: any) => o; return use({ fmt(x: any, v: { until: any } = w) { return x + v; } });"])
+      expect(await at(`(() => { ${notTaken} })()`), notTaken).toEqual([]);
+    for (const taken of ["const { until }: { a: any; b: any } | undefined = w as any; return until(due);", "const { until }: Partial<{ a: any; until: any }> = w as any; return until(due);",
+      "const { re = /\"/, until } = w as any; return until(due);", "return `${(() => { const { until } = w as any; return until(due); })()}`;",
+      "const s = `${\"{\"}x`; const { until } = w as any; return s + until(due);", "return (<div><b x={1} /><i r={(({ until } = w as any) => until(due))()} /></div>) as any;",
+      "return (<p>It's {(({ until } = w as any) => until(due))()}</p>) as any;", "const { a = `it's`, until } = w as any; return until(due);", "const k = \"a\"; const { [k]: { until } = w } = {} as any; return until(due);"])
+      expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
+    for (const taken of ["const { a = \"{\", until } = w as any; return until(due);", "const { sep = \"}\", until } = w as any; return until(due);", "const { until }:\n | any\n | {} = w; return until(due);"])
+      expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
+    expect(await at("(() => { const until = 1\n const label = `${until}: ${due}`\n const s = w\n return label + s; })()")).toEqual([]);
+    for (const before of ["a = Math.max(1, 2), ", "a = [], ", "[\"x\" + 1]: v, ", "a = f({ x: 1 }), ", "[`k${1}`]: v, ", "fmt: { short }, ", "a = {}, ", "a = Math.max(f(1), 2), "])
+      expect((await at(`(() => { const { ${before}until } = w as any; return until(due); })()`)).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect(await at("(() => { const { \"until-x\": u } = w as any; return u(due); })()")).toEqual([]);
+    expect((await at("(() => { const { until } = w ?? {}\n return until(due) })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect(await at("(() => { const { until: u = w.short } = w; return u(due); })()")).toEqual([]);
+    expect(await at("(() => { const { short: until } = w; return until(due); })()")).toEqual([]);
+    expect(await at('w["until"]?.(due) ?? w.short(due)', 23)).toEqual([]);
+    expect(await at("w.until?. (due) ?? w.short(due)", 23)).toEqual([]);
+    // a member of something else taken apart; a type on the pattern; an optional chain that still calls it
+    expect(await at("(() => { const { until } = w?.parse; return 1; })()")).toEqual([]);
+    expect(await at("(() => { const { until } = w\n.parse; return 1; })()")).toEqual([]);
+    expect((await at("(() => { const { until }: { until: (t: unknown) => string } = w; return until(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect((await at('w["until"]?.bind(w)(due)')).some((x) => x.includes('"when.until"'))).toBe(true);
+    expect((await at("w?.duration(due)")).some((x) => x.includes('"when.duration"'))).toBe(true);
+    expect(await at("w.until(due)", 24)).toEqual([]);
+    expect(await at("w.short(due)")).toEqual([]);
+  });
+
+  it("warns for when.stamp() with nothing given below level 25 (it is now from 25; an older app answers \"\"), not for a moment given", async () => {
+    const body = (call: string) => `import { Page, when } from "parachute";\nexport default function Demo({ due }) { return <Page title={${call}} />; }\n`;
+    const at = async (call: string, needs?: number) => (await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, ...(needs ? { needs } : {}) }, body: body(call) })).warnings;
+    expect((await at("when.stamp()", 24)).some((x) => x.startsWith('"when.stamp()" with nothing given is now from app level 25 (record needs 24'))).toBe(true);
+    expect((await at("when.stamp( )")).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect(await at("when.stamp(due)", 24)).toEqual([]);
+    expect((await at('when["stamp"]()', 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { stamp } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { stamp: s } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect(await at("(() => { const { stamp } = when; return stamp(due); })()", 24)).toEqual([]);
+    expect((await at("(() => { const { stamp: a } = when; const { stamp: b } = when; return a(due) + b(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { \"stamp\": s } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { stamps: s } = when; const stamp = () => 1; return stamp() + s; })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    expect((await at("(() => { const { \"stamp-x\": s } = when as any; const stamp = () => 1; return stamp() + s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    // (a default doesn't help: every app has stamp, only a bare call of it is new)
+    expect((await at("(() => { const { stamp = () => \"\" } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { stamp } = when.fmt; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    expect((await at("(() => { const { stamp: s }: { stamp: () => string } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    for (const further of ["{ length }", "[first]"])
+      expect((await at(`(() => { const { stamp: ${further} } = when as any; const stamp = () => 1; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    // a broken or odd record (braces and calls never closed, many small patterns, a long run of spaces) is scanned
+    // as fast as a plain one
+    // (templates in templates to any depth are read without running out of stack)
+    expect(withoutComments("`${".repeat(100_000), false).length).toBe(300_000);
+    // (through the whole check once)
+    const t1 = Date.now();
+    expect(await at(`(${JSON.stringify("({a,".repeat(25_000) + ") = when".repeat(10_000))}).length`, 24)).toEqual([]);
+    expect(Date.now() - t1).toBeLessThan(3000);
+    for (const odd of ["x\\': {} = when ".repeat(13_000), ") = when".repeat(25_000), "({a,".repeat(50_000), "{stamp}: {a} = when\n".repeat(20_000), "{stamp}:" + " ".repeat(80_000) + "x = when", "{".repeat(100_000) + "} = when", "} = when ".repeat(30_000)]) {
+      const t0 = Date.now();
+      takenApart(withoutComments(odd, false), "when");
+      expect(Date.now() - t0, odd.slice(0, 12)).toBeLessThan(500);
+    }
+    for (const pattern of ["{ a = Math.max(1, 2), stamp }", "{ stamp = () => { return \"\"; } }", "{ stamp, x: { y } }"])
+      expect((await at(`(() => { const ${pattern} = when as any; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect(await at("when.stamp()", 25)).toEqual([]);
   });
 
   it("an applet that imports yaml, itself or in a file of its own, needs level 16: an older app has no yaml", async () => {

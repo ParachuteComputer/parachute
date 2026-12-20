@@ -8,7 +8,7 @@
 // To add a part to the kit: docs/PARTS.md, "Adding a part".
 import type { PartName } from "../applet/kits/modules.ts";
 
-export const GROUPS = ["The screen", "Showing things", "Taking words", "Actions", "States", "Notes and links", "Files and media", "Time and state"] as const;
+export const GROUPS = ["The screen", "Showing things", "Charts", "Taking words", "Actions", "States", "Notes and links", "Files and media", "Time and state"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export type Entry = {
@@ -77,6 +77,31 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<Split open={!!picked} onBack={() => setPicked(null)} empty={<Empty icon="file-text">Pick a note.</Empty>}
   list={<List label="Notes" rows={[{ key: "1", title: "Garden plan", current: picked === "1", onPress: () => setPicked("1") }]} />}
   detail={<Card title="Garden plan"><p>Plant rye and late kale.</p></Card>} />` },
+  { name: "Board", group: "The screen",
+    what: "Stages of work as columns of cards: side by side on a computer, a column a screen on a phone.",
+    use: "To do, doing, done; a pipeline; a reading list by shelf. `onMove(item, column)` lets a card move, by its Move button (a drawer of the columns) or Shift with an arrow key. A card's `onPress` opens it, in a `Drawer`.",
+    instead: "Things of one kind in one list are a `List`; places to switch between are `Tabs`.",
+    setup: `const [where, setWhere] = useState<Record<string, string>>({ rye: "todo", kale: "doing", beans: "done" });
+const jobs = [{ key: "rye", title: "Order rye", meta: "From the co-op" }, { key: "kale", title: "Sow late kale", tags: ["Garden"] }, { key: "beans", title: "Save the striped beans" }];
+const column = (key: string, title: string) => ({ key, title, items: jobs.filter((j) => where[j.key] === key) });`,
+    detail: "Columns of cards (level 25): `columns` is `[{ key, title, tone?, items }]`, a card `{ key, title, meta?, tags?, tone?, onPress? }` (`tags` words, each drawn as a `Tag`; `tone` an edge at the card's start, said in its words too; `onPress` makes the whole card one button, named by its title). A column has no box: its title over a rule in its `tone`'s colour. Side by side from 960px (with `Page wide`); on a phone each column is 84% of the screen and snaps as it scrolls, and the edge fades where there are more columns to the side. With `onMove(itemKey, toColumn)` each card has a Move button that opens a `Drawer` of the columns, and Shift with the left or right arrow moves the focused card one column over; the card keeps the focus and a screen reader hears where it went. No drag in this version. A card's Move button is named \"Move <title>\", and a column in its drawer reads with its count. An empty column says so. Daylight: ink rules under the column titles, a 1.5px ink line round each card.",
+    code: `<Board label="Garden jobs" onMove={(job, to) => setWhere({ ...where, [job]: to })}
+  columns={[column("todo", "To do"), column("doing", "Doing"), column("done", "Done")]} />` },
+  { name: "Section", group: "The screen",
+    what: "A titled group of the screen: the level between the page's title and a list's label.",
+    use: "To group what belongs together under a heading, with a quiet `note` and an `aside` action (Add, See all). A box inside a box is almost always a Section instead.",
+    instead: "Not a `Card` round every group: cards are for things that stand apart.",
+    detail: "A titled group (level 24): `title` an <h2> at the head size (`display`: the display face), `note` a quiet line under it, `aside` an action or a count at its right, then its children.",
+    code: `<Section title="This week" note="3 of 5 days" aside={<Button small kind="quiet" icon="plus">Add</Button>}>
+  <List rows={[{ key: "1", title: "Stretch", check: true, done: true }, { key: "2", title: "Walk", check: false }]} />
+</Section>` },
+  { name: "Lead", group: "The screen",
+    what: "The one thing this screen is about, first: a figure in the display face, its name, a line and its action.",
+    use: "At the top of a dashboard or a tracker, once. `value` the figure or word, `kicker` over the title, `note` under, `actions` its buttons, `media` beside it (a `Ring`); `tone` for a status; `plain` for no box.",
+    instead: "Several figures side by side are a `StatGrid`; one figure inside a card is a `Figure`.",
+    detail: "The screen's focal block (level 24): `title`, `value` in the display face at the display size, `kicker`, `note`, `actions` (Buttons), `media` beside the kicker, title and figure, close to them, on a phone too (a `Ring` is smaller there; the note and actions run under both), on the accent's tint or a `tone`'s (`success`, `warning`…); paper with a 2px rule in Daylight. Level 25: `plain` puts it on the page with no surface, a rule under it (a `tone` is then an edge at its start), so every screen needn't open on a tinted card. One per screen.",
+    code: `<Lead kicker="December" title="Spent so far" value="$1,204" note="$296 left of $1,500, with 12 days to go."
+  actions={<Button kind="primary" icon="plus">Add a spend</Button>} />` },
   { name: "Pages", group: "The screen", live: false, given: `const messages = [{ id: "1", text: "Hello" }];`, why: "it fills the room its box gives it, so it needs a screen of its own",
     what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.",
     use: "Only for part of a screen that scrolls on its own under a head that stays: a conversation. A whole screen opening at its newest is `<Page start=\"last\">`.",
@@ -90,7 +115,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "Things of a kind, as rows under a label.",
     use: "Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, an `icon` or `glyph`, a `check` box, a `badge` count, `under` for what wants the person. `onPress` makes it a button, `go` adds a ›, `action` a second quiet button.",
     instead: "Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`).",
-    detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, icon?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data?, action? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `icon` (level 23) or `glyph` (one character) a mark at the left, `check` a box to tick there (`true` ticked, `false` empty), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across its foot in the colour of what to do next (`under: \"Late\"`), `go` a › for a row that opens a page of its own, `action: { label, onPress, aria }` a second, quiet button at its end, `label` what a screen reader says. A long list costs little; `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
+    detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, icon?, glyph?, check?, done?, go?, onPress?, badge?, strong?, current?, under?, label?, data?, action? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `icon` (level 23) or `glyph` (one character) a mark at the left, `check` a box to tick there (`true` ticked, `false` empty), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across its foot in the colour of what to do next (`under: \"Late\"`), `go` a › for a row that opens a page of its own, `action: { label, onPress, aria }` a second, quiet button at its end, `done` struck through and quiet (level 24), `label` what a screen reader says. A long list costs little; `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
     code: `<List label="Reading · 2" rows={[
   { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", icon: "book-open", onPress: () => {} },
   { key: "2", title: "Braiding Sweetgrass", meta: "Robin Wall Kimmerer", badge: 3, strong: true, onPress: () => {} },
@@ -100,7 +125,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "A block that stands apart from the rows around it, with a title.",
     use: "A summary, the one thing to decide, a figure that matters. Buttons in it go in a `pa-actions` row.",
     instead: "Use few: rows are a `List`, not cards; a figure that matters is a `Figure`. Side by side, in a `pa-grid`.",
-    detail: "A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className=\"pa-actions\">`. Rows of things are a `List`, not cards.",
+    detail: "A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className=\"pa-actions\">`. Rows of things are a `List`, not cards. Level 24 adds `kicker` over the title, `aside` at its right, `footer` under the rest, `media` a cover (`{ of: attachment }`, or `{ src, alt, width, height }` for a `data:` or `blob:` picture), `level` (`raised`, the default; `flat`; `sunken`), `tone` (an edge: say the status in words too) and `onPress`, which makes the whole card one button with a ›: a tile in a `pa-grid`. Never a card in a card.",
     code: `<Card title="Seed order">
   <p>Rye, late kale, the striped beans from last year.</p>
   <div className="pa-actions"><Button small kind="primary">Send it</Button><Button small>Later</Button></div>
@@ -125,22 +150,57 @@ export const CATALOGUE: readonly Entry[] = [
   { name: "pages", kind: "number", value: 502 },
   { name: "lent", label: "Lent out", kind: "yesno", value: false },
 ]} />` },
+  { name: "Facts", group: "Showing things",
+    what: "A record's facts to read: label over value, one to three across.",
+    use: "A record's detail when it is read, not changed: an author, a due date, a total. `icon` beside a label.",
+    instead: "To change them, `Fields`; things of a kind, a `List`.",
+    detail: "A record's facts (level 24): `items` is `[{ label, value, icon? }]`, a <dl>; `columns` 1, 2 (from 640px, the default) or 3. An empty value is a dash.",
+    code: `<Facts items={[
+  { label: "Author", value: "Richard Powers" },
+  { label: "Started", value: "Nov 12", icon: "calendar" },
+  { label: "Pages", value: "212 of 502" },
+  { label: "Shelf", value: "Reading" },
+]} />` },
   { name: "Days", group: "Showing things",
     what: "What happened, a day at a time: a tile a day in weeks under M T W T F S S, deeper for a busier day, today marked.",
     use: "A habit's last four weeks, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.",
     instead: "It shows; it is not a control. How far along toward one goal (3 of 5 this week) is a `Meter`.",
-    detail: "What changed, a day at a time: a tile a day in weeks under M T W T F S S, deeper in the accent for a busier day, today outlined. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last). `days` defaults to 28; `inline` draws a small strip inside a line (a row, a link).",
+    detail: "What changed, a day at a time: a tile a day in weeks under M T W T F S S, deeper in the accent for a busier day, today outlined. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last). `days` defaults to 28; `inline` draws a small strip inside a line (a row, a link). Level 25: `tone` draws the ramp in a status's colour, or `neutral`'s muted ink, so a screen needn't be all accent.",
     code: `<Days counts={[1, 0, 1, 2, 0, 1, 3, 2, 1, 0, 1, 2, 0, 1, 1, 2, 0, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2]} label="Stretching, last 4 weeks" />` },
+  { name: "Timeline", group: "Showing things",
+    what: "What happened, in order, under a heading a day, on a line with a mark per item.",
+    use: "A record's history, a log, a journal: an item is `{ key, at, title, meta?, icon?, tone?, body?, onPress? }`, given newest first (or oldest). Its time is written beside its title.",
+    instead: "Rows to pick from are a `List`; a count a day is `Days` or `Month`.",
+    setup: `const hour = 3_600_000;`,
+    detail: "A history (level 25): the items in the order given, under a heading a day (`when.day`: Today, Yesterday, a date), each with its time (none for a date alone), its `meta` and `body` under its title, and a mark on the line: its `icon`, or a dot, in its `tone` (say the status in its words too). `onPress` makes the whole item one button. In Daylight the marks are ink outlines on paper.",
+    code: `<Timeline label="The garden this week" items={[
+  { key: "3", at: Date.now() - 2 * hour, title: "Watered the beds", icon: "droplet" },
+  { key: "2", at: Date.now() - 26 * hour, title: "Frost overnight", meta: "Covered the kale", icon: "snowflake", tone: "warning" },
+  { key: "1", at: Date.now() - 30 * hour, title: "Planted the garlic", body: "Two rows along the fence." },
+]} />` },
+  { name: "Month", group: "Showing things",
+    what: "A month's days as a grid: a count a day as a dot and a figure, today outlined, a day to pick.",
+    use: "Plans ahead, a habit's month, bookings. `onSelect(day)` picks a day (walked with the arrow keys too); `onMonth(month)` adds previous and next.",
+    instead: "The last few weeks at a glance, not to pick from, are `Days`.",
+    setup: `const [day, setDay] = useState(when.ymd());
+const [month, setMonth] = useState(day.slice(0, 7));`,
+    detail: "A month (level 25): `month` is `\"2026-12\"`, weeks start on Monday as `Days` does; `counts` a number a day (`{ \"2026-12-19\": 3 }`), drawn as a dot and the figure, in the accent or `tone`'s colour; `marks` a tone a day (say in words beside it what a mark means); today's number on an ink disc; `selected` the day picked, outlined (never a block of colour). With `onSelect(day)` each day is a button: the arrow keys walk the days and weeks, Home and End go to the week's ends, Enter or Space picks. `onMonth(month)` adds the previous and next month's buttons, and lets the keys (and Page Up, Page Down) walk on into them. Each day is 44px or more on a phone. In Daylight the days have no box each: the picked day's ink outline is the only one.",
+    code: `<Month label="Workouts" month={month} onMonth={setMonth} selected={day} onSelect={setDay}
+  counts={{ [when.ymd(Date.now() - 2 * 86_400_000)]: 2, [when.ymd()]: 1 }} />` },
   { name: "Icon", group: "Showing things",
-    what: "A small line drawing from the app's own set: plus, search, folder, calendar, trash and fifty more.",
+    what: "A small line drawing from the app's own set: actions (plus, search, trash) and things by domain (wallet, droplet, plane, sun, book, briefcase).",
     use: "Mostly through a part's `icon` (`Button`, a `List` row, `Tabs`, `Empty`, `StatGrid`, `ChipGroup`, `Mark`). Alone, give `label`: what a screen reader says.",
     instead: "Never an icon font or package of your own, nor an emoji for an action.",
-    detail: "A line drawing from the app's set (level 23): `name` (an `IconName`), `size` in px (18), `strokeWidth` (1.5; Daylight draws 1.75), `label` when it stands alone.",
+    detail: "A line drawing from the app's set (level 23): `name` (an `IconName`), `size` in px (18), `strokeWidth` (1.5; Daylight draws 1.75), `label` when it stands alone. Level 25 adds 85 by domain: money (`wallet`, `coins`, `receipt`, `piggy-bank`), health (`footprints`, `droplet`, `moon`, `heart-pulse`, `bed`), food (`utensils`, `coffee`, `chef-hat`), travel (`plane`, `map-pin`, `luggage`), weather (`sun`, `cloud-rain`, `snowflake`), media (`music`, `film`, `book`), people (`user`, `phone`, `gift`), work (`briefcase`, `kanban`, `target`, `flag`), home (`sofa`, `key`, `sprout`, `paw`), and `star-filled` and `heart-filled` for a rating; an older app draws nothing for them.",
     code: `<div className="pa-actions">
   <Icon name="sparkles" size={18} />
   <Icon name="folder-open" size={18} />
   <Icon name="calendar" size={18} />
   <Icon name="flame" size={18} />
+  <Icon name="wallet" size={18} />
+  <Icon name="footprints" size={18} />
+  <Icon name="plane" size={18} />
+  <Icon name="star-filled" size={18} />
 </div>` },
   { name: "StatGrid", group: "Showing things",
     what: "A few figures that matter, side by side in one short strip, on a phone too.",
@@ -166,7 +226,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "A figure that matters, with its name: a count, a total.",
     use: "One figure to stand out, in a card or a record's detail. `note` is a quiet line under it.",
     instead: "Never a font size of your own for a big number. Several at a screen's head are a `StatGrid`.",
-    detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (drawn large in the display face, figures lined up), `note` a quiet line under it. Several at a screen's head are a `StatGrid`.",
+    detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (drawn large in the display face, figures lined up), `note` a quiet line under it; `plain` (level 24) drops its own box inside a Card or a Lead. Several at a screen's head are a `StatGrid`.",
     code: `<Figure label="Budget remaining" value="4,500" note="Q4 garden fund" />` },
   { name: "Tag", group: "Showing things",
     what: "A status as a word in a small tinted box.",
@@ -184,7 +244,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "How far along, as a bar.",
     use: "Progress toward one number: 3 of 5 this week, 212 of 502 pages. `label` is what a screen reader says; say the numbers in words beside it too.",
     instead: "It shows; it is not a control. A run of days is `Days`; a choice of how much is `Fields` with a number.",
-    detail: "How far along, as a bar (level 12): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.",
+    detail: "How far along, as a bar (level 12): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once. Level 24: `tone`; `limit` marks a line on it (a budget inside a longer bar) and past it the bar is over, what is past drawn hatched; `over` says over in any case. Say it in words too.",
     code: `<Card title="Stretch">
   <Row quiet><span>3 of 5 this week</span><Tag>12-day streak</Tag></Row>
   <Meter value={3} of={5} label="Stretch: 3 of 5 this week" />
@@ -196,6 +256,41 @@ export const CATALOGUE: readonly Entry[] = [
     detail: "Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.",
     code: `<Row><strong>The Overstory</strong><Tag tone="accent">Reading</Tag></Row>
 <Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>` },
+
+  // ── charts ──
+  { name: "Spark", group: "Charts",
+    what: "A line of values, small: in a row, a stat or a sentence. The last one is dotted.",
+    use: "How something went lately, beside its figure. `label` says the finding in words (\"Mood, two weeks: rising\").",
+    instead: "Values you compare one by one are `Bars`.",
+    detail: "A small line (level 24): `values` oldest first, `label` the finding in words (a screen reader hears it; the line is an image), `tone` its colour; ink in Daylight.",
+    code: `<Row><span>Sleep, 14 nights</span><Spark values={[6.5, 7, 6, 7.5, 8, 7, 6.5, 7, 8, 8.5, 7.5, 8, 7, 8]} label="Sleep, 14 nights: up from 6.5 to 8 hours" /></Row>` },
+  { name: "Bars", group: "Charts",
+    what: "A few values as bars, each named and with its figure: down for a week, `across` for named things.",
+    use: "Spending by category, hours by day. `format` writes each figure, `target` a dashed line through them all, a bar's `limit` hatches what is past it. `label` says the finding.",
+    instead: "One value toward a goal is a `Meter` or a `Ring`; a run of days is `Days`.",
+    detail: "Bars (level 24): `items` is `[{ label, value, tone?, limit? }]` (`tone: \"neutral\"` a muted bar, for the ones that aren't the point); `max` the full length (else the largest); `format(n)` each figure (`num.money`, `when.duration`), drawn on its bar's end, or across, in a column beside the bars; `across` lays them across; `target: { value, label }` a dashed line through them, named under them; a bar past its `limit` is hatched and says over, so it reads in Daylight and greyscale. Where the target line would run through a figure, the figure sits on the line. `label` says the finding in words; `table` adds the figures as a table for a screen reader.",
+    code: `<Bars across label="December by category: groceries over its budget" format={(n) => num.money(n, "USD")} table items={[
+  { label: "Groceries", value: 412, limit: 380 },
+  { label: "Transport", value: 96, limit: 150 },
+  { label: "Eating out", value: 140, limit: 200 },
+]} />` },
+  { name: "Ring", group: "Charts",
+    what: "How far along as a ring, with a figure or a word in its middle.",
+    use: "One goal for today (5 of 8 glasses, 3 of 5 habits), often as a `Lead`'s `media`. `label` is what a screen reader says.",
+    instead: "Several goals in a list, a `Meter` each.",
+    detail: "A ring (level 24): `value` of `of`, full past it; `children` in its middle; `label` what a screen reader hears; `tone`. The done part is thicker than its track, so it reads without colour.",
+    code: `<Ring value={5} of={8} label="Water today: 5 of 8 glasses"><span className="pa-t-head">5</span><span className="pa-t-label">of 8</span></Ring>` },
+
+  { name: "Trend", group: "Charts",
+    what: "Up to four lines over time, each its own dash and end mark, named at its end.",
+    use: "How a few things went over weeks or months: sleep against a goal, this year against last. `label` says the finding; `target` a dashed line across; `area` shades under each line.",
+    instead: "One line beside a figure is a `Spark`; values compared one by one are `Bars`.",
+    detail: "Lines (level 25): `series` is `[{ name, points: [{ x, y }], tone? }]`, up to four, `x` a number, a date (`2026-12-19`, spaced by the days between) or a label, oldest first; labels keep each series' order, and `order` (the labels in order; for labels only) says it where they can't, as when one series has Mon and another Tue; `order` wins over any series, and an earlier series over a later one, where they disagree. Up to five x are written under it, evenly spaced, the first and last always and three on a phone (`formatX(x)` writes one; a date is \"Nov 17\" by itself), the lowest and highest y beside it (`format(n)` writes them), and each line is named at its end's height (a name moved apart from another, or of a line that ends early, carries its line's end mark), with its own dash (solid, dashed, dotted, dash-dot) and end mark (a circle, a square, a diamond, a triangle), so Daylight and greyscale read every one. `area` shades under each line (not in Daylight); `target: { value, label }` draws a dashed line across, named under it. `label` says the finding in words; `table` adds the figures as a table for a screen reader. A series of one point is a mark, no line.",
+    code: `<Trend label="Sleep is up to 7.5 hours, near the goal; last week was flat" table format={(n) => \`\${n} h\`}
+  target={{ value: 8, label: "Goal: 8 hours" }} series={[
+  { name: "This week", points: [{ x: "Mon", y: 6.5 }, { x: "Tue", y: 7 }, { x: "Wed", y: 6 }, { x: "Thu", y: 7.5 }, { x: "Fri", y: 7.5 }] },
+  { name: "Last week", points: [{ x: "Mon", y: 6 }, { x: "Tue", y: 6.5 }, { x: "Wed", y: 6 }, { x: "Thu", y: 6.5 }, { x: "Fri", y: 6 }] },
+]} />` },
 
   // ── taking words ──
   { name: "Field", group: "Taking words",
@@ -252,7 +347,7 @@ export const CATALOGUE: readonly Entry[] = [
     use: "A filter, a note's type, tags. `multiple` picks several; `wrap={false}` keeps one line.",
     instead: "Places in a screen are `Tabs`; two to four options with a line each are a `Choice`.",
     setup: `const [kind, setKind] = useState("book");`,
-    detail: "Words to pick from (level 23): one by default, several with `multiple` (`value` is then a list). An option is `{ value, label, icon?, count?, disabled? }`; `wrap={false}` keeps one line.",
+    detail: "Words to pick from (level 23): one by default, several with `multiple` (`value` is then a list). An option is `{ value, label, icon?, count?, disabled? }`; `wrap={false}` keeps one line; `labelled` (level 24) shows `label` above them.",
     code: `<ChipGroup label="Note type" value={kind} onChange={setKind} options={[
   { value: "note", label: "Note", icon: "file-text" },
   { value: "book", label: "Book", icon: "book-open", count: 4 },
@@ -269,10 +364,10 @@ export const CATALOGUE: readonly Entry[] = [
 </div>` },
 
   { name: "Choice", group: "Actions",
-    what: "One of two to four, side by side, with a line under it saying what the chosen one does.",
+    what: "One of two to seven, side by side, with a line under it saying what the chosen one does.",
     use: "A setting: light or dark, how often, which view. Each option may say what it does (`says`), before and after the tap.",
-    instead: "More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.",
-    detail: "One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. More than four, or long words: a `List` of rows with `check`.",
+    instead: "More than seven, or options with long words: a `List` of rows with `check`. Never radios of your own.",
+    detail: "One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. Five to seven (a 1 to 5 scale, the days of a week) from level 24, wrapping where they don't fit. More, or long words: a `List` of rows with `check`.",
     setup: `const [motion, setMotion] = useState<"flowing" | "still">("flowing");`,
     code: `<Choice label="Motion" value={motion} onChange={setMotion} options={[
   { value: "flowing", label: "Flowing", says: "Sheets rise and pages ease in, briefly." },
@@ -292,9 +387,15 @@ export const CATALOGUE: readonly Entry[] = [
   // ── states ──
   { name: "Empty", group: "States",
     what: "What shows when there is nothing yet: a sprig, or an `icon`, and a line.",
-    use: "An empty list. Say what to do next, in the person's words.",
-    detail: "What shows when there is nothing yet: a sprig and a line, or `icon` (level 23) in the sprig's place.",
-    code: `<Empty icon="book-open">No books yet. Add one above, or ask your AI.</Empty>` },
+    use: "An empty list or a first run: what this will become (`title`), how, and the one `action` that starts it, in the person's words.",
+    detail: "What shows when there is nothing yet: a sprig and a line, or `icon` (level 23) in the sprig's place. Level 24: `title`, what this will become, over the line, and `action: { label, onPress }`, the one thing that starts it (an older app draws the line alone, so say the way in in the words too).",
+    code: `<Empty icon="book-open" title="Your shelf" action={{ label: "Add a book", onPress: () => {} }}>Books you are reading, want to read and have read. Or ask your AI.</Empty>` },
+  { name: "Callout", group: "States",
+    what: "Something to know or to do, in the flow of the page: a tint, an edge, an icon and one action.",
+    use: "What is late, what changed, what to do first. `tone` says what kind (`info`, `warning`, `danger`, `success`, `accent`); `title`, its words, one `action`.",
+    instead: "A read that failed is a `Problem`; what a tap just did is `Said`; a passing word, `toast`.",
+    detail: "A note in the flow (level 24): `tone` (info by default) gives its tint, edge and icon (`icon` sets another), `title` and its words, `action: { label, onPress }` one button. A note to a screen reader; ink on paper in Daylight.",
+    code: `<Callout tone="warning" title="Two bills are late" action={{ label: "See them", onPress: () => {} }}>The phone and the water bill were due on Friday.</Callout>` },
   { name: "Loading", group: "States",
     what: "The quiet line while something is read.",
     use: "While the first read is on its way. It shows only after 300 ms, so a quick read never flashes it.",
@@ -374,10 +475,10 @@ export const CATALOGUE: readonly Entry[] = [
   // ── time and state ──
   { name: "when", group: "Time and state",
     what: "Dates and times, said one way in every applet, in the person's language.",
-    use: "Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since. A date alone (`\"2026-11-21\"`) is that day on this device.",
-    instead: "Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`) or a slice of an ISO string.",
+    use: "Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since, `when.md` for an axis, `when.until` for what is ahead, `when.weekday` and `when.monthShort` for a day's or a month's name alone. A date alone (`\"2026-11-21\"`) is that day on this device.",
+    instead: "Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`, `getDay` and names of your own) or a slice of an ISO string.",
     setup: `const t = Date.now() - 26 * 60 * 60 * 1000;`,
-    detail: "Dates and times, one way in every applet, in the person's language: `when.short(t)` is \"9:41 AM\" today, \"Yesterday\", \"Mon\", \"Nov 17\"; `when.day(t)` \"Today\", \"Yesterday\" or the date; `when.date(t)` \"Saturday, November 21\"; `when.time(t)` \"9:41 AM\"; `when.full(t)` the date and time; `when.ago(t)` \"now\", \"5m\", \"3h\", then as `short`; `when.parse(t)` a `Date` (or null). `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`\"2026-11-21\"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.stamp(Date.now()).slice(0, 10)` (`when.stamp` is `\"2026-11-21 09-41\"`, this device's day and time).",
+    detail: "Dates and times, one way in every applet, in the person's language: `when.short(t)` is \"9:41 AM\" today, \"Yesterday\", \"Mon\", \"Nov 17\"; `when.day(t)` \"Today\", \"Yesterday\" or the date; `when.date(t)` \"Saturday, November 21\"; `when.time(t)` \"9:41 AM\"; `when.full(t)` the date and time; `when.ago(t)` \"now\", \"5m\", \"3h\", then as `short`; `when.parse(t)` a `Date` (or null); level 24: `when.md(t)` \"Nov 17\" whatever day it is (an axis), `when.month(t)` \"November\", `when.until(t)` \"in 5m\", \"in 3h\", \"Tomorrow\", \"Tue\", then the date (a date alone as a day: \"Today\"), `when.duration(ms)` \"1h 20m\"; level 25: `when.weekday(t)` \"Mon\" (`\"long\"` Monday, `\"narrow\"` M), `when.monthShort(t)` \"Nov\" (`\"narrow\"` N), whatever the date. `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`\"2026-11-21\"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.ymd()` (`\"2026-11-21\"`, this device's day; `when.ymd(t)` another's). `when.stamp(t)` is `\"2026-11-21 09-41\"`, this device's day and time (`when.stamp()` now, from level 25; \"\" for a `t` given that isn't a moment, so check a field before building a path from it).",
     code: `<List label="One time, six ways" rows={[
   { key: "short", title: "when.short(t)", aside: when.short(t) },
   { key: "day", title: "when.day(t)", aside: when.day(t) },
@@ -386,6 +487,12 @@ export const CATALOGUE: readonly Entry[] = [
   { key: "ago", title: "when.ago(t)", aside: when.ago(t) },
   { key: "full", title: "when.full(t)", aside: when.full(t) },
 ]} />` },
+  { name: "num", group: "Time and state",
+    what: "Numbers said one way in every applet, in the person's language: a count, a short figure, a share, money.",
+    use: "Every figure you show: `num.count(1204)` 1,204, `num.compact(12500)` 12.5K, `num.percent(0.42)` 42%, `num.money(12.5, \"EUR\")` €12.50.",
+    instead: "Never the browser's own number formatting (`toLocaleString`, `Intl`).",
+    detail: "Numbers (level 24): `num.count(x, digits?)`, `num.compact(x)`, `num.percent(x, digits?)` (0.42 is 42%), `num.money(x, currency)` by its ISO code; \"\" for anything not a finite number. With `when` for dates.",
+    code: `<Row><span>{num.count(1204)} words</span><span>{num.percent(0.42)} done</span><span>{num.money(1234.5, "USD")}</span></Row>` },
   { name: "useSaved", group: "Time and state",
     what: "`useState` that the app keeps on this device.",
     use: "A draft, the tab it was on, the item open: anything that should be there when the applet opens again.",
@@ -420,7 +527,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "The person's look as values: its colours, `scheme`, `density`, `motion`.",
     use: "Rarely: when code, not CSS, needs a value (a canvas, a chart). CSS reads the same values as variables (`var(--accent)`).",
     setup: `const theme = useTheme();`,
-    detail: "The look as values (`accent`, `bg`, …, `scheme`, `density`, `motion`), or null until the app has sent it. Most applets need only the CSS variables.",
+    detail: "The look as values, or null until the app has sent it: every token by its CSS variable's name without the `--` (`theme.accent`, `theme[\"accent-solid\"]`, `theme.ink`, `theme.bg`, `theme.surface`, `theme.line`), and `scheme` (`light`, `dark`), `density` (`compact`, `regular`, `roomy`), `corners`, `motion` (`flowing`, `still`), `look` (`paper`, `ink`, `daylight`), `daylight` and `hour`. Every value is text: Daylight is `theme.daylight === \"true\"`. Most applets need only the CSS variables (`var(--accent)`); to draw differently in Daylight, CSS has `:root[data-daylight=\"true\"]`.",
     code: `<p>{theme ? \`This screen is \${theme.scheme}, \${theme.density}, \${theme.motion}.\` : "Asking the app for the look…"}</p>` },
   { name: "still", group: "Time and state",
     what: "Whether nothing should move now: reduced motion, an e-paper screen, a still theme.",
@@ -449,6 +556,236 @@ export const LAYOUT: readonly { name: string; what: string; code: string }[] = [
   <List label="Doing" rows={[{ key: "1", title: "Seed swap poster" }, { key: "2", title: "Fernhill shop rebrand" }]} />
   <List label="Ideas" rows={[{ key: "3", title: "Cargo bike zine" }, { key: "4", title: "Hall signage" }]} />
 </div>` },
+  { name: "pa-stack", what: "One column on the rhythm, its parts apart by the density's gap: `data-gap` `tight`, `loose` or `section` for more or less.",
+    code: `<div className="pa-stack" data-gap="tight">
+  <p className="pa-t-head">Garden plan</p>
+  <p className="pa-t-small">Tomatoes along the south fence.</p>
+</div>` },
+  { name: "pa-cluster", what: "Things on one line that wrap when there is no room: tags, a figure and its word, small buttons.",
+    code: `<div className="pa-cluster"><Tag tone="success">Active</Tag><Tag>Garden</Tag><span className="pa-t-small">Changed Monday</span></div>` },
+  { name: "pa-aside", what: "Content with a 280 px column beside it from 960 px wide (its last child), one column below. With `Page wide`.",
+    code: `<div className="pa-aside">
+  <List label="Notes" rows={[{ key: "1", title: "Garden plan" }, { key: "2", title: "Seed list" }]} />
+  <Facts columns={1} items={[{ label: "Notes", value: 2 }, { label: "Changed", value: "Monday" }]} />
+</div>` },
+  { name: "pa-cols", what: "Twelve columns: a child takes `data-span=\"3\"` to `\"12\"` of them from 640 px wide, and all twelve below. Never wider than the page.",
+    code: `<div className="pa-cols">
+  <div data-span="8"><Bars label="Hours a day this week" items={[{ label: "M", value: 6 }, { label: "T", value: 7 }, { label: "W", value: 5 }]} /></div>
+  <div data-span="4"><Figure plain label="This week" value="18 h" /></div>
+</div>` },
+  { name: "pa-t", what: "Type roles for markup of your own, each with its face, size, weight and colour from the look: `pa-t-display`, `pa-t-title`, `pa-t-head`, `pa-t-lead`, `pa-t-body`, `pa-t-small`, `pa-t-label`, and `pa-t-num` for figures that line up. Never a `font:` of your own.",
+    code: `<div className="pa-stack" data-gap="tight">
+  <p className="pa-t-label">Saved this year</p>
+  <p className="pa-t-display pa-t-num">{num.money(4500, "USD")}</p>
+  <p className="pa-t-small">Toward the garden fund</p>
+</div>` },
   { name: "pa-tight", what: "For buttons your own CSS stacks with no gap (a picker's choices): on a phone each tap stays in its own button. It lays nothing out.",
     code: `<div className="pa-tight"><Button small>Mon</Button><Button small>Tue</Button></div>` },
+];
+
+/** A whole screen to start from (Kit v2.5 §7.2): what it is for, the parts it is built from, and a skeleton an applet
+ *  copies and fills. Each is type-checked against the kit, held to the conformance rules and drawn live in the Parts
+ *  applet as the parts' examples are; docs/SCREENS.md is made from these. `code` is the inside of its `Page`. */
+export type Archetype = { name: string; for: string; from: string; page: { title: string; kicker?: string; wide?: boolean }; setup?: string; code: string };
+
+export const ARCHETYPES: readonly Archetype[] = [
+  { name: "Dashboard", for: "How am I doing: a budget, a week, a project.", page: { title: "Budget", wide: true },
+    from: "`Lead` with a `Ring`, a `StatGrid`, `Bars` in a `Section`, a short `List` of what needs you, side by side in `pa-cols`",
+    setup: `const spent = 1204, budget = 1500;
+const byCategory = [
+  { label: "Groceries", value: 412, limit: 380 },
+  { label: "Transport", value: 96, limit: 150 },
+  { label: "Eating out", value: 140, limit: 200 },
+  { label: "Home", value: 556, limit: 770 },
+];`,
+    code: `<Lead kicker="December" title="Spent so far" value={num.money(spent, "USD")}
+  note={\`\${num.money(budget - spent, "USD")} left of \${num.money(budget, "USD")}, with 12 days to go.\`}
+  media={<Ring value={spent} of={budget} label={\`\${num.percent(spent / budget)} of the month's budget spent\`}><span className="pa-t-head">{num.percent(spent / budget)}</span></Ring>}
+  actions={<Button kind="primary" icon="plus">Add a spend</Button>} />
+<StatGrid label="This month" items={[
+  { key: "day", label: "A day", value: num.money(64, "USD"), delta: "8 less than November" },
+  { key: "big", label: "Biggest", value: "Home" },
+  { key: "over", label: "Over budget", value: 1, tone: "danger" },
+]} />
+<div className="pa-cols">
+  <div data-span="7">
+    <Section title="By category" note="Against each one's budget">
+      <Bars across table label="Groceries is over its budget; the rest are under" format={(n) => num.money(n, "USD")} items={byCategory} />
+    </Section>
+  </div>
+  <div data-span="5">
+    <Section title="Needs you">
+      <List rows={[
+        { key: "phone", title: "Phone bill", meta: "Was due Friday", aside: num.money(45, "USD"), under: "Late" },
+        { key: "dinner", title: "Split dinner with Sam", aside: num.money(32, "USD") },
+      ]} />
+    </Section>
+  </div>
+</div>` },
+  { name: "Tracker", for: "Habits, a log, a streak: today's few things and how the weeks went.", page: { title: "Habits" },
+    from: "`Lead` with a `Ring`, today's rows with `check` and `done` in a `Section`, `Days` for the weeks",
+    setup: `const [done, setDone] = useState<Record<string, boolean>>({ stretch: true, read: true });
+const habits = [
+  { key: "stretch", title: "Stretch", meta: "12-day streak" },
+  { key: "water", title: "Eight glasses of water" },
+  { key: "read", title: "Read 20 pages" },
+];
+const count = habits.filter((h) => done[h.key]).length;`,
+    code: `<Lead kicker={when.date(Date.now())} title="Done today" value={\`\${count} of \${habits.length}\`} note="A tick keeps a streak going."
+  media={<Ring value={count} of={habits.length} label={\`Today: \${count} of \${habits.length} habits done\`}><span className="pa-t-head">{count}</span><span className="pa-t-label">of {habits.length}</span></Ring>} />
+<Section title="Habits" aside={<Button small kind="quiet" icon="plus">Add</Button>}>
+  <List rows={habits.map((h) => ({ ...h, check: !!done[h.key], done: !!done[h.key], onPress: () => setDone({ ...done, [h.key]: !done[h.key] }) }))} />
+</Section>
+<Section title="Last four weeks" note="A tile a day, deeper for more done">
+  <Days label="Habits done a day" counts={[1, 2, 3, 2, 0, 3, 3, 2, 1, 3, 3, 2, 2, 3, 1, 0, 2, 3, 3, 3, 2, 1, 3, 2, 3, 3, 2, 2]} />
+</Section>` },
+  { name: "Board", for: "Stages of work: what is waiting, what is being done, what is done.", page: { title: "Studio", wide: true },
+    from: "a `plain` `Lead` (an opening with no box) with how far along, a `ChipGroup` to narrow it, the `Board` with `onMove`, and a `Drawer` with the card's `Facts`",
+    setup: `const [who, setWho] = useState("all");
+const [open, setOpen] = useState<string | null>(null);
+const [jobs, setJobs] = useState([
+  { key: "poster", title: "Seed swap poster", meta: "For Dec 28", stage: "doing", who: "me", tags: ["Print"] },
+  { key: "zine", title: "Cargo bike zine", meta: "Ines's idea", stage: "ideas", who: "ines", tags: [] as string[] },
+  { key: "signs", title: "Hall signage", meta: "Waiting on sizes", stage: "ideas", who: "me", tags: ["Print"], tone: "warning" as const },
+  { key: "brand", title: "Fernhill shop rebrand", meta: "Sent Monday", stage: "done", who: "ines", tags: ["Client"] },
+]);
+const stages = [{ key: "ideas", title: "Ideas" }, { key: "doing", title: "Doing", tone: "info" as const }, { key: "done", title: "Done", tone: "success" as const }];
+const shown = jobs.filter((j) => who === "all" || j.who === who);
+const job = jobs.find((j) => j.key === open);
+const done = jobs.filter((j) => j.stage === "done").length;`,
+    code: `<Lead plain kicker="December" title="Done this month" value={\`\${done} of \${jobs.length}\`} note="One waiting on sizes from the hall." />
+<ChipGroup label="Whose" value={who} onChange={setWho} options={[
+  { value: "all", label: "Everyone", count: jobs.length },
+  { value: "me", label: "Mine" },
+  { value: "ines", label: "Ines's" },
+]} />
+<Board label="Studio work by stage" onMove={(key, stage) => setJobs(jobs.map((j) => (j.key === key ? { ...j, stage } : j)))}
+  columns={stages.map((st) => ({ ...st, items: shown.filter((j) => j.stage === st.key).map((j) => ({ ...j, onPress: () => setOpen(j.key) })) }))} />
+<Drawer open={!!job} onClose={() => setOpen(null)} title={job?.title}>
+  <Facts items={[
+    { label: "Stage", value: stages.find((st) => st.key === job?.stage)?.title },
+    { label: "Whose", value: job?.who === "me" ? "Mine" : "Ines's" },
+    { label: "Note", value: job?.meta },
+  ]} />
+</Drawer>` },
+  { name: "Collection", for: "Recipes, books, places: things to browse, find and open.", page: { title: "Shelf", wide: true },
+    from: "`Search`, a `ChipGroup` of kinds, `Card`s with `onPress` (and `media` for a cover) in a `pa-grid`, an `Empty` with its first action",
+    setup: `const [q, setQ] = useState("");
+const [shelf, setShelf] = useState("reading");
+const books = [
+  { key: "1", title: "The Overstory", author: "Richard Powers", shelf: "reading", note: "Page 212 of 502" },
+  { key: "2", title: "Piranesi", author: "Susanna Clarke", shelf: "reading", note: "Page 40 of 272" },
+  { key: "3", title: "Braiding Sweetgrass", author: "Robin Wall Kimmerer", shelf: "want", note: "From Ines" },
+];
+const shown = books.filter((b) => b.shelf === shelf && b.title.toLowerCase().includes(q.toLowerCase()));`,
+    code: `<Search label="Search the shelf" value={q} onChange={setQ} onSearch={setQ} />
+<ChipGroup label="Shelf" value={shelf} onChange={setShelf} options={[
+  { value: "reading", label: "Reading", count: 2 },
+  { value: "want", label: "Want", count: 1 },
+  { value: "read", label: "Read", count: 0 },
+]} />
+{shown.length ? (
+  <div className="pa-grid">
+    {shown.map((b) => <Card key={b.key} kicker={b.author} title={b.title} footer={b.note} onPress={() => {}} />)}
+  </div>
+) : (
+  <Empty icon="book-open" title="Nothing on this shelf" action={{ label: "Add a book", onPress: () => {} }}>Books you finish move here.</Empty>
+)}` },
+  { name: "Record", for: "One thing in full: a client, a plant, a trip. Its note, its facts, what happened.", page: { title: "Clients", wide: true },
+    from: "`Split`: a `List` of them, and the one open as its `Note` (its name and words), its `Facts` and a `Section` with its `Timeline`",
+    setup: `const [open, setOpen] = useState<string | null>("ines");
+const day = 86_400_000;
+const clients = [
+  { key: "ines", name: "Ines Marlow", what: "Garden co-op", since: "March 2024", next: when.ymd(Date.now() + 3 * day), notes: "Prefers mornings. Invoices **net 30**.\\n\\n- [ ] Send the spring quote" },
+  { key: "sam", name: "Sam Okafor", what: "Print shop", since: "June 2025", next: when.ymd(Date.now() + 18 * day), notes: "Wants proofs as PDF." },
+];
+const c = clients.find((x) => x.key === open);`,
+    code: `<Split open={!!c} onBack={() => setOpen(null)} empty={<Empty icon="user" title="Pick a client">Their notes, facts and history open here.</Empty>}
+  list={<List label="Clients" rows={clients.map((x) => ({ key: x.key, title: x.name, meta: x.what, current: x.key === open, onPress: () => setOpen(x.key) }))} />}
+  detail={c && (
+    <>
+      <Note path={\`Clients/\${c.name}\`} body={c.notes} />
+      <Facts columns={3} items={[
+        { label: "Client since", value: c.since, icon: "calendar" },
+        { label: "Next call", value: when.until(c.next), icon: "phone" },
+        { label: "Works with", value: c.what, icon: "briefcase" },
+      ]} />
+      <Section title="History">
+        <Timeline label={\`History with \${c.name}\`} items={[
+          { key: "quote", at: when.ymd(Date.now() - 2 * day), title: "Sent the winter quote", icon: "send" },
+          { key: "call", at: when.ymd(Date.now() - 9 * day), title: "Call about the spring beds", meta: "40 minutes", icon: "phone" },
+          { key: "paid", at: when.ymd(Date.now() - 30 * day), title: "Invoice paid", icon: "receipt", tone: "success" },
+        ]} />
+      </Section>
+    </>
+  )} />` },
+  { name: "Feed", for: "A journal, a log, notes over time: the newest first, grouped by day, and a way to add one.", page: { title: "Journal" },
+    from: "`Write` to add one (`dock` on a screen of its own), then a `Timeline`, newest first, under a heading a day",
+    setup: `const [text, setText] = useState("");
+const hour = 3_600_000;
+const entries = [
+  { key: "3", at: Date.now() - 2 * hour, title: "Walked the long way home", meta: "The light on the river." },
+  { key: "2", at: Date.now() - 26 * hour, title: "Seed swap", meta: "Traded beans for kale." },
+  { key: "1", at: Date.now() - 30 * hour, title: "Fixed the gate" },
+];`,
+    code: `<Write label="Write an entry" value={text} onChange={setText} onSend={() => setText("")} placeholder="What happened?" />
+<Timeline label="Journal, newest first" items={entries.map((e) => ({ ...e, onPress: () => {} }))} />` },
+  { name: "Planner", for: "Dates ahead: what is on which day, and what is late.", page: { title: "Plans", wide: true },
+    from: "a `Callout` for what is late, the `Month` with a count a day, and an agenda `List` beside it, in `pa-cols`",
+    setup: `const day = 86_400_000;
+const on = (n: number) => when.ymd(Date.now() + n * day);
+const [picked, setPicked] = useState(on(0));
+const [month, setMonth] = useState(picked.slice(0, 7));
+const plans = [
+  { key: "dentist", day: on(-2), title: "Book the dentist", late: true },
+  { key: "swap", day: on(0), title: "Seed swap", meta: "10 AM at the library" },
+  { key: "call", day: on(2), title: "Call Sam about the quote" },
+  { key: "garlic", day: on(5), title: "Plant the garlic", meta: "Before the frost" },
+];
+const counts: Record<string, number> = {};
+for (const p of plans) counts[p.day] = (counts[p.day] ?? 0) + 1;
+const late = plans.filter((p) => p.late);
+const ahead = plans.filter((p) => !p.late && p.day >= picked);
+const show = (d: string) => { setPicked(d); setMonth(d.slice(0, 7)); };`,
+    code: `{late.length > 0 && (
+  <Callout tone="warning" title="Late" action={{ label: "Show the day", onPress: () => show(late[0].day) }}>
+    {late[0].title} was for {when.day(late[0].day)}.
+  </Callout>
+)}
+<div className="pa-cols">
+  <div data-span="7">
+    <Month label="Plans by day" month={month} onMonth={setMonth} counts={counts} selected={picked} onSelect={setPicked}
+      marks={Object.fromEntries(late.map((p) => [p.day, "danger" as const]))} />
+  </div>
+  <div data-span="5">
+    <Section title={when.day(picked)} note="And what comes after">
+      {ahead.length ? (
+        <List rows={ahead.map((p) => ({ key: p.key, title: p.title, meta: p.meta, aside: when.until(p.day), onPress: () => show(p.day) }))} />
+      ) : (
+        <Empty icon="calendar" title="Nothing ahead" action={{ label: "Add a plan", onPress: () => {} }}>Plans you add show here by their day.</Empty>
+      )}
+    </Section>
+  </div>
+</div>` },
+  { name: "Form", for: "Adding or setting up one thing: a few choices, grouped, and one action.", page: { title: "New habit" },
+    from: "`Section`s of `Field`, `Choice` and `Switch`, one primary `Button`, and `Said` for what it did",
+    setup: `const [name, setName] = useState("");
+const [often, setOften] = useState("daily");
+const [remind, setRemind] = useState(true);
+const [said, setSaid] = useState("");`,
+    code: `<Section title="The habit">
+  <Field label="Name" value={name} onChange={setName} placeholder="Stretch for ten minutes" />
+  <Choice label="How often" value={often} onChange={setOften} options={[
+    { value: "daily", label: "Daily", says: "Every day counts toward the streak." },
+    { value: "weekdays", label: "Weekdays", says: "Weekends don't break it." },
+    { value: "weekly", label: "Weekly", says: "Once a week, any day." },
+  ]} />
+</Section>
+<Section title="Reminders">
+  <Switch label="Remind me" says="At 8 in the morning, until it is done." checked={remind} onChange={setRemind} />
+</Section>
+<div className="pa-actions">
+  <Button kind="primary" disabled={!name.trim()} onClick={() => setSaid(\`\${name.trim()} is on your list.\`)}>Add the habit</Button>
+</div>
+<Said then="It shows under Habits.">{said}</Said>` },
 ];
