@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { checkAppletRecord, requiresOf, takenApart, type AppletRecordInput } from "./check";
+import { checkAppletRecord, forPatterns, requiresOf, takenApart, type AppletRecordInput } from "./check";
 import { usesNote, usesYaml } from "./code";
 import { filesOf, importsOf, scanImports } from "./imports";
 import { PART_NAMES } from "./kits/modules";
@@ -174,6 +174,11 @@ describe("checkAppletRecord", () => {
     expect(await at("(() => { const { short }: { a: any } | { until: any } = w as any; return short(due); })()")).toEqual([]);
     for (const notTaken of ["const v: { until?: any } = w as any; return v;", "const Row = ({ until }: any, f = w) => until; return Row;", "class A { f: { until: any } = w as any } return A;"])
       expect(await at(`(() => { ${notTaken} })()`), notTaken).toEqual([]);
+    for (const notTaken of ["const row = due ? { until: 1 } : {}\n let v = w\n return row;", "const use = (o: any) => o; return use({ fmt(x: any, v: { until: any } = w) { return x + v; } });"])
+      expect(await at(`(() => { ${notTaken} })()`), notTaken).toEqual([]);
+    for (const taken of ["const { until }: { a: any; b: any } | undefined = w as any; return until(due);", "const { until }: Partial<{ a: any; until: any }> = w as any; return until(due);",
+      "const { re = /\"/, until } = w as any; return until(due);", "const { a = `it's`, until } = w as any; return until(due);", "const k = \"a\"; const { [k]: { until } = w } = {} as any; return until(due);"])
+      expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
     for (const taken of ["const { a = \"{\", until } = w as any; return until(due);", "const { sep = \"}\", until } = w as any; return until(due);", "const { until }:\n | any\n | {} = w; return until(due);"])
       expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
     expect(await at("(() => { const until = 1\n const label = `${until}: ${due}`\n const s = w\n return label + s; })()")).toEqual([]);
@@ -221,9 +226,9 @@ describe("checkAppletRecord", () => {
     const t1 = Date.now();
     expect(await at(`(${JSON.stringify("({a,".repeat(25_000) + ") = when".repeat(10_000))}).length`, 24)).toEqual([]);
     expect(Date.now() - t1).toBeLessThan(3000);
-    for (const odd of [") = when".repeat(25_000), "({a,".repeat(50_000), "{stamp}: {a} = when\n".repeat(20_000), "{stamp}:" + " ".repeat(80_000) + "x = when", "{".repeat(100_000) + "} = when", "} = when ".repeat(30_000)]) {
+    for (const odd of ["x\\': {} = when ".repeat(13_000), ") = when".repeat(25_000), "({a,".repeat(50_000), "{stamp}: {a} = when\n".repeat(20_000), "{stamp}:" + " ".repeat(80_000) + "x = when", "{".repeat(100_000) + "} = when", "} = when ".repeat(30_000)]) {
       const t0 = Date.now();
-      takenApart(odd, "when");
+      takenApart(forPatterns(odd, "tsx"), "when");
       expect(Date.now() - t0, odd.slice(0, 12)).toBeLessThan(500);
     }
     for (const pattern of ["{ a = Math.max(1, 2), stamp }", "{ stamp = () => { return \"\"; } }", "{ stamp, x: { y } }"])

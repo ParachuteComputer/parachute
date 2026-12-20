@@ -2,6 +2,7 @@
 // manifest and every field the app reads: opens, app, services, signals, settings), the sucrase transpile, and the
 // frame's import rule on the compiled module; then the older-app level check and kit conformance. Pure: no FS or
 // network. scripts/check-applet.ts runs it from the command line (through vite-node, which reads the app's modules).
+import { transform } from "sucrase";
 import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.ts";
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, stringsAfter } from "./imports.ts";
@@ -47,62 +48,32 @@ const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The keys of every pattern taken apart from `from` (`const { until, stamp: s = f } = when`, a parameter's
- *  `{ until }: T = when`, a pattern's own `a: { until } = when`): each key, the name it is bound to (none when it is
- *  taken apart further) and whether it has a default of its own. Found from each `= from` back to its pattern, with
- *  brackets paired, so a broken record costs no more than a whole one. Best effort: a computed key or a rest is
- *  skipped, a `const w = when` alias isn't followed. */
+/** The code as the pattern scan reads it: its types gone (sucrase's own reading, JSX kept), its comments too, and the
+ *  brackets and quotes inside its strings, template text and regular expressions spaces. Once types are gone a
+ *  `{ … } = when` can only be a pattern taken apart. */
+export function forPatterns(body: string, kind: "tsx" | "jsx"): string {
+  let js = body;
+  try {
+    js = transform(body, { transforms: kind === "tsx" ? ["typescript", "jsx"] : ["jsx"], jsxRuntime: "preserve", disableESTransforms: true }).code;
+  } catch { /* it doesn't compile (said above): read it as written */ }
+  return withoutComments(js, false);
+}
+
+/** The keys of every pattern taken apart from `from` in `code` (read by forPatterns): `const { until, stamp: s = f } =
+ *  when`, a parameter's `{ until } = when`, a pattern's own `a: { until } = when`. Each key, the name it is bound to
+ *  (none when it is taken apart further) and whether it has a default of its own. Found from each `= from` back to
+ *  its `{`, braces paired within a bounded span, so a broken record costs no more than a whole one. Best effort: a
+ *  computed key or a rest is skipped, a `const w = when` alias isn't followed. */
 export function takenApart(code: string, from: string): { key: string; name: string | null; fallback: boolean }[] {
   const SPAN = 2000;
   const back = (k: number) => { while (k >= 0 && /\s/.test(code[k])) k--; return k; };
-  // past a quoted run that ends at k, back to before its opening quote
-  const unquote = (k: number, stop: number) => {
-    const q = code[k];
-    for (k--; k > stop && !(code[k] === q && code[k - 1] !== "\\"); k--);
-    return k;
-  };
   // where the `{` of the `}` at j is (-1 if none near)
   const opener = (j: number) => {
     for (let k = j - 1, depth = 0; k >= 0 && j - k < SPAN; k--) {
-      const c = code[k];
-      if (c === '"' || c === "'") k = unquote(k, j - SPAN);
-      else if (c === "}") depth++;
-      else if (c === "{") { if (depth === 0) return k; depth--; }
+      if (code[k] === "}") depth++;
+      else if (code[k] === "{") { if (depth === 0) return k; depth--; }
     }
     return -1;
-  };
-  const span = (q: number): [number, number] | null => { const o = code[q] === "}" ? opener(q) : -1; return o < 0 ? null : [o, q]; };
-  // the pattern before the `=` at i: [its `{`, its `}`], past a type on it
-  const pattern = (i: number): [number, number] | null => {
-    let j = back(i - 1);
-    if (code[j] === "}") {
-      const o = opener(j), p = back(o - 1);
-      if (o < 0) return null;
-      if (p < 0 || !/[:|&<]/.test(code[p])) return [o, j];
-      if (code[p] === ":") {
-        const q = back(p - 1);
-        if (code[q] === "}") return span(q);
-        // a key's own pattern (`{ a: { until } = when }`), or else the type of a name (`w: { until: F } = when`)
-        let r = q;
-        if (code[r] === '"' || code[r] === "'") r = unquote(r, -1) - 1;
-        else while (r >= 0 && /[\w$]/.test(code[r])) r--;
-        // (a key's, when what holds it is a pattern: its `{` where one starts, after `const`, `(`, `,`, `:` or `[`)
-        const b = back(r), e = code[b] === "{" ? b : code[b] === "," ? opener(b + 1) : -1, pb = back(e - 1);
-        return e >= 0 && (/[(,:[]/.test(code[pb] ?? "") || /(^|[^\w$])(const|let|var)$/.test(code.slice(Math.max(0, pb - 5), pb + 1))) ? [o, j] : null;
-      }
-      j = p - 1;
-    }
-    // a type: back to its `:`, after the pattern's `}` (it holds no `;`, `=` but in `=>`, backtick, or comma of its own)
-    for (let k = j, depth = 0; k >= 0 && j - k < SPAN; k--) {
-      const c = code[k];
-      if (c === ";" || c === "`" || (c === "=" && code[k + 1] !== ">")) return null;
-      if (c === '"' || c === "'") k = unquote(k, j - SPAN);
-      else if (/[}\])]/.test(c) || (c === ">" && code[k - 1] !== "=")) depth++;
-      else if (/[{[(<]/.test(c)) { if (depth === 0) return null; depth--; }
-      else if (depth === 0 && c === ",") return null;
-      else if (depth === 0 && c === ":") return span(back(k - 1));
-    }
-    return null;
   };
   // a pattern's entries: split at its own commas
   const entries = (body: string) => {
@@ -131,9 +102,9 @@ export function takenApart(code: string, from: string): { key: string; name: str
   const out: { key: string; name: string | null; fallback: boolean }[] = [];
   const at = new RegExp(String.raw`(?<![=!<>+\-*/%&|^?])=(?![=>])\s*${escapeRe(from)}(?![\w$])(?!\s*(\?\.|\.|\[|\())`, "g");
   for (const m of code.matchAll(at)) {
-    const span = pattern(m.index!);
-    if (!span) continue;
-    for (const entry of entries(code.slice(span[0] + 1, span[1]))) {
+    const j = back(m.index! - 1), o = code[j] === "}" ? opener(j) : -1;
+    if (o < 0) continue;
+    for (const entry of entries(code.slice(o + 1, j))) {
       const e = entry.trim(), key = /^(?:(["'])(.*?)\1|([\w$]+))\s*/.exec(e);
       if (!key || e.startsWith("...")) continue;
       const rest = e.slice(key[0].length), target = /^:\s*([\w$]+)?/.exec(rest);
@@ -294,12 +265,13 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
 
     // 7. Parts newer than the record's `needs` (an older app would show the applet broken)
     const needs = levelNeeded(meta.needs);
+    const plain = forPatterns(record.body, kind);
     for (const { part, as } of kitPartsImported(clean)) {
       const partLvl = PART_LEVEL[part as keyof typeof PART_LEVEL];
       if (partLvl > needs && !(as !== part && new RegExp(`(^|[^\\w$])${escapeRe(as)}\\s*\\?\\?`).test(clean))) {
         warnings.push(`"${part}" requires app level ${partLvl} (record needs ${needs}): add "needs": ${partLvl} in fields, or alias and fall back with ??`);
       }
-      const apart = takenApart(clean, as);
+      const apart = takenApart(plain, as);
       // a newer member of an older call (`when.until`): not a prop an older app ignores, a function it doesn't have
       // (one it falls back from, `w.until?.(t) ?? w.short(t)` or `(w.until ?? w.short)(t)`, runs on an older app)
       for (const [member, lvl] of Object.entries(MEMBER_LEVEL[part] ?? {})) {
