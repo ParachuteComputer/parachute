@@ -32,7 +32,7 @@ const SLIDES = [
     shots: [{ src: "t1256-slice5/04-wide-column.png", w: 1280, h: 800, note: "1280 wide" }] },
   { id: "07-checks", kicker: "Verified together", title: "One branch, every gate green", list: [
     ["Types and build", "clean"],
-    ["Unit tests", "3,926 across 311 files"],
+    ["Unit tests", "3,927 across 311 files"],
     ["Browser bench", "158 checks in real Chromium"],
     ["Rubric", "contrast, 44px targets, stillness"],
     ["Stylesheets", "fenced layer, nothing leaves"],
@@ -52,7 +52,7 @@ const css = `
 * { box-sizing: border-box; margin: 0; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; }
 body { background: radial-gradient(120% 90% at 30% 0%, #1f1d1a 0%, #141311 60%, #100f0d 100%); color: #f1ebe0; font-family: Instrument, sans-serif; }
-.stage { position: absolute; left: 96px; right: 96px; top: 64px; height: 800px; display: flex; gap: 48px; justify-content: center; align-items: flex-end; }
+.stage { position: absolute; left: 96px; right: 96px; top: 64px; height: 800px; display: flex; gap: 48px; justify-content: center; align-items: center; }
 .shot { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
 .shot .box { overflow: hidden; border-radius: 14px; box-shadow: 0 0 0 1px rgba(241,235,224,.16), 0 30px 60px -30px rgba(0,0,0,.8); background: #fff; }
 .shot img { display: block; width: 100%; }
