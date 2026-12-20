@@ -218,10 +218,12 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       for (const [member, lvl] of Object.entries(BARE_CALL_LEVEL[part] ?? {})) {
         if (lvl <= needs) continue;
         const a = escapeRe(as), bare = String.raw`\s*(\?\.\s*)?\(\s*\)`;
-        const taken = new RegExp(String.raw`\{([^{}]*,)?\s*${member}\b(\s*:\s*([\w$]+))?[^{}]*\}\s*(:\s*[^=;{}(),]+)?=\s*${a}(?![\w$])`).exec(clean);
+        // (best effort, as the member check above: every `{ stamp }` or `{ stamp: s }` taken from it, then a bare call of
+        //  that name anywhere; a `const w = when` alias or a rest isn't followed)
+        const taken = [...clean.matchAll(new RegExp(String.raw`\{([^{}]*,)?\s*["']?${member}["']?(\s*:\s*([\w$]+))?[^{}]*\}\s*(:\s*[^=;{}(),]+)?=\s*${a}(?![\w$])`, "g"))].map((m) => m[3] ?? member);
         if (new RegExp(String.raw`(^|[^\w$.])${a}\s*\??\.\s*${member}${bare}`).test(clean)
           || new RegExp(String.raw`(^|[^\w$.])${a}\s*(\?\.)?\[\s*["'\`]${member}["'\`]\s*\]${bare}`).test(clean)
-          || (!!taken && new RegExp(String.raw`(^|[^\w$.])${escapeRe(taken[3] ?? member)}${bare}`).test(clean)))
+          || taken.some((name) => new RegExp(String.raw`(^|[^\w$.])${escapeRe(name)}${bare}`).test(clean)))
           warnings.push(`"${part}.${member}()" with nothing given is now from app level ${lvl} (record needs ${needs}; an older app answers ""): give the moment (\`${as}.${member}(Date.now())\`), or add "needs": ${lvl} in fields`);
       }
     }

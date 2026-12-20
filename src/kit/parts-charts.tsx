@@ -143,8 +143,8 @@ const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s 
 /** The x to write under a plot: up to five, at even places across it (the x drawn nearest each), the first and last
  *  always, none twice, and none within half a place of another (x unevenly spaced would put two on one spot). The
  *  middle one (of five) and the ends stay on a phone; the other two are `mid`, for wider. */
-function xTicks(xs: readonly (string | number)[], xAt: (x: string | number) => number): { x: string | number; at: number; mid: boolean }[] {
-  if (xs.length <= 2) return xs.map((x) => ({ x, at: xAt(x), mid: false }));
+function xTicks(xs: readonly (string | number)[], xAt: (x: string | number) => number): { x: string | number; at: number; mid: boolean; room: number; roomPhone: number }[] {
+  if (xs.length <= 2) return withRoom(xs.map((x) => ({ x, at: xAt(x), mid: false })));
   const n = Math.min(5, xs.length), room = 50 / (n - 1);
   const first = xs[0], last = xs[xs.length - 1];
   const out: { x: string | number; at: number; mid: boolean }[] = [{ x: first, at: xAt(first), mid: false }];
@@ -158,7 +158,19 @@ function xTicks(xs: readonly (string | number)[], xAt: (x: string | number) => n
     out.push({ x: best, at, mid: n >= 4 && (n === 4 || k !== 2) });
   }
   out.push({ x: last, at: xAt(last), mid: false });
-  return out;
+  return withRoom(out);
+}
+
+/** Each tick's room, as a share of the axis: half the way to each neighbour on its side (an end runs one way, so it has
+ *  half the way to its one neighbour; a centred one twice the nearer half), among all of them and among a phone's. */
+function withRoom(ticks: { x: string | number; at: number; mid: boolean }[]) {
+  const room = (list: { at: number }[], k: number) => {
+    if (list.length < 2) return 100;
+    const before = k > 0 ? list[k].at - list[k - 1].at : Infinity, after = k < list.length - 1 ? list[k + 1].at - list[k].at : Infinity;
+    return k === 0 ? after / 2 : k === list.length - 1 ? before / 2 : Math.min(before, after);
+  };
+  const phone = ticks.filter((t) => !t.mid);
+  return ticks.map((t, k) => ({ ...t, room: room(ticks, k), roomPhone: t.mid ? 0 : room(phone, phone.indexOf(t)) }));
 }
 
 /** A date's day count ("2026-12-19"), or null for anything else. */
@@ -334,11 +346,10 @@ export function Trend({ series, label, area, format, formatX, table, target, ord
             </span>
           ))}
         </div>
-        {/* (how many are written, and how many of them on a phone, so each knows its room) */}
-        <div className="pa-trend-x" aria-hidden="true" style={{ ["--pa-trend-ticks" as string]: ticks.length, ["--pa-trend-ticks-phone" as string]: ticks.filter((t) => !t.mid).length }}>
+        <div className="pa-trend-x" aria-hidden="true">
           {ticks.map((t, k) => (
             <span key={k} className={t.mid ? "pa-trend-tick pa-trend-tick-mid" : "pa-trend-tick"} data-end={ticks.length < 2 ? undefined : k === 0 ? "first" : k === ticks.length - 1 ? "last" : undefined}
-              style={{ left: `${t.at}%` }}>{xName(t.x)}</span>
+              style={{ left: `${t.at}%`, ["--pa-tick-room" as string]: t.room, ...(t.mid ? {} : { ["--pa-tick-room-phone" as string]: t.roomPhone }) }}>{xName(t.x)}</span>
           ))}
         </div>
       </div>

@@ -80,7 +80,7 @@
 .pa-list-label { margin: 0 0 6px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .pa-list ul { list-style: none; margin: 0; padding: 0; border-top: var(--pa-rule, var(--divider-w)) solid var(--line); }
 /* the rules between rows are one weight and start at one x: in a list with marks the first starts where the rest do,
-   at the words; in Daylight every rule is 1px of ink (a 1.5px rule was drawn 1px or 2px by where the row fell) */
+   at the words (full width where the first row has no mark; a browser without :has indents it anyway); in Daylight every rule is 1px of ink (a 1.5px rule was drawn 1px or 2px by where the row fell) */
 .pa-list.pa-has-marks ul { border-top: 0; }
 .pa-list.pa-has-marks ul::before { content: ""; display: block; height: var(--pa-rule, var(--divider-w)); margin-left: calc(var(--pa-row-pad-x, 0px) + 50px); background: var(--line); }
 @supports selector(:has(a)) { .pa-list.pa-has-marks ul:not(:has(> li:first-child .pa-row-mark))::before { margin-left: 0; } }
@@ -940,13 +940,12 @@ select.pa-finput { appearance: auto; }
    the ends and the middle only */
 .pa-trend-x { grid-column: 2; grid-row: 2; position: relative; height: calc(var(--fs-label) * 1.2); min-width: 0;
   font: 500 var(--fs-label)/1.2 var(--sans); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-/* (each at most the room to its neighbours: a slot apart, centred; an end, which runs one way, half a slot) */
-.pa-trend-x { --pa-trend-slot: calc(100% / max(1, var(--pa-trend-ticks, 2) - 1)); }
-.pa-trend-tick { position: absolute; top: 0; max-width: calc(var(--pa-trend-slot) - 8px); transform: translateX(-50%);
+/* (each at most its room, --pa-tick-room: half the way to each neighbour, worked out from where they really are) */
+.pa-trend-tick { position: absolute; top: 0; max-width: calc(var(--pa-tick-room, 50) * 1% - 6px); transform: translateX(-50%);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pa-trend-tick[data-end="first"] { max-width: calc(var(--pa-trend-slot) / 2 - 4px); transform: none; }
-.pa-trend-tick[data-end="last"] { max-width: calc(var(--pa-trend-slot) / 2 - 4px); transform: translateX(-100%); }
-@media (max-width: 639px) { .pa-trend-tick-mid { display: none; } .pa-trend-x { --pa-trend-slot: calc(100% / max(1, var(--pa-trend-ticks-phone, 2) - 1)); } }
+.pa-trend-tick[data-end="first"] { transform: none; }
+.pa-trend-tick[data-end="last"] { transform: translateX(-100%); }
+@media (max-width: 639px) { .pa-trend-tick-mid { display: none; } .pa-trend-tick { max-width: calc(var(--pa-tick-room-phone, 50) * 1% - 6px); } }
 .pa-trend .pa-trend-none { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink-muted); }
 :root[data-daylight="true"] .pa-trend-s { --pa-mark: var(--ink); }
 :root[data-daylight="true"] .pa-trend-fill { display: none; }

@@ -189,6 +189,8 @@ describe("checkAppletRecord", () => {
     expect((await at("(() => { const { stamp } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect((await at("(() => { const { stamp: s } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect(await at("(() => { const { stamp } = when; return stamp(due); })()", 24)).toEqual([]);
+    expect((await at("(() => { const { stamp: a } = when; const { stamp: b } = when; return a(due) + b(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect((await at("(() => { const { \"stamp\": s } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect(await at("when.stamp()", 25)).toEqual([]);
   });
 

@@ -125,7 +125,19 @@ describe("Trend", () => {
     expect(at[0]).toBe(0);
     expect(at[at.length - 1]).toBe(100);
     for (let k = 1; k < at.length; k++) expect(at[k] - at[k - 1]).toBeGreaterThanOrEqual(12.5);
-    expect(bunched.querySelector<HTMLElement>(".pa-trend-x")!.style.getPropertyValue("--pa-trend-ticks")).toBe(String(at.length));
+    // each label's room is half the way to its neighbours as they really are, so no two can meet
+    // (on a desktop, and among the ones a phone keeps)
+    cleanup();
+    const { container: uneven } = render(<Trend label="Uneven" series={[{ name: "A", points: ["2026-01-01", "2026-01-20", "2026-02-01", "2026-03-01", "2026-06-01", "2026-12-31"].map((x, i) => ({ x, y: i })) }]} />);
+    const all = [...uneven.querySelectorAll<HTMLElement>(".pa-trend-tick")];
+    for (const [els, prop] of [[all, "--pa-tick-room"], [all.filter((t) => !t.classList.contains("pa-trend-tick-mid")), "--pa-tick-room-phone"]] as const) {
+      expect(els.length).toBeGreaterThan(2);
+      const pos = els.map((t) => parseFloat(t.style.left)), room = els.map((t) => Number(t.style.getPropertyValue(prop)));
+      for (let k = 1; k < els.length; k++) {
+        const right = k - 1 === 0 ? room[k - 1] : room[k - 1] / 2, left = k === els.length - 1 ? room[k] : room[k] / 2;
+        expect(right + left).toBeLessThanOrEqual(pos[k] - pos[k - 1] + 1e-9);
+      }
+    }
   });
 
   it("puts numbers on a scale: x in order whatever order the points came in", () => {

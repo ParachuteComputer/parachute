@@ -170,6 +170,11 @@ describe("Section, Lead, Callout, Facts", () => {
     cleanup();
     const { container: plain } = render(<Lead plain tone="accent" title="Done" value="4 of 7" />);
     expect(plain.querySelector("section")!.className).toBe("pa-lead pa-lead-accent pa-lead-plain");
+    // every tone a part draws by class has a rule for it, neutral and a plain Lead's accent too (none falls back unseen)
+    for (const t of ["neutral", "success", "warning", "danger", "info"]) for (const base of ["pa-spark", "pa-bar", "pa-ring", "pa-meter", "pa-timeline", "pa-month"])
+      expect(css, `.${base}-${t}`).toContain(`.${base}-${t}`);
+    for (const t of ["neutral", "success", "warning", "danger", "info"]) expect(css, `.pa-trend-${t}`).toContain(`.pa-trend-s.pa-trend-${t} {`);
+    expect(css).toContain(".pa-lead-plain.pa-lead-accent {");
   });
   it("a Callout is a note with its tone's icon, and one action", () => {
     const go = vi.fn();
