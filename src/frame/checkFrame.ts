@@ -6,10 +6,6 @@ import { codeHash, transpile } from "../applet/code";
 import { compositeHash, fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports } from "../applet/imports";
 import { withoutComments } from "../kit/conformance";
 import { MAX_CODE_CHARS } from "../vault/limited";
-// (sucrase's own parser, from the build the app's `import "sucrase"` already loads: sucrase-parser.d.ts. Its modules
-// name one another without extensions, so this file loads through Vite only: the app, vitest and vite-node)
-import { parse } from "sucrase/dist/esm/parser/index.js";
-import { TokenType as tt } from "sucrase/dist/esm/parser/tokenizer/types.js";
 import { FRAME_IMPORTS } from "../shell/frameDoc";
 
 /** What a frame's own files and the components it imports may import: the frame's runtime and one another. */
@@ -45,7 +41,14 @@ export async function frameHash(kind: "tsx" | "jsx", source: string, imports: re
  *  `require("…")`. Read from the tokens of sucrase, the compiler the app runs (applet/code.ts): what is a string, a
  *  template, a regular expression or a paragraph's text is decided as the compiler decides it, so words in them are
  *  never taken for an import. Code that doesn't parse: its plain `import … from` lines (it won't compile anyway). */
-function specifiers(source: string, kind: "tsx" | "jsx"): { names: string[]; computed: boolean } {
+// sucrase's own parser, from the build the app's `import "sucrase"` already holds (sucrase-parser.d.ts), loaded when
+// first needed: everything that reads a frame's record loads this file. Its modules name one another without extensions,
+// so it loads through Vite only (the app, vitest, vite-node)
+let parser: Promise<[typeof import("sucrase/dist/esm/parser/index.js"), typeof import("sucrase/dist/esm/parser/tokenizer/types.js")]> | null = null;
+const loadParser = () => (parser ??= Promise.all([import("sucrase/dist/esm/parser/index.js"), import("sucrase/dist/esm/parser/tokenizer/types.js")]));
+
+async function specifiers(source: string, kind: "tsx" | "jsx"): Promise<{ names: string[]; computed: boolean }> {
+  const [{ parse }, { TokenType: tt }] = await loadParser();
   let tokens: { type: number; start: number; end: number }[];
   // parsed as it is compiled: TypeScript only for tsx (valid JSX can be invalid TypeScript)
   try { tokens = parse(source, true, kind === "tsx", false).tokens; }
@@ -75,9 +78,9 @@ function specifiers(source: string, kind: "tsx" | "jsx"): { names: string[]; com
 
 /** What is wrong with what one module imports, by its place: the frame's main record (`main`, which may import components
  *  and files of its own), a file of its own, or a component it imports (which may import only the runtime). */
-export function importProblems(source: string, place: "main" | "file" | "component", who = "it", kind: "tsx" | "jsx" = "tsx"): string[] {
+export async function importProblems(source: string, place: "main" | "file" | "component", who = "it", kind: "tsx" | "jsx" = "tsx"): Promise<string[]> {
   const out: string[] = [];
-  const { names, computed } = specifiers(source, kind);
+  const { names, computed } = await specifiers(source, kind);
   if (computed) out.push(`${who} imports a module by a name worked out as it runs: a frame names each import as written, import("…")`);
   for (const s of names) {
     if (FRAME_MODULE_IMPORTS.includes(s)) continue;
@@ -109,7 +112,7 @@ export async function checkFrame(source: string, kind: "tsx" | "jsx" = "tsx", fi
   const compiled = await transpile(source, kind);
   if (!compiled.ok) errors.push(`its code doesn't compile: ${compiled.error}`);
   else if (!/\bexports\.default\s*=/.test(compiled.js) && !/\bexport\s+default\b/.test(withoutComments(source))) errors.push("its module has no default export to show (export default function Frame() …)");
-  errors.push(...importProblems(source, "main", "it", kind));
+  errors.push(...await importProblems(source, "main", "it", kind));
   const components = importsOf(source).filter(plainImportId);
   const ownFiles = filesOf(source).filter(plainFile);
   if (components.length > MAX_IMPORTS) errors.push(`it imports ${components.length} components, and a frame may import ${MAX_IMPORTS}`);
@@ -127,7 +130,7 @@ export async function checkFrame(source: string, kind: "tsx" | "jsx" = "tsx", fi
       const ext = f.extension === "jsx" ? "jsx" : "tsx";
       const c = await transpile(f.body, ext);
       if (!c.ok) errors.push(`«${spec}» doesn't compile: ${c.error}`);
-      errors.push(...importProblems(f.body, "file", `«${spec}»`, ext));
+      errors.push(...await importProblems(f.body, "file", `«${spec}»`, ext));
       queue.push(...filesOf(f.body).filter(plainFile));
     }
   }

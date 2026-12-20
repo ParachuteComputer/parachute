@@ -19,9 +19,7 @@ import { tellMain } from "../vault/words";
 import { useSyncExternalStore } from "react";
 import defaultSource from "../frame/default-frame.tsx?raw";
 import { codeHash, codeKindOf, prepare, TRANSPILER } from "../applet/code";
-import { changeNoteOf } from "../applet/diff";
 import { filesOf, importsOf } from "../applet/imports";
-import { exportsBar, frameHash, importProblems } from "../frame/checkFrame";
 import type { FrameModule } from "./frameDoc";
 import { gateNow, selfTestRunning, subscribeGate } from "../applet/selftest/run";
 import { clientFor, onHubAnswered } from "../vault/client";
@@ -119,8 +117,10 @@ export async function readFrameRecord(): Promise<void> {
       const rawRev = (f as { body_rev?: unknown }).body_rev;
       const bodyRev = typeof rawRev === "string" && rawRev ? rawRev : null;
       const path = f.path ?? f.id;
+      // the frame check and its parser load only here, when a frame is read: every screen imports this module
+      const [{ exportsBar, frameHash, importProblems }, { changeNoteOf }] = await Promise.all([import("../frame/checkFrame"), import("../applet/diff")]);
       // what it imports, read with it from the hub (never a copy), and inside its hash
-      const imp = await frameImports(home, source, path, kind);
+      const imp = await frameImports(home, source, path, kind, importProblems);
       read = !imp.ok ? { vault: home.key, state: "bad", error: imp.error }
         : { vault: home.key, state: "found", noteId: f.id, path, kind, source, hash: await frameHash(kind, source, imp.imports),
           basedOn: typeof meta.frame?.based_on === "string" ? meta.frame.based_on : null, updatedAt: (f as { updatedAt?: string }).updatedAt ?? null, bodyRev,
@@ -142,8 +142,9 @@ export async function readFrameRecord(): Promise<void> {
 /** What a frame's code imports, read from the home vault (`fresh`: the hub's own answer): components there by their id,
  *  and files beside the record. Only the home vault's own: a pointer to another vault's component is refused, as is
  *  anything a frame can't run (checkFrame.ts `importProblems`). A frame that imports nothing reads nothing more. */
-async function frameImports(home: VaultRecord, source: string, path: string, kind: "tsx" | "jsx"): Promise<{ ok: true; imports: FrameImport[] } | { ok: false; error: string }> {
-  const problem = importProblems(source, "main", "it", kind)[0];
+async function frameImports(home: VaultRecord, source: string, path: string, kind: "tsx" | "jsx",
+  importProblems: typeof import("../frame/checkFrame").importProblems): Promise<{ ok: true; imports: FrameImport[] } | { ok: false; error: string }> {
+  const problem = (await importProblems(source, "main", "it", kind))[0];
   if (problem) return { ok: false, error: problem };
   if (!importsOf(source).length && !filesOf(source).length) return { ok: true, imports: [] };
   // (loaded only here: the resolver reaches pointers.ts, which reads the home vault through this module)
@@ -160,7 +161,7 @@ async function frameImports(home: VaultRecord, source: string, path: string, kin
     const file = i.id.startsWith("./");
     if (!i.own || i.vault !== home.vault) return { ok: false, error: `it imports «${i.id}» from ${i.vault}: a frame imports only components in your main vault` };
     // (a CSS file is the app's own wrapper of its sheet: nothing of the author's to judge)
-    const p = i.id.endsWith(".css") ? undefined : importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`, i.kind === "jsx" ? "jsx" : "tsx")[0];
+    const p = i.id.endsWith(".css") ? undefined : (await importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`, i.kind === "jsx" ? "jsx" : "tsx"))[0];
     if (p) return { ok: false, error: p };
     out.push({ id: i.id, name: i.name, kind: i.kind, source: i.source, hash: i.hash });
   }
