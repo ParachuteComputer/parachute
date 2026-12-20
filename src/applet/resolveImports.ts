@@ -130,25 +130,26 @@ async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerL
   }
   pointerList.list ??= await readPointers().catch(() => { pointerList.failed = true; return []; });
   const named = pointerList.list.filter((p) => p.pointer.kind === "component" && p.pointer.id === id);
-  // (not found where a list wasn't read: maybe only not read)
-  if (!named.length) return { ok: false, error: `${who} imports «${id}», and there is no component by that id here or brought in`, ...(!own || pointerList.failed ? { unreachable: true as const } : {}) };
-  if (named.length > 1) return { ok: false, error: `two pointers name «${id}»; keep one` };
+  // past here, where a list wasn't read (this vault's components, or the pointers) what is missing may only be not read
+  const no = (error: string, more: { newer?: true; unreachable?: true } = {}) => ({ ok: false as const, error, ...more, ...(!own || pointerList.failed ? { unreachable: true as const } : {}) });
+  if (!named.length) return no(`${who} imports «${id}», and there is no component by that id here or brought in`);
+  if (named.length > 1) return no(`two pointers name «${id}»; keep one`);
   const p = named[0].pointer;
   const from = listVaults().find((v) => originOf(v.issuer) === p.hub && v.vault === p.vault);
-  if (!from) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, and this device doesn't read that vault yet (open it in Settings)` };
+  if (!from) return no(`${who} imports «${id}» from ${p.vault}, and this device doesn't read that vault yet (open it in Settings)`);
   const whose = whoseOf(from);
-  if (whose === "theirs" && from.key !== rec.key) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings` };
+  if (whose === "theirs" && from.key !== rec.key) return no(`${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings`);
   let n: Note | null;
-  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return { ok: false, error: `${p.vault} can't be reached right now, so «${id}» can't be checked` }; }
-  if (!n) return { ok: false, error: `«${id}» is gone from ${p.vault}` };
+  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return no(`${p.vault} can't be reached right now, so «${id}» can't be checked`, { unreachable: true }); }
+  if (!n) return no(`«${id}» is gone from ${p.vault}`);
   const ext = String((n as { extension?: string }).extension ?? "md").replace(/^\./, "").toLowerCase();
   const body = n.content ?? "";
-  if (!marked(n, COMPONENT_TAG) || (ext !== "tsx" && ext !== "jsx")) return { ok: false, error: `«${id}» in ${p.vault} isn't a TSX or JSX component` };
-  if (whose !== "mine" && body.length > MAX_CODE_CHARS) return { ok: false, error: `«${id}» is bigger than a component from someone else's vault may be` };
+  if (!marked(n, COMPONENT_TAG) || (ext !== "tsx" && ext !== "jsx")) return no(`«${id}» in ${p.vault} isn't a TSX or JSX component`);
+  if (whose !== "mine" && body.length > MAX_CODE_CHARS) return no(`«${id}» is bigger than a component from someone else's vault may be`);
   const later = componentNewer(n.metadata);
-  if (later) return { ok: false, error: `«${id}», which it imports, was made for a newer Parachute: ${later}`, newer: true };
+  if (later) return no(`«${id}», which it imports, was made for a newer Parachute: ${later}`, { newer: true });
   const c = parseComponent(((n.metadata ?? {}) as Record<string, unknown>).component);
-  if (!c.ok) return { ok: false, error: `«${id}»'s fields are invalid: ${c.error}` };
+  if (!c.ok) return no(`«${id}»'s fields are invalid: ${c.error}`);
   return { ok: true, rec: from, imported: { id, name: c.component.name, vault: from.vault, host: hostOf(from.issuer), own: false, whose, kind: ext, source: body, hash: await codeHash(ext, body), record: p.record } };
 }
 

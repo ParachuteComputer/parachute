@@ -271,8 +271,11 @@ export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...ke
 /** Try the frame's navigation again (Settings): only that; the frame's own marks stay as they are. */
 export function retryBar() { barFailedNow = null; keep({ ...kept(), barFailed: undefined }); }
 /** A card's Preview is on screen (its code's hash), or no longer (null): kept, so a preview that hangs the app is known
- *  at the next start (`previewStopped`). */
-export function previewShown(hash: string | null) { const k = kept(); if ((k.previewing ?? null) !== hash) keep({ ...k, previewing: hash ?? undefined }); }
+ *  at the next start (`previewStopped`, which its card says; shown again, it is that preview's mark again). */
+export function previewShown(hash: string | null) {
+  const k = kept();
+  if ((k.previewing ?? null) !== hash || (hash && k.previewStopped)) keep({ ...k, previewing: hash ?? undefined, ...(hash ? { previewStopped: undefined } : {}) });
+}
 /** Stop using the person's frame on this device: the built-in one runs until they ask for theirs again. */
 export function useBuiltIn() {
   const r = state.read;
@@ -286,6 +289,8 @@ export function forgetVaultFrame(vault: string) {
     ...k,
     ...(k.approved?.vault === vault ? { approved: undefined } : {}),
     ...(k.declined?.vault === vault ? { declined: undefined } : {}),
+    // (a preview's marks name only a version's hash: gone with any vault forgotten, at worst a warning unsaid)
+    previewing: undefined, previewStopped: undefined,
   };
   const empty = !next.approved && !next.declined && !next.failed && !next.starting && !next.suspect && !next.barFailed && !next.previewing && !next.previewStopped;
   if (empty) {

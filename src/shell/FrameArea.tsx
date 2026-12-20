@@ -38,7 +38,7 @@ export default function FrameArea({ shown }: { shown: boolean }) {
   const previewing = !!preview && !!card && shown && gate === "sealed" && preview.hash === card.hash && !preview.error;
   useEffect(() => { if (preview && (!card || !shown || gate !== "sealed" || preview.hash !== card.hash)) setPreview(null); }, [card?.hash, shown, gate]); // eslint-disable-line react-hooks/exhaustive-deps
   const startPreview = () => {
-    if (!card || gate !== "sealed" || previewStopped === card.hash) return;
+    if (!card || gate !== "sealed") return;
     const hash = card.hash;
     setPreview({ hash });
     void previewCode(card).then((r) => setPreview((p) => (p?.hash !== hash ? p : "error" in r ? { hash, error: r.error } : { hash, code: r })));
@@ -74,7 +74,7 @@ export default function FrameArea({ shown }: { shown: boolean }) {
     addEventListener("pagehide", left);
     return () => { document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); frameHidden(hash); answerLinkOut(false); };
   }, [ready?.hash, ready?.from]);
-  // a preview's code on screen is marked, as a frame's is: if it hangs the app, the next start doesn't offer it again
+  // a preview's code on screen is marked, as a frame's is: if it hangs the app, its card says so at the next start
   const previewOn = previewing && preview?.code ? preview.hash : null;
   useEffect(() => {
     if (!previewOn) return;
@@ -95,8 +95,8 @@ export default function FrameArea({ shown }: { shown: boolean }) {
         onFailed={(why) => setPreview((p) => (p ? { ...p, code: undefined, error: why } : p))} />}
     </>
   );
-  if (card && shown) return <FrameCard {...card} onPreview={gate === "sealed" && previewStopped !== card.hash ? startPreview : undefined}
-    previewError={preview?.hash === card.hash ? preview.error ?? null : previewStopped === card.hash ? "Parachute stopped while it showed, so it isn't offered again for this version" : null} />;
+  if (card && shown) return <FrameCard {...card} onPreview={gate === "sealed" ? startPreview : undefined}
+    previewError={preview?.hash === card.hash ? preview.error ?? null : previewStopped === card.hash ? "Parachute closed while it showed. If that happens again, use the built-in frame" : null} />;
   if (!ready) return null;
   const vault = ready.from === "vault";
   return (
