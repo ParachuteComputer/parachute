@@ -426,8 +426,9 @@ function stillSvg(b: Uint8Array): boolean {
   }
   if (/<\?/.test(rest)) return false;
   if (!/<(?:[\w.-]+:)?svg[\s>/]/i.test(rest)) return false;
-  // what moves, runs, styles, filters or loads: SMIL, <style>, <script>, <filter>/<fe*>, HTML inside, images inside
-  if (/<(?:[\w.-]+:)?(?:animate[\w-]*|set|discard|style|script|foreignobject|image|filter|fe[a-z][\w-]*|handler|listener)(?=[\s/>])/i.test(rest)) return false;
+  // what moves, runs, styles, filters, loads or copies itself: SMIL, <style>, <script>, <filter>/<fe*>, HTML inside, images
+  // inside, and what draws other shapes again (<use>, <symbol>, <pattern>, <mask>, <marker>: nested, they multiply)
+  if (/<(?:[\w.-]+:)?(?:animate[\w-]*|set|discard|style|script|foreignobject|image|filter|fe[a-z][\w-]*|handler|listener|use|symbol|pattern|mask|marker)(?=[\s/>])/i.test(rest)) return false;
   if (/[\s/"']on[a-z]+\s*=/i.test(rest)) return false;
   if (/[\s/"']style\s*=/i.test(rest)) return false;
   // a link or a reference that leaves the picture (a local `#id`, as a gradient's, stays); no backslash, so no CSS escape

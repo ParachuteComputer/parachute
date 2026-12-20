@@ -203,7 +203,9 @@ describe("isStillDataImage", () => {
       `data:image/svg+xml,${encodeURIComponent('<svg><rect width="9999" height="9999" filter="blur(10000px)"/></svg>')}`,
       `data:image/svg+xml,${encodeURIComponent('<svg><rect fill="\\75rl(https://evil.example/g#x)"/></svg>')}`,
       `data:image/svg+xml,${encodeURIComponent('<svg><rect fill="url(#g), url(https://evil.example/x)"/></svg>')}`,
-      `data:image/svg+xml,${encodeURIComponent('<svg><use href="#a"/><use href="https://evil.example/s.svg#x"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><use href="https://evil.example/s.svg#x"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><g id="a0"><rect/></g><g id="a1"><use href="#a0"/><use href="#a0"/></g><use href="#a1"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><pattern id="p" width="1" height="1"><rect/></pattern><rect fill="url(#p)"/></svg>')}`,
     ];
     for (const p of probes) {
       expect(isStillDataImage(p), p).toBe(false);
