@@ -290,3 +290,27 @@ test("a frame from the vault: Can read all your vaults, and on a device with the
   const [frameRec] = await frameNotes();
   await expect.poll(async () => ((await api(hubState(), "GET", "notes?path_prefix=Parachute/Approvals/&include_metadata=true")) as { path: string }[]).map((n) => n.path.split("/").at(-1))).toContain(frameRec.id);
 });
+
+test("sealed frame preview banner keeps full height and stays visible with the keyboard up", async ({ page }) => {
+  await write('export default function Draft() { return <main><h1>Draft preview</h1></main>; }');
+  await page.goto("/applets");
+  await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Preview it first" }).click();
+  const line = page.getByLabel("Frame preview");
+  const back = line.getByRole("button", { name: "Back to its card" });
+  await expect(line).toBeVisible();
+  await expect(back).toBeVisible();
+  const lineBox = await line.boundingBox();
+  const backBox = await back.boundingBox();
+  expect(lineBox && lineBox.height).toBeGreaterThanOrEqual(30);
+  expect(backBox && backBox.height).toBeGreaterThanOrEqual(20);
+  // stays visible and non-zero height even when the soft keyboard is up
+  await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+  await expect(line).toBeVisible();
+  const kbBox = await line.boundingBox();
+  expect(kbBox && kbBox.height).toBeGreaterThanOrEqual(30);
+  await back.click();
+  await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.classList.contains("frame-preview-showing"))).toBe(false);
+});

@@ -52,8 +52,8 @@ function followLook(host: FrameHostApi, was: { theme: string; sheet: string }): 
 export default function FrameHost({ js, imports = [], from, onFailed, shown: visible, preview = false }: { js: string; imports?: readonly FrameModule[]; from: "built-in" | "vault"; onFailed: (why: string, persist: boolean) => void; shown: boolean; preview?: boolean }) {
   const shownRef = useRef(visible);
   shownRef.current = visible;
-  // on screen with the stylesheet: a kept sheet's first session is marked while it shows (theme/store.ts)
-  useLayoutEffect(() => (visible ? sheetFrameShown() : undefined), [visible]);
+  // on screen with the stylesheet: a kept sheet's first session is marked while it shows (never during an unapproved preview)
+  useLayoutEffect(() => (visible && !preview ? sheetFrameShown() : undefined), [visible, preview]);
   // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`
   // or a `sheet` event
   const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow(), imports), [js]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -83,7 +83,7 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
       if (e.source === null || e.source !== ref.current?.contentWindow) return;
       const d = e.data as { pf?: unknown; hello?: unknown; failed?: unknown } | null;
       // listening now: its address, and the look as it is now (a change while it loaded was sent before it listened)
-      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; sendLocation(); sendLook(host, look.current); return; }
+      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { if (heard.current) return; heard.current = true; sendLocation(); sendLook(host, look.current); return; }
       if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") { failedRef.current(d.failed.slice(0, 300), true); return; }
       host.handle(e.data);
     };
@@ -129,6 +129,8 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
  * that stops with an error says why (kept, until its code changes).
  */
 export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; js: string; imports: readonly FrameModule[]; state: BarState; onFailed: (why: string, persist: boolean) => void }) {
+  // on screen with the stylesheet: BarHost embeds sheetCssNow(), so a kept sheet's first session is marked while it shows
+  useLayoutEffect(() => sheetFrameShown(), []);
   const ref = useRef<HTMLIFrameElement>(null);
   const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow(), imports, "bar"), [js]); // eslint-disable-line react-hooks/exhaustive-deps
   const failedRef = useRef(onFailed);
@@ -161,7 +163,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
       if (e.source === null || e.source !== ref.current?.contentWindow) return;
       const d = e.data as { pf?: unknown; hello?: unknown; beat?: unknown; failed?: unknown } | null;
       if (d && typeof d === "object" && d.pf === 1 && d.beat === 1) { if (heard.current) arm(); return; }
-      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { heard.current = true; arm(); tell(); sendLook(host, look.current); return; }
+      if (d && typeof d === "object" && d.pf === 1 && d.hello === 1) { if (heard.current) return; heard.current = true; arm(); tell(); sendLook(host, look.current); return; }
       if (d && typeof d === "object" && d.pf === 1 && typeof d.failed === "string") { fail(d.failed.slice(0, 300), true); return; }
       host.handle(e.data);
     };

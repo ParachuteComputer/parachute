@@ -8,7 +8,7 @@
 // the app. While its card asks, a frame from the vault can be previewed where frames run sealed: run as it would, under
 // the shell's own line (*Preview · not approved*), with everything that moves or writes refused (frameBridge.ts).
 import { useSettledPress } from "../ui/press";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { KeptHolder } from "./keptHolder";
 import { answerLinkOut, type FrameCode, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed, frameHidden, frameShown, previewCode, previewShown, readFrameRecord, useFrameSource } from "./frameSource";
 import FrameHost from "./FrameHost";
@@ -37,6 +37,11 @@ export default function FrameArea({ shown }: { shown: boolean }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const previewing = !!preview && !!card && shown && gate === "sealed" && preview.hash === card.hash && !preview.error;
   useEffect(() => { if (preview && (!card || !shown || gate !== "sealed" || preview.hash !== card.hash)) setPreview(null); }, [card?.hash, shown, gate]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Before the first paint: the preview line keeps its own height (--update-h) without sharing update-showing with FootLine
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("frame-preview-showing", previewing);
+    return () => document.documentElement.classList.remove("frame-preview-showing");
+  }, [previewing]);
   const startPreview = () => {
     if (!card || gate !== "sealed") return;
     const hash = card.hash;

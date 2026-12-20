@@ -6,10 +6,11 @@
 @layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 @layer parachute.base {
 :root { --bar-h: 58px; --update-h: 0px; --foot-h: calc(var(--bar-h) + var(--update-h)); }
-/* the line above the bar (an update offered, a recording going: shell/FootLine.tsx). The update's steps aside while one
-   types; a recording's stays. The body pads by it under the screen's bottom inset, so a screen's own foot room is only
-   the bar's (--bar-h); what's fixed or sticky to the screen's foot sits above both (--foot-h) (T-683) */
-:root.update-showing:not(.keyboard-up), :root.outbox-showing:not(.keyboard-up), :root.recording-showing, :root.playing-showing:not(.keyboard-up) { --update-h: 44px; }
+/* the line above the bar (an update offered, a recording going: shell/FootLine.tsx, or a frame previewed:
+   shell/FrameArea.tsx). The update's steps aside while one types; a recording's and a frame preview's stay. The body
+   pads by it under the screen's bottom inset, so a screen's own foot room is only the bar's (--bar-h); what's fixed
+   or sticky to the screen's foot sits above both (--foot-h) (T-683) */
+:root.update-showing:not(.keyboard-up), :root.outbox-showing:not(.keyboard-up), :root.recording-showing, :root.playing-showing:not(.keyboard-up), :root.frame-preview-showing { --update-h: 44px; }
 * { box-sizing: border-box; }
 html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--ground, #f4f0e7); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
@@ -361,7 +362,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .update-line button { flex: none; white-space: nowrap; }
 .update-line .primary { min-height: 30px; padding: 4px 12px; }
 :root.keyboard-up .update-line { display: none; }
-:root.keyboard-up .update-line.recording-line { display: flex; }
+:root.keyboard-up .update-line.recording-line, :root.keyboard-up .update-line.frame-preview-line { display: flex; }
 .recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
 .recording-line-info { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .recording-line-timer { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

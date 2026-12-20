@@ -48,10 +48,11 @@ const LOADER_TAIL = String.raw`
     F.mount(C);
   }).catch(fail);
 })();`;
-/** How often a frame in the bar's slot says it is still running (FrameHost.tsx BarHost): a slot silent for its watchdog
- *  (a loop that holds its page, a page it navigated away from) gives way to the app's own bar. */
+/** How often a frame in the bar's slot says it is still running (FrameHost.tsx BarHost): captures parent.postMessage
+ *  before frame code runs and beats only while #root has rendered children; a slot silent for its watchdog (a loop
+ *  that holds its page, an empty mount, a page it navigated away from) gives way to the app's own bar. */
 export const BAR_BEAT_MS = 2_000;
-const BAR_SLOT = `window.__parachuteSlot = "bar"; setInterval(function () { parent.postMessage({ pf: 1, beat: 1 }, "*"); }, ${BAR_BEAT_MS});`;
+const BAR_SLOT = `(function (post) { window.__parachuteSlot = "bar"; setInterval(function () { var r = document.getElementById("root"); if (r && r.childNodes.length > 0) post({ pf: 1, beat: 1 }, "*"); }, ${BAR_BEAT_MS}); })(parent.postMessage.bind(parent));`;
 
 /** A module a frame imports, compiled: a component (`component:<id>`) or a file of its own (`./name`). */
 export type FrameModule = { id: string; js: string };

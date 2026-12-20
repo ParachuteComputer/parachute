@@ -25,8 +25,11 @@ vi.mock("./InboxSheet", () => ({ default: () => null, BELL: "🔔", useInboxCoun
 
 import BottomBar from "./BottomBar";
 import { WATCHDOG_MS } from "./FrameHost";
+import { frameDocument } from "./frameDoc";
 import { MOVES, READS } from "./frameBridge";
 import { allowFrame, FRAMES_KEY, retryBar, FRAME_TAG, readFrameRecord, useFrameSource } from "./frameSource";
+import { checkSheet } from "../theme/sheet";
+import { SHEET_KEY, _resetThemeStoreForTest, _takeThemeRowsForTest } from "../theme/store";
 import { saveVault } from "../vault/store";
 import { dropAllKept } from "../vault/readCache";
 import { renderHook } from "@testing-library/react";
@@ -43,7 +46,7 @@ const answer = async (input: RequestInfo | URL) => {
 
 beforeEach(() => {
   source = WITH_BAR;
-  localStorage.clear(); dropAllKept();
+  localStorage.clear(); dropAllKept(); _resetThemeStoreForTest();
   vi.stubGlobal("fetch", vi.fn(answer));
   saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "tok", scope: "vault:home:read vault:home:write", addedAt: "2026-12-01T00:00:00Z" });
 });
@@ -168,6 +171,44 @@ describe("a frame's Bar in the bar's slot", () => {
     const frame = slotOf(container)!;
     for (let i = 0; i < 6; i++) { act(() => { vi.advanceTimersByTime(2000); }); fromSlot(frame, { pf: 1, beat: 1 }); }
     expect(slotOf(container)).toBeNull();
+  });
+
+  it("duplicate hello is ignored: does not re-arm the watchdog or resend bar/look events", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    const { container } = await approvedBar();
+    const frame = slotOf(container)!;
+    const got = listen(frame);
+    fromSlot(frame, { pf: 1, hello: 1 });
+    const countAfterFirst = got.length;
+    expect(countAfterFirst).toBeGreaterThan(0);
+    // hostile Bar spams hello instead of beating: no extra events and watchdog still expires on time
+    for (let i = 0; i < 6; i++) {
+      act(() => { vi.advanceTimersByTime(2000); });
+      fromSlot(frame, { pf: 1, hello: 1 });
+    }
+    expect(got.length).toBe(countAfterFirst);
+    expect(slotOf(container)).toBeNull();
+    expect(builtIn(container)).toBe(true);
+  });
+
+  it("BAR_SLOT captures parent.postMessage before frame code and gates beats on #root having children", () => {
+    const html = frameDocument("", "", "window.parent.postMessage = () => {};", "", "", [], "bar");
+    expect(html).toContain("parent.postMessage.bind(parent)");
+    expect(html).toContain("r.childNodes.length > 0");
+    expect(html.indexOf("parent.postMessage.bind(parent)")).toBeLessThan(html.indexOf("window.parent.postMessage"));
+  });
+
+  it("BarHost marks a kept stylesheet's first session while showing and clears it on unmount", async () => {
+    const css = ".pa-card { border-radius: 4px; }";
+    const checked = checkSheet(css);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    localStorage.setItem(SHEET_KEY, JSON.stringify({ kept: { vault: "home", hash: checked.hash, raw: { look: "paper" }, source: css } }));
+    _takeThemeRowsForTest("home", [{ id: "t1", path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "paper" } }, content: "```css\n" + css + "\n```\n", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" } as never]);
+    const view = await approvedBar();
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(checked.hash);
+    view.unmount();
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeUndefined();
   });
 
   it("nothing fails while the app is in the background", async () => {

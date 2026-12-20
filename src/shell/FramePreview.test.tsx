@@ -14,7 +14,10 @@ vi.mock("../applet/selftest/run", () => ({ gateNow: () => gate.mode, selfTestRun
 vi.mock("virtual:frame-kit", () => ({ default: { js: "", css: "" } }));
 
 import FrameArea from "./FrameArea";
+import FrameHost from "./FrameHost";
 import { FRAMES_KEY, FRAME_TAG, LINK_OUT_HOLD_MS, readFrameRecord } from "./frameSource";
+import { checkSheet } from "../theme/sheet";
+import { SHEET_KEY, _resetThemeStoreForTest, _takeThemeRowsForTest, sheetRunsNow } from "../theme/store";
 import { saveVault } from "../vault/store";
 import { dropAllKept } from "../vault/readCache";
 
@@ -34,7 +37,7 @@ let rafs = new Map<number, FrameRequestCallback>();
 let next = 1;
 beforeEach(() => {
   gate.mode = "sealed";
-  localStorage.clear(); dropAllKept();
+  localStorage.clear(); dropAllKept(); _resetThemeStoreForTest();
   vi.stubGlobal("fetch", vi.fn(answer));
   saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "tok", scope: "vault:home:read vault:home:write", addedAt: "2026-12-01T00:00:00Z" });
   now = 1000; rafs = new Map(); next = 1;
@@ -135,6 +138,41 @@ describe("Preview on the frame's card", () => {
     expect(view.getByRole("region", { name: /asks to run/ })).toBeTruthy();
     expect(view.container.textContent).toContain("The preview stopped: boom");
     expect(JSON.parse(localStorage.getItem(FRAMES_KEY) ?? "{}").failed).toBeUndefined();
+  });
+
+  it("toggles frame-preview-showing on the root element on enter, exit and unmount without touching update-showing", async () => {
+    expect(document.documentElement.classList.contains("frame-preview-showing")).toBe(false);
+    const view = await showCard();
+    expect(document.documentElement.classList.contains("frame-preview-showing")).toBe(false);
+    await startPreview(view);
+    expect(document.documentElement.classList.contains("frame-preview-showing")).toBe(true);
+    expect(document.documentElement.classList.contains("update-showing")).toBe(false);
+    await act(async () => { view.getByRole("button", { name: "Back to its card" }).click(); });
+    expect(document.documentElement.classList.contains("frame-preview-showing")).toBe(false);
+    // unmount while previewing clears the class too
+    await startPreview(view);
+    expect(document.documentElement.classList.contains("frame-preview-showing")).toBe(true);
+    view.unmount();
+    expect(document.documentElement.classList.contains("frame-preview-showing")).toBe(false);
+  });
+
+  it("previewing an unapproved frame never marks a kept stylesheet as starting (so a hung preview never blames the stylesheet)", async () => {
+    const css = ".pa-card { border-radius: 4px; }";
+    const checked = checkSheet(css);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    localStorage.setItem(SHEET_KEY, JSON.stringify({ kept: { vault: "home", hash: checked.hash, raw: { look: "paper" }, source: css } }));
+    const view = await showCard();
+    await startPreview(view);
+    // the theme note (with the kept sheet) is read while the preview shows: every change marks what frames on screen run
+    act(() => { _takeThemeRowsForTest("home", [{ id: "t1", path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "paper" } }, content: "```css\n" + css + "\n```\n", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" } as never]); });
+    expect(sheetRunsNow()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeUndefined();
+    // whereas a non-preview visible FrameHost does mark starting, and clears it on unmount
+    const live = render(<MemoryRouter><FrameHost js="" from="built-in" onFailed={() => {}} shown /></MemoryRouter>);
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBe(checked.hash);
+    live.unmount();
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).starting).toBeUndefined();
   });
 
   it("where frames run approved code only: no Preview, and one under way ends", async () => {
