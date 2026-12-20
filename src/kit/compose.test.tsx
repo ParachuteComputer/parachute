@@ -166,6 +166,11 @@ describe("Section, Lead, Callout, Facts", () => {
     expect(container.querySelector(".pa-lead-value")?.textContent).toBe("$1,204");
     expect(css).toMatch(/\.pa-lead \.pa-lead-value \{[^}]*var\(--fs-display\)[^}]*var\(--display/);
     expect(css).toMatch(/:root\[data-daylight="true"\] \.pa-lead \{ background: var\(--surface\); border: 2px solid var\(--ink\); \}/);
+    // plain: no surface; any tone, the accent's too, is an edge at its start
+    cleanup();
+    const { container: plain } = render(<Lead plain tone="accent" title="Done" value="4 of 7" />);
+    expect(plain.querySelector("section")!.className).toBe("pa-lead pa-lead-accent pa-lead-plain");
+    expect(css).toMatch(/\.pa-lead-plain\.pa-lead-accent \{ --pa-edge: var\(--accent-solid\); \}/);
   });
   it("a Callout is a note with its tone's icon, and one action", () => {
     const go = vi.fn();

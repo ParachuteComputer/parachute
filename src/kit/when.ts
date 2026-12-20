@@ -120,6 +120,9 @@ function month(t: Moment, now = new Date()): string {
   return f(d.getFullYear() === now.getFullYear() ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
 }
 
+/** "Nov 17, 2025": the month, day and year, short (a chart's axis over more than a year; not a member of `when`). */
+export function mdy(t: Moment): string { const d = parse(t); return d ? f({ month: "short", day: "numeric", year: "numeric" }).format(d) : ""; }
+
 /** "Nov" ("N" `narrow`): the month alone, short, in any year: an axis, a strip of months (level 25). */
 function monthShort(t: Moment, form: "short" | "narrow" = "short"): string {
   const d = parse(t);

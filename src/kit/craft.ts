@@ -72,8 +72,7 @@ export function craft(src: string, kind: "tsx" | "jsx" | "html" = "tsx"): CraftN
     const key = inside ? inside.from : -1;
     screens.set(key, [...(screens.get(key) ?? []), at]);
   }
-  for (const [where, at] of [...screens].sort((a, b) => a[1][1] - b[1][1])) {
-    if (at.length < 2) continue;
+  for (const [where, at] of [...screens].filter(([, at]) => at.length > 1).sort((a, b) => a[1][1] - b[1][1])) {
     const drawer = where >= 0 ? " in one Drawer" : "";
     notes.push({ rule: "primary", line: lineAt(code, at[1]), what: `${at.length} primary buttons${drawer}`, try: "one primary for the next thing to do; the rest plain or quiet (a Drawer's own is its screen's one)" });
   }

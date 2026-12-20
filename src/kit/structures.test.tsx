@@ -103,6 +103,24 @@ describe("Trend", () => {
     expect(told.querySelectorAll(".pa-trend-tick-mid")).toHaveLength(0);
   });
 
+  it("draws a series of tone neutral in the muted ink, as every part does, not its place's colour", () => {
+    const { container } = render(<Trend label="Steps" series={[{ name: "This year", points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }, { name: "Last year", tone: "neutral", points: [{ x: 1, y: 2 }, { x: 2, y: 1 }] }]} />);
+    expect(container.querySelectorAll(".pa-trend-series")[1].classList.contains("pa-trend-neutral")).toBe(true);
+    expect(container.querySelectorAll(".pa-trend-series")[0].classList.contains("pa-trend-neutral")).toBe(false);
+    expect(css).toMatch(/\.pa-trend-s\.pa-trend-neutral \{ --pa-mark: var\(--ink-muted\); \}/);
+  });
+
+  it("writes the year under a line of dates over more than one year; one x alone is centred on its point", () => {
+    const { container } = render(<Trend label="Two years" series={[{ name: "Rain", points: [{ x: "2024-01-01", y: 1 }, { x: "2025-01-01", y: 2 }, { x: "2026-01-01", y: 3 }] }]} />);
+    const ticks = [...container.querySelectorAll(".pa-trend-tick")].map((t) => t.textContent);
+    expect(ticks).toHaveLength(3);
+    expect(ticks[0]).toMatch(/2024/);
+    expect(ticks[2]).toMatch(/2026/);
+    cleanup();
+    const { container: one } = render(<Trend label="One" series={[{ name: "A", points: [{ x: "Mon", y: 1 }] }]} />);
+    expect(one.querySelector<HTMLElement>(".pa-trend-tick")!.dataset.end).toBeUndefined();
+  });
+
   it("puts numbers on a scale: x in order whatever order the points came in", () => {
     const { container } = render(<Trend label="By year" series={[{ name: "Rain", points: [{ x: 2025, y: 3 }, { x: 2023, y: 1 }, { x: 2024, y: 2 }] }]} />);
     expect([...container.querySelectorAll(".pa-trend-x [data-end]")].map((s) => s.textContent)).toEqual(["2023", "2025"]);

@@ -12,7 +12,7 @@
 //          screen reads every one; a few x written under it (`formatX`), the lowest and highest y beside it
 import { useId, type ReactNode } from "react";
 import type { Tone } from "./parts-v2";
-import { when } from "./when";
+import { mdy, when } from "./when";
 import "./parts.css";
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
@@ -138,7 +138,7 @@ const SHAPE = ["circle", "square", "diamond", "triangle"] as const;
 /** The least room between two series' names at the line's end, as a share of the plot's height. */
 const NAME_GAP = 12;
 /** A series' classes: its place (its colour, dash and mark) and its `tone`'s colour, if it has one. */
-const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "neutral" && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
+const seriesCls = (base: string, i: number, tone?: Tone) => `${base} pa-trend-s pa-trend-s${i}${tone && tone !== "accent" ? ` pa-trend-${tone}` : ""}`;
 
 /** The x to write under a plot: up to five, at even places across it (the x drawn nearest each), the first and last
  *  always, none twice. The middle one (of five) and the ends stay on a phone; the other two are `mid`, for wider. */
@@ -286,7 +286,9 @@ export function Trend({ series, label, area, format, formatX, table, target, ord
   const has = ys.length > 0;
   const longest = Math.max(4, ...lines.map((s) => Math.min(16, s.name.length)));
   // an x as words: the author's, else a date as "Nov 17", else itself
-  const xName = (x: string | number) => (formatX ? formatX(x) : dated ? when.md(x) : String(x));
+  // (with the year when the line runs over more than one: "Jan 1" twice would say nothing)
+  const years = dated && new Set(xs.map((x) => String(x).slice(0, 4))).size > 1;
+  const xName = (x: string | number) => (formatX ? formatX(x) : dated ? (years ? mdy(x) : when.md(x)) : String(x));
   // the x written under the plot: up to five, evenly spaced (the x nearest each even place), the first and last always
   const ticks = xTicks(xs, xAt);
   // each series' point at an x, for the table (the first, where a series gives an x twice)
@@ -330,7 +332,7 @@ export function Trend({ series, label, area, format, formatX, table, target, ord
         </div>
         <div className="pa-trend-x" aria-hidden="true">
           {ticks.map((t, k) => (
-            <span key={k} className={t.mid ? "pa-trend-tick pa-trend-tick-mid" : "pa-trend-tick"} data-end={k === 0 ? "first" : k === ticks.length - 1 ? "last" : undefined}
+            <span key={k} className={t.mid ? "pa-trend-tick pa-trend-tick-mid" : "pa-trend-tick"} data-end={ticks.length < 2 ? undefined : k === 0 ? "first" : k === ticks.length - 1 ? "last" : undefined}
               style={{ left: `${t.at}%`, ["--pa-trend-ticks" as string]: ticks.length }}>{xName(t.x)}</span>
           ))}
         </div>

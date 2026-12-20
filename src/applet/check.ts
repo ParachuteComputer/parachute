@@ -5,7 +5,7 @@
 import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.ts";
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, stringsAfter } from "./imports.ts";
-import { MEMBER_LEVEL, PART_LEVEL, PART_NAMES } from "./kits/partLevel.ts";
+import { BARE_CALL_LEVEL, MEMBER_LEVEL, PART_LEVEL, PART_NAMES } from "./kits/partLevel.ts";
 import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, ROOM_ADMIN_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { ROOM_ADMIN_KINDS } from "./services.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
@@ -213,6 +213,11 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
           // taken apart (`const { until } = when`, `{ until: u }`), unless it has a default of its own
           || new RegExp(`\\{([^{}]*,)?\\s*${member}\\b(?!\\s*(:\\s*[\\w$]+\\s*)?=(?!=))[^{}]*\\}\\s*(:\\s*[^=;{}(),]+)?=\\s*${a}(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[|\\())`).test(clean);
         if (called) warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields, or fall back: \`${as}.${member}?.(…) ?? …\``);
+      }
+      // a member called bare where that is newer (`when.stamp()` is now from 25; an older app answers "")
+      for (const [member, lvl] of Object.entries(BARE_CALL_LEVEL[part] ?? {})) {
+        if (lvl > needs && new RegExp(`(^|[^\\w$.])${escapeRe(as)}\\s*\\??\\.\\s*${member}\\s*(\\?\\.\\s*)?\\(\\s*\\)`).test(clean))
+          warnings.push(`"${part}.${member}()" with nothing given is now from app level ${lvl} (record needs ${needs}; an older app answers ""): give the moment (\`${as}.${member}(Date.now())\`), or add "needs": ${lvl} in fields`);
       }
     }
 

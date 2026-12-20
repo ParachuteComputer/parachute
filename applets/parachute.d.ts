@@ -874,7 +874,7 @@ declare module "parachute" {
     short(t: unknown, now?: Date): string;
     full(t: unknown, now?: Date): string;
     ago(t: unknown, now?: Date): string;
-    /** "2026-11-17 09-41", a moment in a note's name; now when no moment is given, "" for one given that isn't a moment (a field not there). */
+    /** "2026-11-17 09-41", a moment in a note's name; now when no moment is given (level 25: an older app answers ""), "" for one given that isn't a moment (a field not there). */
     stamp(t?: unknown): string;
     path(t: unknown, seconds?: boolean): string;
     /** The local day as `YYYY-MM-DD` (today when no moment is given), never the UTC one. */

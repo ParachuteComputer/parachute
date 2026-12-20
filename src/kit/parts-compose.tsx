@@ -48,7 +48,7 @@ export function Section({ title, note, aside, display, children }: { title: Reac
  *  surface, on the page itself with a rule under it (a `tone` is then an edge at its start). One per screen. */
 export function Lead({ kicker, title, value, note, tone, media, actions, plain }: { kicker?: ReactNode; title: ReactNode; value?: ReactNode; note?: ReactNode; tone?: Tone; media?: ReactNode; actions?: ReactNode; plain?: boolean }) {
   const id = useId();
-  const cls = ["pa-lead", tone && tone !== "accent" && `pa-lead-${tone}`, has(media) && "pa-lead-has-media", plain && "pa-lead-plain"].filter(Boolean).join(" ");
+  const cls = ["pa-lead", tone && (tone !== "accent" || plain) && `pa-lead-${tone}`, has(media) && "pa-lead-has-media", plain && "pa-lead-plain"].filter(Boolean).join(" ");
   // (with media: the rows the media stands beside, the kicker, the title and the figure that are there)
   const head = 1 + (has(kicker) ? 1 : 0) + (has(value) ? 1 : 0);
   return (

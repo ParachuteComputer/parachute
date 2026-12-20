@@ -82,7 +82,8 @@
 /* the rules between rows are one weight and start at one x: in a list with marks the first starts where the rest do,
    at the words; in Daylight every rule is 1px of ink (a 1.5px rule was drawn 1px or 2px by where the row fell) */
 .pa-list.pa-has-marks ul { border-top: 0; }
-.pa-list.pa-has-marks ul::before { content: ""; display: block; height: var(--pa-rule, var(--divider-w)); margin-left: calc(var(--pa-row-pad-x, 0px) + 50px); background: var(--line); }
+.pa-list.pa-has-marks ul::before { content: ""; display: block; height: var(--pa-rule, var(--divider-w)); background: var(--line); }
+@supports selector(:has(a)) { .pa-list.pa-has-marks ul:has(> li:first-child .pa-row-mark)::before { margin-left: calc(var(--pa-row-pad-x, 0px) + 50px); } }
 :root[data-daylight="true"] .pa-list { --pa-rule: 1px; }
 /* an unrendered row is guessed a little taller than a row with a meta line (about 3.9em): a guess under the real height
    leaves a scroll to the end short of it, one over is clamped by the browser */
@@ -737,14 +738,15 @@ select.pa-finput { appearance: auto; }
 :root[data-daylight="true"] .pa-lead .pa-lead-kicker { color: var(--ink); }
 /* plain: no surface, on the page with a rule under it; a tone is an edge at its start (in Daylight, the rule alone) */
 .pa-lead.pa-lead-plain { --pa-edge: transparent; padding: 0 0 var(--s5, 24px); border: 0; border-bottom: var(--divider-w) solid var(--line); border-radius: 0; background: none; }
-.pa-lead.pa-lead-plain:is(.pa-lead-success, .pa-lead-warning, .pa-lead-danger, .pa-lead-info, .pa-lead-neutral) { padding-inline-start: var(--s4, 16px); border-inline-start: 3px solid var(--pa-edge); }
+.pa-lead.pa-lead-plain:is(.pa-lead-accent, .pa-lead-success, .pa-lead-warning, .pa-lead-danger, .pa-lead-info, .pa-lead-neutral) { padding-inline-start: var(--s4, 16px); border-inline-start: 3px solid var(--pa-edge); }
+.pa-lead-plain.pa-lead-accent { --pa-edge: var(--accent-solid); }
 .pa-lead-plain.pa-lead-success { --pa-edge: var(--success, var(--pa-success)); }
 .pa-lead-plain.pa-lead-warning { --pa-edge: var(--warning, var(--pa-warning)); }
 .pa-lead-plain.pa-lead-danger { --pa-edge: var(--danger); }
 .pa-lead-plain.pa-lead-info { --pa-edge: var(--info, var(--pa-info)); }
 .pa-lead-plain.pa-lead-neutral { --pa-edge: var(--line-strong); }
 :root[data-daylight="true"] .pa-lead.pa-lead-plain { --pa-edge: var(--ink); background: none; border: 0; border-bottom: 2px solid var(--ink); }
-:root[data-daylight="true"] .pa-lead.pa-lead-plain:is(.pa-lead-success, .pa-lead-warning, .pa-lead-danger, .pa-lead-info, .pa-lead-neutral) { border-inline-start: 3px solid var(--ink); }
+:root[data-daylight="true"] .pa-lead.pa-lead-plain:is(.pa-lead-accent, .pa-lead-success, .pa-lead-warning, .pa-lead-danger, .pa-lead-info, .pa-lead-neutral) { border-inline-start: 3px solid var(--ink); }
 
 /* Callout: something to know or to do, in the flow of the page */
 .pa-callout { --pa-edge: var(--info, var(--pa-info)); --pa-wash: var(--info-fill, var(--pa-info-fill));
@@ -938,11 +940,13 @@ select.pa-finput { appearance: auto; }
    the ends and the middle only */
 .pa-trend-x { grid-column: 2; grid-row: 2; position: relative; height: calc(var(--fs-label) * 1.2); min-width: 0;
   font: 500 var(--fs-label)/1.2 var(--sans); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-.pa-trend-tick { position: absolute; top: 0; max-width: calc(100% / max(2, var(--pa-trend-ticks, 2) - 1) - 6px); transform: translateX(-50%);
+/* (each at most the room to its neighbours: a slot apart, centred; an end, which runs one way, half a slot) */
+.pa-trend-x { --pa-trend-slot: calc(100% / max(1, var(--pa-trend-ticks, 2) - 1)); }
+.pa-trend-tick { position: absolute; top: 0; max-width: calc(var(--pa-trend-slot) - 8px); transform: translateX(-50%);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pa-trend-tick[data-end="first"] { transform: none; }
-.pa-trend-tick[data-end="last"] { transform: translateX(-100%); }
-@media (max-width: 639px) { .pa-trend-tick-mid { display: none; } .pa-trend-tick { max-width: calc(50% - 6px); } }
+.pa-trend-tick[data-end="first"] { max-width: calc(var(--pa-trend-slot) / 2 - 4px); transform: none; }
+.pa-trend-tick[data-end="last"] { max-width: calc(var(--pa-trend-slot) / 2 - 4px); transform: translateX(-100%); }
+@media (max-width: 639px) { .pa-trend-tick-mid { display: none; } .pa-trend-x { --pa-trend-slot: 50%; } }
 .pa-trend .pa-trend-none { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink-muted); }
 :root[data-daylight="true"] .pa-trend-s { --pa-mark: var(--ink); }
 :root[data-daylight="true"] .pa-trend-fill { display: none; }

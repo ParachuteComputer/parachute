@@ -40,5 +40,8 @@ export const PART_LEVEL = {
 /** A kit call's members newer than the call itself: `when` is level 1, `when.until` came at 24. A call of one is a
  *  call of a function an older app doesn't have, so it stops the applet there (scripts/check-applet.ts asks for `needs`). */
 export const MEMBER_LEVEL: Readonly<Record<string, Readonly<Record<string, number>>>> = { when: { md: 24, month: 24, until: 24, duration: 24, monthShort: 25, weekday: 25 } };
+/** A kit call's member called with no arguments, where that is newer than the member: `when.stamp()` is now from 25
+ *  (an older app answers ""), so check-applet asks for `needs` or a moment given. */
+export const BARE_CALL_LEVEL: Readonly<Record<string, Readonly<Record<string, number>>>> = { when: { stamp: 25 } };
 export type PartName = keyof typeof PART_LEVEL;
 export const PART_NAMES = Object.keys(PART_LEVEL) as PartName[];

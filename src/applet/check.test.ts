@@ -179,6 +179,15 @@ describe("checkAppletRecord", () => {
     expect(await at("w.short(due)")).toEqual([]);
   });
 
+  it("warns for when.stamp() with nothing given below level 25 (it is now from 25; an older app answers \"\"), not for a moment given", async () => {
+    const body = (call: string) => `import { Page, when } from "parachute";\nexport default function Demo({ due }) { return <Page title={${call}} />; }\n`;
+    const at = async (call: string, needs?: number) => (await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, ...(needs ? { needs } : {}) }, body: body(call) })).warnings;
+    expect((await at("when.stamp()", 24)).some((x) => x.startsWith('"when.stamp()" with nothing given is now from app level 25 (record needs 24'))).toBe(true);
+    expect((await at("when.stamp( )")).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    expect(await at("when.stamp(due)", 24)).toEqual([]);
+    expect(await at("when.stamp()", 25)).toEqual([]);
+  });
+
   it("an applet that imports yaml, itself or in a file of its own, needs level 16: an older app has no yaml", async () => {
     const body = `import { parse } from "yaml";\nexport default function Demo() { return <pre>{JSON.stringify(parse("a: 1"))}</pre>; }\n`;
     const bare = await checkAppletRecord({ ...VALID, body });

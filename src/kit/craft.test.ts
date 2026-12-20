@@ -41,6 +41,11 @@ describe("craft notes", () => {
     const two = craft(`${page}\n${drawer(`<Button kind="primary">Save</Button>\n<Button kind="primary">Also</Button>`)}`);
     expect(two.map((n) => [n.rule, n.line, n.what])).toEqual([["primary", 5, "2 primary buttons in one Drawer"]]);
     expect(rules(`${page}\n<Button kind="primary">Again</Button>\n${drawer(`<Button kind="primary">Save</Button>`)}`)).toEqual(["primary"]);
+    // several notes come in line order, whichever screens hold one primary each
+    const lines = craft([`<Button kind="primary">A</Button>`, `<Button kind="primary">B</Button>`, drawer(`<Button kind="primary">C</Button>`),
+      drawer(`<Button kind="primary">D</Button>\n<Button kind="primary">E</Button>`)].join("\n")).map((n) => n.line);
+    expect(lines).toEqual([...lines].sort((a, b) => a - b));
+    expect(lines).toHaveLength(2);
   });
 
   it("see a Card in a Card, not a Card after a self-closed one", () => {
