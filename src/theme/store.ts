@@ -493,7 +493,8 @@ function bump() {
  *  when no frame draws it any more the mark goes, unproven, and the next frame marks it again; so quitting from a list
  *  or Settings never reads as a stop, and a gap (a frame read again, a card, a load) never switches the guard off.
  *  Unlike a frame, a sheet is then proven, and not marked again, once a session with it drawn is seen through: the app
- *  went to the background or closed with it showing. */
+ *  went to the background with it showing, or the page was told it closed (`pagehide`; a computer's window may close
+ *  telling the page nothing, and then the next start asks). */
 let sheetFramesShowing = 0;
 /** A frame that draws the stylesheet is on screen. Returns its leaving. */
 export function sheetFrameShown(): () => void {
