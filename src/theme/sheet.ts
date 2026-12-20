@@ -14,8 +14,9 @@
 //      decoded (`@\69mport` is `@import`).
 //   4. A declaration, rule or at-rule holding a URL in any form is cut: `url()` (but a still `data:` image), `src()`,
 //      `image()`, `image-set()`, `-webkit-image-set()`, `element()`, `expression()`, `attr(… url)`; so are `behavior`
-//      and `-moz-binding`. Still means JPEG, PNG with no `acTL`, WebP with no animation, or SVG with no animation, style,
-//      script, foreign object or image of its own: read from the bytes, not the type the URL claims.
+//      and `-moz-binding`. Still means JPEG, PNG with no `acTL`, WebP with no animation, or plain SVG (no animation,
+//      style, script, filters, href/url, entities, processing instructions, foreign object or image of its own): both
+//      the declared MIME type and the bytes must match.
 //   5. What is left is written out again from the tokens (never the source text), strings and names re-escaped, `<` in a
 //      string written `\3c `, so nothing closes the `<style>` it goes in.
 //   6. It is wrapped in `@layer parachute.theme { … }`. Its name is the SHA-256 of the joined source, so a stricter
@@ -25,7 +26,7 @@
 
 /** The largest sheet taken, in bytes of UTF-8, after the fenced blocks are joined. */
 export const SHEET_MAX_BYTES = 64 * 1024;
-/** The most rules taken (every rule and at-rule with a block, nested ones and keyframes' steps included). */
+/** The most rules taken (every rule and at-rule, block-less statements, nested ones and keyframes' steps included). */
 export const SHEET_MAX_RULES = 2000;
 /** The cascade layer a sheet runs in (frameCss.ts LAYERS puts it last, so it wins over the kit and the frame's screens). */
 export const SHEET_LAYER = "parachute.theme";
@@ -339,17 +340,26 @@ function treeOf(toks: Tok[]): Node[] {
 
 const lower = (s: string) => s.toLowerCase();
 
-/** A still image in a `data:` URL, read from its bytes: JPEG; PNG with no `acTL`; WebP with no animation; plain SVG. */
+/** A still image in a `data:` URL, binding its declared MIME type to its bytes: JPEG; PNG with no `acTL`; WebP with no
+ *  animation; plain UTF-8/ASCII SVG. */
 export function isStillDataImage(url: string): boolean {
   const m = /^\s*data:([^,]*),([\s\S]*)$/i.exec(url);
   if (!m) return false;
-  const base64 = /;\s*base64\s*$/i.test(m[1]);
+  const parts = m[1].split(";").map((p) => p.trim()).filter(Boolean);
+  const mime = (parts[0] ?? "").toLowerCase();
+  const params = parts.slice(1);
+  const base64 = params.length > 0 && /^base64$/i.test(params[params.length - 1]);
+  const meta = base64 ? params.slice(0, -1) : params;
+  // any explicit charset parameter must be UTF-8 or US-ASCII (rejects utf-7, utf-16, iso-8859-1, etc.)
+  for (const p of meta) {
+    if (/^charset\s*=/i.test(p) && !/^charset\s*=\s*["']?(?:utf-?8|us-ascii)["']?$/i.test(p)) return false;
+  }
   let bytes: Uint8Array;
   try { bytes = base64 ? fromBase64(m[2]) : fromPercent(m[2]); } catch { return false; }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
-  if (bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((b, k) => bytes[k] === b)) return stillPng(bytes);
-  if (bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return stillWebp(bytes);
-  if (/^image\/svg\+xml\s*(;|$)/i.test(m[1].trim())) return stillSvg(bytes);
+  if (mime === "image/jpeg") return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === "image/png") return bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((b, k) => bytes[k] === b) && stillPng(bytes);
+  if (mime === "image/webp") return bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP" && stillWebp(bytes);
+  if (mime === "image/svg+xml") return stillSvg(bytes);
   return false;
 }
 
@@ -405,14 +415,25 @@ function stillSvg(b: Uint8Array): boolean {
   // UTF-8 or ASCII only: a NUL (UTF-16) or a byte-order mark other than UTF-8's could hide a tag from this reading
   if (b.includes(0) || (b[0] === 0xfe && b[1] === 0xff) || (b[0] === 0xff && b[1] === 0xfe)) return false;
   const text = new TextDecoder("utf-8", { fatal: false }).decode(b);
-  const decl = /^﻿?\s*<\?xml[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(text);
-  if (decl && !/^(utf-?8|us-ascii)$/i.test(decl[1])) return false;
-  if (!/<(?:[\w.-]+:)?svg[\s>/]/i.test(text)) return false;
-  // what moves, runs, styles or loads: SMIL, <style>, <script>, HTML inside, images inside (an animated GIF within)
-  if (/<(?:[\w.-]+:)?(?:animate[\w-]*|set|discard|style|script|foreignobject|image|feimage|handler|listener)(?=[\s/>])/i.test(text)) return false;
-  if (/\son[a-z]+\s*=/i.test(text)) return false;
-  // a CSS animation in a style attribute, or an entity that could spell a tag: not a plain picture
-  if (/animation|transition|<!entity|<!doctype/i.test(text)) return false;
+  // reject xml-stylesheet, numeric/hex entity tricks, and any processing instruction other than one leading <?xml ...?>
+  if (/<\?xml-stylesheet/i.test(text) || /&#/.test(text)) return false;
+  let rest = text;
+  const lead = /^\ufeff?\s*(<\?xml\s[^>]*\?>)/i.exec(text);
+  if (lead) {
+    const encs = [...lead[1].matchAll(/encoding\s*=\s*["']([^"']+)["']/gi)];
+    if (/encoding\s*=/i.test(lead[1]) && (encs.length === 0 || encs.some((e) => !/^(utf-?8|us-ascii)$/i.test(e[1])))) return false;
+    rest = text.slice(lead[0].length);
+  }
+  if (/<\?/.test(rest)) return false;
+  if (!/<(?:[\w.-]+:)?svg[\s>/]/i.test(rest)) return false;
+  // what moves, runs, styles, filters or loads: SMIL, <style>, <script>, <filter>/<fe*>, HTML inside, images inside
+  if (/<(?:[\w.-]+:)?(?:animate[\w-]*|set|discard|style|script|foreignobject|image|filter|fe[a-z][\w-]*|handler|listener)(?=[\s/>])/i.test(rest)) return false;
+  if (/[\s/"']on[a-z]+\s*=/i.test(rest)) return false;
+  if (/[\s/"']style\s*=/i.test(rest)) return false;
+  if (/[\s/"'](?:[\w.-]+:)?href\s*=/i.test(rest)) return false;
+  if (/url\s*\(/i.test(rest)) return false;
+  // a CSS animation or an entity/doctype declaration: not a plain picture
+  if (/animation|transition|<!entity|<!doctype/i.test(rest)) return false;
   return true;
 }
 
@@ -536,8 +557,8 @@ function walk(nodes: Node[], w: Walk): string {
       const nm = lower(x.v);
       const prelude = item.slice(1);
       if (!AT_OK.has(nm) || holdsUrl(prelude)) { w.cut++; continue; }
+      w.rules++;
       if (block) {
-        w.rules++;
         out.push(`@${serName(x.v, true)}${serNodes(prelude)}{${walk(block.kids, w)}}`);
       } else {
         out.push(`@${serName(x.v, true)}${serNodes(prelude)};`);

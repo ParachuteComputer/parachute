@@ -173,10 +173,44 @@ describe("sheetSourceOf (the fenced css blocks of a note's body)", () => {
 });
 
 describe("isStillDataImage", () => {
-  it("reads the bytes, not the type the URL claims", () => {
-    expect(isStillDataImage("data:image/png;base64,R0lGODlhAAAAAAAAAAAAAAAAAAAAAAAAAAA=")).toBe(false); // a GIF
-    expect(isStillDataImage("data:image/gif;base64,/9j/4AAQSkZJRgAAAAAAAAAAAAD/2Q==")).toBe(true); // a JPEG
+  it("binds each declared MIME type to its own magic bytes and rejects hostile SVG payloads", () => {
+    expect(isStillDataImage("data:image/png;base64,R0lGODlhAAAAAAAAAAAAAAAAAAAAAAAAAAA=")).toBe(false); // a GIF called PNG
+    expect(isStillDataImage("data:image/gif;base64,/9j/4AAQSkZJRgAAAAAAAAAAAAD/2Q==")).toBe(false); // a JPEG called GIF
+    expect(isStillDataImage("data:image/png;base64,/9j/4AAQSkZJRgAAAAAAAAAAAAD/2Q==")).toBe(false); // a JPEG called PNG
+    expect(isStillDataImage("data:image/svg+xml;base64,/9j/PHN2Zw==")).toBe(false); // JPEG magic called SVG
+    expect(isStillDataImage("data:image/jpeg;base64,/9j/4AAQSkZJRgAAAAAAAAAAAAD/2Q==")).toBe(true);
+    expect(isStillDataImage("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E")).toBe(true);
+    expect(isStillDataImage("data:image/svg+xml;charset=utf-7,%3Csvg%3E%3C%2Fsvg%3E")).toBe(false);
     expect(isStillDataImage("https://evil.example/x.png")).toBe(false);
     expect(isStillDataImage("data:image/png;base64,not base64!")).toBe(false);
+  });
+
+  it("cuts all 7 verified SVG bypass probes and <filter>/<fe*> paint bombs, and refuses bare @layer floods", () => {
+    const probes = [
+      `data:image/svg+xml,${encodeURIComponent('<?xml-stylesheet type="text/css" href="https://evil.example/x.css"?><svg></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><rect style="background:url(https://evil.example/x)"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><rect style="background:&#x75;rl(https://evil.example)"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><rect fill="url(https://evil.example/g#x)"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><use href="https://evil.example/s.svg#x"/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><a href="javascript:alert(1)"></a></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><a xlink:href="https://evil.example"></a></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg/onload=alert(1)></svg>')}`,
+      `data:image/svg+xml;charset=utf-7,${encodeURIComponent('<svg></svg>')}`,
+      "data:image/svg+xml;base64,/9j/PHN2Zw==",
+      `data:image/svg+xml,${encodeURIComponent('<!--c--><?xml version="1.0" encoding="ISO-8859-1"?><svg></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><filter id="b"><feGaussianBlur stdDeviation="10000"/></filter><rect/></svg>')}`,
+      `data:image/svg+xml,${encodeURIComponent('<svg><text>&#x75;</text></svg>')}`,
+    ];
+    for (const p of probes) {
+      expect(isStillDataImage(p), p).toBe(false);
+      const r = checkSheet(`a{background:url("${p}");color:red}`);
+      expect(r.ok, p).toBe(true);
+      if (!r.ok) continue;
+      expect(r.cut, p).toBe(1);
+      expect(r.css, p).not.toContain("data:image/svg+xml");
+      expect(r.css, p).toContain("color:red");
+    }
+    const flood = checkSheet("@layer a;".repeat(2001));
+    expect(flood.ok).toBe(false);
   });
 });
