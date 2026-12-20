@@ -375,6 +375,17 @@ async function keepOnce(clientOverride?: LookVaultClient): Promise<void> {
     if (after !== before) saveSheetHere({ ...now, kept, declined, suspect: undo("suspect"), starting });
     throw e;
   }
+  // switching to a look without a stylesheet clears any stale kept sheet for this vault so its hash can't silently re-activate later
+  if (vault && !next.sheet) {
+    const now = sheetHere();
+    if (now.kept?.vault === vault) {
+      saveSheetHere({
+        ...now,
+        kept: undefined,
+        starting: now.starting === now.kept.hash ? undefined : now.starting,
+      });
+    }
+  }
   // a preview started while Keep was writing is the person's newer choice: it stays
   if (preview?.seq === next.seq) preview = null;
   if (next.noteId) dismissOfferedLook(next.noteId);

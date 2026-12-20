@@ -181,6 +181,12 @@ test("hostile: a frame of the person's can set a home only in the bundle record;
     await page.goto("/applets");
     await page.getByRole("button", { name: "Use it" }).click();
     await ui(page).getByRole("button", { name: "Read the news" }).click();
+    // P1-4: a frame from the vault must go through the shell's confirmation sheet before changing the start applet
+    const ask = page.getByRole("dialog", { name: "Change your start applet?" });
+    await expect(ask).toBeVisible();
+    expect((await bundleOf())?.body.start ?? null).toBeNull();
+    await page.waitForTimeout(800);
+    await ask.getByRole("button", { name: "Change" }).click();
     await expect.poll(async () => (await bundleOf())?.body.start).toEqual({ vault: VAULT, applet: "Applets/Cook mode" });
     await start(page);
     await expect(page.getByText("Your settings open Cook mode when the app starts.")).toBeVisible();

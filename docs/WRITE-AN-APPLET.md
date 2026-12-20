@@ -299,7 +299,7 @@ at Applets › Parts for building applets. Reach for the part before writing you
 | show a record's facts, to read | `Facts` (`Fields` is for changing them) |
 | say something to know or to do, in the page | `Callout` |
 | say a number or an amount of money | `num` (`num.count`, `num.percent`, `num.money(x, "EUR")`) |
-| say a date or a time | `when` (`when.short(t)`, `when.day`, `when.time`, `when.weekday`, `when.monthShort`, …): never `Intl`, `toLocale…`, `getHours`, or `getDay` with day names of your own |
+| say a date or a time | `when` (`when.short(t)`, `when.day`, `when.time`, `when.ymd`, `when.weekday`, `when.monthShort`, …): never `Intl`, `toLocale…`, `.getFullYear()`, `.getMonth()`, `.getDate()`, `.getDay()`, `.getHours()`, `.getMinutes()`, `.getSeconds()`, or `.toISOString().slice(…)` (use `when.ymd(t).slice(0, 7)` for `YYYY-MM` buckets) |
 | show rows of things, short or long | `List` (a long one draws only what is on screen; `more` for the next page) |
 | say it is reading, there is nothing yet, or it failed | `Loading`, `Empty`, `Problem` (with Try again) |
 | say what an action did ("Saved", "Not sent: …") | `Said` where the tap was (a setting, a form that stays); `toast` after an action that leaves |

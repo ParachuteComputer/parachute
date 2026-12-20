@@ -125,7 +125,7 @@ declare module "@parachute/frame" {
    *  phone) or the column at the side (960px and wider). Applets, the Inbox and Settings are drawn by the shell beside it. */
   export type BarState = { here: string; layout: "strip" | "column"; places: BarPlace[] };
   /** Inside your `Bar`: the bar's places as they are now (null until the shell has said). A tap on a `<Link to={p.href}>`
-   *  goes there; nothing else a `Bar` asks for is answered. */
+   *  (or `call("nav.go", { to })`) goes there; nothing else a `Bar` asks for is answered. */
   export function useBar(): BarState | null;
 
   // ── the screens the built-in frame is made of ──

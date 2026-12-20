@@ -136,8 +136,11 @@ const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
   // only one the bar shows as New: a frame can't write anything else into the settings note
   notNow: async (vault, noteId) => { if (!newPlaces().some((n) => n.vault === vault && n.noteId === noteId)) throw new Error("not_allowed"); await notNow(vault, noteId); },
   start: async (vault, noteId) => {
+    await confirmed(from, noteId === null
+      ? { title: "Clear your start applet?", body: "Your frame asks to stop opening a start applet automatically.", act: "Clear" }
+      : { title: "Change your start applet?", body: "Your frame asks to change the applet Parachute opens at start.", act: "Change" });
     await startApplet(vault, noteId);
-    if (noteId === null) forgetStart(); else if (from === "built-in") chooseStart(vault, noteId);
+    if (noteId === null) forgetStart(); else if (!asksFirst(from)) chooseStart(vault, noteId);
   },
   groupCreate: async (name, places) => { await confirmed(from, { title: "Create a group?", body: "Your frame asks to create an applet group in your setup.", act: "Create group" }); await createGroup(name, places); },
   groupAdd: async (index, name, vault, noteId) => { await confirmed(from, { title: "Change your groups?", body: "Your frame asks to add an applet to a group in your setup.", act: "Add" }); await addToGroup({ index, name }, vault, noteId); },

@@ -77,13 +77,18 @@ places ([NAVIGATION.md](NAVIGATION.md#a-frames-own-navigation)):
   from 960px. **Applets, the Inbox and Settings stay the app's own**, beside it and outside it; it can't cover, move or
   remove them.
 - `useBar()` gives it what to draw: the places (`href`, `name`, `glyph`, `count`, `current`, and `home` or `fresh`),
-  where you are (`here`), and `layout` (`strip` or `column`). A `<Link to={place.href}>` goes there on a tap. That is
-  all a `Bar` can ask: it reads no vault and writes nothing.
+  where you are (`here`), and `layout` (`strip` or `column`). Navigation on a tap — either `<Link to={p.href}>` or
+  `call("nav.go", { to })` — is the only bridge call answered for a `Bar`: it reads no vault and writes nothing.
 - If it throws, leaves its page, or goes quiet for 10 seconds, the app's own places come back. Settings says what it
   said and offers **Try its navigation again**.
 - The card says **Draws your navigation.** for a frame that has one.
 
-(`Bar` *imported* from `@parachute/frame` is something else: the top bar of a screen, with Back and a title.)
+(`Bar` *imported* from `@parachute/frame` is something else: the top bar of a screen, with Back and a title. When a
+frame both uses that top bar and exports `export function Bar()`, alias the import:
+`import { Bar as ScreenBar } from "@parachute/frame"`.)
+
+Note also that `useTheme()` is **not** exported from `@parachute/frame`: style with CSS custom properties (`var(--ground)`,
+`var(--surface)`, `var(--ink)`, `var(--accent)`, …) and check `still()` when deciding whether to animate.
 
 ## What `@parachute/frame` gives
 

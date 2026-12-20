@@ -563,6 +563,37 @@ describe("the stylesheet on a device (store.ts)", () => {
     expect(writes.find((w) => w.path === "Parachute/Looks/Previous")?.content).not.toContain("```css");
     expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).kept.hash).toBe(sha256Hex(SHEET_B));
   });
+
+  it("switching from a kept stylesheet to a sheet-less bundled Look clears here.kept (and preserves it if write fails)", async () => {
+    device({ raw: PAPER, sheet: SHEET_A });
+    previewNoteSheet();
+    await keepPreview();
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).kept.hash).toBe(sha256Hex(SHEET_A));
+    const theme = noteRow(PAPER, body(SHEET_A));
+    // if keepLookOnClient fails, here.kept stays intact
+    const failing: LookVaultClient = {
+      queryNotes: async () => { throw new Error("offline"); },
+      getNote: async () => null,
+      createNote: async () => { throw new Error("offline"); },
+      updateNote: async () => { throw new Error("offline"); },
+    };
+    startPreview({ name: "Ink", raw: INK, source: "bundled" });
+    await expect(keepPreview(failing)).rejects.toThrow("offline");
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).kept.hash).toBe(sha256Hex(SHEET_A));
+    // once Keep succeeds, here.kept is cleared so an old stylesheet hash can't silently re-activate later
+    const okClient: LookVaultClient = {
+      queryNotes: async ({ tag }) => (tag === THEME_TAG ? [structuredClone(theme)] : []),
+      getNote: async () => null,
+      createNote: async (input) => ({ id: "p1", ...input }) as unknown as Note,
+      updateNote: async (id, input) => ({ ...theme, id, ...input }) as unknown as Note,
+    };
+    await keepPreview(okClient);
+    expect(JSON.parse(localStorage.getItem(SHEET_KEY)!).kept).toBeUndefined();
+    // even if SHEET_A later reappears in Parachute/Theme, it does not silently run
+    _takeThemeRowsForTest("home", [noteRow(PAPER, body(SHEET_A))]);
+    expect(sheetRunsNow()).toBe(false);
+    expect(sheetChoiceNow().ask).toBe("changed");
+  });
 });
 
 describe("keepLookOnClient and the body", () => {
