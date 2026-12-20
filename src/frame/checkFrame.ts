@@ -3,7 +3,7 @@
 // when it reads `Parachute/Frame` (shell/frameSource.ts) and draws its card (shell/FrameCard.tsx); `check-applet --frame`
 // runs them on a file before it goes into a vault (`checkFrameFile`, below). Pure, but for that last one.
 import { codeHash, transpile } from "../applet/code";
-import { compositeHash, fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports } from "../applet/imports";
+import { compositeHash, fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, skipQuoted } from "../applet/imports";
 import { withoutComments } from "../kit/conformance";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { FRAME_IMPORTS } from "../shell/frameDoc";
@@ -43,12 +43,24 @@ const AT_STATEMENT = String.raw`(?:^|[;}\n])[ \t]*`;
 const BARE_IMPORT = new RegExp(String.raw`${AT_STATEMENT}import\s*(["'])([^"'\n]+)\1`, "g");
 const RE_EXPORT = new RegExp(String.raw`${AT_STATEMENT}export\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(["'])([^"'\n]+)\1`, "g");
 // a call in code: after an operator or bracket, or `await` / `return` (in a paragraph's text a word comes before it)
-const CALLED = /(?:^|[=(,:;{}[!&|?+\n]|\b(?:await|return|void|yield))\s*(?:import|require)\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g;
+const CALLED = /(?:^|[=(,:;{}[!&|?+\-*/%<>~^\n]|\b(?:await|return|void|yield|typeof))\s*(?:import|require)\s*\(\s*(["'])([^"'\n]+)\1\s*(?:,[^)]*)?\)/g;
+/** Is this place in `code` inside a string or a template literal (whose words are not code)? */
+function inQuotes(code: string): (at: number) => boolean {
+  const spans: [number, number][] = [], ticks = { open: false };
+  for (let i = 0; i < code.length;) {
+    const c = code.charCodeAt(i);
+    if (c === 34 || c === 39 || c === 96) { const end = skipQuoted(code, i, ticks); spans.push([i, end]); i = Math.max(end, i + 1); continue; }
+    i++;
+  }
+  return (at) => spans.some(([a, b]) => at > a && at < b);
+}
 
 /** Each module a frame's code names (`import … from`, a bare `import "…"`, `export … from`, `import(…)`, `require(…)`). */
 function specifiers(source: string): string[] {
   const clean = withoutComments(source);
-  const found = (re: RegExp) => [...clean.matchAll(re)].map((m) => m[2]);
+  const quoted = inQuotes(clean);
+  // each match whose keyword is in code, not in a string's or a template's words
+  const found = (re: RegExp) => [...clean.matchAll(re)].filter((m) => !quoted(m.index + m[0].search(/import|require|export/))).map((m) => m[2]);
   return [...new Set([...scanImports(clean).map((i) => i.source), ...found(BARE_IMPORT), ...found(RE_EXPORT), ...found(CALLED)])];
 }
 

@@ -25,10 +25,10 @@ const isIdentCode = (c: number) =>
 
 /** Once a backtick never closes (a regex literal's, say), it and every later one count as one character, as the old
  *  regex had it: the code after it is still read, and no later backtick scans to the end again (that would be quadratic). */
-type Ticks = { open: boolean };
+export type Ticks = { open: boolean };
 
 /** Skip a JS string or template literal starting at `start`; returns the index right after its closing quote (or line/input end). */
-function skipQuoted(code: string, start: number, ticks: Ticks): number {
+export function skipQuoted(code: string, start: number, ticks: Ticks): number {
   const n = code.length, q = code.charCodeAt(start);
   let j = start + 1;
   if (q === 96 /* ` */) {

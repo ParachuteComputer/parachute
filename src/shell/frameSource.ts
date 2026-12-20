@@ -42,7 +42,8 @@ export const defaultFrameHash = (): Promise<string> => codeHash("tsx", DEFAULT_F
 
 const storage = () => (typeof localStorage === "undefined" ? null : localStorage);
 function readJson<T>(key: string, fallback: T): T { try { const v: unknown = JSON.parse(storage()?.getItem(key) ?? "null"); return v && typeof v === "object" ? (v as T) : fallback; } catch { return fallback; } }
-const writeJson = (key: string, v: unknown) => { try { storage()?.setItem(key, JSON.stringify(v)); } catch { /* this session only */ } };
+/** Whether it was kept (false: the device's storage full). With no storage at all, nothing lasts past this session. */
+const writeJson = (key: string, v: unknown): boolean => { try { const s = storage(); if (!s) return true; s.setItem(key, JSON.stringify(v)); return true; } catch { return false; } };
 
 /** The home vault, always one that is the person's own (vault/whose.ts): their choice if this device still holds it and
  *  it is theirs, else the first vault they signed in to that is theirs. Someone else's vault is never the home. */
@@ -74,7 +75,7 @@ let state: State = { read: null, reading: false, defaultHash: null, rev: 0, link
 const listeners = new Set<() => void>();
 const set = (p: Partial<State>) => { state = { ...state, ...p, rev: state.rev + 1 }; listeners.forEach((f) => f()); };
 const kept = (): Kept => readJson<Kept>(FRAMES_KEY, {});
-const keep = (k: Kept) => { writeJson(FRAMES_KEY, k); set({}); };
+const keep = (k: Kept): boolean => { const ok = writeJson(FRAMES_KEY, k); set({}); return ok; };
 // a frame still marked as shown when the app starts: the app stopped while it showed (it may have hung the app, or the
 // app was closed in a way that leaves no time to say so). Its card asks before it runs again.
 { const k = kept(); if (k.starting) writeJson(FRAMES_KEY, { ...k, starting: undefined, suspect: k.starting }); }
@@ -149,9 +150,9 @@ async function frameImports(home: VaultRecord, source: string, path: string): Pr
   const { readImports } = await import("../applet/resolveImports");
   const r = await readImports(home, source, path, { fresh: true });
   if (!r.ok) {
-    // the home vault's components couldn't be listed (out of reach, say): no fault of the frame's, so not "bad"; the
-    // read throws, as one of the frame record does, and the copy allowed here runs (readFrameRecord's catch: unreachable)
-    if (importsOf(source).length && (await import("../applet/useComponents")).componentsNow(home.key)?.state === "error") throw new Error("its components couldn't be read");
+    // what it imports couldn't be listed (out of reach, say): no fault of the frame's, so not "bad"; the read throws, as
+    // one of the frame record does, and the copy allowed here runs (readFrameRecord's catch: unreachable)
+    if (r.unreachable) throw new Error(r.error);
     return { ok: false, error: r.error };
   }
   const out: FrameImport[] = [];
@@ -209,7 +210,7 @@ export async function frameCode(c: Choice): Promise<FrameCode | { error: string 
 }
 
 /** The code its card asks about, to run sealed as a preview (FrameArea.tsx): the record as read now, if it is still the
- *  one on the card. Nothing is kept: a preview allows nothing. */
+ *  one on the card. Nothing of it is kept: a preview allows nothing (only that one is on screen: previewShown). */
 export async function previewCode(card: Pick<Card, "vault" | "noteId" | "hash">): Promise<FrameCode | { error: string }> {
   const r = state.read;
   if (r?.state !== "found" || r.vault !== card.vault || r.noteId !== card.noteId || r.hash !== card.hash) return { error: "the frame changed again: look at it once more" };
@@ -222,14 +223,16 @@ export async function previewCode(card: Pick<Card, "vault" | "noteId" | "hash">)
 
 /** What the card shows of a change: its maker's note, the code before (the copy this device allowed of this record) and
  *  now, whether it draws the navigation, and what it imports, with the imports that changed since that copy. */
-export function frameReview(card: Pick<Card, "vault" | "noteId" | "hash">): { note: string | null; before: string | null; after: string; bar: boolean; imports: FrameImport[]; changedImports: string[] } | null {
+export function frameReview(card: Pick<Card, "vault" | "noteId" | "hash">): { note: string | null; before: string | null; after: string; bar: boolean; imports: FrameImport[]; changedImports: string[];
+  /** the copy allowed here has this very code, of this kind, importing the same: what moved its hash is how it is counted */ sameCode: boolean } | null {
   const r = state.read;
   if (r?.state !== "found" || r.vault !== card.vault || r.noteId !== card.noteId || r.hash !== card.hash) return null;
   const a = kept().approved;
   const was = a && a.vault === card.vault && a.noteId === card.noteId ? a : null;
   const imports = r.imports ?? [];
   const changedImports = was ? imports.filter((i) => !was.imports?.some((x) => x.id === i.id && x.hash === i.hash)).map((i) => i.id) : [];
-  return { note: r.note ?? null, before: was ? was.source : null, after: r.source, bar: !!r.bar, imports, changedImports };
+  return { note: r.note ?? null, before: was ? was.source : null, after: r.source, bar: !!r.bar, imports, changedImports,
+    sameCode: !!was && was.source === r.source && was.kind === r.kind && changedImports.length === 0 && (was.imports?.length ?? 0) === imports.length };
 }
 
 /** Allow the record's code as it is now (the card's Use it). Keeps the transpiled copy, and its code, for offline.
@@ -251,9 +254,8 @@ export async function allowFrame(vault: string, noteId: string, hash: string, co
     if (gate() !== g) return { ok: false, error: "how frames run here changed meanwhile: look at it once more" };
   }
   const approved: Approved = { vault, noteId, hash, js: p.compiled.js, t: TRANSPILER, source: r.source, kind: r.kind, mode: g, ...(m.mods.length ? { imports: m.mods } : {}), ...(r.bar ? { bar: true } : {}) };
-  keep({ ...kept(), approved, declined: undefined, failed: undefined, starting: undefined, suspect: undefined, barFailed: undefined });
   // the device's storage full (a frame and all it imports is kept whole, so it runs offline): nothing was kept, so say so
-  if (kept().approved?.hash !== hash) return { ok: false, error: "this device couldn't keep it: its storage is full. Make room, or make the frame smaller" };
+  if (!keep({ ...kept(), approved, declined: undefined, failed: undefined, starting: undefined, suspect: undefined, barFailed: undefined, previewStopped: undefined })) return { ok: false, error: "this device couldn't keep it: its storage is full. Make room, or make the frame smaller" };
   barFailedNow = null;
   failedNow = null;
   return { ok: true };
@@ -265,7 +267,7 @@ export function declineFrame(vault: string, noteId: string, hash: string) {
   keep({ ...k, declined: { vault, noteId, hash }, suspect: undefined, ...(k.approved?.vault === vault ? { approved: undefined } : {}) });
 }
 /** Ask again about the person's frame: forget that they chose the built-in one, or that theirs (or its navigation) stopped. */
-export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined, barFailed: undefined }); }
+export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined, barFailed: undefined, previewStopped: undefined }); }
 /** Try the frame's navigation again (Settings): only that; the frame's own marks stay as they are. */
 export function retryBar() { barFailedNow = null; keep({ ...kept(), barFailed: undefined }); }
 /** A card's Preview is on screen (its code's hash), or no longer (null): kept, so a preview that hangs the app is known
@@ -285,7 +287,7 @@ export function forgetVaultFrame(vault: string) {
     ...(k.approved?.vault === vault ? { approved: undefined } : {}),
     ...(k.declined?.vault === vault ? { declined: undefined } : {}),
   };
-  const empty = !next.approved && !next.declined && !next.failed && !next.starting && !next.suspect && !next.barFailed;
+  const empty = !next.approved && !next.declined && !next.failed && !next.starting && !next.suspect && !next.barFailed && !next.previewing && !next.previewStopped;
   if (empty) {
     storage()?.removeItem(FRAMES_KEY);
     set(state.read?.vault === vault ? { read: null } : {});

@@ -68,7 +68,7 @@ export default function FrameCard({ vault, noteId, path, hash, changed, onPrevie
   const review = frameReview({ vault, noteId, hash });
   // the same code as allowed, asking again only because what it does is counted anew (a frame that already had a `Bar`
   // when the navigation came: its hash now says so, checkFrame.ts frameHash)
-  const sameCode = changed === "code" && !!review && review.before === review.after && review.changedImports.length === 0;
+  const sameCode = changed === "code" && !!review?.sameCode && review.bar;
   const [diffOpen, setDiffOpen] = useState(false);
   // Preview runs code that reads every vault, unapproved: as Use it, it counts only once the card has settled
   const previewPress = useSettledPress(LINK_OUT_HOLD_MS, `preview|${vault}|${noteId}|${hash}|${changed}|${mode}`);

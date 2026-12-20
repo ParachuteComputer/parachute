@@ -131,6 +131,12 @@ describe("a frame's imports are inside its approval", () => {
     full.mockRestore();
     expect(res).toMatchObject({ ok: false, error: expect.stringContaining("storage is full") });
     expect(currentChoice()).toMatchObject({ run: "built-in", why: "ask" });
+    // and allowed again under the same hash (after it stopped, say), a write that doesn't land is said too
+    expect(await allowFrame("home", r.noteId, r.hash)).toEqual({ ok: true });
+    const none = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    const again = await allowFrame("home", r.noteId, r.hash);
+    none.mockRestore();
+    expect(again).toMatchObject({ ok: false, error: expect.stringContaining("storage is full") });
   });
 });
 

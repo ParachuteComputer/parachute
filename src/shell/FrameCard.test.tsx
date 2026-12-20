@@ -99,9 +99,9 @@ describe("the frame's card: what changed, the navigation, and Preview", () => {
   const settle = () => { vi.useFakeTimers(); for (const ms of [16, 16]) act(() => { now += ms; vi.advanceTimersByTime(ms); [...rafs.values()].forEach((cb) => cb(now)); rafs.clear(); }); act(() => { now += LINK_OUT_HOLD_MS + 60; vi.advanceTimersByTime(LINK_OUT_HOLD_MS + 60); }); };
   const tapOn = async (b: Element) => { const h = handlers(b); await act(async () => { h.onPointerDown({ timeStamp: now, isTrusted: true }); h.onClick({ timeStamp: now + 1, isTrusted: true, detail: 1 }); await Promise.resolve(); }); };
   /** The record as the hub has it now, read; and the copy this device allowed before (its code `BEFORE`). */
-  const changedFrame = async (source = AFTER, note: string | null = "Draws the bar as tabs", allowed: { source: string; hash: string } = { source: BEFORE, hash: "tsx:before" }) => {
+  const changedFrame = async (source = AFTER, note: string | null = "Draws the bar as tabs", allowed: { source: string; hash: string; kind?: string } = { source: BEFORE, hash: "tsx:before" }) => {
     notes = [{ id: "f1", path: "Parachute/Frame", extension: "tsx", tags: [FRAME_TAG], content: source, metadata: { frame: {}, ...(note ? { change_note: note } : {}) }, createdAt: "2026-12-19T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" }];
-    localStorage.setItem(FRAMES_KEY, JSON.stringify({ approved: { vault: "home", noteId: "f1", hash: allowed.hash, js: "", t: "t", source: allowed.source, kind: "tsx", mode: "sealed" } }));
+    localStorage.setItem(FRAMES_KEY, JSON.stringify({ approved: { vault: "home", noteId: "f1", hash: allowed.hash, js: "", t: "t", source: allowed.source, kind: allowed.kind ?? "tsx", mode: "sealed" } }));
     await readFrameRecord();
     const r = renderHook(() => useFrameSource()).result.current.read;
     if (r?.state !== "found") throw new Error("not read");
@@ -159,5 +159,15 @@ describe("the frame's card: what changed, the navigation, and Preview", () => {
     expect(container.textContent).not.toContain("Its code changed since you allowed it");
     expect(queryByRole("button", { name: "See code diff" })).toBeNull();
     expect(container.querySelector(".grant-bar-line")?.textContent).toContain(BAR_LINE);
+  });
+
+  it("the same words with another reason for a new hash (another kind, or no Bar) say its code changed", async () => {
+    for (const [source, kind] of [[AFTER, "jsx"], ["export default function Frame() { return <p>hi</p>; }", "tsx"]] as const) {
+      const r = await changedFrame(source, null, { source, hash: "tsx:counted-otherwise", kind });
+      const { container, unmount } = render(<MemoryRouter><FrameCard vault="home" noteId="f1" path="Parachute/Frame" hash={r.hash} changed="code" /></MemoryRouter>);
+      expect(container.textContent, kind).toContain("Its code changed since you allowed it");
+      expect(container.textContent, kind).not.toContain("It draws your navigation now");
+      unmount();
+    }
   });
 });

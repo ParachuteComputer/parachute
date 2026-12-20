@@ -1,6 +1,7 @@
 // Preview on the frame's card (T-1256 Slice 5): where frames run sealed, the code on the card runs before it is signed,
 // under the shell's own `data-safe` line, with every call that moves or writes refused; where they run approved code
-// only, no preview at all. A preview keeps nothing on the device: no approval, no "shown" mark, no failure. Here the
+// only, no preview at all. A preview keeps nothing on the device but that it is on screen (so one that hangs the app
+// isn't offered again): no approval, no "shown" mark, no failure. Here the
 // real frame area, frame store and bridge; the hub is faked at fetch and the self-test's verdict is given. (jsdom runs
 // no script in the frame's iframe: its messages are played to the shell from its window, as a hostile frame's would be.)
 import { act, cleanup, render, within } from "@testing-library/react";
@@ -98,6 +99,10 @@ describe("Preview on the frame's card", () => {
     expect(again.getByRole("region", { name: /asks to run/ })).toBeTruthy();
     expect(again.queryByRole("button", { name: "Preview it first" })).toBeNull();
     expect(again.getByRole("alert").textContent).toContain("isn't offered again for this version");
+    // Settings → Look at my frame again: offered again
+    act(() => { src.askAgain(); });
+    await flush();
+    expect(again.getByRole("button", { name: "Preview it first" })).toBeTruthy();
   });
 
   it("every call in MOVES from the previewed frame is refused, even during a tap", async () => {
