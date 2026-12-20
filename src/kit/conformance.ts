@@ -83,9 +83,9 @@ export const RULES: readonly Rule[] = [
 const BEFORE_REGEX = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "~", "^"]);
 const WORDS_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "yield", "await"]);
 /** The code with its comments blanked (a comment may name what a rule catches), lines kept where they were. Strings,
- *  template text (CSS is in it) and regular expressions stay as they are: a `//` or `/*` inside one isn't a comment;
- *  a template's `${…}` is code, read as code. With `bracketsInLiterals: false`, the brackets and quotes inside each
- *  literal are spaces, so none pairs with the code's own (their words stay). */
+ *  template text (CSS is in it) and regular expressions stay as they are: a `//` or `/*` inside one isn't a comment.
+ *  With `bracketsInLiterals: false` (for compiled code, no JSX in it), a template's `${…}` is read as code and the
+ *  brackets and quotes inside each literal are spaces, so none pairs with the code's own (their words stay). */
 export function withoutComments(src: string, bracketsInLiterals = true): string {
   let out = "", i = 0, prev = "", word = "";
   const n = src.length;
@@ -116,7 +116,19 @@ export function withoutComments(src: string, bracketsInLiterals = true): string 
       while (j < n && src[j] !== c && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1;
       literal(Math.min(n, j + 1)); prev = c; word = ""; continue;
     }
-    if (c === "`") { out += "`"; i++; template(); continue; }
+    if (c === "`" && !bracketsInLiterals) { out += "`"; i++; template(); continue; }
+    if (c === "`") {
+      // (code as written may hold JSX, whose text isn't code: its template's `${…}` is passed over by its braces)
+      let j = i + 1, depth = 0;
+      while (j < n && !(depth === 0 && src[j] === "`")) {
+        if (src[j] === "\\") { j += 2; continue; }
+        if (src[j] === "$" && src[j + 1] === "{") { depth++; j += 2; continue; }
+        if (depth > 0 && src[j] === "{") depth++;
+        else if (depth > 0 && src[j] === "}") depth--;
+        j++;
+      }
+      keep(Math.min(n, j + 1)); prev = "`"; word = ""; continue;
+    }
     if (subs.length && c === "}" && subs[subs.length - 1] === 0) { subs.pop(); out += "}"; i++; template(); continue; }
     if (subs.length && c === "{") subs[subs.length - 1]++;
     else if (subs.length && c === "}") subs[subs.length - 1]--;

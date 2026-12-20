@@ -4,7 +4,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { withoutComments } from "../kit/conformance";
-import { checkAppletRecord, forPatterns, requiresOf, takenApart, type AppletRecordInput } from "./check";
+import { checkAppletRecord, requiresOf, takenApart, type AppletRecordInput } from "./check";
 import { usesNote, usesYaml } from "./code";
 import { filesOf, importsOf, scanImports } from "./imports";
 import { PART_NAMES } from "./kits/modules";
@@ -233,7 +233,7 @@ describe("checkAppletRecord", () => {
     expect(Date.now() - t1).toBeLessThan(3000);
     for (const odd of ["x\\': {} = when ".repeat(13_000), ") = when".repeat(25_000), "({a,".repeat(50_000), "{stamp}: {a} = when\n".repeat(20_000), "{stamp}:" + " ".repeat(80_000) + "x = when", "{".repeat(100_000) + "} = when", "} = when ".repeat(30_000)]) {
       const t0 = Date.now();
-      takenApart(forPatterns(odd, "tsx"), "when");
+      takenApart(withoutComments(odd, false), "when");
       expect(Date.now() - t0, odd.slice(0, 12)).toBeLessThan(500);
     }
     for (const pattern of ["{ a = Math.max(1, 2), stamp }", "{ stamp = () => { return \"\"; } }", "{ stamp, x: { y } }"])
