@@ -1,0 +1,13 @@
+[
+ ["00-title", "Here's the whole customization project, merged into one branch with the friends beta fixes. Every screen you'll see was drawn in real Chromium."],
+ ["01-beta", "First, the beta fixes. In Daylight, the open note's row is now black with white words; before, it vanished. And in an empty vault, the guide link is a full-size tap."],
+ ["02-craft-a", "The kit gained sections, callouts, charts, a board and a month view."],
+ ["02-craft-b", "Five test applets, built from those parts alone, pass every check and save for real, in light, dark and Daylight."],
+ ["03-materials", "A theme can now set depth and texture. Settings always draws in Parachute's own look, and one switch brings the built-in look back to this device."],
+ ["04-looks", "There are five bundled looks. A tap previews one here and saves nothing. Keep makes it yours, and your old look stays as Previous."],
+ ["05-sheet", "A theme can carry its own stylesheet. It never runs until you preview it and tap Keep on that device. It reaches applets, not the app's own screens, and Daylight never gets it."],
+ ["06-frame-a", "Your AI can now rewrite the frame, navigation included. The approval card says so in bold. A hostile bar stays in its own box, and if it stalls, the app's own places come back."],
+ ["06-frame-b", "On a computer, the same bar is a column in the sidebar."],
+ ["07-checks", "It all passes together: types, the build, nearly four thousand unit tests, and the full browser bench, with the new contrast, touch-size and stylesheet checks."],
+ ["08-decisions", "Four decisions wait on you. Should frames get the navigation bar at all? Can the looks ship their own fonts, about one megabyte? Is one Keep per device enough for a stylesheet, or should it ask for unlock? And may a stylesheet hide or relabel an applet's controls?"]
+]
