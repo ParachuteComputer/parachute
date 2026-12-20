@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { withoutComments } from "../kit/conformance";
 import { checkAppletRecord, forPatterns, requiresOf, takenApart, type AppletRecordInput } from "./check";
 import { usesNote, usesYaml } from "./code";
 import { filesOf, importsOf, scanImports } from "./imports";
@@ -177,7 +178,9 @@ describe("checkAppletRecord", () => {
     for (const notTaken of ["const row = due ? { until: 1 } : {}\n let v = w\n return row;", "const use = (o: any) => o; return use({ fmt(x: any, v: { until: any } = w) { return x + v; } });"])
       expect(await at(`(() => { ${notTaken} })()`), notTaken).toEqual([]);
     for (const taken of ["const { until }: { a: any; b: any } | undefined = w as any; return until(due);", "const { until }: Partial<{ a: any; until: any }> = w as any; return until(due);",
-      "const { re = /\"/, until } = w as any; return until(due);", "const { a = `it's`, until } = w as any; return until(due);", "const k = \"a\"; const { [k]: { until } = w } = {} as any; return until(due);"])
+      "const { re = /\"/, until } = w as any; return until(due);", "return `${(() => { const { until } = w as any; return until(due); })()}`;",
+      "const s = `${\"{\"}x`; const { until } = w as any; return s + until(due);", "return (<div><b x={1} /><i r={(({ until } = w as any) => until(due))()} /></div>) as any;",
+      "return (<p>It's {(({ until } = w as any) => until(due))()}</p>) as any;", "const { a = `it's`, until } = w as any; return until(due);", "const k = \"a\"; const { [k]: { until } = w } = {} as any; return until(due);"])
       expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
     for (const taken of ["const { a = \"{\", until } = w as any; return until(due);", "const { sep = \"}\", until } = w as any; return until(due);", "const { until }:\n | any\n | {} = w; return until(due);"])
       expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
@@ -222,6 +225,8 @@ describe("checkAppletRecord", () => {
       expect((await at(`(() => { const { stamp: ${further} } = when as any; const stamp = () => 1; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
     // a broken or odd record (braces and calls never closed, many small patterns, a long run of spaces) is scanned
     // as fast as a plain one
+    // (templates in templates to any depth are read without running out of stack)
+    expect(withoutComments("`${".repeat(100_000), false).length).toBe(300_000);
     // (through the whole check once)
     const t1 = Date.now();
     expect(await at(`(${JSON.stringify("({a,".repeat(25_000) + ") = when".repeat(10_000))}).length`, 24)).toEqual([]);

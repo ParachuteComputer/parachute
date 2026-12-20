@@ -48,15 +48,16 @@ const hasDefault = (js: string) => /\bexports\s*\.\s*default\s*=/.test(js) || /_
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The code as the pattern scan reads it: its types gone (sucrase's own reading, JSX kept), its comments too, and the
- *  brackets and quotes inside its strings, template text and regular expressions spaces. Once types are gone a
- *  `{ … } = when` can only be a pattern taken apart. */
+/** The code as the pattern scan reads it: its types and JSX gone (sucrase's own reading; JSX text is strings), its
+ *  comments too, and the brackets and quotes inside its strings, template text and regular expressions spaces. Once
+ *  types are gone a `{ … } = when` can only be a pattern taken apart. */
 export function forPatterns(body: string, kind: "tsx" | "jsx"): string {
-  let js = body;
   try {
-    js = transform(body, { transforms: kind === "tsx" ? ["typescript", "jsx"] : ["jsx"], jsxRuntime: "preserve", disableESTransforms: true }).code;
-  } catch { /* it doesn't compile (said above): read it as written */ }
-  return withoutComments(js, false);
+    const js = transform(body, { transforms: kind === "tsx" ? ["typescript", "jsx"] : ["jsx"], jsxRuntime: "classic", production: true, disableESTransforms: true }).code;
+    return withoutComments(js, false);
+  } catch {
+    return ""; // it doesn't compile (said above): nothing to read
+  }
 }
 
 /** The keys of every pattern taken apart from `from` in `code` (read by forPatterns): `const { until, stamp: s = f } =
