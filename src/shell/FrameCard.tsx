@@ -61,14 +61,15 @@ export const frameImportLines = (imports: readonly { id: string; name: string }[
   ...imports.filter((i) => !i.id.startsWith("./")).map((i) => `Includes «${i.name}», a component from your main vault: its code runs inside your frame`),
 ];
 
-export default function FrameCard({ vault, noteId, path, hash, changed, onPreview, previewError = null }: { vault: string; noteId: string; path: string; hash: string; changed: "code" | "mode" | "stopped" | null;
+export default function FrameCard({ vault, noteId, path, hash, changed: asked, onPreview, previewError = null }: { vault: string; noteId: string; path: string; hash: string; changed: "code" | "mode" | "stopped" | null;
   /** Preview it first (FrameArea.tsx): offered only where frames run sealed */ onPreview?: () => void; previewError?: string | null }) {
   const mode = useGate();
   useFrameSource();
   const review = frameReview({ vault, noteId, hash });
   // the same code as allowed, asking again only because what it does is counted anew (a frame that already had a `Bar`
   // when the navigation came: its hash now says so, checkFrame.ts frameHash)
-  const sameCode = changed === "code" && !!review?.sameCode && review.bar;
+  const sameCode = asked === "code" && !!review?.sameCode && review.bar;
+  const changed = sameCode ? "navigation" : asked;
   const [diffOpen, setDiffOpen] = useState(false);
   // Preview runs code that reads every vault, unapproved: as Use it, it counts only once the card has settled
   const previewPress = useSettledPress(LINK_OUT_HOLD_MS, `preview|${vault}|${noteId}|${hash}|${changed}|${mode}`);
@@ -92,11 +93,11 @@ export default function FrameCard({ vault, noteId, path, hash, changed, onPrevie
       <Bar title="Your frame" />
       <section className="card grant-card" role="region" aria-label="Your main vault's frame asks to run">
         <header className="grant-head"><span className="grant-glyph" aria-hidden="true">◠</span><h2>{changed === "stopped" ? "Use your frame again?" : changed ? "Your frame changed" : "Your main vault has its own frame"}</h2></header>
-        {changed === "code" && !sameCode && <p className="grant-changed" role="status"><strong>Its code changed since you allowed it. Only the version you allow runs.</strong></p>}
-        {changed === "code" && sameCode && <p className="grant-changed" role="status"><strong>Its code is the one you allowed. It draws your navigation now, so it asks again.</strong></p>}
+        {changed === "code" && <p className="grant-changed" role="status"><strong>Its code changed since you allowed it. Only the version you allow runs.</strong></p>}
         {changed === "stopped" && <p className="grant-changed" role="status"><strong>Parachute stopped while your frame was showing. If it stopped the app, use the built-in frame and change yours.</strong></p>}
         {changed === "mode" && <p className="grant-changed" role="status"><strong>You allowed it when frames here were sealed. This device now runs approved code only, so it asks again.</strong></p>}
-        {review && (review.note || (changed === "code" && review.before !== null && !sameCode)) && <ChangeReview review={{ note: review.note, before: review.before, after: review.after }} codeMoved={changed === "code" && !sameCode} open={diffOpen} onToggle={() => setDiffOpen((o) => !o)} />}
+        {changed === "navigation" && <p className="grant-changed" role="status"><strong>Its code is the one you allowed. It draws your navigation now, so it asks again.</strong></p>}
+        {review && (review.note || (changed === "code" && review.before !== null)) && <ChangeReview review={{ note: review.note, before: review.before, after: review.after }} codeMoved={changed === "code"} open={diffOpen} onToggle={() => setDiffOpen((o) => !o)} />}
         {review && changed === "code" && review.changedImports.length > 0 && <p className="grant-sub quiet">Changed in what it imports: {review.changedImports.map((i) => i.replace(/^\.\//, "")).join(", ")}.</p>}
         <p className="grant-warn" role="note"><strong>{READS_ALL_LINE}</strong> Every vault this device holds, yours and any shared with you, without asking again.</p>
         <p>The note <q data-untrusted="true">{path}</q> in the <strong>{vault}</strong> vault is a frame: the screens around your notes. In place of the built-in one it would:</p>
