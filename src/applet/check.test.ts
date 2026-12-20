@@ -167,7 +167,9 @@ describe("checkAppletRecord", () => {
     expect((await at("(() => { const { \"until\": u } = w; return u(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { \"until\": u = w.short } = w; return u(due); })()")).toEqual([]);
     expect(await at("(() => { const { x: [a, until] } = w as any; return until; })()")).toEqual([]);
-    for (const before of ["a = Math.max(1, 2), ", "a = [], ", "[\"x\" + 1]: v, "])
+    expect(await at("(() => { const { until: { length } = {} } = w as any; return length; })()")).toEqual([]);
+    expect(await at("(() => { const { short }: { short: any; until?: any } = w as any; return short(due); })()")).toEqual([]);
+    for (const before of ["a = Math.max(1, 2), ", "a = [], ", "[\"x\" + 1]: v, ", "a = f({ x: 1 }), ", "[`k${1}`]: v, "])
       expect((await at(`(() => { const { ${before}until } = w as any; return until(due); })()`)).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { \"until-x\": u } = w as any; return u(due); })()")).toEqual([]);
     expect((await at("(() => { const { until } = w ?? {}\n return until(due) })()")).some((x) => x.includes('"when.until"'))).toBe(true);
@@ -202,7 +204,13 @@ describe("checkAppletRecord", () => {
     // (a default doesn't help: every app has stamp, only a bare call of it is new)
     expect((await at("(() => { const { stamp = () => \"\" } = when; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect((await at("(() => { const { stamp } = when.fmt; return stamp(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
-    expect((await at("(() => { const { stamp: { length } } = when as any; const stamp = () => 1; return stamp() + length; })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    expect((await at("(() => { const { stamp: s }: { stamp: () => string } = when; return s(); })()", 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
+    for (const further of ["{ length }", "[first]"])
+      expect((await at(`(() => { const { stamp: ${further} } = when as any; const stamp = () => 1; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
+    // a broken record (braces and calls never closed) is checked as fast as a whole one
+    const t0 = Date.now();
+    await at("0; " + "({a,".repeat(25_000), 24);
+    expect(Date.now() - t0).toBeLessThan(2000);
     for (const pattern of ["{ a = Math.max(1, 2), stamp }", "{ stamp = () => { return \"\"; } }", "{ stamp, x: { y } }"])
       expect((await at(`(() => { const ${pattern} = when as any; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(true);
     expect(await at("when.stamp()", 25)).toEqual([]);

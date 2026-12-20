@@ -203,11 +203,12 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       if (partLvl > needs && !(as !== part && new RegExp(`(^|[^\\w$])${escapeRe(as)}\\s*\\?\\?`).test(clean))) {
         warnings.push(`"${part}" requires app level ${partLvl} (record needs ${needs}): add "needs": ${partLvl} in fields, or alias and fall back with ??`);
       }
-      // (in a pattern taken apart: the keys before one, a bracketed or parenthesised group without braces stepped over
-      //  whole, and the rest of it to its close, one level of braces in it; best effort: braces or a call in a call
-      //  before the key, or a type literal on the pattern, aren't followed. No group crosses a brace, so a scan ends at
-      //  the next one, as before)
-      const keysBefore = String.raw`(?:(?:[^{}[\]()]|\[[^\]{}]*\]|\([^(){}]*\))*,)?`, rest = String.raw`(?:[^{}]|\{[^{}]*\})*\}`;
+      // (in a pattern taken apart, never one after a `:`, a type or a pattern in a pattern: the keys before one, a
+      //  bracketed or parenthesised group stepped over whole, and the rest of it to its close, braces one deep in each;
+      //  best effort: a call in a call before the key, or braces two deep in a type on it, isn't followed. Every brace
+      //  in a match is paired, so a scan of a broken record ends at the next unpaired one, as before)
+      const paired = String.raw`\{[^{}]*\}`, open = String.raw`(?<!:\s*)\{`;
+      const keysBefore = String.raw`(?:(?:[^{}[\]()]|\[(?:[^[\]{}]|${paired})*\]|\((?:[^(){}]|${paired})*\))*,)?`, rest = String.raw`(?:[^{}]|${paired})*\}`;
       // a newer member of an older call (`when.until`): not a prop an older app ignores, a function it doesn't have
       // (one it falls back from, `w.until?.(t) ?? w.short(t)` or `(w.until ?? w.short)(t)`, runs on an older app)
       for (const [member, lvl] of Object.entries(MEMBER_LEVEL[part] ?? {})) {
@@ -216,7 +217,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         const called = new RegExp(`(^|[^\\w$.])${a}\\s*\\??\\.\\s*${member}\\b(?!\\s*(\\?\\.\\s*\\(|\\?\\?))`).test(clean)
           || new RegExp(`(^|[^\\w$.])${a}\\s*(\\?\\.)?\\[\\s*["'\`]${member}["'\`]\\s*\\](?!\\s*(\\?\\.\\s*\\(|\\?\\?))`).test(clean)
           // taken apart (`const { until } = when`, `{ until: u }`), unless it has a default of its own
-          || new RegExp(`\\{${keysBefore}\\s*(["']?)${member}(?![\\w$])\\1(?!\\s*(:\\s*[\\w$]+\\s*)?=(?!=))${rest}\\s*(:\\s*[^=;{}(),]+)?=\\s*${a}(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[|\\())`).test(clean);
+          || new RegExp(`${open}${keysBefore}\\s*(["']?)${member}(?![\\w$])\\1(?!\\s*(:\\s*([\\w$]+|${paired}|\\[[^\\]]*\\])\\s*)?=(?!=))${rest}\\s*(:\\s*(?:[^=;{}(),]|${paired})+)?=\\s*${a}(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[|\\())`).test(clean);
         if (called) warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields, or fall back: \`${as}.${member}?.(…) ?? …\``);
       }
       // a member called bare where that is newer (`when.stamp()` is now from 25; an older app answers "")
@@ -226,7 +227,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         // (best effort, as the member check above: every `{ stamp }` or `{ stamp: s }` taken from it, then a bare call of
         //  that name anywhere; a default doesn't help, as every app has stamp; a `const w = when` alias, a rest, a
         //  computed key, braces two deep or one key taken twice in one pattern isn't followed)
-        const taken = [...clean.matchAll(new RegExp(String.raw`\{${keysBefore}\s*(["']?)${member}(?![\w$])\1(?!\s*:\s*[{[])(?:\s*:\s*([\w$]+))?${rest}\s*(?::\s*[^=;{}(),]+)?=\s*${a}(?![\w$])(?!\s*(\?\.|\.|\[|\())`, "g"))].map((m) => m[2] ?? member);
+        const taken = [...clean.matchAll(new RegExp(String.raw`${open}${keysBefore}\s*(["']?)${member}(?![\w$])\1(?!\s*:\s*[{[])(?:\s*:\s*([\w$]+))?${rest}\s*(?::\s*(?:[^=;{}(),]|${paired})+)?=\s*${a}(?![\w$])(?!\s*(\?\.|\.|\[|\())`, "g"))].map((m) => m[2] ?? member);
         if (new RegExp(String.raw`(^|[^\w$.])${a}\s*\??\.\s*${member}${bare}`).test(clean)
           || new RegExp(String.raw`(^|[^\w$.])${a}\s*(\?\.)?\[\s*["'\`]${member}["'\`]\s*\]${bare}`).test(clean)
           || taken.some((name) => new RegExp(String.raw`(^|[^\w$.])${escapeRe(name)}${bare}`).test(clean)))
