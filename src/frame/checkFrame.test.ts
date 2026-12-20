@@ -30,12 +30,15 @@ describe("the guide's worked frames", () => {
     expect(importProblems(sample, "main")).toEqual([]);
     // a code sample shown in a paragraph is its text
     expect(importProblems('export default function Frame() { return <code>require("fs")</code>; }', "main")).toEqual([]);
+    // JSX that TypeScript would read otherwise (an arrow in a conditional): read as JSX, as it is compiled
+    const jsx = 'const b = 1, c = 2;\nconst a = b ? (c) : d => d;\nconst m = require("fs");\nexport default function Frame() { return <div>{String(a)}</div>; }';
+    expect(importProblems(jsx, "main", "it", "jsx").join("\n")).toContain("«fs»");
     for (const [code, name] of [['import "lodash";', "lodash"], ['export { x } from "lodash";', "lodash"], ['export {\n  a,\n  b,\n} from "left-pad";', "left-pad"],
       ['const fs = require("fs");', "fs"], ['const m = await import("react-dom/server");', "react-dom/server"], ['const load = () => import("https://evil.example/x.js");', "https://evil.example/x.js"],
       ['p.then(() => require("lodash"));', "lodash"], ['const j = import("./data.json", { with: { type: "json" } });', "./data.json"], ['export * as kit from "parachute";', "parachute"],
       // after a regular expression holding a quote, and inside a template's ${…}: code still
       ["const r = /'/; const m = import(\"https://evil.example/x.js\");", "https://evil.example/x.js"], ["const t = `${await import(\"lodash\")}`;", "lodash"],
-      ["const r = /`/; const m = require(\"fs\"); const y = `y`;", "fs"], ['import Clock from "component:clock";\nimport x from "zod";', "zod"]]) {
+      ["const r = /`/; const m = require(\"fs\"); const y = `y`;", "fs"], ["const m = import(`lodash`);", "lodash"], ['import Clock from "component:clock";\nimport x from "zod";', "zod"]]) {
       expect(importProblems(`${code}\nexport default function Frame() { return null; }`, "main").join("\n"), code).toContain(name);
     }
   });

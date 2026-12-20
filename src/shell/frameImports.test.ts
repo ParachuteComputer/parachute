@@ -94,6 +94,12 @@ describe("a frame's imports are inside its approval", () => {
     expect(useFrameSourceNow().read).toMatchObject({ state: "bad" });
   });
 
+  it("a frame that imports nothing of the vault is still held to what a frame may import", async () => {
+    notes = [{ ...frame, content: 'const fs = require("fs");\nexport default function Frame() { return null; }' }];
+    await readFrameRecord();
+    expect(useFrameSourceNow().read).toMatchObject({ state: "bad", error: expect.stringContaining("«fs»") });
+  });
+
   it("a frame that imports nothing reads nothing more, and hashes as it always did", async () => {
     const plain = "export default function Frame() { return null; }";
     notes = [{ ...frame, content: plain }];

@@ -98,8 +98,10 @@ describe("Preview on the frame's card", () => {
     await flush();
     expect(again.getByRole("region", { name: /asks to run/ })).toBeTruthy();
     expect(again.getByRole("alert").textContent).toContain("Parachute closed while it showed. If that happens again, use the built-in frame");
-    // the person's to choose: Preview is still there
+    // the person's to choose: Preview is still there, and shown again it is that preview's mark again
     expect(again.getByRole("button", { name: "Preview it first" })).toBeTruthy();
+    act(() => { src.previewShown(hash); });
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!)).toEqual({ previewing: hash });
   });
 
   it("every call in MOVES from the previewed frame is refused, even during a tap", async () => {

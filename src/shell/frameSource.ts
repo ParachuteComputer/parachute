@@ -79,7 +79,7 @@ const keep = (k: Kept): boolean => { const ok = writeJson(FRAMES_KEY, k); set({}
 // a frame still marked as shown when the app starts: the app stopped while it showed (it may have hung the app, or the
 // app was closed in a way that leaves no time to say so). Its card asks before it runs again.
 { const k = kept(); if (k.starting) writeJson(FRAMES_KEY, { ...k, starting: undefined, suspect: k.starting }); }
-// and a preview still marked as on screen: the code on its card may hang the app, so Preview isn't offered for it again
+// and a preview still marked as on screen: the code on its card may hang the app, so its card says so (FrameArea.tsx)
 { const k = kept(); if (k.previewing) writeJson(FRAMES_KEY, { ...k, previewing: undefined, previewStopped: k.previewing }); }
 void defaultFrameHash().then((h) => set({ defaultHash: h }));
 
@@ -120,7 +120,7 @@ export async function readFrameRecord(): Promise<void> {
       const bodyRev = typeof rawRev === "string" && rawRev ? rawRev : null;
       const path = f.path ?? f.id;
       // what it imports, read with it from the hub (never a copy), and inside its hash
-      const imp = await frameImports(home, source, path);
+      const imp = await frameImports(home, source, path, kind);
       read = !imp.ok ? { vault: home.key, state: "bad", error: imp.error }
         : { vault: home.key, state: "found", noteId: f.id, path, kind, source, hash: await frameHash(kind, source, imp.imports),
           basedOn: typeof meta.frame?.based_on === "string" ? meta.frame.based_on : null, updatedAt: (f as { updatedAt?: string }).updatedAt ?? null, bodyRev,
@@ -142,10 +142,10 @@ export async function readFrameRecord(): Promise<void> {
 /** What a frame's code imports, read from the home vault (`fresh`: the hub's own answer): components there by their id,
  *  and files beside the record. Only the home vault's own: a pointer to another vault's component is refused, as is
  *  anything a frame can't run (checkFrame.ts `importProblems`). A frame that imports nothing reads nothing more. */
-async function frameImports(home: VaultRecord, source: string, path: string): Promise<{ ok: true; imports: FrameImport[] } | { ok: false; error: string }> {
-  if (!importsOf(source).length && !filesOf(source).length) return { ok: true, imports: [] };
-  const problem = importProblems(source, "main")[0];
+async function frameImports(home: VaultRecord, source: string, path: string, kind: "tsx" | "jsx"): Promise<{ ok: true; imports: FrameImport[] } | { ok: false; error: string }> {
+  const problem = importProblems(source, "main", "it", kind)[0];
   if (problem) return { ok: false, error: problem };
+  if (!importsOf(source).length && !filesOf(source).length) return { ok: true, imports: [] };
   // (loaded only here: the resolver reaches pointers.ts, which reads the home vault through this module)
   const { readImports } = await import("../applet/resolveImports");
   const r = await readImports(home, source, path, { fresh: true });
@@ -159,7 +159,7 @@ async function frameImports(home: VaultRecord, source: string, path: string): Pr
   for (const i of r.imports) {
     const file = i.id.startsWith("./");
     if (!i.own || i.vault !== home.vault) return { ok: false, error: `it imports «${i.id}» from ${i.vault}: a frame imports only components in your main vault` };
-    const p = importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`)[0];
+    const p = importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`, i.kind === "jsx" ? "jsx" : "tsx")[0];
     if (p) return { ok: false, error: p };
     out.push({ id: i.id, name: i.name, kind: i.kind, source: i.source, hash: i.hash });
   }
