@@ -172,6 +172,10 @@ describe("checkAppletRecord", () => {
     expect((await at("(() => { const { a: { until } = w } = {} as any; return until(due); })()")).some((x) => x.includes('"when.until"'))).toBe(true);
     expect(await at("(() => { const { until: [a, [b]] = [] } = w as any; return a + b; })()")).toEqual([]);
     expect(await at("(() => { const { short }: { a: any } | { until: any } = w as any; return short(due); })()")).toEqual([]);
+    for (const notTaken of ["const v: { until?: any } = w as any; return v;", "const Row = ({ until }: any, f = w) => until; return Row;", "class A { f: { until: any } = w as any } return A;"])
+      expect(await at(`(() => { ${notTaken} })()`), notTaken).toEqual([]);
+    for (const taken of ["const { a = \"{\", until } = w as any; return until(due);", "const { sep = \"}\", until } = w as any; return until(due);", "const { until }:\n | any\n | {} = w; return until(due);"])
+      expect((await at(`(() => { ${taken} })()`)).some((x) => x.includes('"when.until"')), taken).toBe(true);
     expect(await at("(() => { const until = 1\n const label = `${until}: ${due}`\n const s = w\n return label + s; })()")).toEqual([]);
     for (const before of ["a = Math.max(1, 2), ", "a = [], ", "[\"x\" + 1]: v, ", "a = f({ x: 1 }), ", "[`k${1}`]: v, ", "fmt: { short }, ", "a = {}, ", "a = Math.max(f(1), 2), "])
       expect((await at(`(() => { const { ${before}until } = w as any; return until(due); })()`)).some((x) => x.includes('"when.until"'))).toBe(true);
@@ -213,7 +217,11 @@ describe("checkAppletRecord", () => {
       expect((await at(`(() => { const { stamp: ${further} } = when as any; const stamp = () => 1; return stamp(); })()`, 24)).some((x) => x.includes('"when.stamp()"'))).toBe(false);
     // a broken or odd record (braces and calls never closed, many small patterns, a long run of spaces) is scanned
     // as fast as a plain one
-    for (const odd of ["({a,".repeat(50_000), "{stamp}: {a} = when\n".repeat(20_000), "{stamp}:" + " ".repeat(80_000) + "x = when", "{".repeat(100_000) + "} = when", "} = when ".repeat(30_000)]) {
+    // (through the whole check once)
+    const t1 = Date.now();
+    expect(await at(`(${JSON.stringify("({a,".repeat(25_000) + ") = when".repeat(10_000))}).length`, 24)).toEqual([]);
+    expect(Date.now() - t1).toBeLessThan(3000);
+    for (const odd of [") = when".repeat(25_000), "({a,".repeat(50_000), "{stamp}: {a} = when\n".repeat(20_000), "{stamp}:" + " ".repeat(80_000) + "x = when", "{".repeat(100_000) + "} = when", "} = when ".repeat(30_000)]) {
       const t0 = Date.now();
       takenApart(odd, "when");
       expect(Date.now() - t0, odd.slice(0, 12)).toBeLessThan(500);

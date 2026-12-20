@@ -55,14 +55,23 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function takenApart(code: string, from: string): { key: string; name: string | null; fallback: boolean }[] {
   const SPAN = 2000;
   const back = (k: number) => { while (k >= 0 && /\s/.test(code[k])) k--; return k; };
+  // past a quoted run that ends at k, back to before its opening quote
+  const unquote = (k: number, stop: number) => {
+    const q = code[k];
+    for (k--; k > stop && !(code[k] === q && code[k - 1] !== "\\"); k--);
+    return k;
+  };
   // where the `{` of the `}` at j is (-1 if none near)
   const opener = (j: number) => {
     for (let k = j - 1, depth = 0; k >= 0 && j - k < SPAN; k--) {
-      if (code[k] === "}") depth++;
-      else if (code[k] === "{") { if (depth === 0) return k; depth--; }
+      const c = code[k];
+      if (c === '"' || c === "'") k = unquote(k, j - SPAN);
+      else if (c === "}") depth++;
+      else if (c === "{") { if (depth === 0) return k; depth--; }
     }
     return -1;
   };
+  const span = (q: number): [number, number] | null => { const o = code[q] === "}" ? opener(q) : -1; return o < 0 ? null : [o, q]; };
   // the pattern before the `=` at i: [its `{`, its `}`], past a type on it
   const pattern = (i: number): [number, number] | null => {
     let j = back(i - 1);
@@ -70,35 +79,47 @@ export function takenApart(code: string, from: string): { key: string; name: str
       const o = opener(j), p = back(o - 1);
       if (o < 0) return null;
       if (p < 0 || !/[:|&<]/.test(code[p])) return [o, j];
-      if (code[p] === ":") { const q = back(p - 1); return code[q] === "}" ? (opener(q) < 0 ? null : [opener(q), q]) : [o, j]; }
+      if (code[p] === ":") {
+        const q = back(p - 1);
+        if (code[q] === "}") return span(q);
+        // a key's own pattern (`{ a: { until } = when }`), or else the type of a name (`w: { until: F } = when`)
+        let r = q;
+        if (code[r] === '"' || code[r] === "'") r = unquote(r, -1) - 1;
+        else while (r >= 0 && /[\w$]/.test(code[r])) r--;
+        // (a key's, when what holds it is a pattern: its `{` where one starts, after `const`, `(`, `,`, `:` or `[`)
+        const b = back(r), e = code[b] === "{" ? b : code[b] === "," ? opener(b + 1) : -1, pb = back(e - 1);
+        return e >= 0 && (/[(,:[]/.test(code[pb] ?? "") || /(^|[^\w$])(const|let|var)$/.test(code.slice(Math.max(0, pb - 5), pb + 1))) ? [o, j] : null;
+      }
       j = p - 1;
     }
-    // a type: back to its `:`, after the pattern's `}` (on the same line)
+    // a type: back to its `:`, after the pattern's `}` (it holds no `;`, `=` but in `=>`, backtick, or comma of its own)
     for (let k = j, depth = 0; k >= 0 && j - k < SPAN; k--) {
       const c = code[k];
-      if (/[}\])]/.test(c) || (c === ">" && code[k - 1] !== "=")) depth++;
+      if (c === ";" || c === "`" || (c === "=" && code[k + 1] !== ">")) return null;
+      if (c === '"' || c === "'") k = unquote(k, j - SPAN);
+      else if (/[}\])]/.test(c) || (c === ">" && code[k - 1] !== "=")) depth++;
       else if (/[{[(<]/.test(c)) { if (depth === 0) return null; depth--; }
-      else if (depth === 0 && (c === ";" || c === "\n" || c === "`" || (c === "=" && code[k + 1] !== ">"))) return null;
-      else if (depth === 0 && c === ":") { const q = back(k - 1), o = code[q] === "}" ? opener(q) : -1; return o < 0 ? null : [o, q]; }
+      else if (depth === 0 && c === ",") return null;
+      else if (depth === 0 && c === ":") return span(back(k - 1));
     }
     return null;
   };
   // a pattern's entries: split at its own commas
   const entries = (body: string) => {
     const out: string[] = [];
-    let depth = 0, from = 0, quote = "";
+    let depth = 0, start = 0, quote = "";
     for (let k = 0; k < body.length; k++) {
       const c = body[k];
       if (quote) { if (c === "\\") k++; else if (c === quote) quote = ""; }
       else if (c === '"' || c === "'" || c === "`") quote = c;
       else if (/[{[(]/.test(c)) depth++;
       else if (/[}\])]/.test(c)) depth--;
-      else if (c === "," && depth === 0) { out.push(body.slice(from, k)); from = k + 1; }
+      else if (c === "," && depth === 0) { out.push(body.slice(start, k)); start = k + 1; }
     }
-    return [...out, body.slice(from)];
+    return [...out, body.slice(start)];
   };
   // an `=` of a default (not `==`, `=>`, `<=`, `!=`), outside brackets
-  const hasDefault = (rest: string) => {
+  const hasFallback = (rest: string) => {
     for (let k = 0, depth = 0; k < rest.length; k++) {
       const c = rest[k];
       if (/[{[(]/.test(c)) depth++;
@@ -116,7 +137,7 @@ export function takenApart(code: string, from: string): { key: string; name: str
       const e = entry.trim(), key = /^(?:(["'])(.*?)\1|([\w$]+))\s*/.exec(e);
       if (!key || e.startsWith("...")) continue;
       const rest = e.slice(key[0].length), target = /^:\s*([\w$]+)?/.exec(rest);
-      out.push({ key: key[2] ?? key[3], name: target ? target[1] ?? null : key[3] ?? null, fallback: hasDefault(rest) });
+      out.push({ key: key[2] ?? key[3], name: target ? target[1] ?? null : key[3] ?? null, fallback: hasFallback(rest) });
     }
   }
   return out;
