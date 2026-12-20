@@ -211,7 +211,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         const called = new RegExp(`(^|[^\\w$.])${a}\\s*\\??\\.\\s*${member}\\b(?!\\s*(\\?\\.\\s*\\(|\\?\\?))`).test(clean)
           || new RegExp(`(^|[^\\w$.])${a}\\s*(\\?\\.)?\\[\\s*["'\`]${member}["'\`]\\s*\\](?!\\s*(\\?\\.\\s*\\(|\\?\\?))`).test(clean)
           // taken apart (`const { until } = when`, `{ until: u }`), unless it has a default of its own
-          || new RegExp(`\\{([^{}]*,)?\\s*${member}\\b(?!\\s*(:\\s*[\\w$]+\\s*)?=(?!=))[^{}]*\\}\\s*(:\\s*[^=;{}(),]+)?=\\s*${a}(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[|\\())`).test(clean);
+          || new RegExp(`\\{([^{}]*,)?\\s*["']?${member}\\b["']?(?!\\s*(:\\s*[\\w$]+\\s*)?=(?!=))[^{}]*\\}\\s*(:\\s*[^=;{}(),]+)?=\\s*${a}(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[|\\())`).test(clean);
         if (called) warnings.push(`"${part}.${member}" requires app level ${lvl} (record needs ${needs}): add "needs": ${lvl} in fields, or fall back: \`${as}.${member}?.(…) ?? …\``);
       }
       // a member called bare where that is newer (`when.stamp()` is now from 25; an older app answers "")
@@ -220,7 +220,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         const a = escapeRe(as), bare = String.raw`\s*(\?\.\s*)?\(\s*\)`;
         // (best effort, as the member check above: every `{ stamp }` or `{ stamp: s }` taken from it, then a bare call of
         //  that name anywhere; a `const w = when` alias or a rest isn't followed)
-        const taken = [...clean.matchAll(new RegExp(String.raw`\{([^{}]*,)?\s*["']?${member}["']?(\s*:\s*([\w$]+))?[^{}]*\}\s*(:\s*[^=;{}(),]+)?=\s*${a}(?![\w$])`, "g"))].map((m) => m[3] ?? member);
+        const taken = [...clean.matchAll(new RegExp(String.raw`\{([^{}]*,)?\s*["']?${member}\b["']?(\s*:\s*([\w$]+))?[^{}]*\}\s*(:\s*[^=;{}(),]+)?=\s*${a}(?![\w$])`, "g"))].map((m) => m[3] ?? member);
         if (new RegExp(String.raw`(^|[^\w$.])${a}\s*\??\.\s*${member}${bare}`).test(clean)
           || new RegExp(String.raw`(^|[^\w$.])${a}\s*(\?\.)?\[\s*["'\`]${member}["'\`]\s*\]${bare}`).test(clean)
           || taken.some((name) => new RegExp(String.raw`(^|[^\w$.])${escapeRe(name)}${bare}`).test(clean)))

@@ -161,13 +161,16 @@ function xTicks(xs: readonly (string | number)[], xAt: (x: string | number) => n
   return withRoom(out);
 }
 
-/** Each tick's room, as a share of the axis: half the way to each neighbour on its side (an end runs one way, so it has
- *  half the way to its one neighbour; a centred one twice the nearer half), among all of them and among a phone's. */
+/** Each tick's room, as a share of the axis, from where its neighbours really are, among all of them and among a phone's.
+ *  The way to a neighbour is shared so both labels get the same width: two centred ones the whole way each (half of
+ *  each label reaches into it), an end (it runs one way, all of it in the way) and a centred one two thirds, the two
+ *  ends of an axis with nothing between half. */
 function withRoom(ticks: { x: string | number; at: number; mid: boolean }[]) {
   const room = (list: { at: number }[], k: number) => {
     if (list.length < 2) return 100;
-    const before = k > 0 ? list[k].at - list[k - 1].at : Infinity, after = k < list.length - 1 ? list[k + 1].at - list[k].at : Infinity;
-    return k === 0 ? after / 2 : k === list.length - 1 ? before / 2 : Math.min(before, after);
+    const end = (i: number) => i === 0 || i === list.length - 1;
+    const share = (i: number, j: number) => Math.abs(list[j].at - list[i].at) * (end(i) && end(j) ? 1 / 2 : end(i) || end(j) ? 2 / 3 : 1);
+    return Math.min(k > 0 ? share(k - 1, k) : Infinity, k < list.length - 1 ? share(k, k + 1) : Infinity);
   };
   const phone = ticks.filter((t) => !t.mid);
   return ticks.map((t, k) => ({ ...t, room: room(ticks, k), roomPhone: t.mid ? 0 : room(phone, phone.indexOf(t)) }));
