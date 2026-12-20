@@ -239,12 +239,31 @@ function paramsOk(m: Method, p: Record<string, unknown>): boolean {
   }
 }
 
+/** A page of the frame's own (docs/CHANGE-YOUR-FRAME.md): `/f/<slug>`, its slug one lower-case word or words joined by
+ *  `-`. The frame draws it; the app only shows the frame there. */
+export const FRAME_PAGE = /^\/f\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+/** Names of the app's own places and screens: no page of a frame's may take one (`/f/settings` would pass for Settings). */
+export const SHELL_NAMES: readonly string[] = ["settings", "applets", "inbox", "add", "accept", "invite", "oauth", "hub-window", "vaults", "vault", "parts", "open-link", "key", "pair", "connect", "capture", "journal", "new", "edit", "compare", "approvals", "approve", "lock", "pin", "unlock", "self-test", "selftest", "update", "updates", "home", "start"];
+
+/** The frame's own page an address names (its slug), or null. Only as written: an address the URL parser would read
+ *  as another (`/f/a/../settings`, `/f/%73ettings`, `/f//x`, `\`) is not one, nor a slug that is a name of the app's. */
+export function framePage(to: string): string | null {
+  const raw = to.split(/[?#]/, 1)[0];
+  const m = FRAME_PAGE.exec(raw);
+  if (!m || SHELL_NAMES.includes(m[1])) return null;
+  let u: URL;
+  try { u = new URL(to, "http://app.invalid"); } catch { return null; }
+  return u.origin === "http://app.invalid" && u.pathname === raw ? m[1] : null;
+}
+
 /** The app addresses the frame may send the person to: the vault list, Applets, a vault, a note, an applet, Settings and its
- *  pages, Add, Parts (from Applets); and the shell's own editor (a new note, a note's words), Connect (the shell's screen), Capture, and Journal's old address (to Vault since T-582) (docs/SIMPLE.md). */
+ *  pages, Add, Parts (from Applets); and the shell's own editor (a new note, a note's words), Connect (the shell's screen), Capture, and Journal's old address (to Vault since T-582) (docs/SIMPLE.md);
+ *  and a page of the frame's own, `/f/<slug>` (`framePage`). */
 export function allowedDestination(to: string): boolean {
   let u: URL;
   try { u = new URL(to, "http://app.invalid"); } catch { return false; }
   if (u.origin !== "http://app.invalid" || !/^\/(?![\/\\])/.test(to)) return false;
+  if (to.startsWith("/f/") || u.pathname.startsWith("/f/")) return framePage(to) !== null;
   return u.pathname === "/" || u.pathname === "/applets" || u.pathname === "/settings" || /^\/settings\/[a-z-]+$/.test(u.pathname) || u.pathname === "/parts" || u.pathname === "/add" || u.pathname === "/connect" || u.pathname === "/capture" || u.pathname === "/journal" || u.pathname === "/vault"
     || /^\/v\/[^/]+(?:\/[na]\/[^/]+|\/n\/[^/]+\/edit|\/new)?$/.test(u.pathname);
 }

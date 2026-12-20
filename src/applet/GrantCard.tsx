@@ -73,7 +73,7 @@ export const LINE_ENDS_ONLY = "Its lines read the same: only how they end change
 export const DIFF_LINES_SHOWN = 400;
 export type Review = { note: string | null; before: string | null; after: string };
 
-function ChangeReview({ review, codeMoved, open, onToggle }: { review: Review; codeMoved: boolean; open: boolean; onToggle: () => void }) {
+export function ChangeReview({ review, codeMoved, open, onToggle }: { review: Review; codeMoved: boolean; open: boolean; onToggle: () => void }) {
   const id = useId();
   const d = useMemo(() => (codeMoved && review.before !== null ? codeDiff(review.before, review.after) : null), [codeMoved, review.before, review.after]);
   const shown = d ? d.lines.slice(0, DIFF_LINES_SHOWN) : [];

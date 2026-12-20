@@ -1,6 +1,6 @@
 // Where the frame may send the person (allowedDestination): the app's own screens, and nothing that only looks like one.
 import { describe, expect, it } from "vitest";
-import { allowedDestination, parseRequest, PF } from "./protocol";
+import { allowedDestination, framePage, parseRequest, PF, SHELL_NAMES } from "./protocol";
 
 describe("the frame's destinations", () => {
   it("Parachute Simplified's screens: a new note, a note's words, Connect, Capture, Journal", () => {
@@ -15,6 +15,22 @@ describe("the frame's destinations", () => {
   });
   it("not an applet's edit, not deeper paths, not another origin or a sign-in's return", () => {
     for (const to of ["/v/kitchen/a/01DEF/edit", "/v/kitchen/n/01ABC/edit/x", "/v/kitchen/new/x", "/v/kitchen/x/01ABC/edit", "/oauth/callback", "/key", "//evil.example/connect", "https://evil.example/capture", "/connect/x"]) expect(allowedDestination(to), to).toBe(false);
+  });
+});
+
+describe("a page of the frame's own: /f/<slug> (T-1256 Slice 5)", () => {
+  it("a plain slug is the frame's", () => {
+    for (const to of ["/f/today", "/f/week-plan", "/f/2027", "/f/today?vault=home", "/f/today#top"]) {
+      expect(allowedDestination(to), to).toBe(true);
+      expect(framePage(to), to).toBe(to.slice(3).split(/[?#]/)[0]);
+    }
+  });
+  it("never a name of the app's own places, in any spelling, and nothing the URL parser would read as another address", () => {
+    for (const name of SHELL_NAMES) expect(allowedDestination(`/f/${name}`), name).toBe(false);
+    for (const to of ["/f/settings", "/f/inbox", "/f/applets", "/f/Settings", "/f/SETTINGS", "/f/%73ettings", "/f/settings/", "/f/a/b", "/f/../settings",
+      "/f/a/../../settings", "/f/./x", "/f//x", "/f/a%2fb", "/f/a%2Fsettings", "/f/\\settings", "/f/", "/f", "/f/-a", "/f/a-", "/f/a--b", "/f/a_b", "/f/a.b", "/f/ä"]) {
+      expect(allowedDestination(to), to).toBe(false);
+    }
   });
 });
 

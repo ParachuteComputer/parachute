@@ -2,7 +2,7 @@
 // answers carries a token, a client id or a grant; a move it asks for starts nothing without a tap.
 import type { Note } from "@openparachute/surface-client";
 import { describe, expect, it, vi } from "vitest";
-import { createFrameHost, FRAME_LIMITS, type HostDeps } from "./frameBridge";
+import { BAR_CALLS, createFrameHost, FRAME_LIMITS, MOVES, READS, type HostDeps } from "./frameBridge";
 import { METHODS, PF, type AddEmbedResult } from "../bridge/protocol";
 import type { VaultRecord } from "../vault/store";
 
@@ -10,7 +10,7 @@ const REC: VaultRecord = { key: "kitchen", issuer: "https://hub.example", vault:
   accessToken: "ACCESS-TOKEN-SECRET", refreshToken: "REFRESH-TOKEN-SECRET", scope: "vault:kitchen:read", addedAt: "2026-11-15" };
 const SECRETS = /ACCESS-TOKEN-SECRET|REFRESH-TOKEN-SECRET|CLIENT-ID-SECRET/;
 
-function setup(tap = false, shown = true) {
+function setup(tap = false, shown = true, opts: Parameters<typeof createFrameHost>[2] = {}) {
   const posts: unknown[] = [];
   const deps = {
     shown: () => shown,
@@ -34,7 +34,7 @@ function setup(tap = false, shown = true) {
     message: (e: unknown) => (e instanceof Error ? e.message : "failed"),
     now: () => 0,
   } satisfies HostDeps;
-  const host = createFrameHost((m) => posts.push(m), deps);
+  const host = createFrameHost((m) => posts.push(m), deps, opts);
   const ask = async (method: string, params?: unknown) => { const id = `t${posts.length}-${Math.random()}`; host.handle({ pf: PF, id, method, params }); await new Promise((r) => setTimeout(r, 0)); return posts.find((p) => (p as { id: string }).id === id) as { result?: unknown; error?: string } | undefined; };
   return { posts, deps, ask, host };
 }
@@ -275,5 +275,55 @@ describe("frame offline query cache and fresh updates (T-601 / T-679)", () => {
     const res = await ask("vault.note", { vault: "kitchen", id: "n1" });
     expect(res?.error).toBeUndefined();
     expect(res?.result).toMatchObject({ id: "n1", kept: true });
+  });
+});
+
+// T-1256 Slice 5: a frame previewed before its card is signed, and a frame's Bar in the bar's slot
+describe("every call is a move or a read", () => {
+  it("MOVES and READS split METHODS between them, each once", () => {
+    expect([...MOVES, ...READS].sort()).toEqual([...METHODS].sort());
+    expect(MOVES.filter((m) => READS.includes(m))).toEqual([]);
+  });
+});
+
+describe("a preview: the frame on its card, run sealed before it is approved", () => {
+  it("refuses every call in MOVES, during a tap, on screen, and calls nothing behind them", async () => {
+    const { ask, deps } = setup(true, true, { preview: true });
+    for (const m of MOVES) {
+      const r = await ask(m, PARAMS[m]);
+      // copying and a link out answer false, as when hidden; everything else is refused
+      if (m === "clipboard.write" || m === "link.out") expect(r?.result, m).toBe(false);
+      else expect(r?.error, m).toBe("not_allowed");
+    }
+    expect(deps.go).not.toHaveBeenCalled(); expect(deps.back).not.toHaveBeenCalled(); expect(deps.decide).not.toHaveBeenCalled();
+    expect(deps.copy).not.toHaveBeenCalled(); expect(deps.openOut).not.toHaveBeenCalled(); expect(deps.saveFile).not.toHaveBeenCalled();
+    expect(deps.defaults.set).not.toHaveBeenCalled();
+    for (const [k, f] of Object.entries(deps.home)) expect(f, `home.${k}`).not.toHaveBeenCalled();
+    expect(deps.mark.tap).not.toHaveBeenCalled(); expect(deps.mark.carry).not.toHaveBeenCalled();
+  });
+  it("still reads, to draw itself (sealed, it can neither send nor keep what it reads)", async () => {
+    const { ask } = setup(false, true, { preview: true });
+    for (const m of READS) expect((await ask(m, PARAMS[m]))?.error, m).toBeUndefined();
+  });
+});
+
+describe("a frame's Bar, in the bar's slot", () => {
+  it("is answered nothing but nav.go: not a read, not a write, not a move of another kind", async () => {
+    const { ask, deps } = setup(true, true, { slot: "bar" });
+    for (const m of METHODS) if (!BAR_CALLS.includes(m)) expect((await ask(m, PARAMS[m]))?.error, m).toBe("not_allowed");
+    expect(deps.home.get).not.toHaveBeenCalled();
+    expect(deps.go).not.toHaveBeenCalled();
+  });
+  it("moves the person only on their own tap in it: a Bar that moves by itself could keep them from Settings", async () => {
+    const still = setup(false, true, { slot: "bar" });
+    for (const to of ["/settings", "/applets", "/v/kitchen", "/f/today"]) expect((await still.ask("nav.go", { to }))?.error, to).toBe("not_allowed");
+    expect(still.deps.go).not.toHaveBeenCalled();
+    const tapped = setup(true, true, { slot: "bar" });
+    expect((await tapped.ask("nav.go", { to: "/v/kitchen/a/01AB" }))?.error).toBeUndefined();
+    expect(tapped.deps.go).toHaveBeenCalledWith("/v/kitchen/a/01AB", false);
+    // a tap there starts the applet it leads to, as a tap on the app's own bar does
+    expect(tapped.deps.mark.tap).toHaveBeenCalledWith("/v/kitchen/a/01AB");
+    expect((await tapped.ask("nav.go", { to: "/f/settings" }))?.error).toBe("not_allowed");
+    expect((await tapped.ask("nav.go", { to: "https://evil.example/" }))?.error).toBe("not_allowed");
   });
 });

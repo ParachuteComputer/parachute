@@ -84,3 +84,43 @@ describe("the person's latest word", () => {
     expect(choose({ ...base, read: found("tsx:bbb"), kept: after })).toEqual({ run: "built-in", why: "declined" });
   });
 });
+
+// T-1256 Slice 5: what a frame's approval is of (checkFrame.ts frameHash). The literals are the hashes this app gave
+// before Slice 5 (sha256 of the code, as codeHash made them), so an approved frame that imports nothing and exports no
+// Bar keeps its approval: no new card.
+import { BAR_MARK, exportsBar, frameHash } from "../frame/checkFrame";
+import { codeHash } from "../applet/code";
+import { compositeHash } from "../applet/imports";
+import { DEFAULT_FRAME_SOURCE } from "./frameSource";
+
+describe("the hash a frame's approval is of", () => {
+  const PLAIN = "export default function Frame() { return null; }";
+  it("a frame with no imports and no Bar: the same hash as before, byte for byte", async () => {
+    expect(await frameHash("tsx", DEFAULT_FRAME_SOURCE)).toBe("tsx:e5b6ce0cf1528a482da6e7c032ae31c1aaa93d5a8b17c90d5b49e4a4b1c76f62");
+    expect(await frameHash("tsx", PLAIN)).toBe("tsx:99ccf1db0d4c147b429493059eea9321f9f6be5d8a4212d268620ac9101a1d3f");
+    expect(await frameHash("tsx", PLAIN, [])).toBe(await codeHash("tsx", PLAIN));
+    // so the copy this device allowed before still runs, with no card
+    const h = await frameHash("tsx", PLAIN);
+    expect(choose({ ...base, read: { ...(found(h) as Extract<Read, { state: "found" }>), source: PLAIN, imports: [] }, kept: approved(h) })).toMatchObject({ run: "vault", hash: h });
+  });
+  it("a component or file it imports that changes moves the hash: the card asks again", async () => {
+    const src = 'import Clock from "component:clock";\nimport "./styles.css";\nexport default function Frame() { return <Clock />; }';
+    const a = await frameHash("tsx", src, [{ id: "clock", hash: "tsx:1" }, { id: "./styles.css", hash: "tsx:2" }]);
+    const b = await frameHash("tsx", src, [{ id: "clock", hash: "tsx:1b" }, { id: "./styles.css", hash: "tsx:2" }]);
+    const c = await frameHash("tsx", src, [{ id: "clock", hash: "tsx:1" }, { id: "./styles.css", hash: "tsx:2b" }]);
+    expect(new Set([a, b, c, await codeHash("tsx", src)]).size).toBe(4);
+    // in either order, the same
+    expect(await frameHash("tsx", src, [{ id: "./styles.css", hash: "tsx:2" }, { id: "clock", hash: "tsx:1" }])).toBe(a);
+    expect(choose({ ...base, read: found(b), kept: approved(a) })).toMatchObject({ run: "built-in", why: "ask", card: { hash: b, changed: "code" } });
+  });
+  it("a frame that exports Bar is approved as drawing the navigation: never by an approval of the same code without that", async () => {
+    const src = "export function Bar() { return null; }\nexport default function Frame() { return null; }";
+    expect(exportsBar(src)).toBe(true);
+    expect(await frameHash("tsx", src)).not.toBe(await codeHash("tsx", src));
+    expect(await frameHash("tsx", src)).toBe(await compositeHash("tsx", src, [BAR_MARK]));
+  });
+  it("reads the ways a module exports Bar, and not a Bar it only imports or names in a comment", () => {
+    for (const yes of ["export function Bar() {}", "export async function Bar() {}", "export const Bar = () => null;", "export let Bar = 1;", "export class Bar {}", "function Nav() {}\nexport { Nav as Bar };", "export { Bar } from \"@parachute/frame\";", "const Bar = 1; export { X, Bar };"]) expect(exportsBar(yes), yes).toBe(true);
+    for (const no of ["import { Bar } from \"@parachute/frame\";", "// export function Bar() {}", "/* export const Bar = 1 */", "export function BarChart() {}", "export const Bars = 1;", "export { Bar as Top };", "export type { Bar };", "export default function Bar() {}"]) expect(exportsBar(no), no).toBe(false);
+  });
+});

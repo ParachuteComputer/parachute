@@ -5,7 +5,11 @@
 //
 //   home vault       the person's choice (Settings), else the first vault this device signed in to
 //   the record       a note in the home vault tagged `parachute-frame`, extension tsx or jsx: one module whose default
-//                    export is the frame. Its metadata `frame.based_on` names the built-in frame it was copied from.
+//                    export is the frame. Its metadata `frame.based_on` names the built-in frame it was copied from. It
+//                    may import components of the home vault (`component:<id>`) and files beside it (`./name`, in
+//                    `Parachute/Frame/`): read with it, and inside the hash its approval is of (checkFrame.ts
+//                    `frameHash`), so a change to any of them asks again. It may export `Bar`: the navigation, run in
+//                    the bar's slot (FrameHost.tsx BarHost) once approved with its card saying so.
 //   runs when        the self-test has passed on this device (and isn't running), and the person allowed this exact
 //                    code, under this gate mode, on the frame's card (frameChoice.ts). Changed code asks again.
 //   offline          the last allowed copy (kept on this device) runs while the home vault can't be read.
@@ -15,13 +19,17 @@ import { tellMain } from "../vault/words";
 import { useSyncExternalStore } from "react";
 import defaultSource from "../frame/default-frame.tsx?raw";
 import { codeHash, codeKindOf, prepare, TRANSPILER } from "../applet/code";
+import { changeNoteOf } from "../applet/diff";
+import { filesOf, importsOf } from "../applet/imports";
+import { exportsBar, frameHash, importProblems } from "../frame/checkFrame";
+import type { FrameModule } from "./frameDoc";
 import { gateNow, selfTestRunning, subscribeGate } from "../applet/selftest/run";
 import { clientFor, onHubAnswered } from "../vault/client";
 import { isMine, HOME_KEY } from "../vault/whose";
 import { listVaults, subscribeVaults, type VaultRecord } from "../vault/store";
 import { registerVaultForgetter } from "../vault/forget";
-import { choose, type Approved, type Choice, type Kept, type Mode, type Read } from "./frameChoice";
-export type { Choice, Kept, Read };
+import { choose, type Approved, type Card, type Choice, type FrameImport, type Kept, type Mode, type Read } from "./frameChoice";
+export type { Card, Choice, FrameImport, Kept, Read };
 
 export const FRAME_TAG = "parachute-frame";
 export const FRAME_PATH = "Parachute/Frame";
@@ -107,8 +115,13 @@ export async function readFrameRecord(): Promise<void> {
       const meta = (f.metadata ?? {}) as { frame?: { based_on?: unknown } };
       const rawRev = (f as { body_rev?: unknown }).body_rev;
       const bodyRev = typeof rawRev === "string" && rawRev ? rawRev : null;
-      read = { vault: home.key, state: "found", noteId: f.id, path: f.path ?? f.id, kind, source, hash: await codeHash(kind, source),
-        basedOn: typeof meta.frame?.based_on === "string" ? meta.frame.based_on : null, updatedAt: (f as { updatedAt?: string }).updatedAt ?? null, bodyRev };
+      const path = f.path ?? f.id;
+      // what it imports, read with it from the hub (never a copy), and inside its hash
+      const imp = await frameImports(home, source, path);
+      read = !imp.ok ? { vault: home.key, state: "bad", error: imp.error }
+        : { vault: home.key, state: "found", noteId: f.id, path, kind, source, hash: await frameHash(kind, source, imp.imports),
+          basedOn: typeof meta.frame?.based_on === "string" ? meta.frame.based_on : null, updatedAt: (f as { updatedAt?: string }).updatedAt ?? null, bodyRev,
+          imports: imp.imports, bar: exportsBar(source), note: changeNoteOf(f.metadata) };
     }
   } catch (e) {
     const status = (e as { status?: number } | null)?.status;
@@ -123,6 +136,39 @@ export async function readFrameRecord(): Promise<void> {
   set({ read, reading: false });
 }
 
+/** What a frame's code imports, read from the home vault (`fresh`: the hub's own answer): components there by their id,
+ *  and files beside the record. Only the home vault's own: a pointer to another vault's component is refused, as is
+ *  anything a frame can't run (checkFrame.ts `importProblems`). A frame that imports nothing reads nothing more. */
+async function frameImports(home: VaultRecord, source: string, path: string): Promise<{ ok: true; imports: FrameImport[] } | { ok: false; error: string }> {
+  if (!importsOf(source).length && !filesOf(source).length) return { ok: true, imports: [] };
+  const problem = importProblems(source, "main")[0];
+  if (problem) return { ok: false, error: problem };
+  // (loaded only here: the resolver reaches pointers.ts, which reads the home vault through this module)
+  const { readImports } = await import("../applet/resolveImports");
+  const r = await readImports(home, source, path, { fresh: true });
+  if (!r.ok) return { ok: false, error: r.error };
+  const out: FrameImport[] = [];
+  for (const i of r.imports) {
+    const file = i.id.startsWith("./");
+    if (!i.own || i.vault !== home.vault) return { ok: false, error: `it imports «${i.id}» from ${i.vault}: a frame imports only components in your main vault` };
+    const p = importProblems(i.source, file ? "file" : "component", `«${file ? i.id.slice(2) : i.id}»`)[0];
+    if (p) return { ok: false, error: p };
+    out.push({ id: i.id, name: i.name, kind: i.kind, source: i.source, hash: i.hash });
+  }
+  return { ok: true, imports: out };
+}
+
+/** Each import compiled, or why one doesn't. */
+async function compileImports(imports: readonly FrameImport[]): Promise<{ ok: true; mods: (FrameImport & { js: string })[] } | { ok: false; error: string }> {
+  const mods: (FrameImport & { js: string })[] = [];
+  for (const i of imports) {
+    const p = await prepare(i.source, i.kind);
+    if (!p.compiled?.ok) return { ok: false, error: `«${i.id}» doesn't compile: ${p.compiled && !p.compiled.ok ? p.compiled.error : "?"}` };
+    mods.push({ ...i, js: p.compiled.js });
+  }
+  return { ok: true, mods };
+}
+
 // (a read that found the home vault out of reach: againOnAnswer, above)
 onHubAnswered((key) => {
   // (not an answer to a read of the frame on its way now: that read says for itself)
@@ -132,21 +178,51 @@ onHubAnswered((key) => {
   void readFrameRecord();
 });
 
+/** A frame's code, ready to run: its module, and what it imports, each compiled. */
+export type FrameCode = { js: string; hash: string; from: "built-in" | "vault"; imports: FrameModule[] };
+const modules = (mods: readonly { id: string; js: string }[] | undefined): FrameModule[] => (mods ?? []).map((m) => ({ id: m.id, js: m.js }));
+
 /** The frame's code to run now: the built-in one, or the home vault's (kept transpiled; made again for a newer transpiler). */
-export async function frameCode(c: Choice): Promise<{ js: string; hash: string; from: "built-in" | "vault" } | { error: string }> {
+export async function frameCode(c: Choice): Promise<FrameCode | { error: string }> {
   if (c.run === "vault") {
     const a = c.approved;
-    if (a.t === TRANSPILER) return { js: a.js, hash: c.hash, from: "vault" };
+    if (a.t === TRANSPILER) return { js: a.js, hash: c.hash, from: "vault", imports: modules(a.imports) };
     const p = await prepare(a.source, a.kind);
     if (!p.compiled?.ok) return { error: p.compiled && !p.compiled.ok ? p.compiled.error : "it couldn't be read" };
+    const m = await compileImports(a.imports ?? []);
+    if (!m.ok) return { error: m.error };
     // only if it is still the one allowed: a decline or sign-out while this compiled must not be undone
     const now = kept();
-    if (now.approved?.vault === a.vault && now.approved.hash === a.hash) keep({ ...now, approved: { ...now.approved, js: p.compiled.js, t: TRANSPILER } });
-    return { js: p.compiled.js, hash: c.hash, from: "vault" };
+    if (now.approved?.vault === a.vault && now.approved.hash === a.hash) keep({ ...now, approved: { ...now.approved, js: p.compiled.js, t: TRANSPILER, ...(m.mods.length ? { imports: m.mods } : {}) } });
+    return { js: p.compiled.js, hash: c.hash, from: "vault", imports: modules(m.mods) };
   }
   const p = await prepare(DEFAULT_FRAME_SOURCE, "tsx");
   if (!p.compiled?.ok) throw new Error("the built-in frame doesn't compile");
-  return { js: p.compiled.js, hash: p.hash, from: "built-in" };
+  return { js: p.compiled.js, hash: p.hash, from: "built-in", imports: [] };
+}
+
+/** The code its card asks about, to run sealed as a preview (FrameArea.tsx): the record as read now, if it is still the
+ *  one on the card. Nothing is kept: a preview allows nothing. */
+export async function previewCode(card: Pick<Card, "vault" | "noteId" | "hash">): Promise<FrameCode | { error: string }> {
+  const r = state.read;
+  if (r?.state !== "found" || r.vault !== card.vault || r.noteId !== card.noteId || r.hash !== card.hash) return { error: "the frame changed again: look at it once more" };
+  const p = await prepare(r.source, r.kind);
+  if (!p.compiled?.ok) return { error: `its code doesn't compile: ${p.compiled && !p.compiled.ok ? p.compiled.error : "?"}` };
+  const m = await compileImports(r.imports ?? []);
+  if (!m.ok) return { error: m.error };
+  return { js: p.compiled.js, hash: r.hash, from: "vault", imports: modules(m.mods) };
+}
+
+/** What the card shows of a change: its maker's note, the code before (the copy this device allowed of this record) and
+ *  now, whether it draws the navigation, and what it imports, with the imports that changed since that copy. */
+export function frameReview(card: Pick<Card, "vault" | "noteId" | "hash">): { note: string | null; before: string | null; after: string; bar: boolean; imports: FrameImport[]; changedImports: string[] } | null {
+  const r = state.read;
+  if (r?.state !== "found" || r.vault !== card.vault || r.noteId !== card.noteId || r.hash !== card.hash) return null;
+  const a = kept().approved;
+  const was = a && a.vault === card.vault && a.noteId === card.noteId ? a : null;
+  const imports = r.imports ?? [];
+  const changedImports = was ? imports.filter((i) => !was.imports?.some((x) => x.id === i.id && x.hash === i.hash)).map((i) => i.id) : [];
+  return { note: r.note ?? null, before: was ? was.source : null, after: r.source, bar: !!r.bar, imports, changedImports };
 }
 
 /** Allow the record's code as it is now (the card's Use it). Keeps the transpiled copy, and its code, for offline.
@@ -160,13 +236,16 @@ export async function allowFrame(vault: string, noteId: string, hash: string, co
   if (g === "closed") return { ok: false, error: "frames from a vault run only once the self-test has passed here" };
   const p = await prepare(r.source, r.kind);
   if (!p.compiled?.ok) return { ok: false, error: `its code doesn't compile: ${p.compiled && !p.compiled.ok ? p.compiled.error : "?"}` };
+  const m = await compileImports(r.imports ?? []);
+  if (!m.ok) return { ok: false, error: m.error };
   if (confirm) {
     await confirm(g);
     if (!readNow()) return { ok: false, error: "the frame changed again: look at it once more" };
     if (gate() !== g) return { ok: false, error: "how frames run here changed meanwhile: look at it once more" };
   }
-  const approved: Approved = { vault, noteId, hash, js: p.compiled.js, t: TRANSPILER, source: r.source, kind: r.kind, mode: g };
-  keep({ ...kept(), approved, declined: undefined, failed: undefined, starting: undefined, suspect: undefined });
+  const approved: Approved = { vault, noteId, hash, js: p.compiled.js, t: TRANSPILER, source: r.source, kind: r.kind, mode: g, ...(m.mods.length ? { imports: m.mods } : {}), ...(r.bar ? { bar: true } : {}) };
+  keep({ ...kept(), approved, declined: undefined, failed: undefined, starting: undefined, suspect: undefined, barFailed: undefined });
+  barFailedNow = null;
   failedNow = null;
   return { ok: true };
 }
@@ -176,8 +255,8 @@ export function declineFrame(vault: string, noteId: string, hash: string) {
   // lands), whichever version was allowed before
   keep({ ...k, declined: { vault, noteId, hash }, suspect: undefined, ...(k.approved?.vault === vault ? { approved: undefined } : {}) });
 }
-/** Ask again about the person's frame: forget that they chose the built-in one, or that theirs stopped. */
-export function askAgain() { failedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined }); }
+/** Ask again about the person's frame: forget that they chose the built-in one, or that theirs (or its navigation) stopped. */
+export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined, barFailed: undefined }); }
 /** Stop using the person's frame on this device: the built-in one runs until they ask for theirs again. */
 export function useBuiltIn() {
   const r = state.read;
@@ -192,7 +271,7 @@ export function forgetVaultFrame(vault: string) {
     ...(k.approved?.vault === vault ? { approved: undefined } : {}),
     ...(k.declined?.vault === vault ? { declined: undefined } : {}),
   };
-  const empty = !next.approved && !next.declined && !next.failed && !next.starting && !next.suspect;
+  const empty = !next.approved && !next.declined && !next.failed && !next.starting && !next.suspect && !next.barFailed;
   if (empty) {
     storage()?.removeItem(FRAMES_KEY);
     set(state.read?.vault === vault ? { read: null } : {});
@@ -216,9 +295,33 @@ export function frameFailed(hash: string, why: string, persist = true) {
 /** A frame that didn't start in time this session (it may only have been slow): the built-in one runs until restart. */
 let failedNow: { hash: string; why: string } | null = null;
 /** A frame from a vault is shown, in the foreground: if the app starts again with this mark still there, the app stopped
- *  while it showed (a page that hangs can't clear it; one that is left, hidden or closed does), and its card asks again. */
-export function frameShown(hash: string) { const k = kept(); if (k.starting !== hash) keep({ ...k, starting: hash }); }
-export function frameHidden(hash: string) { const k = kept(); if (k.starting === hash) keep({ ...k, starting: undefined }); }
+ *  while it showed (a page that hangs can't clear it; one that is left, hidden or closed does), and its card asks again.
+ *  Its screens and its `Bar` hold the mark each (`who`): it goes only when neither shows. */
+const showing = new Set<string>();
+export function frameShown(hash: string, who: "frame" | "bar" = "frame") { showing.add(`${who} ${hash}`); const k = kept(); if (k.starting !== hash) keep({ ...k, starting: hash }); }
+export function frameHidden(hash: string, who: "frame" | "bar" = "frame") {
+  showing.delete(`${who} ${hash}`);
+  if (showing.has(`frame ${hash}`) || showing.has(`bar ${hash}`)) return;
+  const k = kept(); if (k.starting === hash) keep({ ...k, starting: undefined });
+}
+
+// ── the navigation a frame draws (its `Bar`, in the bar's slot: FrameHost.tsx BarHost) ──
+
+/** A `Bar` that didn't start, or went silent, this session: the app's own bar until restart. */
+let barFailedNow: string | null = null;
+/** The frame's `Bar` stopped (`persist`: with an error of its own; else it went silent): the app's own bar is drawn, on
+ *  later starts too when it said why, until its code changes. The frame's screens go on running. */
+export function barFailed(hash: string, why: string, persist = true) {
+  if (persist) keep({ ...kept(), barFailed: { hash, why: why.slice(0, 200) } });
+  else { barFailedNow = hash; set({}); }
+}
+/** The frame whose `Bar` runs in the bar's slot now, or null for the app's own bar: only a frame from the vault running
+ *  here, approved with its card saying it draws the navigation, whose `Bar` hasn't stopped. */
+export function barNow(c: Choice = currentChoice(), k: Kept = kept()): { hash: string } | null {
+  if (c.run !== "vault" || !c.approved.bar) return null;
+  if (k.barFailed?.hash === c.hash || barFailedNow === c.hash) return null;
+  return { hash: c.hash };
+}
 
 export function setHome(key: string) { try { storage()?.setItem(HOME_KEY, key); } catch { /* session only */ } set({ read: null }); void readFrameRecord(); tellMain(homeVault(), true); }
 
@@ -297,8 +400,18 @@ const subscribe = (f: () => void) => {
   const a = subscribeGate(f), b = subscribeVaults(f);
   return () => { listeners.delete(f); a(); b(); };
 };
+/** The bar's slot (BottomBar.tsx): the frame whose `Bar` it runs, and the reason the app's own bar is drawn in its place
+ *  when it stopped with an error (Settings says it). */
+export function useFrameBar(): { slot: { hash: string } | null; failedWhy: string } {
+  useSyncExternalStore(subscribe, () => `${state.rev}:${gate()}:${homeVault()?.key ?? ""}`);
+  const c = currentChoice(), k = kept();
+  return { slot: barNow(c, k), failedWhy: c.run === "vault" && k.barFailed?.hash === c.hash ? k.barFailed.why : "" };
+}
+
 export function useFrameSource() {
   useSyncExternalStore(subscribe, () => `${state.rev}:${gate()}:${homeVault()?.key ?? ""}`);
   const k = kept();
-  return { choice: currentChoice(), read: state.read, reading: state.reading, failedWhy: k.failed?.why ?? failedNow?.why ?? "", proposal: proposal(), defaultHash: state.defaultHash, linkOut: state.linkOut, writeAsk: state.writeAsk };
+  return { choice: currentChoice(), read: state.read, reading: state.reading, failedWhy: k.failed?.why ?? failedNow?.why ?? "", proposal: proposal(), defaultHash: state.defaultHash, linkOut: state.linkOut, writeAsk: state.writeAsk,
+    /** how frames from a vault run here now ("closed" also while the self-test runs): a preview is offered only "sealed" */
+    gate: gate() };
 }

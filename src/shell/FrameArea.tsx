@@ -5,18 +5,21 @@
 // frameBridge.ts); shown again, it reads again behind what it drew. The person's frame is read again each time the
 // frame area is shown, so a change made by them or their agent is seen at the next return, not by polling. Over a frame from a vault the shell keeps two things of its own: a way to Settings (whatever
 // that frame draws: a place at the end of the bar, BottomBar.tsx), and the question before it opens an address outside
-// the app.
+// the app. While its card asks, a frame from the vault can be previewed where frames run sealed: run as it would, under
+// the shell's own line (*Preview · not approved*), with everything that moves or writes refused (frameBridge.ts).
 import { useSettledPress } from "../ui/press";
 import { useEffect, useRef, useState } from "react";
 import { KeptHolder } from "./keptHolder";
-import { answerLinkOut, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed, frameHidden, frameShown, readFrameRecord, useFrameSource } from "./frameSource";
+import { answerLinkOut, type FrameCode, type WriteAsk, LINK_OUT_HOLD_MS, frameCode, frameFailed, frameHidden, frameShown, previewCode, readFrameRecord, useFrameSource } from "./frameSource";
 import FrameHost from "./FrameHost";
 import FrameCard from "./FrameCard";
 import { readSettings } from "./homeSettings";
 import { readTheme } from "../theme/store";
 import { endAddToHomeManage } from "../applet/addToHome";
 
-type Code = { js: string; hash: string; from: "built-in" | "vault" };
+type Code = FrameCode;
+/** A preview of the code on the card: while it compiles, running, or stopped (back on the card, saying why). */
+type Preview = { hash: string; code?: Code; error?: string };
 
 /** The frame area, made the first time it is shown and kept after, hidden while `shown` is false. */
 export function KeptFrame({ shown }: { shown: boolean }) {
@@ -27,8 +30,19 @@ export function KeptFrame({ shown }: { shown: boolean }) {
 }
 
 export default function FrameArea({ shown }: { shown: boolean }) {
-  const { choice, linkOut, writeAsk } = useFrameSource();
+  const { choice, linkOut, writeAsk, gate } = useFrameSource();
   const [code, setCode] = useState<Code | null>(null);
+  // the card's preview: only for the code on the card now, only where frames run sealed, only while shown
+  const card = "card" in choice ? choice.card : null;
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const previewing = !!preview && !!card && shown && gate === "sealed" && preview.hash === card.hash && !preview.error;
+  useEffect(() => { if (preview && (!card || !shown || gate !== "sealed" || preview.hash !== card.hash)) setPreview(null); }, [card?.hash, shown, gate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startPreview = () => {
+    if (!card || gate !== "sealed") return;
+    const hash = card.hash;
+    setPreview({ hash });
+    void previewCode(card).then((r) => setPreview((p) => (p?.hash !== hash ? p : "error" in r ? { hash, error: r.error } : { hash, code: r })));
+  };
   // the person's frame, settings and theme notes, read again each time the frame area is shown (the theme is also
   // followed live; this is for when the live query is down)
   useEffect(() => { if (shown) { void readFrameRecord(); void readSettings(); void readTheme(); } else { answerLinkOut(false); endAddToHomeManage(); } }, [shown]);
@@ -60,12 +74,22 @@ export default function FrameArea({ shown }: { shown: boolean }) {
     addEventListener("pagehide", left);
     return () => { document.removeEventListener("visibilitychange", seen); removeEventListener("pagehide", left); frameHidden(hash); answerLinkOut(false); };
   }, [ready?.hash, ready?.from]);
-  if ("card" in choice && shown) return <FrameCard {...choice.card} />;
+  if (card && shown && previewing) return (
+    <>
+      <aside className="update-line frame-preview-line" data-safe="" aria-label="Frame preview">
+        <span><strong>Preview</strong> · not approved. Nothing it does is kept or sent.</span>
+        <button type="button" className="quiet-button" onClick={() => setPreview(null)}>Back to its card</button>
+      </aside>
+      {preview?.code && <FrameHost key={`preview:${preview.hash}`} js={preview.code.js} imports={preview.code.imports} from="vault" shown preview
+        onFailed={(why) => setPreview((p) => (p ? { ...p, code: undefined, error: why } : p))} />}
+    </>
+  );
+  if (card && shown) return <FrameCard {...card} onPreview={gate === "sealed" ? startPreview : undefined} previewError={preview?.hash === card.hash ? preview.error ?? null : null} />;
   if (!ready) return null;
   const vault = ready.from === "vault";
   return (
     <>
-      <FrameHost key={ready.hash} js={ready.js} from={ready.from} shown={shown}
+      <FrameHost key={ready.hash} js={ready.js} imports={ready.imports} from={ready.from} shown={shown}
         onFailed={(why, persist) => { if (vault) frameFailed(ready.hash, why, persist); }} />
       {shown && linkOut !== null && <LinkOutQuestion key={linkOut} url={linkOut} />}
       {shown && writeAsk !== null && <WriteQuestion key={writeAsk.title} q={writeAsk} />}
