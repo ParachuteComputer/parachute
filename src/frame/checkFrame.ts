@@ -37,16 +37,18 @@ export async function frameHash(kind: "tsx" | "jsx", source: string, imports: re
   return compositeHash(kind, source, [...imports.map((i) => ({ id: i.id, hash: i.hash })), ...(bar ? [BAR_MARK] : [])]);
 }
 
-/** Each module a frame's code names: `import … from "…"`, `import "…"`, `export … from "…"`, `import("…")` and
- *  `require("…")`. Read from the tokens of sucrase, the compiler the app runs (applet/code.ts): what is a string, a
- *  template, a regular expression or a paragraph's text is decided as the compiler decides it, so words in them are
- *  never taken for an import. Code that doesn't parse: its plain `import … from` lines (it won't compile anyway). */
 // sucrase's own parser, from the build the app's `import "sucrase"` already holds (sucrase-parser.d.ts), loaded when
 // first needed: everything that reads a frame's record loads this file. Its modules name one another without extensions,
 // so it loads through Vite only (the app, vitest, vite-node)
 let parser: Promise<[typeof import("sucrase/dist/esm/parser/index.js"), typeof import("sucrase/dist/esm/parser/tokenizer/types.js")]> | null = null;
-const loadParser = () => (parser ??= Promise.all([import("sucrase/dist/esm/parser/index.js"), import("sucrase/dist/esm/parser/tokenizer/types.js")]));
+// (a load that failed is tried again next time)
+const loadParser = () => (parser ??= Promise.all([import("sucrase/dist/esm/parser/index.js"), import("sucrase/dist/esm/parser/tokenizer/types.js")])
+  .catch((e: unknown) => { parser = null; throw e; }));
 
+/** Each module a frame's code names: `import … from "…"`, `import "…"`, `export … from "…"`, `import("…")` and
+ *  `require("…")`. Read from the tokens of sucrase, the compiler the app runs (applet/code.ts): what is a string, a
+ *  template, a regular expression or a paragraph's text is decided as the compiler decides it, so words in them are
+ *  never taken for an import. Code that doesn't parse: its plain `import … from` lines (it won't compile anyway). */
 async function specifiers(source: string, kind: "tsx" | "jsx"): Promise<{ names: string[]; computed: boolean }> {
   const [{ parse }, { TokenType: tt }] = await loadParser();
   let tokens: { type: number; start: number; end: number }[];

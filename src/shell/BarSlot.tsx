@@ -6,7 +6,8 @@ import type { BarState } from "../bridge/protocol";
 
 /** The slot a frame's `Bar` runs in: its code (the approved copy, compiled), then the sealed iframe. Until the code is
  *  ready the slot is an empty box; code that won't compile gives way to the app's own places for this session. The
- *  iframe's host (and the frame kit it carries) loads with the code, so the bar alone doesn't pull it in. */
+ *  iframe's host (and the frame kit it carries) loads with the code, so a module that imports the bar doesn't load them
+ *  (in the app, FrameArea has them already). */
 export default function BarSlot({ hash, state }: { hash: string; state: BarState }) {
   const [ready, setReady] = useState<{ code: FrameCode; Host: typeof import("./FrameHost").BarHost } | null>(null);
   useEffect(() => {

@@ -19,6 +19,7 @@ import { tellMain } from "../vault/words";
 import { useSyncExternalStore } from "react";
 import defaultSource from "../frame/default-frame.tsx?raw";
 import { codeHash, codeKindOf, prepare, TRANSPILER } from "../applet/code";
+import { changeNoteOf } from "../applet/diff";
 import { filesOf, importsOf } from "../applet/imports";
 import type { FrameModule } from "./frameDoc";
 import { gateNow, selfTestRunning, subscribeGate } from "../applet/selftest/run";
@@ -117,8 +118,9 @@ export async function readFrameRecord(): Promise<void> {
       const rawRev = (f as { body_rev?: unknown }).body_rev;
       const bodyRev = typeof rawRev === "string" && rawRev ? rawRev : null;
       const path = f.path ?? f.id;
-      // the frame check and its parser load only here, when a frame is read: every screen imports this module
-      const [{ exportsBar, frameHash, importProblems }, { changeNoteOf }] = await Promise.all([import("../frame/checkFrame"), import("../applet/diff")]);
+      // the frame check and its parser load only here, when a frame is read: every screen imports this module. (A load
+      // that fails is taken as out of reach, as the hub's: the copy allowed here runs, and the next answer reads again)
+      const { exportsBar, frameHash, importProblems } = await import("../frame/checkFrame");
       // what it imports, read with it from the hub (never a copy), and inside its hash
       const imp = await frameImports(home, source, path, kind, importProblems);
       read = !imp.ok ? { vault: home.key, state: "bad", error: imp.error }
