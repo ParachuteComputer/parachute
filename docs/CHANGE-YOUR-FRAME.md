@@ -113,6 +113,7 @@ Types for all of it, with every prop: `src/frame/parachute-frame.d.ts`.
 | `call` | `(method, params)` | The app's bridge, for anything else. `call("vault.note", { vault, id, kept: true })` answers from this device's copy at once; a `changed` event follows when the hub's answer differs |
 | `noteHref`, `titleOf`, `folderOf` | `(vault, id)`, `(note)`, `(note)` | A note's address in the app, its title, its folder |
 | `Note`, `Markdown`, `Days`, `List`, `Card`, `Field`, `Empty`, `Page`, `Loading`, `Problem`, `Button` | as for applets | The kit's parts, in the theme's look. Their props: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md) and `applets/parachute.d.ts`. The rest of the kit is there too |
+| `Section`, `Lead`, `Callout`, `Facts`, `Board`, `Timeline`, `Month`, `Bars`, `Ring`, `Spark`, `Trend`, `num` | as for applets | The kit's level-24 and 25 parts. A frame has no `needs`: an app older than level 24 doesn't have them, so a frame that draws one works only where every device has an app that new |
 
 ## Three frames
 

@@ -31,7 +31,8 @@ for i in range(1, n):
     f.append(f'[{prev}][v{i}]xfade=transition=fade:duration={FADE}:offset={off:.3f}[x{i}]')
     prev = f'x{i}'
 f.append(f'[{prev}]fade=t=in:st=0:d=0.4,fade=t=out:st={off + segs[-1][2] - 0.6:.3f}:d=0.6[vout]')
-# each voice line starts LEAD after its slide is fully in, and fills its slide's share of the timeline
+# each voice line starts LEAD after the dissolve into its slide begins (the last 0.1s of the 0.4s fade), and fills its
+# slide's share of the timeline
 for i, (sid, a, d) in enumerate(segs):
     share = d - FADE if i < n - 1 else d
     f.append(f'[{n + i}:a]aresample=48000,aformat=channel_layouts=mono,adelay={int(LEAD * 1000)}:all=1,apad,atrim=0:{share:.3f}[a{i}]')

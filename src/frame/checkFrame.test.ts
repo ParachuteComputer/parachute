@@ -23,6 +23,14 @@ describe("the guide's worked frames", () => {
     expect(r.warnings.join("\n")).toMatch(/network/);
   });
 
+  it("the frame's own source is read as written: an apostrophe in its text doesn't hide a fetch( on the same line", async () => {
+    // withoutComments' second argument blanks brackets in what it reads as a string; the frame's source is index 0 of
+    // the list it maps over, so passing the function itself to map blanked them in the frame's own code
+    const r = await checkFrame("export default function Frame() { return <p onClick={() => fetch(\"/x\")}>Don't</p>; }");
+    const r2 = await checkFrame("export default function Frame() { return <p>Don't</p>; } const go = () => fetch(\"/x\");");
+    expect([r.warnings.join("\n"), r2.warnings.join("\n")]).toEqual([expect.stringMatching(/network/), expect.stringMatching(/network/)]);
+  });
+
   it("words in its text are not imports; every way of importing is", async () => {
     const words = 'export default function Frame() {\n  return <p>Copied from "the vault", and import "nothing" else; see require("me")</p>;\n}';
     expect(await importProblems(words, "main")).toEqual([]);

@@ -24,10 +24,13 @@ for (let i = 0; i < argv.length; i++) {
   else if (!argv[i].startsWith("-")) rest.push(argv[i]);
 }
 const target = rest[0];
-if (argv.includes("--frame")) process.exit(await checkFrameFile(target, strict));
+if (argv.includes("--frame")) {
+  if (craftToo) console.error("--craft reads applets, not frames: ignored");
+  process.exit(await checkFrameFile(target, strict));
+}
 
 if (!target) {
-  console.error("Usage: npx vite-node scripts/check-applet.ts <stem | path/to/applet.json> [--strict] [--craft] [--set name=value …]");
+  console.error("Usage: npx vite-node scripts/check-applet.ts <stem | path/to/applet.json> [--strict] [--craft] [--set name=value …]\n       npx vite-node scripts/check-applet.ts <Frame.tsx> --frame [--strict]   (a Parachute/Frame; --craft is for applets)");
   process.exit(2);
 }
 
