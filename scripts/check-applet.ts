@@ -3,9 +3,11 @@
 //   npx vite-node scripts/check-applet.ts applets/starter
 //   npx vite-node scripts/check-applet.ts ../example-applet/fieldbook.json --strict   (warnings fail too)
 // One of this repo's applets/ with {{placeholders}} is read as install-applets.ts reads it, filled from --set k=v.
+//   npx vite-node scripts/check-applet.ts --frame my-frame.tsx   (a Parachute/Frame: src/frame/checkFrame.ts)
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkFrameFile } from "../src/frame/checkFrame.ts";
 import { appletRecord, filesOfApplet } from "../applets/record.ts";
 import { checkAppletRecord, type AppletRecordInput } from "../src/applet/check.ts";
 
@@ -18,6 +20,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (!argv[i].startsWith("-")) rest.push(argv[i]);
 }
 const target = rest[0];
+if (argv.includes("--frame")) process.exit(await checkFrameFile(target, strict));
 
 if (!target) {
   console.error("Usage: npx vite-node scripts/check-applet.ts <stem | path/to/applet.json> [--strict] [--set name=value …]");

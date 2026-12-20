@@ -48,6 +48,7 @@
     "playwright.bench.config.ts",
     "scripts/applet-bench.ts"
   ],
-  // records' code (components, applets) the tests write into a vault: the app runs it, not this build
-  "exclude": ["e2e/fixtures", "bench/fixtures"]
+  // records' code (components, applets) the tests write into a vault: the app runs it, not this build; and the frame's
+  // types for an editor, which declare "@parachute/frame" as a frame sees it (src/frame/types.test.ts holds them to lib.ts)
+  "exclude": ["e2e/fixtures", "bench/fixtures", "src/frame/parachute-frame.d.ts"]
 }

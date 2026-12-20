@@ -27,4 +27,6 @@ export { Markdown, Note } from "../kit/parts-note";
 export { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../kit/attachments";
 export { pinApplet, readerFor, startApplet, useApplets, useDefaults, useHome, useShownAgain, useVault, useVaultQuery, useVaults } from "./data";
 export { call } from "./bridge";
+/** In a frame's own `Bar` (the navigation, docs/NAVIGATION.md): the bar's places and where the person is. */
+export { useBar } from "./barData";
 export { folderOf, noteHref, titleOf } from "../vault/notes";

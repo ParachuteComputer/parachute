@@ -159,7 +159,15 @@ export type Params<M extends Method> = Calls[M][0];
 export type Result<M extends Method> = Calls[M][1];
 export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.saveFile", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addEmbedAdmin", "home.endAddEmbedManage", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
 
+/** One place on the bar as a frame's `Bar` draws it (docs/NAVIGATION.md): a pin, one of the app's own places, or one the
+ *  person's AI just made (`fresh`); `count`, its unread count (0 while it is in front). */
+export type BarPlace = { href: string; name: string; glyph: string; count: number; current: boolean; home?: boolean; fresh?: boolean };
+/** What a frame's `Bar` is told, in its slot: where the person is, the slot's shape, the places. */
+export type BarState = { here: string; layout: "strip" | "column"; places: BarPlace[] };
+
 export type Events = { location: FrameLocation;
+  /** to a frame's `Bar` only, in the bar's slot: the bar's places and where the person is, whenever either changes */
+  bar: BarState;
   /** what: "note": the hub's answer for a note the frame read from the copy (`vault.note` with `kept`) differs from it;
    *  what: "notes": the hub's answer for a query the frame read from the copy (`vault.query`) differs from it */
   changed: { what: "vaults" | "applets" | "defaults" | "home" | "pointers" } | { what: "note"; vault: string; id: string } | { what: "notes"; vault: string }; /** the look's tokens (src/theme), each a CSS variable --<key> */ theme: Record<string, string>;
