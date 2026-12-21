@@ -206,5 +206,6 @@ export async function resolveConflictItem(id: string, last: string, store: Outbo
   await store.ready();
   const item = store.get(id);
   if (!item) return;
-  await store.put({ ...item, state: "done", doneAt: new Date().toISOString(), last });
+  // (only while it is still kept: another tab's Discard holds)
+  await store.update({ ...item, state: "done", doneAt: new Date().toISOString(), last });
 }

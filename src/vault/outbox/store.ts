@@ -172,7 +172,7 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
       throw e;
     } finally { if (landing.get(item.id) === all) landing.delete(item.id); busy--; settle(); }
     // gone from the disk (another tab's Discard): gone here too
-    if (!there && items.get(item.id) === item) { items.delete(item.id); dropped.add(item.id); }
+    if (!there && items.get(item.id) === item) { items.delete(item.id); mine.set(item.id, null); dropped.add(item.id); }
     backend.shared?.tell();
     tell();
   }

@@ -354,7 +354,11 @@ export function createFlusher(deps: FlusherDeps) {
       const refused = deps.allowed?.(item, cur.path ?? null);
       if (refused) return park(item, "rejected", refused);
       const body = cur.content ?? "";
-      const base = p.base;
+      // written on the device's own earlier change, landed already when this one was queued (chainOn passes the version
+      // on only to those queued before it landed): checked against the body that change left
+      let base = p.base;
+      const prior = base ? store.all().find((i) => i.id !== item.id && i.state === "done" && i.kind === "change" && i.vault.key === item.vault.key && i.record === item.record && (i.madeAt === base!.updatedAt || i.folded?.includes(base!.updatedAt))) : undefined;
+      if (base && prior?.payload.body !== undefined) base = { updatedAt: base.updatedAt, bodyRev: await deps.bodyRev(prior.payload.body) };
       const names = { ...(p.tags && !Array.isArray(p.tags) ? { tags: p.tags } : {}), ...(p.types && !Array.isArray(p.types) ? { types: p.types } : {}) };
       const typed = { ...(p.fields && Object.keys(p.fields).length ? { metadata: p.fields } : {}), ...names };
       const hasTyped = Object.keys(typed).length > 0;

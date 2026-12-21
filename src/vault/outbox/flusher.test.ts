@@ -1182,4 +1182,16 @@ describe("what the sender writes back, and when it waits (T-679 audit)", () => {
     expect([s.state(one.id), s.state(two.id)]).toEqual(["done", "done"]);
     expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
   });
+
+  it("a second edit queued only after the first landed, written on the device's copy of the first, lands on it", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Walk.md", content: "v0" });
+    const one = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v1", base: { updatedAt: r.updatedAt, bodyRev: rev("v0") } } });
+    await s.pass();
+    expect(s.state(one.id)).toBe("done");
+    const two = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v2", base: { updatedAt: one.madeAt, bodyRev: rev("v0") } } });
+    await s.pass();
+    expect(s.state(two.id)).toBe("done");
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
+  });
 });
