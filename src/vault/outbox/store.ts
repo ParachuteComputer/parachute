@@ -126,12 +126,16 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
   const mine = new Map<string, OutboxItem | null>();
   let busy = 0;
   const settle = () => { if (!busy) mine.clear(); };
+  // what this copy dropped (Discard, Sign out and discard): never written back, by a send that was on its way when it
+  // went (its answer landing after) or by anything else; and a write of it still landing waits before the drop goes
+  const dropped = new Set<string>();
+  const landing = new Map<string, Promise<unknown>>();
   const fill = async () => {
     busy++;
     let list: OutboxItem[];
     try { list = await backend.list(); } finally { busy--; }
     items.clear();
-    for (const i of list) items.set(i.id, i);
+    for (const i of list) if (!dropped.has(i.id)) items.set(i.id, i);
     for (const [id, i] of mine) { if (i) items.set(id, i); else items.delete(id); }
     settle();
     // a week after it went, a sent item leaves the Sent list
@@ -150,22 +154,28 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
     /** Keep it: answered only once it is on disk. What this copy of the app holds changes at once (so a write made
      *  meanwhile sees it), and goes back if the disk refuses it. */
     async put(item: OutboxItem): Promise<void> {
+      if (dropped.has(item.id)) return;
       const was = items.get(item.id);
       items.set(item.id, item); mine.set(item.id, item);
       busy++;
-      try { await backend.put(item); } catch (e) {
+      const write = backend.put(item);
+      // (every write of it still landing, not only this one)
+      const all = Promise.allSettled([landing.get(item.id), write]);
+      landing.set(item.id, all);
+      try { await write; } catch (e) {
         if (items.get(item.id) === item) { if (was) items.set(item.id, was); else items.delete(item.id); mine.set(item.id, was ?? null); }
         throw e;
-      } finally { busy--; settle(); }
+      } finally { if (landing.get(item.id) === all) landing.delete(item.id); busy--; settle(); }
       backend.shared?.tell();
       tell();
     },
     async drop(id: string): Promise<void> {
       const was = items.get(id);
-      items.delete(id); mine.set(id, null);
+      items.delete(id); mine.set(id, null); dropped.add(id);
       busy++;
       // the disk refused: it is still there, and still said
-      try { await backend.drop(id); } catch (e) {
+      try { await landing.get(id); await backend.drop(id); } catch (e) {
+        dropped.delete(id);
         if (was && !items.has(id)) { items.set(id, was); mine.set(id, was); tell(); }
         throw e;
       } finally { busy--; settle(); }

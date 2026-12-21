@@ -1,7 +1,7 @@
 // The outbox's sender talks to a vault's hub through the same fetch every client of that vault sends on
 // (vault/client.ts: the record door, the current token, the read copies told of a write), and reads the answers
 // itself: the status and the hub's own words (`error_type: "id_conflict"`), which surface-client's errors don't keep.
-import { clientFor, hubFetchFor, refreshOnce, versionsOf } from "../client";
+import { clientFor, hubFetchFor, lastRefreshFailure, refreshOnce, versionsOf } from "../client";
 import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
 import { bareName, extensionFor, mediaType } from "../../applet/files";
@@ -11,7 +11,7 @@ import { CAPTURE_RECORDINGS, recordingSource } from "../../shell/recorder/forApp
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../../shell/recorder/tidy";
 import type { UpdateNotePayload } from "@openparachute/surface-client";
-import type { HubAnswer, OutboxHub } from "./flusher";
+import type { HubAnswer, OutboxHub, RefreshOutcome } from "./flusher";
 
 const EXTENSION: Record<string, string> = { "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/mpeg": "mp3", "audio/mp3": "mp3" };
 
@@ -146,6 +146,12 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
         sendingNow.delete(from.rec.id);
       }
     },
-    refresh: async () => !!(await refreshOnce(rec.key)),
+    refresh: async (): Promise<RefreshOutcome> => {
+      if (await refreshOnce(rec.key)) return "ok";
+      // no refresh token to ask with (or the sign-in gone): only a sign-in again brings one
+      if (!findVault(rec.key)?.refreshToken) return "refused";
+      // the hub's no is a refusal; no answer (offline, a timeout, its own trouble) is not
+      return lastRefreshFailure(rec.key) === "refused" ? "refused" : "unreachable";
+    },
   };
 }
