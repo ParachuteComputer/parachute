@@ -117,12 +117,27 @@ const unresolvedAdd = (l: Links, u: Unresolved) => { if (!l.unresolved.some((x) 
  *  `written`, `state`, `metadata?`). The engine leaves `types` off an item whose record carries none (a plain note, most
  *  notes): read as `types: []`. An item without a path can't be judged (A5) and is left out by readers.
  *  An item with no record behind it (no `id`), and the §4.1 `unresolved` list, are links by their words alone. */
+/** A list page (D12) gives each link on its own, with its relationship and no counts: gathered into one group per
+ *  relationship and way it was made, as a record's groups come. A record's groups pass as they are. */
+function pageGroups(list: unknown[]): unknown[] {
+  const byKey = new Map<string, { relationship: unknown; via: unknown; count: number; items: unknown[] }>();
+  const out: unknown[] = [];
+  for (const g of list) {
+    if (!plain(g) || Array.isArray(g.items) || !("id" in g || "written" in g)) { out.push(g); continue; }
+    const k = `${String(g.relationship)}\u0000${String(g.via)}`;
+    const group = byKey.get(k);
+    if (group) { group.items.push(g); group.count++; continue; }
+    const made = { relationship: g.relationship, via: g.via, count: 1, items: [g] };
+    byKey.set(k, made);
+    out.push(made);
+  }
+  return out;
+}
+
 function grouped(links: Record<string, unknown>, self: string | null): Links {
   const out: Links = { rows: [], unresolved: [], groups: [], also: { out: 0, in: 0 } };
   for (const dir of ["out", "in"] as const) {
-    // a list page (D12) gives each link on its own, with its relationship and no group: read as a group of one
-    const groups = (Array.isArray(links[dir]) ? links[dir] as unknown[] : []).map((g) =>
-      plain(g) && !Array.isArray(g.items) && ("id" in g || "written" in g) ? { relationship: g.relationship, via: g.via, count: 1, items: [g] } : g);
+    const groups = pageGroups(Array.isArray(links[dir]) ? links[dir] as unknown[] : []);
     for (const g of groups) {
       if (!plain(g) || typeof g.relationship !== "string" || !g.relationship) continue;
       const relationship = g.relationship, via = viaOf(g.via);

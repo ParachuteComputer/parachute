@@ -131,6 +131,24 @@ describe("the vault module's legs", () => {
       expect(saved[1]).toMatchObject({ id: "r1", links: { add: [{ target: "i1", relationship: "uses" }] } });
     });
 
+    it("a vault-info that fails reads links as before schema 35, and a record that isn't found still says so", async () => {
+      const d = mcpVaultDeps(async (name, args) => {
+        if (name === "vault-info") throw new Refusal("not_found", "no such tool");
+        if (args.id === "gone") throw new Refusal("not_found", "gone");
+        return { ...soup, links: hydrated };
+      });
+      expect((await d.getNote("r1", { links: true })).links).toEqual(hydrated);
+      await expect(d.getNote("gone", { links: true })).rejects.toThrow("not found");
+    });
+
+    it("a vault that moves to schema 35 meanwhile is asked again when its links come grouped", async () => {
+      let schema = 34;
+      const d = mcpVaultDeps(async (name) => (name === "vault-info" ? { schema_version: schema } : { ...soup, links: schema === 34 ? hydrated : grouped }));
+      expect((await d.getNote("r1", { links: true })).links_shape).toBeUndefined();
+      schema = 35;
+      expect((await d.getNote("r1", { links: true })).links_shape).toBe("v35");
+    });
+
     it("asks vault-info once, and only when links are asked", async () => {
       const { deps, asked } = vaultOf(35, grouped);
       await deps.getNote("r1");

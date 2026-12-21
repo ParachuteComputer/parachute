@@ -105,6 +105,9 @@ describe("linksOf: include_links in each shape", () => {
       { dir: "out", id: "c", path: "Ingredients/Salt", relationship: "has", via: "field", types: ["ingredient"], tags: [], described: true },
       { dir: "in", id: "d", path: "Menus/Lunch", relationship: "serves", via: "body", types: [], tags: [], described: true },
     ]);
+    // two links of one relationship are one group of two, as a record's come
+    const two = linksOf({ id: "a", links: { out: [{ id: "b", path: "I/B", relationship: "has" }, { id: "c", path: "I/C", relationship: "has" }], in: [] } }, "v35")!;
+    expect(two.groups).toEqual([{ dir: "out", relationship: "has", count: 2, more: false, shown: 2 }]);
   });
   it("one shape is never read as the other: the shape is the caller's to say", () => {
     expect(linksOf({ id: "a", links: grouped }, "hydrated")).toBeNull();

@@ -110,13 +110,22 @@ async function asTypes<T>(call: CallTool, names: readonly string[], write: (type
 export function mcpVaultDeps(callTool: CallTool): VaultDeps {
   // a record that comes back with its whole body carries its body_rev, for the next save's if_body_rev (src/vault/bodyRev.ts)
   const call: CallTool = async (name, args) => { const r = await callTool(name, args); return args.lines || args.find ? r : withBodyRevs(r); };
-  // how this vault gives a record's links (asked once, and only when links are asked); a vault-info that fails isn't
-  // kept, so the next read with links asks again
-  let shapeOnce: Promise<LinksShape> | null = null;
-  const linksShape = () => shapeOnce ??= (async () => linksShapeOfVersion(((await callTool("vault-info", {})) as Rec | null)?.schema_version))()
-    .catch((e: unknown) => { shapeOnce = null; throw e; });
-  const shapeFor = async (args: Rec): Promise<LinksShape> => (args.include_links ? linksShape() : "hydrated");
-  const list = async (args: Rec) => { const shape = await shapeFor(args); return rows(await call("query-records", args)).map((r) => noteOf(r, shape)); };
+  // how this vault gives a record's links, by its engine's word (vault-info's schema_version, as records.ts reads
+  // GET /api/vault): asked when links are first asked, and again when an answer's links come in the other shape (the
+  // vault moved on meanwhile). A vault-info that fails is read as before schema 35 (every vault on 35 answers it), unkept.
+  let known: LinksShape | null = null;
+  const askShape = async (): Promise<LinksShape> => {
+    try { return (known = linksShapeOfVersion(((await callTool("vault-info", {})) as Rec | null)?.schema_version)); } catch { return "hydrated"; }
+  };
+  const otherShape = (r: Rec, shape: LinksShape) => r.links !== null && typeof r.links === "object" && Array.isArray(r.links) === (shape === "v35");
+  /** An answer's records as notes, their links read in the vault's shape when links were asked. */
+  const read = async (args: Rec, answer: Rec[]): Promise<VaultNote[]> => {
+    if (!args.include_links) return answer.map((r) => noteOf(r));
+    let shape = known ?? await askShape();
+    if (answer.some((r) => otherShape(r, shape))) shape = await askShape();
+    return answer.map((r) => noteOf(r, shape));
+  };
+  const list = async (args: Rec) => read(args, rows(await call("query-records", args)));
   const badQuery = (e: unknown) => {
     // the vault refusing the words (a field it can't filter on): a 400 for the module to pass on
     if (e instanceof Refusal && /^(invalid_query|unknown_parameter|invalid_search_syntax|cursor_invalid)$/.test(e.error_type)) throw Object.assign(new Error("the vault refused the query"), { status: 400 });
@@ -128,14 +137,13 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
       return { id: n.id, path: n.path ?? null, extension: n.extension ?? null, updatedAt: n.updatedAt ?? null, ...(own.length ? { types: own } : {}) };
     }),
     getNote: async (ref, o) => {
-      try {
-        const args = { id: ref, include_body: true, ...(o?.links ? { include_links: true } : {}) };
-        const shape = await shapeFor(args);
-        return noteOf((await call("query-records", args)) as Rec, shape);
-      } catch (e) {
+      const args = { id: ref, include_body: true, ...(o?.links ? { include_links: true } : {}) };
+      let r: Rec;
+      try { r = (await call("query-records", args)) as Rec; } catch (e) {
         if (e instanceof Refusal && e.error_type === "not_found") throw new Error("not found");
         throw e;
       }
+      return (await read(args, [r]))[0]!;
     },
     search: async (query, limit, pathPrefix) => (await list({ search: query, limit, ...(pathPrefix ? { path_prefix: pathPrefix } : {}) })).map((n) => ({ id: n.id, path: n.path ?? null, snippet: "" })),
     listFields: (prefix, limit) => list({ ...(prefix ? { path_prefix: prefix } : {}), order_by: "updated_at", sort: "desc", limit }),
