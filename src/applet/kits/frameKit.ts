@@ -426,8 +426,9 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "sheet") { var sh = document.getElementById("pa-sheet"); if (sh && typeof m.data === "string" && sh.textContent !== m.data) sh.textContent = m.data; return; }
     // the look's own faces beyond those the document was made with (applet/frame.tsx sendFonts): another Look's, or its
     // chunk just loaded; "" when they are the document's again. In the kit's own element (never one of the applet's with
-    // the id), ahead of every style in the head, so a face the applet defines under the same name still wins
-    if (m.event === "fonts") { if (!lookFontsEl) { lookFontsEl = document.createElement("style"); lookFontsEl.id = "pa-look-fonts"; document.head.insertBefore(lookFontsEl, document.head.querySelector("style")); } if (typeof m.data === "string" && lookFontsEl.textContent !== m.data) lookFontsEl.textContent = m.data; return; }
+    // the id), ahead of every style in the head, so a face the applet defines under the same name still wins (and the
+    // document's own faces over these: a family two Looks share is one module, theme/fonts/, so the same either way)
+    if (m.event === "fonts") { if (!lookFontsEl) { lookFontsEl = document.createElement("style"); lookFontsEl.id = "pa-look-fonts"; } if (!lookFontsEl.isConnected) document.head.insertBefore(lookFontsEl, document.head.querySelector("style")); if (typeof m.data === "string" && lookFontsEl.textContent !== m.data) lookFontsEl.textContent = m.data; return; }
     if (m.event === "open") { applyOpen(m.data); return; }
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)

@@ -47,6 +47,9 @@ for (const [start, kind] of [[`/v/${VAULT}?with=vault`, "frame"], ["/", "applet"
     expect(await tiles.locator(".look-tile-heading").evaluateAll((els) => els.map((el) => getComputedStyle(el).fontFamily.split(",")[0].replace(/"/g, "").trim())))
       .toEqual(Object.values(display));
     await expect.poll(() => used(page, Object.values(display)), "the tiles").toEqual(Object.values(display));
+    // and every Look's families are in the shell (each chunk loaded whole)
+    const every = [...new Set(Object.values(LOOKS).flat())];
+    expect(await drawn(page, every)).toEqual(every);
     const frame = (await Promise.all(sealed(page).map(async (f) => [f, await kindOf(f)] as const))).find(([, k]) => k === kind)?.[0];
     expect(frame, kind).toBeTruthy();
 

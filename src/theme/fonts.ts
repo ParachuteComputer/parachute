@@ -48,8 +48,9 @@ export const namesFamily = (css: string, family: string) =>
 /** The faces a frame carries: the files of each family the look's tokens name, carried ones and its Look's own (a carried
  *  family a Look names only behind its own is carried too: up to about 600 KB of base64 a frame under Broadsheet), only
  *  with `files` (an embed draws in the sized local fonts: each frame on a page would carry them all otherwise), and every
- *  sized local font (a few hundred bytes, no files). A look that names none of the families (system fonts) carries none
- *  of their files. */
+ *  sized local font (a few hundred bytes, no files: a look changed to the app's carried faces while the frame runs draws
+ *  in them until it opens again; a Look's own faces come to it as a `fonts` event). A look that names none of the
+ *  families (system fonts) carries none of their files. */
 export function fontsFor(tokensCss: string, { files = true }: { files?: boolean } = {}): string {
   const named = files ? FAMILIES.filter((f) => namesFamily(tokensCss, f.family)) : [];
   return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + (files ? lookFacesFor(tokensCss) : "") + FAMILIES.map((f) => f.fallback).join("");

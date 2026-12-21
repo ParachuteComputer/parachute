@@ -42,7 +42,8 @@ on("sheet", (css) => {
 // head: a face the frame's code defines under the same name still wins, as it does over the document's own
 let lookFonts: HTMLStyleElement | null = null;
 on("fonts", (css) => {
-  if (!lookFonts) { lookFonts = document.createElement("style"); lookFonts.id = "pa-look-fonts"; document.head.insertBefore(lookFonts, document.head.querySelector("style")); }
+  if (!lookFonts) { lookFonts = document.createElement("style"); lookFonts.id = "pa-look-fonts"; }
+  if (!lookFonts.isConnected) document.head.insertBefore(lookFonts, document.head.querySelector("style"));
   const text = typeof css === "string" ? css : "";
   if (lookFonts.textContent !== text) lookFonts.textContent = text;
 });
