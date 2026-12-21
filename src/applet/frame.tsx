@@ -45,8 +45,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   /** What the frame said of its run (report.ts): it stopped, or it drew. Checked here; a frame without a listener's is dropped. */ onReport?: (r: FrameReport) => void;
   /** The look the frame gets (an embed's is narrower, embeds.ts `embedTokens`); the app's own by default. */ tokens?: () => Record<string, string>;
   /** The person's stylesheet goes to this frame (an applet's own screen, whose srcdoc was made with `sheet: true`). */ sheet?: boolean;
-  /** The frame carries the app look's faces (`frameSrcDoc`, not an embed's): the Look's own, when they change, go to it
-   *  as a `fonts` event. */ fonts?: boolean;
+  /** The Look's own faces the srcdoc was made with (`frameSrcDoc`, made in the same moment; not an embed's, which
+   *  carries none): when they change, the Look's own go to the frame as a `fonts` event. */ fonts?: string;
   /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
@@ -74,17 +74,17 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const sheetRef = useRef(!!opts.sheet);
   sheetRef.current = !!opts.sheet;
-  // the Look's own faces the document was made with (frameSrcDoc, in the same render as the srcDoc), and those sent since
-  // beyond them ("" while they are the document's): a fresh document holds only its own
-  const baked = useMemo(() => (opts.fonts ? lookFontsNow() : ""), [srcDoc]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fontsRef = useRef({ on: !!opts.fonts, baked, sent: "" });
-  fontsRef.current.on = !!opts.fonts;
-  if (fontsRef.current.baked !== baked) fontsRef.current = { on: !!opts.fonts, baked, sent: "" };
-  /** The Look's own faces, as a `fonts` event when they changed (`fresh`: to a document that just said it is ready). */
+  // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
+  // document's): a fresh document holds only its own
+  const bakedRef = useRef(opts.fonts);
+  bakedRef.current = opts.fonts;
+  const sentRef = useRef({ doc: "", sent: "" });
+  /** The Look's own faces, as a `fonts` event when they changed (`fresh`: to a document that just loaded). */
   const sendFonts = useCallback((s: Session | null, fresh: boolean) => {
-    const f = fontsRef.current;
-    if (!s || !f.on) return;
-    const now = lookFontsNow(), need = now === f.baked ? "" : now;
+    const baked = bakedRef.current, doc = srcDocRef.current;
+    if (!s || baked === undefined) return;
+    if (sentRef.current.doc !== doc) sentRef.current = { doc, sent: "" };
+    const f = sentRef.current, now = lookFontsNow(), need = now === baked ? "" : now;
     if (fresh ? need !== "" : need !== f.sent) s.sendEvent("fonts", need);
     f.sent = need;
   }, []);
@@ -167,8 +167,9 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
-  const srcDoc = useMemo(() => frameSrcDoc(html, { page: !sized, sheet }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet, shown, fonts: true });
+  // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
+  const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
+  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet, shown, fonts: baked });
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);

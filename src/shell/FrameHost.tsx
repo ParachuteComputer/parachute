@@ -34,10 +34,16 @@ export const WATCHDOG_MS = 10_000;
  *  was sent since, beyond them ("" while they are the baked ones). */
 type Was = { theme: string; sheet: string; fonts: string; baked: string };
 const newWas = (): Was => ({ theme: "", sheet: "", fonts: "", baked: "" });
-/** The look for a frame's document: the carried faces, the Look's own as they are now (kept as `baked`), the tokens. */
-function lookHead(was: Was): string {
-  was.baked = lookFontsNow(); was.fonts = "";
-  return FONTS_CSS + was.baked + cssOf(tokensNow());
+/** The look for a frame's document: the carried faces, the Look's own as they are now (`baked`), the tokens. */
+function lookHead(): { head: string; baked: string } {
+  const baked = lookFontsNow();
+  return { head: FONTS_CSS + baked + cssOf(tokensNow()), baked };
+}
+/** The document a frame runs, and what it was made with, kept once it is the one mounted (not while rendering). */
+function useLookDoc(make: (head: string) => string, js: string, was: Was): string {
+  const made = useMemo(() => { const l = lookHead(); return { doc: make(l.head), baked: l.baked }; }, [js]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { was.baked = made.baked; was.fonts = ""; }, [made, was]);
+  return made.doc;
 }
 /** The Look's own faces, as a `fonts` event when they changed: "" while they are those of the frame's document. */
 function sendFonts(host: FrameHostApi, was: Was, always = false) {
@@ -78,7 +84,7 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
   // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`,
   // a `sheet` or a `fonts` event
   const look = useRef(newWas());
-  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, lookHead(look.current), sheetCssNow(), imports), [js]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doc = useLookDoc((head) => frameDocument(frameKit.js, frameKit.css, js, head, sheetCssNow(), imports), js, look.current);
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
   const heard = useRef(false);
@@ -154,7 +160,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   useLayoutEffect(() => sheetFrameShown(), []);
   const ref = useRef<HTMLIFrameElement>(null);
   const look = useRef(newWas());
-  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, lookHead(look.current), sheetCssNow(), imports, "bar"), [js]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doc = useLookDoc((head) => frameDocument(frameKit.js, frameKit.css, js, head, sheetCssNow(), imports, "bar"), js, look.current);
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
   const stateRef = useRef(state);

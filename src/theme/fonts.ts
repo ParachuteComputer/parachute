@@ -23,7 +23,8 @@ import { CARRIED_FAMILIES, RANGES, faceFamilyOf, faceStyleOf, faceWeightOf, isCa
 export { CARRIED_FAMILIES, isCarriedFamily };
 
 const NOTICE = "/* Literata: Copyright 2017 The Literata Project Authors. Instrument Sans: Copyright 2022 The Instrument Sans Project Authors. Fraunces: Copyright 2020 The Fraunces Project Authors. SIL Open Font License 1.1 (licenses/). */";
-/** Each family the app carries: its files (as data: URLs, the most of a frame's weight: about 310 KB together) and the
+/** Each family the app carries: its files (as data: URLs, about 310 KB together; a Look's own add up to about 290 KB
+ *  more, see `fontsFor`) and the
  *  local font sized to it (the docs site's numbers), for the moment before it is ready; on a device with none of those
  *  local fonts that face is simply skipped (its status "error"), and the next name in the stack is used. */
 const FAMILIES = [
@@ -44,10 +45,11 @@ export const FONTS_CSS = NOTICE + FAMILIES.map((f) => f.files).join("") + FAMILI
 export const namesFamily = (css: string, family: string) =>
   new RegExp(String.raw`(?:^|[\s,:])(["']?)${family.replace(/ /g, String.raw`\s+`)}\1\s*(?=[,;}!]|$)`, "i").test(css);
 
-/** The faces a frame carries: the files of each family the look's tokens name, only with `files` (an embed draws in the
- *  sized local fonts: each frame on a page would carry its own 310 KB otherwise), and every sized local font (a few
- *  hundred bytes, no files: a look changed to the app's faces while the frame runs draws in them until it opens again).
- *  A look that names none of the families (system fonts) carries none of their files. */
+/** The faces a frame carries: the files of each family the look's tokens name, carried ones and its Look's own (a carried
+ *  family a Look names only behind its own is carried too: up to about 600 KB of base64 a frame under Broadsheet), only
+ *  with `files` (an embed draws in the sized local fonts: each frame on a page would carry them all otherwise), and every
+ *  sized local font (a few hundred bytes, no files). A look that names none of the families (system fonts) carries none
+ *  of their files. */
 export function fontsFor(tokensCss: string, { files = true }: { files?: boolean } = {}): string {
   const named = files ? FAMILIES.filter((f) => namesFamily(tokensCss, f.family)) : [];
   return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + (files ? lookFacesFor(tokensCss) : "") + FAMILIES.map((f) => f.fallback).join("");

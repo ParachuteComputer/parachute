@@ -480,7 +480,8 @@ export const lookFontsNow = (): string => lookFacesFor(cssOf(tokensNow()));
 
 /** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own), into the shell's document. */
 export function loadEveryLookFonts(): void {
-  void Promise.all(PALETTE_NAMES.map((id) => loadLookFonts(id))).then(() => bump(), () => {});
+  // the ones that load are drawn, whichever doesn't (offline, a build gone)
+  void Promise.allSettled(PALETTE_NAMES.map((id) => loadLookFonts(id))).then(() => bump());
 }
 
 /** The person's own theme (or the active previewed look) as this screen would draw it (its Daylight, its reduced

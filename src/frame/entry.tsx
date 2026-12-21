@@ -38,11 +38,13 @@ on("sheet", (css) => {
 
 // the Look's own faces beyond those the document was made with (shell/FrameHost.tsx `sendFonts`): another Look's, or
 // its chunk just loaded; "" when they are the document's again
+// its own element, kept here (an element of the frame's own with the id is never written), ahead of every style in the
+// head: a face the frame's code defines under the same name still wins, as it does over the document's own
+let lookFonts: HTMLStyleElement | null = null;
 on("fonts", (css) => {
-  let el = document.getElementById("pa-look-fonts");
-  if (!el) { el = document.createElement("style"); el.id = "pa-look-fonts"; document.head.appendChild(el); }
+  if (!lookFonts) { lookFonts = document.createElement("style"); lookFonts.id = "pa-look-fonts"; document.head.insertBefore(lookFonts, document.head.querySelector("style")); }
   const text = typeof css === "string" ? css : "";
-  if (el.textContent !== text) el.textContent = text;
+  if (lookFonts.textContent !== text) lookFonts.textContent = text;
 });
 
 function mount(Frame: ComponentType) {

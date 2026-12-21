@@ -51,7 +51,7 @@ export const KIT_CSS = `${LAYERS}${BASE_CSS}${PARTS_CSS}`;
  *  as they are now (`tokensCss`, theme.ts cssOf: its values are held to the theme's grammar; a `<` is dropped all the
  *  same), then the kit's sheets. The faces are only those the tokens name (a look in system fonts carries none), and
  *  `fonts: false` leaves out their files (an embed's frame: it draws in the sized local fonts, so a page of embeds doesn't
- *  carry 310 KB of faces in each). `sheet`: the person's stylesheet (theme/store.ts `sheetCssNow`), for an applet's own
+ *  carry 310 KB or more of faces in each: the carried ones, and a Look's own). `sheet`: the person's stylesheet (theme/store.ts `sheetCssNow`), for an applet's own
  *  screen only: an embed, an applet's section in Settings and the self-test's frames get none (no element at all). */
 export const frameHead = (tokensCss: string, { page = true, fonts = true, sheet }: { page?: boolean; fonts?: boolean; sheet?: string } = {}) =>
   `<style>${LAYERS}${GUARD_CSS}${fontsFor(tokensCss, { files: fonts })}${tokensCss.replace(/</g, "")}</style><style>${KIT_CSS}${page ? FRAME_PAGE : EMBED_PAGE}</style>${sheet === undefined ? "" : sheetStyle(sheet)}`;

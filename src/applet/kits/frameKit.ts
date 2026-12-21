@@ -121,6 +121,8 @@ export const FRAME_KIT = String.raw`(function () {
   // a note as the record words have it (its text the body, its data the fields)
   var asRecord = function (n) { if (!n || typeof n !== "object") return n; var r = {}; Object.keys(n).forEach(function (k) { r[k === "content" ? "body" : k === "metadata" ? "fields" : k] = n[k]; }); return r; };
   var readied = false;
+  // the Look's own faces sent since the document was made (the fonts event)
+  var lookFontsEl = null;
   // the person may take a while: a recording for as long as the person speaks and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
   // an Attachment's path is the hub's own, as listed (a stored name may hold a % or a #): sent as a link writes it, each
@@ -423,8 +425,9 @@ export const FRAME_KIT = String.raw`(function () {
     // Only a frame the shell gave one has the element (an applet's own screen); any other leaves this unheard
     if (m.event === "sheet") { var sh = document.getElementById("pa-sheet"); if (sh && typeof m.data === "string" && sh.textContent !== m.data) sh.textContent = m.data; return; }
     // the look's own faces beyond those the document was made with (applet/frame.tsx sendFonts): another Look's, or its
-    // chunk just loaded; "" when they are the document's again
-    if (m.event === "fonts") { var lf = document.getElementById("pa-look-fonts"); if (!lf) { lf = document.createElement("style"); lf.id = "pa-look-fonts"; document.head.appendChild(lf); } if (typeof m.data === "string" && lf.textContent !== m.data) lf.textContent = m.data; return; }
+    // chunk just loaded; "" when they are the document's again. In the kit's own element (never one of the applet's with
+    // the id), ahead of every style in the head, so a face the applet defines under the same name still wins
+    if (m.event === "fonts") { if (!lookFontsEl) { lookFontsEl = document.createElement("style"); lookFontsEl.id = "pa-look-fonts"; document.head.insertBefore(lookFontsEl, document.head.querySelector("style")); } if (typeof m.data === "string" && lookFontsEl.textContent !== m.data) lookFontsEl.textContent = m.data; return; }
     if (m.event === "open") { applyOpen(m.data); return; }
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)

@@ -19,6 +19,9 @@ const drawn = (doc: Page | Frame, families: readonly string[]) => doc.evaluate(a
   for (const f of fams) if ((await document.fonts.load(`16px "${f}"`, "Aa")).some((x) => x.family.replace(/"/g, "") === f && x.status === "loaded")) out.push(f);
   return out;
 }, families);
+/** The families whose faces a drawing has loaded (without asking for them: a face loads only when text uses it). */
+const used = (doc: Page | Frame, families: readonly string[]) => doc.evaluate((fams) =>
+  fams.filter((f) => [...document.fonts].some((x) => x.family.replace(/"/g, "") === f && x.status === "loaded")), families);
 const sealed = (page: Page) => page.frames().filter((f) => f !== page.mainFrame() && f.url() === "about:srcdoc");
 const kindOf = (f: Frame) => f.evaluate(() => ("__ParachuteFrame" in window ? "frame" : "applet"));
 
@@ -38,9 +41,12 @@ for (const [start, kind] of [[`/v/${VAULT}?with=vault`, "frame"], ["/", "applet"
     await page.evaluate(() => { history.pushState(null, "", "/settings/look"); dispatchEvent(new PopStateEvent("popstate")); });
     const tiles = page.getByRole("group", { name: "Bundled looks" });
     await expect(tiles.getByRole("button")).toHaveCount(5);
-    // Settings → Look draws each tile in its Look's own faces, whichever Look is on
-    const every = [...new Set(Object.values(LOOKS).flat())];
-    await expect.poll(() => drawn(page, every), "the tiles").toEqual(every);
+    // Settings → Look draws each tile in its Look's own faces, whichever Look is on: each tile's heading names its
+    // Look's display face first, and that face is loaded by the drawing itself
+    const display = { paper: "Fraunces", ink: "Inter", studio: "Space Grotesk", gallery: "Bricolage Grotesque", broadsheet: "Instrument Serif" };
+    expect(await tiles.locator(".look-tile-heading").evaluateAll((els) => els.map((el) => getComputedStyle(el).fontFamily.split(",")[0].replace(/"/g, "").trim())))
+      .toEqual(Object.values(display));
+    await expect.poll(() => used(page, Object.values(display)), "the tiles").toEqual(Object.values(display));
     const frame = (await Promise.all(sealed(page).map(async (f) => [f, await kindOf(f)] as const))).find(([, k]) => k === kind)?.[0];
     expect(frame, kind).toBeTruthy();
 
@@ -50,6 +56,8 @@ for (const [start, kind] of [[`/v/${VAULT}?with=vault`, "frame"], ["/", "applet"
       await expect.poll(() => drawn(page, families), `the shell in ${id}`).toEqual(families);
       await expect.poll(() => drawn(frame!, families), `the ${kind} in ${id}`).toEqual(families);
     }
+    // back on the Look the document was made with (Paper): nothing of the others is left in it
+    expect(await frame!.evaluate(() => document.getElementById("pa-look-fonts")?.textContent ?? "")).toBe("");
     expect(fetched).toEqual([]);
   });
 }
