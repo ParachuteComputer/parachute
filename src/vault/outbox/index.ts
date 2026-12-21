@@ -145,8 +145,9 @@ async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Pr
   };
   const next: OutboxItem = { ...now, payload: { ...p, ...(payload.body !== undefined ? { body: payload.body } : {}), fields: { ...p.fields, ...payload.fields },
     tags: names(p.tags, payload.tags), types: names(p.types, payload.types) } };
-  await store.put(next);
-  return next;
+  await store.update(next);
+  // (discarded meanwhile: not laid on it, so the change is queued on its own)
+  return store.get(id) === next ? next : null;
 }
 
 /** The person's Discard (after they confirmed): gone from this device. */

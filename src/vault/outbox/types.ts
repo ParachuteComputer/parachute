@@ -74,6 +74,8 @@ export type OutboxItem = {
   /** the record being written beside it (an offline copy, a recovered note): its id kept before it is sent */
   beside?: { id: string; path: string; as?: "copy" | "rescue" };
   rescued?: { id: string; path: string };
+  /** a change: when each later change folded into it was written (a change written on one of those is written on it) */
+  folded?: string[];
 };
 
 /** Kept done items, for the sheet's Sent: a week. */

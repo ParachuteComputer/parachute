@@ -1079,7 +1079,7 @@ describe("what the sender writes back, and when it waits (T-679 audit)", () => {
     await s.pass();
     expect(s.hubs.kitchen.refreshes).toBe(1);
     expect([s.state(a.id), s.state(b.id)]).toEqual(["waiting", "waiting"]);
-    expect(s.store.get(a.id)?.last).toBe("Your vault couldn't be reached.");
+    expect(s.store.get(a.id)?.last).toBe("Your sign-in couldn't be renewed just now; trying again.");
     // back online: the backoff ends and they go, with no sign-in asked for
     await s.advance(5 * 60_000);
     expect([s.state(a.id), s.state(b.id)]).toEqual(["done", "done"]);
@@ -1128,6 +1128,57 @@ describe("what the sender writes back, and when it waits (T-679 audit)", () => {
     const two = await s.queue({ kind: "change", record: r.id, subject: { kind: "applet", subject: "kitchen\u0000notes", name: "Notes", create: [], update: [""] }, payload: { path: r.path, body: "v2", base: { updatedAt: oneB.madeAt, bodyRev: rev("v0") } } });
     await s.pass();
     expect(s.store.get(oneB.id)).toBeNull();
+    expect([s.state(one.id), s.state(two.id)]).toEqual(["done", "done"]);
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
+  });
+
+  it("an item discarded in another tab while this one sends it is never written back", async () => {
+    const s = setup();
+    // another tab: its own store over the same disk
+    const other = createOutboxStore(s.backend);
+    let open: () => void = () => {};
+    s.hubs.kitchen.gate = new Promise<void>((r) => { open = r; });
+    s.hubs.kitchen.queue.create = [422];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/Private", body: "private words" } });
+    const sending = s.f.kick();
+    while (!s.hubs.kitchen.calls.length) await new Promise((r) => setTimeout(r, 0));
+    await other.ready();
+    await other.drop(a.id);
+    open();
+    await sending; await s.f.settled();
+    expect(s.backend.items.has(a.id)).toBe(false);
+    expect(s.store.get(a.id)).toBeNull();
+  });
+
+  it("a second edit held long after the first landed (the first gone from the Sent list) still lands on it", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Walk.md", content: "v0" });
+    const held = await s.queue({ kind: "create", state: "rejected", payload: { path: "Notes/Bad", body: "x" } });
+    const one = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v1", base: { updatedAt: r.updatedAt, bodyRev: rev("v0") } } });
+    const two = await s.queue({ kind: "change", record: r.id, after: [held.id], subject: { kind: "applet", subject: "kitchen\u0000notes", name: "Notes", create: [], update: [""] }, payload: { path: r.path, body: "v2", base: { updatedAt: one.madeAt, bodyRev: rev("v0") } } });
+    await s.pass();
+    expect([s.state(one.id), s.state(two.id)]).toEqual(["done", "waiting"]);
+    // a week on: the first leaves the Sent list; the one it waited on is let go
+    await s.store.drop(one.id);
+    await s.store.drop(held.id);
+    await s.pass();
+    expect(s.state(two.id)).toBe("done");
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
+  });
+
+  it("an edit written on one already folded into an earlier change lands on it", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Walk.md", content: "v0" });
+    const one = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v1", base: { updatedAt: r.updatedAt, bodyRev: rev("v0") } } });
+    const oneB = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v1b", base: { updatedAt: one.madeAt, bodyRev: rev("v0") } } });
+    // folded, and its read finds no answer: it waits
+    s.hubs.kitchen.queue.get = [0];
+    await s.pass();
+    expect(s.store.get(oneB.id)).toBeNull();
+    expect(s.state(one.id)).toBe("waiting");
+    // an applet that read the device's copy before the fold writes on oneB
+    const two = await s.queue({ kind: "change", record: r.id, subject: { kind: "applet", subject: "kitchen\u0000notes", name: "Notes", create: [], update: [""] }, payload: { path: r.path, body: "v2", base: { updatedAt: oneB.madeAt, bodyRev: rev("v0") } } });
+    await s.advance(5 * 60_000);
     expect([s.state(one.id), s.state(two.id)]).toEqual(["done", "done"]);
     expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
   });

@@ -140,7 +140,7 @@ export function fold(items: readonly OutboxItem[]): { keep: OutboxItem[]; gone: 
           ...(namesOver(base.payload.tags, next.payload.tags) ? { tags: namesOver(base.payload.tags, next.payload.tags) } : {}),
           ...(namesOver(base.payload.types, next.payload.types) ? { types: namesOver(base.payload.types, next.payload.types) } : {}),
           base: base.payload.base,
-        } };
+        }, folded: [...(base.folded ?? []), next.madeAt, ...(next.folded ?? [])] };
         gone.set(next.id, first.id);
       }
       if (into) keep.push(into);
@@ -174,9 +174,9 @@ export function createFlusher(deps: FlusherDeps) {
   let stopped = false;
 
   const backoff = (tries: number) => Math.min(BACKOFF_MAX, BACKOFF_FIRST * 2 ** Math.max(0, tries - 1)) * (0.75 + random() * 0.5);
-  // (only while it is still kept: one discarded, or its vault signed out of, while its send was on its way is never
-  // written back when the answer lands)
-  const put = async (item: OutboxItem) => { if (store.get(item.id)) await store.put(item); };
+  // (only while it is still kept, here and on disk: one discarded, or its vault signed out of, in this tab or another,
+  // while its send was on its way is never written back when the answer lands)
+  const put = (item: OutboxItem) => store.update(item);
   // (an item landing is its hub answering, as `reached` hears it)
   const finish = (item: OutboxItem, extra: Partial<OutboxItem>) => (down.delete(item.id), heard.set(item.vault.key, (heard.get(item.vault.key) ?? 0) + 1), put({ ...item, ...extra, state: "done", doneAt: new Date(now()).toISOString(), nextAttemptAt: undefined, last: extra.last }));
   const park = (item: OutboxItem, state: "rejected" | "conflict" | "needs-sign-in", last: string, extra: Partial<OutboxItem> = {}) => (down.delete(item.id), put({ ...item, ...extra, state, last, nextAttemptAt: undefined }));
@@ -187,7 +187,7 @@ export function createFlusher(deps: FlusherDeps) {
   }
   /** No answer from the vault (or its hub can't answer for now, or asked to wait): it waits as a whole, the item as it
    *  was (sent, maybe), until its Retry-After or a backoff, or until its hub answers anything (`reached`). */
-  async function unreached(item: OutboxItem, a: HubAnswer, sentOnce: boolean) {
+  async function unreached(item: OutboxItem, a: HubAnswer, sentOnce: boolean, said?: string) {
     // as it is on disk now: a step may have kept more on it since this call set off (an attach's storage path)
     item = store.get(item.id) ?? item;
     // the whole vault waits: no item's trouble is its own any more (one found so before isn't kept from waiting with
@@ -199,7 +199,7 @@ export function createFlusher(deps: FlusherDeps) {
     const asked = (a.status === 429 || a.status === 503) && !!a.retryAfter;
     l.until = now() + (asked ? a.retryAfter! * 1000 : backoff(l.tries));
     lanes.set(item.vault.key, l);
-    await put({ ...item, state: "waiting", tries: item.tries + 1, sentOnce: item.sentOnce || sentOnce, last: a.status === 429 || asked ? "Your vault asked to wait a moment." : "Your vault couldn't be reached." });
+    await put({ ...item, state: "waiting", tries: item.tries + 1, sentOnce: item.sentOnce || sentOnce, last: said ?? (a.status === 429 || asked ? "Your vault asked to wait a moment." : "Your vault couldn't be reached.") });
   }
   /** The hub had trouble with this one item (5xx). */
   async function serverTrouble(item: OutboxItem, a: HubAnswer, sentOnce: boolean) {
@@ -222,7 +222,7 @@ export function createFlusher(deps: FlusherDeps) {
       // no answer says nothing of the sign-in: the vault waits as for no answer
       if (refreshed !== false) {
         const r = await hub.refresh();
-        if (r === "unreachable") { down.delete(item.id); await unreached(item, { status: 0, body: null }, sentOnce); return true; }
+        if (r === "unreachable") { down.delete(item.id); await unreached(item, { status: 0, body: null }, sentOnce, "Your sign-in couldn't be renewed just now; trying again."); return true; }
         if (r === "ok") {
           const b = await retry();
           if (b.status !== 401) return common(item, hub, b, sentOnce, retry, false);
@@ -354,12 +354,7 @@ export function createFlusher(deps: FlusherDeps) {
       const refused = deps.allowed?.(item, cur.path ?? null);
       if (refused) return park(item, "rejected", refused);
       const body = cur.content ?? "";
-      // written on this device's own earlier change to the record, unsent then (the device's copy showed that change,
-      // stamped with when it was written: vault/kept/query.ts): that change has landed since, so this one is checked
-      // against the body it left, not the one it was written on
-      let base = p.base;
-      const prior = base ? store.all().find((i) => i.id !== item.id && i.kind === "change" && i.vault.key === item.vault.key && i.record === item.record && i.madeAt === base!.updatedAt) : undefined;
-      if (base && prior?.state === "done" && prior.payload.body !== undefined) base = { updatedAt: base.updatedAt, bodyRev: await deps.bodyRev(prior.payload.body) };
+      const base = p.base;
       const names = { ...(p.tags && !Array.isArray(p.tags) ? { tags: p.tags } : {}), ...(p.types && !Array.isArray(p.types) ? { types: p.types } : {}) };
       const typed = { ...(p.fields && Object.keys(p.fields).length ? { metadata: p.fields } : {}), ...names };
       const hasTyped = Object.keys(typed).length > 0;
@@ -380,22 +375,35 @@ export function createFlusher(deps: FlusherDeps) {
           // went back to aren't a landing)
           const since = Date.parse(p.base?.updatedAt ?? "") || Date.parse(item.madeAt) || 0;
           const versions = hash ? await hub.versions(item.record).catch(() => null) : null;
-          if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) > since))) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
+          if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) > since))) { landed.set(item.vault.key, now()); await chainOn(item, null); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
           return conflictCopy(item, hub, cur);
         }
       }
-      if (!send) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null } }); }
+      if (!send) { landed.set(item.vault.key, now()); await chainOn(item, cur); return finish(item, { result: { id: cur.id, path: cur.path ?? null } }); }
       const sending: OutboxItem = { ...item, state: "sending", sentOnce: true };
       await put(sending);
       item = sending;
       const a = await ask(item, hub, () => hub.patch(item.record, send), true);
       if (a === true) return;
-      if (a.status >= 200 && a.status < 300) { landed.set(item.vault.key, now()); const n = noteOf(a); return finish(item, { result: { id: n?.id ?? cur.id, path: n?.path ?? cur.path ?? null } }); }
+      if (a.status >= 200 && a.status < 300) { landed.set(item.vault.key, now()); const n = noteOf(a); await chainOn(item, n); return finish(item, { result: { id: n?.id ?? cur.id, path: n?.path ?? cur.path ?? null } }); }
       if (a.status === 404) return rescue(item, hub);
       // 409: it moved between the read and the write: read again
       if (a.status !== 409) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
     }
     return unreached(item, { status: 409, body: null }, true);
+  }
+
+  /** A change landed: the device's later changes to the record written on it (the device's copy showed it, stamped
+   *  with when it was written: vault/kept/query.ts) are now written on the version it made, so the next is checked
+   *  against that, not the version the first was written on (a false conflict with the person's own words). */
+  async function chainOn(item: OutboxItem, made: HubNote | null) {
+    const marks = new Set([item.madeAt, ...(item.folded ?? [])]);
+    const rev = item.payload.body !== undefined ? await deps.bodyRev(item.payload.body) : undefined;
+    for (const i of store.all()) {
+      const b = i.payload.base;
+      if (i.id === item.id || i.kind !== "change" || i.state === "done" || i.vault.key !== item.vault.key || i.record !== item.record || !b || !marks.has(b.updatedAt)) continue;
+      await put({ ...i, payload: { ...i.payload, base: { updatedAt: made?.updatedAt ?? b.updatedAt, bodyRev: rev !== undefined ? rev : b.bodyRev ?? null } } });
+    }
   }
 
   async function conflictCopy(item: OutboxItem, hub: OutboxHub, cur: HubNote) {
@@ -546,9 +554,6 @@ export function createFlusher(deps: FlusherDeps) {
     for (const k of keep) await put(k);
     for (const [id, into] of gone) {
       for (const i of store.all()) if (i.after?.includes(id)) await put({ ...i, after: [...new Set(i.after.map((a) => (a === id ? into : a)))] });
-      // a later change written on the one folded away is written on what it was folded into (its words are the last)
-      const was = store.get(id)?.madeAt, to = store.get(into);
-      if (was && to) for (const i of store.all()) if (i.id !== id && i.kind === "change" && i.vault.key === to.vault.key && i.record === to.record && i.payload.base?.updatedAt === was) await put({ ...i, payload: { ...i.payload, base: { ...i.payload.base, updatedAt: to.madeAt } } });
       await store.drop(id);
       down.delete(id);
     }

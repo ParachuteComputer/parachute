@@ -248,6 +248,8 @@ pub fn forget_hub_saved(dir: &Path, subjects: &[String], last_on_device: bool) -
         }
     }
     if last_on_device && dir.exists() {
+        // (the notes of whose each file is go with them: subjects.rs)
+        crate::subjects::forgotten_all();
         let keep_json = file_for(dir, "parachute\0parachute:capture");
         let keep_files = files_dir(dir, "parachute\0parachute:capture");
         let entries = match std::fs::read_dir(dir) {

@@ -39,12 +39,20 @@ pub struct Held {
     pub posts: BTreeSet<String>,
 }
 
+/// The notes this run has seen on disk already (`saved` folder, subject, slot, post): a write noted once reads nothing
+/// again (an applet saving on each keystroke).
+static SEEN: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// Note that `subject` keeps something here (with a token slot or a post file, when it is one). `saved` is the
 /// `saved/` folder. Best effort: a note that can't be written never stops the write it is for.
 pub fn note(saved: &Path, subject: &str, slot: Option<&str>, post: Option<&str>) {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let seen_key = format!("{}\0{subject}\0{}\0{}", saved.display(), slot.unwrap_or(""), post.unwrap_or(""));
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.as_ref().is_some_and(|s| s.contains(&seen_key)) {
+        return;
+    }
     let path = saved.join(FILE);
     let mut all: BTreeMap<String, Held> = crate::services::read_json(&path);
     let had = all.get(subject).cloned();
@@ -55,11 +63,24 @@ pub fn note(saved: &Path, subject: &str, slot: Option<&str>, post: Option<&str>)
     if let Some(p) = post {
         held.posts.insert(p.to_string());
     }
-    if had.as_ref() == Some(held) {
-        return;
+    if had.as_ref() != Some(held) {
+        let _ = std::fs::create_dir_all(saved);
+        if crate::services::write_json(&path, &all).is_err() {
+            return;
+        }
     }
-    let _ = std::fs::create_dir_all(saved);
-    let _ = crate::services::write_json(&path, &all);
+    seen.get_or_insert_with(Default::default).insert(seen_key);
+}
+
+/// The whole `saved/` folder is being wiped (the last vault on the device): what this run saw noted goes too.
+pub fn forgotten_all() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unsee();
+}
+
+/// What this run saw noted is told again from the disk (a vault forgotten, or its whole folder wiped).
+fn unsee() {
+    *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Every subject noted for the vault `vault` (its key), with what it holds.
@@ -73,6 +94,7 @@ pub fn of_vault(saved: &Path, vault: &str) -> Vec<(String, Held)> {
 /// Forget the notes of `subjects` (once their files are gone).
 pub fn forget(saved: &Path, subjects: &[String]) -> std::io::Result<()> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unsee();
     let path = saved.join(FILE);
     if !path.exists() {
         return Ok(());
