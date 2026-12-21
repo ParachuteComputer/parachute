@@ -14,6 +14,7 @@ import type { ConfirmWith } from "../shell/levelRules";
 import { signsHere } from "../applet/approvalStore";
 import { askPin, PIN_CANCELLED, PinSetupSheet, withAppPin, type PinSetup } from "../shell/pin";
 import { lockNow } from "../shell/Security";
+import { hasDeviceUnlock } from "../shell/agent";
 import PinReset from "./PinReset";
 
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
@@ -157,7 +158,7 @@ export default function SecuritySettings({ join }: { join: boolean }) {
       <h3 id="s-security">Security</h3>
       <p className="small security-intro">How Parachute checks it's you before it acts for you. A stricter choice takes effect with a tap. A looser one asks {asks} first. Your other devices follow either way.</p>
       <div className="levels-row">
-        <div className="levels-label"><span>Confirm with</span><span className="small quiet">{pin ? "Your Parachute PIN, every time. This device's screen lock is never used." : "This device's fingerprint, face or screen lock."}</span></div>
+        <div className="levels-label"><span>Confirm with</span><span className="small quiet">{pin ? "Your Parachute PIN, every time. This device's screen lock is never used." : hasDeviceUnlock() ? "This device's fingerprint, face or screen lock." : "Parachute's own Approve or Cancel window, which asks no secret. To confirm with one only you know, choose Parachute PIN."}</span></div>
         <span className="levels-choices" role="group" aria-label="Confirm with">
           {CONFIRM.map(({ c, label }) => <button key={c} type="button" aria-pressed={status.confirm === c} onClick={() => confirmWith(c)}>{label}</button>)}
         </span>
