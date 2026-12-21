@@ -200,8 +200,8 @@ class PushService : org.unifiedpush.android.connector.PushService() {
     Log.i(TAG, "a push for an allowed applet")
     if (!MessageNotices.mayShow(this)) return
     val name = entry.optJSONObject("names")?.optString(room)?.takeIf { it.isNotBlank() }
-    val title = if (name != null) "A message for you in $name" else "A message for you"
-    val text = if (why == "mention") "It names you" else "From someone you listen for"
+    // with detail None, neither the room's name nor why it came (PushV2.gatewayShown)
+    val (title, text) = PushV2.gatewayShown(detail(this), entry.optString("name"), name, why == "mention")
     val link = MessageNotices.link(entry.getString("subject"), room, event)
     MessageNotices.add(this, room, text, MessageNotices.Newest(title, text, entry.optString("name"), link, System.currentTimeMillis()))
     MessageNotices.flush(this, listOf(room))
@@ -233,7 +233,9 @@ class PushService : org.unifiedpush.android.connector.PushService() {
     if (!MessageNotices.mayShow(this)) return
     val name = entry.optString("name")
     // a relay's count rises with a message whose own notification already sounded: this one is quiet
-    MessageNotices.signal(this, tag, "$name · $count new", entry.optString("label"), count, MessageNotices.link(entry.optString("subject"), null, null), entry.has("relay"))
+    // with detail None, neither the count nor the signal's own words (PushV2.signalShown)
+    val (title, text) = PushV2.signalShown(detail(this), name, count, entry.optString("label"))
+    MessageNotices.signal(this, tag, title, text, count, MessageNotices.link(entry.optString("subject"), null, null), entry.has("relay"))
   }
 
   /** Payload v2, from a door or a vault home on the senders list. */
@@ -270,8 +272,8 @@ class PushService : org.unifiedpush.android.connector.PushService() {
         val stag = "${env.subject}/${env.signal}"
         if (count == 0) { MessageNotices.clearSignal(this, stag); return }
         if (!MessageNotices.mayShow(this)) return
-        val f = PushV2.frame(sender.name)
-        MessageNotices.signal(this, stag, "$f · $count new", null, count, MessageNotices.link(sender.open ?: "/", null, null), false, PushV2.publicTitle(sender.name))
+        val (title, _) = PushV2.signalShown(PushV2.cap(detail(this), sender.ceiling), PushV2.frame(sender.name), count, null)
+        MessageNotices.signal(this, stag, title, null, count, MessageNotices.link(sender.open ?: "/", null, null), false, PushV2.publicTitle(sender.name))
       }
     }
   }

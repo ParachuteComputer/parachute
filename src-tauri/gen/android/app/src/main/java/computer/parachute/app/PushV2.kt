@@ -180,6 +180,17 @@ object PushV2 {
     Detail.PREVIEW -> Triple("$author in ${roomName ?: "a room"}", gist, "$author: $gist")
   }
 
+  /** A gateway's message (payload v1, kind 9) as the detail lets it say: its title and text. None: the applet and
+   *  "Something new", no room; else the room's name, when known, and why it came. */
+  fun gatewayShown(detail: Detail, app: String, roomName: String?, mention: Boolean): Pair<String, String> =
+    if (detail == Detail.NONE) Pair("${frame(app)} · Something new", "New message")
+    else Pair(if (roomName != null) "A message for you in $roomName" else "A message for you", if (mention) "It names you" else "From someone you listen for")
+
+  /** A count changed (a signal) as the detail lets it say: its title and text. None: the applet and "Something new",
+   *  with neither the count nor the signal's own words; else "Ideas · 2 new" over those words. */
+  fun signalShown(detail: Detail, name: String, count: Int, label: String?): Pair<String, String?> =
+    if (detail == Detail.NONE) Pair("${frame(name)} · Something new", null) else Pair("$name · $count new", label)
+
   fun testShown(name: String) = Shown("${frame(name)} · Test notification", "It reached this phone.", publicTitle(name))
 
   /** The notification's tag: `<subject>/<thread>`. */
