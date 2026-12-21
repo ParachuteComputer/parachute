@@ -15,7 +15,7 @@ import { accountOf, hubFor } from "./hub";
 import { deviceOutbox, type OutboxStore } from "./store";
 import { ulid } from "./ulid";
 import type { DiarizeOption } from "../transcription";
-import { BLOB_MAX_NATIVE, BLOB_MAX_WEB, recordingIdsOf, unsent, type OutboxBlob, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
+import { BLOB_MAX_NATIVE, BLOB_MAX_WEB, lastMark, recordingIdsOf, unsent, type OutboxBlob, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
 
 export type { OutboxItem } from "./types";
 
@@ -136,7 +136,7 @@ export async function changeQueuedCreate(create: OutboxItem, payload: OutboxPayl
 }
 /** A mark after every one the item has (each mark a distinct time, as the kept copy shows it). */
 function laidAt(i: OutboxItem): string {
-  const last = Date.parse(i.folded?.at(-1) ?? i.madeAt);
+  const last = Date.parse(lastMark(i));
   return new Date(Math.max(Date.now(), (Number.isNaN(last) ? 0 : last) + 1)).toISOString();
 }
 async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Promise<OutboxItem | null> {
