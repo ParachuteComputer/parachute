@@ -31,7 +31,7 @@
 import { ulid } from "./ulid";
 import { inOrder, type OutboxStore } from "./store";
 import type { DiarizeOption } from "../transcription";
-import type { Names, OutboxBlob, OutboxItem } from "./types";
+import { lastMark, type Names, type OutboxBlob, type OutboxItem } from "./types";
 
 /** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's or 503's
  *  Retry-After (s). */
@@ -113,10 +113,6 @@ function namesOver(a: string[] | Names | undefined, b: string[] | Names | undefi
   for (const n of b.remove ?? []) { remove.add(n); add.delete(n); }
   return { ...(add.size ? { add: [...add] } : {}), ...(remove.size ? { remove: [...remove] } : {}) };
 }
-
-/** When the words an item sends were written: its own, or the last change folded into it (one written on an earlier
- *  change's words, replaced since by a folded one, was not written on what it sends). */
-const lastMark = (i: OutboxItem) => i.folded?.at(-1) ?? i.madeAt;
 
 /** Consecutive changes to one record, none sent yet, as one: the latest body on the earliest base, their fields and
  *  names laid over each other. Pure: the items to keep (changed) and the ids that went into them. */

@@ -13,7 +13,7 @@ import { hasType } from "../../applet/opens";
 import { canSealedAppletReadRecord, type RecordRef } from "../../applet/tiers";
 import type { VaultNote } from "../../applet/modules/vault";
 import { inOrder } from "../outbox/store";
-import type { Names, OutboxItem } from "../outbox/types";
+import { lastMark, type Names, type OutboxItem } from "../outbox/types";
 import type { KeptFolder, KeptRecord } from "./types";
 
 const META_RE = /^meta\[([A-Za-z_][A-Za-z0-9_-]{0,63})\](?:\[(eq|ne|gt|gte|lt|lte|exists)\]|\[(in|not_in)\]\[\])?$/;
@@ -98,7 +98,7 @@ export function mergeKeptWithOutbox(
         metadata: { ...(p.fields ?? {}) },
         createdAt: item.madeAt,
         // (the last words laid on it: an edit written on these is sent on them, vault/outbox/flusher.ts)
-        updatedAt: item.folded?.at(-1) ?? item.madeAt,
+        updatedAt: lastMark(item),
         body_rev: null,
       });
     } else if (item.kind === "change") {
@@ -116,7 +116,7 @@ export function mergeKeptWithOutbox(
         types: nextTypes,
         tags: nextTags,
         // when its last words were written (a change folded into it: that one's), as the sender matches it
-        updatedAt: item.folded?.at(-1) ?? item.madeAt,
+        updatedAt: lastMark(item),
       });
     }
   }
