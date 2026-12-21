@@ -1027,8 +1027,9 @@ pub(crate) fn token_slot(subject: &str, id: &str, url: &str) -> String {
 }
 
 /// Remove sealed service tokens, service logs, and Techne post indexes for forgotten subjects / tokens.
+/// `slots` and `posts`: token slots and post files noted for the vault's subjects (subjects.rs).
 /// When `last_on_device` is true, removes `service-tokens.json`, `service-log/`, and `techne-posts/` wholly.
-pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], subjects: &[String], last_on_device: bool) -> std::io::Result<()> {
+pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slots: &[String], subjects: &[String], posts: &[String], last_on_device: bool) -> std::io::Result<()> {
     let tokens_path = dir.join(TOKENS_FILE);
     if tokens_path.exists() {
         if last_on_device {
@@ -1037,11 +1038,11 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], subj
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
-        } else if !tokens.is_empty() {
+        } else if !tokens.is_empty() || !slots.is_empty() {
             let mut all: BTreeMap<String, String> = read_json(&tokens_path);
             let mut changed = false;
-            for (subject, id, url) in tokens {
-                if all.remove(&token_slot(subject, id, url)).is_some() {
+            for slot in tokens.iter().map(|(subject, id, url)| token_slot(subject, id, url)).chain(slots.iter().cloned()) {
+                if all.remove(&slot).is_some() {
                     changed = true;
                 }
             }
@@ -1081,6 +1082,18 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], subj
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
+        }
+    } else {
+        // (each a hash of its own subject and key: one of the vault's applets', never another vault's)
+        for name in posts {
+            if name.contains('/') || name.contains('\\') || name.starts_with('.') {
+                continue;
+            }
+            match std::fs::remove_file(posts_dir.join(name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
     }
     Ok(())
@@ -1349,7 +1362,9 @@ impl Broker {
         if lines.len() > LOG_LINES {
             lines.drain(..lines.len() - LOG_LINES);
         }
-        write_json(&path, &lines).map_err(|_| no("storage", "The log couldn't be written, so nothing was signed."))
+        write_json(&path, &lines).map_err(|_| no("storage", "The log couldn't be written, so nothing was signed."))?;
+        self.noted(&call.subject, None, None);
+        Ok(())
     }
 
     /// A line for a signature made for an applet outside a frame's session: its push gateway registration (notify.rs).
@@ -1361,7 +1376,9 @@ impl Broker {
         if lines.len() > LOG_LINES {
             lines.drain(..lines.len() - LOG_LINES);
         }
-        write_json(&path, &lines).map_err(|_| no("storage", "The log couldn't be written, so nothing was signed."))
+        write_json(&path, &lines).map_err(|_| no("storage", "The log couldn't be written, so nothing was signed."))?;
+        self.noted(subject, None, None);
+        Ok(())
     }
 
     fn log_path(&self, subject: &str) -> PathBuf {
@@ -1619,7 +1636,10 @@ impl Broker {
         if posts.len() > MAX_POSTS {
             posts.drain(..posts.len() - MAX_POSTS);
         }
-        write_json(&path, &posts).map_err(|_| no("storage", "What it posted couldn't be kept, so it can't delete it later."))
+        write_json(&path, &posts).map_err(|_| no("storage", "What it posted couldn't be kept, so it can't delete it later."))?;
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        self.noted(subject, None, file.as_deref());
+        Ok(())
     }
 
     /// The server's answer as the web side gets it: its status, only plain headers, the body (capped).
@@ -1834,11 +1854,21 @@ impl Broker {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(TOKENS_FILE);
         let mut all: BTreeMap<String, String> = read_json(&path);
+        let kept = sealed.is_some();
         match sealed {
-            Some(v) => all.insert(slot, v),
+            Some(v) => all.insert(slot.clone(), v),
             None => all.remove(&slot),
         };
-        write_json(&path, &all).map_err(|_| no("storage", "The token couldn't be kept."))
+        write_json(&path, &all).map_err(|_| no("storage", "The token couldn't be kept."))?;
+        if kept {
+            self.noted(subject, Some(&slot), None);
+        }
+        Ok(())
+    }
+
+    /// Whose a file written here is (subjects.rs), so signing out of its vault finds it.
+    fn noted(&self, subject: &str, slot: Option<&str>, post: Option<&str>) {
+        crate::subjects::note(&self.dir.join(crate::saved::DIR), subject, slot, post);
     }
 
     /// Is a token kept for this applet's service that opens with this key?

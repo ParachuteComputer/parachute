@@ -170,10 +170,13 @@ registerVaultForgetter("native-hub", async (scope) => {
   if (!inShell() || !scope.origin) return;
   const subjects = scope.appletIds.map((id) => subjectOf(scope.vaultKey, id));
   const { invoke } = await import("@tauri-apps/api/core");
-  // this vault's applets' own files (sealed tokens, service logs, saved) always; the hub's own (its sign-in, push,
-  // outbox) only when no other vault on it stays signed in here
+  // this vault's applets' own files (sealed tokens, service logs, Techne post lists, saved state and files) always: those
+  // named here, and every one the device noted for the vault (`vault`: src-tauri/src/subjects.rs), so a sign-out before
+  // its applet list loaded (a cold, offline start) leaves none; the hub's own (its sign-in, push, outbox) only when no
+  // other vault on it stays signed in here
   await invoke("forget_hub", {
     origin: scope.origin,
+    vault: scope.vaultKey,
     subjects,
     tokens: scope.tokens ?? [],
     lastOnDevice: scope.isLastVaultOnDevice,

@@ -85,7 +85,10 @@ pub fn write(dir: &Path, subject: &str, json: &str) -> Result<(), Refusal> {
     done.map_err(|_| {
         let _ = std::fs::remove_file(&tmp);
         no("storage", "What this applet saved couldn't be written.")
-    })
+    })?;
+    // whose it is, so signing out of its vault finds it with no list of the vault's applets (subjects.rs)
+    crate::subjects::note(dir, subject, None, None);
+    Ok(())
 }
 
 #[tauri::command]
@@ -178,6 +181,7 @@ pub fn put_file(dir: &Path, subject: &str, key: &str, bytes: &[u8]) -> Result<()
     }
     std::fs::create_dir_all(files_dir(dir, subject)).map_err(|_| no("storage", "The app's data folder can't be written."))?;
     synced_write(&key_file(dir, subject, key), bytes).map_err(|_| no("storage", "The file couldn't be kept."))?;
+    crate::subjects::note(dir, subject, None, None);
     if !keys.iter().any(|k| k == key) {
         keys.push(key.to_string());
         write_keys(dir, subject, &keys)?;
@@ -342,7 +346,8 @@ mod tests {
         assert!(write(&d, "s", &big).is_err());
         // a refused write leaves the last good copy
         assert_eq!(read(&d, "s").unwrap(), r#"{"a":1}"#);
-        let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        // (beside it only the note of whose it is: subjects.rs)
+        let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n != crate::subjects::FILE).collect();
         assert_eq!(names.len(), 1);
         assert!(names[0].ends_with(".json"));
     }
