@@ -134,6 +134,11 @@ export async function changeQueuedCreate(create: OutboxItem, payload: OutboxPayl
   const lay = async () => { await store.reload(); return layOn(create.id, payload, store); };
   return (await store.backend.exclusive(lay, { ifAvailable: true })) ?? null;
 }
+/** A mark after every one the item has (each mark a distinct time, as the kept copy shows it). */
+function laidAt(i: OutboxItem): string {
+  const last = Date.parse(i.folded?.at(-1) ?? i.madeAt);
+  return new Date(Math.max(Date.now(), (Number.isNaN(last) ? 0 : last) + 1)).toISOString();
+}
 async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Promise<OutboxItem | null> {
   const now = store.get(id);
   if (!now || now.kind !== "create" || now.state !== "waiting" || now.sentOnce) return null;
@@ -144,7 +149,9 @@ async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Pr
     return [...list];
   };
   const next: OutboxItem = { ...now, payload: { ...p, ...(payload.body !== undefined ? { body: payload.body } : {}), fields: { ...p.fields, ...payload.fields },
-    tags: names(p.tags, payload.tags), types: names(p.types, payload.types) } };
+    tags: names(p.tags, payload.tags), types: names(p.types, payload.types) },
+    // (when these words were laid on it: an edit written on the earlier ones isn't sent on these)
+    folded: [...(now.folded ?? []), laidAt(now)] };
   await store.update(next);
   // (discarded meanwhile: not laid on it, so the change is queued on its own)
   return store.get(id) === next ? next : null;

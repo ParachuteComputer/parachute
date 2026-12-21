@@ -114,6 +114,10 @@ function namesOver(a: string[] | Names | undefined, b: string[] | Names | undefi
   return { ...(add.size ? { add: [...add] } : {}), ...(remove.size ? { remove: [...remove] } : {}) };
 }
 
+/** When the words an item sends were written: its own, or the last change folded into it (one written on an earlier
+ *  change's words, replaced since by a folded one, was not written on what it sends). */
+const lastMark = (i: OutboxItem) => i.folded?.at(-1) ?? i.madeAt;
+
 /** Consecutive changes to one record, none sent yet, as one: the latest body on the earliest base, their fields and
  *  names laid over each other. Pure: the items to keep (changed) and the ids that went into them. */
 export function fold(items: readonly OutboxItem[]): { keep: OutboxItem[]; gone: Map<string, string> } {
@@ -357,7 +361,9 @@ export function createFlusher(deps: FlusherDeps) {
       // written on the device's own earlier change, landed already when this one was queued (chainOn passes the version
       // on only to those queued before it landed): checked against the body that change left
       let base = p.base;
-      const prior = base ? store.all().find((i) => i.id !== item.id && i.state === "done" && i.kind === "change" && i.vault.key === item.vault.key && i.record === item.record && (i.madeAt === base!.updatedAt || i.folded?.includes(base!.updatedAt))) : undefined;
+      // (a create or change of the device's own that landed as written: not one resolved by the person or saved
+      // elsewhere; and written on its last words, not on words a later folded change replaced)
+      const prior = base ? store.all().find((i) => i.id !== item.id && i.state === "done" && (i.kind === "change" || i.kind === "create") && !i.copy && !i.rescued && i.vault.key === item.vault.key && i.record === item.record && lastMark(i) === base!.updatedAt) : undefined;
       if (base && prior?.payload.body !== undefined) base = { updatedAt: base.updatedAt, bodyRev: await deps.bodyRev(prior.payload.body) };
       const names = { ...(p.tags && !Array.isArray(p.tags) ? { tags: p.tags } : {}), ...(p.types && !Array.isArray(p.types) ? { types: p.types } : {}) };
       const typed = { ...(p.fields && Object.keys(p.fields).length ? { metadata: p.fields } : {}), ...names };
@@ -401,11 +407,11 @@ export function createFlusher(deps: FlusherDeps) {
    *  with when it was written: vault/kept/query.ts) are now written on the version it made, so the next is checked
    *  against that, not the version the first was written on (a false conflict with the person's own words). */
   async function chainOn(item: OutboxItem, made: HubNote | null) {
-    const marks = new Set([item.madeAt, ...(item.folded ?? [])]);
+    const mark = lastMark(item);
     const rev = item.payload.body !== undefined ? await deps.bodyRev(item.payload.body) : undefined;
     for (const i of store.all()) {
       const b = i.payload.base;
-      if (i.id === item.id || i.kind !== "change" || i.state === "done" || i.vault.key !== item.vault.key || i.record !== item.record || !b || !marks.has(b.updatedAt)) continue;
+      if (i.id === item.id || i.kind !== "change" || i.state === "done" || i.vault.key !== item.vault.key || i.record !== item.record || !b || b.updatedAt !== mark) continue;
       await put({ ...i, payload: { ...i.payload, base: { updatedAt: made?.updatedAt ?? b.updatedAt, bodyRev: rev !== undefined ? rev : b.bodyRev ?? null } } });
     }
   }

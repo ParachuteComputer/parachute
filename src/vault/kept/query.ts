@@ -97,7 +97,8 @@ export function mergeKeptWithOutbox(
         types,
         metadata: { ...(p.fields ?? {}) },
         createdAt: item.madeAt,
-        updatedAt: item.madeAt,
+        // (the last words laid on it: an edit written on these is sent on them, vault/outbox/flusher.ts)
+        updatedAt: item.folded?.at(-1) ?? item.madeAt,
         body_rev: null,
       });
     } else if (item.kind === "change") {
@@ -114,7 +115,8 @@ export function mergeKeptWithOutbox(
         metadata: mergeFields((base.metadata as Record<string, unknown>) ?? {}, p.fields),
         types: nextTypes,
         tags: nextTags,
-        updatedAt: item.madeAt,
+        // when its last words were written (a change folded into it: that one's), as the sender matches it
+        updatedAt: item.folded?.at(-1) ?? item.madeAt,
       });
     }
   }

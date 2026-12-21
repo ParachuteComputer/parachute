@@ -6,6 +6,8 @@ import { createFlusher, fold, pathWith, type CreateBody, type HubAnswer, type Ou
 import { createOutboxStore, memoryBackend } from "./store";
 import type { OutboxItem } from "./types";
 import { ulid } from "./ulid";
+import { mergeKeptWithOutbox } from "../kept/query";
+import type { KeptFolder, KeptRecord } from "../kept/types";
 
 type Rec = { id: string; path: string; content: string; updatedAt: string; metadata: Record<string, unknown>; tags: string[] };
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -1193,5 +1195,49 @@ describe("what the sender writes back, and when it waits (T-679 audit)", () => {
     await s.pass();
     expect(s.state(two.id)).toBe("done");
     expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
+  });
+
+  it("an edit written on a change's earlier words, before another was folded into it, still conflicts: the folded words aren't overwritten", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Walk.md", content: "v0" });
+    const a = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v1", base: { updatedAt: r.updatedAt, bodyRev: rev("v0") } } });
+    await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v2", base: { updatedAt: a.madeAt, bodyRev: rev("v0") } } });
+    await s.pass();
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
+    // an editor that showed v1 (stamped with a's madeAt) saves now
+    const late = await s.queue({ kind: "change", record: r.id, subject: { kind: "applet", subject: "kitchen\u0000notes", name: "Notes", create: [], update: [""] }, payload: { path: r.path, body: "v3", base: { updatedAt: a.madeAt, bodyRev: rev("v0") } } });
+    await s.pass();
+    expect(s.state(late.id)).toBe("conflict");
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v2");
+  });
+
+  it("an edit written on the device's own create, saved after the create landed, lands on it", async () => {
+    const s = setup();
+    const c = await s.queue({ kind: "create", payload: { path: "Notes/New.md", body: "first" } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("done");
+    s.hubs.kitchen.edit(c.record, {});
+    const e = await s.queue({ kind: "change", record: c.record, payload: { path: "Notes/New.md", body: "second", base: { updatedAt: c.madeAt, bodyRev: null } } });
+    await s.pass();
+    expect(s.state(e.id)).toBe("done");
+    expect(s.hubs.kitchen.records.get(c.record)?.content).toBe("second");
+  });
+
+  it("an edit written on the device's copy after two changes were folded lands on them (the copy shows the last one's stamp)", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Walk.md", content: "v0" });
+    const a = await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v1", base: { updatedAt: r.updatedAt, bodyRev: rev("v0") } } });
+    await s.queue({ kind: "change", record: r.id, payload: { path: r.path, body: "v2", base: { updatedAt: a.madeAt, bodyRev: rev("v0") } } });
+    // folded, and its read finds no answer: it waits
+    s.hubs.kitchen.queue.get = [0];
+    await s.pass();
+    const folder = { vault: "kitchen", who: "http://hub", pathPrefix: "Notes/", state: "ready" } as unknown as KeptFolder;
+    const kept = { vault: "kitchen", who: "http://hub", id: r.id, path: r.path, bodyRev: rev("v0"), tags: [], types: [], fields: {}, content: "v0", attachments: [], createdAt: r.updatedAt, updatedAt: r.updatedAt, byteSize: 2, syncedAt: 0 } as KeptRecord;
+    const shown = mergeKeptWithOutbox([kept], [folder], s.store.all()).find((n) => n.id === r.id)!;
+    expect(shown.content).toBe("v2");
+    const three = await s.queue({ kind: "change", record: r.id, subject: { kind: "applet", subject: "kitchen\u0000notes", name: "Notes", create: [], update: [""] }, payload: { path: r.path, body: "v3", base: { updatedAt: shown.updatedAt!, bodyRev: shown.body_rev ?? null } } });
+    await s.advance(5 * 60_000);
+    expect(s.state(three.id)).toBe("done");
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("v3");
   });
 });

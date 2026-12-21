@@ -166,13 +166,13 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
     // (every write of it still landing, not only this one)
     const all = Promise.allSettled([landing.get(item.id), w]);
     landing.set(item.id, all);
-    let there: boolean;
-    try { there = await w; } catch (e) {
+    try {
+      // gone from the disk (another tab's Discard): gone here too
+      if (!(await w) && items.get(item.id) === item) { items.delete(item.id); mine.set(item.id, null); dropped.add(item.id); }
+    } catch (e) {
       if (items.get(item.id) === item) { if (was) items.set(item.id, was); else items.delete(item.id); mine.set(item.id, was ?? null); }
       throw e;
     } finally { if (landing.get(item.id) === all) landing.delete(item.id); busy--; settle(); }
-    // gone from the disk (another tab's Discard): gone here too
-    if (!there && items.get(item.id) === item) { items.delete(item.id); mine.set(item.id, null); dropped.add(item.id); }
     backend.shared?.tell();
     tell();
   }
