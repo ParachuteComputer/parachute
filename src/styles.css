@@ -10,6 +10,8 @@
    types; a recording's stays. The body pads by it under the screen's bottom inset, so a screen's own foot room is only
    the bar's (--bar-h); what's fixed or sticky to the screen's foot sits above both (--foot-h) (T-683) */
 :root.update-showing:not(.keyboard-up), :root.outbox-showing:not(.keyboard-up), :root.recording-showing, :root.playing-showing:not(.keyboard-up) { --update-h: 44px; }
+/* what waits to be sent, stacked above another line (shell/Outbox.tsx): the foot keeps room for both */
+:root.outbox-stacked:not(.keyboard-up) { --update-h: 88px; }
 * { box-sizing: border-box; }
 html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--ground, #f4f0e7); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
@@ -353,6 +355,9 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 /* Update & recording lines */
 .update-line { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: var(--update-h); box-sizing: border-box; overflow: hidden; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 6px calc(env(safe-area-inset-right) + 12px) 6px calc(env(safe-area-inset-left) + 12px); background: var(--surface); border-top: var(--divider-w) solid var(--line); font-size: var(--fs-small); }
 .with-bar .update-line { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
+:root.outbox-stacked .update-line { height: 44px; }
+.update-line.outbox-line.stacked { bottom: calc(env(safe-area-inset-bottom) + 44px); }
+.with-bar .update-line.outbox-line.stacked { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 44px); }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
 .update-line .primary { min-height: 30px; padding: 4px 12px; }
