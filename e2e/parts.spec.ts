@@ -6,7 +6,7 @@
 import { expect, test } from "./test";
 import { ui } from "./helpers";
 import { api, hubState } from "./hub";
-import { CATALOGUE, LAYOUT } from "../src/kit/catalogue";
+import { ARCHETYPES, CATALOGUE, LAYOUT } from "../src/kit/catalogue";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -20,8 +20,9 @@ test("Applets leads to the parts, drawn live by the kit in the applet frame, and
     await expect(page).toHaveURL(/\/parts$/);
     const frame = page.frameLocator("iframe.applet-frame");
     await expect(frame.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
-    // every part has its section; a part that needs a vault says why it isn't drawn
-    await expect(frame.locator("section.parts-part")).toHaveCount(CATALOGUE.length + LAYOUT.length + 1);
+    // every part, layout class and whole screen has its section, and your own one more; a part that needs a vault says why it isn't drawn
+    await expect(frame.locator("section.parts-part")).toHaveCount(CATALOGUE.length + LAYOUT.length + ARCHETYPES.length + 1);
+    await expect(frame.locator("section#screen-Dashboard")).toContainText("Built from");
     // the person's own, with how to import it
     await expect(frame.locator("section#yours")).toContainText(`import SeedOrder${stamp.charAt(0).toUpperCase()}${stamp.slice(1)} from "component:seed-order-${stamp}";`);
     await expect(frame.locator("section#Record")).toContainText("Not drawn here, because");

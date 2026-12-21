@@ -295,6 +295,15 @@ test("sealed frame preview banner keeps full height and stays visible with the k
   await write('export default function Draft() { return <main><h1>Draft preview</h1></main>; }');
   await page.goto("/applets");
   await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
+  // Preview runs unapproved code, so it is offered only where frames run sealed (FrameCard): a browser with WebRTC
+  // passes its self-test as approved code only, and there the card has no Preview
+  const stored = await page.evaluate(() => localStorage.getItem("parachute.applets.selftest.v1"));
+  expect(stored).not.toBeNull();
+  if (JSON.parse(stored!).mode === "approved-code") await expect(page.getByRole("button", { name: "Preview it first" })).toHaveCount(0);
+  // a webview whose self-test passed sealed (the stored pass still fits this build, so it isn't run again)
+  await page.evaluate((raw) => localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({ ...JSON.parse(raw), mode: "sealed" })), stored!);
+  await page.reload();
+  await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
   await page.waitForTimeout(800);
   await page.getByRole("button", { name: "Preview it first" }).click();
   const line = page.getByLabel("Frame preview");
