@@ -6,6 +6,9 @@
 // sheet serves every document: the shell's, the frame's and each applet's sealed frame, whose content policy allows
 // fonts only as `data:` (srcdoc.ts FRAME_CSP). Nothing is fetched.
 //
+// Each other bundled Look carries its own faces in a lazy chunk (fonts/<look>.ts, `loadLookFonts` below), loaded only
+// when it is drawn, previewed or shown in Settings → Look.
+//
 // The theme names them first in its stacks (theme.ts DEFAULT_THEME); a theme that names other fonts gets those. Before a
 // face is ready, the text is drawn in a local font sized to it ("… fallback", for the same letters only), so nothing
 // moves when it arrives.
@@ -14,14 +17,10 @@ import literataItalic from "./fonts/literata-italic.woff2?inline";
 import instrumentSans from "./fonts/instrument-sans.woff2?inline";
 import fraunces from "./fonts/fraunces.woff2?inline";
 import type { PaletteName } from "./derive";
+import { LATIN, face } from "./fonts/face";
 import { CARRIED_FAMILIES, RANGES, faceFamilyOf, faceStyleOf, faceWeightOf, isCarriedFamily, type MaterialFace } from "./materials";
 
 export { CARRIED_FAMILIES, isCarriedFamily };
-
-/** The letters the files hold (Latin, punctuation, € and ™): any other letter goes on down the stack. */
-const LATIN = "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
-const face = (family: string, src: string, weight: string, style: string) =>
-  `@font-face{font-family:"${family}";src:url(${src}) format("woff2");font-weight:${weight};font-style:${style};font-display:swap;unicode-range:${LATIN};}`;
 
 const NOTICE = "/* Literata: Copyright 2017 The Literata Project Authors. Instrument Sans: Copyright 2022 The Instrument Sans Project Authors. Fraunces: Copyright 2020 The Fraunces Project Authors. SIL Open Font License 1.1 (licenses/). */";
 /** Each family the app carries: its files (as data: URLs, the most of a frame's weight: about 310 KB together) and the
@@ -51,8 +50,17 @@ export const namesFamily = (css: string, family: string) =>
  *  A look that names none of the families (system fonts) carries none of their files. */
 export function fontsFor(tokensCss: string, { files = true }: { files?: boolean } = {}): string {
   const named = files ? FAMILIES.filter((f) => namesFamily(tokensCss, f.family)) : [];
-  const lookCss = files ? [...loadedChunks.values()].filter((c) => c.css && c.slots.some((s) => namesFamily(tokensCss, s.family))).map((c) => c.css).join("") : "";
-  return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + lookCss + FAMILIES.map((f) => f.fallback).join("");
+  return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + (files ? lookFacesFor(tokensCss) : "") + FAMILIES.map((f) => f.fallback).join("");
+}
+
+/** The faces of the loaded Look chunks whose families these tokens name (without tokens: every one loaded), each
+ *  family once (Source Serif 4 is Ink's and Gallery's). A chunk not loaded yet adds nothing: its Look's stacks draw in
+ *  the next font until it is. */
+export function lookFacesFor(tokensCss?: string): string {
+  const byFamily = new Map<string, string>();
+  for (const c of loadedChunks.values())
+    for (const s of c.slots) if (s.css && !byFamily.has(s.family) && (tokensCss === undefined || namesFamily(tokensCss, s.family))) byFamily.set(s.family, s.css);
+  return [...byFamily.values()].join("");
 }
 
 // ── Per-Look lazy font chunks (Fable §4.1) ──
@@ -61,7 +69,9 @@ export type LookFontSlot = {
   family: string;
   role: "serif" | "sans" | "mono" | "display";
   license: string;
-  status: "bundled" | "system-slot";
+  status: "bundled";
+  /** The family's `@font-face` rules (data: URLs), its notice first; none for a carried core face (`FONTS_CSS`). */
+  css?: string;
 };
 
 export type LookFontChunk = {
@@ -104,7 +114,8 @@ export async function loadLookFonts(look: PaletteName): Promise<LookFontChunk> {
 /** Which Looks have had their font chunks loaded in this session. */
 export const loadedLookFonts = (): PaletteName[] => [...loadedChunks.keys()];
 
-/** The CSS already loaded for a Look (empty until `loadLookFonts(look)` resolves, or while on system slots). */
+/** The CSS already loaded for a Look (empty until `loadLookFonts(look)` resolves, and always for Paper: its faces are
+ *  the carried ones). */
 export const lookFontsCss = (look: PaletteName): string => loadedChunks.get(look)?.css ?? "";
 
 /** Test-only helper to reset the loaded Look font chunk cache. */

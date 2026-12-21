@@ -85,7 +85,7 @@ export const RANGES = {
 export const BORDERS = ["1px", "1.5px", "2px"] as const;
 export { TEXTURE_STRENGTH } from "./derive";
 
-/** Every font family the app carries (built-in faces, planned bundled Look faces, their fallback aliases) plus CSS
+/** Every font family the app carries (built-in faces, the bundled Looks' faces, their fallback aliases) plus CSS
  *  generic family names. A record's `materials.faces` may never register any of these names: safe surfaces pin
  *  built-in stacks by family name, so spoofing one would restyle approval cards and the PIN keypad (Fable §3.2). */
 export const CARRIED_FAMILIES: readonly string[] = [
@@ -93,7 +93,7 @@ export const CARRIED_FAMILIES: readonly string[] = [
   "fraunces", "fraunces fallback",
   "literata", "literata fallback",
   "instrument sans", "instrument sans fallback",
-  // bundled Look plug-in faces (Fable §4.1 / Decision #5)
+  // the bundled Looks' own faces (Fable §4.1, src/theme/fonts/<look>.ts)
   "inter", "inter fallback",
   "source serif 4", "source serif 4 fallback",
   "ibm plex sans", "ibm plex sans fallback",

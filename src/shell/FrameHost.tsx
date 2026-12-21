@@ -21,7 +21,7 @@ import { openBundleNow, subscribeSettings } from "./homeSettings";
 import { subscribeNewPlaces } from "./newApplets";
 import { subscribeNewVaults } from "../vault/newVaults";
 import { homeNow } from "./frameDeps";
-import { sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
+import { lookFontsNow, sheetCssNow, sheetFrameShown, subscribeTheme, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { FONTS_CSS } from "../theme/fonts";
 import { onFresh } from "../vault/readCache";
@@ -30,17 +30,38 @@ import { onFresh } from "../vault/readCache";
  *  frame's `Bar` may go without a beat (frameDoc.ts BAR_BEAT_MS) before the app's own bar takes its place. */
 export const WATCHDOG_MS = 10_000;
 
-/** The look as it is now, to a frame that just said it listens (a change while it loaded was sent before it listened). */
-function sendLook(host: FrameHostApi, was: { theme: string; sheet: string }) {
+/** What a frame was last sent of the look. `baked`: the Look's own faces its document was made with; `fonts`: those it
+ *  was sent since, beyond them ("" while they are the baked ones). */
+type Was = { theme: string; sheet: string; fonts: string; baked: string };
+const newWas = (): Was => ({ theme: "", sheet: "", fonts: "", baked: "" });
+/** The look for a frame's document: the carried faces, the Look's own as they are now (kept as `baked`), the tokens. */
+function lookHead(was: Was): string {
+  was.baked = lookFontsNow(); was.fonts = "";
+  return FONTS_CSS + was.baked + cssOf(tokensNow());
+}
+/** The Look's own faces, as a `fonts` event when they changed: "" while they are those of the frame's document. */
+function sendFonts(host: FrameHostApi, was: Was, always = false) {
+  const now = lookFontsNow(), need = now === was.baked ? "" : now;
+  if (always ? need !== "" : need !== was.fonts) host.event("fonts", need);
+  was.fonts = need;
+}
+/** The look as it is now, to a frame that just said it listens (a change while it loaded was sent before it listened).
+ *  A hello is a fresh document (a reload too), holding only its baked faces. */
+function sendLook(host: FrameHostApi, was: Was) {
+  // the faces before the stacks that name them, so nothing is drawn in the next font between the two
+  sendFonts(host, was, true);
   const t = tokensNow();
   was.theme = JSON.stringify(t); host.event("theme", t);
   was.sheet = sheetCssNow(); host.event("sheet", was.sheet);
 }
-/** Follow the look: each change of the tokens is a `theme` event, of the stylesheet a `sheet` event. */
-function followLook(host: FrameHostApi, was: { theme: string; sheet: string }): () => void {
+/** Follow the look: each change of the tokens is a `theme` event, of the stylesheet a `sheet` event, of the Look's own
+ *  faces (another Look, or its chunk just loaded) a `fonts` event. */
+function followLook(host: FrameHostApi, was: Was): () => void {
   was.theme = JSON.stringify(tokensNow());
   was.sheet = sheetCssNow();
   return subscribeTheme(() => {
+    // the faces before the stacks that name them
+    sendFonts(host, was);
     const t = tokensNow(), now = JSON.stringify(t);
     if (now !== was.theme) { was.theme = now; host.event("theme", t); }
     // the stylesheet: kept, turned off, previewed, or gone with Daylight or "Built-in look here"
@@ -54,13 +75,13 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
   shownRef.current = visible;
   // on screen with the stylesheet: a kept sheet's first session is marked while it shows (never during an unapproved preview)
   useLayoutEffect(() => (visible && !preview ? sheetFrameShown() : undefined), [visible, preview]);
-  // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`
-  // or a `sheet` event
-  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow(), imports), [js]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the look as it is when the frame starts, and the person's stylesheet if one runs here; each later change is a `theme`,
+  // a `sheet` or a `fonts` event
+  const look = useRef(newWas());
+  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, lookHead(look.current), sheetCssNow(), imports), [js]); // eslint-disable-line react-hooks/exhaustive-deps
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
   const heard = useRef(false);
-  const look = useRef({ theme: "", sheet: "" });
   const ref = useRef<HTMLIFrameElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -132,7 +153,8 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   // on screen with the stylesheet: BarHost embeds sheetCssNow(), so a kept sheet's first session is marked while it shows
   useLayoutEffect(() => sheetFrameShown(), []);
   const ref = useRef<HTMLIFrameElement>(null);
-  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, FONTS_CSS + cssOf(tokensNow()), sheetCssNow(), imports, "bar"), [js]); // eslint-disable-line react-hooks/exhaustive-deps
+  const look = useRef(newWas());
+  const doc = useMemo(() => frameDocument(frameKit.js, frameKit.css, js, lookHead(look.current), sheetCssNow(), imports, "bar"), [js]); // eslint-disable-line react-hooks/exhaustive-deps
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
   const stateRef = useRef(state);
@@ -144,7 +166,6 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   const here = useRef(location);
   here.current = location;
   const heard = useRef(false);
-  const look = useRef({ theme: "", sheet: "" });
   const host = useMemo(() => createFrameHost((m) => ref.current?.contentWindow?.postMessage(m, "*"), shellDeps((to, replace) => navRef.current(to, { replace }), () => ref.current, "vault", () => true), { slot: "bar" }), []);
   const tell = () => {
     if (!heard.current) return;

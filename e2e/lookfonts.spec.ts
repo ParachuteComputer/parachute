@@ -1,0 +1,55 @@
+// Each bundled Look draws in its own faces (T-1256, docs/LOOK.md): a tap on a Look loads its chunk, and the shell and a
+// sealed frame already running (the frame, an applet's screen) draw in its families, from data: URLs: nothing is fetched.
+import { expect, test, type Frame, type Page } from "./test";
+import { VAULT } from "./hub";
+
+test.use({ storageState: "e2e/.signed-in.json" });
+
+const LOOKS = {
+  ink: ["Inter", "Source Serif 4", "IBM Plex Mono"],
+  studio: ["Space Grotesk", "IBM Plex Sans", "IBM Plex Mono"],
+  gallery: ["Bricolage Grotesque", "Figtree", "Source Serif 4"],
+  broadsheet: ["Instrument Serif", "Newsreader", "Instrument Sans"],
+  paper: ["Fraunces", "Literata", "Instrument Sans"],
+} as const;
+
+/** The families of these that the document can draw now (a face of it loaded). */
+const drawn = (doc: Page | Frame, families: readonly string[]) => doc.evaluate(async (fams) => {
+  const out: string[] = [];
+  for (const f of fams) if ((await document.fonts.load(`16px "${f}"`, "Aa")).some((x) => x.family.replace(/"/g, "") === f && x.status === "loaded")) out.push(f);
+  return out;
+}, families);
+const sealed = (page: Page) => page.frames().filter((f) => f !== page.mainFrame() && f.url() === "about:srcdoc");
+const kindOf = (f: Frame) => f.evaluate(() => ("__ParachuteFrame" in window ? "frame" : "applet"));
+
+for (const [start, kind] of [[`/v/${VAULT}?with=vault`, "frame"], ["/", "applet"]] as const) {
+  test(`a Look's own faces reach the shell and the ${kind} already running, with nothing fetched`, async ({ page }) => {
+    // a font fetched at all, or anything outside this machine while the Looks change
+    const fetched: string[] = [];
+    let switching = false;
+    page.on("request", (r) => {
+      const u = r.url();
+      if (r.resourceType() === "font" && !u.startsWith("data:")) fetched.push(u);
+      if (switching && /^https?:/.test(u) && !/^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(u)) fetched.push(u);
+    });
+    await page.goto(start);
+    await expect.poll(async () => (await Promise.all(sealed(page).map(kindOf))).includes(kind)).toBe(true);
+    // Settings → Look inside the app (a reload would end a preview), the sealed frame kept running behind it
+    await page.evaluate(() => { history.pushState(null, "", "/settings/look"); dispatchEvent(new PopStateEvent("popstate")); });
+    const tiles = page.getByRole("group", { name: "Bundled looks" });
+    await expect(tiles.getByRole("button")).toHaveCount(5);
+    // Settings → Look draws each tile in its Look's own faces, whichever Look is on
+    const every = [...new Set(Object.values(LOOKS).flat())];
+    await expect.poll(() => drawn(page, every), "the tiles").toEqual(every);
+    const frame = (await Promise.all(sealed(page).map(async (f) => [f, await kindOf(f)] as const))).find(([, k]) => k === kind)?.[0];
+    expect(frame, kind).toBeTruthy();
+
+    switching = true;
+    for (const [id, families] of Object.entries(LOOKS)) {
+      await tiles.getByRole("button", { name: new RegExp(`^${id}\\b`, "i") }).click();
+      await expect.poll(() => drawn(page, families), `the shell in ${id}`).toEqual(families);
+      await expect.poll(() => drawn(frame!, families), `the ${kind} in ${id}`).toEqual(families);
+    }
+    expect(fetched).toEqual([]);
+  });
+}

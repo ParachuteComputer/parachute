@@ -1,6 +1,6 @@
 // Five bundled Looks, `palette` older-app compat, `titleTrack`/`label`/`faces` grammars,
 // carried-family spoofing refusal, and per-Look lazy font loading (T-1256 Slice 3).
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -20,6 +20,7 @@ import {
   UNPINNED_KEYS,
   auditContrast,
   bundleThemeOf,
+  cssOf,
   derive,
   deriveFromTheme,
   fromV1,
@@ -46,9 +47,12 @@ import {
   FACE_MAX_BYTES,
   _resetLookFontsForTest,
   faceCssRule,
+  fontsFor,
   isValidWoff2,
   loadLookFonts,
   loadedLookFonts,
+  lookFacesFor,
+  lookFontsCss,
 } from "./fonts";
 
 function makeWoff2(size = 64): Uint8Array {
@@ -372,6 +376,76 @@ describe("Per-Look lazy font chunk loading", () => {
       expect(c.slots.length).toBeGreaterThanOrEqual(3);
     }
     expect(bundledLook("broadsheet").name).toBe("Broadsheet");
+  });
+});
+
+describe("Bundled Look faces (SIL OFL 1.1, T-1256)", () => {
+  afterEach(() => { _resetLookFontsForTest(); });
+  const FONT_DIR = join(process.cwd(), "src", "theme", "fonts");
+  const LICENSES = join(process.cwd(), "public", "licenses");
+  const CORE_FILES = ["fraunces.woff2", "instrument-sans.woff2", "literata-opsz.woff2", "literata-italic.woff2"];
+  const dataUrls = (css: string) => [...css.matchAll(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g)].map((m) => Buffer.from(m[1], "base64"));
+
+  it("every slot of every Look is bundled, and each non-Paper chunk carries real WOFF2 faces for its own families", async () => {
+    for (const id of PALETTE_NAMES) {
+      const c = await loadLookFonts(id);
+      expect(c.slots.every((s) => s.status === "bundled"), id).toBe(true);
+      if (id === "paper") { expect(c.css).toBe(""); continue; }
+      const files = dataUrls(c.css);
+      expect(files.length, id).toBeGreaterThanOrEqual(2);
+      for (const f of files) expect(isValidWoff2(new Uint8Array(f)), `${id}: ${f.byteLength} bytes`).toBe(true);
+      // each face the chunk holds is one of its slots' families, and each family's faces are written once
+      const families = [...c.css.matchAll(/font-family:"([^"]+)"/g)].map((m) => m[1]);
+      for (const f of families) expect(c.slots.map((s) => s.family), id).toContain(f);
+      for (const s of c.slots) if (s.css) expect(c.css.split(s.css).length - 1, `${id}: ${s.family}`).toBe(1);
+      expect(c.css).toContain("SIL Open Font License 1.1");
+    }
+  });
+
+  it("each Look's stacks name its bundled families first, and none may be taken by a record's face", async () => {
+    for (const l of BUNDLED_LOOKS) {
+      for (const s of (await loadLookFonts(l.id)).slots) {
+        expect(l.theme.fonts[s.role].startsWith(`"${s.family}"`), `${l.id} ${s.role}: ${l.theme.fonts[s.role]}`).toBe(true);
+        expect(isCarriedFamily(s.family), s.family).toBe(true);
+      }
+    }
+  });
+
+  it("every family a Look names has its SIL OFL 1.1 licence in public/licenses", async () => {
+    const families = new Set((await Promise.all(PALETTE_NAMES.map(loadLookFonts))).flatMap((c) => c.slots.map((s) => s.family)));
+    expect(families.size).toBe(12);
+    for (const f of families) {
+      const text = readFileSync(join(LICENSES, `${f.replace(/ /g, "")}-OFL.txt`), "utf8");
+      expect(text, f).toContain("SIL Open Font License, Version 1.1");
+      expect(text.split("\n")[0], f).toMatch(/^Copyright /);
+    }
+  });
+
+  it("the Looks' own faces stay within their budget (about half a megabyte, never past 1.2 MB)", () => {
+    const added = readdirSync(FONT_DIR).filter((f) => f.endsWith(".woff2") && !CORE_FILES.includes(f));
+    expect(added).toHaveLength(15);
+    const bytes = added.reduce((n, f) => n + statSync(join(FONT_DIR, f)).size, 0);
+    expect(bytes).toBeLessThanOrEqual(1_200_000);
+    for (const f of added) expect(isValidWoff2(new Uint8Array(readFileSync(join(FONT_DIR, f)))), f).toBe(true);
+  });
+
+  it("a frame carries a loaded Look's faces only when its tokens name them, each family once", async () => {
+    const tokens = (id: (typeof PALETTE_NAMES)[number]) => cssOf(tokensOf(themeOfLook(id), false));
+    // not loaded yet: nothing but the carried faces
+    expect(fontsFor(tokens("ink"))).not.toContain('font-family:"Inter"');
+    await loadLookFonts("ink");
+    await loadLookFonts("gallery");
+    const ink = fontsFor(tokens("ink"));
+    expect(ink).toContain('font-family:"Inter"');
+    expect(ink).toContain('font-family:"IBM Plex Mono"');
+    expect(ink).not.toContain('font-family:"Figtree"');
+    // Source Serif 4 is in both loaded chunks, and in the frame once
+    expect(ink.split('font-family:"Source Serif 4";src:').length - 1).toBe(2);
+    // Paper's tokens name none of them; an embed (no files) carries none
+    expect(fontsFor(tokens("paper"))).not.toContain('font-family:"Inter"');
+    expect(fontsFor(tokens("ink"), { files: false })).not.toContain("data:font/woff2");
+    expect(lookFacesFor(tokens("paper"))).toBe("");
+    expect(lookFacesFor(tokens("gallery")).length).toBe(lookFontsCss("gallery").length);
   });
 });
 

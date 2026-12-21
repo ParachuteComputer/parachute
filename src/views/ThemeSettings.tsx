@@ -11,6 +11,7 @@ import { Card, Choice, List, Said } from "../kit/parts";
 import { Tag } from "../kit/parts-figures";
 import {
   builtInHere,
+  loadEveryLookFonts,
   makeThemeMine,
   personalDerivedNow,
   personalTokensNow,
@@ -229,6 +230,8 @@ export default function ThemeSettings() {
   }, [home?.key]);
 
   useEffect(() => { void readTheme(); void readLooks(); }, [home?.key]);
+  // each tile is drawn in its Look's own faces
+  useEffect(() => loadEveryLookFonts(), []);
 
   const savedLooks = useSavedLooks();
   const preview = t.preview;

@@ -25,17 +25,21 @@ density, font stacks and materials — so it holds across the shell, in Daylight
 | Look | Personality | Base (`look`) / `palette` | Depth & borders | Corners | Type & labels | Motion |
 |---|---|---|---|---|---|---|
 | **Paper** | Warm linen and espresso (unchanged default) | `paper` | Hairlines, faint card lift | Soft (`10px` / `14px`) | Fraunces, Literata, Instrument Sans; plain labels | 150 / 200 / 300 ms |
-| **Ink** | Cool stone, flat and exact | `ink` | Flat (`none`), `1px` rules | Soft (`8px`) | Crisp UI sans + Literata + mono; plain labels | 120 / 160 / 240 ms |
-| **Studio** | Drafting table: crisp, mono, square | `ink` / `studio` | Flat (`none`), `1.5px` rules, fine grid | Sharp (`2px`) | Technical sans & mono; uppercase tracked labels | 0 / 80 / 160 ms |
-| **Gallery** | Soft white cards afloat on pale grey | `paper` / `gallery` | Two-layer soft shadows, `1px` rules | Round (`12px` / `20px`) | Rounded display, humanist sans, Literata; plain labels | 180 / 240 / 340 ms |
-| **Broadsheet** | Printed page: big serif heads and rules | `paper` / `broadsheet` | Flat (`none`), `2px` rules | None (`0px`) | Large serif display (`1.333` scale), Literata; small-caps labels | 100 / 140 / 220 ms |
+| **Ink** | Cool stone, flat and exact | `ink` | Flat (`none`), `1px` rules | Soft (`8px`) | Inter, Source Serif 4, IBM Plex Mono; plain labels | 120 / 160 / 240 ms |
+| **Studio** | Drafting table: crisp, mono, square | `ink` / `studio` | Flat (`none`), `1.5px` rules, fine grid | Sharp (`2px`) | Space Grotesk, IBM Plex Sans & Mono; uppercase tracked labels | 0 / 80 / 160 ms |
+| **Gallery** | Soft white cards afloat on pale grey | `paper` / `gallery` | Two-layer soft shadows, `1px` rules | Round (`12px` / `20px`) | Bricolage Grotesque, Figtree, Source Serif 4; plain labels | 180 / 240 / 340 ms |
+| **Broadsheet** | Printed page: big serif heads and rules | `paper` / `broadsheet` | Flat (`none`), `2px` rules | None (`0px`) | Instrument Serif heads (`1.333` scale), Newsreader, Instrument Sans; small-caps labels | 100 / 140 / 220 ms |
 
 Older Parachute apps that do not know `palette` draw each new Look in its nearer base family (`ink` for Studio; `paper`
 for Gallery and Broadsheet) and preserve `palette` across unrelated dial edits. If an older app changes `look` to the
 other base family, `look` wins over `palette`.
 
-Per-Look font chunks (`src/theme/fonts/<look>.ts`) load lazily only for the Look actually drawn or previewed; core
-safety surfaces always use the three carried faces (Fraunces, Literata, Instrument Sans).
+Each Look carries its own faces (SIL OFL 1.1, Latin, about 540 KB for all four Looks; licences in `public/licenses/`,
+sources in its README). They sit in a chunk per Look (`src/theme/fonts/<look>.ts`), loaded only when that Look is drawn
+or previewed, and work offline: nothing is fetched. The shell, the frame, its Bar and each applet's screen get them as
+`data:` URLs, and a frame already running is sent them when the Look changes. Paper has no chunk of its own: its faces
+are the three the app always carries (Fraunces, Literata, Instrument Sans), which the safety surfaces use whatever the
+Look.
 
 ## Saved Looks (`Parachute/Looks/`), Preview · Keep & `Previous`
 

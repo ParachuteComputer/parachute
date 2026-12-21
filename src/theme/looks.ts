@@ -1,8 +1,8 @@
 // Five bundled Looks (Fable §4.1): Paper, Ink, Studio, Gallery and Broadsheet.
 // Each Look is a whole values-only recipe (palette family, accent, corners, density, font stacks and materials):
 // no stylesheet, guaranteed to hold in the shell, in Daylight, and under WCAG AA contrast clamping.
-// Font binaries for the four non-Paper Looks await Fable Decision #5; each Look pairs Parachute's three carried
-// faces with curated system stacks and declares its per-Look lazy chunk in `src/theme/fonts/<look>.ts`.
+// Each Look names its own bundled faces first (SIL OFL 1.1, Latin, in its lazy chunk `src/theme/fonts/<look>.ts`,
+// loaded only when the Look is drawn or previewed), with the carried faces and system stacks behind them.
 import {
   DEFAULT_THEME,
   PALETTE_NAMES,
@@ -24,6 +24,7 @@ export type BundledLook = {
 };
 
 const MONO_STACK = `ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+const PLEX_MONO_STACK = `"IBM Plex Mono", ${MONO_STACK}`;
 
 const PAPER_THEME: Theme = structuredClone(DEFAULT_THEME);
 
@@ -36,10 +37,10 @@ const INK_THEME: Theme = {
   motion: "flowing",
   daylight: false,
   fonts: {
-    display: `ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`,
-    sans: `ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`,
-    serif: `"Literata", "Literata fallback", ui-serif, Georgia, serif`,
-    mono: MONO_STACK,
+    display: `"Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`,
+    sans: `"Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`,
+    serif: `"Source Serif 4", "Literata", "Literata fallback", ui-serif, Georgia, serif`,
+    mono: PLEX_MONO_STACK,
   },
   materials: {
     radius: { control: "8px", input: "8px", card: "8px" },
@@ -59,10 +60,10 @@ const STUDIO_THEME: Theme = {
   motion: "flowing",
   daylight: false,
   fonts: {
-    display: `"Instrument Sans", "Instrument Sans fallback", ui-sans-serif, system-ui, sans-serif`,
-    sans: `"Instrument Sans", "Instrument Sans fallback", ui-sans-serif, system-ui, sans-serif`,
+    display: `"Space Grotesk", "Instrument Sans", "Instrument Sans fallback", ui-sans-serif, system-ui, sans-serif`,
+    sans: `"IBM Plex Sans", "Instrument Sans", "Instrument Sans fallback", ui-sans-serif, system-ui, sans-serif`,
     serif: `ui-serif, Georgia, serif`,
-    mono: MONO_STACK,
+    mono: PLEX_MONO_STACK,
   },
   materials: {
     radius: { control: "2px", input: "2px", card: "2px" },
@@ -85,9 +86,9 @@ const GALLERY_THEME: Theme = {
   motion: "flowing",
   daylight: false,
   fonts: {
-    display: `ui-rounded, "Instrument Sans", "Instrument Sans fallback", system-ui, sans-serif`,
-    sans: `ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif`,
-    serif: `"Literata", "Literata fallback", ui-serif, Georgia, serif`,
+    display: `"Bricolage Grotesque", ui-rounded, "Instrument Sans", "Instrument Sans fallback", system-ui, sans-serif`,
+    sans: `"Figtree", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif`,
+    serif: `"Source Serif 4", "Literata", "Literata fallback", ui-serif, Georgia, serif`,
     mono: MONO_STACK,
   },
   materials: {
@@ -113,8 +114,8 @@ const BROADSHEET_THEME: Theme = {
   motion: "flowing",
   daylight: false,
   fonts: {
-    display: `"Fraunces", "Fraunces fallback", ui-serif, Georgia, serif`,
-    serif: `"Literata", "Literata fallback", ui-serif, Georgia, serif`,
+    display: `"Instrument Serif", "Fraunces", "Fraunces fallback", ui-serif, Georgia, serif`,
+    serif: `"Newsreader", "Literata", "Literata fallback", ui-serif, Georgia, serif`,
     sans: `"Instrument Sans", "Instrument Sans fallback", ui-sans-serif, system-ui, sans-serif`,
     mono: MONO_STACK,
   },

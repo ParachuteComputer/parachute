@@ -24,10 +24,12 @@ import { registerVaultForgetter } from "../vault/forget";
 import {
   DEFAULT_THEME,
   MOTION_CSS,
+  PALETTE_NAMES,
   SAFE_TOKEN_KEYS,
   SPACE,
   TOKEN_KEYS,
   TYPE_SCALE,
+  cssOf,
   deriveFromTheme,
   hourOf,
   migrateStoredTheme,
@@ -55,7 +57,7 @@ import {
   type TypeStep,
   typeStepCss,
 } from "./theme";
-import { FONTS_CSS, loadLookFonts, lookFontsCss } from "./fonts";
+import { FONTS_CSS, loadLookFonts, loadedLookFonts, lookFacesFor } from "./fonts";
 import { paletteOf } from "./looks";
 import {
   LOOK_TAG,
@@ -309,8 +311,6 @@ export function startPreview(spec: { name: string; raw: Record<string, unknown>;
   const sheet = spec.sheet ?? (spec.body ? sheetSourceOf(spec.body) : "");
   preview = { name: spec.name, raw, theme, showing: "preview", source: spec.source, sheet, ...(spec.body ? { body: spec.body } : {}), ...(spec.noteId ? { noteId: spec.noteId } : {}), vault: homeVault()?.key ?? null, seq: ++previewSeq };
   if (spec.noteId) dismissOfferedLook(spec.noteId);
-  const pal = paletteOf(theme);
-  void loadLookFonts(pal).then(() => { if (lookFontsCss(pal)) bump(); }, () => {});
   bump();
 }
 
@@ -473,6 +473,16 @@ export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(
 /** The tokens as applied now: OKLCH-derived from the effective theme and the device's light/dark scheme. */
 export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery()?.matches, hourHere);
 
+/** The Look's own faces as they are now (fonts.ts `lookFacesFor`): those of its loaded chunk that its stacks name, "" for
+ *  Paper or before the chunk is loaded. The shell's document and each frame that carries faces (the frame, the Bar, an
+ *  applet's screen) hold these beside the carried ones; a change is a `fonts` event to a frame. */
+export const lookFontsNow = (): string => lookFacesFor(cssOf(tokensNow()));
+
+/** Load every bundled Look's faces (Settings → Look: each tile is drawn in its Look's own), into the shell's document. */
+export function loadEveryLookFonts(): void {
+  void Promise.all(PALETTE_NAMES.map((id) => loadLookFonts(id))).then(() => bump(), () => {});
+}
+
 /** The person's own theme (or the active previewed look) as this screen would draw it (its Daylight, its reduced
  *  motion), whatever a setup or "Built-in look here" draws around it: what Settings → Look's preview shows. */
 const personalOnScreen = (): Theme => {
@@ -552,8 +562,10 @@ export function applyToDocument() {
   const t = tokensNow();
   const safe = safeTokensNow(t);
   const pal = paletteOf(effectiveThemeNow());
-  const lookCss = lookFontsCss(pal);
-  const css = JSON.stringify([now.from, t, safe, lookCss]);
+  // the Looks' own faces in the shell: every chunk loaded (the drawn Look's, and each one Settings → Look shows), keyed
+  // by which are loaded rather than by their ~MB of text
+  const looksLoaded = loadedLookFonts().join(",");
+  const css = JSON.stringify([now.from, t, safe, looksLoaded]);
   if (css === appliedCss) return;
   appliedCss = css;
   const s = document.documentElement.style;
@@ -578,7 +590,8 @@ export function applyToDocument() {
     f.textContent = FONTS_CSS;
     document.head.appendChild(f);
   }
-  // per-Look font chunk (lazy-loaded on demand; empty while on system slots so no extra <style> is added)
+  // the Looks' own faces (their lazy chunks, once loaded; none for Paper, so no extra <style>)
+  const lookCss = looksLoaded ? lookFacesFor() : "";
   const existingLookFonts = document.getElementById("pa-look-fonts");
   if (lookCss) {
     const lf = existingLookFonts ?? Object.assign(document.createElement("style"), { id: "pa-look-fonts" });
@@ -587,7 +600,7 @@ export function applyToDocument() {
   } else if (existingLookFonts) {
     existingLookFonts.remove();
   }
-  void loadLookFonts(pal).then((chunk) => { if (chunk.css && lookFontsCss(pal) !== lookCss) bump(); }, () => {});
+  void loadLookFonts(pal).then(() => { if (loadedLookFonts().join(",") !== looksLoaded) bump(); }, () => {});
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;
   document.documentElement.dataset.look = t.look;

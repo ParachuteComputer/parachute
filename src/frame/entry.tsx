@@ -36,6 +36,15 @@ on("sheet", (css) => {
   if (el.textContent !== text) el.textContent = text;
 });
 
+// the Look's own faces beyond those the document was made with (shell/FrameHost.tsx `sendFonts`): another Look's, or
+// its chunk just loaded; "" when they are the document's again
+on("fonts", (css) => {
+  let el = document.getElementById("pa-look-fonts");
+  if (!el) { el = document.createElement("style"); el.id = "pa-look-fonts"; document.head.appendChild(el); }
+  const text = typeof css === "string" ? css : "";
+  if (el.textContent !== text) el.textContent = text;
+});
+
 function mount(Frame: ComponentType) {
   ReactDOMClient.createRoot(document.getElementById("root")!).render(<StrictMode><FrameRouter><Frame /></FrameRouter></StrictMode>);
 }

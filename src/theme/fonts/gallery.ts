@@ -1,18 +1,23 @@
-// Per-Look font chunk: Gallery (Fable §4.1).
-// Plug-in slot awaiting Fable Decision #5 (~1 MB font bundle approval):
-// once approved, import `bricolage-grotesque.woff2?inline`, `figtree.woff2?inline`, and `source-serif-4.woff2?inline`
-// here and expose their `@font-face` rules via `css`, putting each SIL OFL 1.1 licence in `public/licenses/`.
-// Until then, Gallery pairs rounded/humanist system stacks (`ui-rounded`, `ui-sans-serif`) with bundled Literata.
+// Per-Look font chunk: Gallery (Fable §4.1), loaded only when Gallery is drawn or previewed (`loadLookFonts`).
+// Bricolage Grotesque for display (Latin, weights 200–800 with its optical-size axis 12–96, Google Fonts v10), Figtree
+// for the app's words (weights 300–900, v9) and Source Serif 4 for reading (shared with Ink). All SIL OFL 1.1
+// (public/licenses/).
+import bricolage from "./bricolage-grotesque.woff2?inline";
+import figtree from "./figtree.woff2?inline";
 import type { LookFontChunk } from "../fonts";
+import { chunkCss, face, notice } from "./face";
+import { SOURCE_SERIF_4 } from "./source-serif-4";
 
-export const chunk: LookFontChunk = {
-  look: "gallery",
-  slots: [
-    { family: "Bricolage Grotesque", role: "display", license: "SIL OFL 1.1", status: "system-slot" },
-    { family: "Figtree", role: "sans", license: "SIL OFL 1.1", status: "system-slot" },
-    { family: "Source Serif 4", role: "serif", license: "SIL OFL 1.1", status: "system-slot" },
-  ],
-  css: "",
-};
+const BRICOLAGE = notice("Bricolage Grotesque", "Copyright 2022 The Bricolage Grotesque Project Authors", "BricolageGrotesque-OFL.txt")
+  + face("Bricolage Grotesque", bricolage, "200 800", "normal");
+const FIGTREE = notice("Figtree", "Copyright 2022 The Figtree Project Authors", "Figtree-OFL.txt") + face("Figtree", figtree, "300 900", "normal");
+
+const slots: LookFontChunk["slots"] = [
+  { family: "Bricolage Grotesque", role: "display", license: "SIL OFL 1.1", status: "bundled", css: BRICOLAGE },
+  { family: "Figtree", role: "sans", license: "SIL OFL 1.1", status: "bundled", css: FIGTREE },
+  { family: "Source Serif 4", role: "serif", license: "SIL OFL 1.1", status: "bundled", css: SOURCE_SERIF_4 },
+];
+
+export const chunk: LookFontChunk = { look: "gallery", slots, css: chunkCss(slots) };
 
 export default chunk;

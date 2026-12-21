@@ -422,6 +422,9 @@ export const FRAME_KIT = String.raw`(function () {
     // the person's stylesheet (checked by the shell, in @layer parachute.theme): set again in its element, or emptied.
     // Only a frame the shell gave one has the element (an applet's own screen); any other leaves this unheard
     if (m.event === "sheet") { var sh = document.getElementById("pa-sheet"); if (sh && typeof m.data === "string" && sh.textContent !== m.data) sh.textContent = m.data; return; }
+    // the look's own faces beyond those the document was made with (applet/frame.tsx sendFonts): another Look's, or its
+    // chunk just loaded; "" when they are the document's again
+    if (m.event === "fonts") { var lf = document.getElementById("pa-look-fonts"); if (!lf) { lf = document.createElement("style"); lf.id = "pa-look-fonts"; document.head.appendChild(lf); } if (typeof m.data === "string" && lf.textContent !== m.data) lf.textContent = m.data; return; }
     if (m.event === "open") { applyOpen(m.data); return; }
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)

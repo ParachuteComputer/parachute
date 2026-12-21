@@ -63,7 +63,7 @@ on a device only once you have previewed it and tapped **Keep** there.
 | `density` | `compact`, `regular`, or `roomy`: padding, gaps, text size, and leading. |
 | `motion` | `flowing` (sheets rise and screens arrive briefly) or `still` (nothing moves). A device set to reduce motion, an e-paper screen, or Daylight is always still. |
 | `daylight` | `true` or `false` (default `false`; usually controlled per-device in Settings → Look). |
-| `fonts` | `display` (Fraunces), `serif` (Literata for reading prose), `sans` (Instrument Sans for UI), and `mono`. All three app faces are bundled locally with zero network fetches. |
+| `fonts` | `display` (Fraunces), `serif` (Literata for reading prose), `sans` (Instrument Sans for UI), and `mono`. All three app faces are bundled locally with zero network fetches; so are each bundled Look's own (LOOK.md), which a stack may name too. |
 | `colors`, `dark` | Optional explicit palette overrides (`bg`, `surface`, `text`, `muted`, `line`, `accent`, `danger`) if written by an agent; the app clamps `text`, `muted`, `accent` and `danger` to WCAG AA (`≥ 4.5:1` on `bg` and `surface`) and keeps what is drawn from them (button ink, washes, strong borders) at AA too, leaving colours that already pass untouched; a see-through `bg` or `surface` is drawn opaque. `line` is used as written. Untouched v1 default palettes are stripped on migration so existing users inherit OKLCH Paper cleanly. |
 
 Every key is optional. Anything omitted or malformed falls back to the built-in value, and legacy v1 theme notes
@@ -297,7 +297,7 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | `--shadow-card`, `--shadow-sheet`, `--shadow-seg` | Soft elevations (`none` in Daylight). |
 | `--title-weight`, `--measure` | Display heading weight (`500`) and max reading width (`760px`). |
 | `--pad`, `--gap`, `--size`, `--leading` | Density padding, spacing gap, base font size, and line height. |
-| `--display`, `--serif`, `--sans`, `--mono` | Bundled font stacks (Fraunces, Literata, Instrument Sans, monospace). |
+| `--display`, `--serif`, `--sans`, `--mono` | Font stacks: Fraunces, Literata, Instrument Sans and monospace by default; each bundled Look names its own faces first. |
 
 ### Materials
 

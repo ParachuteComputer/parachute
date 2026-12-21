@@ -173,6 +173,9 @@ export type Events = { location: FrameLocation;
   changed: { what: "vaults" | "applets" | "defaults" | "home" | "pointers" } | { what: "note"; vault: string; id: string } | { what: "notes"; vault: string }; /** the look's tokens (src/theme), each a CSS variable --<key> */ theme: Record<string, string>;
   /** the person's stylesheet as it runs here now (theme/sheet.ts: checked, in `@layer parachute.theme`), "" for none */
   sheet: string;
+  /** the look's own faces (theme/fonts.ts, `@font-face` with data: URLs) beyond those the frame's document was made with:
+   *  another Look's, or its chunk just loaded; "" when they are the document's again */
+  fonts: string;
   /** the frame is on screen again (true) after a shell screen (an applet, Settings) hid it, or hidden (false): kept
    *  running meanwhile (shell/FrameArea.tsx), it draws what it read at once and reads it again behind */
   shown: boolean };
