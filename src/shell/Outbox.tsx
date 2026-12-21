@@ -73,17 +73,23 @@ export function userWaiting(items: readonly OutboxItem[]): OutboxItem[] {
 }
 
 /** The quiet line above the bar while anything waits or needs the person: a tap opens the sheet. */
-export function OutboxLine() {
+/** `stacked`: another line holds the foot (an update, a recording, a sound playing): this one sits above it. */
+export function OutboxLine({ stacked = false }: { stacked?: boolean }) {
   const items = useOutbox();
   const [open, setOpen] = useState(false);
   const waiting = userWaiting(items).length, needs = items.filter(needsYou).length;
   const showing = waiting + needs > 0;
-  // the foot grows by the line, as for an update (FootLine.tsx)
-  useLayoutEffect(() => { document.documentElement.classList.toggle("outbox-showing", showing); return () => document.documentElement.classList.remove("outbox-showing"); }, [showing]);
+  // the foot grows by the line, as for an update (FootLine.tsx); by two lines when it is stacked on another
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("outbox-showing", showing);
+    root.classList.toggle("outbox-stacked", showing && stacked);
+    return () => { root.classList.remove("outbox-showing"); root.classList.remove("outbox-stacked"); };
+  }, [showing, stacked]);
   return (
     <>
       {showing && (
-        <aside className="update-line outbox-line" aria-label="Waiting to send">
+        <aside className={stacked ? "update-line outbox-line stacked" : "update-line outbox-line"} aria-label="Waiting to send">
           <button type="button" className="quiet-button outbox-count" onClick={() => setOpen(true)}>
             {[waiting ? count(waiting, "waiting to send", "waiting to send") : "", needs ? count(needs, "needs you", "need you") : ""].filter(Boolean).join(" · ")}
           </button>

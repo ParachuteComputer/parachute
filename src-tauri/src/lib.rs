@@ -24,6 +24,7 @@ pub mod pin;
 pub mod saved;
 pub mod outbox;
 pub mod services;
+pub mod subjects;
 pub mod toast;
 
 use tauri::{Runtime, Url};

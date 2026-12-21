@@ -6,7 +6,7 @@ import type { VaultRecord } from "../store";
 import { deviceGrants } from "../../applet/grants";
 import { changeQueuedCreate, queueWrite } from "./index";
 import { deviceOutbox, type OutboxStore } from "./store";
-import { DONE_KEEP_MS, recordingIdsOf, type OutboxBlob, type OutboxItem } from "./types";
+import { DONE_KEEP_MS, lastMark, recordingIdsOf, type OutboxBlob, type OutboxItem } from "./types";
 
 const rowOf = (i: OutboxItem): QueuedRow => {
   const rec = recordingIdsOf(i)[0];
@@ -95,7 +95,7 @@ export function appletOutbox(rec: VaultRecord, subject: string, name: string, st
       const i = ownCreate(id);
       if (!i) return null;
       const p = i.payload;
-      const n: VaultNote = { id: i.record, path: p.path ?? null, content: p.body ?? "", tags: Array.isArray(p.tags) ? p.tags : [], types: Array.isArray(p.types) ? p.types : [], metadata: p.fields ?? {}, createdAt: i.madeAt, updatedAt: i.madeAt };
+      const n: VaultNote = { id: i.record, path: p.path ?? null, content: p.body ?? "", tags: Array.isArray(p.tags) ? p.tags : [], types: Array.isArray(p.types) ? p.types : [], metadata: p.fields ?? {}, createdAt: i.madeAt, updatedAt: lastMark(i) };
       return n;
     },
     createdViaVaults(id) {

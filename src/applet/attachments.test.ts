@@ -1203,7 +1203,7 @@ describe("offline applet attachments via outbox (T-684)", () => {
           flushed.push({ id, size: bytes.byteLength, type, transcribe, meta });
           return { status: 201, body: { id: "a-synced", path: "2026-12-14/soup-bowl.png", mimeType: type } };
         },
-        refresh: async () => false,
+        refresh: async () => "refused" as const,
       }),
       bodyRev: async () => null,
       sha256: async () => null,

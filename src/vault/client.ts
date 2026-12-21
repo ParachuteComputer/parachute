@@ -79,10 +79,11 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
         return null;
       }
       // the hub answering no (a 4xx to the refresh) is a refusal; anything else (no answer, its own trouble) is not
-      const refused = refusedRefresh(e);
+      // (a 408 is the hub's timeout: no answer to the sign-in, not a no)
+      const refused = refusedRefresh(e) && !/\(408\)/.test((e as Error).message);
       refreshFailed.set(key, refused ? "refused" : "unreachable");
       // what is kept offline is locked (own vault) or wiped (someone else's) only on the hub's no, not a timeout's
-      if (refused && !/\(408\)/.test((e as Error).message)) void handleVaultAuthRefused(key).catch(() => {});
+      if (refused) void handleVaultAuthRefused(key).catch(() => {});
       return null;
     }
   })().finally(() => refreshing.delete(key));
