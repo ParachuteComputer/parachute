@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import NoteEdit from "./NoteEdit";
 import { dropClient } from "../vault/client";
 import { forgetDoors } from "../vault/records";
@@ -94,6 +94,7 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     cleanup();
     setDeviceOutbox(null);
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     forgetDoors();
   });
 
@@ -320,15 +321,18 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
       return hub(input, init);
     }) as typeof fetch);
     const empty = new File([], "blank.png", { type: "image/png" });
-    render(
-      <MemoryRouter initialEntries={["/v/journal/new"]}>
+    // (each address its own editor, as in shell/App.tsx)
+    const App = () => {
+      const { key } = useLocation();
+      return (
         <Routes>
-          <Route path="/v/:vault/new" element={<NoteEdit />} />
-          <Route path="/v/:vault/n/:id/edit" element={<NoteEdit />} />
+          <Route path="/v/:vault/new" element={<NoteEdit key={key} />} />
+          <Route path="/v/:vault/n/:id/edit" element={<NoteEdit key={key} />} />
           <Route path="/v/:vault/n/:id" element={<p>The note</p>} />
         </Routes>
-      </MemoryRouter>,
-    );
+      );
+    };
+    render(<MemoryRouter initialEntries={["/v/journal/new"]}><App /></MemoryRouter>);
     fireEvent.change(screen.getByLabelText("The new note"), { target: { value: "Words" } });
     fireEvent.change(screen.getByLabelText("Choose photo or file to attach"), { target: { files: [empty] } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
