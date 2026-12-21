@@ -7,6 +7,7 @@
 import { withBodyRevs } from "../../../src/vault/bodyRev";
 import { parachuteNames, type RecordRef } from "../../../src/applet/tiers";
 import type { FolderQuery, VaultDeps, VaultNote } from "../../../src/applet/modules/vault";
+import { linksShapeOfVersion, type LinksShape } from "../../../src/vault/links";
 
 /** One tool call through the host: the tool's JSON reply, or a thrown `Refusal`. */
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -19,8 +20,10 @@ export class Refusal extends Error {
 
 /** A record (record words) as the note the vault module reads. The record door gives a record's types apart from its
  *  tags; the REST door the module was written on lists both in `tags` (a type is a tag that declares fields), and the
- *  module judges and filters on `tags` (a `person` list, the names no applet may touch): so `tags` holds both. */
-export function noteOf(r: Rec): VaultNote {
+ *  module judges and filters on `tags` (a `person` list, the names no applet may touch): so `tags` holds both.
+ *  `shape`: how its `links` come, by the vault's word (vault-info's schema_version, links.ts): from schema 35 the
+ *  engine's groups (`{out, in}`), marked `links_shape: "v35"` as records.ts marks them over REST; before it, a list. */
+export function noteOf(r: Rec, shape: LinksShape = "hydrated"): VaultNote {
   const tags = (r.tags as string[] | null | undefined) ?? null;
   const types = (r.types as string[] | null | undefined) ?? null;
   return {
@@ -30,7 +33,9 @@ export function noteOf(r: Rec): VaultNote {
     metadata: (r.fields as Rec | null | undefined) ?? null, createdAt: (r.createdAt as string | null | undefined) ?? null,
     updatedAt: (r.updatedAt as string | null | undefined) ?? null,
     ...(typeof r.body_rev === "string" && r.body_rev ? { body_rev: r.body_rev } : {}),
-    ...(Array.isArray(r.links) ? { links: r.links as VaultNote["links"] } : {}),
+    ...(shape === "v35"
+      ? ("links" in r ? { links: (r.links as VaultNote["links"]) ?? null, links_shape: "v35" as const } : {})
+      : Array.isArray(r.links) ? { links: r.links as VaultNote["links"] } : {}),
   };
 }
 /** A list answers an array, or `{records, next_cursor}` when the vault pages it. */
@@ -105,7 +110,13 @@ async function asTypes<T>(call: CallTool, names: readonly string[], write: (type
 export function mcpVaultDeps(callTool: CallTool): VaultDeps {
   // a record that comes back with its whole body carries its body_rev, for the next save's if_body_rev (src/vault/bodyRev.ts)
   const call: CallTool = async (name, args) => { const r = await callTool(name, args); return args.lines || args.find ? r : withBodyRevs(r); };
-  const list = async (args: Rec) => rows(await call("query-records", args)).map(noteOf);
+  // how this vault gives a record's links (asked once, and only when links are asked); a vault-info that fails isn't
+  // kept, so the next read with links asks again
+  let shapeOnce: Promise<LinksShape> | null = null;
+  const linksShape = () => shapeOnce ??= (async () => linksShapeOfVersion(((await callTool("vault-info", {})) as Rec | null)?.schema_version))()
+    .catch((e: unknown) => { shapeOnce = null; throw e; });
+  const shapeFor = async (args: Rec): Promise<LinksShape> => (args.include_links ? linksShape() : "hydrated");
+  const list = async (args: Rec) => { const shape = await shapeFor(args); return rows(await call("query-records", args)).map((r) => noteOf(r, shape)); };
   const badQuery = (e: unknown) => {
     // the vault refusing the words (a field it can't filter on): a 400 for the module to pass on
     if (e instanceof Refusal && /^(invalid_query|unknown_parameter|invalid_search_syntax|cursor_invalid)$/.test(e.error_type)) throw Object.assign(new Error("the vault refused the query"), { status: 400 });
@@ -117,7 +128,11 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
       return { id: n.id, path: n.path ?? null, extension: n.extension ?? null, updatedAt: n.updatedAt ?? null, ...(own.length ? { types: own } : {}) };
     }),
     getNote: async (ref, o) => {
-      try { return noteOf((await call("query-records", { id: ref, include_body: true, ...(o?.links ? { include_links: true } : {}) })) as Rec); } catch (e) {
+      try {
+        const args = { id: ref, include_body: true, ...(o?.links ? { include_links: true } : {}) };
+        const shape = await shapeFor(args);
+        return noteOf((await call("query-records", args)) as Rec, shape);
+      } catch (e) {
         if (e instanceof Refusal && e.error_type === "not_found") throw new Error("not found");
         throw e;
       }
@@ -151,7 +166,7 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
           return { path: it.path, body: it.content, ...(asTags.length ? { tags: asTags } : {}), ...(types.length ? { types } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}) };
         }),
       }));
-      return batchRows(r, items.length).map(noteOf);
+      return batchRows(r, items.length).map((r) => noteOf(r));
     },
     save: async (id, content, ifUpdatedAt, more) => {
       try {
@@ -162,7 +177,9 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
           const types = { add: [...new Set([...(more?.types?.add ?? []), ...add.types])], remove: [...new Set([...(more?.types?.remove ?? []), ...remove.types])] };
           const tags = { add: add.tags, remove: remove.tags };
           return call("update-record", { id, ...(content !== undefined ? { body: content } : {}), ...(more?.metadata ? { fields: more.metadata } : {}),
-            ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}), if_updated_at: ifUpdatedAt,
+            ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}),
+            // vault.link and vault.unlink: update-record's links {add, remove}, as the REST door's PATCH takes them
+            ...(more?.links ? { links: more.links } : {}), if_updated_at: ifUpdatedAt,
             ...(more?.if_body_rev ? { if_body_rev: more.if_body_rev } : {}) });
         })) as Rec);
       } catch (e) {
@@ -182,11 +199,12 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
             const types = { add: [...new Set([...(it.more?.types?.add ?? []), ...add.types])], remove: [...new Set([...(it.more?.types?.remove ?? []), ...remove.types])] };
             const tags = { add: add.tags, remove: remove.tags };
             return { id: it.id, ...(it.content !== undefined ? { body: it.content } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}),
-              ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}), if_updated_at: it.ifUpdatedAt,
+              ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}),
+              ...(it.more?.links ? { links: it.more.links } : {}), if_updated_at: it.ifUpdatedAt,
               ...(it.more?.if_body_rev ? { if_body_rev: it.more.if_body_rev } : {}) };
           }),
         }));
-        return batchRows(r, items.length).map(noteOf);
+        return batchRows(r, items.length).map((r) => noteOf(r));
       } catch (e) {
         if (e instanceof Refusal && e.error_type === "conflict") throw new Error("conflict: the record changed since it was read");
         throw e;

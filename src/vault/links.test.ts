@@ -96,6 +96,16 @@ describe("linksOf: include_links in each shape", () => {
       in: [{ relationship: "author", via: "field", count: 1, items: [{ id: "c", from: "Books/Y", types: ["book"] }] }] } }, "v35")!;
     expect(l.rows.map((r) => [r.dir, r.path, r.described])).toEqual([["out", "Projects/X", true], ["in", "Books/Y", true]]);
   });
+  it("a list page (schema 35, D12): each link on its own, with its relationship, read as the groups are", () => {
+    // as core's listPageLinks answers query-records / GET /api/notes with include_links: true on a list
+    const page = { out: [{ id: "b", path: "Ingredients/Bread", relationship: "pairs_with", via: "direct" }, { id: "c", path: "Ingredients/Salt", types: ["ingredient"], relationship: "has", via: "field" }],
+      in: [{ id: "d", path: "Menus/Lunch", relationship: "serves", via: "body" }] };
+    expect(linksOf({ id: "a", links: page }, "v35")!.rows).toEqual([
+      { dir: "out", id: "b", path: "Ingredients/Bread", relationship: "pairs_with", types: [], tags: [], described: true },
+      { dir: "out", id: "c", path: "Ingredients/Salt", relationship: "has", via: "field", types: ["ingredient"], tags: [], described: true },
+      { dir: "in", id: "d", path: "Menus/Lunch", relationship: "serves", via: "body", types: [], tags: [], described: true },
+    ]);
+  });
   it("one shape is never read as the other: the shape is the caller's to say", () => {
     expect(linksOf({ id: "a", links: grouped }, "hydrated")).toBeNull();
     expect(linksOf({ id: "a", links: hydrated }, "v35")).toBeNull();

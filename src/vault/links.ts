@@ -120,7 +120,9 @@ const unresolvedAdd = (l: Links, u: Unresolved) => { if (!l.unresolved.some((x) 
 function grouped(links: Record<string, unknown>, self: string | null): Links {
   const out: Links = { rows: [], unresolved: [], groups: [], also: { out: 0, in: 0 } };
   for (const dir of ["out", "in"] as const) {
-    const groups = Array.isArray(links[dir]) ? links[dir] as unknown[] : [];
+    // a list page (D12) gives each link on its own, with its relationship and no group: read as a group of one
+    const groups = (Array.isArray(links[dir]) ? links[dir] as unknown[] : []).map((g) =>
+      plain(g) && !Array.isArray(g.items) && ("id" in g || "written" in g) ? { relationship: g.relationship, via: g.via, count: 1, items: [g] } : g);
     for (const g of groups) {
       if (!plain(g) || typeof g.relationship !== "string" || !g.relationship) continue;
       const relationship = g.relationship, via = viaOf(g.via);

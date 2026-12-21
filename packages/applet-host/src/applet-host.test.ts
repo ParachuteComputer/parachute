@@ -81,6 +81,65 @@ describe("the vault module's legs", () => {
     await expect(legs(() => { n++; throw new Refusal("path_conflict", "taken"); }).create!("People/Ann", "", ["person"])).rejects.toThrow("taken");
     expect(n).toBe(1);
   });
+  // #14: a schema-35 vault answers include_links in groups ({out, in}); the module reads them only when the record is
+  // marked links_shape "v35", by the vault's own word (vault-info's schema_version, as records.ts does over REST)
+  describe("a record's links, in either shape (#14)", () => {
+    const soup = { id: "r1", path: "Recipes/Soup", tags: ["recipe"], updatedAt: "2026-11-03" };
+    const grouped = { out: [{ relationship: "pairs_with", via: "direct", count: 1, items: [{ id: "i1", path: "Ingredients/Bread", types: [] }] }], in: [] };
+    const hydrated = [{ sourceId: "r1", targetId: "i1", relationship: "pairs_with", targetNote: { id: "i1", path: "Ingredients/Bread", tags: [] } }];
+    const vaultOf = (schema: number, links: unknown) => {
+      const asked: string[] = [];
+      const saved: Record<string, unknown>[] = [];
+      const deps = mcpVaultDeps(async (name, args) => {
+        asked.push(name);
+        if (name === "vault-info") return { name: "default", schema_version: schema };
+        if (name === "update-record") { saved.push(args); return { ...soup, updatedAt: "2026-11-04" }; }
+        if (args.id === "i1") return { id: "i1", path: "Ingredients/Bread", tags: [], updatedAt: "2026-11-01" };
+        if (args.id === "r1") return { ...soup, ...(args.include_links ? { links } : {}) };
+        return [{ ...soup, ...(args.include_links ? { links } : {}) }];
+      });
+      return { deps, asked, saved };
+    };
+    const routed = async (deps: ReturnType<typeof mcpVaultDeps>) => {
+      const { createRouter } = await import("../../../src/applet/router");
+      const { createVaultModule } = await import("../../../src/applet/modules/vault");
+      return createRouter([createVaultModule(deps)]);
+    };
+    const grant = { "vault.read": ["Recipes/", "Ingredients/"], "vault.update": ["Recipes/"] };
+    const ctx = { charge() {}, closed: () => false };
+    const linksAt = async (deps: ReturnType<typeof mcpVaultDeps>, path: string) => {
+      const res = await (await routed(deps)).call("vault", "fetch", { method: "GET", path, headers: {}, body: null }, grant, ctx) as { status: number; body: string };
+      expect(res.status).toBe(200);
+      const b = JSON.parse(res.body);
+      return ((Array.isArray(b) ? b[0] : b).links as Record<string, unknown>[]).map((l) => [l.sourceId, l.targetId, l.relationship]);
+    };
+
+    for (const [schema, links] of [[35, grouped], [34, hydrated]] as const) {
+      it(`schema ${schema}: a record and a list with include_links hand on the link`, async () => {
+        const { deps } = vaultOf(schema, links);
+        expect(await linksAt(deps, "/api/notes/r1?include_links=true")).toEqual([["r1", "i1", "pairs_with"]]);
+        expect(await linksAt(deps, "/api/notes?path_prefix=Recipes/&include_links=true")).toEqual([["r1", "i1", "pairs_with"]]);
+      });
+    }
+
+    it("schema 35: unlink with no relationship takes away the grouped one; link and unlink reach update-record", async () => {
+      const { deps, saved } = vaultOf(35, grouped);
+      await (await routed(deps)).call("vault", "unlink", { sourceId: "r1", targetId: "i1" }, grant, ctx);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ id: "r1", links: { remove: [{ target: "i1", relationship: "pairs_with" }] } });
+      await (await routed(deps)).call("vault", "link", { sourceId: "r1", targetId: "i1", relationship: "uses" }, grant, ctx);
+      expect(saved[1]).toMatchObject({ id: "r1", links: { add: [{ target: "i1", relationship: "uses" }] } });
+    });
+
+    it("asks vault-info once, and only when links are asked", async () => {
+      const { deps, asked } = vaultOf(35, grouped);
+      await deps.getNote("r1");
+      expect(asked).not.toContain("vault-info");
+      await deps.getNote("r1", { links: true });
+      await deps.getNote("r1", { links: true });
+      expect(asked.filter((n) => n === "vault-info")).toHaveLength(1);
+    });
+  });
   it("listPaths passes path_prefix cleanly so folder-scoped plain lists never truncate past 500 newer vault records", async () => {
     const { createRouter } = await import("../../../src/applet/router");
     const { createVaultModule } = await import("../../../src/applet/modules/vault");
