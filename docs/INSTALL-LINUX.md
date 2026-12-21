@@ -61,7 +61,7 @@ Parachute to your launcher with its icon, makes it the handler for `parachute://
 Read it first; it is short.
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/ParachuteComputer/parachute/next/scripts/install-linux.sh
+curl -fLO https://raw.githubusercontent.com/ParachuteComputer/parachute/main/scripts/install-linux.sh
 less install-linux.sh
 bash install-linux.sh                    # the newest regular release
 bash install-linux.sh --prerelease       # the newest release, a beta included

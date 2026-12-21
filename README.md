@@ -1,6 +1,6 @@
 # Parachute
 
-One app for your vaults and the applets that grow on them. Early: version 0.9.0, the first public release
+One app for your vaults and the applets that grow on them. Early: version 0.9.1
 ([what works and what doesn't](RELEASE-NOTES.md)).
 
 ## Install and sign in
@@ -85,7 +85,7 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
   asks you the first time it would post or follow; you can take each back in Settings
   ([docs/design/TECHNE.md](docs/design/TECHNE.md)).
 
-It runs on Android and desktop (Tauri 2); releases are built for Android and Apple Silicon Macs
+It runs on Android and desktop (Tauri 2); releases are built for Android, Apple Silicon Macs, and Linux (x86_64)
 ([.github/workflows/release.yml](.github/workflows/release.yml), [docs/LAUNCH.md](docs/LAUNCH.md) for what a public
 launch still needs). The web build is what the tests drive.
 
