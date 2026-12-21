@@ -43,12 +43,14 @@ export function cutUtf8(s: string, max: number): string {
 
 /** Who a notification is from, as the hub names it in a push and matches a mute (core push-deliver.ts `sourceLabel`):
  *  a key's own name; "An app" when the stamp names no key; a key calling itself Parachute (or "You", or "An app") is
- *  `an app calling itself "…"`. (The hub also says "You" for the person's own app's key, which needs its key table; the
+ *  `an app calling itself "…"`. One plain line, whatever the stamp holds. (The hub also says "You" for the person's own app's key, which needs its key table; the
  *  app shows that key's name.) */
 export function sourceLabel(via: string | null | undefined): string {
   const v = typeof via === "string" ? via.trim() : "";
   if (!v.startsWith("key:") || v.length <= 4) return "An app";
-  const name = v.slice(4);
+  // (a hub's key names are plain letters already, so this changes none it matches a mute by)
+  const name = plainLine(v.slice(4), Infinity);
+  if (!name) return "An app";
   const label = cutUtf8(name, 80);
   const squashed = label.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
   if (squashed.startsWith("parachute") || squashed === "you" || squashed === "anapp") return `an app calling itself "${cutUtf8(name, 70)}"`;
