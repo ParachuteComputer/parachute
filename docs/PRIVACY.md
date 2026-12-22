@@ -1,6 +1,6 @@
 # Parachute app: privacy policy
 
-Last updated 2026-12-17. This covers the Parachute app for Android, Mac and the web, made by Open Parachute, PBC.
+Last updated 2026-12-22. This covers the Parachute app for Android, Mac, Linux and the web, made by Open Parachute, PBC.
 Questions: hello@parachute.computer.
 
 ## The short version
@@ -21,7 +21,7 @@ Cloud), and the relays, push services and sites your applets name. What you writ
   push service learns that address, the relay, and which rooms and keys to tell you about; what it sends holds no
   words. If you have no UnifiedPush app, the app keeps its own connection to the relay instead, and Android shows that
   it is running.
-- **Pairing.** When you pair your key from another device, it comes over the relay named in the pairing link,
+- **Pairing.** When you pair your key from one device to another, it goes over the relay named in the pairing link,
   encrypted end to end. The relay can't read it.
 - **Applets.** An applet can reach only the services you allowed on its card, and it asks before it uses a new one.
 - **Parachute's own applets** (Vault and Capture) come inside the app; nothing is fetched for them. If a later
@@ -33,9 +33,11 @@ We never sell data, never share it with advertisers, and never use it to train A
 
 ## What stays on your device
 
-Your Nostr key is kept by the device's own key store (Android Keystore, or the Mac's Keychain). The app never sends it
-anywhere; it only signs with it. It shows it to you, as your recovery key, only when you ask (Back up your key, after
-your device's unlock), so you can keep a copy somewhere private. On Android, while it shows, the screen can't be
+Your Nostr key is kept by the device's own key store (Android Keystore, the Mac's Keychain, or the Secret Service on
+Linux), and we never receive it. It leaves this device in two ways, both yours to start: you pair another device, and it
+goes there encrypted end to end; or you copy your recovery key yourself. The app shows the recovery key only when you ask
+(Back up your key, after what confirms on this device: its unlock or your Parachute PIN), so you can keep a copy
+somewhere private. On Android, while it shows, the screen can't be
 captured: no screenshot, recording or app-switcher picture. The app also keeps, on this device only: which Parachutes you signed in to and
 their sign-in tokens, cached reads and offline-kept folders, unsent outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals you gave, and settings. None of it goes into Android's
 backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac, moving the app to the Bin
