@@ -179,6 +179,19 @@ describe("Start now", () => {
     expect(at).toBe("/connect");
   });
 
+  it("other words begun while the first save was still going stay on this device", async () => {
+    let answer = () => {};
+    hold = new Promise<void>((r) => { answer = r; });
+    open(); pick("ChatGPT"); paste("Words."); save();
+    await waitFor(() => expect(posted).toHaveLength(1));
+    act(() => go("/connect")); act(() => back());
+    paste("Other words.");
+    answer();
+    await waitFor(() => expect(rows).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await draftsFor(rec.key)).toMatchObject([{ text: "Other words." }]);
+  });
+
   it("no save without which AI wrote it; another AI by its name", async () => {
     open(); paste("Words."); save();
     expect((await screen.findByRole("alert")).textContent).toBe("Say which AI wrote it.");

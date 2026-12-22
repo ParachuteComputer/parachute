@@ -43,10 +43,11 @@ const KEYS: readonly (readonly [KeyKind, RegExp])[] = [
 const BLOCK_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 const BLOCK_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 /** One more line of a key whose END never came (`\n` written out, as JSON holds it, or a real one). */
-const BLOCK_LINE = /(?:\\[nr]|[\s>]){0,8}[A-Za-z0-9+/=]{20,}/y;
-/** The lines some keys have before their own (`Proc-Type: 4,ENCRYPTED`), and its last line, shorter than the rest. */
-const BLOCK_HEADERS = /(?:(?:\\[nr]|\s){1,4}[A-Za-z-]{3,20}: [^\n\\]{1,100}){1,5}/y;
-const BLOCK_LAST = /(?:\\n|\r?\n)(?=[A-Za-z+/]{0,19}[\d+/=])[A-Za-z0-9+/=]{1,19}(?=\s|\\|["'`]|$)/y;
+const BLOCK_LINE = /(?:\\[nr]|[\s>]){0,24}[A-Za-z0-9+/=]{20,}/y;
+/** The lines some keys have before their own (`Proc-Type: 4,ENCRYPTED`), and its last line, shorter than the rest
+ *  and alone on its line. */
+const BLOCK_HEADERS = /(?:(?:\\[nr]|[\s>]){1,24}[A-Za-z-]{3,20}: [^\n\\]{1,100}){1,5}/y;
+const BLOCK_LAST = /(?:\\n|\r?\n)[ \t>]{0,8}(?=[A-Za-z+/]{0,19}[\d+/=])[A-Za-z0-9+/=]{1,19}(?=[ \t]{0,8}(?:[\r\n\\"'`]|$))/y;
 /** Where `re` ends when it matches at `at`; else -1. */
 const past = (re: RegExp, text: string, at: number) => { re.lastIndex = at; return re.test(text) ? re.lastIndex : -1; };
 
@@ -73,7 +74,7 @@ function keyBlocks(text: string): Span<KeyKind>[] {
 const VALUE = (n: number) => `${SEP}(?!\\[key removed\\])[^\\s"'\`*_][^\\s"'\`]{${n - 1},}["'\`]?`;
 const LABELLED: readonly (readonly [PrivateKind, RegExp])[] = [
   ["password", new RegExp(`(?:password|passwd|passphrase|passcode)${VALUE(4)}`, "gi")],
-  ["api-key", new RegExp(`(?:api[ _-]?key|(?:secret|private)[_-]?key|(?:access|auth|api|bearer)[_-]?token|client[ _-]?secret)${VALUE(6)}`, "gi")],
+  ["api-key", new RegExp(`(?:api[ _-]?key|(?:secret|private)[ _-]?key|(?:access|auth|api|bearer)[ _-]?token|client[ _-]?secret)${VALUE(6)}`, "gi")],
 ];
 /** A card number as people write one: 16 in fours, 15 as Amex prints it, or 13 to 19 with nothing between. */
 const CARD = /\b[2-6]\d{3}(?:([ -])\d{4}\1\d{4}\1\d{4}|[ -]\d{6}[ -]\d{5}|\d{9,15})\b/g;

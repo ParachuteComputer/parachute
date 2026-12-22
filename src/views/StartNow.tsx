@@ -131,7 +131,8 @@ function Paste({ rec }: { rec: VaultRecord }) {
           if (there && sameWords(there.content ?? "", content)) made = { id: there.id, title: path };
         }
       }
-      keepDraft(rec.key, null);
+      // (words begun here again while it saved are another draft, and stay)
+      if (JSON.stringify(readDraft(rec.key)) === JSON.stringify(d)) keepDraft(rec.key, null);
       if (here.current) nav(".", { replace: true, state: { saved: { ...made, taken: made.title === title ? null : title } satisfies Saved } });
     } catch (e) {
       if (!here.current) return;

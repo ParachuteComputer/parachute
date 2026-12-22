@@ -62,6 +62,12 @@ describe("what looks like a key is replaced", () => {
     expect(checkKeys("-----BEGIN PRIVATE KEY-----\nNote: that is how one starts.").text).toBe(`${REMOVED}\nNote: that is how one starts.`);
   });
 
+  it("quoted or indented, it goes the same; words on the next line stay whole", () => {
+    const cut = `-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\n${fill(64)}\n${fill(64)}\n${fill(9)}=`;
+    for (const before of ["> ", "    "]) expect(checkKeys(cut.split("\n").map((l) => before + l).join("\n")).text).toBe(before + REMOVED);
+    for (const next of ["3 kids live with me", "2026 was good", "and/or tea"]) expect(checkKeys(`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n${next}`).text).toBe(`${REMOVED}\n${next}`);
+  });
+
   it.each(["AWS Secret Access Key: ", "**AWS Secret Access Key:** ", "SecretAccessKey: ", "aws_secret_key=", `"secret_access_key": "`])("an AWS secret after %j", (label) => {
     expect(checkKeys(`${label}${fill(18)}/${fill(10)}+${fill(10)}`).text).toBe(`${label}${REMOVED}`);
   });
@@ -95,6 +101,8 @@ describe("what may be private is counted and not touched", () => {
     ["an API key in bold", "api-key", "**API key:** abc12345", "API key:** abc12345"],
     ["an api key", "api-key", "api_key=abc12345", "api_key=abc12345"],
     ["an API key in words", "api-key", "API key: abc12345", "API key: abc12345"],
+    ["an access token", "api-key", "Access token: abc12345", "Access token: abc12345"],
+    ["a secret key", "api-key", "Secret key: abc12345", "Secret key: abc12345"],
     ["a client secret", "api-key", "client_secret: abc12345", "client_secret: abc12345"],
     ["a long token", "token", `Bearer ${fill(40)}`, fill(40)],
     ["a web token, once", "token", `eyJ${fill(33)}.eyJ${fill(60)}.${fill(43)}`, `eyJ${fill(33)}.eyJ${fill(60)}.${fill(43)}`],
