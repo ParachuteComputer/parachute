@@ -288,8 +288,8 @@ pub async fn key_forget<R: Runtime>(
 /// The unlock's subject for removing the key: never an applet's, so its grace covers no applet's card.
 const FORGET_SUBJECT: &str = "key-forget";
 
-/// The platform's secure storage for the secrets this app keeps: the everyday key, and the approval key when the person
-/// made a separate one (keyring.rs).
+/// The platform's secure storage for the secrets this app keeps: the everyday key, the approval key when the person
+/// made a separate one (keyring.rs), the PIN's pepper (pin.rs) and the vaults' sign-in tokens (vault_tokens.rs).
 pub(crate) mod store {
     use tauri::{AppHandle, Runtime};
     use zeroize::Zeroizing;
@@ -301,6 +301,8 @@ pub(crate) mod store {
         Approval,
         /// The key the Parachute PIN's hash is keyed with (pin.rs): 64 hex characters.
         PinPepper,
+        /// The vaults' sign-in tokens (vault_tokens.rs): one JSON map.
+        VaultTokens,
     }
 
     impl Which {
@@ -310,6 +312,7 @@ pub(crate) mod store {
                 Which::Everyday => "nostr_key",
                 Which::Approval => "approval_key",
                 Which::PinPepper => "pin_pepper",
+                Which::VaultTokens => "vault_tokens", // KeptSecrets.VAULT_TOKENS
             }
         }
         #[cfg(not(target_os = "android"))]
@@ -319,6 +322,7 @@ pub(crate) mod store {
                 Which::Everyday => desktop::ACCOUNT,
                 Which::Approval => desktop::APPROVAL_ACCOUNT,
                 Which::PinPepper => desktop::PIN_PEPPER_ACCOUNT,
+                Which::VaultTokens => desktop::VAULT_TOKENS_ACCOUNT,
             }
         }
     }
@@ -350,6 +354,8 @@ pub(crate) mod store {
         pub const APPROVAL_ACCOUNT: &str = "approval-key";
         #[cfg_attr(test, allow(dead_code))]
         pub const PIN_PEPPER_ACCOUNT: &str = "pin-pepper";
+        #[cfg_attr(test, allow(dead_code))]
+        pub const VAULT_TOKENS_ACCOUNT: &str = "vault-tokens";
 
         fn entry(account: &str) -> Result<keyring::Entry, String> {
             keyring::Entry::new(SERVICE, account).map_err(|e| format!("This computer's keyring can't be used ({e})."))
@@ -411,6 +417,11 @@ pub(crate) mod store {
         use std::collections::HashMap;
         use std::sync::Mutex;
         static KEPT: Mutex<Option<HashMap<(String, &'static str), String>>> = Mutex::new(None);
+        static LOSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        /// From now on this app's saves say they went well and keep nothing.
+        pub fn lose_writes(app: String) {
+            LOSING.lock().unwrap().push(app);
+        }
         pub fn id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> String {
             app.config().identifier.clone()
         }
@@ -418,6 +429,9 @@ pub(crate) mod store {
             KEPT.lock().unwrap().as_ref().and_then(|m| m.get(&(app, which.name())).cloned())
         }
         pub fn put(app: String, which: super::Which, v: Option<&str>) {
+            if LOSING.lock().unwrap().contains(&app) {
+                return;
+            }
             let mut g = KEPT.lock().unwrap();
             let m = g.get_or_insert_with(HashMap::new);
             match v {
@@ -434,6 +448,7 @@ pub(crate) mod store {
                 Which::Everyday => "everyday",
                 Which::Approval => "approval",
                 Which::PinPepper => "pin-pepper",
+                Which::VaultTokens => "vault-tokens",
             }
         }
     }

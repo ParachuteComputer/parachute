@@ -93,6 +93,7 @@ never again.
   kept a home from an older install whose address is gone. Settings → You → Your setup → **Change** (beside *Stored in …*): pick the vault you
   use (it lists only the vaults this Mac holds; open another under your Parachute first). The list of applets says the
   same in one line ("Can't reach recipes just now.") for any vault it can't reach.
-- **To remove the key:** Settings → You → Your key → **Remove from this device**, or delete `computer.parachute.app` in Keychain Access.
+- **To remove the key:** Settings → You → Your key → **Remove from this device**, or delete `computer.parachute.app` (account `nostr-key`) in Keychain Access. Your vaults' sign-in tokens are the
+  one with account `vault-tokens`.
 - **To uninstall:** drag Parachute from Applications to the Bin. Its data is in
   `~/Library/Application Support/computer.parachute.app` and `~/Library/WebKit/computer.parachute.app`.

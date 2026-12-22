@@ -94,7 +94,10 @@ the three things the message names:
   default (right-click). A test: `secret-tool store --label=test test test` asks for a value and stores it.
 - **It is unlocked:** unlock it in Passwords and Keys, or let your login do it (`pam_gnome_keyring`).
 
-Then open Parachute again. To see the key's entry: `secret-tool search service computer.parachute.app`.
+Then open Parachute again. To see its entries: `secret-tool search --all service computer.parachute.app`.
+
+Your vaults' sign-in tokens are kept there too (`vault-tokens`). With no keyring running they stay in the app's own data
+folder, you stay signed in, and they move to the keyring at a later start.
 
 ## Hyprland and Wayland
 
@@ -131,4 +134,5 @@ A link opened while Parachute runs goes to the open window; it doesn't start a s
 - **To remove the key:** Settings → You → Your key → **Remove from this device**, or
   `secret-tool clear service computer.parachute.app username nostr-key`.
 - **To uninstall:** `sudo pacman -R parachute-bin`, `sudo apt remove parachute`, or `install-linux.sh --uninstall`.
-  The app's data stays in `~/.local/share/computer.parachute.app` until you delete it.
+  The app's data stays in `~/.local/share/computer.parachute.app` until you delete it; its keyring entries go with
+  `secret-tool clear service computer.parachute.app` (your key too: back it up first).

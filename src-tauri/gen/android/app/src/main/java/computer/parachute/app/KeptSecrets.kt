@@ -1,6 +1,6 @@
 package computer.parachute.app
 
-// Hand-written. How this app keeps a named secret (the person's everyday key, and later others): encrypted under one
+// Hand-written. How this app keeps a named secret (the person's everyday key, the vaults' sign-in tokens, and others): encrypted under one
 // non-exportable AES-256-GCM key in the Android Keystore (alias `parachute_key`), with only the ciphertext and IV in
 // this app's private preferences (`<name>.ct`, `<name>.iv`). KeyPlugin.kt saves, loads and clears them for the Rust side;
 // NotifyService.kt opens the everyday key for one relay sign-in at a time. The plaintext never touches disk or the log.
@@ -21,6 +21,8 @@ object KeptSecrets {
   const val PREFS = "parachute_key"
   /** The everyday key's name: key.rs, `Which::Everyday.slot()`. */
   const val EVERYDAY = "nostr_key"
+  /** The vaults' sign-in tokens' name: key.rs, `Which::VaultTokens.slot()`. */
+  const val VAULT_TOKENS = "vault_tokens"
 
   sealed class Opened {
     /** Nothing kept under this name. */
@@ -51,10 +53,17 @@ object KeptSecrets {
     return gen.generateKey()
   }
 
-  /** Encrypt and keep `secret` under `name`. False when the preferences couldn't be written. */
+  /**
+   * Encrypt and keep `secret` under `name`. False when the preferences couldn't be written, or when the vaults' sign-in
+   * tokens would make a new Keystore key over one that opens another secret: through Android 11 the Keystore says "not
+   * there" while its service restarts, and a new key under the alias would lose the person's key for good. (The tokens
+   * are written often and unasked; the app keeps them itself until the next start.)
+   */
   fun save(ctx: Context, name: String, secret: ByteArray): Boolean {
+    val k = key(false)
+      ?: if (name == VAULT_TOKENS && prefs(ctx).all.keys.any { it.endsWith(".ct") && it != "$name.ct" }) return false else key(true)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.ENCRYPT_MODE, key(true))
+    cipher.init(Cipher.ENCRYPT_MODE, k)
     val ct = cipher.doFinal(secret)
     return prefs(ctx).edit()
       .putString("$name.ct", Base64.encodeToString(ct, Base64.NO_WRAP))

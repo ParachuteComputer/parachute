@@ -3,7 +3,7 @@ import { toNotesSearchParams, VaultClient } from "@openparachute/surface-client"
 import { refresh, revoke } from "./oauth";
 import { bodyRevFetch } from "./bodyRev";
 import { recordsFetch } from "./records";
-import { findVault, originOf, updateVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, originOf, tokensGone, tokensRead, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
@@ -50,6 +50,13 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
   if (running) return running;
   const p = (async () => {
     const cur = findVault(key);
+    // its tokens weren't read from the device's key store yet: they are what was missing, not a fresh one
+    if (cur && !cur.accessToken) {
+      const t = await tokensRead(key);
+      if (t) { refreshFailed.delete(key); return t; }
+      refreshFailed.set(key, tokensGone(cur) ? "refused" : "unreachable");
+      return null;
+    }
     // no refresh token: the app can't ask, so it can't say the hub refused
     if (!cur?.refreshToken) { refreshFailed.set(key, "unreachable"); return null; }
     try {
@@ -100,6 +107,11 @@ export function withCurrentToken(key: string, f: typeof fetch): typeof fetch {
   return async (input, init) => {
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     new Headers(init?.headers).forEach((v, k) => headers.set(k, v));
+    // tokens not read from the device's key store yet (a slow or locked keyring at the start): the call waits for them
+    if (findVault(key)?.accessToken === "") {
+      const t = await tokensRead(key);
+      if (t) { headers.set("Authorization", `Bearer ${t}`); init = { ...init, headers }; }
+    }
     const sent = /^Bearer (.+)$/i.exec(headers.get("Authorization") ?? "")?.[1];
     // a body that can be sent only once (a stream) isn't sent again
     const resendable = !(init?.body instanceof ReadableStream) && !(input instanceof Request && input.bodyUsed);
