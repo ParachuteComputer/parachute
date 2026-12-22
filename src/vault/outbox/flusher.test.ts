@@ -347,6 +347,19 @@ describe("the outbox's sender", () => {
     expect(s.state(a.id)).toBe("done");
   });
 
+  it("401, and the item discarded while its sign-in is renewed: it isn't sent again", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    hub.queue.create = [401];
+    let a: OutboxItem | null = null;
+    hub.refresh = async () => { hub.refreshes++; await s.store.drop(a!.id); return "ok" as const; };
+    a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(hub.calls).toEqual(["create Notes/A"]);
+    expect(hub.records.size).toBe(0);
+    expect(s.store.get(a.id)).toBeFalsy();
+  });
+
   it("403 (the sign-in only reads now): waits for sign-in, nothing dropped", async () => {
     const s = setup();
     s.hubs.kitchen.queue.create = [403];

@@ -224,6 +224,8 @@ export function createFlusher(deps: FlusherDeps) {
         const r = await hub.refresh();
         if (r === "unreachable") { down.delete(item.id); await unreached(item, { status: 0, body: null }, sentOnce, "Your sign-in couldn't be renewed just now; trying again."); return true; }
         if (r === "ok") {
+          // (discarded while the sign-in was renewed: not sent again)
+          if (!store.get(item.id)) return true;
           const b = await retry();
           if (b.status !== 401) return common(item, hub, b, sentOnce, retry, false);
         }
