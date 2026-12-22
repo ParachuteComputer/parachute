@@ -36,7 +36,9 @@ export class RelayConn {
   private waiting = new Map<string, Waiter>();
   private authed = false;
   private authEvent: string | null = null;
-  private replacedAuth: string | null = null;
+  /** Sign-ins sent and not yet answered when a newer challenge replaced them. `tookReplaced`: the relay took one. */
+  private replacedAuth = new Set<string>();
+  private tookReplaced = false;
   /** The sign-in on this connection: the latest challenge asked, how many were signed, the socket one is being signed
    *  for now, and whether the relay has taken one. */
   private challenge: string | null = null;
@@ -121,7 +123,7 @@ export class RelayConn {
   private connect() {
     if (this.closedForGood) return;
     this.onStatus({ status: "connecting" });
-    this.authed = false; this.open = false; this.authEvent = null; this.replacedAuth = null;
+    this.authed = false; this.open = false; this.authEvent = null; this.replacedAuth.clear(); this.tookReplaced = false;
     this.challenge = null; this.asked = 0; this.signing = null; this.signedIn = false;
     let ws: WebSocket;
     try { ws = this.socket(this.url); } catch (e) { this.onStatus({ status: "closed", why: e instanceof Error ? e.message : "couldn't connect" }); this.again(); return; }
@@ -183,7 +185,7 @@ export class RelayConn {
     this.challenge = challenge;
     // (the sign-in sent for an earlier challenge is replaced: its refusal is no longer this socket's answer, though the
     // relay taking it still signs the socket in)
-    if (this.authEvent) { this.replacedAuth = this.authEvent; this.authEvent = null; }
+    if (this.authEvent) { this.replacedAuth.add(this.authEvent); this.authEvent = null; }
     if (this.signing === ws) return;
     this.signing = ws;
     try {
@@ -248,10 +250,15 @@ export class RelayConn {
       }
       case "OK": {
         const [, id, ok, message] = m as [string, string, boolean, string];
-        if (id === this.replacedAuth) { if (ok && !this.signedIn) { this.signedIn = true; this.ready(); } return; }
+        if (this.replacedAuth.delete(id)) { if (ok) { this.tookReplaced = true; if (!this.signedIn) { this.signedIn = true; this.ready(); } } return; }
         if (id === this.authEvent) {
+          this.authEvent = null;
+          const took = this.tookReplaced;
+          this.tookReplaced = false;
           // (a later challenge's sign-in: everything was sent after the first)
           if (ok) { if (!this.signedIn) { this.signedIn = true; this.ready(); } return; }
+          // (the relay took the sign-in this one replaced: the socket is signed in all the same)
+          if (took) return;
           this.refused(`the relay refused the sign-in${message ? `: ${message}` : ""}`);
           return;
         }

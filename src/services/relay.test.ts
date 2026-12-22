@@ -121,8 +121,16 @@ describe("signing in to a relay", () => {
     asks[0].sign();
     await tick();
     sock.from(["AUTH", "two"]);
+    asks[1].sign();
+    await tick();
+    sock.from(["AUTH", "three"]);
     sock.from(["OK", "auth-one", true, ""]);
     expect(said.at(-1)).toEqual({ status: "ready" });
+    // (and the newer one refused then leaves the signed-in socket alone)
+    asks[2].sign();
+    await tick();
+    sock.from(["OK", "auth-three", false, "auth-required: already signed in"]);
+    expect(sock.closed).toBe(false);
   });
 
   it("a relay that keeps on asking is left after a few, not signed for without end", async () => {
