@@ -8,7 +8,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import NoteEdit from "./NoteEdit";
 import { dropClient } from "../vault/client";
-import { draftsFor, forgetDrafts } from "../vault/drafts";
+import { draftsFor, forgetDrafts, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+import { DRAFT_RETURN } from "../vault/writeAsk";
 import { forgetDoors } from "../vault/records";
 import { saveVault } from "../vault/store";
 import { setWhose } from "../vault/whose";
@@ -392,6 +393,26 @@ describe("offline edits the editor wasn't begun from, or that changed since", ()
     expect(hub.row).toMatchObject({ body: "Mine", fields: { status: "done" } });
   });
 
+  it("a field change folded into the waiting edit while the note is open: saving the words alone sends it on, never the older value", async () => {
+    hub.down = true;
+    await shell({ body: "Mine", fields: { status: "draft" } });
+    await outboxSender().settled();
+    hub.down = false; stopOutbox();
+    const box = await openNote();
+    await screen.findByLabelText("status");
+    // (set elsewhere on this device, waiting too: the sender lays it on the first)
+    hub.down = true;
+    await shell({ fields: { status: "done" } });
+    await outboxSender().settled();
+    expect(store.all().filter((i) => i.state === "waiting")).toMatchObject([{ payload: { body: "Mine", fields: { status: "done" } } }]);
+    hub.down = false; stopOutbox();
+    type(box, "Mine, more");
+    save();
+    await screen.findByText("The note");
+    await outboxSender().sendNow();
+    expect(hub.row).toMatchObject({ body: "Mine, more", fields: { status: "done" } });
+  });
+
   it.each([["the words put back", { body: "Beans first." }, false], ["a field changed, for a draft kept between two visits", { fields: { status: "stopped" } }, true]])("after the waiting edit reached the vault, %s by someone else is their change", async (_, change, leave) => {
     hub.down = true; await shell({ body: "Mine", fields: { status: "done" } }); await outboxSender().settled(); hub.down = false; stopOutbox();
     type(await openNote(), "Mine, more");
@@ -463,6 +484,17 @@ describe("offline edits the editor wasn't begun from, or that changed since", ()
     save();
     await screen.findByText("The note");
     expect(hub.row.fields).toEqual({ status: "done" });
+  });
+
+  it("a draft's value for a field the note doesn't hold, its type unreadable: Save says so and keeps the draft, never drops the value", async () => {
+    const key = `parachute.editor-draft.v1:journal:${ID}`;
+    localStorage.setItem(key, JSON.stringify({ into: "journal", text: "Beans first. More.", base: at(1), values: { priority: "high" } }));
+    await openNote();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false));
+    save();
+    expect(await screen.findByText(/Your draft sets priority/)).toBeTruthy();
+    expect(hub.patches).toEqual([]);
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ values: { priority: "high" } });
   });
 
   it("two offline edits sent as one while the note is open, then edited offline again: no copy beside the note", async () => {
@@ -563,7 +595,7 @@ describe("what a save replaces", () => {
 describe("a new note", () => {
   const second = () => { const r = saveVault({ ...REC, vault: "work", url: "https://hub.example/vault/work", scope: "vault:work:read vault:work:write" }); setWhose(r, "mine"); return r; };
   const words = () => screen.getByLabelText("The new note") as HTMLTextAreaElement;
-  const kept = () => Object.keys(localStorage).filter((k) => k.startsWith("parachute.editor-draft.v1:"));
+  const kept = () => Array.from({ length: localStorage.length }, (_, n) => localStorage.key(n)!).filter((k) => k.startsWith("parachute.editor-draft.v1:"));
 
   it("a file that can't go with a note queued offline stays, says which note it is for, and goes onto that note", async () => {
     const away = offline(true);
@@ -650,6 +682,52 @@ describe("a new note", () => {
     expect(words().value).toBe("For work");
     cleanup();
     await forgetDrafts(work.key);
+    expect(kept()).toEqual([]);
+  });
+
+  it("moved to another vault when storage refuses the new copy: the words are still kept where they were", async () => {
+    const work = second();
+    go("/v/journal/new");
+    type(words(), "For work");
+    const put = localStorage.setItem.bind(localStorage);
+    const refuse = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k.includes(work.key)) throw new DOMException("full", "QuotaExceededError");
+      put(k, v);
+    });
+    try {
+      fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
+      expect(refuse).toHaveBeenCalled();
+      type(words(), "For work, more");
+      cleanup();
+      go("/v/journal/new");
+      expect(words().value).toBe("For work, more");
+      // (saved, nothing of it is left to come back as a draft)
+      type(words(), "For work, saved");
+      save();
+      await screen.findByText("The note");
+    } finally { refuse.mockRestore(); }
+    expect(kept()).toEqual([]);
+  });
+
+  it("moved to another vault when storage refuses the new copy, then back from the write ask: saved, nothing comes back as a draft", async () => {
+    const work = second();
+    go("/v/journal/new");
+    type(words(), "For work");
+    const put = localStorage.setItem.bind(localStorage);
+    const refuse = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k.includes(work.key)) throw new DOMException("full", "QuotaExceededError");
+      put(k, v);
+    });
+    try {
+      fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
+      // (gone to the hub for write, and back)
+      sessionStorage.setItem(DRAFT_RETURN, `${RETURN_DRAFT_PREFIX}journal:new`);
+      cleanup();
+    } finally { refuse.mockRestore(); }
+    go("/v/journal/new");
+    expect(words().value).toBe("For work");
+    save();
+    await screen.findByText("The note");
     expect(kept()).toEqual([]);
   });
 

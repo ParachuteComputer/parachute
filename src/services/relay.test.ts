@@ -96,6 +96,60 @@ describe("signing in to a relay", () => {
     expect(sock.of("REQ")).toHaveLength(1);
   });
 
+  it("a refusal of a sign-in a newer challenge has replaced leaves the socket to that one's", async () => {
+    const [sock] = FakeSocket.all;
+    const posted = conn.publish(ev("post"));
+    sock.from(["AUTH", "one"]);
+    asks[0].sign();
+    await tick();
+    sock.from(["AUTH", "two"]);
+    sock.from(["OK", "auth-one", false, "auth-required: challenge expired"]);
+    await tick();
+    expect(sock.closed).toBe(false);
+    asks[1].sign();
+    await tick();
+    expect(sock.of("AUTH")).toEqual([["AUTH", ev("auth-one")], ["AUTH", ev("auth-two")]]);
+    sock.from(["OK", "auth-two", true, ""]);
+    expect(said.at(-1)).toEqual({ status: "ready" });
+    sock.from(["OK", "post", true, ""]);
+    await expect(posted).resolves.toMatchObject({ ok: true });
+  });
+
+  it("the relay taking a sign-in a newer challenge replaced still signs the socket in", async () => {
+    const [sock] = FakeSocket.all;
+    sock.from(["AUTH", "one"]);
+    asks[0].sign();
+    await tick();
+    sock.from(["AUTH", "two"]);
+    asks[1].sign();
+    await tick();
+    sock.from(["AUTH", "three"]);
+    sock.from(["OK", "auth-one", true, ""]);
+    expect(said.at(-1)).toEqual({ status: "ready" });
+    // (and the newer one refused then leaves the signed-in socket alone)
+    asks[2].sign();
+    await tick();
+    sock.from(["OK", "auth-three", false, "auth-required: already signed in"]);
+    expect(sock.closed).toBe(false);
+  });
+
+  it("a replaced sign-in taken after the newer one: a later sign-in refused still drops the socket", async () => {
+    const [sock] = FakeSocket.all;
+    sock.from(["AUTH", "one"]);
+    asks[0].sign();
+    await tick();
+    sock.from(["AUTH", "two"]);
+    asks[1].sign();
+    await tick();
+    sock.from(["OK", "auth-two", true, ""]);
+    sock.from(["OK", "auth-one", true, ""]);
+    sock.from(["AUTH", "three"]);
+    asks[2].sign();
+    await tick();
+    sock.from(["OK", "auth-three", false, "restricted"]);
+    expect(sock.closed).toBe(true);
+  });
+
   it("a relay that keeps on asking is left after a few, not signed for without end", async () => {
     const [sock] = FakeSocket.all;
     for (let n = 0; n < 20; n++) { sock.from(["AUTH", `c${n}`]); asks.at(-1)?.sign(); await tick(); }

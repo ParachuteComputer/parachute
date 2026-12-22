@@ -16,7 +16,7 @@ import { listVaults, type VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { formatJsonText, structuredBadge, structuredFormatOf, validateStructured } from "../vault/structured";
 import { atFirstEntry } from "../ui/history";
-import { fieldChanges, fieldInputs, fieldProblem, isUploadField, type FieldInput, type FieldSpec } from "../vault/fields";
+import { fieldChanges, fieldInputs, fieldLabel, fieldProblem, isUploadField, type FieldInput, type FieldSpec } from "../vault/fields";
 import { bodyRev } from "../vault/bodyRev";
 import { queueWrite } from "../vault/outbox";
 import { deviceOutbox, inOrder } from "../vault/outbox/store";
@@ -127,7 +127,7 @@ export function plainNoteError(e: unknown, action: "save" | "read"): string {
   return raw;
 }
 
-type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; queued?: string[]; queuedSays?: string; fromReturn?: boolean };
+type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; queued?: string[]; queuedSays?: string; fromReturn?: boolean; strayAt?: string };
 
 function parseDraft(raw: string | null): StoredDraft | null {
   if (!raw) return null;
@@ -159,7 +159,11 @@ function takeDraft(sessionKey: string, keys: string[], keyFor: (into: string | n
     sessionStorage.removeItem(sessionKey);
     if (back && sRaw) {
       const parsed = parseDraft(sRaw);
-      if (parsed) return { ...parsed, fromReturn: true };
+      if (parsed) {
+        // (a copy of these words storage kept under another vault than theirs, when it refused a move: cleared with them)
+        const stray = keys.find((k) => { const d = k !== keyFor(parsed.into) ? parseDraft(localStorage.getItem(k)) : null; return d?.into === parsed.into && d.text === parsed.text; });
+        return { ...parsed, fromReturn: true, ...(stray ? { strayAt: stray } : {}) };
+      }
     }
   } catch { /* ignore */ }
   try {
@@ -168,17 +172,18 @@ function takeDraft(sessionKey: string, keys: string[], keyFor: (into: string | n
       if (!raw || !found) continue;
       const at = keyFor(found.into);
       // (no room for the move: it stays where it was, and comes back all the same)
-      if (at !== k) { try { localStorage.setItem(at, raw); localStorage.removeItem(k); } catch { /* left there */ } }
+      if (at !== k) { try { localStorage.setItem(at, raw); localStorage.removeItem(k); } catch { return { ...found, strayAt: k }; } }
       return found;
     }
   } catch { /* no storage */ }
   return null;
 }
 
-function keepDraft(sessionKey: string, durableKey: string, text: string, base: string | null, baseRev: string | null, into: string, values: Record<string, string> = {}, queued: Queued | null = null) {
+/** `false`: storage refused the durable copy. */
+function keepDraft(sessionKey: string, durableKey: string, text: string, base: string | null, baseRev: string | null, into: string, values: Record<string, string> = {}, queued: Queued | null = null): boolean {
   const payload = JSON.stringify({ text, base, ...(baseRev ? { baseRev } : {}), into, ...(Object.keys(values).length ? { values } : {}), ...(queued ? { queued: queued.ids, queuedSays: saysOf(queued) } : {}) });
   try { sessionStorage.setItem(sessionKey, payload); sessionStorage.setItem(DRAFT_LATEST, sessionKey); } catch { /* this screen only */ }
-  try { localStorage.setItem(durableKey, payload); } catch { /* storage full */ }
+  try { localStorage.setItem(durableKey, payload); return true; } catch { return false; }
 }
 /** A picked file that couldn't go with its note: that note (queued offline: its outbox item; else as saved), and why. */
 type Leftover = { file: File; vault: string; item?: string; on?: { id: string; path: string | null }; name: string; why: string };
@@ -222,19 +227,36 @@ export default function NoteEdit() {
   const shownMeta = (n: Note): Record<string, unknown> => ({ ...(n.metadata as Record<string, unknown> | null), ...queued.current?.fields });
   const textRef = useRef<string>(draft?.text ?? "");
   textRef.current = text;
+  // where a new note's words are kept while storage refuses them a place under the vault they now go into: the one they
+  // were under before the move, saying where they go (moved there when read again)
+  const strayAt = useRef<string | null>(draft?.strayAt ?? null);
   const dropDraft = () => {
     try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ }
     try { localStorage.removeItem(durableFor(intoRef.current)); } catch { /* nothing kept */ }
+    if (strayAt.current) { try { localStorage.removeItem(strayAt.current); } catch { /* nothing kept */ } strayAt.current = null; }
   };
-  const syncDraft = (nextText: string, nextInto: string, nextValues: Record<string, string>) => {
-    if (isNew && !nextText && !Object.keys(nextValues).length) { dropDraft(); return; }
-    keepDraft(draftKey, durableFor(nextInto), nextText, base.current, baseRev.current, nextInto, nextValues, queued.current);
+  /** `false`: storage refused the durable copy. */
+  const syncDraft = (nextText: string, nextInto: string, nextValues: Record<string, string>): boolean => {
+    if (isNew && !nextText && !Object.keys(nextValues).length) { dropDraft(); return true; }
+    const at = durableFor(nextInto), keep = (k: string) => keepDraft(draftKey, k, nextText, base.current, baseRev.current, nextInto, nextValues, queued.current);
+    if (keep(at)) {
+      if (strayAt.current && strayAt.current !== at) { try { localStorage.removeItem(strayAt.current); } catch { /* left there */ } }
+      strayAt.current = null;
+      return true;
+    }
+    return !!strayAt.current && keep(strayAt.current);
   };
   const setText = (t: string) => { setTextNow(t); textRef.current = t; syncDraft(t, intoRef.current, valuesRef.current); };
   useEffect(() => () => { if (!leavingForHub()) { try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ } } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the vault a new note goes into, kept with the draft: back from the hub, it is the one the person chose
   const [into, setIntoNow] = useState(draft?.into ?? key ?? "");
-  const setInto = (v: string) => { dropDraft(); intoRef.current = v; setIntoNow(v); syncDraft(textRef.current, v, valuesRef.current); };
+  const setInto = (v: string) => {
+    const was = durableFor(intoRef.current);
+    intoRef.current = v; setIntoNow(v);
+    // (the new copy first, the old one gone only once it is kept: until then the words stay where they were)
+    if (was !== durableFor(v)) strayAt.current ??= was;
+    syncDraft(textRef.current, v, valuesRef.current);
+  };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   // (a new note saved whose files couldn't all go on: its editor says so, for the person to attach again)
   const attachFailed = (useLocation().state as { attachFailed?: unknown } | null)?.attachFailed;
@@ -272,6 +294,8 @@ export default function NoteEdit() {
   // the record's fields: the inputs (from its types' definitions and what it holds) and what the person typed
   const [fields, setFields] = useState<FieldInput[]>([]);
   const [fieldsRead, setFieldsRead] = useState(isNew);
+  // a type of the record's whose definition couldn't be read (offline): a field only it declares has no input
+  const [typesMissed, setTypesMissed] = useState(false);
   const [values, setValuesNow] = useState<Record<string, string>>(draft?.values ?? {});
   const setValues = (updater: (was: Record<string, string>) => Record<string, string>) => {
     setParseIssue("");
@@ -402,6 +426,7 @@ export default function NoteEdit() {
         const declared: Record<string, FieldSpec> = {};
         for (const d of defs) for (const [k, v] of Object.entries((d as { fields?: Record<string, FieldSpec> } | null)?.fields ?? {})) declared[k] ??= v;
         declaredRef.current = declared;
+        setTypesMissed(defs.some((d) => !d));
         setFields(fieldInputs(shownMeta(n), declared)); setFieldsRead(true);
       });
     }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? plainNoteError(e, "read")); } });
@@ -598,6 +623,12 @@ export default function NoteEdit() {
     }
     const typo = fieldProblem(fields, values);
     if (typo) { setParseIssue(typo); return; }
+    // (a draft's value for a field the note doesn't hold, its type unread: it has no input, so saving would drop it)
+    const unshown = typesMissed ? Object.keys(values).filter((k) => values[k].trim() && !fields.some((f) => f.name === k)) : [];
+    if (unshown.length) {
+      setParseIssue(`Your draft sets ${unshown.map(fieldLabel).join(", ")}, but the note's type couldn't be read just now, so it can't be saved yet. Your draft is kept: open the note again when your vault can be reached.`);
+      return;
+    }
     setState("saving"); setError(""); setEndedRec(null); setQueuedId(null); setAttachStatus("");
     const c = clientFor(target);
     const seedTitle = text.trim() ? text : (pendingFiles[0]?.name.replace(/\.[A-Za-z0-9]{1,8}$/, "") || "");
