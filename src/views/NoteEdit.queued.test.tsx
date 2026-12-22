@@ -8,7 +8,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import NoteEdit from "./NoteEdit";
 import { dropClient } from "../vault/client";
-import { draftsFor, forgetDrafts } from "../vault/drafts";
+import { draftsFor, forgetDrafts, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+import { DRAFT_RETURN } from "../vault/writeAsk";
 import { forgetDoors } from "../vault/records";
 import { saveVault } from "../vault/store";
 import { setWhose } from "../vault/whose";
@@ -693,17 +694,40 @@ describe("a new note", () => {
       if (k.includes(work.key)) throw new DOMException("full", "QuotaExceededError");
       put(k, v);
     });
-    fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
-    expect(refuse).toHaveBeenCalled();
-    type(words(), "For work, more");
-    cleanup();
+    try {
+      fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
+      expect(refuse).toHaveBeenCalled();
+      type(words(), "For work, more");
+      cleanup();
+      go("/v/journal/new");
+      expect(words().value).toBe("For work, more");
+      // (saved, nothing of it is left to come back as a draft)
+      type(words(), "For work, saved");
+      save();
+      await screen.findByText("The note");
+    } finally { refuse.mockRestore(); }
+    expect(kept()).toEqual([]);
+  });
+
+  it("moved to another vault when storage refuses the new copy, then back from the write ask: saved, nothing comes back as a draft", async () => {
+    const work = second();
     go("/v/journal/new");
-    expect(words().value).toBe("For work, more");
-    // (saved, nothing of it is left to come back as a draft)
-    type(words(), "For work, saved");
+    type(words(), "For work");
+    const put = localStorage.setItem.bind(localStorage);
+    const refuse = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k.includes(work.key)) throw new DOMException("full", "QuotaExceededError");
+      put(k, v);
+    });
+    try {
+      fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
+      // (gone to the hub for write, and back)
+      sessionStorage.setItem(DRAFT_RETURN, `${RETURN_DRAFT_PREFIX}journal:new`);
+      cleanup();
+    } finally { refuse.mockRestore(); }
+    go("/v/journal/new");
+    expect(words().value).toBe("For work");
     save();
     await screen.findByText("The note");
-    refuse.mockRestore();
     expect(kept()).toEqual([]);
   });
 
