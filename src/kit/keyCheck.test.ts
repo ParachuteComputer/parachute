@@ -57,6 +57,15 @@ describe("what looks like a key is replaced", () => {
     expect(r.text).toBe(`${REMOVED}\n\nI also like tea.`);
   });
 
+  it("one cut short goes with its header lines and its short last line", () => {
+    expect(checkKeys(`-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0011\n\n${fill(64)}\n${fill(64)}\n${fill(9)}=\nThanks for reading.`).text).toBe(`${REMOVED}\nThanks for reading.`);
+    expect(checkKeys("-----BEGIN PRIVATE KEY-----\nNote: that is how one starts.").text).toBe(`${REMOVED}\nNote: that is how one starts.`);
+  });
+
+  it.each(["AWS Secret Access Key: ", "**AWS Secret Access Key:** ", "SecretAccessKey: ", "aws_secret_key=", `"secret_access_key": "`])("an AWS secret after %j", (label) => {
+    expect(checkKeys(`${label}${fill(18)}/${fill(10)}+${fill(10)}`).text).toBe(`${label}${REMOVED}`);
+  });
+
   it("words between a BEGIN alone and a whole key later stay", () => {
     const r = checkKeys(`A key starts -----BEGIN PRIVATE KEY----- and I keep mine safe.\n${PEM("PRIVATE KEY")}\nBye.`);
     expect(r.text).toBe(`A key starts ${REMOVED} and I keep mine safe.\n${REMOVED}\nBye.`);
@@ -70,8 +79,8 @@ describe("what looks like a key is replaced", () => {
   });
 
   it("several in one text are each counted, a labelled one once, and checking again changes nothing", () => {
-    const r = checkKeys(`api_key=sk-ant-api03-${fill(60)}\npassword: ghp_${fill(36)}\n${PEM("RSA PRIVATE KEY")}`);
-    expect(r.text).toBe(`api_key=${REMOVED}\npassword: ${REMOVED}\n${REMOVED}`);
+    const r = checkKeys(`api_key=sk-ant-api03-${fill(60)}\n**Password:** ghp_${fill(36)}\n${PEM("RSA PRIVATE KEY")}`);
+    expect(r.text).toBe(`api_key=${REMOVED}\n**Password:** ${REMOVED}\n${REMOVED}`);
     expect(r).toMatchObject({ replacedCount: 3, warnedCount: 0 });
     expect(checkKeys(r.text)).toEqual({ text: r.text, replacedCount: 0, warnedCount: 0, findings: [] });
   });
@@ -81,6 +90,9 @@ describe("what may be private is counted and not touched", () => {
   it.each([
     ["a password", "password", "password: hunter22", "password: hunter22"],
     ["a password in a config", "password", `DB_PASSWORD="hunter22"`, `PASSWORD="hunter22"`],
+    ["a password in bold", "password", "**Password:** hunter22", "Password:** hunter22"],
+    ["a password, its label in bold", "password", "- **Password**: `hunter22`", "Password**: `hunter22`"],
+    ["an API key in bold", "api-key", "**API key:** abc12345", "API key:** abc12345"],
     ["an api key", "api-key", "api_key=abc12345", "api_key=abc12345"],
     ["an API key in words", "api-key", "API key: abc12345", "API key: abc12345"],
     ["a client secret", "api-key", "client_secret: abc12345", "client_secret: abc12345"],
@@ -127,7 +139,7 @@ describe("a strange text can't hang it", () => {
   const hostile = [
     "sk-", "sk-ant-", "sk-proj-", "ghp_", "github_pat_", "AKIA", "AIza", "GOCSPX-", "xoxb-", "xoxe.xoxp-", "xapp-1-", "hooks.slack.com/services/", "sk_live_", "whsec_", "nsec1",
     "-----BEGIN ", "-----BEGIN PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\n", "-----BEGIN RSA RSA RSA RSA RSA RSA RSA RSA ", "-----END PRIVATE KEY-----",
-    "password", "password:", "password: ", "api_key", "api_key=", "aws_secret_access_key=", "aws_secret_", "4", "4111 ", "4111-1111-1111-1111-", "a", "a1", "a1-", "a1.", "A/", "=", " ", "\n", "\\n",
+    "password", "password:", "password: ", "password:**", "**", "-----BEGIN PRIVATE KEY-----\nAb-c: d\n", "api_key", "api_key=", "aws_secret_access_key=", "aws_secret_", "4", "4111 ", "4111-1111-1111-1111-", "a", "a1", "a1-", "a1.", "A/", "=", " ", "\n", "\\n",
   ];
   it.each(hostile)("%j over and over", (bit) => {
     const text = bit.repeat(Math.ceil(LONG / bit.length)).slice(0, LONG);

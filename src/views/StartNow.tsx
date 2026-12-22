@@ -3,11 +3,11 @@
 // What is saved is an ordinary note, `About me (from ChatGPT)`, whose first line says who wrote it and that the person
 // checked it. Keys are looked for as the words come in (kit/keyCheck.ts), before they are kept anywhere: not in the
 // draft on this device, not in the vault. Opened from Vault's Types and tables, beside Import from Notion.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { VaultConflictError } from "@openparachute/surface-client";
+import { VaultConflictError, VaultNotFoundError } from "@openparachute/surface-client";
 import { Bar, backOrLauncher } from "../ui/Bar";
-import { checkKeys, type KeyFinding } from "../kit/keyCheck";
+import { checkKeys, REMOVED, type KeyFinding } from "../kit/keyCheck";
 import { useVault } from "../vault/hooks";
 import { clientFor } from "../vault/client";
 import { ABOUT_ME, EDITOR_DRAFT_PREFIX } from "../vault/drafts";
@@ -29,15 +29,18 @@ const nameOf = (ai: Ai | "", other: string) => (ai === "Other" ? other.replace(/
 export const titleFor = (name: string) => pathFromText(`About me (from ${name})`);
 export const firstLine = (name: string, at = new Date()) => `Written by ${name} on ${at.getDate()} ${MONTHS[at.getMonth()]}, checked by me.`;
 
+/** The same note, whatever day its first line says: a save tried again after midnight. */
+const sameWords = (a: string, b: string) => { const undated = (t: string) => t.replace(/ on \d{1,2} [A-Z][a-z]+, checked by me\.(?=\n)/, ""); return undated(a) === undated(b); };
+
 /** What waits on this device until it is saved (or the vault is signed out of: vault/drafts.ts). */
-type Draft = { text: string; ai: Ai | ""; other: string; replaced: number };
-const EMPTY: Draft = { text: "", ai: "", other: "", replaced: 0 };
+type Draft = { text: string; ai: Ai | ""; other: string };
+const EMPTY: Draft = { text: "", ai: "", other: "" };
 const draftAt = (key: string) => `${EDITOR_DRAFT_PREFIX}${key}:${ABOUT_ME}`;
 function readDraft(key: string): Draft {
   try {
     const d = JSON.parse(localStorage.getItem(draftAt(key)) ?? "null") as Partial<Draft> | null;
     if (!d || typeof d.text !== "string") return EMPTY;
-    return { text: d.text, ai: AIS.find((a) => a === d.ai) ?? "", other: typeof d.other === "string" ? d.other : "", replaced: typeof d.replaced === "number" ? d.replaced : 0 };
+    return { text: d.text, ai: AIS.find((a) => a === d.ai) ?? "", other: typeof d.other === "string" ? d.other : "" };
   } catch { return EMPTY; }
 }
 function keepDraft(key: string, d: Draft | null) {
@@ -94,10 +97,15 @@ function Paste({ rec }: { rec: VaultRecord }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [ended, setEnded] = useState(false);
+  // Back while it saves: the note is made, and the person stays where they went
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const box = useRef<HTMLTextAreaElement>(null);
   const change = (next: Partial<Draft>) => { const now = { ...d, ...next }; setD(now); keepDraft(rec.key, now); setError(""); };
   // every change is checked, so the words are never held or kept here with a key in them
-  const write = (typed: string) => { const r = checkKeys(typed); change({ text: r.text, replaced: r.text.trim() ? d.replaced + r.replacedCount : 0 }); };
+  const write = (typed: string) => change({ text: checkKeys(typed).text });
+  // (counted in the words as they are: another answer pasted over them starts again)
+  const replaced = d.text.split(REMOVED).length - 1;
   const maybe = checkKeys(d.text).findings.filter((f) => f.action === "counted");
   const show = (f: KeyFinding) => { box.current?.focus(); box.current?.setSelectionRange(f.start, f.end); };
   const name = nameOf(d.ai, d.other);
@@ -118,13 +126,15 @@ function Paste({ rec }: { rec: VaultRecord }) {
         catch (e) {
           // a note has that name: the next free one, never over it. Unless it is this very note, from a save whose answer was lost
           if (!(e instanceof VaultConflictError) || n >= 20) throw e;
-          const there = await c.getNote(path).catch(() => null);
-          if (there && there.content === content) made = { id: there.id, title: path };
+          // (not known, for want of an answer: no second one is made)
+          const there = await c.getNote(path).catch((x: unknown) => { if (x instanceof VaultNotFoundError) return null; throw x; });
+          if (there && sameWords(there.content ?? "", content)) made = { id: there.id, title: path };
         }
       }
       keepDraft(rec.key, null);
-      nav(".", { replace: true, state: { saved: { ...made, taken: made.title === title ? null : title } satisfies Saved } });
+      if (here.current) nav(".", { replace: true, state: { saved: { ...made, taken: made.title === title ? null : title } satisfies Saved } });
     } catch (e) {
+      if (!here.current) return;
       setBusy(false);
       const over = endedWords(rec, e);
       setEnded(!!over);
@@ -148,7 +158,7 @@ function Paste({ rec }: { rec: VaultRecord }) {
     </div>
     <h2>3. Read it, fix it, save it</h2>
     <div role="status">
-      {d.replaced > 0 && <p><b>{d.replaced === 1 ? "1 thing looks like a key" : `${d.replaced} things look like keys`}</b> and {d.replaced === 1 ? "was" : "were"} replaced with [key removed]. A key that was ever pasted into a chat should be changed.</p>}
+      {replaced > 0 && <p><b>{replaced === 1 ? "1 thing looks like a key" : `${replaced} things look like keys`}</b> and {replaced === 1 ? "was" : "were"} replaced with [key removed]. A key that was ever pasted into a chat should be changed.</p>}
       {maybe.length > 0 && <p><b>{maybe.length === 1 ? "1 thing may be private." : `${maybe.length} things may be private.`}</b> {maybe.length === 1 ? "It was" : "They were"} left as {maybe.length === 1 ? "it is" : "they are"}: take out what shouldn't be here.</p>}
     </div>
     {maybe.length > 0 && <ul className="sn-found" aria-label="May be private">

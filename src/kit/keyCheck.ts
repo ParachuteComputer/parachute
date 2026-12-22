@@ -16,6 +16,11 @@ export type KeyCheck = { text: string; replacedCount: number; warnedCount: numbe
 
 type Span<K> = { kind: K; start: number; end: number };
 
+/** What stands between a label and its value: a colon or an equals sign, with quotes or Markdown's marks around it
+ *  (`**Password:** x`, `"api_key": "x"`). */
+const MARKS = "[\"'`*_]{0,4}";
+const SEP = `${MARKS}\\s{0,4}[:=]${MARKS}\\s{0,4}${MARKS}`;
+
 /** Keys known by how they start. A group, where there is one, is the label before the key, which stays. */
 const KEYS: readonly (readonly [KeyKind, RegExp])[] = [
   ["anthropic", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
@@ -24,7 +29,7 @@ const KEYS: readonly (readonly [KeyKind, RegExp])[] = [
   ["github", /\bgh[pousr]_[A-Za-z0-9]{36,}/g],
   ["github", /\bgithub_pat_[A-Za-z0-9_]{40,}/g],
   ["aws", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
-  ["aws", /(aws_?secret_?(?:access_?)?key["']?\s{0,4}[:=]\s{0,4}["']?)[A-Za-z0-9/+=]{40,}/gi],
+  ["aws", new RegExp(`((?:aws[ _-]?secret|(?:aws[ _-]?)?secret[ _-]?access)[ _-]?key${SEP})[A-Za-z0-9/+=]{40,}`, "gi")],
   ["google", /\bAIza[A-Za-z0-9_-]{35,}/g],
   ["google", /\bGOCSPX-[A-Za-z0-9_-]{20,}/g],
   ["slack", /\bxox[a-z](?:\.xox[a-z])?-[A-Za-z0-9-]{10,}/g],
@@ -39,6 +44,11 @@ const BLOCK_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 const BLOCK_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 /** One more line of a key whose END never came (`\n` written out, as JSON holds it, or a real one). */
 const BLOCK_LINE = /(?:\\[nr]|[\s>]){0,8}[A-Za-z0-9+/=]{20,}/y;
+/** The lines some keys have before their own (`Proc-Type: 4,ENCRYPTED`), and its last line, shorter than the rest. */
+const BLOCK_HEADERS = /(?:(?:\\[nr]|\s){1,4}[A-Za-z-]{3,20}: [^\n\\]{1,100}){1,5}/y;
+const BLOCK_LAST = /(?:\\n|\r?\n)(?=[A-Za-z+/]{0,19}[\d+/=])[A-Za-z0-9+/=]{1,19}(?=\s|\\|["'`]|$)/y;
+/** Where `re` ends when it matches at `at`; else -1. */
+const past = (re: RegExp, text: string, at: number) => { re.lastIndex = at; return re.test(text) ? re.lastIndex : -1; };
 
 /** Private key blocks: from each BEGIN to its END, or, cut short, as far as its lines run. */
 function keyBlocks(text: string): Span<KeyKind>[] {
@@ -51,16 +61,19 @@ function keyBlocks(text: string): Span<KeyKind>[] {
     while (e < ends.length && ends[e].index < after) e++;
     // (an END past the next BEGIN is that one's: the words between are the person's)
     if (e < ends.length && ends[e].index < next) return { kind: "private-key", start: b.index, end: ends[e].index + ends[e][0].length };
-    let end = after;
-    for (BLOCK_LINE.lastIndex = end; BLOCK_LINE.test(text); ) end = BLOCK_LINE.lastIndex;
+    let end = after, at = past(BLOCK_LINE, text, after);
+    // (words that only look like a header, with no key after them, are the person's)
+    if (at < 0) { const h = past(BLOCK_HEADERS, text, after); if (h > 0) at = past(BLOCK_LINE, text, h); }
+    for (; at > 0; at = past(BLOCK_LINE, text, end)) end = at;
+    if (end > after) end = Math.max(end, past(BLOCK_LAST, text, end));
     return { kind: "private-key", start: b.index, end };
   });
 }
 
-const notRemoved = "(?!\\[key removed\\])";
+const VALUE = (n: number) => `${SEP}(?!\\[key removed\\])[^\\s"'\`*_][^\\s"'\`]{${n - 1},}["'\`]?`;
 const LABELLED: readonly (readonly [PrivateKind, RegExp])[] = [
-  ["password", new RegExp(`(?:password|passwd|passphrase|passcode)["'\`]?\\s{0,3}[:=]\\s{0,3}["'\`]?${notRemoved}[^\\s"'\`]{4,}["'\`]?`, "gi")],
-  ["api-key", new RegExp(`(?:api[ _-]?key|(?:secret|private)[_-]?key|(?:access|auth|api|bearer)[_-]?token|client[ _-]?secret)["'\`]?\\s{0,3}[:=]\\s{0,3}["'\`]?${notRemoved}[^\\s"'\`]{6,}["'\`]?`, "gi")],
+  ["password", new RegExp(`(?:password|passwd|passphrase|passcode)${VALUE(4)}`, "gi")],
+  ["api-key", new RegExp(`(?:api[ _-]?key|(?:secret|private)[_-]?key|(?:access|auth|api|bearer)[_-]?token|client[ _-]?secret)${VALUE(6)}`, "gi")],
 ];
 /** A card number as people write one: 16 in fours, 15 as Amex prints it, or 13 to 19 with nothing between. */
 const CARD = /\b[2-6]\d{3}(?:([ -])\d{4}\1\d{4}\1\d{4}|[ -]\d{6}[ -]\d{5}|\d{9,15})\b/g;

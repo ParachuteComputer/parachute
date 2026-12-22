@@ -890,7 +890,7 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
         : <div className="cols two">
             <section>
               {typed.length ? <List label="Types" rows={typed.map((t) => ({ key: t.name, title: typeTitle(t), meta: Object.keys(t.fields ?? {}).map(label).join(" · ") || t.description || "", aside: String(t.count), onPress: () => openType(t.name), data: { type: t.name } }))} />
-                : <Empty>No types yet. A type is a kind of record (a book, a task) with fields of its own. Add a pack to start with people, projects, meetings and tasks, or bring in your Notion workspace.</Empty>}
+                : <Empty>No types yet. A type is a kind of record (a book, a task) with fields of its own. Add a pack to start with people, projects, meetings and tasks, or bring in what ChatGPT or Claude knows about you, or your Notion workspace.</Empty>}
               {canWrite && <Field label="New type" placeholder="A name, like book" action="Make" onAction={makeType} />}
               {/* packs (T-476, docs/PACKS.md): types, templates and views added with one tap */}
               {(() => {

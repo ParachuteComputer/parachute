@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 60_000 });
 const HUB = "https://hub.example";
 const KEY = `ghp_${"aB3dE5gH7j".repeat(4).slice(0, 36)}`;
 type Row = { id: string; path: string; body: string };
-let rows: Row[], calls: string[], posted: Record<string, unknown>[], door: boolean, copied: string[], failNext: "down" | "lost" | null;
+let rows: Row[], calls: string[], posted: Record<string, unknown>[], door: boolean, copied: string[], failNext: "down" | "lost" | null, readsFail: boolean, hold: Promise<void> | null;
 let rec: VaultRecord;
 
 function stubHub() {
@@ -32,12 +32,14 @@ function stubHub() {
     if (method === "GET") {
       const id = url.searchParams.get("id");
       if (!id) return json(200, []);
+      if (readsFail) throw new TypeError("Failed to fetch");
       const r = rows.find((x) => x.id === id || x.path === id);
       return r ? json(200, { ...r, tags: [], types: [], fields: {} }) : json(404, { error: "not_found" });
     }
     if (failNext === "down") { failNext = null; throw new TypeError("Failed to fetch"); }
     const b = JSON.parse(String(init?.body)) as Record<string, unknown>;
     posted.push(b);
+    if (hold) await hold;
     const path = String(b.path), body = String(b[kind === "records" ? "body" : "content"]);
     if (rows.some((r) => r.path.toLowerCase() === path.toLowerCase())) return json(409, { error: "path_conflict", message: "taken" });
     const r = { id: `r${rows.length + 1}`, path, body };
@@ -51,8 +53,8 @@ const seed = (scope = "vault:home:read vault:home:write") => {
   rec = saveVault({ issuer: HUB, vault: "home", tokenEndpoint: `${HUB}/oauth/token`, clientId: "c1", accessToken: "t1", scope, addedAt: "2026-12-07T00:00:00Z" });
   dropClient(rec.key); setWhose(rec, "mine");
 };
-let at = "", back = () => {};
-function Where() { const nav = useNavigate(); at = useLocation().pathname; back = () => void nav(-1); return null; }
+let at = "", back = () => {}, go = (_to: string) => {};
+function Where() { const nav = useNavigate(); at = useLocation().pathname; back = () => void nav(-1); go = (to) => void nav(to); return null; }
 const open = () => render(
   <MemoryRouter initialEntries={[`/v/${encodeURIComponent(rec.key)}/start-now`]}>
     <Where />
@@ -69,7 +71,7 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }))
 
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); forgetDoors(); forgetWhoseCache();
-  rows = []; calls = []; posted = []; copied = []; door = true; failNext = null;
+  rows = []; calls = []; posted = []; copied = []; door = true; failNext = null; readsFail = false; hold = null;
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 22, 10) });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { copied.push(t); } } });
   stubHub(); seed();
@@ -121,6 +123,9 @@ describe("Start now", () => {
     // Show takes the person to it
     fireEvent.click(within(screen.getByRole("list", { name: "May be private" })).getByRole("button", { name: "Show 2: A card number" }));
     expect(box().value.slice(box().selectionStart, box().selectionEnd)).toBe("4111 1111 1111 1111");
+    // another answer pasted over it: its own count
+    paste("password: hunter22\nNo keys."); expect(said.textContent).not.toContain("like a key");
+    paste(`My token is ${KEY}.\npassword: hunter22\nCard 4111 1111 1111 1111.`);
     // a second key pasted later adds to the count; what the person takes out leaves it
     paste(`${box().value.replace("password: hunter22\n", "")}\nAlso ${KEY}`);
     expect(said.textContent).toContain("2 things look like keys and were replaced");
@@ -146,6 +151,32 @@ describe("Start now", () => {
     save();
     await screen.findByText("Read About me (from ChatGPT) in my Parachute first.");
     expect(rows).toHaveLength(1);
+  });
+
+  it("the same after midnight; and with no answer to whether it is this note, no second one is made", async () => {
+    failNext = "lost";
+    open(); pick("ChatGPT"); paste("Words."); save();
+    await screen.findByRole("alert");
+    vi.setSystemTime(new Date(2026, 11, 23, 0, 5));
+    readsFail = true; save();
+    await waitFor(() => expect(posted).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false));
+    expect(rows).toHaveLength(1);
+    readsFail = false; save();
+    await screen.findByText("Read About me (from ChatGPT) in my Parachute first.");
+    expect(rows).toHaveLength(1);
+  });
+
+  it("gone elsewhere while it saves: they stay there, and nothing is left waiting", async () => {
+    let answer = () => {};
+    hold = new Promise<void>((r) => { answer = r; });
+    open(); pick("ChatGPT"); paste("Words."); save();
+    await waitFor(() => expect(posted).toHaveLength(1));
+    act(() => go("/connect"));
+    answer();
+    await waitFor(async () => expect(await draftsFor(rec.key)).toEqual([]));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(at).toBe("/connect");
   });
 
   it("no save without which AI wrote it; another AI by its name", async () => {

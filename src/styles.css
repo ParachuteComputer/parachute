@@ -896,6 +896,12 @@ main.settings-page.settings-look { max-width: 920px; }
 
 /* Connect an AI (views/ConnectAI.tsx) */
 @layer parachute.app {
+.connect-ai .cnx-addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.connect-ai .cnx-how { margin: calc(var(--gap, 12px) * 1.5) 0 0; }
+.connect-ai .cnx-how h2 { margin: 0 0 4px; font: 600 var(--fs-body) var(--sans); }
+.connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
+
+/* Start now (views/StartNow.tsx) */
 .start-now h2 { margin: calc(var(--gap, 12px) * 1.5) 0 4px; font: 600 var(--fs-body) var(--sans); }
 .start-now p { margin: 0 0 var(--gap, 12px); }
 .start-now .choice { margin: 0; }
@@ -907,10 +913,6 @@ main.settings-page.settings-look { max-width: 920px; }
 .start-now .sn-note textarea { box-sizing: border-box; width: 100%; min-height: 12em; margin-top: 8px; font: max(16px, var(--fs-body))/1.5 var(--sans); }
 .start-now .sn-found { margin: 0 0 var(--gap, 12px); padding: 0; list-style: none; }
 .start-now .sn-found li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.connect-ai .cnx-addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
-.connect-ai .cnx-how { margin: calc(var(--gap, 12px) * 1.5) 0 0; }
-.connect-ai .cnx-how h2 { margin: 0 0 4px; font: 600 var(--fs-body) var(--sans); }
-.connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
 }
 
 /* The safety surfaces, one rule (T-625, T-798, T-1256): what asks the person something or is their way back (an approval
