@@ -186,6 +186,7 @@ export class RelayConn {
     // (the sign-in sent for an earlier challenge is replaced: its refusal is no longer this socket's answer, though the
     // relay taking it still signs the socket in)
     if (this.authEvent) { this.replacedAuth.add(this.authEvent); this.authEvent = null; }
+    this.tookReplaced = false;
     if (this.signing === ws) return;
     this.signing = ws;
     try {
@@ -250,7 +251,14 @@ export class RelayConn {
       }
       case "OK": {
         const [, id, ok, message] = m as [string, string, boolean, string];
-        if (this.replacedAuth.delete(id)) { if (ok) { this.tookReplaced = true; if (!this.signedIn) { this.signedIn = true; this.ready(); } } return; }
+        if (this.replacedAuth.delete(id)) {
+          if (ok) {
+            // (said of the sign-in still waiting for its answer: a refusal of it then leaves the socket signed in)
+            if (this.authEvent || this.signing) this.tookReplaced = true;
+            if (!this.signedIn) { this.signedIn = true; this.ready(); }
+          }
+          return;
+        }
         if (id === this.authEvent) {
           this.authEvent = null;
           const took = this.tookReplaced;
