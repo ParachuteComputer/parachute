@@ -354,9 +354,13 @@ fn decoded(bytes: &[u8], format: image::ImageFormat) -> Result<image::DynamicIma
     let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
         .into_decoder()
         .map_err(|_| bad())?;
-    decoder
-        .set_limits(image::Limits::default())
-        .map_err(|_| too_big_to_decode())?;
+    // `image` checks its byte cap (512 MiB) for PNG and WebP but not JPEG, whose header alone can claim 65535x65535
+    // (12.9 GB): the size is checked here, before any pixels are reserved. That still takes a colour photo of up to about 170 megapixels.
+    let limits = image::Limits::default();
+    if decoder.total_bytes() > limits.max_alloc.unwrap_or(u64::MAX) {
+        return Err(too_big_to_decode());
+    }
+    decoder.set_limits(limits).map_err(|_| too_big_to_decode())?;
     let orientation = decoder.orientation().map_err(|_| bad())?;
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| match e {
         image::ImageError::Limits(_) => too_big_to_decode(),

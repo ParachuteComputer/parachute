@@ -75,6 +75,27 @@ fn an_exif_jpeg_is_taken_and_stands_upright() {
     assert!(bottom[2] > 150 && bottom[0] < 100, "blue below: {bottom:?}");
 }
 
+/// A JPEG whose frame header claims 65535x65535 (about 12.9 GB of pixels) over a few hundred bytes of data: the size
+/// is checked before any pixels are made, so it's refused in words instead of the app reserving gigabytes and dying.
+#[test]
+fn a_jpeg_that_claims_a_huge_size_is_refused_without_reserving_it() {
+    let img = RgbImage::from_fn(32, 16, |x, y| Rgb([(x * 8) as u8, (y * 16) as u8, 90]));
+    let mut raw = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut raw, 90).encode_image(&img).unwrap();
+    let sof = raw.windows(2).position(|w| w == [0xff, 0xc0]).expect("a baseline frame header");
+    raw[sof + 5..sof + 9].copy_from_slice(&[0xff, 0xff, 0xff, 0xff]); // height, then width: 65535 each
+    let said = "This image is too large for this device to prepare. Scale it down, then attach it again.";
+    assert_eq!(clean(raw.clone()), Err(said.into()));
+    assert_eq!(parachute_lib::media::scaled(&raw, 0.5), Err(said.into()));
+    // A plain photo-shaped JPEG still goes.
+    let mut photo = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut photo, 90)
+        .encode_image(&RgbImage::from_pixel(4032, 3024, Rgb([120, 130, 140])))
+        .unwrap();
+    let out = image::load_from_memory(&clean(photo).unwrap()).unwrap();
+    assert_eq!((out.width(), out.height()), (4032, 3024));
+}
+
 fn riff_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut out = kind.to_vec();
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
