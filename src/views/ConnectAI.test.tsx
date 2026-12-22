@@ -41,6 +41,10 @@ describe("ConnectAI copy and applet guide link", () => {
     expect(text).not.toContain("MCP server");
     expect(text).not.toContain("MCP app");
     expect(text).toContain("ChatGPT needs a paid plan for custom connectors");
+    // said before the address is copied: who gets what the AI reads, and what stopping it can't undo
+    const said = "When you connect Claude, ChatGPT or another AI, that company receives the notes it reads. You choose which vaults it gets. You can stop it any time, but not take back what it already read.";
+    expect(text).toContain(said);
+    expect(text.indexOf(said)).toBeLessThan(text.indexOf("https://box.example/mcp"));
 
     const link = screen.getByRole("link", { name: GUIDE });
     expect(link.getAttribute("href")).toBe(GUIDE);
