@@ -19,12 +19,16 @@ export { Card, Choice, Days, Empty, Field, List, Said } from "../kit/parts";
 export { Figure, Meter, Row, Tag } from "../kit/parts-figures";
 export { Icon } from "../kit/icons";
 export { ChipGroup, Mark, Split, StatGrid, Switch } from "../kit/parts-v2";
+export { Board, Callout, Facts, Lead, Month, Section, Timeline } from "../kit/parts-compose";
+export { Bars, Ring, Spark, Trend } from "../kit/parts-charts";
 export { Fields, Table } from "../kit/parts-data";
 export { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../kit/screen";
-export { when } from "../kit/when";
+export { num, when } from "../kit/when";
 export { Drawer } from "../kit/drawer";
 export { Markdown, Note } from "../kit/parts-note";
 export { Attach, Attachment, Attachments, Gallery, Player, useAttachments } from "../kit/attachments";
 export { pinApplet, readerFor, startApplet, useApplets, useDefaults, useHome, useShownAgain, useVault, useVaultQuery, useVaults } from "./data";
 export { call } from "./bridge";
+/** In a frame's own `Bar` (the navigation, docs/NAVIGATION.md): the bar's places and where the person is. */
+export { useBar } from "./barData";
 export { folderOf, noteHref, titleOf } from "../vault/notes";

@@ -121,7 +121,7 @@ test("first run: four applets, four short cards; changed code says whether it as
     await api(st, "PATCH", `notes/${made[2].id}`, { content: `${journal.content}\n// a new line of code`, if_updated_at: journal.updatedAt });
     await open(page, /Journal/, true);
     await expect(card(page).getByRole("heading")).toHaveText("Journal changed");
-    await expect(card(page).getByRole("status")).toHaveText("This applet's code changed since you allowed it. In a browser an applet could send what it reads to the internet, so only code you've approved runs. It asks for no new permissions.");
+    await expect(card(page).getByRole("status")).toHaveText("This applet was updated since you allowed it. Only the version you allow runs, since in a browser an applet could reach the internet. It asks for no new permissions.");
     await expect(card(page).locator(".grant-new")).toHaveCount(0);
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await measure(page, "journal-code-changed");

@@ -7,11 +7,65 @@ look stays. How each part is built:
 [THEME.md](THEME.md) (the tokens), [PARTS.md](PARTS.md) (the parts), [DESIGN-RULES.md](DESIGN-RULES.md)
 (the rules a part or an applet keeps), [NAVIGATION.md](NAVIGATION.md) (where things are).
 
-**Where it stands (T-476, T-589):** there are two looks, Paper (warm, the default) and Ink (cool stone), from one OKLCH
-`derive()` ([THEME.md](THEME.md)); the old Almanac, Book and Daylight looks are gone, and Daylight is a mode. In: the
-faces and terracotta; motion and still; the tabs; places that scroll; Home,
-the rooms, Settings and the app's own screens, and every official applet on them (Capture, Vault, the
-Connect screen, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
+**Where it stands (T-476, T-589, T-1256):** there are **five bundled Looks** — **Paper** (warm linen, the default),
+**Ink** (cool stone, flat and exact), **Studio** (a crisp square drafting table with tracked caps), **Gallery** (soft
+white cards afloat on pale grey), and **Broadsheet** (editorial printed page with large serif heads and crisp rules) —
+all derived from one OKLCH `derive()` ([THEME.md](THEME.md)) with automatic WCAG AA contrast clamping. Saved looks
+live in `Parachute/Looks/<Name>` (plain notes, found by their folder), preview non-destructively via the `data-safe`
+**Mine | Preview · Keep** bar, and keeping any look saves the prior theme into `Parachute/Looks/Previous` for one-tap
+restoration. The old Almanac, Book and Daylight looks are gone, and Daylight is a mode. In: the faces and terracotta;
+motion and still; the tabs; places that scroll; Home, the rooms, Settings and the app's own screens, and every official
+applet on them (Capture, Vault, the Connect screen, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
+
+## Five Bundled Looks
+
+Each bundled Look is a complete values-only recipe — palette family (`look` + optional `palette`), accent, corners,
+density, font stacks and materials — so it holds across the shell, in Daylight, and under WCAG AA clamping:
+
+| Look | Personality | Base (`look`) / `palette` | Depth & borders | Corners | Type & labels | Motion |
+|---|---|---|---|---|---|---|
+| **Paper** | Warm linen and espresso (unchanged default) | `paper` | Hairlines, faint card lift | Soft (`10px` / `14px`) | Fraunces, Literata, Instrument Sans; plain labels | 150 / 200 / 300 ms |
+| **Ink** | Cool stone, flat and exact | `ink` | Flat (`none`), `1px` rules | Soft (`8px`) | Inter, Source Serif 4, IBM Plex Mono; plain labels | 120 / 160 / 240 ms |
+| **Studio** | Drafting table: crisp, mono, square | `ink` / `studio` | Flat (`none`), `1.5px` rules, fine grid | Sharp (`2px`) | Space Grotesk, IBM Plex Sans & Mono; uppercase tracked labels | 0 / 80 / 160 ms |
+| **Gallery** | Soft white cards afloat on pale grey | `paper` / `gallery` | Two-layer soft shadows, `1px` rules | Round (`12px` / `20px`) | Bricolage Grotesque, Figtree, Source Serif 4; plain labels | 180 / 240 / 340 ms |
+| **Broadsheet** | Printed page: big serif heads and rules | `paper` / `broadsheet` | Flat (`none`), `2px` rules | None (`0px`) | Instrument Serif heads (`1.333` scale), Newsreader, Instrument Sans; small-caps labels | 100 / 140 / 220 ms |
+
+Older Parachute apps that do not know `palette` draw each new Look in its nearer base family (`ink` for Studio; `paper`
+for Gallery and Broadsheet) and preserve `palette` across unrelated dial edits. If an older app changes `look` to the
+other base family, `look` wins over `palette`.
+
+Each Look carries its own faces (SIL OFL 1.1, Latin, about 540 KB for all four Looks; licences in `public/licenses/`,
+sources in its README). They sit in a chunk per Look (`src/theme/fonts/<look>.ts`), loaded only when that Look is drawn
+or previewed, and work offline: nothing is fetched. The shell, the frame, its Bar and each applet's screen get them as
+`data:` URLs, and a frame already running is sent them when the Look changes. Paper has no chunk of its own: its faces
+are the three the app always carries (Fraunces, Literata, Instrument Sans), which the safety surfaces use whatever the
+Look.
+
+## Saved Looks (`Parachute/Looks/`), Preview · Keep & `Previous`
+
+- **Non-destructive preview:** tapping any bundled Look tile or any saved look under **Yours** in Settings → Look
+  applies that look immediately on this device only, without writing anything to the vault or `localStorage`.
+  Restarting the app ends the preview automatically.
+- **The `Mine | Preview · Keep` bar:** while previewing, a `data-safe` bar above the navigation bar (always pinned to
+  Parachute's built-in tokens) lets you flip between **Mine** and **Preview** on any screen, **Keep** the previewed
+  look, or tap **Done** to stop.
+- **Automatic `Previous` backup:** pressing **Keep** first saves the exact prior `Parachute/Theme` record into
+  `Parachute/Looks/Previous`, then writes the kept look to `Parachute/Theme`. One tap on
+  **Previous** under **Yours** (then **Keep**) restores the exact prior record.
+- **Proposing a look (for an AI or another device):** write a note at `Parachute/Looks/<Name>`, with no tag (the folder
+  makes it a look; Core 0.9 refuses a made-up `parachute-…` tag with `reserved_namespace`), with the theme fields in the
+  vault record's `fields`/`metadata` (`metadata.theme` or flat theme keys on `fields`/`metadata` — **never** YAML
+  frontmatter in the markdown body, which is ignored), and its stylesheet, if any, in fenced `css` blocks in its body
+  ([THEME.md](THEME.md#the-stylesheet)): previewed with the look, and kept whole with it. `Parachute/Looks/` is Tier 2
+  (no ordinary applet can read or write it) and is never mistaken for the active `Parachute/Theme`. The app follows the
+  folder live and surfaces new or updated looks on the foot line (*&lt;Author&gt; made a look: &lt;Name&gt; · Preview*)
+  and under **Yours**.
+- **Stable stylesheet selectors:** beyond the three examples in [THEME.md](THEME.md#the-stylesheet) (`.pa-card`,
+  `.launcher-group`, `.pa-list`), stylesheets can target the kit's stable part classes inside frames and applets:
+  `.pa-page`, `.pa-section`, `.pa-lead`, `.pa-callout`, `.pa-facts`, `.pa-stat-grid`, `.pa-stat`, `.pa-board`,
+  `.pa-timeline`, `.pa-month`, `.pa-bars`, `.pa-ring`, `.pa-spark`, `.pa-trend`, `.pa-table`, `.pa-button`,
+  `.pa-field`, `.pa-fields`, `.pa-write`, `.pa-search`, `.pa-tabs`, `.pa-choice`, `.pa-chips`, `.pa-tag`, `.pa-mark-badge`,
+  `.pa-meter`, `.pa-drawer`, `.pa-empty`, `.pa-problem`, `.pa-loading`, `.pa-note`, and the launcher's `.launcher-head`.
 
 ## Structure
 

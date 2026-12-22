@@ -1,18 +1,27 @@
 // Which frame runs, decided from what is known (frameSource.ts gathers it). Pure.
 
-/** The record as last read from a vault (`vault`: which one; a read of another vault than home is not used). */
+/** A component the frame imports (`component:<id>`) or a file of its own (`./name`, beside it in `Parachute/Frame/`), as
+ *  read from the home vault with the record: its code, and its hash, which is inside the frame's (checkFrame.ts). */
+export type FrameImport = { id: string; name: string; kind: "tsx" | "jsx"; source: string; hash: string };
+/** The record as last read from a vault (`vault`: which one; a read of another vault than home is not used). `imports`:
+ *  what its code imports beside the runtime; `bar`: it exports `Bar`, the navigation; `note`: what its maker said it
+ *  changed (`change_note`, out of the hash), for the card. */
 export type Read = { vault: string } & (
   | { state: "none" }
-  | { state: "found"; noteId: string; path: string; kind: "tsx" | "jsx"; source: string; hash: string; basedOn: string | null; updatedAt: string | null; bodyRev?: string | null }
+  | { state: "found"; noteId: string; path: string; kind: "tsx" | "jsx"; source: string; hash: string; basedOn: string | null; updatedAt: string | null; bodyRev?: string | null; imports?: FrameImport[]; bar?: boolean; note?: string | null }
   | { state: "many"; paths: string[] }
   | { state: "bad"; error: string }
   | { state: "unreachable" });
 export type Mode = "sealed" | "approved-code";
-/** The copy last allowed, kept to run offline: its code too, so a newer transpiler can make it again. */
-export type Approved = { vault: string; noteId: string; hash: string; js: string; t: string; source: string; kind: "tsx" | "jsx"; mode: Mode };
+/** The copy last allowed, kept to run offline: its code too, so a newer transpiler can make it again; what it imports,
+ *  each compiled the same way; and whether it draws the navigation (`bar`), as its card said. */
+export type Approved = { vault: string; noteId: string; hash: string; js: string; t: string; source: string; kind: "tsx" | "jsx"; mode: Mode; imports?: (FrameImport & { js: string })[]; bar?: boolean };
 /** What this device keeps about the person's frame. `starting`: the hash of a frame from a vault shown in the foreground
  *  now; found at the next start, it becomes `suspect` (the app stopped while it showed), and its card asks again. */
-export type Kept = { approved?: Approved; declined?: { vault: string; noteId: string; hash: string }; keptMine?: string; failed?: { hash: string; why: string }; starting?: string; suspect?: string };
+/** `barFailed`: the frame whose `Bar` stopped with an error: the app's own bar is drawn until its code changes. */
+export type Kept = { approved?: Approved; declined?: { vault: string; noteId: string; hash: string }; keptMine?: string; failed?: { hash: string; why: string }; starting?: string; suspect?: string; barFailed?: { hash: string; why: string };
+  /** a card's Preview on screen (its hash), and one that was when the app last stopped: its card says so */
+  previewing?: string; previewStopped?: string };
 export type Card = { vault: string; noteId: string; path: string; hash: string; changed: "code" | "mode" | "stopped" | null };
 export type Choice =
   | { run: "built-in"; why: "no-home" | "gate" | "no-record" | "many" | "bad" | "declined" | "unreachable" | "failed" | "waiting" }

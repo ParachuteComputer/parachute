@@ -21,7 +21,8 @@ export type Imported = { id: string; name: string; vault: string; host: string; 
   /** a file of its own (`./shelf`): when it was last written, to say which changed on the card */
   changedAt?: string | null };
 /** `newer`: what it imports was made for a newer app (level.ts): the applet says "Update Parachute to open …". */
-export type ImportsRead = { ok: true; imports: Imported[] } | { ok: false; error: string; newer?: true };
+/** `unreachable`: a list it needed (the vault's components, the pointers) wasn't read, so "not there" may only be "not read". */
+export type ImportsRead = { ok: true; imports: Imported[] } | { ok: false; error: string; newer?: true; unreachable?: true };
 const hostOf = (issuer: string) => { try { return new URL(issuer).host; } catch { return issuer; } };
 
 /** An applet's own files (imports.ts), read from its folder in its own vault: each `./name` it, or one of its files,
@@ -86,8 +87,8 @@ export const IMPORT_DEPTH = 2;
  *  under one id refuse the applet, saying which. */
 async function readComponentImports(rec: VaultRecord, source: string, fresh = false): Promise<ImportsRead> {
   const out: Imported[] = [];
-  const pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null } = { list: null };
-  const walk = async (from: VaultRecord, code: string, chain: string[]): Promise<{ ok: false; error: string; newer?: true } | null> => {
+  const pointerList: PointerList = { list: null };
+  const walk = async (from: VaultRecord, code: string, chain: string[]): Promise<{ ok: false; error: string; newer?: true; unreachable?: true } | null> => {
     const ids = importsOf(code);
     if (!ids.length) return null;
     const who = chain.length ? `«${chain[chain.length - 1]}»` : "it";
@@ -115,37 +116,41 @@ async function readComponentImports(rec: VaultRecord, source: string, fresh = fa
 /** One component by its id, as `rec` (the vault of what imports it) finds it: its own, else a pointer in the home vault.
  *  `own`: it is in the applet's vault (`host`). `who`: what imports it, as its refusal names it ("it", the applet; or
  *  «card», a component it imports). */
-async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerList: { list: Awaited<ReturnType<typeof readPointers>> | null }, who = "it", fresh = false): Promise<{ ok: true; imported: Imported; rec: VaultRecord } | { ok: false; error: string; newer?: true }> {
+type PointerList = { list: Awaited<ReturnType<typeof readPointers>> | null; failed?: true };
+async function readOne(host: VaultRecord, rec: VaultRecord, id: string, pointerList: PointerList, who = "it", fresh = false): Promise<{ ok: true; imported: Imported; rec: VaultRecord } | { ok: false; error: string; newer?: true; unreachable?: true }> {
   const read = await refreshComponents(rec, fresh).catch(() => null);
   const own = read?.state === "ok" ? read : null;
   const listed = own?.entries.find((c) => c.component.id === id);
   // from a listing without code (the vault is someone else's): read that one in full
   const here = listed && !listed.hash ? await fullComponent(rec, listed.noteId).catch(() => null) : listed;
-  if (listed && !here) return { ok: false, error: `«${id}» couldn't be read` };
+  if (listed && !here) return { ok: false, error: `«${id}» couldn't be read`, unreachable: true };
   if (here) {
     if (here.newer) return { ok: false, error: `«${here.component.name}», which it imports, was made for a newer Parachute: ${here.newer}`, newer: true };
     return { ok: true, rec, imported: { id, name: here.component.name, vault: rec.vault, host: hostOf(rec.issuer), own: rec.key === host.key, whose: whoseOf(rec), kind: here.kind, source: here.source, hash: here.hash, record: here.noteId } };
   }
-  pointerList.list ??= await readPointers().catch(() => []);
+  pointerList.list ??= await readPointers().catch(() => { pointerList.failed = true; return []; });
   const named = pointerList.list.filter((p) => p.pointer.kind === "component" && p.pointer.id === id);
-  if (!named.length) return { ok: false, error: `${who} imports «${id}», and there is no component by that id here or brought in` };
-  if (named.length > 1) return { ok: false, error: `two pointers name «${id}»; keep one` };
+  // past here, while a list wasn't read (this vault's components, which come before any pointer, or the pointers),
+  // a refusal may only be not read: the component may be in the list unread
+  const no = (error: string, more: { newer?: true; unreachable?: true } = {}) => ({ ok: false as const, error, ...more, ...(!own || pointerList.failed ? { unreachable: true as const } : {}) });
+  if (!named.length) return no(`${who} imports «${id}», and there is no component by that id here or brought in`);
+  if (named.length > 1) return no(`two pointers name «${id}»; keep one`);
   const p = named[0].pointer;
   const from = listVaults().find((v) => originOf(v.issuer) === p.hub && v.vault === p.vault);
-  if (!from) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, and this device doesn't read that vault yet (open it in Settings)` };
+  if (!from) return no(`${who} imports «${id}» from ${p.vault}, and this device doesn't read that vault yet (open it in Settings)`);
   const whose = whoseOf(from);
-  if (whose === "theirs" && from.key !== rec.key) return { ok: false, error: `${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings` };
+  if (whose === "theirs" && from.key !== rec.key) return no(`${who} imports «${id}» from ${p.vault}, which this device doesn't trust. Embed it instead, or trust ${p.vault} in Settings`);
   let n: Note | null;
-  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return { ok: false, error: `${p.vault} can't be reached right now, so «${id}» can't be checked` }; }
-  if (!n) return { ok: false, error: `«${id}» is gone from ${p.vault}` };
+  try { n = await (fresh ? clientFor(from) : keptClientFor(from)).getNote(p.record); } catch { return no(`${p.vault} can't be reached right now, so «${id}» can't be checked`, { unreachable: true }); }
+  if (!n) return no(`«${id}» is gone from ${p.vault}`);
   const ext = String((n as { extension?: string }).extension ?? "md").replace(/^\./, "").toLowerCase();
   const body = n.content ?? "";
-  if (!marked(n, COMPONENT_TAG) || (ext !== "tsx" && ext !== "jsx")) return { ok: false, error: `«${id}» in ${p.vault} isn't a TSX or JSX component` };
-  if (whose !== "mine" && body.length > MAX_CODE_CHARS) return { ok: false, error: `«${id}» is bigger than a component from someone else's vault may be` };
+  if (!marked(n, COMPONENT_TAG) || (ext !== "tsx" && ext !== "jsx")) return no(`«${id}» in ${p.vault} isn't a TSX or JSX component`);
+  if (whose !== "mine" && body.length > MAX_CODE_CHARS) return no(`«${id}» is bigger than a component from someone else's vault may be`);
   const later = componentNewer(n.metadata);
-  if (later) return { ok: false, error: `«${id}», which it imports, was made for a newer Parachute: ${later}`, newer: true };
+  if (later) return no(`«${id}», which it imports, was made for a newer Parachute: ${later}`, { newer: true });
   const c = parseComponent(((n.metadata ?? {}) as Record<string, unknown>).component);
-  if (!c.ok) return { ok: false, error: `«${id}»'s fields are invalid: ${c.error}` };
+  if (!c.ok) return no(`«${id}»'s fields are invalid: ${c.error}`);
   return { ok: true, rec: from, imported: { id, name: c.component.name, vault: from.vault, host: hostOf(from.issuer), own: false, whose, kind: ext, source: body, hash: await codeHash(ext, body), record: p.record } };
 }
 

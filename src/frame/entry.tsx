@@ -27,6 +27,27 @@ on("theme", (t) => {
   if (t?.daylight === "true" || t?.daylight === "false") document.documentElement.dataset.daylight = t.daylight;
 });
 
+// the person's stylesheet (checked by the shell and in its own layer, theme/sheet.ts): kept, previewed, or gone. Its
+// element is kit/frameCss.ts SHEET_ID (not imported: that module carries the kit's sheets and faces)
+on("sheet", (css) => {
+  let el = document.getElementById("pa-sheet");
+  if (!el) { el = document.createElement("style"); el.id = "pa-sheet"; document.head.appendChild(el); }
+  const text = typeof css === "string" ? css : "";
+  if (el.textContent !== text) el.textContent = text;
+});
+
+// the Look's own faces beyond those the document was made with (shell/FrameHost.tsx `sendFonts`): another Look's, or
+// its chunk just loaded; "" when they are the document's again
+// its own element, kept here (an element of the frame's own with the id is never written), ahead of every style in the
+// head: a face the frame's code defines under the same name still wins, as it does over the document's own
+let lookFonts: HTMLStyleElement | null = null;
+on("fonts", (css) => {
+  if (!lookFonts) { lookFonts = document.createElement("style"); lookFonts.id = "pa-look-fonts"; }
+  if (!lookFonts.isConnected) document.head.insertBefore(lookFonts, document.head.querySelector("style"));
+  const text = typeof css === "string" ? css : "";
+  if (lookFonts.textContent !== text) lookFonts.textContent = text;
+});
+
 function mount(Frame: ComponentType) {
   ReactDOMClient.createRoot(document.getElementById("root")!).render(<StrictMode><FrameRouter><Frame /></FrameRouter></StrictMode>);
 }

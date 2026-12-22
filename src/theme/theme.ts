@@ -12,13 +12,17 @@
 //                   fonts:    { serif, sans, mono, display }    font stacks, by name
 //                   colors?:  { bg?, surface?, text?, … }       optional explicit light overrides
 //                   dark?:    { …the same keys }                optional explicit dark overrides
+//                   materials?: { radius, border, shadow, type, motion, ground, texture, textureStrength }
+//                                                               values beyond the dials, each held to its own grammar
+//                                                               and range (materials.ts)
 //                 Every key is optional: what it leaves out (or gives in a form this reads not) is the built-in value.
 //                 Legacy v1 records (looks `almanac`/`book`/`daylight`, deprecated `STYLE_TOKENS`, full v1 palette dumps)
 //                 migrate losslessly through `fromV1()` without losing dark mode, Daylight, density, or custom colors.
 //
 // Values are held to a strict grammar, because they end up in CSS that the shell, the frame and applets all apply: a
 // colour is hex, rgb(), hsl(), oklch() or oklab() with numbers only; a font is a list of family names. Nothing that
-// could load a URL (url(), image-set(), @import) or reach another value (var(), attr()) can pass.
+// could load a URL (url(), image-set(), @import) or reach another value (var(), attr()) can pass. Materials are held the
+// same way, one grammar per value (materials.ts).
 
 import {
   ACCENT_PRESETS,
@@ -28,6 +32,8 @@ import {
   DENSITIES,
   DENSITY_SCALES,
   LOOK_NAMES,
+  PALETTE_NAMES,
+  PALETTE_NEARER,
   auditContrast,
   clampInkAlphaContrast,
   clampOklchContrast,
@@ -35,6 +41,7 @@ import {
   contrastOver,
   contrastRatio,
   derive,
+  markedGround,
   oklchToRgb,
   parseColor,
   parseHex,
@@ -47,9 +54,34 @@ import {
   type Density,
   type DerivedTheme,
   type LookName,
+  type PaletteName,
   type ParsedColor,
   type Rgb,
 } from "./derive";
+import {
+  LABEL_STYLES,
+  RANGES,
+  TEXTURE_STRENGTH,
+  clampedGround,
+  easeOf,
+  fittedStrength,
+  gradientOf,
+  isColor,
+  labelStyleOf,
+  materialsOf,
+  msOf,
+  resolveMaterials,
+  scaleOf,
+  textureImage,
+  titleTrackOf,
+  typeScaleOf,
+  type GroundReaders,
+  type LabelStyle,
+  type MaterialFace,
+  type Materials,
+} from "./materials";
+
+export { LABEL_STYLES, isColor, materialsOf, type LabelStyle, type MaterialFace, type Materials };
 
 export {
   ACCENT_PRESETS,
@@ -59,6 +91,8 @@ export {
   DENSITIES,
   DENSITY_SCALES,
   LOOK_NAMES,
+  PALETTE_NAMES,
+  PALETTE_NEARER,
   auditContrast,
   derive,
   type AccentPresetKey,
@@ -66,6 +100,7 @@ export {
   type Density,
   type DerivedTheme,
   type LookName,
+  type PaletteName,
 };
 
 export const COLOR_KEYS = ["bg", "surface", "text", "muted", "line", "accent", "danger"] as const;
@@ -91,6 +126,8 @@ export const DEFAULT_LOOK: LookName = "paper";
 /** The theme record after parsing and migrating any legacy v1 fields. */
 export type Theme = {
   look: LookName;
+  /** Optional extended palette family (`studio` | `gallery` | `broadsheet`, Fable §4.1); omitted for plain `paper`/`ink`. */
+  palette?: PaletteName;
   scheme: Scheme;
   accent: string;
   corners: Corners;
@@ -100,6 +137,8 @@ export type Theme = {
   fonts: Record<FontKey, string>;
   colors?: Partial<Palette>;
   dark?: Partial<Palette>;
+  /** Values beyond the dials (materials.ts); absent on every record written before them. */
+  materials?: Materials;
 };
 
 /** What this one screen shows, whatever the theme note says (the note syncs to every device; a screen's own nature
@@ -170,6 +209,16 @@ export const LEGACY_KEYS = [
   "label-transform", "label-caps", "label-track", "sky-top", "sky-mid", "sky-foot",
 ] as const;
 
+/** The tokens materials add (T-1256): the type scale's steps (`--k-head` …, each a multiple of `--size`), the motion
+ *  times and curve (`--m-quick` …, read by MOTION_CSS under the still rules), and the page's ground image and texture.
+ *  Unset, each is today's value, so a record without materials draws exactly as before. */
+export const MATERIAL_KEYS = [
+  "k-display", "k-title", "k-head", "k-lead", "k-body", "k-small", "k-label",
+  "title-track",
+  "m-quick", "m-state", "m-sheet", "m-ease",
+  "ground-image", "texture",
+] as const;
+
 export const TOKEN_KEYS = [
   ...DERIVED_COLOR_KEYS,
   ...SURFACE_KEYS,
@@ -177,8 +226,19 @@ export const TOKEN_KEYS = [
   ...LEGACY_KEYS,
   ...DENSITY_KEYS,
   ...FONT_KEYS,
+  ...MATERIAL_KEYS,
 ] as const;
 export type TokenKey = (typeof TOKEN_KEYS)[number];
+
+/** The tokens a safe surface does not pin (src/styles.css, the shield): the density's (`--pad`, `--gap`, `--size`,
+ *  `--leading`, and `--radius`, the density's corner). Density is one of three built-in scales, not a value a record
+ *  writes, and it is the person's text size; every other token on a safe surface is the built-in theme's. */
+export const UNPINNED_KEYS = DENSITY_KEYS;
+/** Every token a safe surface pins to the built-in theme's (`--safe-<key>`, store.ts applyToDocument), and `scheme`. */
+export const SAFE_TOKEN_KEYS = [
+  ...TOKEN_KEYS.filter((k) => !(UNPINNED_KEYS as readonly string[]).includes(k)),
+  "scheme",
+] as const as readonly (Exclude<TokenKey, (typeof UNPINNED_KEYS)[number]> | "scheme")[];
 
 /** The look as applied: every token's value, active scheme, density, corners, motion, look, and Daylight state. */
 export type Tokens = Record<TokenKey, string> & {
@@ -192,13 +252,7 @@ export type Tokens = Record<TokenKey, string> & {
 };
 
 // ── Strict CSS value grammar (ReDoS-safe, no url(), no var(), no CSS breakout) ──
-
-const NUM = String.raw`[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|deg|turn|rad)?`;
-const W = "[ \\t]*";
-const FN = new RegExp(String.raw`^(?:rgba?|hsla?|oklch|oklab)\(${W}${NUM}(?:(?:${W},${W}${NUM}){2}(?:${W},${W}${NUM})?|(?:[ \t]+${NUM}){2}(?:${W}/${W}${NUM})?)${W}\)$`, "i");
-/** A colour this reads: hex (3, 4, 6 or 8 digits), or rgb/hsl/oklch/oklab with numbers only. */
-export const isColor = (v: unknown): v is string =>
-  typeof v === "string" && v.length <= 64 && (/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) || FN.test(v));
+// (a colour: `isColor`, materials.ts, with every material's grammar)
 
 const FAMILY = /^\s*(?:"[A-Za-z0-9 -]{1,60}"|'[A-Za-z0-9 -]{1,60}'|-?[A-Za-z][A-Za-z0-9 -]{0,60})\s*$/;
 /** A font stack this reads: family names (quoted or bare), separated by commas. */
@@ -327,7 +381,21 @@ export function fromV1(raw: unknown): Theme {
   if (!plain(raw)) return structuredClone(DEFAULT_THEME);
 
   const rawLook = typeof raw.look === "string" ? raw.look.trim().toLowerCase() : "";
-  const look: LookName = rawLook === "ink" ? "ink" : DEFAULT_LOOK;
+  const rawPalette = typeof raw.palette === "string" ? raw.palette.trim().toLowerCase() : "";
+  const parsedPalette: PaletteName | null = (PALETTE_NAMES as readonly string[]).includes(rawPalette) ? (rawPalette as PaletteName) : null;
+  const hasExplicitLook = rawLook === "paper" || rawLook === "ink" || rawLook === "almanac" || rawLook === "book" || rawLook === "daylight";
+  let look: LookName = rawLook === "ink" ? "ink" : DEFAULT_LOOK;
+  let palette: PaletteName | undefined;
+  if (parsedPalette) {
+    const nearer = PALETTE_NEARER[parsedPalette];
+    if (!hasExplicitLook) {
+      look = nearer;
+      if (parsedPalette !== nearer) palette = parsedPalette;
+    } else if (look === nearer && parsedPalette !== nearer) {
+      palette = parsedPalette;
+    }
+    // If `look` was changed to the other base family by an older app, `look` wins and `palette` is dropped (Fable §4.1).
+  }
   const migratedDaylight = rawLook === "daylight";
   const daylight = typeof raw.daylight === "boolean"
     ? raw.daylight
@@ -357,7 +425,7 @@ export function fromV1(raw: unknown): Theme {
   const v1LookKey = rawLook || "paper";
   // a v1 record: a legacy look, or `tokens`, and none of v2's own keys (a record written since keeps `tokens` for an
   // older Parachute, but is v2: its colours are choices)
-  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
+  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw || "palette" in raw;
   const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
   const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy, v2);
   const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy, v2);
@@ -381,8 +449,11 @@ export function fromV1(raw: unknown): Theme {
   }
 
   const out: Theme = { look, scheme, accent, corners, density, motion, daylight, fonts };
+  if (palette) out.palette = palette;
   if (Object.keys(customColors).length) out.colors = customColors;
   if (Object.keys(customDark).length) out.dark = customDark;
+  const materials = materialsOf(raw.materials);
+  if (materials) out.materials = materials;
   return out;
 }
 
@@ -403,6 +474,7 @@ export function migrateStoredTheme(raw: unknown): { vault: string; theme: Theme;
  *  as `Parachute/Theme`. Any field left out inherits from the person's `Parachute/Theme` (or the built-in theme). */
 export type BundleTheme = {
   look?: LookName;
+  palette?: PaletteName;
   scheme?: Scheme;
   accent?: string;
   corners?: Corners;
@@ -412,6 +484,7 @@ export type BundleTheme = {
   fonts?: Partial<Record<FontKey, string>>;
   colors?: Partial<Palette>;
   dark?: Partial<Palette>;
+  materials?: Materials;
 };
 
 /** Parse and sanitize an optional `theme` object on a bundle record through the exact same safe parser/sanitizer
@@ -420,9 +493,20 @@ export function bundleThemeOf(raw: unknown): BundleTheme | null {
   if (!plain(raw)) return null;
   const out: BundleTheme = {};
   const rawLook = typeof raw.look === "string" ? raw.look.trim().toLowerCase() : "";
+  const rawPalette = typeof raw.palette === "string" ? raw.palette.trim().toLowerCase() : "";
+  const parsedPalette: PaletteName | null = (PALETTE_NAMES as readonly string[]).includes(rawPalette) ? (rawPalette as PaletteName) : null;
   if (rawLook === "paper" || rawLook === "ink") out.look = rawLook;
   else if (rawLook === "almanac" || rawLook === "book") out.look = "paper";
   else if (rawLook === "daylight") { out.look = "paper"; out.daylight = true; }
+  if (parsedPalette) {
+    const nearer = PALETTE_NEARER[parsedPalette];
+    if (out.look === undefined) {
+      out.look = nearer;
+      if (parsedPalette !== nearer) out.palette = parsedPalette;
+    } else if (out.look === nearer && parsedPalette !== nearer) {
+      out.palette = parsedPalette;
+    }
+  }
 
   if (typeof raw.daylight === "boolean") out.daylight = raw.daylight;
   else if (raw.appearance === "daylight") out.daylight = true;
@@ -440,7 +524,7 @@ export function bundleThemeOf(raw: unknown): BundleTheme | null {
   else if (legacyTokens) { const c = cornersFromLegacyTokens(legacyTokens); if (c) out.corners = c; }
 
   const v1LookKey = rawLook || "paper";
-  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
+  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw || "palette" in raw;
   const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
   const colors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy, v2);
   const dark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy, v2);
@@ -464,6 +548,8 @@ export function bundleThemeOf(raw: unknown): BundleTheme | null {
 
   if (Object.keys(colors).length) out.colors = colors;
   if (Object.keys(dark).length) out.dark = dark;
+  const materials = materialsOf(raw.materials);
+  if (materials) out.materials = materials;
   return Object.keys(out).length ? out : null;
 }
 
@@ -487,13 +573,17 @@ export function resolveTheme(base: Theme, overlay?: BundleTheme | null): Theme {
     daylight: overlay.daylight ?? base.daylight,
     fonts: { ...base.fonts, ...(overlay.fonts ?? {}) },
   };
+  const palette = overlay.palette ?? (overlay.look !== undefined ? undefined : base.palette);
+  if (palette) out.palette = palette;
   if (Object.keys(colors).length) out.colors = colors;
   if (Object.keys(dark).length) out.dark = dark;
+  const materials = resolveMaterials(base.materials, overlay.materials);
+  if (materials) out.materials = materials;
   return out;
 }
 
-/** Guaranteed-contrast shell tokens (derived purely from shipped defaults with no custom color/font overrides) for
- *  inviolable safety surfaces (permission/grant cards and Settings escape hatch). */
+/** The built-in theme's tokens (no colour, font or material of a record's), for the safety surfaces: approval cards,
+ *  sheets, Settings, the idle lock, the update line, the self-test and anything marked `data-safe` (styles.css). */
 export function safeTokensOf(systemDark: boolean, daylight: boolean, hour: Hour = "midday"): Tokens {
   const safeTheme: Theme = daylight ? onScreen(DEFAULT_THEME, "daylight") : DEFAULT_THEME;
   return tokensOf(safeTheme, systemDark, hour);
@@ -514,16 +604,48 @@ const WHITE_RGB: Rgb = { r: 1, g: 1, b: 1 };
  *  untouched and preserving hue via OKLCH lightness adjustment). Daylight takes no overrides: it is black on white
  *  whatever the record says. Pass `{ clamp: false }` in tests to inspect unclamped override contrast. */
 export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clamp?: boolean }): DerivedTheme {
+  // held to their grammars again here, so a Theme made by hand can't put a value that doesn't read into CSS
+  const materials = materialsOf(theme.materials);
+  const d = deriveColours(theme, systemDark, materials, opts?.clamp !== false);
+  if (d.daylight || !materials) return d;
+  // the ground's gradient and texture, made after the colours, from what is drawn: the gradient clamped so all the
+  // ground carries reads on every part of it, the texture in the ink, as strong as it can be and still let that read
+  const groundRgb = parseColor(d.colors.ground)?.rgb;
+  const ink = parseColor(d.colors.ink);
+  if (!groundRgb || !ink) return d;
+  // a see-through colour is measured as drawn over the plain ground: for an ink that reads there, that errs on the
+  // safe side over a gradient (darker than the ground under a dark ink, lighter under a light one, it reads more;
+  // no case of 4000 random see-through inks and gradients read short over the gradient as drawn)
+  const solid = (c: string) => { const p = parseColor(c); return p ? (p.alpha < 1 ? compositeOver(p.rgb, p.alpha, groundRgb) : p.rgb) : null; };
+  const readers: GroundReaders = {
+    inks: [d.colors.ink, d.colors.inkMuted, d.colors.accent, d.colors.danger, d.colors.success, d.colors.warning, d.colors.info].map(solid).filter((c): c is Rgb => !!c),
+    subtle: [solid(d.colors.inkSubtle)].filter((c): c is Rgb => !!c),
+    // a border is the ink as drawn (a see-through ink is laid over the ground first) at the strong line's alpha
+    lines: [{ rgb: solid(d.colors.ink)!, alpha: d.colors.lineStrongAlpha }],
+  };
+  const asked = materials.texture && materials.texture !== "none" ? Math.min(RANGES.textureStrength[1], materials.textureStrength ?? TEXTURE_STRENGTH) : 0;
+  const groundIsDark = contrastRatio(WHITE_RGB, groundRgb) > contrastRatio(BLACK_RGB, groundRgb);
+  const g = gradientOf(materials.ground);
+  // the gradient leaves room for the texture's mark; the strength is then fitted to what is drawn (a guard: the
+  // colours were clamped to read on the marked ground already, so it is the strength asked but at an extreme)
+  const ground = g ? clampedGround(g, groundRgb, asked ? { ...readers, mark: { rgb: ink.rgb, alpha: asked } } : readers, groundIsDark) : null;
+  const inkHex = rgbToHex(quantizeRgb(ink.rgb));
+  const strength = asked ? fittedStrength(asked, quantizeRgb(ink.rgb), [quantizeRgb(groundRgb), ...(ground?.hardest ?? [])], readers) : 0;
+  return { ...d, groundImage: ground?.css ?? "none", texture: textureImage(materials.texture, inkHex, strength) };
+}
+
+function deriveColours(theme: Theme, systemDark: boolean, materials: Materials | null, clamp: boolean): DerivedTheme {
   const dark = theme.scheme === "dark" || (theme.scheme === "system" && systemDark);
-  const clamp = opts?.clamp !== false;
   const d = derive({
     look: theme.look,
+    palette: theme.palette,
     appearance: dark ? "dark" : "light",
     accent: theme.accent,
     corners: theme.corners,
     density: theme.density,
     daylight: theme.daylight,
     clamp,
+    materials,
   });
   const o = d.daylight ? undefined : dark ? theme.dark : theme.colors;
   if (!o || !Object.keys(o).length) return d;
@@ -575,7 +697,9 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean, opts?: { clam
     }
     surface = rgbToHex(surfaceRgb);
   }
-  const surfacePair = [groundRgb, surfaceRgb] as const;
+  // a texture's marks are ground too (derive.ts `markedGround`)
+  const marked = markedGround(materials, groundRgb, groundIsDark);
+  const surfacePair = marked ? [groundRgb, surfaceRgb, marked] : [groundRgb, surfaceRgb];
 
   // Clamp a foreground color only when it fails minRatio against bgs; already-passing values stay verbatim.
   const clampFg = (
@@ -940,9 +1064,7 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "radius-field": d.corners.input,
     "radius-entry": d.corners.input,
     "radius-button": d.corners.control,
-    "label-transform": "none",
-    "label-caps": "normal",
-    "label-track": "0.01em",
+    ...labelTokens(theme),
     "sky-top": ground,
     "sky-mid": ground,
     "sky-foot": ground,
@@ -953,6 +1075,9 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "size": d.density.size,
     "leading": d.density.leading,
     ...theme.fonts,
+
+    // Materials (materials.ts): the type scale's steps, the motion times and curve, the ground's image and texture
+    ...materialTokens(theme, d),
 
     // Metadata
     // the ground as drawn decides, as for the clamp: a dark `bg` under a light scheme is a dark page to the
@@ -968,10 +1093,44 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
   };
 }
 
-/** The type scale: every text size the app and applets use, a step each, as a multiple of `--size`. */
+/** Label typography tokens derived from `materials.type.label`; unset or `plain` equals today's defaults byte-for-byte. */
+function labelTokens(theme: Theme): { "label-transform": string; "label-caps": string; "label-track": string } {
+  const style = labelStyleOf(materialsOf(theme.materials)?.type?.label);
+  if (style === "caps") return { "label-transform": "uppercase", "label-caps": "normal", "label-track": "0.08em" };
+  if (style === "small-caps") return { "label-transform": "none", "label-caps": "all-small-caps", "label-track": "0.06em" };
+  return { "label-transform": "none", "label-caps": "normal", "label-track": "0.01em" };
+}
+
+/** The tokens of a theme's materials, each today's value where the theme gives none. Daylight keeps the type scale
+ *  (shape and type follow the look, as the corners dial does) and draws no ground image or texture (derive). */
+function materialTokens(theme: Theme, d: DerivedTheme): Record<(typeof MATERIAL_KEYS)[number], string> {
+  const parsed = materialsOf(theme.materials);
+  const m = d.daylight ? null : parsed;
+  const ratio = scaleOf(parsed?.type?.scale);
+  const steps = ratio === null ? null : typeScaleOf(ratio);
+  const k = (step: TypeStep) => steps?.[step] ?? String(TYPE_SCALE[step]);
+  const ms = (v: unknown, fallback: string) => { const n = msOf(v); return n === null ? fallback : `${n}ms`; };
+  const ease = easeOf(m?.motion?.ease);
+  return {
+    "k-display": k("display"), "k-title": k("title"), "k-head": k("head"), "k-lead": k("lead"),
+    "k-body": k("body"), "k-small": k("small"), "k-label": k("label"),
+    "title-track": titleTrackOf(parsed?.type?.titleTrack) ?? "-0.02em",
+    "m-quick": ms(m?.motion?.quick, MOTION["t-quick"]),
+    "m-state": ms(m?.motion?.state, MOTION["t-state"]),
+    "m-sheet": ms(m?.motion?.sheet, MOTION["t-sheet"]),
+    "m-ease": ease ? `cubic-bezier(${ease.join(", ")})` : MOTION["ease-out"],
+    "ground-image": d.groundImage,
+    "texture": d.texture,
+  };
+}
+
+/** The type scale: every text size the app and applets use, a step each, as a multiple of `--size`. A theme's
+ *  `materials.type.scale` sets the multiples (`--k-<step>`); unset, they are these. */
 export const TYPE_SCALE = { display: 2.6, title: 2, head: 1.35, lead: 1.12, body: 1, small: 0.875, label: 0.75 } as const;
 export type TypeStep = keyof typeof TYPE_SCALE;
-export const TYPE_SCALE_CSS = (Object.entries(TYPE_SCALE) as [TypeStep, number][]).map(([k, v]) => `--fs-${k}:calc(var(--size) * ${v});`).join("");
+/** One step as CSS: the theme's multiple, else today's. */
+export const typeStepCss = (k: TypeStep) => `calc(var(--size) * var(--k-${k}, ${TYPE_SCALE[k]}))`;
+export const TYPE_SCALE_CSS = (Object.keys(TYPE_SCALE) as TypeStep[]).map((k) => `--fs-${k}:${typeStepCss(k)};`).join("");
 
 /** The rhythm: every space is one of six steps (`--s1` to `--s6`, 4 to 32 px), and `--row` is minimum tappable row height. */
 export const SPACE = { s1: 4, s2: 8, s3: 12, s4: 16, s5: 24, s6: 32 } as const;
@@ -1003,12 +1162,21 @@ export const MOTION = {
 
 const LEGACY_MOTION_ALIASES = "--t-press:var(--t-quick);--t-step:40ms;--t-swap:var(--t-quick);--t-page:var(--t-state);--t-turn:var(--t-state);";
 const TIMES = (Object.keys(MOTION) as (keyof typeof MOTION)[]).filter((k) => k.startsWith("t-"));
+/** The times and the curve a theme's materials may set (`--m-quick` …), each read with today's value as its fallback. */
+const THEMED_MOTION: Partial<Record<keyof typeof MOTION, string>> = { "t-quick": "m-quick", "t-state": "m-state", "t-sheet": "m-sheet", "ease-out": "m-ease" };
 const STILL = TIMES.map((k) => `--${k}:0ms;`).join("") + "--t-step:0ms;--shift:0px;";
+/** Still on a safe surface too: it moves by the built-in times (`--safe-t-*`, styles.css), 0 under the same four asks. */
+const SAFE_STILL = TIMES.map((k) => `--safe-${k}:0ms;`).join("");
 
-/** Motion CSS: canonical 4 timing tokens + curves + compatibility aliases, zeroed when reduced-motion, e-ink, still, or Daylight. */
-export const MOTION_CSS = `:root{${Object.entries(MOTION).map(([k, v]) => `--${k}:${v};`).join("")}${LEGACY_MOTION_ALIASES}}`
+/** Motion CSS: canonical 4 timing tokens + curves + compatibility aliases, zeroed when reduced-motion, e-ink, still, or
+ *  Daylight. A theme's materials reach the times through `--m-*`, and the still rules come after and set the times
+ *  themselves, so no theme undoes still. The built-in times and curve, as `--safe-*`, are what a safe surface moves by. */
+export const MOTION_CSS = `:root{${(Object.entries(MOTION) as [keyof typeof MOTION, string][]).map(([k, v]) => `--${k}:${THEMED_MOTION[k] ? `var(--${THEMED_MOTION[k]}, ${v})` : v};`).join("")}${LEGACY_MOTION_ALIASES}`
+  + `${TIMES.map((k) => `--safe-${k}:${MOTION[k]};`).join("")}--safe-ease-out:${MOTION["ease-out"]};}`
   + `@media (prefers-reduced-motion: reduce),(update: slow){:root{${STILL}}}`
-  + `:root[data-motion="still"],:root[data-daylight="true"]{${STILL}}`;
+  + `:root[data-motion="still"],:root[data-daylight="true"]{${STILL}}`
+  + `@media (prefers-reduced-motion: reduce),(update: slow){:root{${SAFE_STILL}}}`
+  + `:root[data-motion="still"],:root[data-daylight="true"]{${SAFE_STILL}}`;
 
 
 /** The tokens as CSS declarations for `:root` (values already validated/derived), plus type scale, rhythm, compat aliases, and motion. */
@@ -1020,6 +1188,7 @@ export const cssOf = (t: Tokens): string =>
 export function recordOf(theme: Theme): Record<string, unknown> {
   const out: Record<string, unknown> = {
     look: theme.look,
+    ...(theme.palette && theme.palette !== theme.look ? { palette: theme.palette } : {}),
     scheme: theme.scheme,
     accent: theme.accent,
     corners: theme.corners,
@@ -1030,20 +1199,43 @@ export function recordOf(theme: Theme): Record<string, unknown> {
   };
   if (theme.colors && Object.keys(theme.colors).length) out.colors = { ...theme.colors };
   if (theme.dark && Object.keys(theme.dark).length) out.dark = { ...theme.dark };
+  if (theme.materials && Object.keys(theme.materials).length) out.materials = structuredClone(theme.materials);
   return out;
 }
 
 /** Upgrade a raw vault theme record to v2 form on write, keeping every choice. What this version doesn't read (a v1
  *  record's `tokens`, a key of the person's or their agent's own) stays in the note as it was: ignored here, but never
- *  deleted by a tap in Settings, so an older Parachute reading the same note still finds it. */
+ *  deleted by a tap in Settings, so an older Parachute reading the same note still finds it. `materials` stays as the
+ *  note has it, whole: a later version's material (a face, a label style) is kept for it, and a value this one can't
+ *  read is still ignored on reading. */
 export function withTodays(raw: Record<string, unknown>): Record<string, unknown> {
   const { colors: _c, dark: _d, ...rest } = raw;
-  return { ...rest, ...recordOf(fromV1(raw)) };
+  const today = recordOf(fromV1(raw));
+  const out = { ...rest, ...today };
+  // a palette this version knows and dropped (an older app changed `look`: look wins) goes; one it doesn't know stays
+  // (a name only: anything else is dropped as before)
+  if (!Object.hasOwn(today, "palette") && (typeof raw.palette !== "string" || !/^[a-z][a-z-]{0,31}$/.test(raw.palette.trim().toLowerCase())
+    || (PALETTE_NAMES as readonly string[]).includes(raw.palette.trim().toLowerCase()))) delete out.palette;
+  if (Object.hasOwn(raw, "materials")) out.materials = raw.materials;
+  return out;
+}
+
+/** Set one material (a Settings dial: Depth, Texture), or clear it with `undefined`; the record's other materials, and
+ *  what this version doesn't read among them, stay. */
+export function withMaterial<K extends keyof Materials>(raw: Record<string, unknown>, key: K, value: Materials[K] | undefined): Record<string, unknown> {
+  const out = withTodays(raw);
+  const was = plain(out.materials) ? { ...out.materials } : {};
+  if (value === undefined) delete was[key]; else was[key] = structuredClone(value);
+  if (key === "texture" && (value === undefined || value === "none")) delete was.textureStrength;
+  if (Object.keys(was).length) out.materials = was; else delete out.materials;
+  return out;
 }
 
 /** Switch look while preserving all other user choices (accent, scheme, corners, density, motion, custom colors). */
 export function withLook(raw: Record<string, unknown>, look: LookName): Record<string, unknown> {
-  return { ...withTodays(raw), look };
+  const out = withTodays(raw);
+  delete out.palette;
+  return { ...out, look };
 }
 
 /** Choose an accent: it is the accent everywhere, so an accent colour the record set by hand (`colors.accent`,

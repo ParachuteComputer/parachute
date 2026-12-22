@@ -1,4 +1,4 @@
-// Pair another device (Settings → Your key): give this device's key to another one. This device shows a pairing link (a
+// Pair another device (Settings → You → Your key): give this device's key to another one. This device shows a pairing link (a
 // QR code); the other device scans or pastes it (Pair from another device, key/Pair.tsx); both show a 6-digit code; once
 // the person says they match and the device unlock passes, the shell sends the key itself, encrypted to the other device
 // (src-tauri/src/pairing.rs). This screen only ever sees the link, the code and the npub that went, never the key.

@@ -17,8 +17,9 @@
 .vlt .cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--gap) * 1.5); }
 @media (min-width: 1000px) { .vlt .cols.two { grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); align-items: start; } .vlt .cols.peek { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); align-items: start; } .vlt .side { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; padding-left: 24px; border-left: var(--divider-w) solid var(--line); } }
 @media (max-width: 999px) { .vlt .cols.peek > section, .vlt:has(.cols.peek) .bar, .vlt:has(.cols.peek) .pa-tabs, .vlt:has(.cols.peek) .pa-fields[aria-label="Show only records where"], .vlt:has(.cols.peek) .chips.group { display: none; } }
-.vlt .pa-search { border: var(--border-w) solid var(--border-subtle, var(--field-border)); background: var(--surface-raised, var(--fill)); }
-.vlt .pa-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+/* the search field raised like Capture's composer: on its input (Kit v2's .pa-search is the wrapper, and a box drawn on it
+   showed as a square second box around the rounded field) */
+.vlt .pa-search-input { border-color: var(--border-subtle, var(--field-border)); background: var(--surface-raised, var(--fill)); }
 .vlt .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 var(--gap); }
 .vlt .bar .grow { flex: 1; min-width: 12em; }
 .vlt .bar .pa-search { margin: 0; }
@@ -63,12 +64,17 @@
 .vlt .vlt-row-title { display: inline-flex; align-items: flex-start; gap: var(--s2); min-width: 0; }
 .vlt .vlt-row-ico { flex: none; margin-top: 0.18em; color: var(--vlt-muted); }
 .vlt .vlt-row-text { min-width: 0; }
-.vlt .np .pa-row[aria-current="true"] .vlt-row-ico { color: currentColor; }
 .vlt .np .pa-row-meta { display: block; min-width: 0; color: var(--vlt-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vlt .np .pa-row-aside { color: var(--vlt-muted); }
+.vlt .np .pa-row[aria-current="true"] :is(.vlt-row-ico, .pa-row-meta, .pa-row-aside, .pa-row-go) { color: inherit; }
+/* the selected row keeps its own fill under a pointer (and a tap's sticky hover): the kit's hover tint would sit under
+   its current ink, white on white in Daylight */
+.vlt .np .pa-row[aria-current="true"]:hover { background: var(--current-bg); }
 /* an empty vault: one column at a reading width, New note beside its name; Start here says each thing whole */
 .pa-page.vlt-empty { max-width: calc(560px + var(--pad) * 2); }
 .vlt .np .welcome .pa-row-meta { white-space: normal; overflow: visible; text-overflow: clip; text-wrap: pretty; }
+.vlt .np .welcome > p { margin: var(--s2) 0 0; }
+.vlt .np .welcome .pa-link { display: inline-flex; align-items: center; min-height: 44px; }
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
 .vlt .np > :not(.paper) { --pa-row-pad-x: 12px; }
 .vlt .np > :not(.paper) .pa-list ul { margin-inline: 0; }
@@ -246,6 +252,10 @@
 .vlt .words .pa-note .rn-hero .rn-tags { display: none; }
 .vlt .words .pa-note .rn-hero-top { min-height: 0; margin: 0; }
 .vlt .words .pa-note .rn-plain-switch { display: none; }
+/* one name: when the reader draws the note's name, a rich note (a recipe, minutes) doesn't draw it again in its hero.
+   Only the hero title taken from the path (no data-line); a heading or first line from its words stays (rich/kit/parse.js) */
+.vlt .paper-col > .pa-title ~ .words .pa-note .rn-hero > .rn-title:not([data-line]) { display: none; }
+.vlt .paper-col > .pa-title + .chips { margin-top: var(--s2); }
 
 /* Backlinks & outbound links surfaced cleanly at the foot of a note, aligned to the reading column */
 .vlt .note-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin: var(--s5) 0 0; padding-top: var(--s4); border-top: var(--divider-w) solid var(--vlt-border); }
@@ -279,7 +289,6 @@
 
 /* a phone: every control at the head and foot of a note a thumb can hit */
 @media (max-width: 959px), (pointer: coarse) {
-  .vlt .pa-search { min-height: 44px; }
   .vlt .rbar { min-height: 52px; }
   .vlt .rbar-acts .pa-button, .vlt .paper .acts .pa-button, .vlt .paper .note-foot .pa-button, .vlt .doors .pa-button, .vlt .bar .pa-button { min-height: 44px; }
   .vlt .pa-table th button { min-height: 44px; }
@@ -289,6 +298,7 @@
 /* the list beside a note: inset pill accent bar cleanly inside the rounded row, never clipping or protruding */
 .vlt .np.pair .pa-row[aria-current="true"] { box-shadow: none; }
 .vlt .np.pair .pa-row[aria-current="true"]::before { content: ""; position: absolute; left: 4px; top: 8px; bottom: 8px; width: 3px; border-radius: var(--radius-pill); background: var(--accent); pointer-events: none; }
+:root[data-daylight="true"] .vlt .np.pair .pa-row[aria-current="true"]::before { background: var(--current-ink); }
 .vlt .np.pair .pa-row[aria-current="true"]::after { display: none; }
 @supports selector(:has(a)) {
   .vlt .np > :not(.paper) .pa-list li:has(+ li > .pa-row[aria-current="true"]) .pa-row::after { display: none; }

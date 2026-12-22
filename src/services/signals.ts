@@ -62,6 +62,13 @@ export function useBadges(applets: readonly { vault: string; noteId: string }[])
   return applets.reduce((n, a) => n + book.badge(a.vault, a.noteId), 0);
 }
 
+/** The badge of any applet, read as needed (a frame's `Bar` is told every place's count at once, BottomBar.tsx): one
+ *  subscription. */
+export function useBadgeOf(): (vaultKey: string, noteId: string) => number {
+  useSyncExternalStore((cb) => book.subscribe(cb), () => book.version);
+  return (vaultKey, noteId) => book.badge(vaultKey, noteId);
+}
+
 /** What doors count, per applet (the inbox's "Elsewhere" line): live. */
 export function useElsewhere(): { vaultKey: string; noteId: string; count: number }[] {
   const v = useSyncExternalStore((cb) => book.subscribe(cb), () => book.version);

@@ -128,7 +128,7 @@ A link opened while Parachute runs goes to the open window; it doesn't start a s
   `~/.local/share/parachute/Parachute.AppImage`) to see why.
 - **Voice recording doesn't start:** WebKit records through GStreamer. On Arch: `sudo pacman -S gst-plugins-good
   gst-plugin-pipewire`. Not yet tested in the AppImage.
-- **To remove the key:** Settings → Your key → **Remove from this device**, or
+- **To remove the key:** Settings → You → Your key → **Remove from this device**, or
   `secret-tool clear service computer.parachute.app username nostr-key`.
 - **To uninstall:** `sudo pacman -R parachute-bin`, `sudo apt remove parachute`, or `install-linux.sh --uninstall`.
   The app's data stays in `~/.local/share/computer.parachute.app` until you delete it.

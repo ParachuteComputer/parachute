@@ -15,6 +15,7 @@ import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
 import { messageOf, reachedNoOne } from "../vault/hooks";
 import { inShell } from "../vault/oauth";
 import { confirmLinkOut, confirmWrite, homeVault, type WriteAsk } from "./frameSource";
+import { sheetRunsNow } from "../theme/store";
 import { fullComponent, refreshComponents } from "../applet/useComponents";
 import { addToHome, AddToHomeNeedsAdminError, endAddToHomeManage, hasAddToHomeManage, startAddToHomeManage } from "../applet/addToHome";
 import { bringIn, readPointers } from "../applet/pointers";
@@ -88,8 +89,12 @@ function viewerNow(): { viewer?: FrameViewer } {
   const e = a?.state === "ok" ? a.found.entries.find((x) => x.manifest.id === "vault-view") : undefined;
   return e ? { viewer: { vault: home.key, noteId: e.noteId, status: statusOf(home.key, gateNow())(e) } } : {};
 }
-/** For a frame of the person's own, a write into their vault is asked about once more on the shell's own sheet. */
-const confirmed = (from: "built-in" | "vault", q: WriteAsk) => (from === "vault" ? confirmWrite(q) : Promise.resolve(true)).then((yes) => { if (!yes) throw new Error("not_allowed"); });
+/** Whether a tap in the frame is asked about once more on the shell's own sheet: a frame of the person's own; or any,
+ *  the built-in one too, while a stylesheet runs in it (kept or previewed: it could dress a screen to mislead a tap,
+ *  Fable §3.3). Read at each call, never once: a sheet comes and goes while the frame runs. */
+export const asksFirst = (from: "built-in" | "vault") => from === "vault" || sheetRunsNow();
+/** For a frame of the person's own (or one a stylesheet dresses), a write into their vault is asked about once more on the shell's own sheet. */
+const confirmed = (from: "built-in" | "vault", q: WriteAsk) => (asksFirst(from) ? confirmWrite(q) : Promise.resolve(true)).then((yes) => { if (!yes) throw new Error("not_allowed"); });
 /** The same, once the home vault's applets have been read this session (so Vault, when it is there, is known). */
 const homeRead = async () => {
   const home = homeVault();
@@ -131,8 +136,13 @@ const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
   // only one the bar shows as New: a frame can't write anything else into the settings note
   notNow: async (vault, noteId) => { if (!newPlaces().some((n) => n.vault === vault && n.noteId === noteId)) throw new Error("not_allowed"); await notNow(vault, noteId); },
   start: async (vault, noteId) => {
+    // read once: a sheet turned off while the person answers doesn't make an asked change this device's choice
+    const asked = asksFirst(from);
+    await confirmed(from, noteId === null
+      ? { title: "Clear your start applet?", body: "Your frame asks to stop opening a start applet automatically.", act: "Clear" }
+      : { title: "Change your start applet?", body: "Your frame asks to change the applet Parachute opens at start.", act: "Change" });
     await startApplet(vault, noteId);
-    if (noteId === null) forgetStart(); else if (from === "built-in") chooseStart(vault, noteId);
+    if (noteId === null) forgetStart(); else if (!asked) chooseStart(vault, noteId);
   },
   groupCreate: async (name, places) => { await confirmed(from, { title: "Create a group?", body: "Your frame asks to create an applet group in your setup.", act: "Create group" }); await createGroup(name, places); },
   groupAdd: async (index, name, vault, noteId) => { await confirmed(from, { title: "Change your groups?", body: "Your frame asks to add an applet to a group in your setup.", act: "Add" }); await addToGroup({ index, name }, vault, noteId); },
@@ -352,7 +362,7 @@ export function shellDeps(go: (to: string, replace: boolean) => void, frame: () 
     tapNow: tapIn(frame),
     mark: { tap: markTap, carry: carryMark, clear: clearMark },
     copy: (text) => navigator.clipboard?.writeText(text).then(() => true, () => false) ?? Promise.resolve(false),
-    openOut: (url) => (from === "vault" ? confirmLinkOut(url) : Promise.resolve(true)).then(async (yes) => { if (yes) await openOut(url); return yes; }).catch(() => false),
+    openOut: (url) => (asksFirst(from) ? confirmLinkOut(url) : Promise.resolve(true)).then(async (yes) => { if (yes) await openOut(url); return yes; }).catch(() => false),
     async file(rec, id, path) {
       const want = storagePath(path);
       if (!want) throw new Error("not attached to this record");
@@ -380,7 +390,7 @@ export function shellDeps(go: (to: string, replace: boolean) => void, frame: () 
       // under the stored file's own name (its extension the one it is served by), never one the frame picks
       const fileName = bareName(typeof att.filename === "string" && att.filename ? att.filename : displayNameOfPath(want));
       // a frame of the person's (from their vault) asks the person first, as a link out of it does, before anything is read
-      if (from === "vault" && !(await confirmWrite({ title: `Save ${fileName}?`, body: `Into your Downloads, from ${rec.vault}.`, act: "Save" }))) throw new Error("not_allowed");
+      if (asksFirst(from) && !(await confirmWrite({ title: `Save ${fileName}?`, body: `Into your Downloads, from ${rec.vault}.`, act: "Save" }))) throw new Error("not_allowed");
       const blob = await clientFor(rec).fetchAttachmentBlob(`/api/storage/${want.split("/").map(encodeURIComponent).join("/")}`);
       if (blob.size > FILE_MAX) throw new Error("This file is over 25 MB.");
       const bytes = await blob.arrayBuffer();

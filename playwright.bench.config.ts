@@ -1,4 +1,4 @@
-// The applet bench's matrix (docs/BENCH.md): every shipped applet × 3 looks × 3 screens × 3 vaults, and the fixtures
+// The applet bench's matrix (docs/BENCH.md): every shipped applet × 3 looks × 4 screens × 3 vaults, and the fixtures
 // that must fail, in headless Chromium against the bench page (vite.bench.config.ts). No hub, no sign-in: a cell is a
 // page load and a settle, so the run is parallel and short.
 //   npx playwright test -c playwright.bench.config.ts

@@ -151,8 +151,10 @@ jobs:
 
   applet-bench:
     # The applet bench (docs/BENCH.md, T-721 Phase 2): every shipped applet in the app's sealed frame on a vault in
-    # memory, across 3 looks × 3 screens × 3 vaults (Daylight's screen read as its older WebView reads CSS), and the
-    # fixtures that must fail (a compile error, a throw, an escape, sideways overflow, a bar short of the foot). No hub.
+    # memory, across 3 looks × 4 screens × 3 vaults (Daylight's screen read as its older WebView reads CSS; the phone,
+    # tablet and DC-1 as touch screens), judged for errors, layout, contrast, touch targets and stillness, and the
+    # fixtures that must fail (a compile error, a throw, an escape, sideways overflow, a bar short of the foot, faint
+    # text, a small button, a spinner in Daylight). No hub.
     # Then the agent CLI on a clean applet (exit 0) and a broken one (exit 1).
     name: applet bench (3×3×3 matrix and CLI)
     runs-on: ubuntu-latest

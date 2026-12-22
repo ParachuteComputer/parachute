@@ -209,3 +209,50 @@ test("the hub refuses the sign-in mid-queue: kept, waiting for sign-in; renewed,
   await expect(f.locator("#queued")).toHaveText("done,done", { timeout: 30_000 });
   expect((await listed(`${folder}/`)).map((n) => n.content).sort()).toEqual(["First thought.", "Second thought."]);
 });
+
+/** Two lines stacked above the bar: the outbox's whole line over the other's, the two and the bar never overlapping. */
+async function stacked(page: Page, below: string) {
+  const top = page.getByLabel("Waiting to send"), under = page.getByLabel(below);
+  await expect(top.getByRole("button", { name: "1 needs you" })).toBeVisible();
+  await expect(under).toBeVisible();
+  const [a, b] = [(await top.boundingBox())!, (await under.boundingBox())!];
+  expect(Math.round(a.height)).toBe(44);
+  expect(Math.round(b.height)).toBe(44);
+  expect(Math.abs(a.y + a.height - b.y)).toBeLessThanOrEqual(1);
+  // the room the foot keeps is both lines', so nothing on the screen is under either
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--update-h").trim())).toBe("88px");
+}
+
+test("what needs the person stays in sight above a look's preview and a frame's preview (T-679 P0-5, T-1256)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const folder = `OutboxStacked${Date.now().toString(36)}`;
+  const { queueNew } = await openProbe(page, folder);
+  await page.route("**/vault/**", async (route: Route) => {
+    if (isCreate(route.request())) { await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: "refused", message: "Refused for the test" }) }); return; }
+    await route.fallback();
+  });
+  await queueNew(`${folder}/Refused`, "Kept on this device.");
+  await expect(page.getByRole("button", { name: "1 needs you" })).toBeVisible({ timeout: 30_000 });
+
+  await page.goto("/settings/look");
+  await page.getByRole("group", { name: "Bundled looks" }).getByRole("button", { name: /^Studio\b/ }).click();
+  await stacked(page, "Look preview");
+  await shot(page, "t1256-outbox-above-look-preview");
+  await page.getByLabel("Look preview").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByLabel("Look preview")).toHaveCount(0);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--update-h").trim())).toBe("44px");
+
+  // a frame's preview draws its own line (FrameArea.tsx), offered only where frames run sealed (as in frame.spec.ts)
+  const frame = await record(hubState(), "create", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"], body: "export default function Draft() { return <main><h1>Draft preview</h1></main>; }" });
+  probes.add(frame.id);
+  await page.evaluate(() => { const k = "parachute.applets.selftest.v1"; localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)!), mode: "sealed" })); });
+  await page.goto("/applets");
+  await page.getByRole("button", { name: "Preview it first" }).click();
+  await stacked(page, "Frame preview");
+  await shot(page, "t1256-outbox-above-frame-preview");
+  // the keyboard up: the preview's line alone, as before
+  await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+  await expect(page.getByLabel("Waiting to send")).toBeHidden();
+  expect(Math.round((await page.getByLabel("Frame preview").boundingBox())!.height)).toBe(44);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--update-h").trim())).toBe("44px");
+});

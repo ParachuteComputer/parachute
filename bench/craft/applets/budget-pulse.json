@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "path": "Parachute/Applets/Budget Pulse",
+  "extension": "tsx",
+  "types": ["parachute/applet"],
+  "fields": {
+    "contract": 2,
+    "slug": "budget-pulse",
+    "name": "Budget Pulse",
+    "glyph": "◔",
+    "note": "am I on track this month: what's spent, against the budget and the pace, by category",
+    "needs": 25,
+    "access": [
+      {
+        "vault": "here",
+        "allow": [
+          { "path": "Budget/", "verbs": ["read", "create", "update"] }
+        ]
+      }
+    ],
+    "screens": [
+      { "id": "home", "name": "Budget Pulse" }
+    ],
+    "opens": [
+      { "type": "spend", "path": "Budget/Spends/" }
+    ]
+  }
+}

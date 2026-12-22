@@ -175,7 +175,7 @@ The host is an applet in a vault that is mine (usually the home applet), in its 
 - **The look.** The component gets the host's colours (each rewritten by the shell as `#rrggbb`), density and scheme,
   and the style tokens of the host's built-in look, by its name (never the theme note's own token values), and follows
   changes; its fonts are the app's built-in stacks, drawn in the local fonts sized to them: an embed's frame carries
-  none of the font files (about 310 KB a frame otherwise; src/kit/frameCss.ts). The theme record is free text an agent can write and
+  none of the font files (about 310 KB a frame otherwise, more under a Look with faces of its own; src/kit/frameCss.ts). The theme record is free text an agent can write and
   nothing on a card shows it, so only these few values cross; the bits left in fourteen colours are named and
   accepted.
 - **Its grant, per place.** The grant's subject is the place on the page: the host's vault and note and the embed's

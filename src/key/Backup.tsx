@@ -147,7 +147,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
         <button type="button" className="primary" disabled={!ever} onClick={() => { saved(); onDone?.(true); }}>I saved it</button>
         <button type="button" className="quiet-button" onClick={() => { hide(); onDone?.(false); }}>Later</button>
       </div>}
-      {fresh && <p className="quiet small">Later is in Settings, under Your key.</p>}
+      {fresh && <p className="quiet small">Later is in Settings → You → Your key.</p>}
       {!fresh && (onSaved || onClose) && <div className="row-buttons">
         {onSaved && <button type="button" className="primary" disabled={!ever} onClick={() => { saved(); onSaved(); }}>I saved it</button>}
         {onClose && <button type="button" className="quiet-button" onClick={() => { hide(); onClose(); }}>Done</button>}

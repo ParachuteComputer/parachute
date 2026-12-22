@@ -1,0 +1,27 @@
+{
+  "path": "Parachute/Applets/Habit rhythm",
+  "extension": "tsx",
+  "types": ["parachute/applet"],
+  "fields": {
+    "contract": 2,
+    "slug": "habit-rhythm",
+    "name": "Habit rhythm",
+    "glyph": "◷",
+    "note": "today's habits to tick, and how my habits and energy have gone over the weeks",
+    "needs": 25,
+    "access": [
+      {
+        "vault": "here",
+        "allow": [
+          { "path": "Rhythm/Habits/", "verbs": ["read", "create", "update"] },
+          { "path": "Rhythm/Energy/", "verbs": ["read", "create", "update"] }
+        ]
+      }
+    ],
+    "screens": [{ "id": "home", "name": "Habit rhythm" }],
+    "opens": [
+      { "type": "habit", "path": "Rhythm/Habits/" },
+      { "type": "energy", "path": "Rhythm/Energy/" }
+    ]
+  }
+}

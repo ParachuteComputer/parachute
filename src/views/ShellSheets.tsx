@@ -77,7 +77,7 @@ function RevealSheet({ r }: { r: Revealing }) {
         <h2>{r.name}'s key</h2>
         <p>Give it to {r.name} now: Parachute doesn't keep it and won't show it again. It reaches {r.vault} until {until}, or until you end it in Sharing.</p>
         <p className="reveal-secret" data-secret>{r.token}</p>
-        <p>Its address, with the key sent as a Bearer token:</p>
+        <p>Its address (use the key above as its access token):</p>
         <p className="reveal-secret">{r.address}</p>
         {said && <p role="status">{said}</p>}
         <div className="grant-actions">

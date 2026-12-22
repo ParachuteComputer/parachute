@@ -46,6 +46,7 @@ import { followMain } from "../vault/mainChoice";
 import { isMine } from "../vault/whose";
 import { homeVault, useFrameSource } from "./frameSource";
 import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
+import { readLooks, watchLooks } from "../theme/lookStore";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
@@ -159,7 +160,14 @@ function MainWatch() {
 function ThemeWatch() {
   useFrameSource(); // a change of home vault (Settings) is told there
   const home = homeVault(useVaults())?.key ?? null;
-  useEffect(() => { if (!home) return; void readTheme(); return watchTheme(); }, [home]);
+  useEffect(() => {
+    if (!home) return;
+    void readTheme();
+    void readLooks();
+    const stopTheme = watchTheme();
+    const stopLooks = watchLooks();
+    return () => { stopTheme(); stopLooks(); };
+  }, [home]);
   return null;
 }
 

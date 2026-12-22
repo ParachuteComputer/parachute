@@ -397,7 +397,9 @@ describe("motion (4 canonical timing tokens: instant, quick, state, sheet)", () 
 
   it("every frame gets the 4 canonical times + compat aliases, all 0 under reduce-motion, still, or Daylight", () => {
     const css = cssOf(tokensOf(DEFAULT_THEME, false));
-    for (const [k, v] of Object.entries(MOTION)) expect(css).toContain(`--${k}:${v};`);
+    // the three times and the out curve a theme's materials may set, read through `--m-*` with today's value as fallback
+    const themed: Record<string, string> = { "t-quick": "m-quick", "t-state": "m-state", "t-sheet": "m-sheet", "ease-out": "m-ease" };
+    for (const [k, v] of Object.entries(MOTION)) expect(css).toContain(themed[k] ? `--${k}:var(--${themed[k]}, ${v});` : `--${k}:${v};`);
     expect(css).toContain("--t-press:var(--t-quick);");
     expect(css).toContain("--t-page:var(--t-state);");
     expect(css).toContain(`@media (prefers-reduced-motion: reduce),(update: slow){:root{--t-instant:0ms;--t-quick:0ms;--t-state:0ms;--t-sheet:0ms;--t-step:0ms;--shift:0px;}}`);

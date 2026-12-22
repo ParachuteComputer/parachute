@@ -112,7 +112,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     await expect(connect.getByRole("button", { name: "Copied what to ask" })).toBeVisible();
     const ask = await page.evaluate(() => navigator.clipboard.readText());
     expect(ask).toBe("Make me an applet in my Parachute app that ");
-    await expect(connect.getByRole("region", { name: "Then ask it for an applet" })).toContainText("If your AI doesn't know how, give it this too: https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md");
+    await expect(connect.getByRole("region", { name: "Then ask it for an applet" })).toContainText("If your AI doesn't know how, give it this guide too: https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md");
 
     // Capture: Parachute's own (docs/design/PARACHUTE-SOURCE.md), no card, nothing written to add it; a line lands in
     // Inbox/ (applets run on a new device once its self-test has passed, as auth.setup waits for it)

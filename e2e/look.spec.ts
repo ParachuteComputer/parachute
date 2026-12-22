@@ -86,7 +86,11 @@ test("the base leaves the kit's parts alone: a pressable row wraps and stays squ
     expect(await row.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("0px");
     expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true); // nothing runs off
     expect(await frame(page).locator(".pa-tab").first().evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("0px");
-    expect(await frame(page).locator(".pa-finput").first().evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(34);
+    // the field is the kit's: its own 6px inset, not the base's 12px (the guard against the base reaching it); on a
+    // touch screen (this phone) the kit makes it exactly a 44px target (Kit v2.5's gate, parts.css), no more
+    const field = frame(page).locator(".pa-finput").first();
+    expect(await field.evaluate((el) => getComputedStyle(el).paddingLeft)).toBe("6px");
+    expect(await field.evaluate((el) => el.getBoundingClientRect().height)).toBe(44);
   } finally { await api(hubState(), "DELETE", `notes/${id}`); }
 });
 

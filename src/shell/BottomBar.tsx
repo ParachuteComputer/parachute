@@ -6,8 +6,15 @@
 // address, so an allowed applet starts. A long-press (or a right-click) on a place offers moving it, unpinning it, and
 // open on start. After the pins, an applet the person's AI just made, marked New (shell/newApplets.ts), until they pin it
 // or say Not now: a long-press on it offers both.
+// A frame of the person's that exports `Bar` draws the places instead, in a slot here (FrameHost.tsx BarHost): a sealed
+// iframe in the box the places take, told the places, their counts and the address. Applets, the Inbox and Settings stay
+// the shell's, beside it and outside it, marked `data-safe`. If it fails or goes silent, these places come back.
 import { useSheetBack } from "./nativeBack";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import BarSlot from "./BarSlot";
+import { useFrameBar } from "./frameSource";
+import { useBadgeOf } from "../services/signals";
+import type { BarState } from "../bridge/protocol";
 import { useHold } from "../ui/hold";
 import { Link, useLocation } from "react-router";
 import { itemKey, move, pinApplet, setStart, useSettings, type Found, type Pin, type Place } from "./homeSettings";
@@ -109,9 +116,19 @@ export default function BottomBar() {
   // what moves left and right, in order (a place of the app's own alone stays where it is, as before groups)
   const movable = bar.spots.flatMap((sp) => (sp.kind === "group" ? [`g${sp.index}`] : "href" in sp.entry ? [itemKey(sp.entry)] : []));
   const openGroup = opened ? bar.spots.find((x) => x.kind === "group" && x.index === opened.index) : undefined;
+  // a frame's own navigation (its `Bar`), told what these places would have shown
+  const { slot } = useFrameBar();
+  const badge = useBadgeOf();
+  const barState: BarState = { here: pathname, layout: wide ? "column" : "strip", places: [
+    ...bar.entries.map((e) => {
+      const f = faceOf(e), current = !!isHere(e);
+      return { href: f.href, name: f.name, glyph: f.glyph, count: "href" in e && !current ? badge(e.vault, e.noteId) : 0, current, ...("href" in e && bar.start?.href === e.href ? { home: true } : {}) };
+    }),
+    ...fresh.map((p) => ({ href: p.href, name: p.name, glyph: p.glyph, count: 0, current: here(p.href), fresh: true })),
+  ] };
   return (
     <>
-      <nav ref={nav} className={`home-bar${openGroup ? " home-bar-group-open" : ""}`} aria-label="Bar" onClickCapture={(e) => {
+      <nav ref={nav} className={`home-bar${openGroup ? " home-bar-group-open" : ""}${slot ? " home-bar-slotted" : ""}`} aria-label="Bar" onClickCapture={(e) => {
         const tab = (e.target as Element).closest(".home-bar-place");
         // a group's spot opens its panel, the bell its sheet: no place of their own to be at the top of
         if (!tab || tab.classList.contains("home-bar-groupspot") || tab.classList.contains("home-bar-inbox")) return;
@@ -125,7 +142,7 @@ export default function BottomBar() {
         if (tab.getAttribute("aria-current") === "page" && !(tab as HTMLElement).dataset.forApplet && !away && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
         fromTab();
       }}>
-        {bar.spots.map((sp, k) => (sp.kind === "one"
+        {slot ? <BarSlot key={slot.hash} hash={slot.hash} state={barState} /> : bar.spots.map((sp, k) => (sp.kind === "one"
           ? ("href" in sp.entry
             ? <Place key={sp.entry.href} item={item(sp.entry)} current={here(sp.entry.href)} onHold={() => setAsked(item(sp.entry as Pin))} />
             : <AppPlaceLink key={JSON.stringify(sp.entry)} place={sp.entry} notes={notes} pathname={pathname} onHold={() => { if (!bundle.live) setAskedApp(sp.entry as AppPlace); }} />)
@@ -139,10 +156,11 @@ export default function BottomBar() {
             : <GroupSpot key={`g${sp.index}`} group={sp.group} members={sp.members} here={isHere} open={opened?.index === sp.index} dimmed={!!openGroup && opened?.index !== sp.index} faceOf={faceOf}
                 onOpen={(el) => setOpened((o) => (o?.index === sp.index ? null : { index: sp.index, anchor: el }))}
                 onHold={() => setAskedGroup({ index: sp.index, first: k === 0, last: k === bar.spots.length - 1 })} />))}
-        {fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}
+        {!slot && fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}
         {/* Applets and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a frame of the
-            person's own says; held together at the edge, so a full bar scrolls under them */}
-        <span className="home-bar-held" style={{ "--held-n": bellShown ? 3 : 2 } as React.CSSProperties}>
+            person's own says; held together at the edge, so a full bar scrolls under them. Beside a frame's own
+            navigation they are drawn in the built-in look (data-safe), as the shell's */}
+        <span className="home-bar-held" data-safe={slot ? "" : undefined} style={{ "--held-n": bellShown ? 3 : 2 } as React.CSSProperties}>
           <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined} data-for-applet={inApplet || undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>

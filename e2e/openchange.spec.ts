@@ -12,7 +12,7 @@ const ready = (page: Page) => page.getByRole("status").filter({ hasText: "A new 
 /** Review the version waiting, then allow it. */
 async function review(page: Page) {
   await ready(page).getByRole("button", { name: "Review" }).click();
-  await expect(page.getByText("code changed since you allowed it")).toBeVisible();
+  await expect(page.getByText("was updated since you allowed it")).toBeVisible();
   await page.getByRole("button", { name: "Allow this version" }).click();
 }
 const code = (heading: string) => `<!doctype html>
@@ -45,7 +45,7 @@ test("the open applet follows a change to its code at once (a new version waits 
     await change(id, "First version", "Second version");
     await expect(ready(page)).toBeVisible({ timeout: 15_000 });
     await expect(frame(page).getByRole("heading", { name: "First version" })).toBeVisible();
-    await expect(page.getByText("code changed since you allowed it")).toHaveCount(0);
+    await expect(page.getByText("was updated since you allowed it")).toHaveCount(0);
     await review(page);
     await expect(frame(page).getByRole("heading", { name: "Second version" })).toBeVisible();
 

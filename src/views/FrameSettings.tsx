@@ -4,7 +4,7 @@
 // built-in one, and a newer built-in frame when one is on offer (never written over theirs without their tap).
 import { useState } from "react";
 import { useVaults } from "../vault/hooks";
-import { askAgain, useBuiltIn, homeVault, keepMine, makeThisMine, readFrameRecord, takeNewDefault, useFrameSource } from "../shell/frameSource";
+import { askAgain, retryBar, useBuiltIn, homeVault, keepMine, makeThisMine, readFrameRecord, takeNewDefault, useFrameBar, useFrameSource } from "../shell/frameSource";
 
 const WHY: Record<string, string> = {
   "no-home": "The built-in frame runs.",
@@ -21,6 +21,7 @@ const WHY: Record<string, string> = {
 export default function FrameSettings() {
   const vaults = useVaults();
   const fs = useFrameSource();
+  const bar = useFrameBar();
   const home = homeVault(vaults);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,10 +35,13 @@ export default function FrameSettings() {
       {!home && vaults.length > 0 && <p className="quiet">No main vault: none of your vaults is marked as yours.</p>}
       <p role="status" className="frame-status">{status}</p>
       {fs.choice.run === "built-in" && fs.choice.why === "failed" && fs.failedWhy && <p className="quiet">It said: <q data-untrusted="true">{fs.failedWhy}</q></p>}
+      {fs.choice.run === "built-in" && fs.choice.why === "bad" && fs.read?.state === "bad" && <p className="quiet">Why: <q data-untrusted="true">{fs.read.error}</q></p>}
+      {bar.failedWhy && <p className="quiet">Its navigation stopped, so the app's own bar is drawn. It said: <q data-untrusted="true">{bar.failedWhy}</q></p>}
       {home && fs.read?.state === "none" && (
         <button type="button" className="quiet-button" disabled={busy} onClick={act(makeThisMine)}>Make this mine</button>
       )}
       {found && fs.choice.run === "vault" && <button type="button" className="quiet-button" disabled={busy} onClick={() => useBuiltIn()}>Use the built-in frame</button>}
+      {bar.failedWhy && <button type="button" className="quiet-button" disabled={busy} onClick={() => retryBar()}>Try its navigation again</button>}
       {found && fs.choice.run === "built-in" && (fs.choice.why === "declined" || fs.choice.why === "failed") && (
         <button type="button" className="quiet-button" disabled={busy} onClick={act(async () => { askAgain(); await readFrameRecord(); })}>Look at my frame again</button>
       )}

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import OAuthCallback from "./OAuthCallback";
 import { saveVault } from "../vault/store";
 
-afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; vi.unstubAllGlobals(); });
 
 /** The app's routes around the return page, entered at it (`at`); where it is now is written out as `at:<path>`. */
 function Where() { return <p>at:{useLocation().pathname}</p>; }
@@ -67,6 +67,7 @@ describe("the sign-in's return page", () => {
     app("/oauth/callback?error=invalid_scope&state=s-cloud");
     const msg = (await screen.findByRole("alert")).textContent ?? "";
     expect(msg).toBe("Parachute Cloud opens a vault shared with you in the browser for now.");
+    expect(screen.getByRole("button", { name: "Open Parachute Cloud" })).toBeTruthy();
     cleanup();
 
     localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
@@ -77,6 +78,7 @@ describe("the sign-in's return page", () => {
     }));
     app("/oauth/callback?error=invalid_scope&state=s-box");
     expect((await screen.findByRole("alert")).textContent).toBe("Your Parachute stopped the sign-in. Nothing changed.");
+    expect(screen.queryByRole("button", { name: "Open Parachute Cloud" })).toBeNull();
     cleanup();
 
     // in a browser, the browser is already where it opens: no handoff words
@@ -89,5 +91,54 @@ describe("the sign-in's return page", () => {
     }));
     app("/oauth/callback?error=invalid_scope&state=s-web");
     expect((await screen.findByRole("alert")).textContent).toBe("Your Parachute stopped the sign-in. Nothing changed.");
+    expect(screen.queryByRole("button", { name: "Open Parachute Cloud" })).toBeNull();
+  });
+
+  it("offers an Open Parachute Cloud button when finishStep hands off to the browser in the installed app", async () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
+      step: "list", why: "signin", whose: "mine", how: "page",
+      issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
+      clientId: "parachute-app", codeVerifier: "v", state: "s-shared-cloud", redirectUri: "http://127.0.0.1:47219/oauth/callback", startedAt: Date.now(),
+    }));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/oauth/token")) {
+        return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", scope: "account:u1:vaults:*:read" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.endsWith("/account/mcp")) {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ vaults: [], shared: [{ name: "recipes", level: "read", may: "read" }] }) }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    app("/oauth/callback?code=c1&state=s-shared-cloud");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Open Parachute Cloud in your browser");
+    expect(screen.getByRole("button", { name: "Open Parachute Cloud" })).toBeTruthy();
+  });
+
+  it("offers an Open Parachute Cloud button when a signed-in Cloud account has no vault yet in the installed app", async () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
+      step: "list", why: "signin", whose: "mine", how: "page",
+      issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
+      clientId: "parachute-app", codeVerifier: "v", state: "s-empty-cloud", redirectUri: "http://127.0.0.1:47219/oauth/callback", startedAt: Date.now(),
+    }));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/oauth/token")) {
+        return new Response(JSON.stringify({ access_token: "tok", token_type: "Bearer", scope: "account:u1:vaults:*:read" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.endsWith("/account/mcp")) {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ vaults: [] }) }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    app("/oauth/callback?code=c1&state=s-empty-cloud");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Parachute Cloud's website");
+    expect(screen.getByRole("button", { name: "Open Parachute Cloud" })).toBeTruthy();
   });
 });

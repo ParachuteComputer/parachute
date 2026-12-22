@@ -121,6 +121,8 @@ export const FRAME_KIT = String.raw`(function () {
   // a note as the record words have it (its text the body, its data the fields)
   var asRecord = function (n) { if (!n || typeof n !== "object") return n; var r = {}; Object.keys(n).forEach(function (k) { r[k === "content" ? "body" : k === "metadata" ? "fields" : k] = n[k]; }); return r; };
   var readied = false;
+  // the Look's own faces sent since the document was made (the fonts event)
+  var lookFontsEl = null;
   // the person may take a while: a recording for as long as the person speaks and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
   // an Attachment's path is the hub's own, as listed (a stored name may hold a % or a #): sent as a link writes it, each
@@ -419,6 +421,14 @@ export const FRAME_KIT = String.raw`(function () {
     }
     if (m.event === "props") { applyProps(m.data); return; }
     if (m.event === "theme") { applyTheme(m.data); return; }
+    // the person's stylesheet (checked by the shell, in @layer parachute.theme): set again in its element, or emptied.
+    // Only a frame the shell gave one has the element (an applet's own screen); any other leaves this unheard
+    if (m.event === "sheet") { var sh = document.getElementById("pa-sheet"); if (sh && typeof m.data === "string" && sh.textContent !== m.data) sh.textContent = m.data; return; }
+    // the look's own faces beyond those the document was made with (applet/frame.tsx sendFonts): another Look's, or its
+    // chunk just loaded; "" when they are the document's again. In the kit's own element (never one of the applet's with
+    // the id), ahead of every style in the head, so a face the applet defines under the same name still wins (and the
+    // document's own faces over these: a family two Looks share is one module, theme/fonts/, so the same either way)
+    if (m.event === "fonts") { if (!lookFontsEl) { lookFontsEl = document.createElement("style"); lookFontsEl.id = "pa-look-fonts"; } if (!lookFontsEl.isConnected) document.head.insertBefore(lookFontsEl, document.head.querySelector("style")); if (typeof m.data === "string" && lookFontsEl.textContent !== m.data) lookFontsEl.textContent = m.data; return; }
     if (m.event === "open") { applyOpen(m.data); return; }
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)
@@ -1371,7 +1381,26 @@ export const FRAME_KIT = String.raw`(function () {
     if (status === "error") { stopped = true; if (okTimer) { clearTimeout(okTimer); okTimer = null; } }
     reports++;
     var stack = e && typeof e.stack === "string" ? e.stack.slice(0, 1024) : "";
-    try { post({ uni: 1, type: "applet-report", report: { status: status, phase: phase || null, message: status === "error" ? firstLine(e) : null, stack: status === "error" ? stack : null, viewport: { w: innerWidth || 0, h: innerHeight || 0 } } }); } catch (x) { /* nothing to say it with */ }
+    try { post({ uni: 1, type: "applet-report", report: { status: status, phase: phase || null, message: status === "error" ? firstLine(e) : null, stack: status === "error" ? stack : null, viewport: { w: innerWidth || 0, h: innerHeight || 0 }, layout: status === "ok" ? layoutNow() : null } }); } catch (x) { /* nothing to say it with */ }
+  }
+  // How the screen it drew is laid out (docs/WRITE-AN-APPLET.md "See it before you hand it over"), as numbers and yes/no
+  // only, never a word of it: whether it scrolls sideways, its content's height, how many surfaces deep it goes (a
+  // Card in a Card is 2), and whether its first screen has a focal part (a Lead, a Section, a StatGrid or a Figure).
+  function layoutNow() {
+    try {
+      var root = document.documentElement, body = document.body;
+      if (!root || !body || typeof document.querySelectorAll !== "function") return null;
+      var SURFACE = ".pa-card, .pa-lead, .pa-callout, .pa-figure:not(.pa-figure-plain)";
+      var surfaces = document.querySelectorAll(SURFACE), depth = 0;
+      for (var i = 0; i < surfaces.length && i < 500; i++) {
+        var d = 1, up = surfaces[i].parentElement;
+        while (up && d < 20) { if (up.matches && up.matches(SURFACE)) d++; up = up.parentElement; }
+        if (d > depth) depth = d;
+      }
+      var focal = false, first = document.querySelectorAll(".pa-lead, .pa-section, .pa-stat-grid, .pa-figure");
+      for (var j = 0; j < first.length && j < 200 && !focal; j++) { var r = first[j].getBoundingClientRect(); focal = r.height > 0 && r.top < (innerHeight || 0); }
+      return { sideways: Math.max(root.scrollWidth, body.scrollWidth) > (innerWidth || 0) + 1, height: Math.max(root.scrollHeight, body.scrollHeight), depth: depth, focal: focal };
+    } catch (x) { return null; }
   }
   function drewOk() { if (!okTimer && !stopped) okTimer = setTimeout(function () { okTimer = null; reportNow("ok"); }, 1500); }
   Object.defineProperty(window, "__parachuteReport", { value: function (phase, e) { reportNow("error", phase, e); } });

@@ -29,7 +29,7 @@ export default function EmptyVault({ v }: { v: FrameVault }) {
         { key: "connect", to: "/connect", title: "Connect your AI", meta: "Claude, ChatGPT or Gemini reads and writes here with you" },
         { key: "applets", to: "/applets", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more" },
       ]} />
-      <p className="quiet"><a href={GUIDE} rel="noreferrer noopener" onClick={(e) => { e.preventDefault(); void call("link.out", { url: GUIDE }); }}>Read the five-minute guide</a></p>
+      <p className="quiet"><a href={GUIDE} rel="noreferrer noopener" style={{ display: "inline-flex", alignItems: "center", minHeight: 44 }} onClick={(e) => { e.preventDefault(); void call("link.out", { url: GUIDE }); }}>Read the five-minute guide</a></p>
     </>
   );
 }

@@ -314,7 +314,7 @@ between runs. A wait file from before (wall-clock `until`) is read as at most th
 **Forgot your PIN?** (Settings, and the idle lock's cover in PIN mode; `pin_reset`, `src/key/PinReset.tsx`): the
 **recovery key** sets a new PIN. Rust takes it only when it is the secret of the key this device holds; nothing else
 is asked, and the device unlock can't do this, in either mode. "Another paired device" means reading the recovery key
-there (Settings → Back up, behind that device's own gate) and typing it here; there is no signed reset message yet. A
+there (Settings → You → Your key → Back up your key, behind that device's own gate) and typing it here; there is no signed reset message yet. A
 device with no key held can't reset a forgotten PIN: sign out and sign in again (said in the PR).
 
 ## Joining a network

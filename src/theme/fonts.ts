@@ -6,6 +6,9 @@
 // sheet serves every document: the shell's, the frame's and each applet's sealed frame, whose content policy allows
 // fonts only as `data:` (srcdoc.ts FRAME_CSP). Nothing is fetched.
 //
+// Each other bundled Look carries its own faces in a lazy chunk (fonts/<look>.ts, `loadLookFonts` below), loaded only
+// when it is drawn, previewed or shown in Settings → Look.
+//
 // The theme names them first in its stacks (theme.ts DEFAULT_THEME); a theme that names other fonts gets those. Before a
 // face is ready, the text is drawn in a local font sized to it ("… fallback", for the same letters only), so nothing
 // moves when it arrives.
@@ -13,14 +16,15 @@ import literata from "./fonts/literata-opsz.woff2?inline";
 import literataItalic from "./fonts/literata-italic.woff2?inline";
 import instrumentSans from "./fonts/instrument-sans.woff2?inline";
 import fraunces from "./fonts/fraunces.woff2?inline";
+import type { PaletteName } from "./derive";
+import { LATIN, face } from "./fonts/face";
+import { CARRIED_FAMILIES, RANGES, faceFamilyOf, faceStyleOf, faceWeightOf, isCarriedFamily, type MaterialFace } from "./materials";
 
-/** The letters the files hold (Latin, punctuation, € and ™): any other letter goes on down the stack. */
-const LATIN = "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
-const face = (family: string, src: string, weight: string, style: string) =>
-  `@font-face{font-family:"${family}";src:url(${src}) format("woff2");font-weight:${weight};font-style:${style};font-display:swap;unicode-range:${LATIN};}`;
+export { CARRIED_FAMILIES, isCarriedFamily };
 
 const NOTICE = "/* Literata: Copyright 2017 The Literata Project Authors. Instrument Sans: Copyright 2022 The Instrument Sans Project Authors. Fraunces: Copyright 2020 The Fraunces Project Authors. SIL Open Font License 1.1 (licenses/). */";
-/** Each family the app carries: its files (as data: URLs, the most of a frame's weight: about 310 KB together) and the
+/** Each family the app carries: its files (as data: URLs, about 310 KB together; a Look's own add up to about 290 KB
+ *  more, see `fontsFor`) and the
  *  local font sized to it (the docs site's numbers), for the moment before it is ready; on a device with none of those
  *  local fonts that face is simply skipped (its status "error"), and the next name in the stack is used. */
 const FAMILIES = [
@@ -41,11 +45,114 @@ export const FONTS_CSS = NOTICE + FAMILIES.map((f) => f.files).join("") + FAMILI
 export const namesFamily = (css: string, family: string) =>
   new RegExp(String.raw`(?:^|[\s,:])(["']?)${family.replace(/ /g, String.raw`\s+`)}\1\s*(?=[,;}!]|$)`, "i").test(css);
 
-/** The faces a frame carries: the files of each family the look's tokens name, only with `files` (an embed draws in the
- *  sized local fonts: each frame on a page would carry its own 310 KB otherwise), and every sized local font (a few
- *  hundred bytes, no files: a look changed to the app's faces while the frame runs draws in them until it opens again).
- *  A look that names none of the families (system fonts) carries none of their files. */
+/** The faces a frame carries: the files of each family the look's tokens name, carried ones and its Look's own (a carried
+ *  family a Look names only behind its own is carried too: up to about 600 KB of base64 a frame under Broadsheet), only
+ *  with `files` (an embed draws in the sized local fonts: each frame on a page would carry them all otherwise), and every
+ *  sized local font (a few hundred bytes, no files: a look changed to the app's carried faces while the frame runs draws
+ *  in them until it opens again; a Look's own faces come to it as a `fonts` event). A look that names none of the
+ *  families (system fonts) carries none of their files. */
 export function fontsFor(tokensCss: string, { files = true }: { files?: boolean } = {}): string {
   const named = files ? FAMILIES.filter((f) => namesFamily(tokensCss, f.family)) : [];
-  return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + FAMILIES.map((f) => f.fallback).join("");
+  return (named.length ? NOTICE + named.map((f) => f.files).join("") : "") + (files ? lookFacesFor(tokensCss) : "") + FAMILIES.map((f) => f.fallback).join("");
+}
+
+/** The faces of the loaded Look chunks whose families these tokens name (without tokens: every one loaded), each
+ *  family once (Source Serif 4 is Ink's and Gallery's). A chunk not loaded yet adds nothing: its Look's stacks draw in
+ *  the next font until it is. */
+export function lookFacesFor(tokensCss?: string): string {
+  const byFamily = new Map<string, string>();
+  for (const c of loadedChunks.values())
+    for (const s of c.slots) if (s.css && !byFamily.has(s.family) && (tokensCss === undefined || namesFamily(tokensCss, s.family))) byFamily.set(s.family, s.css);
+  return [...byFamily.values()].join("");
+}
+
+// ── Per-Look lazy font chunks (Fable §4.1) ──
+
+export type LookFontSlot = {
+  family: string;
+  role: "serif" | "sans" | "mono" | "display";
+  license: string;
+  status: "bundled";
+  /** The family's `@font-face` rules (data: URLs), its notice first; none for a carried core face (`FONTS_CSS`). */
+  css?: string;
+};
+
+export type LookFontChunk = {
+  look: PaletteName;
+  slots: readonly LookFontSlot[];
+  css: string;
+};
+
+const loadedChunks = new Map<PaletteName, LookFontChunk>();
+const pendingChunks = new Map<PaletteName, Promise<LookFontChunk>>();
+
+/** Dynamically load a single Look's font chunk on demand (never loads chunks for Looks that are not drawn or previewed). */
+export async function loadLookFonts(look: PaletteName): Promise<LookFontChunk> {
+  const hit = loadedChunks.get(look);
+  if (hit) return hit;
+  const inflight = pendingChunks.get(look);
+  if (inflight) return inflight;
+  const load = (async (): Promise<LookFontChunk> => {
+    let mod: { chunk: LookFontChunk };
+    try {
+      switch (look) {
+        case "ink": mod = await import("./fonts/ink"); break;
+        case "studio": mod = await import("./fonts/studio"); break;
+        case "gallery": mod = await import("./fonts/gallery"); break;
+        case "broadsheet": mod = await import("./fonts/broadsheet"); break;
+        case "paper":
+        default: mod = await import("./fonts/paper"); break;
+      }
+    } finally {
+      // a failed load is asked again next time, not kept as a failure
+      pendingChunks.delete(look);
+    }
+    loadedChunks.set(look, mod.chunk);
+    return mod.chunk;
+  })();
+  pendingChunks.set(look, load);
+  return load;
+}
+
+/** Which Looks have had their font chunks loaded in this session. */
+export const loadedLookFonts = (): PaletteName[] => [...loadedChunks.keys()];
+
+/** The CSS already loaded for a Look (empty until `loadLookFonts(look)` resolves, and always for Paper: its faces are
+ *  the carried ones). */
+export const lookFontsCss = (look: PaletteName): string => loadedChunks.get(look)?.css ?? "";
+
+/** Test-only helper to reset the loaded Look font chunk cache. */
+export function _resetLookFontsForTest() {
+  loadedChunks.clear();
+  pendingChunks.clear();
+}
+
+// ── Attached WOFF2 faces (`materials.faces`, Fable §3.2) ──
+
+/** WOFF2 file magic bytes: ASCII `wOF2` (0x77 0x4F 0x46 0x32), minimum header 44 bytes, max 400 KB. */
+export const FACE_MAX_BYTES = RANGES.faceBytesMax;
+export function isValidWoff2(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 44
+    && bytes.byteLength <= FACE_MAX_BYTES
+    && bytes[0] === 0x77 && bytes[1] === 0x4f && bytes[2] === 0x46 && bytes[3] === 0x32;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+/** Build a safe `@font-face` rule for a user-attached WOFF2 face as a `data:` URL.
+ *  Returns null if the family is invalid or spoofs any carried app face / CSS generic, or if the bytes are not a valid
+ *  WOFF2 within the 400 KB cap. */
+export function faceCssRule(raw: MaterialFace, bytes: Uint8Array): string | null {
+  const family = faceFamilyOf(raw.family);
+  if (!family || !isValidWoff2(bytes)) return null;
+  const weight = raw.weight !== undefined ? faceWeightOf(raw.weight) : "100 900";
+  const style = raw.style !== undefined ? faceStyleOf(raw.style) : "normal";
+  if (!weight || !style) return null;
+  const data = `data:font/woff2;base64,${bytesToBase64(bytes)}`;
+  return `@font-face{font-family:"${family}";src:url(${data}) format("woff2");font-weight:${weight};font-style:${style};font-display:swap;}`;
 }

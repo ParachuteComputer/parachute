@@ -74,7 +74,7 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
         {error && <p className="error" id="add-error" role="alert">{error}</p>}
         {refusal && <div className="error" role="alert">
           {refusal.code === "unknown_key" ? <>
-            <p>This Parachute doesn't know your key yet. Ask its owner to link it to your account; this is your key's public half:</p>
+            <p>This Parachute doesn't know your key yet. Ask its owner to link it to your account; this is your key's public half (safe to share):</p>
             {key && <Npub npub={key.npub} />}
           </> : refusal.code === "no_door" ? <p>This Parachute doesn't take a key to sign in. Use another way below.</p>
             : <p>{refusal.message}</p>}
@@ -84,7 +84,7 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
           <button className="secondary" type="button" disabled={busy} onClick={() => void go(input, false)}>Other ways to sign in</button>
         </> : <>
           <button className="primary" type="submit" disabled={busy || reading}>{busy ? "Opening your Parachute…" : reading ? "Reading your key…" : "Sign in"}</button>
-          {keysHere() && key === null && <p className="small"><Link to="/key">Sign in with your Nostr key instead</Link></p>}
+          {keysHere() && key === null && <p className="small"><Link to="/key">Sign in with a personal key instead</Link></p>}
         </>}
         {/* Parachute Cloud signs in by an emailed link, on its own page */}
         {/* (a Cloud account is the person's own unless they said otherwise: it asks nothing more) */}

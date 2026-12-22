@@ -3,9 +3,26 @@
 //   Look (paper | ink) × Appearance (light | dark | daylight) × Accent (preset or hex)
 //   × Corners (sharp | soft | round, 10px default) × Density (compact | regular | roomy).
 // Zero external dependencies; all color math is exact Björn Ottosson OKLab/OKLCH + sRGB gamut mapping.
+// Materials (materials.ts) take the place of a dial's value where a record gives one: corners, borders, shadows and
+// the title's weight here; the ground's image and texture after the colours are clamped (theme.ts deriveFromTheme).
+import type { Materials } from "./materials";
 
 export const LOOK_NAMES = ["paper", "ink"] as const;
 export type LookName = (typeof LOOK_NAMES)[number];
+
+/** The five palette families (Fable §4.1): Paper and Ink, plus Studio, Gallery and Broadsheet.
+ *  `look` in the record stays `paper` or `ink` (each family's nearer base, `PALETTE_NEARER`) so older apps
+ *  draw the nearer family and keep `palette` intact. */
+export const PALETTE_NAMES = ["paper", "ink", "studio", "gallery", "broadsheet"] as const;
+export type PaletteName = (typeof PALETTE_NAMES)[number];
+
+export const PALETTE_NEARER: Record<PaletteName, LookName> = {
+  paper: "paper",
+  ink: "ink",
+  studio: "ink",
+  gallery: "paper",
+  broadsheet: "paper",
+};
 
 export const APPEARANCES = ["light", "dark", "daylight"] as const;
 export type Appearance = (typeof APPEARANCES)[number];
@@ -35,6 +52,8 @@ export type Oklch = { l: number; c: number; h: number }; // l: 0..1, c: >=0, h: 
 
 export type DeriveInput = {
   look: LookName;
+  /** Optional palette family (`paper` | `ink` | `studio` | `gallery` | `broadsheet`): overrides `look`'s surface anchors when set. */
+  palette?: PaletteName;
   appearance: Appearance;
   /** Either one of the six AccentPresetKey names or a custom #rrggbb / #rgb hex color. */
   accent: AccentPresetKey | string;
@@ -44,6 +63,9 @@ export type DeriveInput = {
   daylight?: boolean;
   /** Internal/testing switch (default true). Disabling proves contrast clamping is what guarantees WCAG AA. */
   clamp?: boolean;
+  /** Values held to their grammars (materials.ts `materialsOf`): each wins over the dial it refines. Daylight keeps
+   *  the shape and type ones (corners, title weight) and draws its own borders and no shadows. */
+  materials?: Materials | null;
 };
 
 export type DensityScale = {
@@ -144,6 +166,9 @@ export type DerivedTheme = {
   shadowSegment: string;
   titleWeight: string;
   measure: string;
+  /** The page's ground image (a clamped gradient) and texture, as CSS images: `none` unless materials give one. */
+  groundImage: string;
+  texture: string;
   daylight: boolean;
 };
 
@@ -412,6 +437,19 @@ export function hexContrast(a: string, b: string): number {
   return contrastOver(pa, pb.rgb);
 }
 
+/** A texture named with no strength is drawn at this, and none stronger than the most (materials.ts re-exports the
+ *  one and ranges by the other; they live here, where the inks are clamped for them). */
+export const TEXTURE_STRENGTH = 0.05;
+export const TEXTURE_MAX = 0.12;
+
+/** Where a texture is drawn on the ground, the colour under its strongest mark, taken as black (white on a dark
+ *  ground) at the texture's strength: text on the ground is clamped to read there too. Null with no texture. */
+export function markedGround(m: Materials | null | undefined, ground: Rgb, groundIsDark: boolean): Rgb | null {
+  if (!m?.texture || m.texture === "none") return null;
+  const a = Math.min(TEXTURE_MAX, Math.max(0, m.textureStrength ?? TEXTURE_STRENGTH));
+  return a ? compositeOver(groundIsDark ? { r: 1, g: 1, b: 1 } : { r: 0, g: 0, b: 0 }, a, ground) : null;
+}
+
 export function compositeOver(fg: Rgb, alpha: number, bg: Rgb): Rgb {
   const a = clamp01(alpha);
   return quantizeRgb({
@@ -519,7 +557,7 @@ type LookPaletteSeed = {
   muted: Oklch;
   subtle: Oklch;
 };
-const LOOK_SEEDS: Record<LookName, { light: LookPaletteSeed; dark: LookPaletteSeed }> = {
+const LOOK_SEEDS: Record<PaletteName, { light: LookPaletteSeed; dark: LookPaletteSeed }> = {
   paper: {
     light: {
       ground:        { l: 0.955, c: 0.012, h: 82 },
@@ -564,7 +602,88 @@ const LOOK_SEEDS: Record<LookName, { light: LookPaletteSeed; dark: LookPaletteSe
       subtle:        { l: 0.635, c: 0.010, h: 255 },
     },
   },
+  // Studio: crisp architectural drafting table — neutral cool-steel ground, deep charcoal dark
+  studio: {
+    light: {
+      ground:        { l: 0.968, c: 0.003, h: 240 },
+      surface:       { l: 0.998, c: 0.001, h: 240 },
+      surfaceRaised: { l: 1.000, c: 0.000, h: 240 },
+      fill:          { l: 0.935, c: 0.004, h: 240 },
+      track:         { l: 0.918, c: 0.005, h: 240 },
+      ink:           { l: 0.185, c: 0.010, h: 245 },
+      muted:         { l: 0.440, c: 0.011, h: 245 },
+      subtle:        { l: 0.535, c: 0.010, h: 245 },
+    },
+    dark: {
+      ground:        { l: 0.130, c: 0.007, h: 248 },
+      surface:       { l: 0.190, c: 0.009, h: 248 },
+      surfaceRaised: { l: 0.240, c: 0.010, h: 248 },
+      fill:          { l: 0.225, c: 0.009, h: 248 },
+      track:         { l: 0.105, c: 0.006, h: 248 },
+      ink:           { l: 0.945, c: 0.006, h: 240 },
+      muted:         { l: 0.760, c: 0.010, h: 245 },
+      subtle:        { l: 0.640, c: 0.010, h: 245 },
+    },
+  },
+  // Gallery: soft white cards afloat on pale grey, matte museum graphite in dark
+  gallery: {
+    light: {
+      ground:        { l: 0.942, c: 0.004, h: 95 },
+      surface:       { l: 0.998, c: 0.001, h: 95 },
+      surfaceRaised: { l: 1.000, c: 0.000, h: 95 },
+      fill:          { l: 0.910, c: 0.005, h: 95 },
+      track:         { l: 0.898, c: 0.005, h: 95 },
+      ink:           { l: 0.215, c: 0.008, h: 90 },
+      muted:         { l: 0.445, c: 0.009, h: 90 },
+      subtle:        { l: 0.540, c: 0.008, h: 90 },
+    },
+    dark: {
+      ground:        { l: 0.155, c: 0.004, h: 90 },
+      surface:       { l: 0.222, c: 0.005, h: 90 },
+      surfaceRaised: { l: 0.272, c: 0.006, h: 90 },
+      fill:          { l: 0.250, c: 0.005, h: 90 },
+      track:         { l: 0.125, c: 0.004, h: 90 },
+      ink:           { l: 0.940, c: 0.005, h: 90 },
+      muted:         { l: 0.755, c: 0.007, h: 90 },
+      subtle:        { l: 0.645, c: 0.007, h: 90 },
+    },
+  },
+  // Broadsheet: printed newsprint page — warm ivory ground, crisp ink, letterpress black in dark
+  broadsheet: {
+    light: {
+      ground:        { l: 0.962, c: 0.014, h: 88 },
+      surface:       { l: 0.986, c: 0.009, h: 88 },
+      surfaceRaised: { l: 0.996, c: 0.005, h: 88 },
+      fill:          { l: 0.928, c: 0.015, h: 86 },
+      track:         { l: 0.916, c: 0.015, h: 86 },
+      ink:           { l: 0.195, c: 0.012, h: 55 },
+      muted:         { l: 0.435, c: 0.014, h: 64 },
+      subtle:        { l: 0.530, c: 0.013, h: 66 },
+    },
+    dark: {
+      ground:        { l: 0.132, c: 0.006, h: 60 },
+      surface:       { l: 0.188, c: 0.007, h: 62 },
+      surfaceRaised: { l: 0.236, c: 0.008, h: 62 },
+      fill:          { l: 0.222, c: 0.008, h: 62 },
+      track:         { l: 0.108, c: 0.005, h: 60 },
+      ink:           { l: 0.942, c: 0.011, h: 85 },
+      muted:         { l: 0.755, c: 0.012, h: 78 },
+      subtle:        { l: 0.640, c: 0.011, h: 74 },
+    },
+  },
 };
+
+/** A dial's corners with a record's own laid over them: a control's corner moves the segmented control's with it. */
+function cornersWith(base: CornerScale, r?: Materials["radius"]): CornerScale {
+  if (!r) return base;
+  const control = r.control === "pill" ? "999px" : r.control ?? base.control;
+  const out: CornerScale = { ...base, control, input: r.input ?? base.input, card: r.card ?? base.card };
+  if (r.control) {
+    out.segOuter = control;
+    out.segInner = control === "999px" ? "999px" : `${Number(Math.max(0, parseFloat(control) - 3).toFixed(2))}px`;
+  }
+  return out;
+}
 
 export function resolveAccent(accent: AccentPresetKey | string): { hex: string; preset: AccentPresetKey | null } {
   if (Object.hasOwn(ACCENT_PRESETS, accent)) {
@@ -594,8 +713,10 @@ export function derive(input: DeriveInput): DerivedTheme {
   const clamp = input.clamp !== false;
   const resolved = resolveAccent(input.accent);
 
-  const corners = CORNER_SCALES[cornersKey];
+  const m = input.materials ?? null;
+  const corners = cornersWith(CORNER_SCALES[cornersKey], m?.radius);
   const density = DENSITY_SCALES[densityKey];
+  const titleWeight = m?.type?.titleWeight !== undefined ? String(m.type.titleWeight) : "500";
 
   // Daylight e-paper mode: collapses tonal fills to crisp 2px ink rules, high-contrast black-on-white inversion, 0ms motion.
   // Handled entirely in `derive()` so zero per-component Daylight CSS hacks are required.
@@ -679,14 +800,17 @@ export function derive(input: DeriveInput): DerivedTheme {
       shadowCard: "none",
       shadowSheet: "none",
       shadowSegment: "none",
-      titleWeight: "500",
+      titleWeight,
       measure: "760px",
+      groundImage: "none",
+      texture: "none",
       daylight: true,
     };
   }
 
   const isDark = appearance === "dark";
-  const seed = LOOK_SEEDS[look][isDark ? "dark" : "light"];
+  const palette: PaletteName = input.palette && (PALETTE_NAMES as readonly string[]).includes(input.palette) ? input.palette : look;
+  const seed = LOOK_SEEDS[palette][isDark ? "dark" : "light"];
   const dir: "darker" | "lighter" = isDark ? "lighter" : "darker";
 
   const groundRgb = oklchToRgb(seed.ground);
@@ -694,8 +818,10 @@ export function derive(input: DeriveInput): DerivedTheme {
   const surfaceRaisedRgb = oklchToRgb(seed.surfaceRaised);
   const fillRgb = oklchToRgb(seed.fill);
   const trackRgb = oklchToRgb(seed.track);
-  const surfacePair = [groundRgb, surfaceRgb];
-  const allSurfaces = [groundRgb, surfaceRgb, surfaceRaisedRgb, fillRgb, trackRgb];
+  // a texture's marks are ground too: what reads on the ground reads where one falls
+  const marked = markedGround(m, groundRgb, isDark);
+  const surfacePair = marked ? [groundRgb, surfaceRgb, marked] : [groundRgb, surfaceRgb];
+  const allSurfaces = [...surfacePair, surfaceRaisedRgb, fillRgb, trackRgb];
 
   const inkRgb = clamp
     ? clampOklchContrast(seed.ink, allSurfaces, 4.5, dir)
@@ -900,19 +1026,21 @@ export function derive(input: DeriveInput): DerivedTheme {
     surfaces,
     corners,
     density,
-    borderWidth: "1px",
-    dividerWidth: "1px",
-    shadowCard: isDark
+    borderWidth: m?.border ?? "1px",
+    dividerWidth: m?.border ?? "1px",
+    shadowCard: m?.shadow?.card ?? (isDark
       ? "inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.40), 0 8px 24px -12px rgb(0 0 0 / 0.60)"
-      : "0 1px 2px rgb(20 16 12 / 0.05), 0 6px 18px -10px rgb(20 16 12 / 0.12)",
-    shadowSheet: isDark
+      : "0 1px 2px rgb(20 16 12 / 0.05), 0 6px 18px -10px rgb(20 16 12 / 0.12)"),
+    shadowSheet: m?.shadow?.sheet ?? (isDark
       ? "0 -1px 0 rgb(255 255 255 / 0.10), 0 -16px 40px -24px rgb(0 0 0 / 0.72)"
-      : "0 -1px 0 rgb(20 16 12 / 0.08), 0 -16px 40px -24px rgb(20 16 12 / 0.30)",
-    shadowSegment: isDark
+      : "0 -1px 0 rgb(20 16 12 / 0.08), 0 -16px 40px -24px rgb(20 16 12 / 0.30)"),
+    shadowSegment: m?.shadow?.seg ?? (isDark
       ? "inset 0 1px 0 rgb(255 255 255 / 0.10), 0 1px 3px rgb(0 0 0 / 0.50)"
-      : "0 1px 2px rgb(20 16 12 / 0.08), inset 0 0 0 1px rgb(20 16 12 / 0.06)",
-    titleWeight: "500",
+      : "0 1px 2px rgb(20 16 12 / 0.08), inset 0 0 0 1px rgb(20 16 12 / 0.06)"),
+    titleWeight,
     measure: "760px",
+    groundImage: "none",
+    texture: "none",
     daylight: false,
   };
 }

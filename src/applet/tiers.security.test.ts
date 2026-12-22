@@ -2,6 +2,7 @@
 // Closes Hole 1 (sealed applets requesting/reading Parachute/ or Applets/ or Components/)
 // and Hole 2 (sealed applets requesting folder-wide Settings/ or Parachute/Settings/, or another applet's settings).
 import { describe, expect, it } from "vitest";
+import { classifyPath } from "./tiers";
 import { parseManifest } from "./manifest";
 import { RECIPES } from "./fixtures";
 import { createRouter } from "./router";
@@ -39,6 +40,10 @@ describe("Hole 1 & Hole 2 — manifest.ts refuses Tier 0, Tier 1, Tier 2, folder
     "Parachute/From/",
     "Parachute/Receipts/",
     "Parachute/Theme/",
+    "Parachute/Looks/",
+    "parachute/looks/",
+    "Parachute/Looks/Studio",
+    "Parachute/Looks/Previous",
     "Parachute/Settings",
     "Parachute/Theme",
     "Parachute/Keys",
@@ -89,6 +94,7 @@ describe("Hole 1 & Hole 2 — modules/vault.ts blocks Tier 0/1/2 reads & writes 
     { id: "t2s", path: "Parachute/Settings", content: "shell settings", tags: ["parachute-settings"], updatedAt: "2026-12-01" },
     { id: "t2b", path: "Parachute/Bundles/start", content: "bundle", tags: ["parachute-bundle"], updatedAt: "2026-12-01" },
     { id: "t2t", path: "Parachute/Theme", content: "theme", tags: ["parachute-theme"], updatedAt: "2026-12-01" },
+    { id: "t2lk", path: "Parachute/Looks/Studio", content: "look", tags: ["parachute-look"], updatedAt: "2026-12-01" },
     { id: "t2a", path: "Parachute/Applets/Vault", content: "code", tags: ["applet"], updatedAt: "2026-12-01" },
     { id: "t2la", path: "Applets/Vault", content: "legacy code", tags: ["applet"], updatedAt: "2026-12-01" },
     { id: "t2c", path: "Parachute/Components/Events", content: "comp", tags: ["component"], updatedAt: "2026-12-01" },
@@ -127,7 +133,7 @@ describe("Hole 1 & Hole 2 — modules/vault.ts blocks Tier 0/1/2 reads & writes 
     };
     const { fetch } = setupVault(forcedWide);
 
-    for (const id of ["t0", "t1a", "t1b", "t1c", "t1d", "t2s", "t2b", "t2t", "t2a", "t2la", "t2c", "t2lc"]) {
+    for (const id of ["t0", "t1a", "t1b", "t1c", "t1d", "t2s", "t2b", "t2t", "t2lk", "t2a", "t2la", "t2c", "t2lc"]) {
       expect((await fetch("GET", `/api/notes/${id}`)).status, `GET /api/notes/${id}`).toBe(404);
     }
 
@@ -135,12 +141,12 @@ describe("Hole 1 & Hole 2 — modules/vault.ts blocks Tier 0/1/2 reads & writes 
     const ids = listed.map((n) => n.id);
     expect(ids).toContain("r1");
     expect(ids).toContain("own");
-    for (const blocked of ["t0", "t1a", "t1b", "t1c", "t1d", "t2s", "t2b", "t2t", "t2a", "t2la", "t2c", "t2lc"]) {
+    for (const blocked of ["t0", "t1a", "t1b", "t1c", "t1d", "t2s", "t2b", "t2t", "t2lk", "t2a", "t2la", "t2c", "t2lc"]) {
       expect(ids, `list must exclude ${blocked}`).not.toContain(blocked);
     }
 
     const searched = JSON.parse((await fetch("GET", "/api/notes?search=x")).body) as { id: string }[];
-    for (const blocked of ["t0", "t1a", "t1b", "t1c", "t1d", "t2s", "t2b", "t2t", "t2a", "t2la", "t2c", "t2lc"]) {
+    for (const blocked of ["t0", "t1a", "t1b", "t1c", "t1d", "t2s", "t2b", "t2t", "t2lk", "t2a", "t2la", "t2c", "t2lc"]) {
       expect(searched.map((n) => n.id), `search must exclude ${blocked}`).not.toContain(blocked);
     }
   });
@@ -264,6 +270,9 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
       "Parachute/Settings",
       "Parachute/Settings/Capture",
       "Parachute/Theme",
+      "Parachute/Looks/",
+      "Parachute/Looks/Studio",
+      "Parachute/Looks/Previous",
       "Parachute/Bundles/start",
       "Parachute/Apps/start",
       "Parachute/Frame",
@@ -278,5 +287,12 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
     }
     await expect(call("create", { vault: "home", bytes: enc({ path: "Settings/Capture", body: "# Capture" }) })).resolves.toBeTruthy();
     await expect(call("create", { vault: "home", bytes: enc({ path: "Parachute/Settings/Capture", body: "# Capture" }) })).rejects.toMatchObject({ code: "bad_params" });
+    await expect(call("create", { vault: "home", bytes: enc({ path: "Parachute/Looks/Studio", body: "" }) })).rejects.toMatchObject({ code: "bad_params" });
+  });
+
+  it("classifyPath keeps Parachute/Looks/ and every saved look under it strictly in Tier 2 (T-1256 Slice 3)", () => {
+    for (const p of ["Parachute/Looks", "Parachute/Looks/", "Parachute/Looks/Studio", "Parachute/Looks/Previous", "parachute/looks/Midnight.md"]) {
+      expect(classifyPath(p), p).toEqual({ tier: 2, kind: "shell" });
+    }
   });
 });

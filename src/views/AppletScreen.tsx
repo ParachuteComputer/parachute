@@ -1406,8 +1406,8 @@ export default function AppletScreen() {
   if (mode === "closed" && !asOfficial && loaded.state === "loading") return shell(<p className="quiet" role="status">Opening…</p>);
   // closed while the self-test is still deciding (its facts unread at a start, a run about to start or running): it
   // opens by itself once the check passes, as the gate opens (T-590: it read "off" for those seconds after each update)
-  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
-  if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status">
+  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card selftest" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
+  if (mode === "closed" && !asOfficial) return shell(<div className="card selftest" role="status">
     <p>Applets are off on this device: {selfTest.last ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "the self-test couldn't run"}.</p>
     <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
     {plainNote}</div>);
@@ -1649,7 +1649,7 @@ export default function AppletScreen() {
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}

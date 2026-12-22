@@ -1,31 +1,40 @@
-# The Parachute PIN, made whole: its own sheet, dots and keypad, Lock now (T-765 Phase 2)
+# Deep customization, merged and checked (T-1256, with the friends-beta polish)
 
-**What is judged:** that setting a PIN is a guided two-step sheet that starts on **Numbers only** (dots and a 0–9
-keypad; a numeric keyboard where a keyboard shows) with **Letters & numbers** one tap away; that every later PIN screen
-opens the keyboard that fits the PIN kept; that under the PIN, Security says what asks for it now and whether Lock after
-is Off, beside Lock now; and that Lock now shows the lock screen at once. Look at: the Numbers only / Letters & numbers
-choice, the "Asks for this PIN" box, and each screen in Light, Dark and Daylight.
+**What is judged:** that the five slices of deep customization (Kit v2.5 craft, Materials and the safety switch, five
+Looks with Preview · Keep, a theme's own stylesheet, your own frame and its Bar) and the friends-beta fixes work
+together on one branch, and that the four decisions left are clear. Look at: the Daylight row and guide link, the
+charts and boards drawn from the kit alone, the Preview · Keep line, the stylesheet absent in Daylight, the hostile Bar
+inside its box, and the closing list of decisions.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core> E2E_PORT=4637 SHOTS=walkthrough/t765-phase2 npx playwright test
-e2e/levels.spec.ts e2e/approvalqueue.spec.ts --project=phone`. It starts a throwaway hub and the web build with a test
-signer that follows the same rules as the app's Rust side. Screens are 390 px wide, each as `-light`, `-dark` and
-`-daylight`. On a device: Settings → This device → Security.
+**Watch it:** a 114-second narrated film, 1920×1080, built from the real Chromium screenshots below. It isn't in git.
+To make it again (the TTS server on `127.0.0.1:8890`, nothing else on the network):
 
-1. **Security, before a PIN** (`01-security-no-pin-*.png`). *"Security says plainly what it does. Each choice is a
-   label, one line on what it means now, and the options in full width. At the foot: Parachute PIN, Not set, and Set a
-   PIN."*
-2. **Set a PIN** (`02-set-pin-step1-*.png`, `03-set-pin-step2-mismatch-*.png`). *"Set a PIN opens a sheet on Numbers only,
-   with its own keypad; Letters & numbers is one tap if I'd rather a passphrase. Six dots fill as I tap; at six it says I can go on or keep adding. Next, then the same again. A slip says
-   'Those didn't match' and clears, so I just type it again."* (From Confirm with → Parachute PIN, the same sheet is titled
-   "Set a Parachute PIN", says the PIN replaces the screen lock here, and switches to it on Save.)
-3. **The PIN in charge** (`04-security-pin-on-*.png`, `04b-security-pin-row-*.png`). *"Confirm with now says
-   Parachute PIN. Approving code says Always Parachute PIN, as a line, not a lone button. Lock now sits under Lock
-   after. The PIN row says it's set, and what asks for it now: approval cards, applet code, the lock, my key. If Lock after
-   is Off, it says so, so I know why nothing locked; Lock now tries the PIN at once."*
-4. **Any gate asks on the same sheet** (`05-pin-sheet-*.png`; over an agent's cards, `03-approval-asks-pin.png`).
-   *"Turning the lock off is less careful, so the PIN sheet says exactly that, and asks. The screen behind it, bar and
-   all, is dimmed."*
-5. **The lock screen** (`06-idle-lock-*.png`, `07-forgot-pin-*.png`). *"Lock now: Parachute is locked. A wrong PIN says
-   so under the dots, and the dots clear. Forgot your PIN takes the recovery key; this device's own unlock can't."*
-6. **Wrong tries.** *"Five wrong PINs, then a minute's wait, doubling each time after. Restarting the app or setting the
-   clock back doesn't shorten it."* (Rust tests; no screen.)
+```sh
+node scripts/walkthrough-t1256-video/slides.mjs "$PWD" "${TMPDIR:-/tmp}/t1256v/slides"
+python3 scripts/walkthrough-t1256-video/speak.py "${TMPDIR:-/tmp}/t1256v"
+python3 scripts/walkthrough-t1256-video/assemble.py "${TMPDIR:-/tmp}/t1256v" "${TMPDIR:-/tmp}/t1256-complete-walkthrough.mp4"
+```
+
+1. **The beta fixes** (`walkthrough/friends-beta-p0/01-vault-selected-daylight.png`, `03-empty-vault-guide-link.png`).
+   *"In Daylight, the open note's row is now black with white words; before, it vanished. In an empty vault, the guide
+   link is a full-size tap."*
+2. **Kit v2.5 craft** (`walkthrough/t1256-craft-v25/01-morning-dashboard-light.png`, `04-budget-pulse-daylight.png`,
+   `05-project-board-dark.png`, `03-habit-rhythm-light.png`). *"Five test applets, built from the kit's new parts alone,
+   pass every check and save for real."*
+3. **Materials and five Looks** (`walkthrough/t1256-slice2/04-materials-in-the-shell.png`, `02-built-in-look-here.png`;
+   `walkthrough/t1256-slice3/01-five-looks.png`, `02-previewing-studio.png`, `04-previous-under-yours.png`). *"Depth
+   and texture for a theme; Settings always in Parachute's own look; a tap previews a Look, Keep makes it yours."*
+4. **A theme's own stylesheet** (`walkthrough/t1256-slice4/01-your-look-has-changed.png`,
+   `02-previewing-the-stylesheet.png`, `05-daylight-not-sent.png`). *"It runs only after Preview and Keep on this
+   device, reaches applets only, and Daylight never gets it."*
+5. **Your own frame and Bar** (`walkthrough/t1256-slice5/01-card.png`, `02-phone-bar.png`, `03-stalled-back.png`,
+   `04-wide-column.png`). *"The card says it in bold; a hostile Bar keeps to its box; stalled, the app's own places come
+   back."*
+6. **Four decisions.** *"Do frames get the navigation Bar at all? Can the Looks ship their own fonts, about 1 MB? Is one
+   Keep per device enough for a stylesheet, or should it ask for unlock? May a stylesheet hide or relabel an applet's
+   controls?"*
+
+Each slice's own walkthrough, with how to make its screenshots: Kit v2.5 craft in [walkthrough/T-1256.md](walkthrough/T-1256.md),
+then [Slice 2](walkthrough/T-1256-slice2.md), [Slice 3](walkthrough/T-1256-slice3.md),
+[Slice 4](walkthrough/T-1256-slice4.md), [Slice 5](walkthrough/T-1256-slice5.md), and the
+[friends-beta fixes](walkthrough/friends-beta-p0/WALKTHROUGH.md).

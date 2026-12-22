@@ -71,7 +71,7 @@ with no base (written on the device's own create) is laid on the version that cr
 
 ## What the person sees
 
-`src/shell/Outbox.tsx`. One quiet line above the bar while anything waits ("2 waiting to send", "1 needs you"), counting
+`src/shell/Outbox.tsx`. One quiet line above the bar (above any other line there) while anything waits ("2 waiting to send", "1 needs you"), counting
 what the person made (`userWaiting`): a file or a change waiting on its note's own create is folded into it, two changes to
 one note count once, and the app's own bookkeeping (follow-ups, `Parachute/` settings) isn't counted or listed; its
 sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; an offline copy with both to open, what a vault refused: Save as plain note,

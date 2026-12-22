@@ -49,7 +49,7 @@ test("a change to the frame (one MCP update) shows the card again; the version a
   await mcp(hubState(), "update-note", { id: rec.id, content: changed, if_updated_at: rec.updatedAt });
   await page.goto("/applets");
   const card = page.getByRole("region", { name: /frame asks to run/ });
-  await expect(card).toContainText("Its code changed since you allowed it");
+  await expect(card).toContainText("It was updated since you allowed it");
   await expect(card).toContainText("Can read all your vaults.");
   await expect(frameEl(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Use this version" }).click();
@@ -289,4 +289,37 @@ test("a frame from the vault: Can read all your vaults, and on a device with the
   expect(await page.evaluate(() => (window as unknown as { __parachuteE2EApprovals?: string[] }).__parachuteE2EApprovals)).toEqual(["Your frame", "Your frame"]);
   const [frameRec] = await frameNotes();
   await expect.poll(async () => ((await api(hubState(), "GET", "notes?path_prefix=Parachute/Approvals/&include_metadata=true")) as { path: string }[]).map((n) => n.path.split("/").at(-1))).toContain(frameRec.id);
+});
+
+test("sealed frame preview banner keeps full height and stays visible with the keyboard up", async ({ page }) => {
+  await write('export default function Draft() { return <main><h1>Draft preview</h1></main>; }');
+  await page.goto("/applets");
+  await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
+  // Preview runs unapproved code, so it is offered only where frames run sealed (FrameCard): a browser with WebRTC
+  // passes its self-test as approved code only, and there the card has no Preview
+  const stored = await page.evaluate(() => localStorage.getItem("parachute.applets.selftest.v1"));
+  expect(stored).not.toBeNull();
+  if (JSON.parse(stored!).mode === "approved-code") await expect(page.getByRole("button", { name: "Preview it first" })).toHaveCount(0);
+  // a webview whose self-test passed sealed (the stored pass still fits this build, so it isn't run again)
+  await page.evaluate((raw) => localStorage.setItem("parachute.applets.selftest.v1", JSON.stringify({ ...JSON.parse(raw), mode: "sealed" })), stored!);
+  await page.reload();
+  await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Preview it first" }).click();
+  const line = page.getByLabel("Frame preview");
+  const back = line.getByRole("button", { name: "Back to its card" });
+  await expect(line).toBeVisible();
+  await expect(back).toBeVisible();
+  const lineBox = await line.boundingBox();
+  const backBox = await back.boundingBox();
+  expect(lineBox && lineBox.height).toBeGreaterThanOrEqual(30);
+  expect(backBox && backBox.height).toBeGreaterThanOrEqual(20);
+  // stays visible and non-zero height even when the soft keyboard is up
+  await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+  await expect(line).toBeVisible();
+  const kbBox = await line.boundingBox();
+  expect(kbBox && kbBox.height).toBeGreaterThanOrEqual(30);
+  await back.click();
+  await expect(page.getByRole("region", { name: /frame asks to run/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.classList.contains("frame-preview-showing"))).toBe(false);
 });

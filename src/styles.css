@@ -3,18 +3,24 @@
    a place once at the top. Controls use calm 10px default radius (--radius-control / --radius-input); pills
    (--radius-pill) are reserved for chips and toasts. Daylight collapses tonal fills via derived tokens alone — zero
    per-component Daylight CSS overrides. */
-@layer parachute.base, parachute.parts, parachute.app;
+@layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 @layer parachute.base {
 :root { --bar-h: 58px; --update-h: 0px; --foot-h: calc(var(--bar-h) + var(--update-h)); }
-/* the line above the bar (an update offered, a recording going: shell/FootLine.tsx). The update's steps aside while one
-   types; a recording's stays. The body pads by it under the screen's bottom inset, so a screen's own foot room is only
-   the bar's (--bar-h); what's fixed or sticky to the screen's foot sits above both (--foot-h) (T-683) */
-:root.update-showing:not(.keyboard-up), :root.outbox-showing:not(.keyboard-up), :root.recording-showing, :root.playing-showing:not(.keyboard-up) { --update-h: 44px; }
-/* what waits to be sent, stacked above another line (shell/Outbox.tsx): the foot keeps room for both */
-:root.outbox-stacked:not(.keyboard-up) { --update-h: 88px; }
+/* the line above the bar (an update offered, a recording going: shell/FootLine.tsx, or a frame previewed:
+   shell/FrameArea.tsx). The update's steps aside while one types; a recording's and a frame preview's stay. The body
+   pads by it under the screen's bottom inset, so a screen's own foot room is only the bar's (--bar-h); what's fixed
+   or sticky to the screen's foot sits above both (--foot-h) (T-683) */
+:root.update-showing:not(.keyboard-up), :root.outbox-showing:not(.keyboard-up), :root.recording-showing, :root.playing-showing:not(.keyboard-up), :root.frame-preview-showing { --update-h: 44px; }
+/* what waits to be sent, stacked above another line (shell/Outbox.tsx; a frame's preview draws its own line, so it is
+   named here): the foot keeps room for both */
+:root:is(.outbox-stacked, .frame-preview-showing.outbox-showing):not(.keyboard-up) { --update-h: 88px; }
 * { box-sizing: border-box; }
 html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--ground, #f4f0e7); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
+/* the ground's texture over its gradient (materials; `none` unless the theme gives them). The texture scrolls with the
+   page (a tile, cheap to move); the gradient is fixed to the screen, so the page's and the body's line up. The body's
+   opaque ground hides the page's beneath it, so nothing is drawn twice */
+html, body { background-image: var(--texture, none), var(--ground-image, none); background-attachment: scroll, fixed; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--update-h)) env(safe-area-inset-left); }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }
@@ -355,14 +361,14 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 /* Update & recording lines */
 .update-line { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: var(--update-h); box-sizing: border-box; overflow: hidden; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 6px calc(env(safe-area-inset-right) + 12px) 6px calc(env(safe-area-inset-left) + 12px); background: var(--surface); border-top: var(--divider-w) solid var(--line); font-size: var(--fs-small); }
 .with-bar .update-line { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
-:root.outbox-stacked .update-line { height: 44px; }
-.update-line.outbox-line.stacked { bottom: calc(env(safe-area-inset-bottom) + 44px); }
-.with-bar .update-line.outbox-line.stacked { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 44px); }
+:root:is(.outbox-stacked, .frame-preview-showing) .update-line { height: 44px; }
+:is(.update-line.stacked, :root.frame-preview-showing .update-line).outbox-line { bottom: calc(env(safe-area-inset-bottom) + 44px); }
+.with-bar :is(.update-line.stacked, :root.frame-preview-showing .update-line).outbox-line { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 44px); }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
 .update-line .primary { min-height: 30px; padding: 4px 12px; }
 :root.keyboard-up .update-line { display: none; }
-:root.keyboard-up .update-line.recording-line { display: flex; }
+:root.keyboard-up .update-line.recording-line, :root.keyboard-up .update-line.frame-preview-line { display: flex; }
 .recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
 .recording-line-info { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .recording-line-timer { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -374,6 +380,13 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 
 /* what waits to be sent (shell/Outbox.tsx): one quiet line, and its sheet */
 .outbox-line .outbox-count { flex: 1 1 auto; text-align: left; color: var(--muted); padding-left: 0; }
+
+/* Non-destructive Look preview bar (shell/FootLine.tsx, data-safe): Previewing <Name> · [ Mine | Preview ] · Keep */
+.look-preview-line .look-preview-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.look-preview-toggle { display: inline-flex; flex: none; padding: 2px; border-radius: var(--radius-seg); background: var(--seg-track); border: var(--border-w) solid var(--line); }
+.look-preview-seg { min-height: 26px; padding: 2px 10px; border: 0; border-radius: var(--radius-seg-inner); background: transparent; color: var(--ink-muted); font: 500 var(--fs-label)/1.2 var(--sans); cursor: pointer; }
+.look-preview-seg-on { background: var(--seg-active-bg); color: var(--seg-active-ink); box-shadow: var(--shadow-seg); font-weight: 600; }
+.look-offer-line > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .outbox-sheet h3 { margin: 14px 0 6px; font: 600 var(--fs-small)/1.3 var(--sans); color: var(--muted); }
 .outbox-list { list-style: none; margin: 0 0 10px; padding: 0; }
 .outbox-list > li { padding: 6px 0; border-bottom: var(--divider-w) solid var(--line); overflow-wrap: anywhere; }
@@ -417,6 +430,14 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .home-bar-dot { position: absolute; top: 4px; left: calc(50% + 9px); width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); }
 .home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--ground); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
 .home-bar-held { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 2px; background: var(--ground); padding-left: 4px; }
+/* a frame's own navigation (its Bar: shell/BarSlot.tsx, FrameHost.tsx BarHost): a sealed iframe in the box the places
+   take; the shell's own Applets, Inbox and Settings beside it, outside it, drawn by the shell (docs/NAVIGATION.md) */
+.home-bar.home-bar-slotted { overflow: hidden; justify-content: start; }
+.home-bar .home-bar-slot { flex: 1 1 auto; align-self: stretch; min-width: 0; min-height: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color-scheme: normal; }
+.home-bar.home-bar-slotted > .home-bar-slot { margin-inline-start: 0; }
+:root .home-bar.home-bar-slotted .home-bar-held { position: static; flex: none; min-width: min-content; margin-inline: 0; }
+/* a frame previewed before its card is signed: the shell's own line, in the built-in look (FrameArea.tsx) */
+.frame-preview-line { z-index: 6; }
 .home-bar .home-bar-settings { flex: none; }
 /* the inbox's bell (shell/InboxSheet.tsx): a button among the shell's own places; on a phone the mark alone */
 .home-bar .home-bar-inbox { flex: none; background: transparent; cursor: pointer; }
@@ -627,6 +648,8 @@ footer.launcher-foot a { color: var(--ink-muted); }
   .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
   .home-bar { scroll-padding-block-end: 80px; }
   .home-bar-held { display: contents; }
+  :root .home-bar.home-bar-slotted .home-bar-held { display: contents; }
+  .home-bar .home-bar-slot { width: 100%; }
   /* a group in the sidebar: an open heading, its members under it, one click to any */
   .home-bar-group { display: flex; flex-direction: column; gap: 3px; margin: 8px 0 4px; }
   .home-bar-grouphead { display: flex; align-items: center; gap: 8px; margin: 0; padding: 2px 10px; font: 600 var(--fs-label)/1.3 var(--sans); color: var(--ink-muted); user-select: none; -webkit-user-select: none; }
@@ -670,6 +693,10 @@ footer.launcher-foot a { color: var(--ink-muted); }
 .look-switch-knob { width: 18px; height: 18px; border-radius: var(--radius-pill); background: var(--ink); display: block; }
 .look-switch-on .look-switch-knob { background: var(--on-accent); }
 .look-live { display: flex; flex-direction: column; gap: 10px; }
+/* the preview pane: the person's own tokens are set on it (ThemeSettings ownStyle), so all of this is in their look */
+.look-own { padding: 10px; border: var(--divider-w) solid var(--line); border-radius: var(--radius-card); background-color: var(--ground); background-image: var(--texture), var(--ground-image); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); }
+.look-builtin { margin: 0 0 12px; }
+.look-note { margin: -6px 0 12px; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
 .look-live-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .look-live-ratios { font: 500 var(--fs-label)/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
 .look-ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
@@ -692,6 +719,34 @@ footer.launcher-foot a { color: var(--ink-muted); }
   .look-color-picker { min-height: 44px; }
 }
 .look-mine-row { margin-top: 6px; }
+/* Five bundled Look tiles + Yours (Settings → Look, Fable §4.2) */
+.look-section { margin: 0 0 14px; }
+.look-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.look-section-sub { font: 400 var(--fs-label)/1.3 var(--sans); color: var(--ink-muted); }
+.look-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 10px; }
+.look-tile { display: flex; flex-direction: column; gap: 6px; padding: 8px; text-align: left; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background: var(--surface); color: var(--ink); cursor: pointer; }
+.look-tile[aria-pressed="true"] { border-color: var(--accent-solid); box-shadow: 0 0 0 1px var(--accent-solid); }
+.look-tile-sample { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background-color: var(--ground); background-image: var(--texture), var(--ground-image); color: var(--ink); font: var(--fs-label)/1.25 var(--sans); }
+.look-tile-card { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.look-tile-kicker { font: 600 9px/1.2 var(--sans); text-transform: var(--label-transform, none); font-variant-caps: var(--label-caps, normal); letter-spacing: var(--label-track, 0.01em); color: var(--ink-muted); }
+.look-tile-heading { font: var(--title-weight) 14px/1.1 var(--display, var(--serif)); letter-spacing: var(--title-track, -.02em); color: var(--ink); }
+.look-tile-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 4px; border-top: var(--divider-w) solid var(--line); }
+.look-tile-pill { display: inline-block; padding: 2px 7px; border-radius: var(--radius-control); background: var(--accent-solid); color: var(--on-accent); font: 600 9px/1.2 var(--sans); }
+.look-tile-meta { display: flex; flex-direction: column; gap: 1px; }
+.look-tile-name { font: 600 var(--fs-small)/1.25 var(--sans); color: var(--ink); }
+.look-tile-says { font: 400 var(--fs-label)/1.3 var(--sans); color: var(--ink-muted); }
+.look-yours-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.look-yours-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: 500 var(--fs-small)/1.2 var(--sans); cursor: pointer; }
+.look-yours-chip[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-fill); color: var(--accent-text); }
+.look-yours-swatch { width: 14px; height: 14px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); flex: none; }
+.look-yours-empty { margin: 0; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
+/* the theme's stylesheet (Settings → Look, Fable §4.2): size, state, Off on this device / Preview, and View */
+.look-sheet { margin-top: 14px; padding-top: 12px; border-top: var(--divider-w) solid var(--line); }
+.look-sheet-state { margin: 0 0 8px; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink); }
+.look-sheet-actions:empty { display: none; }
+.look-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.look-sheet-view summary { cursor: pointer; font: 500 var(--fs-small)/1.3 var(--sans); color: var(--accent-text); }
+.look-sheet-source { margin: 8px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--fill); color: var(--ink); font: 400 var(--fs-label)/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Settings bar pins, home choices, shell passing line */
 .choice { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 12px; }
@@ -723,7 +778,7 @@ footer.launcher-foot a { color: var(--ink-muted); }
 
 /* Notes, editor & Connect */
 .notes-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 22px 0 14px; padding-bottom: 10px; border-bottom: var(--divider-w) solid var(--line); }
-.notes-head h1 { margin: 0; font: var(--title-weight) var(--fs-display)/1 var(--display, var(--serif)); letter-spacing: -.02em; }
+.notes-head h1 { margin: 0; font: var(--title-weight) var(--fs-display)/1 var(--display, var(--serif)); letter-spacing: var(--title-track, -.02em); }
 .notes-new { padding: 10px 18px; white-space: nowrap; }
 .note-edit { margin-left: auto; font-size: var(--fs-small); text-decoration: none; }
 .note-edit + .note-copy { margin-left: 4px; }
@@ -798,7 +853,7 @@ footer.launcher-foot a { color: var(--ink-muted); }
 @layer parachute.parts {
 .prose-note { font-family: var(--serif); font-size: var(--fs-lead); line-height: 1.65; overflow-wrap: anywhere; }
 .prose-note h1, .prose-note h2, .prose-note h3 { line-height: 1.2; margin: 1em 0 .4em; }
-.prose-note h1 { font-family: var(--display, var(--serif)); font-weight: var(--title-weight); font-size: 1.5em; letter-spacing: -.02em; }
+.prose-note h1 { font-family: var(--display, var(--serif)); font-weight: var(--title-weight); font-size: 1.5em; letter-spacing: var(--title-track, -.02em); }
 .prose-note h2 { font-size: 1.2em; } .prose-note h3 { font-family: var(--sans); font-size: 1.05em; }
 .prose-note ul, .prose-note ol { padding-left: 1.3em; }
 .prose-note code { font: .86em var(--mono); }
@@ -847,84 +902,82 @@ main.settings-page.settings-look { max-width: 920px; }
 .connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
 }
 
-/* Inviolable shell safety surfaces (T-625, T-798): permission/grant cards, confirmation sheets, and the Settings escape
-   hatch always preserve guaranteed WCAG AA contrast and legibility under any non-built-in theme (setup or personal
-   vault). Under a setup theme, Settings itself stays on the safe palette too; under a personal vault theme,
-   `main.settings` stays in the personal theme so Settings → Look previews it live (contrast clamping keeps it readable). */
+/* The safety surfaces, one rule (T-625, T-798, T-1256): what asks the person something or is their way back (an approval
+   card, every sheet, the way to Settings and Settings itself, the idle lock, the update line, the self-test, and
+   anything marked `data-safe`, such as the Look preview line to come) is drawn in the built-in theme under any theme
+   that isn't it, a setup's or the person's own: every token (colours, fonts, corners, borders, shadows, the type scale,
+   motion times, the ground's image) pinned to the built-in one (`--safe-*`, store.ts applyToDocument; theme.ts
+   SAFE_TOKEN_KEYS lists them, and src/theme/bundleTheme.test.ts holds this rule to that list), in the light or dark of
+   the ground as drawn. Only density stays the person's: it is their text size, one of three built-in scales.
+   A type step and a time are worked out where they are declared, so each is worked out again here from the pinned
+   values; the built-in times still go to 0 under the four still asks (theme.ts MOTION_CSS). Settings → Look's preview
+   sets the person's own tokens on itself: the one place inside Settings that draws them (views/ThemeSettings.tsx). */
 @layer parachute.app {
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings),
-:root[data-theme-source="vault"] :is(.grant-card, .sheet, .home-bar-settings) {
-  --ground: var(--safe-ground);
-  --bg: var(--safe-ground);
-  --surface: var(--safe-surface);
-  --surface-raised: var(--safe-surface-raised);
-  --fill: var(--safe-fill);
-  --track: var(--safe-track);
-  --tint: var(--safe-tint);
-  --ink: var(--safe-ink);
-  --text: var(--safe-ink);
-  --ink-muted: var(--safe-ink-muted);
-  --muted: var(--safe-ink-muted);
-  --line: var(--safe-line);
-  --line-strong: var(--safe-line-strong);
-  --card-border: var(--safe-card-border);
-  --field-border: var(--safe-field-border);
-  --accent: var(--safe-accent);
-  --accent-solid: var(--safe-accent-solid);
-  --primary: var(--safe-accent-solid);
-  --on-accent: var(--safe-on-accent);
-  --on-primary: var(--safe-on-accent);
-  --danger: var(--safe-danger);
-  --danger-fill: var(--safe-danger-fill);
-  --success: var(--safe-success);
-  --success-fill: var(--safe-success-fill);
-  --warning: var(--safe-warning);
-  --warning-fill: var(--safe-warning-fill);
-  --info: var(--safe-info);
-  --info-fill: var(--safe-info-fill);
-  --current-bg: var(--safe-current-bg);
-  --current-ink: var(--safe-current-ink);
-  --accent-fill: var(--safe-accent-fill);
-  --accent-text: var(--safe-accent-text);
-  --ink-subtle: var(--safe-ink-subtle);
-  --seg-track: var(--safe-seg-track);
-  --seg-active-bg: var(--safe-seg-active-bg);
-  --seg-active-ink: var(--safe-seg-active-ink);
-  --bar-bg: var(--safe-bar-bg);
-  --meter-border: var(--safe-meter-border);
-  --tag-wants-bg: var(--safe-tag-wants-bg);
-  --tag-wants-ink: var(--safe-tag-wants-ink);
-  --bubble-mine: var(--safe-bubble-mine);
-  --bubble-mine-ink: var(--safe-bubble-mine-ink);
-  --bubble-theirs: var(--safe-bubble-theirs);
-  --bubble-theirs-ink: var(--safe-bubble-theirs-ink);
-  --bubble-border: var(--safe-bubble-border);
-  --sans: var(--safe-sans);
-  --serif: var(--safe-serif);
-  --display: var(--safe-display);
-  --mono: var(--safe-mono);
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"], [data-theme-source="preview"]) :is(.grant-card, .sheet, .home-bar-settings, main.settings, .idle-lock, .update-line, .selftest, [data-safe]) {
+  --ground: var(--safe-ground); --bg: var(--safe-bg); --surface: var(--safe-surface);
+  --surface-raised: var(--safe-surface-raised); --fill: var(--safe-fill); --track: var(--safe-track);
+  --tint: var(--safe-tint); --accent-fill: var(--safe-accent-fill); --ink: var(--safe-ink); --text: var(--safe-text);
+  --ink-muted: var(--safe-ink-muted); --muted: var(--safe-muted); --ink-subtle: var(--safe-ink-subtle);
+  --accent: var(--safe-accent); --accent-solid: var(--safe-accent-solid); --primary: var(--safe-primary);
+  --on-accent: var(--safe-on-accent); --on-primary: var(--safe-on-primary); --accent-text: var(--safe-accent-text);
+  --danger: var(--safe-danger); --danger-fill: var(--safe-danger-fill); --success: var(--safe-success);
+  --success-fill: var(--safe-success-fill); --warning: var(--safe-warning); --warning-fill: var(--safe-warning-fill);
+  --info: var(--safe-info); --info-fill: var(--safe-info-fill); --line: var(--safe-line);
+  --line-strong: var(--safe-line-strong); --field-border: var(--safe-field-border);
+  --card-border: var(--safe-card-border); --seg-track: var(--safe-seg-track);
+  --seg-active-bg: var(--safe-seg-active-bg); --seg-active-ink: var(--safe-seg-active-ink);
+  --bar-bg: var(--safe-bar-bg); --current-bg: var(--safe-current-bg); --current-ink: var(--safe-current-ink);
+  --meter-border: var(--safe-meter-border); --tag-wants-bg: var(--safe-tag-wants-bg);
+  --tag-wants-ink: var(--safe-tag-wants-ink); --bubble-mine: var(--safe-bubble-mine);
+  --bubble-mine-ink: var(--safe-bubble-mine-ink); --bubble-theirs: var(--safe-bubble-theirs);
+  --bubble-theirs-ink: var(--safe-bubble-theirs-ink); --bubble-border: var(--safe-bubble-border);
+  --radius-control: var(--safe-radius-control); --radius-input: var(--safe-radius-input);
+  --radius-card: var(--safe-radius-card); --radius-pill: var(--safe-radius-pill);
+  --radius-seg: var(--safe-radius-seg); --radius-seg-inner: var(--safe-radius-seg-inner);
+  --border-w: var(--safe-border-w); --divider-w: var(--safe-divider-w); --shadow-card: var(--safe-shadow-card);
+  --shadow-sheet: var(--safe-shadow-sheet); --shadow-seg: var(--safe-shadow-seg);
+  --title-weight: var(--safe-title-weight); --measure: var(--safe-measure); --card-fill: var(--safe-card-fill);
+  --field-fill: var(--safe-field-fill); --entry-fill: var(--safe-entry-fill); --button-fill: var(--safe-button-fill);
+  --label-ink: var(--safe-label-ink); --line-head: var(--safe-line-head); --line-row: var(--safe-line-row);
+  --line-card: var(--safe-line-card); --line-quote: var(--safe-line-quote); --field-line: var(--safe-field-line);
+  --entry-line: var(--safe-entry-line); --button-line: var(--safe-button-line); --card-edges: var(--safe-card-edges);
+  --field-edges: var(--safe-field-edges); --field-pad: var(--safe-field-pad);
+  --radius-field: var(--safe-radius-field); --radius-entry: var(--safe-radius-entry);
+  --radius-button: var(--safe-radius-button); --label-transform: var(--safe-label-transform);
+  --label-caps: var(--safe-label-caps); --label-track: var(--safe-label-track); --sky-top: var(--safe-sky-top);
+  --sky-mid: var(--safe-sky-mid); --sky-foot: var(--safe-sky-foot); --serif: var(--safe-serif);
+  --sans: var(--safe-sans); --mono: var(--safe-mono); --display: var(--safe-display);
+  --k-display: var(--safe-k-display); --k-title: var(--safe-k-title); --k-head: var(--safe-k-head);
+  --k-lead: var(--safe-k-lead); --k-body: var(--safe-k-body); --k-small: var(--safe-k-small);
+  --k-label: var(--safe-k-label); --title-track: var(--safe-title-track); --m-quick: var(--safe-m-quick);
+  --m-state: var(--safe-m-state); --m-sheet: var(--safe-m-sheet); --m-ease: var(--safe-m-ease);
+  --ground-image: var(--safe-ground-image); --texture: var(--safe-texture);
+  --fs-display: calc(var(--size) * var(--k-display)); --fs-title: calc(var(--size) * var(--k-title));
+  --fs-head: calc(var(--size) * var(--k-head)); --fs-lead: calc(var(--size) * var(--k-lead));
+  --fs-body: calc(var(--size) * var(--k-body)); --fs-small: calc(var(--size) * var(--k-small));
+  --fs-label: calc(var(--size) * var(--k-label));
+  --t-instant: var(--safe-t-instant); --t-quick: var(--safe-t-quick); --t-state: var(--safe-t-state);
+  --t-sheet: var(--safe-t-sheet); --t-press: var(--t-quick); --t-swap: var(--t-quick); --t-page: var(--t-state);
+  --t-turn: var(--t-state); --ease-out: var(--safe-ease-out);
   color: var(--safe-ink);
+  font-family: var(--safe-sans); /* text that sets no face of its own takes the card's, not the page's */
   color-scheme: var(--safe-scheme); /* native controls in a safe card draw in its light or dark */
 }
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet),
-:root[data-theme-source="vault"] :is(.grant-card, .sheet) {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"], [data-theme-source="preview"]) :is(.grant-card, .sheet) {
   background: var(--safe-surface);
 }
-:root[data-theme-source="bundle"] main.settings {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"], [data-theme-source="preview"]) main.settings {
   background: var(--safe-ground);
 }
-:root[data-theme-source="bundle"] .home-bar-settings:not([aria-current="page"]),
-:root[data-theme-source="vault"] .home-bar-settings:not([aria-current="page"]) {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"], [data-theme-source="preview"]) .home-bar-settings:not([aria-current="page"]) {
   background: var(--safe-ground);
   color: var(--safe-ink);
 }
-:root[data-theme-source="bundle"] .home-bar-settings[aria-current="page"],
-:root[data-theme-source="vault"] .home-bar-settings[aria-current="page"] {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"], [data-theme-source="preview"]) .home-bar-settings[aria-current="page"] {
   background: var(--safe-current-bg);
   color: var(--safe-current-ink);
 }
-:root[data-theme-source="bundle"] .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"],
-:root[data-theme-source="vault"] .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"] {
+:root:is([data-theme-source="vault"], [data-theme-source="bundle"], [data-theme-source="preview"]) .home-bar.home-bar-group-open .home-bar-settings[aria-current="page"] {
   background: var(--safe-ground);
   color: var(--safe-ink);
   font-weight: 500;

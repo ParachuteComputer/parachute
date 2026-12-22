@@ -30,8 +30,10 @@ vi.mock("./homeSettings", () => ({
   groupWith: vi.fn(), moveMember: vi.fn(), moveSpot: vi.fn(), renameGroup: vi.fn(), takeOut: vi.fn(), ungroup: vi.fn(),
 }));
 vi.mock("../vault/hooks", () => ({ useVaults: () => [{ key: "home", vault: "home", issuer: "https://hub.example" }] }));
-vi.mock("./frameSource", () => ({ homeVault: (v: { key: string }[]) => v[0] ?? null }));
-vi.mock("../services/signals", () => ({ useBadge: () => 0, useBadges: () => 0 }));
+vi.mock("./frameSource", () => ({ homeVault: (v: { key: string }[]) => v[0] ?? null, useFrameBar: () => ({ slot: null, failedWhy: "" }) }));
+vi.mock("../services/signals", () => ({ useBadge: () => 0, useBadges: () => 0, useBadgeOf: () => () => 0 }));
+// (the bar's slot runs a frame's own Bar: none here, BottomBar.slot.test.tsx has it)
+vi.mock("./BarSlot", () => ({ default: () => null }));
 vi.mock("../applet/approvedStore", async (importOriginal) => ({ ...(await importOriginal<typeof import("../applet/approvedStore")>()), useUpdateWaits: () => false }));
 vi.mock("./newApplets", () => ({ useNewPlaces: () => [], madeLine: () => "", notNow: vi.fn(), pinNew: vi.fn() }));
 vi.mock("./InboxSheet", () => ({ default: () => null, BELL: "🔔", useInboxCount: () => 0 }));

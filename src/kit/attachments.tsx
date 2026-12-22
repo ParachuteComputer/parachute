@@ -448,6 +448,17 @@ function useThumbnailUrl(recordId: string, att: Attachment, targetWidth: number,
   return { url, failed };
 }
 
+/** A picture attachment as a cover (a Card's `media`, level 24): the picture, or its name on a quiet tile when it isn't
+ *  one or can't be read. Not a button: the card around it takes the tap. Not a part of its own (it isn't in PART_LEVEL). */
+export function AttachmentCover({ of: att }: { of: Attachment }) {
+  const raster = !att.waiting && att.kind === "image" && att.type !== "image/svg+xml" && !(att.parts && att.parts > 1);
+  const { url } = useThumbnailUrl(att.recordId ?? "", att, 640, raster);
+  const ratio = att.width && att.height ? `${att.width} / ${att.height}` : undefined;
+  return url
+    ? <img className="pa-card-cover" src={url} alt={att.name} width={att.width ?? undefined} height={att.height ?? undefined} style={ratio ? { aspectRatio: ratio } : undefined} />
+    : <span className="pa-card-cover pa-card-cover-tile"><span className="pa-att-badge">{kindBadge(att.kind)}</span><span>{att.name}</span></span>;
+}
+
 /** Draws a single attachment for its `kind` (`"thumb" | "row" | "full"`). Tapping opens the shared Media Viewer. */
 export function Attachment({
   of: attachment,

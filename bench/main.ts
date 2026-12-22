@@ -1,5 +1,6 @@
 // The applet bench (docs/BENCH.md): one applet, in the app's sealed frame, on a vault in memory, in one look.
-//   bench/?applet=<starter|capture|vault|parts|fixture:<name>|custom>&theme=<light|dark|daylight>&state=<empty|sample|refused>[&webview=old]
+//   bench/?applet=<starter|capture|vault|parts|fixture:<name>|custom>&theme=<light|dark|daylight>&state=<empty|sample|refused>[&webview=old][&sheet=<example|hostile>]
+//   bench/?sheets=<corpus|cascade>[&still=1]   the theme's stylesheet judged by Chromium itself (bench/sheets.ts)
 // It runs the applet as the app's applet screen does (views/AppletScreen.tsx) and as the MCP view does
 // (packages/applet-host/src/main.ts): the record read by readApplet, the code compiled by transpile, the page built by
 // modulePage, the frame `sandbox="allow-scripts"` with no devices and no referrer under the frame's own content policy
@@ -35,6 +36,9 @@ import { clientFor } from "../src/vault/client";
 import { saveVault } from "../src/vault/store";
 import { DEFAULT_THEME, cssOf, onScreen, tokensOf, type Tokens } from "../src/theme/theme";
 import { frameHead } from "../src/kit/frameCss";
+import { checkSheet, sha256Hex } from "../src/theme/sheet";
+import { chooseSheet } from "../src/theme/sheetChoice";
+import { BENCH_SHEETS, cascade, corpus, type CascadeReport, type CorpusRow } from "./sheets";
 import { asOldWebView } from "../e2e/oldwebview";
 import { benchApplet, type BenchApplet } from "./applets";
 import { inMemoryVault, STATES, type BenchState } from "./inMemoryVault";
@@ -63,6 +67,18 @@ export type BenchStatus = {
    *  screen, the app's own screen is safearea.spec.ts's), and under the lowest bar pinned to the frame's own foot. */
   frameGap: number; pinnedGap: number;
   hasVisibleContent: boolean;
+  /** `sheet=`: the person's stylesheet kept on this device, and whether the frame got it (never in Daylight). */
+  sheet?: { name: string; sent: boolean; rules: number; cut: number };
+  /** `sheets=`: what Chromium made of the check's output. */
+  corpus?: CorpusRow[];
+  cascade?: CascadeReport;
+  /** The rubric's checks, as the probe read them once the frame settled (probe.ts): whether the pointer is coarse (a
+   *  touch screen, where `targets` is judged), each text's contrast, each control's hit box, and what is still moving
+   *  (judged in a still look). */
+  coarse: boolean;
+  contrast: ProbeReport["contrast"];
+  targets: ProbeReport["targets"];
+  animations: ProbeReport["animations"];
 };
 
 const ORIGIN = "https://bench.invalid";
@@ -74,7 +90,8 @@ const state = (STATES as readonly string[]).includes(params.get("state") ?? "") 
 const old = params.get("webview") === "old";
 
 const status: BenchStatus = { applet: which, theme, state, webview: old ? "old" : "current", ready: false, mounted: false, errors: [], cspViolations: [], consoleErrors: [], misses: [],
-  horizontalOverflow: false, scrollWidth: 0, clientWidth: 0, bodyHeight: 0, viewportHeight: 0, frameGap: 0, pinnedGap: 0, hasVisibleContent: false };
+  horizontalOverflow: false, scrollWidth: 0, clientWidth: 0, bodyHeight: 0, viewportHeight: 0, frameGap: 0, pinnedGap: 0, hasVisibleContent: false,
+  coarse: false, contrast: { checked: 0, total: 0, failing: [] }, targets: { checked: 0, total: 0, small: [] }, animations: { total: 0, running: [] } };
 (window as { __BENCH__?: BenchStatus }).__BENCH__ = status;
 
 const root = document.getElementById("root")!;
@@ -102,9 +119,21 @@ window.WebSocket = new Proxy(RealSocket, { construct(target, args: [string | URL
 try { localStorage.clear(); } catch { /* a private window: the chain keeps this run's state in memory */ }
 const rec = saveVault({ issuer: ORIGIN, vault: VAULT, tokenEndpoint: `${ORIGIN}/oauth/token`, clientId: "bench", accessToken: "bench", refreshToken: "bench", scope: `vault:${VAULT}:write`, addedAt: "2026-12-13T00:00:00.000Z" });
 
+// the person's stylesheet, kept on this device as the app keeps one (theme/sheetChoice.ts): sent but in Daylight
+const sheetName = params.get("sheet");
+const sheetSource = sheetName ? BENCH_SHEETS[sheetName] ?? "" : "";
+const sheetCss = (() => {
+  if (!sheetName) return undefined;
+  const hash = sha256Hex(sheetSource);
+  const run = chooseSheet({ home: VAULT, noteHash: hash, here: { kept: { vault: VAULT, hash, raw: {}, source: sheetSource } }, preview: null, builtIn: false, daylight: tokens.daylight === "true" }).run;
+  const checked = checkSheet(sheetSource);
+  status.sheet = { name: sheetName, sent: !!run && checked.ok, rules: checked.ok ? checked.rules : 0, cut: checked.ok ? checked.cut : 0 };
+  return run && checked.ok ? checked.css : "";
+})();
+
 /** The kit's sheets as the frame gets them; as an older WebView reads them with `webview=old`. */
 const head = (): string => {
-  const h = frameHead(cssOf(tokens));
+  const h = frameHead(cssOf(tokens), sheetCss === undefined ? {} : { sheet: sheetCss });
   return old ? h.replace(/<style>([\s\S]*?)<\/style>/g, (_m, css: string) => `<style>${asOldWebView(css)}</style>`) : h;
 };
 
@@ -158,10 +187,15 @@ function judge(r: ProbeReport, frame: HTMLIFrameElement) {
   status.frameGap = Math.round(window.innerHeight - frame.getBoundingClientRect().bottom);
   status.hasVisibleContent = r.mounted && !r.failure && (r.textLength > 0 || r.media > 0);
   status.misses = [...mem.misses];
+  status.coarse = r.coarse;
+  status.contrast = r.contrast; status.targets = r.targets; status.animations = r.animations;
   if (r.settled) status.ready = true;
 }
 
 async function main() {
+  const sheets = params.get("sheets");
+  if (sheets === "corpus") { status.corpus = corpus(); status.mounted = true; status.ready = true; say(`${status.corpus.length} sheets read.`); return; }
+  if (sheets === "cascade") { status.cascade = await cascade(params.get("still") === "1"); status.mounted = true; status.ready = true; return; }
   const a = benchApplet(which);
   if (!a) { fail(which === "custom" ? "No applet was handed in (window.__BENCH_APPLET__)." : `No applet "${which}" on the bench.`); return; }
   // the record as the app reads it, and the code's own checks (its imports, its default export): what would stop it

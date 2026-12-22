@@ -94,7 +94,19 @@ function frameNote<T>(note: T): T {
 
 const pathOf = (to: string) => new URL(to, "http://app.invalid").pathname;
 
-export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
+/** What moves the person or writes anything: refused while the frame is hidden behind a shell screen, and always for a
+ *  frame run as a preview before its card is signed (`preview`). */
+export const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addEmbedAdmin", "home.endAddEmbedManage", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete"];
+/** What only reads: answered to a preview too (sealed, it can neither send nor keep what it reads). Every method is one
+ *  or the other (frameBridge.test.ts holds the two lists to METHODS). */
+export const READS: readonly Method[] = ["vaults.list", "vault.query", "vault.note", "vault.file", "vault.roles", "applets.list", "defaults.get", "home.get", "pointers.list", "components.list"];
+/** What a frame's `Bar` may ask, in the bar's slot: to go somewhere, on the person's tap in it. Everything else it needs
+ *  it is told (the `bar` event: the places, the counts, the address). */
+export const BAR_CALLS: readonly Method[] = ["nav.go"];
+
+/** `preview`: the frame runs as its card's preview, not approved: every call in MOVES is refused. `slot: "bar"`: a
+ *  frame's `Bar` in the bar's slot: only BAR_CALLS, and `nav.go` only during a tap in it. */
+export function createFrameHost(post: (m: unknown) => void, deps: HostDeps, opts: { preview?: boolean; slot?: "bar" } = {}) {
   const limiter = new RateLimiter(FRAME_LIMITS.perWindow, FRAME_LIMITS.windowMs);
   const now = deps.now ?? Date.now;
   let pending = 0;
@@ -112,11 +124,13 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
     if (!rec) throw new Error("This device doesn't hold that vault.");
     return rec;
   };
-  // hidden behind a shell screen (an applet, Settings, a sign-in), the frame may still read, but it moves nothing: no
-  // address, no Back, no decision for an entry, nothing a tap would do
-  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "vault.saveFile", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addEmbedAdmin", "home.endAddEmbedManage", "home.addVault", "home.dismissVault", "home.notNow", "home.groupCreate", "home.groupAdd", "home.groupRemove", "home.groupRename", "home.groupMove", "home.groupMoveMember", "home.groupDelete"];
   const run = async (method: Method, p: Record<string, unknown>): Promise<unknown> => {
-    if (!deps.shown() && MOVES.includes(method)) {
+    // the bar's slot: only what a Bar may ask, and a move only on the person's own tap in it (a Bar that moves by
+    // itself could keep them from Settings, where the frame is turned off)
+    if (opts.slot === "bar" && (!BAR_CALLS.includes(method) || !deps.tapNow())) throw new Error("not_allowed");
+    // hidden behind a shell screen (an applet, Settings, a sign-in), or run as a preview before its card is signed, the
+    // frame may still read, but it moves nothing: no address, no Back, no decision for an entry, nothing a tap would do
+    if ((opts.preview || !deps.shown()) && MOVES.includes(method)) {
       if (method === "clipboard.write" || method === "link.out") return false;
       throw new Error("not_allowed");
     }

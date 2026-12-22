@@ -17,10 +17,11 @@ describe("the first screen on a device that can hold a key", () => {
     expect(own, "a way in by the hub's address").toBeTruthy();
     expect(own!.getAttribute("href")).toBe("/add");
     const text = c.textContent!;
-    const cloud = text.indexOf(`Start with ${CLOUD_NAME}`), other = text.indexOf("Your notes on another Parachute?"), key = text.indexOf("Nostr key");
+    const cloud = text.indexOf(`Start with ${CLOUD_NAME}`), other = text.indexOf("Your notes on another Parachute?"), key = text.indexOf("Bring your key");
     for (const at of [cloud, other, key]) expect(at).toBeGreaterThan(-1);
     expect(other).toBeGreaterThan(cloud);
     expect(other).toBeLessThan(key);
+    expect(text).not.toContain("Nostr key");
   });
   // T-476 journey: Cloud's emailed sign-in makes the account for a new email, so this one button is the sign-up too, and
   // says so (a new person met "Sign in" and had no account to sign in to)
@@ -33,5 +34,6 @@ describe("the first screen on a device that can hold a key", () => {
   it("in Settings (not the first screen) it is about the key only", () => {
     const c = render(<MemoryRouter><KeyStart /></MemoryRouter>).container;
     expect(c.textContent).not.toContain("another Parachute");
+    expect(c.textContent).not.toContain("Nostr key");
   });
 });

@@ -158,3 +158,10 @@ describe("the spacing rule", () => {
   for (const bad of ["padding: 10px 14px;", "gap: 6px;", "margin: 0 0 18px;", "padding: 3px;", "margin-top: 110px;", "gap: 2.5px;", 'style={{ padding: "10px" }}', "row-gap: 14px;", "padding-inline-start: 6px;", "margin-block-end: 10px;", "style={{ marginTop: 10 }}", "style={{ paddingInlineStart: \"6px\" }}"])
     it(`catches ${bad}`, () => expect(spacing.test(bad)).toBe(true));
 });
+
+describe("comments in code as written", () => {
+  it("are blanked after a template whose ${…} holds JSX text with a quote in it", () => {
+    const src = 'export default function App({ ok }) {\n  const s = `${ok ? <b>Don\'t</b> : ""}`;\n  return s;\n}\n// never localStorage here\nconst t = 2;\n';
+    expect(check(src).filter((f) => f.rule === "storage")).toEqual([]);
+  });
+});

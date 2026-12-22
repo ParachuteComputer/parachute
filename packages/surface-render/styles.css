@@ -1,6 +1,6 @@
 /* Parachute: in the parts' cascade layer (src/kit/base.css says the order), beside the kit's own note rules (.pa-note,
    .prose-note), so the two settle by specificity and by order as they did before there were layers. */
-@layer parachute.base, parachute.parts, parachute.app;
+@layer parachute.guard, parachute.base, parachute.parts, parachute.app, parachute.theme;
 @layer parachute.parts {
 /*
  * @openparachute/surface-render — OPTIONAL baseline stylesheet.
@@ -181,7 +181,7 @@ span.wikilink-unresolved {
 }
 @media (pointer: coarse) {
   .sr-code-copy {
-    min-height: 36px;
+    min-height: 44px;
     padding: 4px 10px;
   }
 }
