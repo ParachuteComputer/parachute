@@ -392,6 +392,26 @@ describe("offline edits the editor wasn't begun from, or that changed since", ()
     expect(hub.row).toMatchObject({ body: "Mine", fields: { status: "done" } });
   });
 
+  it("a field change folded into the waiting edit while the note is open: saving the words alone sends it on, never the older value", async () => {
+    hub.down = true;
+    await shell({ body: "Mine", fields: { status: "draft" } });
+    await outboxSender().settled();
+    hub.down = false; stopOutbox();
+    const box = await openNote();
+    await screen.findByLabelText("status");
+    // (set elsewhere on this device, waiting too: the sender lays it on the first)
+    hub.down = true;
+    await shell({ fields: { status: "done" } });
+    await outboxSender().settled();
+    expect(store.all().filter((i) => i.state === "waiting")).toMatchObject([{ payload: { body: "Mine", fields: { status: "done" } } }]);
+    hub.down = false; stopOutbox();
+    type(box, "Mine, more");
+    save();
+    await screen.findByText("The note");
+    await outboxSender().sendNow();
+    expect(hub.row).toMatchObject({ body: "Mine, more", fields: { status: "done" } });
+  });
+
   it.each([["the words put back", { body: "Beans first." }, false], ["a field changed, for a draft kept between two visits", { fields: { status: "stopped" } }, true]])("after the waiting edit reached the vault, %s by someone else is their change", async (_, change, leave) => {
     hub.down = true; await shell({ body: "Mine", fields: { status: "done" } }); await outboxSender().settled(); hub.down = false; stopOutbox();
     type(await openNote(), "Mine, more");
