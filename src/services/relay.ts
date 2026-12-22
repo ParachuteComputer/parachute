@@ -36,6 +36,7 @@ export class RelayConn {
   private waiting = new Map<string, Waiter>();
   private authed = false;
   private authEvent: string | null = null;
+  private replacedAuth: string | null = null;
   /** The sign-in on this connection: the latest challenge asked, how many were signed, the socket one is being signed
    *  for now, and whether the relay has taken one. */
   private challenge: string | null = null;
@@ -120,7 +121,7 @@ export class RelayConn {
   private connect() {
     if (this.closedForGood) return;
     this.onStatus({ status: "connecting" });
-    this.authed = false; this.open = false; this.authEvent = null;
+    this.authed = false; this.open = false; this.authEvent = null; this.replacedAuth = null;
     this.challenge = null; this.asked = 0; this.signing = null; this.signedIn = false;
     let ws: WebSocket;
     try { ws = this.socket(this.url); } catch (e) { this.onStatus({ status: "closed", why: e instanceof Error ? e.message : "couldn't connect" }); this.again(); return; }
@@ -180,8 +181,9 @@ export class RelayConn {
     const ws = this.ws;
     if (!ws || challenge === this.challenge) return;
     this.challenge = challenge;
-    // (the sign-in sent for an earlier challenge is over: its refusal is no longer this socket's answer)
-    this.authEvent = null;
+    // (the sign-in sent for an earlier challenge is replaced: its refusal is no longer this socket's answer, though the
+    // relay taking it still signs the socket in)
+    if (this.authEvent) { this.replacedAuth = this.authEvent; this.authEvent = null; }
     if (this.signing === ws) return;
     this.signing = ws;
     try {
@@ -246,6 +248,7 @@ export class RelayConn {
       }
       case "OK": {
         const [, id, ok, message] = m as [string, string, boolean, string];
+        if (id === this.replacedAuth) { if (ok && !this.signedIn) { this.signedIn = true; this.ready(); } return; }
         if (id === this.authEvent) {
           // (a later challenge's sign-in: everything was sent after the first)
           if (ok) { if (!this.signedIn) { this.signedIn = true; this.ready(); } return; }

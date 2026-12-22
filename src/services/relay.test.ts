@@ -115,6 +115,16 @@ describe("signing in to a relay", () => {
     await expect(posted).resolves.toMatchObject({ ok: true });
   });
 
+  it("the relay taking a sign-in a newer challenge replaced still signs the socket in", async () => {
+    const [sock] = FakeSocket.all;
+    sock.from(["AUTH", "one"]);
+    asks[0].sign();
+    await tick();
+    sock.from(["AUTH", "two"]);
+    sock.from(["OK", "auth-one", true, ""]);
+    expect(said.at(-1)).toEqual({ status: "ready" });
+  });
+
   it("a relay that keeps on asking is left after a few, not signed for without end", async () => {
     const [sock] = FakeSocket.all;
     for (let n = 0; n < 20; n++) { sock.from(["AUTH", `c${n}`]); asks.at(-1)?.sign(); await tick(); }
