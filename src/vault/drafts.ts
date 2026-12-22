@@ -1,7 +1,8 @@
 // Words begun on this device for a vault and not yet saved there (T-700 PR 0D): what signing out asks about before it
 // goes (shell/Outbox.tsx useSignOutGuard), beside what waits in the outbox, and what it clears when it does go, so no
 // private draft is left for the next person on this device. Three places keep them:
-// - the editor (views/NoteEdit.tsx): `parachute.editor-draft.v1:<vault>:<note | new | new:<folder>>` in localStorage, and
+// - the editor (views/NoteEdit.tsx): `parachute.editor-draft.v1:<vault>:<note | new | new:<folder>>` in localStorage (a new note's
+//   vault is the one it goes into; begun on another vault's New, that one's key follows a \u0000), and
 //   `parachute.draft.v1:<vault>:<note | new>` in sessionStorage while a sign-in step is away at the hub;
 // - Capture (applets/capture.tsx): its `draft` in its own saved store for that vault;
 // - Vault (applets/vault.tsx), which runs in one vault and opens notes of any: `draft:<vault>:new` and
@@ -14,6 +15,19 @@ import { registerVaultForgetter } from "./forget";
 
 export const EDITOR_DRAFT_PREFIX = "parachute.editor-draft.v1:";
 export const RETURN_DRAFT_PREFIX = "parachute.draft.v1:";
+
+/** Where the editor keeps a new note's words: with the vault it goes `into`, so signing out of that vault asks about
+ *  them and clears them. `from`: the vault whose New they were begun on (its New finds them again). */
+export const newDraftKey = (into: string, folder: string, from: string) =>
+  `${EDITOR_DRAFT_PREFIX}${into}:new${folder ? `:${folder}` : ""}${from === into ? "" : `${folder ? "" : ":"}\u0000${from}`}`;
+/** Where the words begun on `from`'s New may be, most likely first: its own, those headed for another vault here, and
+ *  those headed for it from a vault since signed out. */
+export function newDraftKeys(folder: string, from: string): string[] {
+  const held = listVaults().map((v) => v.key);
+  const strays = newDraftKey(from, folder, "");
+  return [newDraftKey(from, folder, from), ...held.filter((v) => v !== from).map((v) => newDraftKey(v, folder, from)),
+    ...keysIn(local(), EDITOR_DRAFT_PREFIX, from).filter((k) => k.startsWith(strays) && !held.includes(k.slice(strays.length)))];
+}
 
 /** One unsaved draft, as the person would know it: what it is ("A new note", "A change to a note", "Capture") and its
  *  first words. `text` is the whole of it, to save as a file; `at`, where it is kept (one draft, one `at`). */

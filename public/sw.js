@@ -290,15 +290,24 @@ self.addEventListener("fetch", (event) => {
 
 // ── Web Push helpers ──
 
+/** Plain words for one line, as the app's inbox makes them (src/services/inbox.ts plainLine). */
 function plainText(value, max) {
   if (typeof value !== "string") return "";
   const cleaned = value
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
+    .replace(/[\p{Cf}\p{Cs}]/gu, "")
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
     .trim();
   if (!cleaned) return "";
   const chars = Array.from(cleaned);
   return chars.length <= max ? cleaned : `${chars.slice(0, max - 1).join("")}…`;
+}
+
+/** Who a v2 push says it is from. The hub names it (its own "You" and "An app" stand); one calling itself Parachute is
+ *  said to, as in the inbox (src/services/inbox.ts sourceLabel). */
+function senderName(from) {
+  const name = from && typeof from === "object" ? plainText(from.name, 64) : "";
+  const squashed = name.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return squashed.startsWith("parachute") ? `an app calling itself "${name}"` : name;
 }
 
 /** Validate a notification target URL: strictly same-origin http(s) path; never opens arbitrary external URLs. */
@@ -348,14 +357,12 @@ async function writeStoredDetail(detail) {
 }
 
 function capDeclarativeBody(body, localDetail) {
-  const clean = plainText(body, 280);
   if (localDetail === "none") return "Something new";
-  if (!clean) return undefined;
-  if (localDetail === "sender") {
-    const firstLine = clean.split(/\r?\n/)[0].trim();
-    return firstLine || undefined;
-  }
-  return clean;
+  // its lines (the title, then the words) stay lines; each is plain
+  const lines = (typeof body === "string" ? body : "").split(/\r?\n/).map((line) => plainText(line, 280)).filter(Boolean);
+  if (localDetail === "sender") return lines[0];
+  const clean = Array.from(lines.join("\n"));
+  return (clean.length <= 280 ? clean.join("") : `${clean.slice(0, 279).join("")}…`) || undefined;
 }
 
 async function closeMatchingNotifications(matchFn) {
@@ -455,18 +462,18 @@ self.addEventListener("push", (event) => {
               shouldShow = false;
               if (tag) await closeMatchingNotifications((n) => n.tag === tag);
             } else {
-              const fromName = json.from && typeof json.from === "object" ? plainText(json.from.name, 64) : "";
+              const fromName = senderName(json.from);
               title = localDetail === "none" ? "Parachute" : (fromName || "Parachute");
               body = typeof json.count === "number" ? `${json.count} new` : "Something new";
             }
           } else if (json.kind === "test") {
-            const fromName = json.from && typeof json.from === "object" ? plainText(json.from.name, 64) : "";
+            const fromName = senderName(json.from);
             title = localDetail === "none" ? "Parachute" : (fromName || "Parachute");
             body = "Test notification";
             tag = `test:${typeof json.id === "string" ? json.id : "test"}`;
           } else {
             const fromObj = json.from && typeof json.from === "object" ? json.from : null;
-            const fromName = fromObj ? plainText(fromObj.name, 64) : "";
+            const fromName = senderName(fromObj);
             const fromVault = fromObj ? plainText(fromObj.vault, 64) : "";
             const frame = fromName ? (fromVault ? `${fromName} · ${fromVault}` : fromName) : "Parachute";
             const effectiveDetail = localDetail;

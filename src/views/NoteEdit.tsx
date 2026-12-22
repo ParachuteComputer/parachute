@@ -12,16 +12,17 @@ import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
 import { clientFor, keptClientFor } from "../vault/client";
 import { endedWords, signInAgainHref } from "../vault/failure";
-import type { VaultRecord } from "../vault/store";
+import { listVaults, type VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { formatJsonText, structuredBadge, structuredFormatOf, validateStructured } from "../vault/structured";
 import { atFirstEntry } from "../ui/history";
-import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
+import { fieldChanges, fieldInputs, fieldProblem, isUploadField, type FieldInput, type FieldSpec } from "../vault/fields";
+import { bodyRev } from "../vault/bodyRev";
 import { queueWrite } from "../vault/outbox";
-import { deviceOutbox } from "../vault/outbox/store";
-import { going, needsYou, unsent, type OutboxBlob } from "../vault/outbox/types";
+import { deviceOutbox, inOrder } from "../vault/outbox/store";
+import { going, needsYou, unsent, type OutboxBlob, type OutboxItem } from "../vault/outbox/types";
 import { outboxHeader, useOutbox } from "../shell/Outbox";
-import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+import { EDITOR_DRAFT_PREFIX, newDraftKey, newDraftKeys, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 import { bytesOf, strippedFile } from "../applet/stripExif";
 import { bareName, extensionFor, FILE_MAX, fileKind, imageDimensions, mediaType, normalizeAttachments, type Attachment } from "../applet/files";
 import { vaultDeps } from "../applet/vaultDeps";
@@ -41,7 +42,40 @@ const conflictRevOf = (e: VaultConflictError) => {
   if (typeof e.body !== "string") return null;
   try { const r = (JSON.parse(e.body) as { current_body_rev?: unknown }).current_body_rev; return typeof r === "string" && r ? r : null; } catch { return null; }
 };
-/** May this device write in the vault? Its sign-in's scope says (a vault given to read only can't be changed here). */
+/** The two reads differ only in what an attach moves: the note's stamp and its upload bookkeeping. */
+const onlyAttached = (a: Note, b: Note) => {
+  const rest = (n: Note) => JSON.stringify([n.content ?? "", n.path ?? null, [...(n.tags ?? [])].sort(), [...((n as { types?: string[] }).types ?? [])].sort(),
+    Object.entries((n.metadata ?? {}) as Record<string, unknown>).filter(([k, v]) => !isUploadField(k, v)).sort(([x], [y]) => (x < y ? -1 : 1))]);
+  return rest(a) === rest(b);
+};
+
+/** Did this offline edit reach the note itself (not saved beside it, or as a new one)? */
+const landed = (i: OutboxItem | null) => i?.state === "done" && !i.rescued && !i.copy;
+const same = (x: unknown, y: unknown) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+/** The offline edits of a note that the editor's words were begun from: the outbox items as they were then, their words
+ *  (`body`: the last one's), all their fields, and the version the words were first written on. `sent`: they have
+ *  reached the vault. */
+type Queued = { ids: string[]; items: OutboxItem[]; bodies: string[]; body: string | null; fields: Record<string, unknown>; base: { updatedAt: string; bodyRev: string | null } | null; sent: boolean };
+/** Those waiting for the note, or else those of `ids` (what a kept draft was begun from) that reached the vault since. */
+function queuedOn(items: OutboxItem[], vaultKey: string, id: string, ids: string[]): Queued | null {
+  const all = items.filter((i) => i.vault.key === vaultKey && i.kind === "change" && i.record === id);
+  const open = all.filter((i) => going(i) || i.state === "needs-sign-in");
+  // (one kept apart from an earlier edit, `after` it: the words are its own and those since)
+  const waiting = open.slice(open.reduce((from, i, n) => (i.after?.some((a) => all.some((e) => e.id === a)) ? n : from), 0));
+  const from = waiting.length ? waiting : all.filter((i) => ids.includes(i.id) && landed(i));
+  if (!from.length) return null;
+  const worded = from.filter((i) => i.payload.body !== undefined);
+  const bodies = worded.map((i) => i.payload.body!);
+  const at = worded[0]?.payload.base;
+  return { ids: from.map((i) => i.id), items: from, bodies, body: bodies.at(-1) ?? null, fields: Object.assign({}, ...from.map((i) => i.payload.fields)) as Record<string, unknown>,
+    base: at?.updatedAt ? { updatedAt: at.updatedAt, bodyRev: at.bodyRev ?? null } : null, sent: !waiting.length };
+}
+
+/** Fields those edits have been given since (another tab's change laid on them): as `now` has them. */
+const newerFields = (q: Queued, now: OutboxItem[]): Record<string, unknown> => Object.fromEntries(now.flatMap((i) => Object.entries(i.payload.fields ?? {}))
+  .filter(([k, v]) => !q.items.some((was) => k in (was.payload.fields ?? {}) && same(was.payload.fields![k], v))));
+/** What those edits say, kept with a draft begun from them: one changed since isn't what the draft was begun from. */
+const saysOf = (q: Queued) => JSON.stringify([q.body, q.fields]);
 
 const compareHref = (vaultKey: string, itemId: string) => `/v/${encodeURIComponent(vaultKey)}/compare/${encodeURIComponent(itemId)}`;
 
@@ -93,12 +127,12 @@ export function plainNoteError(e: unknown, action: "save" | "read"): string {
   return raw;
 }
 
-type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; fromReturn?: boolean };
+type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; queued?: string[]; queuedSays?: string; fromReturn?: boolean };
 
 function parseDraft(raw: string | null): StoredDraft | null {
   if (!raw) return null;
   try {
-    const d = JSON.parse(raw) as { text?: unknown; base?: unknown; baseRev?: unknown; into?: unknown; values?: unknown };
+    const d = JSON.parse(raw) as { text?: unknown; base?: unknown; baseRev?: unknown; into?: unknown; values?: unknown; queued?: unknown; queuedSays?: unknown };
     if (typeof d.text !== "string") return null;
     const values = d.values && typeof d.values === "object" && !Array.isArray(d.values)
       ? Object.fromEntries(Object.entries(d.values as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>
@@ -109,12 +143,15 @@ function parseDraft(raw: string | null): StoredDraft | null {
       baseRev: typeof d.baseRev === "string" && d.baseRev ? d.baseRev : null,
       into: typeof d.into === "string" ? d.into : null,
       ...(values && Object.keys(values).length ? { values } : {}),
+      ...(Array.isArray(d.queued) ? { queued: d.queued.filter((x): x is string => typeof x === "string") } : {}),
+      ...(typeof d.queuedSays === "string" ? { queuedSays: d.queuedSays } : {}),
     };
   } catch { return null; }
 }
 
-/** Restore either a WriteAsk return draft (sessionStorage) or a durable unsaved draft (localStorage, survives Back/reload). */
-function takeDraft(sessionKey: string, durableKey: string): StoredDraft | null {
+/** Restore either a WriteAsk return draft (sessionStorage) or a durable unsaved draft (localStorage, survives Back/reload),
+ *  from the first of `keys` that holds one; it is kept on under `keyFor` the vault it goes into. */
+function takeDraft(sessionKey: string, keys: string[], keyFor: (into: string | null) => string): StoredDraft | null {
   try {
     const back = sessionStorage.getItem(DRAFT_RETURN) === sessionKey;
     sessionStorage.removeItem(DRAFT_RETURN);
@@ -126,15 +163,28 @@ function takeDraft(sessionKey: string, durableKey: string): StoredDraft | null {
     }
   } catch { /* ignore */ }
   try {
-    return parseDraft(localStorage.getItem(durableKey));
-  } catch { return null; }
+    for (const k of keys) {
+      const raw = localStorage.getItem(k), found = parseDraft(raw);
+      if (!raw || !found) continue;
+      const at = keyFor(found.into);
+      // (no room for the move: it stays where it was, and comes back all the same)
+      if (at !== k) { try { localStorage.setItem(at, raw); localStorage.removeItem(k); } catch { /* left there */ } }
+      return found;
+    }
+  } catch { /* no storage */ }
+  return null;
 }
 
-function keepDraft(sessionKey: string, durableKey: string, text: string, base: string | null, baseRev: string | null, into: string, values: Record<string, string> = {}) {
-  const payload = JSON.stringify({ text, base, ...(baseRev ? { baseRev } : {}), into, ...(Object.keys(values).length ? { values } : {}) });
+function keepDraft(sessionKey: string, durableKey: string, text: string, base: string | null, baseRev: string | null, into: string, values: Record<string, string> = {}, queued: Queued | null = null) {
+  const payload = JSON.stringify({ text, base, ...(baseRev ? { baseRev } : {}), into, ...(Object.keys(values).length ? { values } : {}), ...(queued ? { queued: queued.ids, queuedSays: saysOf(queued) } : {}) });
   try { sessionStorage.setItem(sessionKey, payload); sessionStorage.setItem(DRAFT_LATEST, sessionKey); } catch { /* this screen only */ }
   try { localStorage.setItem(durableKey, payload); } catch { /* storage full */ }
 }
+/** A picked file that couldn't go with its note: that note (queued offline: its outbox item; else as saved), and why. */
+type Leftover = { file: File; vault: string; item?: string; on?: { id: string; path: string | null }; name: string; why: string };
+
+/** How long a save waits for a send under way. */
+const SEND_WAIT_MS = 3000;
 const leavingForHub = () => { try { return !!sessionStorage.getItem(DRAFT_RETURN); } catch { return false; } };
 
 export default function NoteEdit() {
@@ -152,8 +202,9 @@ export default function NoteEdit() {
   // and mirrored to sessionStorage while WriteAsk leaves for the hub
   const draftKey = `${RETURN_DRAFT_PREFIX}${key ?? ""}:${id ?? "new"}`;
   // (a new note's, per folder it was begun in: words begun in one folder never come back into another)
-  const durableKey = `${EDITOR_DRAFT_PREFIX}${key ?? ""}:${id ?? `new${folder ? `:${folder}` : ""}`}`;
-  const [draft] = useState(() => takeDraft(draftKey, durableKey));
+  // (kept with the vault it goes into, so signing out of that one is what asks about it: vault/drafts.ts)
+  const durableFor = (into: string | null) => (isNew ? newDraftKey(into && listVaults().some((v) => v.key === into) ? into : key ?? "", folder, key ?? "") : `${EDITOR_DRAFT_PREFIX}${key ?? ""}:${id}`);
+  const [draft] = useState(() => takeDraft(draftKey, isNew ? newDraftKeys(folder, key ?? "") : [durableFor(null)], durableFor));
   const [restored, setRestored] = useState(() => !!draft && !draft.fromReturn && (isNew ? !!draft.text.trim() : true));
   const [text, setTextNow] = useState(draft?.text ?? "");
   // the version the person's words were written against: the conflict check is against it, not a later read
@@ -161,21 +212,29 @@ export default function NoteEdit() {
   const baseRev = useRef<string | null>(draft?.baseRev ?? null);
   const intoRef = useRef<string>(draft?.into ?? key ?? "");
   const valuesRef = useRef<Record<string, string>>(draft?.values ?? {});
+  // the offline edits these words were begun from (waiting to go when the note was opened)
+  const queued = useRef<Queued | null>(null);
+  // those waiting that a kept draft was not begun from: left to go by themselves, and what Discard draft goes back to
+  const passedBy = useRef<Queued | null>(null);
+  // the note's fields as it was opened
+  const opened = useRef<Record<string, unknown>>({});
+  /** The note's fields as the editor shows them: with what those edits change. */
+  const shownMeta = (n: Note): Record<string, unknown> => ({ ...(n.metadata as Record<string, unknown> | null), ...queued.current?.fields });
   const textRef = useRef<string>(draft?.text ?? "");
   textRef.current = text;
   const dropDraft = () => {
     try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ }
-    try { localStorage.removeItem(durableKey); } catch { /* nothing kept */ }
+    try { localStorage.removeItem(durableFor(intoRef.current)); } catch { /* nothing kept */ }
   };
   const syncDraft = (nextText: string, nextInto: string, nextValues: Record<string, string>) => {
     if (isNew && !nextText && !Object.keys(nextValues).length) { dropDraft(); return; }
-    keepDraft(draftKey, durableKey, nextText, base.current, baseRev.current, nextInto, nextValues);
+    keepDraft(draftKey, durableFor(nextInto), nextText, base.current, baseRev.current, nextInto, nextValues, queued.current);
   };
   const setText = (t: string) => { setTextNow(t); textRef.current = t; syncDraft(t, intoRef.current, valuesRef.current); };
   useEffect(() => () => { if (!leavingForHub()) { try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ } } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the vault a new note goes into, kept with the draft: back from the hub, it is the one the person chose
   const [into, setIntoNow] = useState(draft?.into ?? key ?? "");
-  const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); syncDraft(textRef.current, v, valuesRef.current); };
+  const setInto = (v: string) => { dropDraft(); intoRef.current = v; setIntoNow(v); syncDraft(textRef.current, v, valuesRef.current); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   // (a new note saved whose files couldn't all go on: its editor says so, for the person to attach again)
   const attachFailed = (useLocation().state as { attachFailed?: unknown } | null)?.attachFailed;
@@ -196,14 +255,26 @@ export default function NoteEdit() {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // pending files picked for a new note before Save, and existing/queued attachments for an existing note
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // files that couldn't go with a note queued offline: kept here, each with the note it is for
+  const [leftovers, setLeftovers] = useState<Leftover[]>([]);
+  // (a File can't be kept with the words: leaving the page while some are picked asks first)
+  const holdsFiles = isNew && pendingFiles.length + leftovers.length > 0;
+  useEffect(() => {
+    if (!holdsFiles) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [holdsFiles]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attaching, setAttaching] = useState(false);
   const [attachStatus, setAttachStatus] = useState("");
   const [attachTick, setAttachTick] = useState(0);
   // the record's fields: the inputs (from its types' definitions and what it holds) and what the person typed
   const [fields, setFields] = useState<FieldInput[]>([]);
+  const [fieldsRead, setFieldsRead] = useState(isNew);
   const [values, setValuesNow] = useState<Record<string, string>>(draft?.values ?? {});
   const setValues = (updater: (was: Record<string, string>) => Record<string, string>) => {
+    setParseIssue("");
     setValuesNow((was) => {
       const next = updater(was);
       valuesRef.current = next;
@@ -287,28 +358,40 @@ export default function NoteEdit() {
     // (what is queued for it is read once the outbox has read the disk: a restart shows the words waiting to go, never
     // the older ones, so the next save can't put back what an earlier offline save changed)
     const store = deviceOutbox();
-    const queuedBody = () => [...store.all()].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && (going(i) || i.state === "needs-sign-in"))?.payload.body;
     Promise.all([readNote(), store.ready().catch(() => {})]).then(([n]) => {
       if (!live) return;
       if (!n) { setState("error"); setError("There's no such note."); return; }
       if (isCodeNote(n) || isAppOwn(n)) { setState("error"); setError("This note is the app's own, or code: it isn't changed here."); return; }
       const noteText = n.content ?? "";
-      const hasDraftDiff = !!draft && (draft.text !== noteText || Object.keys(draft.values ?? {}).length > 0);
+      // an offline edit waiting to go: the editor goes on from it, against the version it was written on
+      const q = queuedOn(store.all(), rec.key, id, draft?.queued ?? []);
+      // (a kept draft goes on from it only when begun from it as it is now: else it stays its own words on its own
+      // version, and an edit the person hasn't seen here is never replaced by them)
+      const begun = !!draft && !!q && q.ids.every((x) => draft.queued?.includes(x)) && draft.queuedSays === saysOf(q);
+      // (one that says only what the vault holds is no draft)
+      const kept = draft && (begun || draft.text !== noteText || Object.keys(draft.values ?? {}).length > 0) ? draft : null;
+      queued.current = q && !q.sent && (!kept || begun) ? q : null;
+      passedBy.current = q && !q.sent && kept && !begun ? q : null;
+      const startText = queued.current?.body ?? noteText;
+      const now = () => { base.current = updatedOf(n); baseRev.current = bodyRevOf(n); };
+      if (queued.current?.base) { base.current = queued.current.base.updatedAt; baseRev.current = queued.current.base.bodyRev; }
+      // (a kept draft begun from one that has reached the vault since, unchanged there: the note is what it was begun from)
+      else if (!kept || (begun && ((q.body !== null ? q.body === noteText : !!kept.baseRev && bodyRevOf(n) === kept.baseRev) && Object.entries(q.fields).every(([k, v]) => same(v, (n.metadata as Record<string, unknown> | null)?.[k]))))) now();
+      const hasDraftDiff = !!kept && (kept.text !== startText || Object.keys(kept.values ?? {}).length > 0);
       if (hasDraftDiff) {
-        if (!base.current) base.current = updatedOf(n);
-        if (!baseRev.current) baseRev.current = bodyRevOf(n);
+        // (a draft with no version of its own takes this one whole: never this body's revision on an older stamp)
+        if (!base.current) now();
         setTextNow(draft!.text);
         textRef.current = draft!.text;
         if (!draft!.fromReturn) setRestored(true);
       } else {
         if (draft) dropDraft();
         setRestored(false);
-        base.current = updatedOf(n);
-        baseRev.current = bodyRevOf(n);
-        const startText = queuedBody() ?? noteText;
+        if (!queued.current?.base) now();
         setTextNow(startText);
         textRef.current = startText;
       }
+      opened.current = (n.metadata ?? {}) as Record<string, unknown>;
       setNote(n); setState("ready");
       // its types' field definitions (the vault's own), so each field gets the right input; a type that can't be read
       // leaves its fields as plain text
@@ -319,7 +402,7 @@ export default function NoteEdit() {
         const declared: Record<string, FieldSpec> = {};
         for (const d of defs) for (const [k, v] of Object.entries((d as { fields?: Record<string, FieldSpec> } | null)?.fields ?? {})) declared[k] ??= v;
         declaredRef.current = declared;
-        setFields(fieldInputs(n.metadata, declared));
+        setFields(fieldInputs(shownMeta(n), declared)); setFieldsRead(true);
       });
     }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? plainNoteError(e, "read")); } });
     return () => { live = false; };
@@ -329,6 +412,8 @@ export default function NoteEdit() {
   // any vault this device reads takes a new note: one it may only read asks first (vault/reach.ts, the shell's WriteAsk)
   const writable = vaults;
   const target = writable.find((v) => v.key === into) ?? rec ?? null;
+  // (field values kept in a draft are typed by the fields' kinds: a save waits until those are read, never drops them)
+  const fieldsWait = !fieldsRead && Object.keys(values).length > 0;
   const asksFirst = !!target && heldLevel(target) !== "write";
   const fmt = !isNew && note ? structuredFormatOf(note) : null;
   const formatJson = () => {
@@ -380,14 +465,30 @@ export default function NoteEdit() {
     }
   }
 
-  /** A new note's picked files onto it once it is made: what couldn't go, in words (null: all went or were kept). */
-  async function attachPending(v: VaultRecord, recordId: string, recordPath: string | null, after: string[]): Promise<string | null> {
-    const failed: string[] = [];
-    for (const f of pendingFiles) {
-      try { await attachOneFile(v, recordId, recordPath, f, after); }
-      catch (e) { failed.push(`${bareName(f.name)}: ${e instanceof Error ? e.message : "it failed"}`); }
+  /** A new note's picked files onto it once it is made: those that couldn't go, and why. */
+  async function attachPending(v: VaultRecord, recordId: string, recordPath: string | null, after: string[]): Promise<{ file: File; why: string }[]> {
+    const failed: { file: File; why: string }[] = [];
+    for (const file of pendingFiles) {
+      try { await attachOneFile(v, recordId, recordPath, file, after); }
+      catch (e) { failed.push({ file, why: e instanceof Error ? e.message : "it failed" }); }
     }
-    return failed.length ? `The note is saved, but ${failed.length === 1 ? "a file" : `${failed.length} files`} couldn't be attached (${failed.join("; ")}). Attach again here.` : null;
+    return failed;
+  }
+
+  /** A file that couldn't go with a note queued offline, tried again: onto that note, wherever it has got to since. */
+  async function attachLeftover(l: Leftover) {
+    const v = vaults.find((x) => x.key === l.vault), item = l.item ? deviceOutbox().get(l.item) : null;
+    setAttachStatus(""); setAttaching(true);
+    try {
+      if (!v || !(item || l.on)) throw new Error("That note isn't on this device any more.");
+      const how = !item ? await attachOneFile(v, l.on!.id, l.on!.path, l.file) : unsent(item) ? await attachOneFile(v, item.record, item.payload.path ?? null, l.file, [item.id])
+        : await attachOneFile(v, item.result?.id ?? item.record, item.result?.path ?? null, l.file);
+      setLeftovers((was) => was.filter((x) => x !== l));
+      setAttachStatus(how === "sent" ? `Attached to “${l.name}”.` : `Kept to send with “${l.name}”.`);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "it failed";
+      setLeftovers((was) => was.map((x) => (x === l ? { ...l, why } : x)));
+    } finally { setAttaching(false); }
   }
 
   async function onPickFiles(e: React.ChangeEvent<HTMLInputElement>) {
@@ -414,7 +515,8 @@ export default function NoteEdit() {
         // is judged against the note as it is now, so the person's own attachment is never a "changed since" conflict
         const fresh = await clientFor(target).getNote(note.id).catch(() => null);
         if (fresh) {
-          if (base.current === updatedOf(note) && (bodyRevOf(fresh) === baseRev.current || (fresh.content ?? "") === (note.content ?? ""))) base.current = updatedOf(fresh);
+          // (only when nothing else moved: a field someone changed meanwhile is still a change since)
+          if (base.current === updatedOf(note) && onlyAttached(note, fresh)) base.current = updatedOf(fresh);
           setNote(fresh);
         }
         setAttachTick((n) => n + 1);
@@ -452,14 +554,50 @@ export default function NoteEdit() {
     });
   }
 
+  /** Run `f` with the outbox not sending, so an offline edit doesn't go while a save takes its place. A send under way
+   *  is given a moment to finish; past that (a long upload) `f` runs beside it, and the edit then goes as a copy at worst. */
+  async function holdingSend(f: () => Promise<void>) {
+    const store = deviceOutbox();
+    let late = false, giveUp: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<"late">((ok) => { giveUp = setTimeout(() => { late = true; ok("late"); }, SEND_WAIT_MS); });
+    const held = store.backend.exclusive(async () => { if (late) return; clearTimeout(giveUp); await store.reload().catch(() => {}); await f(); });
+    if (await Promise.race([held, waited]) === "late") { held.catch(() => {}); await f(); }
+  }
+  /** The offline edits a save (or Use theirs) took the place of go: else they'd be sent after it, over it or as a copy
+   *  beside it. One with other words by now (another tab's, laid on it) stays, and so do types, tags and newer fields it
+   *  changes, on the version they now follow (`base`: a later offline edit is laid on it). `own`: the fields the
+   *  person set in this save, which are the newest. */
+  async function dropQueued(q: Queued, base: { updatedAt: string; bodyRev: string | null } | null, own: Record<string, unknown> = {}) {
+    const store = deviceOutbox();
+    for (const id of q.ids) {
+      const i = store.get(id);
+      if (!i || !(going(i) || i.state === "needs-sign-in") || (i.payload.body !== undefined && !q.bodies.includes(i.payload.body))) continue;
+      const { path, types, tags } = i.payload;
+      const newer = Object.entries(newerFields(q, [i])).filter(([k]) => !(k in own));
+      const fields = newer.length ? { fields: Object.fromEntries(newer) } : null;
+      // (what the disk refuses stays queued: at worst a copy beside the note, never words lost)
+      await (types || tags || fields ? store.put({ ...i, payload: { ...(path ? { path } : {}), ...fields, ...(types ? { types } : {}), ...(tags ? { tags } : {}), ...(base ? { base } : {}) } }) : store.drop(id)).catch(() => {});
+    }
+  }
+  /** Keep mine: the revision of the words being replaced, as the hub said or made from them; null when they can't be read. */
+  async function revToReplace(): Promise<string | null> {
+    const said = bodyRevOf(theirs) ?? conflictRev;
+    if (said || !target || !note) return said;
+    const cur = theirs ?? await clientFor(target).getNote(note.id).catch(() => null);
+    // (moved again since the hub said so: its stamp refuses this save, and the choice is asked again)
+    return typeof cur?.content === "string" && (theirs || updatedOf(cur) === conflictAt) ? bodyRev(cur.content) : null;
+  }
+
   async function save(force = false) {
-    if (!target || state === "saving") return;
+    if (!target || state === "saving" || fieldsWait) return;
     if (fmt) {
       const check = validateStructured(fmt, text);
       // (a save's earlier failure goes: this one is the words; a conflict's choice and an ended sign-in's way back stay)
       if (!check.ok) { setParseIssue(check.error); if (!theirs && !conflictAt && !conflictRev && !endedRec) setError(""); return; }
       setParseIssue("");
     }
+    const typo = fieldProblem(fields, values);
+    if (typo) { setParseIssue(typo); return; }
     setState("saving"); setError(""); setEndedRec(null); setQueuedId(null); setAttachStatus("");
     const c = clientFor(target);
     const seedTitle = text.trim() ? text : (pendingFiles[0]?.name.replace(/\.[A-Za-z0-9]{1,8}$/, "") || "");
@@ -474,22 +612,44 @@ export default function NoteEdit() {
       setPendingFiles([]);
       setQueuedId(made.id);
       setState("ready");
-      if (failed) setError(failed);
+      // (the note isn't in the vault yet, so it has no editor to go to: its files wait here, each with the note it is for)
+      if (failed.length) setLeftovers((was) => [...was, ...failed.map((f) => ({ ...f, vault: target.key, item: made.id, name: pathFromText(seedTitle) }))]);
     };
     const queueEdit = async () => {
       const at = base.current ?? updatedOf(note);
-      const rev = baseRev.current;
-      const changed = fieldChanges(fields, values);
-      await queueWrite(target, { kind: "shell", name: "Parachute" }, {
-        kind: "change",
-        record: note!.id,
-        payload: {
-          path: note!.path ?? undefined,
-          body: text,
-          ...(Object.keys(changed).length ? { fields: changed } : {}),
-          base: { updatedAt: at ?? "", bodyRev: rev },
-        },
-      });
+      const own = fieldChanges(fields, values);
+      const q = queued.current;
+      const put = async () => {
+        // begun from offline edits, some of which may have reached the vault meanwhile: written on the last words that
+        // did, not on the older ones (several may go as one, the first: the others are then gone from the outbox)
+        const now = (q?.ids ?? []).flatMap((x) => deviceOutbox().get(x) ?? []);
+        const there = now.filter((i) => landed(i) && i.payload.body !== undefined).at(-1)?.payload.body;
+        // (words laid on them elsewhere, never seen here, aren't what these were written on)
+        const rev = there !== undefined && q!.bodies.includes(there) ? await bodyRev(there) : baseRev.current;
+        const left = now.filter((i) => !landed(i)), newer = q ? newerFields(q, left) : {};
+        const waits = Object.entries(Object.assign({}, ...left.map((i) => i.payload.fields)) as Record<string, unknown>);
+        // (behind any edit waiting that these words weren't begun from, never laid over it: two that clash end as a copy,
+        // and a field one of them set since stays as it set it)
+        const others = deviceOutbox().all().filter((i) => i.vault.key === target.key && i.kind === "change" && i.record === note!.id && (going(i) || i.state === "needs-sign-in") && !q?.ids.includes(i.id));
+        const last = q?.items.at(-1);
+        for (const i of others) if (last && inOrder(last, i) < 0) Object.assign(newer, i.payload.fields);
+        const changed = { ...Object.fromEntries(waits.filter(([k]) => !(k in newer))), ...own };
+        const after = others.map((i) => i.id);
+        const on = { updatedAt: at ?? "", bodyRev: rev };
+        await queueWrite(target, { kind: "shell", name: "Parachute" }, {
+          kind: "change",
+          record: note!.id,
+          ...(after.length ? { after } : {}),
+          payload: {
+            path: note!.path ?? undefined,
+            body: text,
+            ...(Object.keys(changed).length ? { fields: changed } : {}),
+            base: on,
+          },
+        });
+        if (q) await dropQueued(q, on, own);
+      };
+      await (q ? holdingSend(put) : put());
       dropDraft();
       setRestored(false);
       // back to the note, as a save that reached the vault does (its waiting line says it is kept): staying here would
@@ -512,20 +672,51 @@ export default function NoteEdit() {
         const failed = await attachPending(target, made.id, made.path ?? basePath, []);
         dropDraft();
         setPendingFiles([]);
-        if (failed) nav(`/v/${encodeURIComponent(target.key)}/n/${encodeURIComponent(made.id)}/edit`, { replace: true, state: { attachFailed: failed } });
+        // files of an earlier note still wait here for the person: stay with them
+        if (leftovers.length) {
+          const name = pathFromText(seedTitle), on = { id: made.id, path: made.path ?? null };
+          setTextNow(""); textRef.current = ""; setRestored(false); setState("ready");
+          setAttachStatus(`“${name}” is saved.`);
+          if (failed.length) setLeftovers((was) => [...was, ...failed.map((f) => ({ ...f, vault: target.key, on, name }))]);
+        }
+        else if (failed.length) nav(`/v/${encodeURIComponent(target.key)}/n/${encodeURIComponent(made.id)}/edit`, { replace: true, state: {
+          attachFailed: `The note is saved, but ${failed.length === 1 ? "a file" : `${failed.length} files`} couldn't be attached (${failed.map((f) => `${bareName(f.file.name)}: ${f.why}`).join("; ")}). Attach again here.` } });
         else nav(noteHref(target.key, made.id), { replace: true });
         return;
       }
       if (!force && typeof navigator !== "undefined" && navigator.onLine === false) { await queueEdit(); return; }
       const at = force ? (updatedOf(theirs) ?? conflictAt ?? base.current ?? updatedOf(note)) : base.current ?? updatedOf(note);
-      const rev = force ? (bodyRevOf(theirs) ?? conflictRev) : baseRev.current;
-      const changed = fieldChanges(fields, values);
-      await c.updateNote(note!.id, {
+      const rev = force ? await revToReplace() : baseRev.current;
+      const own = fieldChanges(fields, values);
+      const send = (over: string | null, overRev: string | null, changed: Record<string, unknown>) => c.updateNote(note!.id, {
         content: text,
         ...(Object.keys(changed).length ? { metadata: changed } : {}),
-        ...(at ? { if_updated_at: at } : {}),
-        ...(rev ? { if_body_rev: rev } : {}),
+        ...(over ? { if_updated_at: over } : {}),
+        ...(overRev ? { if_body_rev: overRev } : {}),
       } as Parameters<typeof c.updateNote>[1]);
+      const q = queued.current;
+      if (!q) await send(at, rev, own);
+      // begun from an offline edit: this save takes its place
+      else await holdingSend(async () => {
+        const changed = { ...q.fields, ...own };
+        let saved: Note;
+        try { saved = await send(at, rev, changed); } catch (e) {
+          // the note may have moved only by that edit reaching the vault, which is no one else's change
+          const cur = !force && e instanceof VaultConflictError ? await c.getNote(note!.id).catch(() => null) : null;
+          const now = (cur?.metadata ?? {}) as Record<string, unknown>, was = opened.current;
+          // (or by a field or a file before it was opened here, its words still those the edit was written on)
+          const curRev = cur ? bodyRevOf(cur) ?? await bodyRev(cur.content ?? "") : null;
+          // the fields that edit has put there: any value but the one these words were begun from is a change since
+          const went = q.ids.flatMap((x) => deviceOutbox().get(x) ?? []).filter(landed);
+          const there = went.filter((i) => i.payload.body !== undefined).at(-1)?.payload.body;
+          const itsWords = q.bodies.includes(cur?.content ?? "") && (there === undefined || cur?.content === there), asWritten = there === undefined && !!curRev && curRev === baseRev.current;
+          const seen: Record<string, unknown> = Object.assign({}, ...q.items.filter((i) => { const x = deviceOutbox().get(i.id); return !x || landed(x) || !went.length; }).map((i) => i.payload.fields));
+          const put: Record<string, unknown> = went.length ? Object.assign({}, ...went.map((i) => i.payload.fields)) : itsWords && !asWritten ? q.fields : {};
+          if (!cur || !(itsWords || asWritten) || !Object.keys(changed).every((k) => (k in put ? same(now[k], seen[k]) : same(now[k], was[k]) || (k in q.fields && same(now[k], q.fields[k]))))) throw e;
+          saved = await send(updatedOf(cur), curRev, changed);
+        }
+        await dropQueued(q, { updatedAt: updatedOf(saved) ?? "", bodyRev: await bodyRev(text) }, own);
+      });
       dropDraft();
       setRestored(false);
       // back to the note the person came from (it reads itself again), so Back after it doesn't show it twice
@@ -559,12 +750,27 @@ export default function NoteEdit() {
     dropDraft();
     setRestored(false);
     setParseIssue("");
-    const resetText = isNew ? "" : (note?.content ?? "");
+    if (passedBy.current && note) {
+      queued.current = passedBy.current; passedBy.current = null;
+      setFields(fieldInputs(shownMeta(note), declaredRef.current));
+    }
+    const q = queued.current;
+    const resetText = isNew ? "" : (q?.body ?? note?.content ?? "");
     setTextNow(resetText);
     textRef.current = resetText;
     valuesRef.current = {};
     setValuesNow({});
-    if (!isNew && note) { base.current = updatedOf(note); baseRev.current = bodyRevOf(note); }
+    if (!isNew && note) { base.current = q?.base?.updatedAt ?? updatedOf(note); baseRev.current = q?.base ? q.base.bodyRev : bodyRevOf(note); }
+  };
+  const useTheirs = (n: Note) => {
+    const q = queued.current;
+    queued.current = null;
+    if (q) void holdingSend(() => dropQueued(q, { updatedAt: updatedOf(n) ?? "", bodyRev: bodyRevOf(n) }));
+    base.current = updatedOf(n); baseRev.current = bodyRevOf(n);
+    setNote(n); dropDraft(); setRestored(false);
+    setTextNow(n.content ?? ""); textRef.current = n.content ?? "";
+    setFields(fieldInputs(n.metadata, declaredRef.current)); valuesRef.current = {}; setValuesNow({});
+    setTheirs(null); setConflictAt(null); setConflictRev(null); setError(""); setParseIssue("");
   };
 
   if (!rec) return <main className="screen"><Bar title="Note" back={true} /><p className="error" role="alert">This device doesn't hold that vault.</p></main>;
@@ -602,17 +808,17 @@ export default function NoteEdit() {
         )}
         {isNew && writable.length > 1 && (
           <label className="field note-into"><span>In</span>
-            <select value={into} onChange={(e) => setInto(e.target.value)}>
+            <select value={into} disabled={state === "saving"} onChange={(e) => setInto(e.target.value)}>
               {writable.map((v) => <option key={v.key} value={v.key}>{v.vault}</option>)}
             </select>
           </label>
         )}
         {fields.length > 0 && <div className="note-edit-fields" role="group" aria-label="Fields">
-          {fields.map((f) => <FieldBox key={f.name} f={f} value={values[f.name] ?? f.value} onChange={(v) => setValues((was) => ({ ...was, [f.name]: v }))} />)}
+          {fields.map((f) => <FieldBox key={f.name} f={f} disabled={state === "saving"} value={values[f.name] ?? f.value} onChange={(v) => setValues((was) => ({ ...was, [f.name]: v }))} />)}
         </div>}
         {fmt && <p className="note-fmt-row"><span className="note-fmt-badge">{structuredBadge(fmt)}</span></p>}
         <textarea ref={box} className={fmt ? "note-text note-text-mono" : "note-text"} spellCheck={fmt ? false : undefined} aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
-          value={text} onChange={(e) => { setParseIssue(""); setText(e.target.value); }} />
+          value={text} readOnly={state === "saving"} onChange={(e) => { setParseIssue(""); setText(e.target.value); }} />
         {parseIssue && <div className="error" role="alert"><p>{parseIssue}</p></div>}
         {error && <div className="error" role="alert"><p>{error}</p>
           {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.key)}>Sign in again</Link></p>}
@@ -620,7 +826,7 @@ export default function NoteEdit() {
             <p className="small">Keep mine saves your words over theirs. Use theirs drops your changes.</p>
             <div className="row-buttons">
               <button type="button" className="secondary" onClick={() => void save(true)}>Keep mine</button>
-              {theirs && <button type="button" className="secondary" onClick={() => { base.current = updatedOf(theirs); baseRev.current = bodyRevOf(theirs); setNote(theirs); dropDraft(); setRestored(false); setTextNow(theirs.content ?? ""); textRef.current = theirs.content ?? ""; setFields(fieldInputs(theirs.metadata, declaredRef.current)); valuesRef.current = {}; setValuesNow({}); setTheirs(null); setConflictAt(null); setConflictRev(null); setError(""); }}>Use theirs</button>}
+              {theirs && <button type="button" className="secondary" onClick={() => useTheirs(theirs)}>Use theirs</button>}
             </div>
           </>}
         </div>}
@@ -635,6 +841,16 @@ export default function NoteEdit() {
             ))}
           </div>
         )}
+        {isNew && pendingFiles.length > 0 && asksFirst && <p className="quiet small">Files aren't kept while your Parachute asks you: pick them again when you're back.</p>}
+        {leftovers.map((l, n) => (
+          <div key={`${l.item ?? l.on?.id}-${l.file.name}-${n}`} className="error" role="alert">
+            <p>“{l.name}” is {l.item ? "kept on this device" : "saved"}, but {bareName(l.file.name)} couldn't be attached to it: {l.why}</p>
+            <div className="row-buttons">
+              <button type="button" className="secondary" disabled={attaching} onClick={() => void attachLeftover(l)}>Try again</button>
+              <button type="button" className="secondary" disabled={attaching} onClick={() => setLeftovers((was) => was.filter((x) => x !== l))}>Leave it out</button>
+            </div>
+          </div>
+        ))}
         {!isNew && allAttachments.length > 0 && (
           <div className="note-edit-attachments" role="list" aria-label="Attachments">
             {allAttachments.map((a) => (
@@ -648,7 +864,7 @@ export default function NoteEdit() {
         )}
         <input ref={fileInput} type="file" multiple className="sr-only" aria-label="Choose photo or file to attach" onChange={(e) => void onPickFiles(e)} />
         <div className="row-buttons note-edit-actions">
-          <button type="button" className="primary" disabled={state === "saving" || attaching || !target || (isNew && !text.trim() && !pendingFiles.length)} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
+          <button type="button" className="primary" disabled={state === "saving" || attaching || fieldsWait || !target || (isNew && !text.trim() && !pendingFiles.length)} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
           <button type="button" className="secondary" disabled={state === "saving" || attaching || !target} aria-label="Attach photo or file" onClick={() => fileInput.current?.click()}>{attaching ? "Attaching…" : "Attach"}</button>
           {fmt === "json" && <button type="button" className="secondary" disabled={state === "saving"} onClick={formatJson}>Format</button>}
           <span className="quiet small">{isNew ? (target ? `Into ${folder ? `${folder} in ` : ""}${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your Parachute asks you first." : ""}</span>
@@ -661,16 +877,18 @@ export default function NoteEdit() {
   );
 }
 
-/** One field's input, by its kind: a choice of the type's values, a yes/no box, a number, or text. */
-function FieldBox({ f, value, onChange }: { f: FieldInput; value: string; onChange: (v: string) => void }) {
+/** One field's input, by its kind: a choice of the type's values, a yes/no box, or text (a number too: a number box
+ *  gives nothing back for words that aren't one, so they couldn't be said to the person; and a phone's number keys
+ *  may have no minus or no dot). */
+function FieldBox({ f, value, disabled, onChange }: { f: FieldInput; value: string; disabled: boolean; onChange: (v: string) => void }) {
   const id = `field-${f.name}`;
   const input = f.kind === "choice"
-    ? <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+    ? <select id={id} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">–</option>
         {[...new Set([...(f.choices ?? []), ...(value && !f.choices?.includes(value) ? [value] : [])])].map((c) => <option key={c} value={c}>{c}</option>)}
       </select>
     : f.kind === "yesno"
-      ? <input id={id} type="checkbox" checked={value === "true"} onChange={(e) => onChange(e.target.checked ? "true" : "false")} />
-      : <input id={id} type={f.kind === "number" ? "number" : "text"} value={value} onChange={(e) => onChange(e.target.value)} />;
+      ? <input id={id} type="checkbox" disabled={disabled} checked={value === "true"} onChange={(e) => onChange(e.target.checked ? "true" : "false")} />
+      : <input id={id} type="text" disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} />;
   return <><label htmlFor={id}>{f.label}</label>{input}</>;
 }

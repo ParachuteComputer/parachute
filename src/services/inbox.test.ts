@@ -26,6 +26,15 @@ describe("a notification record, read for the inbox", () => {
     expect(Array.from(sourceLabel(`key:parachute-${"x".repeat(200)}`)).length).toBeLessThanOrEqual(96);
     expect(cutUtf8("🌱🌱", 5)).toBe("🌱");
   });
+  it("a key's name is one plain line in the frame: nothing in it can turn the line round, break it or hide", () => {
+    const odd = /[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u;
+    expect(sourceLabel("key:evil\u202Eetuhcarap\nAdmin")).toBe("eviletuhcarap Admin");
+    for (const c of ["\u061C", "\u200B", "\u2028", "\u2029", "\u0085", "\u2066", "\uD800"]) expect(sourceLabel(`key:a${c}b`), c).not.toMatch(odd);
+    // what is hidden can't hide the name it spells, and a name of nothing is no name
+    expect(sourceLabel("key:\u200BPara\u200Bchute")).toBe('an app calling itself "Parachute"');
+    expect(sourceLabel("key:\u202E\u200B")).toBe("An app");
+    expect(frameLine(noticeOf(row("01Z", { createdVia: "key:x\u202E\n" }), V, ME)!)).toBe("x · kitchen");
+  });
   it("reads the fields core writes, and only this person's", () => {
     const n = noticeOf(row("01A", {}, { target: "Recipes/Soup", group: "garden", deliver_at: "2026-12-15T09:00:00Z" }), V, ME)!;
     expect(n).toMatchObject({ key: "k1 01A", vault: "kitchen", id: "01A", source: "reminders", title: "Water the plants", body: "The ferns need water.",

@@ -1,7 +1,7 @@
 // The invite page a person opens from Parachute Cloud's mail (T-476 demo snag 5): it names who invites them by the name
 // the owner gave, never the owner's sign-in address, even from a Cloud that still sends it (`from_email`).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import AcceptInvite from "./AcceptInvite";
 import { saveVault } from "../vault/store";
@@ -9,8 +9,9 @@ import { forgetWhoseCache, setWhose } from "../vault/whose";
 import * as sharing from "../vault/sharing";
 import * as signInFlow from "../vault/signInFlow";
 import * as hubPage from "../vault/hubPage";
+import { forgetHosted } from "../vault/hosted";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetHosted(); window.history.replaceState(null, "", "/"); });
 
 describe("an invite by email", () => {
   it("shows the owner's chosen name and not their address", async () => {
@@ -134,12 +135,14 @@ describe("AcceptInvite polish (P1-6)", () => {
       if (url.endsWith("/account/invites/join")) {
         return Response.json({ email: "priya@example.com" });
       }
+      // the page is Parachute Cloud's own: its host's descriptor says so
+      if (url.endsWith("/.well-known/parachute-account")) return Response.json({ issuer: "https://cloud.parachute.computer", door: "cloud" });
       return new Response(null, { status: 404 });
     }));
 
     const first = render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
     await screen.findByText(/Mara invites you to/);
-    expect(first.container.textContent).toContain("on Parachute Cloud.");
+    await waitFor(() => expect(first.container.textContent).toContain("on Parachute Cloud."));
     expect(screen.getByRole("link", { name: /Back/i }).getAttribute("href")).toBe("/");
 
     fireEvent.click(screen.getByRole("button", { name: "Join as priya@example.com" }));
@@ -204,5 +207,63 @@ describe("AcceptInvite multi-vault hub target (NEW-4)", () => {
     await vi.waitFor(() => expect(goToSpy).toHaveBeenCalledWith(`${hub}/oauth/authorize?vault=studio`));
     expect(acceptSpy).toHaveBeenCalledWith(hub, inviteCode);
     expect(signInSpy).toHaveBeenCalledWith(hub, "theirs", false, "studio");
+  });
+});
+
+describe("an invite says only what is so of where it comes from and what it gives", () => {
+  const pasted = "C".repeat(43);
+  afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  async function paste(hub: string, view: Record<string, unknown>) {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === `${hub}/account/invites/look`
+      ? Response.json({ vault: "team", from: "Alice", name: "Bob", expires_at: "2026-12-30T00:00:00Z", ...view }) : new Response(null, { status: 404 })));
+    const { container } = render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText("The invite link"), { target: { value: `${hub}/invite#${pasted}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the invite" }));
+    await screen.findByText(/invites you to/);
+    return container;
+  }
+
+  it("an invite by email from any other hub names that hub, and never Parachute Cloud", async () => {
+    for (const hub of ["https://evil.example", "https://my.parachute.computer.evil.example"]) {
+      const at = await paste(hub, { join: "email", email: "bob@example.com", can: "read" });
+      expect(at.textContent).toContain(`a vault on ${hub.slice(8)}.`);
+      expect(at.textContent).toContain(`${hub.slice(8)} mails a code to bob@example.com.`);
+      expect(at.textContent).not.toMatch(/Parachute Cloud|No password, no app/);
+      cleanup();
+    }
+  });
+
+  it("Parachute Cloud's own invite says Parachute Cloud", async () => {
+    const at = await paste("https://my.parachute.computer", { join: "email", email: "bob@example.com", can: "write" });
+    expect(at.textContent).toContain("a vault on Parachute Cloud.");
+    expect(at.textContent).toContain("We mail a code to bob@example.com. No password, no app, and it's free.");
+  });
+
+  it("a box's invite to read says read; one it calls \"read and write\" says change; one that says nothing known, read", async () => {
+    for (const can of ["read", "admin", undefined]) {
+      const at = await paste("https://alice.example", { can });
+      expect(at.textContent, String(can)).toContain("You can read everything in it, and Alice can end your access any time.");
+      expect(at.textContent, String(can)).not.toMatch(/change|You'll appear as/);
+      cleanup();
+    }
+    const at = await paste("https://alice.example", { can: "read and write" });
+    expect(at.textContent).toContain("You can read and change everything in it, and Alice can end your access any time.");
+    expect(at.textContent).toContain("You'll appear as Bob here.");
+  });
+
+  it("a code accepted with no level said opens the vault to read, never to change", async () => {
+    const hub = "https://alice.example", signIn = vi.spyOn(signInFlow, "startShared").mockResolvedValue({ go: "https://alice.example/go" });
+    vi.spyOn(hubPage, "goTo").mockResolvedValue();
+    for (const [said, level] of [[{}, "read"], [{ can: "owner" }, "read"], [{ can: "write" }, "write"]] as const) {
+      await paste(hub, { join: "email", email: "bob@example.com" });
+      const look = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("/invites/join") ? Response.json({ email: "bob@example.com" })
+        : String(input).endsWith("/invites/accept") ? Response.json({ vault: "team", signed_in: true, ...said }) : look(input, init)));
+      fireEvent.click(screen.getByRole("button", { name: "Join as bob@example.com" }));
+      fireEvent.change(await screen.findByLabelText(/The code alice\.example mailed to/), { target: { value: "123456" } });
+      fireEvent.click(screen.getByRole("button", { name: "Open team" }));
+      await waitFor(() => expect(signIn).toHaveBeenLastCalledWith(hub, "team", level));
+      cleanup(); sessionStorage.clear(); signIn.mockClear();
+    }
   });
 });

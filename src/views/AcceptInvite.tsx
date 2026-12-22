@@ -2,10 +2,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { Bar } from "../ui/Bar";
 import { useKey } from "../key/key";
-import { acceptWithCode, acceptWithKey, joinInvite, lookInvite, parseInviteLink, signInHubFor } from "../vault/sharing";
+import { acceptWithCode, acceptWithKey, inviteLevel, joinInvite, lookInvite, parseInviteLink, signInHubFor } from "../vault/sharing";
 import { startShared, startSignIn, signInWords } from "../vault/signInFlow";
 import { inShell } from "../vault/oauth";
-import { readHosted } from "../vault/hosted";
+import { hostedNow, readHosted } from "../vault/hosted";
+import { onCloud } from "../vault/onCloud";
 import type { InviteView } from "../services/native";
 import { goTo } from "../vault/hubPage";
 import { openLinkOut } from "../shell/device";
@@ -15,8 +16,11 @@ import { CLOUD } from "../vault/parachute";
 import { registerVaultForgetter } from "../vault/forget";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
-const placeName = (hub: string, byEmail: boolean) =>
-  byEmail || hostOf(hub) === "my.parachute.computer" || hostOf(hub) === "cloud.parachute.computer" ? "Parachute Cloud" : hostOf(hub);
+/** Is the invite's Parachute really Parachute Cloud? By its address (or the Cloud serving this page), never by what the
+ *  invite says of itself: any hub can answer `join: "email"`. */
+const isCloud = (hub: string) => originOf(hub) === "https://my.parachute.computer"
+  || onCloud({ issuer: signInHubFor(hub, hostedNow()?.hub ?? null, window.location.origin) });
+const placeName = (hub: string) => (isCloud(hub) ? "Parachute Cloud" : hostOf(hub));
 
 const MAILED_KEY = "parachute.invite.mailed.v1";
 function readMailed(code: string): string | null {
@@ -54,7 +58,7 @@ function fromAddress(): { hub: string; code: string } | null {
 }
 
 /** Accept an invite to someone's vault (docs/design/SHARING.md). Two kinds:
- *  - Parachute Cloud's, by email (T-476): the mailed link opens this page; Join mails the invited address a code; the
+ *  - by email, as Parachute Cloud's are: the mailed link opens this page; Join mails the invited address a code; the
  *    code lets them in (no password, no app, no key), and their vault opens.
  *  - a box's, by link: paste it, read who and what, Accept; your key signs the acceptance, then the usual sign-in. */
 export default function AcceptInvite() {
@@ -71,6 +75,9 @@ export default function AcceptInvite() {
   // Cloud's: the address the code was mailed to, once Join was pressed; and the code typed
   const [mailed, setMailed] = useState<string | null>(null);
   const [signin, setSignin] = useState("");
+  // the Parachute serving this page, once read: whether an invite on this page's own address is Parachute Cloud's
+  const [, setHosted] = useState(hostedNow);
+  useEffect(() => { void readHosted().then(setHosted, () => undefined); }, []);
 
   async function lookAt(at: { hub: string; code: string }) {
     setBusy(true); setError(null); setExpired(false);
@@ -127,7 +134,7 @@ export default function AcceptInvite() {
       if (r) { setAccepted(true); writeMailed(invite.code, null); }
       // in: the vault opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
-      const next = await startShared(hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
+      const next = await startShared(hub, r?.vault ?? invite.vault, r?.can ?? inviteLevel(invite.can));
       await goTo(next.go);
     } catch (x) {
       setBusy(false);
@@ -167,7 +174,9 @@ export default function AcceptInvite() {
   }
 
   const byEmail = invite?.join === "email";
-  const can = invite?.can === "read" ? "You can read everything in it." : "You can read and change everything in it.";
+  const changes = inviteLevel(invite?.can) === "write";
+  // read only: there are no changes of theirs to name
+  const gives = `You can ${changes ? "read and change" : "read"} everything in it`;
   return (
     <main className="screen">
       <Bar title={byEmail ? "An invite" : "Accept an invite"} back="/" />
@@ -184,22 +193,22 @@ export default function AcceptInvite() {
         {expired && <p><Link className="secondary" to="/">Already joined? Open Parachute</Link></p>}
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
       </form>) : byEmail ? <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub, true)}.</p>
-        {/* read only: there are no changes of theirs to name */}
-        <p>{invite.can === "read" ? `You can read everything in it, and ${invite.from ?? "its owner"} can end your access any time.`
-          : `${can} ${invite.from ?? "Its owner"} can end your access any time.`}</p>
-        {invite.can !== "read" && <p>You'll appear as {invite.name} here.</p>}
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub)}.</p>
+        <p>{changes ? `${gives}. ${invite.from ?? "Its owner"} can end your access any time.`
+          : `${gives}, and ${invite.from ?? "its owner"} can end your access any time.`}</p>
+        {changes && <p>You'll appear as {invite.name} here.</p>}
         {inShell() ? <>
-          <p>Open this invite in your browser for now: on Parachute Cloud, a vault shared with you opens there.</p>
+          <p>Open this invite in your browser for now: {isCloud(invite.hub) ? "on Parachute Cloud, " : ""}a vault shared with you opens there.</p>
           <button className="primary" type="button" onClick={() => void openLinkOut(`${invite.hub}/invite#${invite.code}`).catch(() => undefined)}>Open in browser</button>
         </>
           : !mailed ? <>
             {error && <p className="error" role="alert">{error}</p>}
             <button className="primary" type="button" disabled={busy} onClick={() => void join()}>{busy ? "Sending…" : `Join as ${invite.email}`}</button>
-            <p className="small">We mail a code to {invite.email}. No password, no app, and it's free.</p>
+            <p className="small">{isCloud(invite.hub) ? `We mail a code to ${invite.email}. No password, no app, and it's free.`
+              : `${hostOf(invite.hub)} mails a code to ${invite.email}.`}</p>
           </> : <form className="stack" onSubmit={openWithCode}>
             <label className="field">
-              <span>The code we mailed to {mailed}</span>
+              <span>The code {isCloud(invite.hub) ? "we" : hostOf(invite.hub)} mailed to {mailed}</span>
               <input inputMode="numeric" autoComplete="one-time-code" placeholder="123 456" value={signin} onChange={(e) => setSignin(e.target.value)}
                 aria-invalid={!!error} aria-describedby={error ? "code-error" : undefined} />
             </label>
@@ -208,9 +217,9 @@ export default function AcceptInvite() {
             <button className="secondary" type="button" disabled={busy} onClick={() => void join()}>Send a new code</button>
           </form>}
       </section> : <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub, false)}.</p>
-        <p>You can read and change everything in it{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
-        <p>You'll appear as {invite.name} here.</p>
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub)}.</p>
+        <p>{gives}{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
+        {changes && <p>You'll appear as {invite.name} here.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {accepted
           ? <button className="primary" type="button" disabled={busy} onClick={() => void accept()}>{busy ? "Signing in…" : `Sign in to ${hostOf(invite.hub)}`}</button>
