@@ -38,7 +38,6 @@ export default function FootLine() {
   const { preview } = useTheme();
   const sheetAsk = sheetChoiceNow().ask;
   const { offered } = useSavedLooks();
-  // an update said takes the line; else what waits to be sent (Outbox.tsx), when anything does
   const audio = useAudioPlayer().active;
   const front = useAudioFront();
   const playing = audio && (audio.status === "loading" || audio.status === "playing" || audio.status === "paused")

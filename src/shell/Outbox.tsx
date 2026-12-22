@@ -73,7 +73,8 @@ export function userWaiting(items: readonly OutboxItem[]): OutboxItem[] {
 }
 
 /** The quiet line above the bar while anything waits or needs the person: a tap opens the sheet. */
-/** `stacked`: another line holds the foot (an update, a recording, a sound playing): this one sits above it. */
+/** `stacked`: another of FootLine.tsx's lines holds the foot (an update, a recording, a preview...): this one sits above
+ *  it. A frame's preview draws its own line (FrameArea.tsx): styles.css stacks this one above it. */
 export function OutboxLine({ stacked = false }: { stacked?: boolean }) {
   const items = useOutbox();
   const [open, setOpen] = useState(false);
