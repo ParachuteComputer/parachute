@@ -15,8 +15,8 @@ const invoke = async (cmd: string, args: Record<string, unknown> = {}) => {
   return null;
 };
 
-import { _restartTokensForTest, findVault, listVaults, openTokens, saveVault, tokensKept, updateVault, VAULTS_KEY } from "./store";
-import { hubFetchFor, lastRefreshFailure, refreshOnce } from "./client";
+import { _restartTokensForTest, findVault, listVaults, openTokens, saveVault, tokensKept, tokensToRead, updateVault, VAULTS_KEY } from "./store";
+import { lastRefreshFailure, refreshOnce } from "./client";
 import { pendingClears, retryClearVault, signOutVault, _resetPendingClearsForTest } from "./signOut";
 
 const HUB = "https://hub.example";
@@ -24,7 +24,7 @@ const rec = (vault: string, t = "t", issuer = HUB) => ({ issuer, vault, tokenEnd
 const raw = () => localStorage.getItem(VAULTS_KEY) ?? "";
 /** What an earlier version of the app left: whole records, tokens and all. */
 const before = (...recs: ReturnType<typeof rec>[]) => localStorage.setItem(VAULTS_KEY, JSON.stringify(recs.map((r) => ({ ...r, key: r.vault }))));
-const restart = async () => { _restartTokensForTest(); await openTokens(); await tokensKept(); };
+const restart = async () => { await tokensKept(); _restartTokensForTest(); await openTokens(); await tokensKept(); };
 const onDevice = (yes: boolean) => { if (yes) (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke }; else delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; };
 
 beforeEach(() => {
@@ -108,38 +108,46 @@ describe("a sign-in kept in the key store", () => {
     expect(raw()).not.toMatch(/-access|-refresh/);
   });
 
-  it("stays listed while the keyring is locked, and a call waits for its tokens", async () => {
+  it("goes back to the app's storage when a keyring that locked doesn't answer, and a sign-out then says what may be left", async () => {
     saveVault(rec("home", "h"));
     await tokensKept();
-    let unlock = () => {};
-    keyStore.hold = new Promise((r) => { unlock = r; });
-    _restartTokensForTest();
-    const starting = openTokens();
-    expect(findVault("home")).toMatchObject({ key: "home", accessToken: "" });
-    const sent: (string | null)[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_u: unknown, init?: RequestInit) => { sent.push(new Headers(init?.headers).get("authorization")); return new Response("[]", { status: 200, headers: { "content-type": "application/json" } }); }));
-    const call = hubFetchFor(findVault("home")!)(`${HUB}/vault/home/api/tags`, { headers: { authorization: "Bearer " } });
-    await new Promise((r) => setTimeout(r, 5));
-    expect(sent).toEqual([]);
-    unlock();
-    expect((await call).status).toBe(200);
-    expect(sent.at(-1)).toBe("Bearer h-access");
-    await starting;
+    vi.useFakeTimers();
+    try {
+      keyStore.hold = new Promise(() => {});
+      updateVault("home", { accessToken: "h2-access", refreshToken: "h2-refresh" });
+      expect(raw()).not.toContain("h2-refresh");
+      await vi.advanceTimersByTimeAsync(5000);
+      await tokensKept();
+      expect(raw()).toContain("h2-refresh");
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+      const out = signOutVault(findVault("home")!);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect((await out).errors.map((e) => e.name)).toEqual(["sign-in-tokens"]);
+    } finally { vi.useRealTimers(); }
   });
 
-  it("isn't called refused while the key store can't be read, and is when it answers with nothing for it", async () => {
+  it("stays listed, changed in nothing, while the key store can't be read; one it has lost asks to sign in again", async () => {
     saveVault(rec("home", "h"));
     await tokensKept();
+    const was = raw();
     keyStore.down = true;
-    await restart();
-    expect(findVault("home")).not.toBeNull();
-    expect(await refreshOnce("home")).toBeNull();
-    expect(lastRefreshFailure("home")).toBe("unreachable");
-    Object.assign(keyStore, { down: false, kept: {} });
+    _restartTokensForTest();
+    expect(tokensToRead()).toBe(true);
+    await expect(openTokens()).rejects.toBeTruthy();
+    expect(findVault("home")).toMatchObject({ key: "home", accessToken: "" });
+    expect(raw()).toBe(was);
+    keyStore.down = false;
+    await openTokens();
+    expect(findVault("home")?.refreshToken).toBe("h-refresh");
+    keyStore.kept = {};
     await restart();
     expect(await refreshOnce("home")).toBeNull();
     expect(lastRefreshFailure("home")).toBe("refused");
     expect(listVaults()).toHaveLength(1);
+    // and signing in again is an ordinary sign-in
+    saveVault(rec("home", "again"));
+    await restart();
+    expect(findVault("home")?.accessToken).toBe("again-access");
   });
 });
 

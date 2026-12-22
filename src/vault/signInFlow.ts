@@ -9,7 +9,7 @@ import { endUnheld, holdManage } from "./manage";
 import { canCreate, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
-import { findVault, keyFor, listVaults, originOf, saveVault, tokensKept, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, keyFor, listVaults, originOf, saveVault, vaultUrlOf, type VaultRecord } from "./store";
 import { doorOf, moveFolder, shellReq } from "./move";
 import { readHosted } from "./hosted";
 import { carriedOf } from "../applet/carried";
@@ -412,8 +412,6 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   // whose each listed vault is, as the person said before the consent
   if (pending.why === "signin" && pending.marks) sayWhose(p.issuer, pending.marks);
   const rec = keep(pending, token, vault!);
-  // on a phone the next step may leave this page (the hub's own page comes in its place)
-  await tokensKept();
   // the vault the person chose as home (or the one this device already called home there)
   if (pending.why === "signin" && pending.home && whoseOf(rec) === "mine") setHome(rec.key);
   // a vault the person just made (New vault): their line for it, told to its door now that it is open; quiet either way

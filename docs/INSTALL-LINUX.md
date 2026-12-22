@@ -97,7 +97,8 @@ the three things the message names:
 Then open Parachute again. To see its entries: `secret-tool search --all service computer.parachute.app`.
 
 Your vaults' sign-in tokens are kept there too (`vault-tokens`). With no keyring running they stay in the app's own data
-folder, you stay signed in, and they move to the keyring at a later start.
+folder, you stay signed in, and they move to the keyring at a later start. Once they are in the keyring, Parachute opens
+when it can read them: if it can't, it says so and offers **Try again**.
 
 ## Hyprland and Wayland
 

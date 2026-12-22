@@ -96,4 +96,5 @@ never again.
 - **To remove the key:** Settings → You → Your key → **Remove from this device**, or delete `computer.parachute.app` (account `nostr-key`) in Keychain Access. Your vaults' sign-in tokens are the
   one with account `vault-tokens`.
 - **To uninstall:** drag Parachute from Applications to the Bin. Its data is in
-  `~/Library/Application Support/computer.parachute.app` and `~/Library/WebKit/computer.parachute.app`.
+  `~/Library/Application Support/computer.parachute.app` and `~/Library/WebKit/computer.parachute.app`, and in Keychain
+  Access under `computer.parachute.app` (your key too: back it up first).
