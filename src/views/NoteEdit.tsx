@@ -159,9 +159,11 @@ function takeDraft(sessionKey: string, keys: string[], keyFor: (into: string | n
     sessionStorage.removeItem(sessionKey);
     if (back && sRaw) {
       const parsed = parseDraft(sRaw);
-      // (a copy of these words storage kept under another vault than theirs, when it refused a move: cleared with them)
-      const stray = keys.find((k) => k !== keyFor(parsed?.into ?? null) && parseDraft(localStorage.getItem(k))?.into === parsed?.into);
-      if (parsed) return { ...parsed, fromReturn: true, ...(stray ? { strayAt: stray } : {}) };
+      if (parsed) {
+        // (a copy of these words storage kept under another vault than theirs, when it refused a move: cleared with them)
+        const stray = keys.find((k) => { const d = k !== keyFor(parsed.into) ? parseDraft(localStorage.getItem(k)) : null; return d?.into === parsed.into && d.text === parsed.text; });
+        return { ...parsed, fromReturn: true, ...(stray ? { strayAt: stray } : {}) };
+      }
     }
   } catch { /* ignore */ }
   try {
