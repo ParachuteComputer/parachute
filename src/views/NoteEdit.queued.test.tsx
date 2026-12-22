@@ -653,6 +653,23 @@ describe("a new note", () => {
     expect(kept()).toEqual([]);
   });
 
+  it("moved to another vault when storage refuses the new copy: the words are still kept where they were", async () => {
+    const work = second();
+    go("/v/journal/new");
+    type(words(), "For work");
+    const put = localStorage.setItem.bind(localStorage);
+    const refuse = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k.includes(work.key)) throw new DOMException("full", "QuotaExceededError");
+      put(k, v);
+    });
+    fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
+    expect(refuse).toHaveBeenCalled();
+    refuse.mockRestore();
+    cleanup();
+    go("/v/journal/new");
+    expect(words().value).toBe("For work");
+  });
+
   it("words an older build kept under the vault they were begun on are moved, not lost", async () => {
     const work = second();
     localStorage.setItem("parachute.editor-draft.v1:journal:new:Garden", JSON.stringify({ text: "Old words", base: null, into: work.key }));
