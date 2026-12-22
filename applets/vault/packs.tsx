@@ -67,8 +67,11 @@ export function FromNotion({ v, openType, done, children }: { v: Held; openType:
   };
   // (the files attached this time: an export already here attached nothing new, whatever it holds)
   const filesCount = r?.changed ? (r.attached ?? 0) : 0;
+  // Start now (the app's own screen, views/StartNow.tsx): what an old AI knows about the person, as their first note.
+  // In a vault of their own only: it is about them
+  const startNow = () => { app.open(`/v/${encodeURIComponent(v.key)}/start-now`).catch((e: unknown) => quiet(e, "That didn't open")); };
   return <>
-    <div className="chips">{children}{children ? " " : ""}<Button small busy={busy} onClick={() => void go()}>{busy ? "Bringing it in…" : "Import from Notion"}</Button></div>
+    <div className="chips">{children}{children ? " " : ""}{v.mine && <><Button small onClick={startNow}>From ChatGPT or Claude</Button>{" "}</>}<Button small busy={busy} onClick={() => void go()}>{busy ? "Bringing it in…" : "Import from Notion"}</Button></div>
     {r?.found && <section aria-label="What came from Notion" className="stack">
       <p className="note-meta">{r.changed ? "From Notion" : "Already here from Notion"}: {count(r.found.tables, "table")} ({count(r.found.rows, "row")}){filesCount > 0 ? `, ${count(r.found.pages, "page")} and ${count(filesCount, "attachment")}` : ` and ${count(r.found.pages, "page")}`}, under {r.under ?? "Notion/"}.{r.changed ? "" : " Nothing changed."}</p>
       {(r.types ?? []).length > 0 && <div className="chips">{r.types!.map((t) => <Button key={t} small kind="quiet" onClick={() => openType(t)}>{label(t)}</Button>)}</div>}

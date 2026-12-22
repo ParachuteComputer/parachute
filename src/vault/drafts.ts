@@ -15,6 +15,8 @@ import { registerVaultForgetter } from "./forget";
 
 export const EDITOR_DRAFT_PREFIX = "parachute.editor-draft.v1:";
 export const RETURN_DRAFT_PREFIX = "parachute.draft.v1:";
+/** Start now's words (views/StartNow.tsx), kept as the editor's are, at `<editor prefix><vault>:about-me`. */
+export const ABOUT_ME = "about-me";
 
 /** Where the editor keeps a new note's words: with the vault it goes `into`, so signing out of that vault asks about
  *  them and clears them. `from`: the vault whose New they were begun on (its New finds them again). */
@@ -53,7 +55,7 @@ const session = () => (typeof sessionStorage === "undefined" ? undefined : sessi
 /** A Vault-applet key about vault `key`, in the saved store of any vault it ran in. */
 const vaultsOwn = (key: string) => (k: string) => isOf(k, "draft:", key) || isOf(k, "view:", key) || k === `open:${key}` || k === `puts:${key}`;
 /** "A new note" for `draft:<vault>:new` (Vault) and the editor's `new` or `new:<folder>`; else a change to one. */
-const whatOf = (rest: string) => (rest === "new" || rest.startsWith("new:") ? "A new note" : "A change to a note");
+const whatOf = (rest: string) => (rest === ABOUT_ME ? "About me, from another AI" : rest === "new" || rest.startsWith("new:") ? "A new note" : "A change to a note");
 
 /** Every unsaved draft that signing out of vault `key` would remove from this device: its own, wherever kept, and
  *  those Vault, running in it, kept of other vaults (its saved store goes with it: signOut.ts). A place that can't be
