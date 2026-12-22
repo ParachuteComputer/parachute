@@ -594,7 +594,7 @@ describe("what a save replaces", () => {
 describe("a new note", () => {
   const second = () => { const r = saveVault({ ...REC, vault: "work", url: "https://hub.example/vault/work", scope: "vault:work:read vault:work:write" }); setWhose(r, "mine"); return r; };
   const words = () => screen.getByLabelText("The new note") as HTMLTextAreaElement;
-  const kept = () => Object.keys(localStorage).filter((k) => k.startsWith("parachute.editor-draft.v1:"));
+  const kept = () => Array.from({ length: localStorage.length }, (_, n) => localStorage.key(n)!).filter((k) => k.startsWith("parachute.editor-draft.v1:"));
 
   it("a file that can't go with a note queued offline stays, says which note it is for, and goes onto that note", async () => {
     const away = offline(true);
@@ -695,10 +695,16 @@ describe("a new note", () => {
     });
     fireEvent.change(screen.getByLabelText("In"), { target: { value: work.key } });
     expect(refuse).toHaveBeenCalled();
-    refuse.mockRestore();
+    type(words(), "For work, more");
     cleanup();
     go("/v/journal/new");
-    expect(words().value).toBe("For work");
+    expect(words().value).toBe("For work, more");
+    // (saved, nothing of it is left to come back as a draft)
+    type(words(), "For work, saved");
+    save();
+    await screen.findByText("The note");
+    refuse.mockRestore();
+    expect(kept()).toEqual([]);
   });
 
   it("words an older build kept under the vault they were begun on are moved, not lost", async () => {

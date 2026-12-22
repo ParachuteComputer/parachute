@@ -127,7 +127,7 @@ export function plainNoteError(e: unknown, action: "save" | "read"): string {
   return raw;
 }
 
-type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; queued?: string[]; queuedSays?: string; fromReturn?: boolean };
+type StoredDraft = { text: string; base: string | null; baseRev: string | null; into: string | null; values?: Record<string, string>; queued?: string[]; queuedSays?: string; fromReturn?: boolean; strayAt?: string };
 
 function parseDraft(raw: string | null): StoredDraft | null {
   if (!raw) return null;
@@ -168,7 +168,7 @@ function takeDraft(sessionKey: string, keys: string[], keyFor: (into: string | n
       if (!raw || !found) continue;
       const at = keyFor(found.into);
       // (no room for the move: it stays where it was, and comes back all the same)
-      if (at !== k) { try { localStorage.setItem(at, raw); localStorage.removeItem(k); } catch { /* left there */ } }
+      if (at !== k) { try { localStorage.setItem(at, raw); localStorage.removeItem(k); } catch { return { ...found, strayAt: k }; } }
       return found;
     }
   } catch { /* no storage */ }
@@ -223,14 +223,24 @@ export default function NoteEdit() {
   const shownMeta = (n: Note): Record<string, unknown> => ({ ...(n.metadata as Record<string, unknown> | null), ...queued.current?.fields });
   const textRef = useRef<string>(draft?.text ?? "");
   textRef.current = text;
+  // where a new note's words are kept while storage refuses them a place under the vault they now go into: the one they
+  // were under before the move, saying where they go (moved there when read again)
+  const strayAt = useRef<string | null>(draft?.strayAt ?? null);
   const dropDraft = () => {
     try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ }
     try { localStorage.removeItem(durableFor(intoRef.current)); } catch { /* nothing kept */ }
+    if (strayAt.current) { try { localStorage.removeItem(strayAt.current); } catch { /* nothing kept */ } strayAt.current = null; }
   };
   /** `false`: storage refused the durable copy. */
-  const syncDraft = (nextText: string, nextInto: string, nextValues: Record<string, string>, at = durableFor(nextInto)): boolean => {
+  const syncDraft = (nextText: string, nextInto: string, nextValues: Record<string, string>): boolean => {
     if (isNew && !nextText && !Object.keys(nextValues).length) { dropDraft(); return true; }
-    return keepDraft(draftKey, at, nextText, base.current, baseRev.current, nextInto, nextValues, queued.current);
+    const at = durableFor(nextInto), keep = (k: string) => keepDraft(draftKey, k, nextText, base.current, baseRev.current, nextInto, nextValues, queued.current);
+    if (keep(at)) {
+      if (strayAt.current && strayAt.current !== at) { try { localStorage.removeItem(strayAt.current); } catch { /* left there */ } }
+      strayAt.current = null;
+      return true;
+    }
+    return !!strayAt.current && keep(strayAt.current);
   };
   const setText = (t: string) => { setTextNow(t); textRef.current = t; syncDraft(t, intoRef.current, valuesRef.current); };
   useEffect(() => () => { if (!leavingForHub()) { try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ } } }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -239,12 +249,9 @@ export default function NoteEdit() {
   const setInto = (v: string) => {
     const was = durableFor(intoRef.current);
     intoRef.current = v; setIntoNow(v);
-    // (the new copy first, the old one gone only once it is kept: storage refusing it, the words stay where they were,
-    // saying where they go, and are moved there when read again)
-    const kept = syncDraft(textRef.current, v, valuesRef.current);
-    if (was === durableFor(v)) return;
-    if (kept) { try { localStorage.removeItem(was); } catch { /* nothing kept */ } }
-    else syncDraft(textRef.current, v, valuesRef.current, was);
+    // (the new copy first, the old one gone only once it is kept: until then the words stay where they were)
+    if (was !== durableFor(v)) strayAt.current ??= was;
+    syncDraft(textRef.current, v, valuesRef.current);
   };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   // (a new note saved whose files couldn't all go on: its editor says so, for the person to attach again)
