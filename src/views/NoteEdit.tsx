@@ -415,14 +415,14 @@ export default function NoteEdit() {
       setNote(n); setState("ready");
       // its types' field definitions (the vault's own), so each field gets the right input; a type that can't be read
       // leaves its fields as plain text
-      const types = ((n as { types?: string[] }).types ?? n.tags ?? []).slice(0, 6);
+      const all = (n as { types?: string[] }).types ?? n.tags ?? [], types = all.slice(0, 6);
       const c = clientFor(rec);
       void Promise.all(types.map((t) => c.getTag(t).catch(() => null))).then((defs) => {
         if (!live) return;
         const declared: Record<string, FieldSpec> = {};
         for (const d of defs) for (const [k, v] of Object.entries((d as { fields?: Record<string, FieldSpec> } | null)?.fields ?? {})) declared[k] ??= v;
         declaredRef.current = declared;
-        setTypesMissed(defs.some((d) => !d));
+        setTypesMissed(all.length > types.length || defs.some((d) => !d));
         setFields(fieldInputs(shownMeta(n), declared)); setFieldsRead(true);
       });
     }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? plainNoteError(e, "read")); } });
@@ -620,9 +620,9 @@ export default function NoteEdit() {
     const typo = fieldProblem(fields, values);
     if (typo) { setParseIssue(typo); return; }
     // (a draft's value for a field the note doesn't hold, its type unread: it has no input, so saving would drop it)
-    const unshown = typesMissed ? Object.keys(values).filter((k) => !fields.some((f) => f.name === k)) : [];
+    const unshown = typesMissed ? Object.keys(values).filter((k) => values[k].trim() && !fields.some((f) => f.name === k)) : [];
     if (unshown.length) {
-      setParseIssue(`Your draft sets ${unshown.map(fieldLabel).join(", ")}, but the note's type couldn't be read just now. Open the note again when your vault can be reached, or discard the draft.`);
+      setParseIssue(`Your draft sets ${unshown.map(fieldLabel).join(", ")}, but the note's type couldn't be read just now, so it can't be saved yet. Your draft is kept: open the note again when your vault can be reached.`);
       return;
     }
     setState("saving"); setError(""); setEndedRec(null); setQueuedId(null); setAttachStatus("");
