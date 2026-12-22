@@ -392,6 +392,16 @@ describe("offline edits the editor wasn't begun from, or that changed since", ()
     expect(hub.row).toMatchObject({ body: "Mine", fields: { status: "done" } });
   });
 
+  it.each([["the words put back", { body: "Beans first." }, false], ["a field changed, for a draft kept between two visits", { fields: { status: "stopped" } }, true]])("after the waiting edit reached the vault, %s by someone else is their change", async (_, change, leave) => {
+    hub.down = true; await shell({ body: "Mine", fields: { status: "done" } }); await outboxSender().settled(); hub.down = false; stopOutbox();
+    type(await openNote(), "Mine, more");
+    if (leave) cleanup();
+    await outboxSender().sendNow(); hub.write(change);
+    if (leave) await openNote();
+    save();
+    await screen.findByText(/This note changed since you opened it/);
+  });
+
   it("an edit made in another tab since, waiting on its own, keeps its field and its words", async () => {
     offline(true); hub.down = true;
     const a = await shell({ body: "Mine", fields: { status: "draft" } });

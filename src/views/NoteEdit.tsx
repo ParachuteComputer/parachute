@@ -376,8 +376,7 @@ export default function NoteEdit() {
       const now = () => { base.current = updatedOf(n); baseRev.current = bodyRevOf(n); };
       if (queued.current?.base) { base.current = queued.current.base.updatedAt; baseRev.current = queued.current.base.bodyRev; }
       // (a kept draft begun from one that has reached the vault since, unchanged there: the note is what it was begun from)
-      else if (!kept || (begun && (q.body !== null ? q.body === noteText
-        : !!kept.baseRev && bodyRevOf(n) === kept.baseRev && Object.entries(q.fields).every(([k, v]) => same(v, (n.metadata as Record<string, unknown> | null)?.[k]))))) now();
+      else if (!kept || (begun && ((q.body !== null ? q.body === noteText : !!kept.baseRev && bodyRevOf(n) === kept.baseRev) && Object.entries(q.fields).every(([k, v]) => same(v, (n.metadata as Record<string, unknown> | null)?.[k]))))) now();
       const hasDraftDiff = !!kept && (kept.text !== startText || Object.keys(kept.values ?? {}).length > 0);
       if (hasDraftDiff) {
         // (a draft with no version of its own takes this one whole: never this body's revision on an older stamp)
@@ -707,11 +706,13 @@ export default function NoteEdit() {
           const now = (cur?.metadata ?? {}) as Record<string, unknown>, was = opened.current;
           // (or by a field or a file before it was opened here, its words still those the edit was written on)
           const curRev = cur ? bodyRevOf(cur) ?? await bodyRev(cur.content ?? "") : null;
-          const itsWords = q.bodies.includes(cur?.content ?? ""), asWritten = !!curRev && curRev === baseRev.current;
           // the fields that edit has put there: any value but the one these words were begun from is a change since
           const went = q.ids.flatMap((x) => deviceOutbox().get(x) ?? []).filter(landed);
+          const there = went.filter((i) => i.payload.body !== undefined).at(-1)?.payload.body;
+          const itsWords = q.bodies.includes(cur?.content ?? "") && (there === undefined || cur?.content === there), asWritten = there === undefined && !!curRev && curRev === baseRev.current;
+          const seen: Record<string, unknown> = Object.assign({}, ...q.items.filter((i) => { const x = deviceOutbox().get(i.id); return !x || landed(x) || !went.length; }).map((i) => i.payload.fields));
           const put: Record<string, unknown> = went.length ? Object.assign({}, ...went.map((i) => i.payload.fields)) : itsWords && !asWritten ? q.fields : {};
-          if (!cur || !(itsWords || asWritten) || !Object.keys(changed).every((k) => (k in put ? same(now[k], q.fields[k]) : same(now[k], was[k]) || (k in q.fields && same(now[k], q.fields[k]))))) throw e;
+          if (!cur || !(itsWords || asWritten) || !Object.keys(changed).every((k) => (k in put ? same(now[k], seen[k]) : same(now[k], was[k]) || (k in q.fields && same(now[k], q.fields[k]))))) throw e;
           saved = await send(updatedOf(cur), curRev, changed);
         }
         await dropQueued(q, { updatedAt: updatedOf(saved) ?? "", bodyRev: await bodyRev(text) }, own);
