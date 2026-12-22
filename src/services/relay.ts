@@ -180,6 +180,8 @@ export class RelayConn {
     const ws = this.ws;
     if (!ws || challenge === this.challenge) return;
     this.challenge = challenge;
+    // (the sign-in sent for an earlier challenge is over: its refusal is no longer this socket's answer)
+    this.authEvent = null;
     if (this.signing === ws) return;
     this.signing = ws;
     try {
