@@ -20,6 +20,7 @@
 // later: a feed without it still offers its files, and the app says it couldn't check the download.
 import { useEffect, useSyncExternalStore } from "react";
 import { inShell } from "../vault/oauth";
+import { tokensKept } from "../vault/store";
 import { openLinkOut } from "./device";
 
 import { offerFor, parseFeed, type Build, type Offer } from "./feed.ts";
@@ -202,6 +203,8 @@ async function nativeInstall(step: (s: Step) => void): Promise<void> {
   const { Channel, invoke } = await import("@tauri-apps/api/core");
   const onStep = new Channel<Step>();
   onStep.onmessage = step;
+  // (the app restarts: a sign-in just renewed is handed to the key store first)
+  await tokensKept();
   await invoke("update_install", { onStep });
 }
 

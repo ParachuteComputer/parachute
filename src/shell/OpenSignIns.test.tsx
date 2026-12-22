@@ -24,6 +24,8 @@ it("draws the app only once the sign-ins are read, and says what it waits for wh
   expect(document.body.textContent).toBe("");
   await screen.findByText(/^Waiting for this device's key store/, {}, { timeout: 5000 });
   expect(screen.queryByText(/^token:/)).toBeNull();
+  // a prompt that never shows doesn't keep the person out
+  screen.getByRole("button", { name: "Open without them" });
   unlock(kept);
   await screen.findByText("token: a");
 });

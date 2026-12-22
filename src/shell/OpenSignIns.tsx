@@ -22,16 +22,16 @@ export function OpenSignIns({ children }: { children: ReactNode }) {
   if (at === "open") return children;
   if (at === "reading") return null;
   return (
-    <main className="screen">
+    <main className="idle-lock">
       <div className="card stack" role="status">
-        {at === "slow" ? <p>Waiting for this device's key store, where your sign-ins are kept. If it asks, unlock it.</p> : <>
-          <p>This device's key store couldn't be opened. Your sign-ins are kept there, and nothing is lost: unlock it, then try again.</p>
-          <p className="row-buttons">
-            <button type="button" className="primary" onClick={() => { setAt("reading"); setTries((n) => n + 1); }}>Try again</button>
-            <button type="button" className="quiet-button" onClick={() => setAt("open")}>Open without them</button>
-          </p>
-          <p className="small quiet">Without them, sign in again to each vault.</p>
-        </>}
+        <p>{at === "slow" ? "Waiting for this device's key store, where your sign-ins are kept. If it asks, unlock it."
+          : "This device's key store couldn't be opened. Your sign-ins are kept there, and nothing is lost: unlock it, then try again."}</p>
+        <p className="row-buttons">
+          {at === "failed" && <button type="button" className="primary" onClick={() => { setAt("reading"); setTries((n) => n + 1); }}>Try again</button>}
+          {/* (a keyring's prompt may never show, or never be answered) */}
+          <button type="button" className="quiet-button" onClick={() => setAt("open")}>Open without them</button>
+        </p>
+        <p className="small quiet">Without them, sign in again to each vault.</p>
       </div>
     </main>
   );

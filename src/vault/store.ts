@@ -128,8 +128,13 @@ export async function openTokens(): Promise<void> {
   if (!onDevice()) return;
   if (tokensToRead()) {
     const kept = await native<Record<string, Tokens> | null>("vault_tokens_get");
-    for (const r of listVaults()) { const t = kept?.[slotOf(r)]; if (t && !r.accessToken) held.set(slotOf(r), t); }
-    touchVaults();
+    const list = listVaults().map((r) => {
+      const t = r.accessToken ? undefined : kept?.[slotOf(r)];
+      if (!t) return r;
+      held.set(slotOf(r), t);
+      return { ...r, ...t, inKeyStore: true };
+    });
+    write(list);
   }
   keep(...listVaults().filter((r) => plain.has(slotOf(r))));
 }
@@ -146,6 +151,8 @@ export function _restartTokensForTest() {
 registerVaultForgetter("sign-in-tokens", (scope) => {
   if (!onDevice() || !scope.origin) return;
   const slot = slotOf({ issuer: scope.origin, vault: scope.vaultName });
+  // Clear again, after signing in to it again (under another key, maybe): what is there now is that sign-in's
+  if (scope.why === "retry" && listVaults().some((r) => slotOf(r) === slot)) return;
   leaving.add(slot);
   unsaved.delete(slot);
   const gone = writing.then(() => inTime(native("vault_tokens_drop", { slot }))).then(() => {}, () => {

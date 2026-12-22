@@ -48,7 +48,8 @@ The app also keeps, on this device only: which Parachutes you signed in to, cach
 outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals you gave, and settings. None of it goes
 into Android's backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac, moving the app to the Bin
 leaves it behind: also delete the folder `~/Library/Application Support/computer.parachute.app` and, in Keychain
-Access, the items named `computer.parachute.app`.
+Access, the items named `computer.parachute.app`. On Linux too: delete `~/.local/share/computer.parachute.app`, and clear
+the keyring with `secret-tool clear service computer.parachute.app`.
 
 ## Permissions
 
@@ -77,7 +78,7 @@ Two things stay on this device after signing out of a vault:
   forget it in Settings or uninstall the app.
 
 If a Parachute tells the app that your account or vault was permanently deleted, the app clears what was kept on this
-device for it and shows a plain notice. Uninstalling the app (or, on a Mac, removing its data folder and Keychain items
+device for it and shows a plain notice. Uninstalling the app (or, on a Mac or Linux, removing its data folder and key store items
 as described above) removes everything.
 
 ## Children

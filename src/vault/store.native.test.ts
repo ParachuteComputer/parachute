@@ -190,6 +190,32 @@ describe("signing out", () => {
     expect(keyStore.kept).toEqual({});
   });
 
+  it("clears a leftover by its hub: never the new sign-in to it, and still when another hub's vault took its key", async () => {
+    hub();
+    const B = "https://other.example";
+    const leave = async (key: string) => { await tokensKept(); keyStore.down = true; await signOutVault(findVault(key)!); keyStore.down = false; };
+    // A's home goes with its tokens left, B's home takes the key: A's are still listed, and go alone
+    saveVault(rec("home", "a"));
+    await leave("home");
+    _restartTokensForTest();
+    saveVault(rec("home", "b", B));
+    await tokensKept();
+    expect(pendingClears()).toHaveLength(1);
+    await retryClearVault("home");
+    expect(Object.keys(keyStore.kept)).toEqual([`${B} home`]);
+    expect(pendingClears()).toEqual([]);
+    // A's home under the longer key, left; then signed in again under the short one
+    saveVault(rec("home", "a"));
+    await leave("home@hub.example");
+    _restartTokensForTest();
+    await openTokens();
+    await signOutVault(findVault("home")!);
+    saveVault(rec("home", "a2"));
+    await tokensKept();
+    await retryClearVault("home@hub.example");
+    expect(keyStore.kept[`${HUB} home`]?.refreshToken).toBe("a2-refresh");
+  });
+
   it("is clean on a computer with no keyring, whose tokens were only ever in the app's storage", async () => {
     keyStore.down = true;
     saveVault(rec("home", "h"));

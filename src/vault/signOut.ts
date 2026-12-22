@@ -247,7 +247,14 @@ function recordPendingClear(result: EraseResult) {
 }
 
 /** What is still listed as not fully cleared: a vault signed in again is its new sign-in's, not a leftover. */
-const stillPending = (): PendingClear[] => { const all = loadPending(); return all.some((p) => findVault(p.key)) ? all.filter((p) => !findVault(p.key)) : all; };
+const stillPending = (): PendingClear[] => { const all = loadPending(); return all.some((p) => !leftOf(p).length) ? all.filter((p) => leftOf(p).length) : all; };
+/** The stores a pending clear still has to clear. What is kept under the vault's key is a new sign-in's once one has that
+ *  key; the key store files a sign-in under its hub, so an old one's tokens there are still left when that is another's. */
+function leftOf(p: PendingClear): string[] {
+  const v = findVault(p.key);
+  if (!v) return p.failed;
+  return originOf(v.issuer) === p.origin && v.vault === p.vault ? [] : p.failed.filter((n) => n === "sign-in-tokens");
+}
 export const pendingClears = (): PendingClear[] => stillPending();
 export function subscribePendingClears(cb: () => void): () => void {
   pendingListeners.add(cb);
@@ -270,7 +277,8 @@ export async function retryClearVault(key: string): Promise<EraseResult | null> 
   const entry = loadPending().find((p) => p.key === key);
   if (!entry) return null;
   // signed in to again since: what is kept now is that sign-in's, so nothing is cleared and the leftover is dropped
-  if (findVault(key)) { savePending(loadPending().filter((p) => p.key !== key)); return null; }
+  const left = leftOf(entry);
+  if (!left.length) { savePending(loadPending().filter((p) => p.key !== key)); return null; }
   // the other vaults held now, not when the sign-out ran: a vault signed in on that hub since keeps the hub's files
   const others = listVaults();
   const onHub = others.filter((v) => originOf(v.issuer) === entry.scope.origin);
@@ -281,7 +289,7 @@ export async function retryClearVault(key: string): Promise<EraseResult | null> 
     isLastVaultOnDevice: entry.scope.isLastVaultOnDevice && others.length === 0,
     why: "retry",
   };
-  const result = await runVaultForgetters(scope, entry.failed);
+  const result = await runVaultForgetters(scope, left);
   recordPendingClear(result);
   return result;
 }

@@ -133,7 +133,8 @@ describe("an invite by email, as Cloud answers it", () => {
     it("a sign-in past its time: renewed once and the download asked again with the new one; a refusal said in words", async () => {
       answer = (args) => (args.token === "new" ? { kind: "saved", name: "shared.tar" } : { kind: "answered", status: 401 });
       await expect(downloadVault(findVault("shared")!, "copy", "shared.tar")).resolves.toBe("shared.tar");
-      expect(calls.map((c) => c.args.token)).toEqual(["old", "new"]);
+      // (the renewed sign-in also goes to the device's key store: store.native.test.ts)
+      expect(calls.filter((c) => c.cmd !== "vault_tokens_put").map((c) => c.args.token)).toEqual(["old", "new"]);
       answer = () => ({ kind: "answered", status: 403 });
       await expect(downloadVault(findVault("shared")!, "copy", "shared.tar")).rejects.toThrow("This vault doesn't let you take a copy.");
       answer = () => ({ kind: "answered", status: 500 });
