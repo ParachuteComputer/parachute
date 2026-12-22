@@ -16,7 +16,7 @@ import { listVaults, type VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { formatJsonText, structuredBadge, structuredFormatOf, validateStructured } from "../vault/structured";
 import { atFirstEntry } from "../ui/history";
-import { fieldChanges, fieldInputs, fieldProblem, isUploadField, type FieldInput, type FieldSpec } from "../vault/fields";
+import { fieldChanges, fieldInputs, fieldLabel, fieldProblem, isUploadField, type FieldInput, type FieldSpec } from "../vault/fields";
 import { bodyRev } from "../vault/bodyRev";
 import { queueWrite } from "../vault/outbox";
 import { deviceOutbox, inOrder } from "../vault/outbox/store";
@@ -283,6 +283,8 @@ export default function NoteEdit() {
   // the record's fields: the inputs (from its types' definitions and what it holds) and what the person typed
   const [fields, setFields] = useState<FieldInput[]>([]);
   const [fieldsRead, setFieldsRead] = useState(isNew);
+  // a type of the record's whose definition couldn't be read (offline): a field only it declares has no input
+  const [typesMissed, setTypesMissed] = useState(false);
   const [values, setValuesNow] = useState<Record<string, string>>(draft?.values ?? {});
   const setValues = (updater: (was: Record<string, string>) => Record<string, string>) => {
     setParseIssue("");
@@ -413,6 +415,7 @@ export default function NoteEdit() {
         const declared: Record<string, FieldSpec> = {};
         for (const d of defs) for (const [k, v] of Object.entries((d as { fields?: Record<string, FieldSpec> } | null)?.fields ?? {})) declared[k] ??= v;
         declaredRef.current = declared;
+        setTypesMissed(defs.some((d) => !d));
         setFields(fieldInputs(shownMeta(n), declared)); setFieldsRead(true);
       });
     }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? plainNoteError(e, "read")); } });
@@ -609,6 +612,12 @@ export default function NoteEdit() {
     }
     const typo = fieldProblem(fields, values);
     if (typo) { setParseIssue(typo); return; }
+    // (a draft's value for a field the note doesn't hold, its type unread: it has no input, so saving would drop it)
+    const unshown = typesMissed ? Object.keys(values).filter((k) => !fields.some((f) => f.name === k)) : [];
+    if (unshown.length) {
+      setParseIssue(`Your draft sets ${unshown.map(fieldLabel).join(", ")}, but the note's type couldn't be read just now. Open the note again when your vault can be reached, or discard the draft.`);
+      return;
+    }
     setState("saving"); setError(""); setEndedRec(null); setQueuedId(null); setAttachStatus("");
     const c = clientFor(target);
     const seedTitle = text.trim() ? text : (pendingFiles[0]?.name.replace(/\.[A-Za-z0-9]{1,8}$/, "") || "");

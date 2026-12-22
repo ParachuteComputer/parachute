@@ -465,6 +465,17 @@ describe("offline edits the editor wasn't begun from, or that changed since", ()
     expect(hub.row.fields).toEqual({ status: "done" });
   });
 
+  it("a draft's value for a field the note doesn't hold, its type unreadable: Save says so and keeps the draft, never drops the value", async () => {
+    const key = `parachute.editor-draft.v1:journal:${ID}`;
+    localStorage.setItem(key, JSON.stringify({ into: "journal", text: "Beans first. More.", base: at(1), values: { priority: "high" } }));
+    await openNote();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false));
+    save();
+    expect(await screen.findByText(/Your draft sets priority/)).toBeTruthy();
+    expect(hub.patches).toEqual([]);
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ values: { priority: "high" } });
+  });
+
   it("two offline edits sent as one while the note is open, then edited offline again: no copy beside the note", async () => {
     offline(true); hub.down = true;
     await queueEdit("Beans first. One.");
