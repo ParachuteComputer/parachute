@@ -148,4 +148,20 @@ class PushV2Test {
     for (t in listOf(none, sender)) assertFalse(t.toList().any { it.contains("Lunch") || it.contains("Garden") })
     assertEquals(Triple("Ana in Garden", "Lunch at noon?", "Ana: Lunch at noon?"), PushV2.fallback(PushV2.Detail.PREVIEW, "Rooms", "Ana", "Garden", "Lunch at noon?"))
   }
+
+  @Test fun aGatewayMessageWithDetailNoneNamesNoRoom() {
+    val none = PushV2.gatewayShown(PushV2.Detail.NONE, "Rooms", "Garden", true)
+    assertEquals(Pair("Rooms · Something new", "New message"), none)
+    assertEquals(Pair("A message for you in Garden", "It names you"), PushV2.gatewayShown(PushV2.Detail.SENDER, "Rooms", "Garden", true))
+    assertEquals(Pair("A message for you", "From someone you listen for"), PushV2.gatewayShown(PushV2.Detail.PREVIEW, "Rooms", null, false))
+  }
+
+  @Test fun aCountWithDetailNoneSaysNeitherTheCountNorItsWords() {
+    val none = PushV2.signalShown(PushV2.Detail.NONE, "Ideas", 7, "Ideas to look at")
+    assertEquals(Pair("Ideas · Something new", null), none)
+    assertFalse(none.first.contains("7"))
+    assertEquals(Pair("Ideas · 7 new", "Ideas to look at"), PushV2.signalShown(PushV2.Detail.SENDER, "Ideas", 7, "Ideas to look at"))
+    // a sender's ceiling of none holds a device set to preview to none
+    assertEquals("Ideas · Something new", PushV2.signalShown(PushV2.cap(PushV2.Detail.PREVIEW, PushV2.Detail.NONE), "Ideas", 7, null).first)
+  }
 }

@@ -1,6 +1,8 @@
-// The one line above the bar. A recording going on this device comes first (RecordingLine.tsx: the microphone is on).
-// Then a newer build; then, while anything waits to be sent to a vault, its quiet count (Outbox.tsx, T-679).
-// Else a newer build, said once (shell/updates.ts): Download (on a Mac or a Linux AppImage that updates in place, Restart), or Later (until a
+// The line above the bar. A recording going on this device comes first (RecordingLine.tsx: the microphone is on).
+// Then a look's preview, a sound playing, a saved look offered, a stylesheet to ask about, then a newer build. While
+// anything waits to be sent to a vault, its quiet count (Outbox.tsx, T-679) is always in sight: the line when nothing
+// else holds the foot, else a second line above that one.
+// A newer build is said once (shell/updates.ts): Download (on a Mac or a Linux AppImage that updates in place, Restart), or Later (until a
 // later build). Where it installs in place it then says how the download goes, when Android is asking or the Mac
 // restarts, and that an update didn't install (Why: Settings → Updates, which says the same at length, and what this
 // build is).
@@ -20,7 +22,7 @@ import { dismissOfferedLook, useSavedLooks, type SavedLook } from "../theme/look
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a Look
  *  preview (Mine | Preview · Keep), else a sound playing, else a new saved look offered, else a stylesheet not kept on
- *  this device, else a newer build or outbox. */
+ *  this device, else a newer build. What waits to be sent has its own line: alone, or stacked above any of these. */
 export default function FootLine() {
   useRecordingWatch();
   const navigate = useNavigate();
@@ -46,15 +48,21 @@ export default function FootLine() {
   const u = useUpdate();
   const updating = u.kind === "offer" && laterAt() < u.offer.at;
   const waiting = useOutbox().some((i) => outboxGoing(i) || needsYou(i));
-  if (recording || docked || (kept && !going)) return <RecordingLine live={recording} sheet={docked} onReturn={docked?.href ? () => void navigate(docked.href!) : undefined} onKept={() => setKept(true)} />;
-  // a look's preview (drawn in the built-in tokens, `data-safe`) is the one way to keep or end it: it takes the line
-  // from a sound, until Keep, Mine and Done or a restart; a sound paused gives the line to an offered look, an update
-  // or what waits to be sent
-  if (preview) return <LookPreviewLine preview={preview} />;
-  if (playing && (playing.status !== "paused" || (!offered && !sheetAsk && !updating && !waiting))) return <PlayingLine active={playing} />;
-  if (offered) return <LookOfferLine look={offered} />;
-  if (sheetAsk) return <SheetAskLine ask={sheetAsk} />;
-  return <><UpdateLine />{!updating && <OutboxLine />}</>;
+  // the one line that holds the foot, if any (a new kind of line is one more branch here: what waits to be sent stays
+  // in sight above it, never hidden behind it)
+  const line = recording || docked || (kept && !going)
+    ? <RecordingLine live={recording} sheet={docked} onReturn={docked?.href ? () => void navigate(docked.href!) : undefined} onKept={() => setKept(true)} />
+    // a look's preview (drawn in the built-in tokens, `data-safe`) is the one way to keep or end it: it takes the line
+    // from a sound, until Keep, Mine and Done or a restart
+    : preview ? <LookPreviewLine preview={preview} />
+    // a sound playing takes the line; a paused one gives it back to an offered look, a stylesheet to ask about, an
+    // update or what waits to be sent
+    : playing && (playing.status !== "paused" || (!offered && !sheetAsk && !updating && !waiting)) ? <PlayingLine active={playing} />
+    : offered ? <LookOfferLine look={offered} />
+    : sheetAsk ? <SheetAskLine ask={sheetAsk} />
+    : null;
+  // (the update line is drawn whenever no other line is: it checks for a newer build, and says one when there is)
+  return <>{line ?? <UpdateLine />}<OutboxLine stacked={!!line || updating} /></>;
 }
 
 /** Non-destructive Look preview bar (`data-safe`, Fable §4.3): `Previewing <Name> · [ Mine | Preview ] · Keep`. */

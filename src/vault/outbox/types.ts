@@ -74,7 +74,13 @@ export type OutboxItem = {
   /** the record being written beside it (an offline copy, a recovered note): its id kept before it is sent */
   beside?: { id: string; path: string; as?: "copy" | "rescue" };
   rescued?: { id: string; path: string };
+  /** a change or a create: when each later change folded or laid into it was written; only the last (`lastMark`) is
+   *  the version it sends, the one an edit written on it names */
+  folded?: string[];
 };
+
+/** When the words an item sends were written: its own, or the last change folded or laid into it. */
+export const lastMark = (i: Pick<OutboxItem, "madeAt" | "folded">) => i.folded?.at(-1) ?? i.madeAt;
 
 /** Kept done items, for the sheet's Sent: a week. */
 export const DONE_KEEP_MS = 7 * 24 * 3600_000;

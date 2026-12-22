@@ -411,6 +411,24 @@ describe("public/sw.js — Web Push and safe notificationclick (T-668 Phase 3.2)
     expect(sw.shownNotifications[0]?.options.body).toBe("Something new");
   });
 
+  it("shows plain lines only, and says when a sender calls itself Parachute", async () => {
+    const sw = createSwHarness();
+    await sw.dispatch("message", { data: { type: "SET_DETAIL", detail: "preview" } });
+    const push = async (json: unknown) => { await sw.dispatch("push", { data: { json: () => json, text: () => "" } }); return sw.shownNotifications.at(-1)!; };
+    const env = { v: 2, kind: "notice", subject: "hub", to: "acct", thread: "t", id: "i", ts: 1 };
+    const odd = await push({ ...env, from: { name: "a\u061cb\u2028c\u202e", vault: "kit\u0085chen" }, title: "One\nTwo\u2067", body: "x\u200by" });
+    expect(odd.title).toBe("ab c · kit chen");
+    expect(odd.options.body).toBe("One Two\nxy");
+    for (const kind of ["notice", "test", "signal"]) {
+      expect((await push({ ...env, kind, count: 2, from: { name: "Para\u200bchute" } })).title, kind).toBe('an app calling itself "Parachute"');
+      // the hub's own names for the person's app and for no key stand
+      expect((await push({ ...env, kind, count: 2, from: { name: "You" } })).title, kind).toBe("You");
+    }
+    // a declarative push keeps its lines, each plain
+    const lines = await push({ web_push: 8030, notification: { title: "R\u202e · kitchen", body: "Water\u2028 plants\r\nFour\u061c pots", navigate: "/", tag: "t" } });
+    expect([lines.title, lines.options.body]).toEqual(["R · kitchen", "Water plants\nFour pots"]);
+  });
+
   it("handles Parachute v2 push envelopes (notice, test, read)", async () => {
     const sw = createSwHarness();
 

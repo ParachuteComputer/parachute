@@ -9,15 +9,18 @@ import { CAPTURE_RECORDINGS } from "../../shell/recorder/forApplet";
 import { forgetTranscriptions } from "../transcription";
 
 const mockClient = vi.fn<() => VaultClient>();
+// how the vault's last sign-in refresh went (T-679 audit P0-2: the hub's no, or no answer)
+const refreshing = vi.hoisted(() => ({ token: "fresh" as string | null, failure: null as "refused" | "unreachable" | null, refreshToken: "r" as string | undefined }));
 vi.mock("../client", () => ({
   clientFor: () => mockClient(),
   hubFetchFor: () => fetch,
-  refreshOnce: async () => true,
+  refreshOnce: async () => refreshing.token,
+  lastRefreshFailure: () => refreshing.failure,
   versionsOf: async () => null,
 }));
 vi.mock("../writeAsk", () => ({ canWrite: () => true }));
 vi.mock("../store", () => ({
-  findVault: () => null,
+  findVault: () => ({ refreshToken: refreshing.refreshToken }),
   vaultUrlOf: (rec: VaultRecord) => rec.url ?? `${rec.issuer}/vault/${rec.vault}`,
 }));
 
@@ -193,5 +196,23 @@ describe("outbox hub attachRecording with long_audio (T-701)", () => {
     const ans = await hubFor(vaultRec("cap")).attachRecording!("n1", item.blobs![0] as never, item);
     expect(ans.status).not.toBe(413);
     expect(ans.body).toMatchObject({ message: "the part can't be read" });
+  });
+});
+
+describe("the outbox's sign-in refresh (T-679 audit P0-2)", () => {
+  afterEach(() => { refreshing.token = "fresh"; refreshing.failure = null; refreshing.refreshToken = "r"; });
+  it("says ok, the hub's no, or no answer, as the refresh ended", async () => {
+    const { hubFor } = await import("./hub");
+    const hub = hubFor(vaultRec("k"));
+    expect(await hub.refresh()).toBe("ok");
+    refreshing.token = null;
+    refreshing.failure = "unreachable";
+    expect(await hub.refresh()).toBe("unreachable");
+    refreshing.failure = "refused";
+    expect(await hub.refresh()).toBe("refused");
+    // no refresh token to ask with: only a sign-in again brings one
+    refreshing.failure = "unreachable";
+    refreshing.refreshToken = undefined;
+    expect(await hub.refresh()).toBe("refused");
   });
 });

@@ -10,6 +10,9 @@ import { DONE_KEEP_MS, itemOf, type OutboxItem } from "./types";
 export type OutboxBackend = {
   list(): Promise<OutboxItem[]>;
   put(item: OutboxItem): Promise<void>;
+  /** Write it only if it is still on disk (another tab may have dropped it): whether it was. Absent where only one
+   *  copy of the app writes the store (the device app, tests): what this copy holds says. */
+  update?(item: OutboxItem): Promise<boolean>;
   drop(id: string): Promise<void>;
   blobPut(id: string, key: string, bytes: ArrayBuffer): Promise<void>;
   blobGet(id: string, key: string): Promise<ArrayBuffer | null>;
@@ -78,6 +81,15 @@ export function browserBackend(idb: IDBFactory | undefined = typeof indexedDB ==
   return {
     async list() { const t = await tx([ITEMS], "readonly"); return ((await req(t.objectStore(ITEMS).getAll())) as unknown[]).flatMap((v) => { const i = itemOf(v); return i ? [i] : []; }); },
     async put(item) { persist(); const t = await tx([ITEMS], "readwrite"); t.objectStore(ITEMS).put(item); await done(t); },
+    async update(item) {
+      // the read and the write in one transaction: a drop in another tab lands wholly before it or after it
+      const t = await tx([ITEMS], "readwrite"), items = t.objectStore(ITEMS);
+      let there = false;
+      const r = items.getKey(item.id);
+      r.onsuccess = () => { there = r.result !== undefined; if (there) items.put(item); };
+      await done(t);
+      return there;
+    },
     async drop(id) {
       const t = await tx([ITEMS, BLOBS], "readwrite");
       t.objectStore(ITEMS).delete(id);
@@ -104,6 +116,7 @@ export function memoryBackend(): OutboxBackend & { items: Map<string, OutboxItem
     items, blobs, failPuts: false,
     async list() { return [...items.values()].map((i) => structuredClone(i)); },
     async put(item: OutboxItem) { if (b.failPuts) throw new Error("the disk is full"); items.set(item.id, structuredClone(item)); },
+    async update(item: OutboxItem) { if (b.failPuts) throw new Error("the disk is full"); if (!items.has(item.id)) return false; items.set(item.id, structuredClone(item)); return true; },
     async drop(id: string) { items.delete(id); for (const k of [...blobs.keys()]) if (k.startsWith(`${id}\u0000`)) blobs.delete(k); },
     async blobPut(id: string, key: string, bytes: ArrayBuffer) { blobs.set(`${id}\u0000${key}`, bytes); },
     async blobGet(id: string, key: string) { return blobs.get(`${id}\u0000${key}`) ?? null; },
@@ -126,12 +139,16 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
   const mine = new Map<string, OutboxItem | null>();
   let busy = 0;
   const settle = () => { if (!busy) mine.clear(); };
+  // what this copy dropped (Discard, Sign out and discard): never written back, by a send that was on its way when it
+  // went (its answer landing after) or by anything else; and a write of it still landing waits before the drop goes
+  const dropped = new Set<string>();
+  const landing = new Map<string, Promise<unknown>>();
   const fill = async () => {
     busy++;
     let list: OutboxItem[];
     try { list = await backend.list(); } finally { busy--; }
     items.clear();
-    for (const i of list) items.set(i.id, i);
+    for (const i of list) if (!dropped.has(i.id)) items.set(i.id, i);
     for (const [id, i] of mine) { if (i) items.set(id, i); else items.delete(id); }
     settle();
     // a week after it went, a sent item leaves the Sent list
@@ -139,6 +156,26 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
     tell();
   };
   backend.shared?.listen(() => { void fill().catch(() => {}); });
+  /** `only`: only if it is still on disk (an item another tab dropped is let go here too). */
+  async function write(item: OutboxItem, only: boolean): Promise<void> {
+    if (dropped.has(item.id)) return;
+    const was = items.get(item.id);
+    items.set(item.id, item); mine.set(item.id, item);
+    busy++;
+    const w = only && backend.update ? backend.update(item) : backend.put(item).then(() => true);
+    // (every write of it still landing, not only this one)
+    const all = Promise.allSettled([landing.get(item.id), w]);
+    landing.set(item.id, all);
+    try {
+      // gone from the disk (another tab's Discard): gone here too
+      if (!(await w) && items.get(item.id) === item) { items.delete(item.id); mine.set(item.id, null); dropped.add(item.id); }
+    } catch (e) {
+      if (items.get(item.id) === item) { if (was) items.set(item.id, was); else items.delete(item.id); mine.set(item.id, was ?? null); }
+      throw e;
+    } finally { if (landing.get(item.id) === all) landing.delete(item.id); busy--; settle(); }
+    backend.shared?.tell();
+    tell();
+  }
   const store = {
     backend,
     /** Read from disk, once (later calls wait for the same read; one that failed is tried again). */
@@ -149,23 +186,17 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
     get(id: string): OutboxItem | null { return items.get(id) ?? null; },
     /** Keep it: answered only once it is on disk. What this copy of the app holds changes at once (so a write made
      *  meanwhile sees it), and goes back if the disk refuses it. */
-    async put(item: OutboxItem): Promise<void> {
-      const was = items.get(item.id);
-      items.set(item.id, item); mine.set(item.id, item);
-      busy++;
-      try { await backend.put(item); } catch (e) {
-        if (items.get(item.id) === item) { if (was) items.set(item.id, was); else items.delete(item.id); mine.set(item.id, was ?? null); }
-        throw e;
-      } finally { busy--; settle(); }
-      backend.shared?.tell();
-      tell();
-    },
+    async put(item: OutboxItem): Promise<void> { await write(item, false); },
+    /** Keep a new version of an item still kept (the sender's answers): nothing when it was dropped meanwhile, here or
+     *  (in a browser) by another tab. */
+    async update(item: OutboxItem): Promise<void> { if (items.has(item.id)) await write(item, true); },
     async drop(id: string): Promise<void> {
       const was = items.get(id);
-      items.delete(id); mine.set(id, null);
+      items.delete(id); mine.set(id, null); dropped.add(id);
       busy++;
       // the disk refused: it is still there, and still said
-      try { await backend.drop(id); } catch (e) {
+      try { await landing.get(id); await backend.drop(id); } catch (e) {
+        dropped.delete(id);
         if (was && !items.has(id)) { items.set(id, was); mine.set(id, was); tell(); }
         throw e;
       } finally { busy--; settle(); }

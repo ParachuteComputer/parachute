@@ -318,3 +318,32 @@ describe("Confirm with and the Parachute PIN (T-765 Phase 2)", () => {
     await waitFor(() => expect(calls).toEqual([["reset", "nsec1example", "garden-gate"]]));
   });
 });
+
+describe("Confirm with says what this device really asks (P1-2)", () => {
+  const as = (ua: string) => vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
+  const line = async () => {
+    render(<SecuritySettings join={false} />);
+    await waitFor(() => expect(group("Confirm with")).toBeTruthy());
+    return group("Confirm with").parentElement!.textContent!;
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("on Linux, where keyring.rs asks with an Approve or Cancel window, never claims a fingerprint or screen lock", async () => {
+    as("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+    const text = await line();
+    expect(text).toContain("Parachute's own Approve or Cancel window");
+    expect(text).toContain("choose Parachute PIN");
+    expect(text).not.toMatch(/fingerprint|face|screen lock/);
+  });
+
+  for (const [where, ua] of [
+    ["a Mac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"],
+    ["an iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"],
+    ["an Android phone", "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"],
+  ]) {
+    it(`on ${where}, keeps the fingerprint, face or screen lock`, async () => {
+      as(ua);
+      expect(await line()).toContain("This device's fingerprint, face or screen lock.");
+    });
+  }
+});

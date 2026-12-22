@@ -13,6 +13,10 @@ type Sub = { filters: Record<string, unknown>[]; onEvent: (e: SignedEvent) => vo
 type Waiter = { ev: SignedEvent; resolve: (r: { ok: boolean; message: string }) => void; timer: ReturnType<typeof setTimeout> };
 
 const AUTH_WAIT_MS = 2500;
+/** Challenges answered on one connection. A relay asks once, or again when it makes a new challenge; one that keeps on
+ *  asking is left, and tried again after the usual pause. */
+const AUTH_MAX = 5;
+const AUTH_SPAN_MS = 60_000;
 /** A relay counts the posts and subscriptions a person sends (Buzz: 50 in a fixed 5 s window by default, across all of
  *  their connections; past it, they are refused). The shell keeps well under that, leaving room for the person's other
  *  apps: a burst of 10, then 7 a second (at most 45 in any 5 s); posts go before subscriptions, and sign-ins and
@@ -32,6 +36,13 @@ export class RelayConn {
   private waiting = new Map<string, Waiter>();
   private authed = false;
   private authEvent: string | null = null;
+  /** The sign-in on this connection: the latest challenge asked, how many were signed, the socket one is being signed
+   *  for now, and whether the relay has taken one. */
+  private challenge: string | null = null;
+  private asked = 0;
+  private askedSince = 0;
+  private signing: WebSocket | null = null;
+  private signedIn = false;
   private open = false;
   private closedForGood = false;
   private tries = 0;
@@ -110,6 +121,7 @@ export class RelayConn {
     if (this.closedForGood) return;
     this.onStatus({ status: "connecting" });
     this.authed = false; this.open = false; this.authEvent = null;
+    this.challenge = null; this.asked = 0; this.signing = null; this.signedIn = false;
     let ws: WebSocket;
     try { ws = this.socket(this.url); } catch (e) { this.onStatus({ status: "closed", why: e instanceof Error ? e.message : "couldn't connect" }); this.again(); return; }
     this.ws = ws;
@@ -161,6 +173,37 @@ export class RelayConn {
     for (const [, w] of this.waiting) this.raw(["EVENT", w.ev]);
   }
 
+  /** Answer the relay's challenge, one signature at a time: a challenge asked again is answered once, a newer one takes
+   *  the place of the one being signed. A signature that comes after its socket has gone is dropped, never sent on the
+   *  next. No signature: the socket is no use, so what waited is told, and it is tried again after the usual pause. */
+  private async signIn(challenge: string) {
+    const ws = this.ws;
+    if (!ws || challenge === this.challenge) return;
+    this.challenge = challenge;
+    if (this.signing === ws) return;
+    this.signing = ws;
+    try {
+      for (;;) {
+        if (Date.now() - this.askedSince > AUTH_SPAN_MS) { this.asked = 0; this.askedSince = Date.now(); }
+        if (++this.asked > AUTH_MAX) { this.drop("the relay keeps asking to sign in", false); return; }
+        const now: string = this.challenge;
+        const ev = await this.auth(now);
+        if (this.ws !== ws) return;
+        if (this.challenge !== now) continue;
+        this.authEvent = ev.id;
+        this.raw(["AUTH", ev]);
+        return;
+      }
+    } catch (e) {
+      if (this.ws === ws) this.refused(`sign-in refused: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { if (this.signing === ws) this.signing = null; }
+  }
+  /** The sign-in didn't happen: what waited for it is told it failed, and never goes out later. */
+  private refused(why: string) {
+    this.failWaiting(why);
+    this.drop(why, false);
+  }
+
   private raw(m: unknown) {
     if (!this.ws || !this.open) return;
     const kind = Array.isArray(m) ? m[0] : "";
@@ -196,16 +239,15 @@ export class RelayConn {
         if (typeof m[1] !== "string") return;
         // the relay asks a sign-in: nothing goes before it, however long the signing takes
         if (this.authTimer) { clearTimeout(this.authTimer); this.authTimer = null; }
-        void this.auth(m[1]).then((ev) => { this.authEvent = ev.id; this.raw(["AUTH", ev]); }, (e) => this.onStatus({ status: "closed", why: `sign-in refused: ${e instanceof Error ? e.message : String(e)}` }));
+        void this.signIn(m[1]);
         return;
       }
       case "OK": {
         const [, id, ok, message] = m as [string, string, boolean, string];
         if (id === this.authEvent) {
-          if (ok) { this.ready(); return; }
-          this.onStatus({ status: "closed", why: `the relay refused the sign-in: ${message ?? ""}` });
-          // what waited for the sign-in is told it failed, and never goes out later
-          this.failWaiting("the relay refused the sign-in");
+          // (a later challenge's sign-in: everything was sent after the first)
+          if (ok) { if (!this.signedIn) { this.signedIn = true; this.ready(); } return; }
+          this.refused(`the relay refused the sign-in${message ? `: ${message}` : ""}`);
           return;
         }
         const w = this.waiting.get(id);

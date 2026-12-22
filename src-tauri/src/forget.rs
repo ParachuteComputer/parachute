@@ -1,5 +1,6 @@
 //! Device wipe in the native shell (T-751 Step 2): signing out of a vault, `forget_hub` drops its applets' sealed
-//! service tokens, service logs and `saved/` entries; when it was the last vault on its hub (`whole_hub`), it also
+//! service tokens, service logs, Techne post lists and `saved/` entries (those the web side names, and every one noted
+//! for the vault on this device: subjects.rs); when it was the last vault on its hub (`whole_hub`), it also
 //! clears that hub from `signed-in-hubs.json`, `push-registered.json`, `push-doors.json` and `outbox/`.
 //!
 //! The person's signing key in the keyring is never touched here: it belongs to the person, not to any vault or hub.
@@ -25,15 +26,33 @@ fn refusal(code: &'static str, message: impl Into<String>) -> Refusal {
 
 /// Core per-hub wipe operating on an app data directory `dir` (pure filesystem work, directly testable).
 /// Collects all errors so one failing cleanup never skips the others.
+/// `vault`: the signed-out vault's key: every subject noted for it on this device (subjects.rs) goes too, with its
+/// token slots and post files, whether or not the web side could name it (a cold, offline start knows no applets).
+#[allow(clippy::too_many_arguments)]
 pub fn forget_hub_in(
     dir: &Path,
     origin: &url::Url,
+    vault: Option<&str>,
     subjects: &[String],
     tokens: &[TokenRef],
     last_on_device: bool,
     whole_hub: bool,
 ) -> Result<(), Refusal> {
     let mut errors: Vec<String> = Vec::new();
+    let saved_dir = dir.join(crate::saved::DIR);
+    let noted = vault.map(|v| crate::subjects::of_vault(&saved_dir, v)).unwrap_or_default();
+    // each subject named also as the services broker was handed it (`\0` shown as ` | `): its tokens and log are
+    // kept under that one
+    let mut all: Vec<String> = Vec::new();
+    for s in subjects.iter().cloned().chain(subjects.iter().map(|s| crate::subjects::plain(s))).chain(noted.iter().map(|(s, _)| s.clone())) {
+        if !all.contains(&s) {
+            all.push(s);
+        }
+    }
+    let subjects = all;
+    let mut slots: Vec<String> = noted.iter().flat_map(|(_, h)| h.slots.iter().cloned()).collect();
+    slots.extend(tokens.iter().map(|t| crate::services::token_slot(&crate::subjects::plain(&t.subject), &t.id, &t.url)));
+    let posts: Vec<String> = noted.iter().flat_map(|(_, h)| h.posts.iter().cloned()).collect();
     if whole_hub {
         if let Err(e) = crate::door::forget_hub_record(dir, origin) {
             errors.push(format!("signed-in-hubs: {e}"));
@@ -44,7 +63,7 @@ pub fn forget_hub_in(
     }
     let token_tuples: Vec<(String, String, String)> =
         tokens.iter().map(|t| (t.subject.clone(), t.id.clone(), t.url.clone())).collect();
-    if let Err(e) = crate::services::forget_hub_services(dir, &token_tuples, subjects, last_on_device) {
+    if let Err(e) = crate::services::forget_hub_services(dir, &token_tuples, &slots, &subjects, &posts, last_on_device) {
         errors.push(format!("services: {e}"));
     }
     if whole_hub {
@@ -52,8 +71,14 @@ pub fn forget_hub_in(
             errors.push(format!("outbox: {e:?}"));
         }
     }
-    if let Err(e) = crate::saved::forget_hub_saved(&dir.join(crate::saved::DIR), subjects, last_on_device) {
+    if let Err(e) = crate::saved::forget_hub_saved(&saved_dir, &subjects, last_on_device) {
         errors.push(format!("saved: {e:?}"));
+    }
+    // (kept while anything of them stays: a "Clear again" finds them once more)
+    if errors.is_empty() {
+        if let Err(e) = crate::subjects::forget(&saved_dir, &subjects) {
+            errors.push(format!("subjects: {e}"));
+        }
     }
     if errors.is_empty() {
         Ok(())
@@ -71,6 +96,7 @@ pub async fn forget_hub<R: Runtime>(
     signals: State<'_, SignalState>,
     senders: State<'_, SenderState>,
     origin: String,
+    vault: Option<String>,
     subjects: Option<Vec<String>>,
     tokens: Option<Vec<TokenRef>>,
     last_on_device: Option<bool>,
@@ -84,7 +110,7 @@ pub async fn forget_hub<R: Runtime>(
     }
     let subjects = subjects.unwrap_or_default();
     let tokens = tokens.unwrap_or_default();
-    forget_hub_in(&dir, &url, &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub)
+    forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub)
 }
 
 #[cfg(test)]
@@ -186,6 +212,7 @@ mod tests {
         forget_hub_in(
             &d,
             &hub_a,
+            None,
             &["va\0parachute:vault".into()],
             &[TokenRef { subject: "va\0app1".into(), id: "api".into(), url: "https://api.example/".into() }],
             false,
@@ -213,7 +240,7 @@ mod tests {
         assert!(key_sentinel.exists());
 
         // Now forget hub B as the last hub on device
-        forget_hub_in(&d, &hub_b, &["vb\0parachute:vault".into()], &[], true, true).unwrap();
+        forget_hub_in(&d, &hub_b, None, &["vb\0parachute:vault".into()], &[], true, true).unwrap();
         assert!(!d.join(crate::door::HUBS_FILE).exists());
         assert!(!d.join(crate::notify::KEPT_FILE).exists());
         assert!(!d.join(crate::notify::DOORS_FILE).exists());
@@ -244,6 +271,7 @@ mod tests {
         forget_hub_in(
             &d,
             &hub,
+            None,
             &["va\0parachute:vault".into()],
             &[TokenRef { subject: "va\0app1".into(), id: "api".into(), url: "https://api.example/".into() }],
             false,
@@ -259,5 +287,55 @@ mod tests {
         assert!(toks_after.contains_key(&keep));
         assert_eq!(crate::door::signed_in_hubs(&d), vec!["https://hub-a.example"]);
         assert_eq!(crate::outbox::list(&ob).unwrap().len(), 1);
+    }
+
+    // T-679 audit P0-4: signed out on a cold, offline start, before the vault's applets were read: the web side names
+    // none of its custom applets and none of their tokens, and another vault stays signed in here
+    #[test]
+    fn a_vault_signed_out_with_no_applet_list_leaves_none_of_its_applets_files() {
+        let d = tmp();
+        let hub = url::Url::parse("https://hub-a.example").unwrap();
+        let keys = nostr::Keys::generate();
+        let broker = crate::services::Broker::new(d.clone()).unwrap();
+        let svc = serde_json::json!({ "id": "matrix", "kind": "http", "url": "https://matrix.example/_matrix/", "auth": "token" });
+        let sv = d.join(crate::saved::DIR);
+        for v in ["va", "vb"] {
+            // (the broker is handed the subject shown plain: src/services/shellNative.ts; saved state as it is)
+            let shown = format!("{v} | custom-applet");
+            broker.token_set(&keys, &shown, &svc, Some("syt_secret")).unwrap();
+            broker.log_outside(&shown, "Custom", "matrix", "signed".into(), None).unwrap();
+            let subject = format!("{v}\0custom-applet");
+            crate::saved::write(&sv, &subject, r#"{"draft":"secret"}"#).unwrap();
+            crate::saved::put_file(&sv, &subject, "voice", b"bytes").unwrap();
+        }
+        // a Techne post list (per subject and key), as keep_post writes it
+        let posts_dir = d.join(crate::services::POSTS_DIR);
+        std::fs::create_dir_all(&posts_dir).unwrap();
+        for v in ["va", "vb"] {
+            let name = format!("{}.json", crate::services::sha256_hex(format!("{v} | custom-applet\npub").as_bytes()));
+            std::fs::write(posts_dir.join(&name), b"[\"k\"]").unwrap();
+            crate::subjects::note(&sv, &format!("{v} | custom-applet"), None, Some(&name));
+        }
+        let slot = |v: &str| crate::services::token_slot(&format!("{v} | custom-applet"), "matrix", "https://matrix.example/_matrix/");
+        let log = |v: &str| d.join("service-log").join(format!("{}.json", crate::services::sha256_hex(format!("{v} | custom-applet").as_bytes())));
+        let post = |v: &str| posts_dir.join(format!("{}.json", crate::services::sha256_hex(format!("{v} | custom-applet\npub").as_bytes())));
+        assert!(log("va").exists() && post("va").exists());
+
+        // what the web side sends then: the vault's key, only the official applets, no tokens
+        forget_hub_in(&d, &hub, Some("va"), &["va\0parachute:vault".into()], &[], false, false).unwrap();
+
+        let toks: BTreeMap<String, String> = crate::services::read_json(&d.join(crate::services::TOKENS_FILE));
+        assert!(!toks.contains_key(&slot("va")), "its sealed token");
+        assert!(!log("va").exists(), "its service log");
+        assert!(!post("va").exists(), "its Techne post list");
+        assert_eq!(crate::saved::read(&sv, "va\0custom-applet").unwrap(), "{}", "its saved state");
+        assert!(crate::saved::file_keys(&sv, "va\0custom-applet").is_empty(), "its kept files");
+        // the vault that stays keeps all of its own
+        assert!(toks.contains_key(&slot("vb")));
+        assert!(log("vb").exists() && post("vb").exists());
+        assert_eq!(crate::saved::read(&sv, "vb\0custom-applet").unwrap(), r#"{"draft":"secret"}"#);
+        assert_eq!(crate::saved::file_keys(&sv, "vb\0custom-applet"), vec!["voice".to_string()]);
+        assert_eq!(crate::subjects::of_vault(&sv, "vb").len(), 2);
+        assert!(crate::subjects::of_vault(&sv, "va").is_empty());
     }
 }

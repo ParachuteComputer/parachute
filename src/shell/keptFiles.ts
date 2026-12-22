@@ -27,7 +27,9 @@ async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
   return invoke<T>(cmd, args);
 }
 
-/** The app on a device: Rust keeps them, and checks the sizes again. */
+/** The app on a device: Rust keeps them, and checks the sizes again. A vault's files all go when it is signed out of, by
+ *  the native wipe (vault/signOut.ts "native-hub": forget_hub takes every subject the device noted for the vault), so
+ *  there is no `clearVault` here. */
 export const nativeFiles = (call: typeof invoke = invoke): FilesBackend => ({
   async put(subject, key, bytes) {
     try { await call("saved_file_put", { subject, key, body: toB64(bytes) }); return "ok"; } catch (e) {

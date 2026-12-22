@@ -10,6 +10,7 @@ import { endedSaying } from "./failure";
 import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 import { inShell } from "./oauth";
+import type { Level } from "./parachute";
 import { downloadOut, saveBlobOut, type Progress } from "../shell/device";
 import { registerVaultForgetter } from "./forget";
 
@@ -342,6 +343,10 @@ export function parseInviteLink(link: string): { hub: string; code: string } | n
   return { hub: u.origin, code };
 }
 
+/** What an invite's `can` gives. A box says "read and write" (core share-invites.ts), Cloud "write" or "read"; anything
+ *  else, or nothing, is read: the app never says, or asks for, more than the invite gave. */
+export const inviteLevel = (can: unknown): Level => (can === "write" || can === "read and write" ? "write" : "read");
+
 /** What an invite lets you into, read with its code alone; null when it isn't open. */
 export async function lookInvite(hub: string, code: string): Promise<InviteView | null> {
   const res = await fetch(`${hub}/account/invites/look`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), credentials: "omit" });
@@ -357,12 +362,12 @@ export function signInHubFor(inviteHub: string, hostedHub: string | null, pageOr
   return hostedHub && originOf(inviteHub) === pageOrigin ? originOf(hostedHub) : originOf(inviteHub);
 }
 
-/** Parachute Cloud's invite (`join: "email"`): mail the invited address a code. */
+/** An invite by email (`join: "email"`, as Parachute Cloud makes): its Parachute mails the invited address a code. */
 export async function joinInvite(hub: string, code: string): Promise<{ email: string }> {
   const res = await fetch(`${hub}/account/invites/join`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), credentials: "omit" });
   const j = (await res.json().catch(() => null)) as { email?: string; message?: string } | null;
   if (res.status === 404) throw Object.assign(new Error(j?.message ?? "That invite isn't open any more."), { code: "no_invite" });
-  if (!res.ok || typeof j?.email !== "string") throw new Error(j?.message ?? `Parachute Cloud didn't answer (${res.status}).`);
+  if (!res.ok || typeof j?.email !== "string") throw new Error(j?.message ?? `That Parachute didn't answer (${res.status}).`);
   return { email: j.email };
 }
 
@@ -371,13 +376,13 @@ export async function joinInvite(hub: string, code: string): Promise<{ email: st
  *  sign-in, its `authorizeHomeRedirect`; staging: its one origin). From a page on that origin the browser is signed in
  *  there too. From another page nothing is set (the installed app doesn't get here: its invite page says to open the
  *  invite in the browser; a web build served elsewhere accepts, then can't open the vault through my.). */
-export async function acceptWithCode(inviteHub: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
+export async function acceptWithCode(inviteHub: string, code: string, signinCode: string): Promise<{ vault: string; can: Level; signed_in: boolean }> {
   const at = originOf(inviteHub);
   const res = await fetch(`${at}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
     credentials: at === window.location.origin ? "include" : "omit" });
   const j = (await res.json().catch(() => null)) as { vault?: string; can?: string; signed_in?: boolean; error?: string; message?: string } | null;
-  if (!res.ok || typeof j?.vault !== "string") throw Object.assign(new Error(j?.message ?? `Parachute Cloud didn't answer (${res.status}).`), { code: j?.error ?? String(res.status) });
-  return { vault: j.vault, can: j.can === "read" ? "read" : "write", signed_in: j.signed_in === true };
+  if (!res.ok || typeof j?.vault !== "string") throw Object.assign(new Error(j?.message ?? `That Parachute didn't answer (${res.status}).`), { code: j?.error ?? String(res.status) });
+  return { vault: j.vault, can: inviteLevel(j.can), signed_in: j.signed_in === true };
 }
 
 /** Accept it with the key: null when this device has none (the web), else what it let you into. */

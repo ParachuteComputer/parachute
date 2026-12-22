@@ -15,7 +15,7 @@ import { accountOf, hubFor } from "./hub";
 import { deviceOutbox, type OutboxStore } from "./store";
 import { ulid } from "./ulid";
 import type { DiarizeOption } from "../transcription";
-import { BLOB_MAX_NATIVE, BLOB_MAX_WEB, recordingIdsOf, unsent, type OutboxBlob, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
+import { BLOB_MAX_NATIVE, BLOB_MAX_WEB, lastMark, recordingIdsOf, unsent, type OutboxBlob, type OutboxItem, type OutboxPayload, type OutboxSubject } from "./types";
 
 export type { OutboxItem } from "./types";
 
@@ -134,6 +134,11 @@ export async function changeQueuedCreate(create: OutboxItem, payload: OutboxPayl
   const lay = async () => { await store.reload(); return layOn(create.id, payload, store); };
   return (await store.backend.exclusive(lay, { ifAvailable: true })) ?? null;
 }
+/** A mark after every one the item has (each mark a distinct time, as the kept copy shows it). */
+function laidAt(i: OutboxItem): string {
+  const last = Date.parse(lastMark(i));
+  return new Date(Math.max(Date.now(), (Number.isNaN(last) ? 0 : last) + 1)).toISOString();
+}
 async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Promise<OutboxItem | null> {
   const now = store.get(id);
   if (!now || now.kind !== "create" || now.state !== "waiting" || now.sentOnce) return null;
@@ -144,9 +149,12 @@ async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Pr
     return [...list];
   };
   const next: OutboxItem = { ...now, payload: { ...p, ...(payload.body !== undefined ? { body: payload.body } : {}), fields: { ...p.fields, ...payload.fields },
-    tags: names(p.tags, payload.tags), types: names(p.types, payload.types) } };
-  await store.put(next);
-  return next;
+    tags: names(p.tags, payload.tags), types: names(p.types, payload.types) },
+    // (when these words were laid on it: an edit written on the earlier ones isn't sent on these)
+    folded: [...(now.folded ?? []), laidAt(now)] };
+  await store.update(next);
+  // (discarded meanwhile: not laid on it, so the change is queued on its own)
+  return store.get(id) === next ? next : null;
 }
 
 /** The person's Discard (after they confirmed): gone from this device. */
@@ -205,5 +213,6 @@ export async function resolveConflictItem(id: string, last: string, store: Outbo
   await store.ready();
   const item = store.get(id);
   if (!item) return;
-  await store.put({ ...item, state: "done", doneAt: new Date().toISOString(), last });
+  // (only while it is still kept: another tab's Discard holds)
+  await store.update({ ...item, state: "done", doneAt: new Date().toISOString(), last });
 }
