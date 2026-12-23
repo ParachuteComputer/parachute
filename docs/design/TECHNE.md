@@ -1,4 +1,4 @@
-# Techne in applets: your key, one permission at a time
+# Techne in applets: one permission at a time
 
 Aaron, 11-23: *"Parachute applets that actually interface with the Techne SDK using Nostr auth … this app can ask for
 permission to do this specific thing, like an Applet could use my Nostr key to read my Techne account, but it would
@@ -33,7 +33,64 @@ signer.
 - **Staging:** the Techne team runs one and gives accounts on it (the door's guide, "Testing"); there is no self-serve
   one. So the applet still runs against a local stand-in, now of the PDS's program sign-in too.
 
-## How an applet signs in (the applet never touches the key)
+## Signing in on Techne's own page (the default since 12-22, T-1521)
+
+Aaron, 12-22, approving the memo *Key-signed approvals and normal sign-in*: Techne opens with **its own sign-in page**,
+and the key is an option. Techne's page already puts email and phone first, with passkey and key under "Other ways"
+(techne.computer/docs/sign-in.html), and Parachute's client metadata for it is **live on production and staging**
+(`https://parachute.computer/techne/client-metadata.json` and `…/techne/staging/…`, read 12-22: a native public client,
+`redirect_uris: ["computer.parachute:/techne/callback"]`, `authorization_code` and `refresh_token`, DPoP-bound tokens,
+every method below and the circles' space in its scope). So a person with only an email signs in, reads and posts; no
+Nostr key is needed on the device (`key/needsKey.ts` no longer counts Techne).
+
+- **Which way, per device** (`applet/techneRoute.ts`): what the person chose in **Settings → Applets → Techne**, or by
+  default the key where this device holds one and Techne hasn't refused it (a device where the key route works keeps
+  it, unasked), else the page. The first 403 `access_denied` to a key nobody chose moves that device to the page.
+  **Use your key instead** and **Use Techne's sign-in page** switch; when the two ways are known to have signed in as
+  different Techne accounts (each way's DID is noted), Settings says so first ("These are two different Techne
+  accounts…", **Switch anyway** / Cancel), so two identities are never cross-wired quietly.
+- **Rust does the sign-in** (`src-tauri/src/techne_oauth.rs`, apart from services.rs): the PDS's protected-resource
+  metadata names its issuer, whose own metadata must name exactly that issuer, the return's `iss`, S256, ES256 DPoP,
+  PAR, a public client, and this PDS among its resources, with its token, PAR and revoke endpoints on its own origin.
+  Parachute's client file must list our return link and every scope word asked. The client id is one of the two
+  known, each tied to its own PDS (`KNOWN`; a loopback stand-in is its own): no applet-supplied client id.
+  Then PAR (with a nonce Techne asks for), PKCE S256 and a new ES256 DPoP key; **the system browser** opens Techne's
+  page (`tauri-plugin-opener`, never a webview). The return comes in as a link (`computer.parachute:/techne/callback`,
+  `links/LinksIn.tsx`, never `/open-link`): its `state` must be one started here, used once, under ten minutes old;
+  `iss` must be the issuer, exactly; the code is traded with the verifier and the same DPoP key; and the PDS must
+  answer who am I for the account the token names (`sub`), or nothing is kept.
+- **Sealed on the device**: the tokens and the DPoP key's private half, together, AES-256-GCM under a secret this
+  device made for it (key.rs `TechneSeal`: the OS keyring, or the Android Keystore; never a Nostr key), with the slot as
+  additional data, in `techne-oauth.json` in the app's data folder. Changed, moved, or made under another secret: it
+  doesn't open, and the applet asks to sign in again. Never on the web side, never in a vault or setup record, never
+  logged.
+- **One session per applet** (and instance). It starts with reading only (who am I, the read methods, and the circles'
+  space when circles are ticked). **The first write** (after the person's Allow on the shell's sheet) signs in once more
+  with that write added, and is held only once that came back; so Techne holds the line too. A held write whose
+  session lacks it (`needs_scope`) shows **Sign in to Techne** again.
+- **Each call** goes through Rust as before: the service as the shell declares it (`program::parse`), who am I or a
+  method its scope names, the circles picked (`circle_ok`), a delete only of a post this applet made (kept per applet
+  and account, `techne-oauth-posts.json`), and the session's granted scope must cover the method.
+- **Renewal**: one at a time per slot; the new tokens are written (atomically) before use. A refresh token Techne
+  refuses (reused, ended) clears the slot and the applet asks to sign in again; it is never tried twice.
+- **Sign out** (Settings → Techne, *Sign out of Techne here*): deleted here first, then Techne asked to revoke. If
+  Techne doesn't confirm, Settings says so with a link to the account page.
+- **Where the return can't land.** A Linux AppImage registers no link scheme: Sign in says so before any browser opens
+  (*Install Parachute's .deb package, or use your key instead*). A browser tab has no native side and reaches no Techne,
+  as before. The .deb, Android, iPhone and the Mac register `computer.parachute` (tauri.conf.json).
+- **On the applet's screen**, with no session kept: **Sign in to Techne** (`views/TechneSignInStep.tsx`), whose press
+  alone opens the page; while the person is in the browser it says so, with **Stop waiting**; once back, the applet
+  starts again. *Or use your key instead* goes to Settings.
+- **Said plainly (open, needs a live staging run):** the atproto spec lets a public client's session last two weeks
+  before a fresh sign-in; whether Techne applies it is untested (the key route never asks). Whether Techne's ordinary
+  route narrows a token to one circle (`…circle?skey=`), which the program door refuses, is untested: until then our
+  app holds that line, as now. First version: accounts Techne hosts (the PDS is fixed per instance), no lookup of a
+  person's own server. A sign-in started before Android stopped the app is forgotten with it: the return then says
+  *start it again*.
+- **Dedupe after T-1520:** this module seals with its own `Seal`; once T-1520's keyless services land in services.rs,
+  the two sealed-token stores can share one helper.
+
+## How an applet signs in with the key ("Use your key instead") (the applet never touches the key)
 
 The applet never signs anything and never sees a token. It names Techne on its record; the shell talks to Techne for
 it, as it talks to declared servers today ([SERVICES.md](SERVICES.md)): the frame keeps `connect-src 'none'`, and every
@@ -227,6 +284,12 @@ other applets, a vault writer (an AI with a key to the home), someone holding th
 | The AppView, or something between, lies or listens | https only (http to this device for building); no redirect followed; no cookies; the token is asked for only at the server the challenge was asked of. A forged `getSession` misleads only what the applet shows. |
 | Someone with the unlocked phone grants a capability | The device unlock (or Parachute PIN) to sign it, as approving code. For `profile`, the Parachute PIN each time (planned). |
 | Every applet on a lost phone keeps acting on Techne | Turn *Programs can sign in with this key* off on Techne, from any device: one switch ends it. |
+| A forged or mixed-up return from Techne's page (CSRF, two sign-ins crossed) | `state` is random, started here, single use, ten minutes; `iss` must equal the issuer exactly; PKCE makes a code from another sign-in useless. Tests: `tests/techne_oauth.rs` "a return with the wrong or no issuer…", "a code from another sign-in fails PKCE". |
+| Another server poses as Techne, or Parachute's client id is sent to it | The client id names its own PDS (`KNOWN`); the PDS names the issuer and the issuer must name itself and this PDS; token endpoints on the issuer's origin. Tests: `techne_oauth.rs` "metadata that names another server…", "a sign-in is for Parachute's client at its own PDS". |
+| The token comes back for an account the PDS doesn't hold | Who am I with the new token must answer that same DID, or nothing is kept. Test: "…an account the pds doesn't hold is refused". |
+| The sealed tokens are read or changed on disk | AES-256-GCM under this device's own secret, the slot as additional data: changed, moved or another device's, it doesn't open, and nothing is sent. Test: "…a tampered store fails closed". |
+| A refresh token is replayed | Techne refuses it; the slot is cleared and never tried again. Test: "a refresh token Techne refuses clears the slot". |
+| Another Android app takes the return link | PKCE: a code without the verifier is useless. Verified https return links would stop a pretender too (Left: before a wide release). |
 | A compromised web side of the shell | Out of scope, as in SERVICES.md: it already holds vault tokens. Rust holds what it can: a program service's scope is sign-in and named platform methods of one AppView, and each request goes only to who am I or a method its token's scope names (`program.rs`; test: `techne_program.rs` "a token does only its capability's methods"). Which capabilities an applet has is still the web side's. |
 
 **Left, said plainly.** A token for circles reaches every circle the person is in, on Techne's side: the program door
@@ -256,16 +319,17 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
    token never crossing to the web side). Left: the capability table itself in Rust (which capability the person
    allowed is the web side's word); a probe that refuses an AppView origin as a plain service; the approval prompt in
    words of the capability; the Parachute PIN gate for `profile`.
-2. **Parachute's client metadata:** written and in review (parachute.computer#200, one file per instance); live once
-   Aaron merges it. Until then a real sign-in's challenge answers 400 `invalid_client`.
+2. **Parachute's client metadata:** live on production and staging (parachute.computer#200 merged; both files read
+   12-22). Both the key route and Techne's own page sign in under it.
 3. **Change which circles** from Settings and over the applet (a Change line, as a vault pick has), not only by Revoke
    and Allow again; and the person's own circles offered by name, once a program can list them.
 4. **From the Techne team (answered 12-01, Lucian):** space scoping is the 0016 shape and an app asks a subset of its
    client metadata; no platform way to hold a key's sign-ins to some apps; no session-held delete. Still to ask: whether
    the *program* door will match `space:` words as a subset (today it matches them as written), so a token can be one
    circle's.
-5. **Settings → Techne:** the key's ID (npub), whether Techne lets programs sign in with it (a signed `getSession`),
-   and the link to the account page.
+5. **Settings → Techne:** built 12-22 for the way in (page or key), the accounts each signed in as, and sign out. Left:
+   the key's ID (npub), whether Techne lets programs sign in with it (a signed `getSession`), and the account page link
+   always shown.
 
 ## The spike (PR to next)
 
