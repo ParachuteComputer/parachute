@@ -15,6 +15,7 @@ import * as KitData from "../kit/parts-data";
 import * as KitIcons from "../kit/icons";
 import * as KitV2 from "../kit/parts-v2";
 import { when } from "../kit/when";
+import { Link } from "../kit/links";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -32,7 +33,7 @@ const BOOK_35: R = { ...BOOK_34, fields: { author: "[[People/ada|Ada Lovelace]]"
 let rec: R = BOOK_34;
 const updateFn = vi.fn();
 const kit = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, when, Link,
   Note: ({ body }: { body: string }) => <div data-testid="note-body">{body}</div>,
   link: { parse: () => null, follow: vi.fn() },
   app: { open: vi.fn(), copy: vi.fn() },
@@ -48,7 +49,9 @@ const kit = {
     folders: vi.fn(async () => []), history: vi.fn(async () => []), applets: vi.fn(async () => []), watch: () => () => {},
   },
 };
-(globalThis as unknown as { parachute: unknown }).parachute = { saved: { get: () => undefined, set: () => {} } };
+// the kit's own Link (src/kit/links.tsx) asks the shell to open a link out through this
+const openLink = vi.fn(async (_url: string) => true);
+(globalThis as unknown as { parachute: unknown }).parachute = { saved: { get: () => undefined, set: () => {} }, app: { openLink } };
 const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()));
 const Vault = out.default as React.ComponentType;
 
@@ -70,6 +73,41 @@ describe("Vault: a record's links and references", () => {
     expect(await rows("Links to")).toEqual([expect.stringMatching(/ada.*author · People\//), expect.stringMatching(/ada.*mention · People\//)]);
     expect(await rows("Linked from")).toEqual([expect.stringMatching(/2026-12-01.*mention · Meetings\//)]);
     expect(errors.filter((e) => /same key/i.test(e))).toEqual([]);
+  });
+
+  it("schema 35 (T-1527): links out are shown; https, mailto and matrix: (as matrix.to) open, mid: and file: are plain words", async () => {
+    rec = { ...BOOK_35, external: [
+      { relationship: "wikilink", via: "body", href: "https://example.com/spec", label: "the spec" },
+      { relationship: "contact", via: "field", href: "mailto:ada@example.com" },
+      { relationship: "wikilink", via: "body", href: "matrix:roomid/abc:example.org/e/$ev1", label: "the thread" },
+      { relationship: "wikilink", via: "body", href: "mid:abc@example.com", label: "Menabrea's email" },
+      { relationship: "cites", via: "link", href: "file:///Users/ada/notes.txt" },
+      { relationship: "cites", via: "link", href: "javascript:alert(1)", label: "sneaky" },
+    ], linkGroups: [{ dir: "out", relationship: "author", via: "field", count: 1, more: false, shown: 1 }, { dir: "out", relationship: "wikilink", via: "body", count: 4, more: false, shown: 4 },
+      { dir: "out", relationship: "translators", via: "field", count: 1, more: false, shown: 1 }, { dir: "out", relationship: "contact", via: "field", count: 1, more: false, shown: 1 }, { dir: "out", relationship: "cites", via: "link", count: 2, more: false, shown: 2 }] };
+    openLink.mockClear();
+    render(<Vault />);
+    const list = await region("Links to");
+    await waitFor(() => expect(within(list).getByText("the spec")).toBeTruthy());
+    expect(await rows("Links to")).toEqual(expect.arrayContaining([expect.stringMatching(/the spec.*mention · example\.com\/spec/), expect.stringMatching(/^ada@example\.com.*contact/),
+      expect.stringMatching(/Menabrea's email.*mention · mid:abc@example\.com/), expect.stringMatching(/^file:\/\/\/Users\/ada\/notes\.txt.*cites/)]));
+    const linkOf = (t: string) => within(list).getByText(t).closest("a");
+    // a link out that opens is a link (underlined: not colour alone), its address the one it opens
+    expect(linkOf("the spec")?.getAttribute("href")).toBe("https://example.com/spec");
+    expect(linkOf("ada@example.com")?.getAttribute("href")).toBe("mailto:ada@example.com");
+    expect(linkOf("the thread")?.getAttribute("href")).toBe("https://matrix.to/#/!abc%3Aexample.org/%24ev1");
+    // every other scheme is its words, never a link
+    for (const t of ["Menabrea's email", "file:///Users/ada/notes.txt", "sneaky"]) expect(linkOf(t), t).toBeNull();
+    expect(within(list).queryAllByRole("link").length).toBe(3);
+    // a tap opens what it should, and the plain words open nothing
+    fireEvent.click(linkOf("the thread")!);
+    await waitFor(() => expect(openLink).toHaveBeenCalledWith("https://matrix.to/#/!abc%3Aexample.org/%24ev1"));
+    for (const t of ["Menabrea's email", "file:///Users/ada/notes.txt", "sneaky"]) fireEvent.click(within(list).getByText(t));
+    fireEvent.click(linkOf("the spec")!);
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    expect(openLink.mock.calls.map((c) => c[0])).toEqual(["https://matrix.to/#/!abc%3Aexample.org/%24ev1", "https://example.com/spec"]);
+    // nothing "more" for links that were shown
+    expect(list.parentElement!.textContent).not.toMatch(/more by/);
   });
 
   it("schema 34: a reference list whose path holds a comma is edited, and saved as bare paths, unsplit (D14)", async () => {

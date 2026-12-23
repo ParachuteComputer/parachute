@@ -14,8 +14,8 @@ import { listItems, valueFrom } from "../kit/parts-data";
 const src = readFileSync(`${process.cwd()}/applets/vault/helpers.tsx`, "utf8");
 const start = src.indexOf("// ── link helpers"), end = src.indexOf("// ── end link helpers ──");
 if (start < 0 || end <= start) throw new Error("could not locate the link helpers block in applets/vault/helpers.tsx");
-const applet = new Function(`${transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code}; return { parseRef, refName, allLinks, relWord, linkKey, refsForEdit, refsFromEdit };`)() as {
-  parseRef: typeof parseRef; refName: typeof refName; allLinks(v: unknown): boolean; relWord(r: string): string;
+const applet = new Function(`${transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code}; return { parseRef, refName, allLinks, relWord, hrefWords, linkKey, refsForEdit, refsFromEdit };`)() as {
+  parseRef: typeof parseRef; refName: typeof refName; allLinks(v: unknown): boolean; relWord(r: string): string; hrefWords(h: string): string;
   linkKey(l: { dir: string; relationship: string; via?: string; id?: string; written?: string }): string;
   refsForEdit(v: readonly unknown[]): unknown[]; refsFromEdit(typed: readonly unknown[], was: readonly unknown[], linked: boolean): unknown[];
 };
@@ -65,7 +65,7 @@ describe("linksOf: include_links in each shape", () => {
     expect(linksOf({ id: "a", links: hydrated }, "hydrated")).toEqual({ rows: [
       { dir: "out", id: "b", path: "People/Ada", relationship: "author", metadata: { role: "lead" }, types: ["person"], tags: ["person"], described: true },
       { dir: "in", id: "c", path: "Meetings/1", relationship: "wikilink", types: [], tags: [], described: true },
-    ], unresolved: [], groups: [], also: { out: 0, in: 0 } });
+    ], unresolved: [], external: [], groups: [], also: { out: 0, in: 0 } });
   });
   it("grouped (schema 35): rows from the items, a missing record by its words, each group's count, and also", () => {
     const l = linksOf({ id: "a", links: grouped }, "v35")!;
@@ -108,6 +108,33 @@ describe("linksOf: include_links in each shape", () => {
     // two links of one relationship are one group of two, as a record's come
     const two = linksOf({ id: "a", links: { out: [{ id: "b", path: "I/B", relationship: "has" }, { id: "c", path: "I/C", relationship: "has" }], in: [] } }, "v35")!;
     expect(two.groups).toEqual([{ dir: "out", relationship: "has", count: 2, more: false, shown: 2 }]);
+  });
+  // T-1527: core's links out (link-reads.ts toItem): `{href, label?, metadata?}`, no id, no written; on a list page
+  // with their relationship and via
+  it("a link out of the vault is kept by its href, counted as shown, never a missing record", () => {
+    const l = linksOf({ id: "a", links: { out: [
+      { relationship: "wikilink", via: "body", count: 3, items: [{ href: "https://example.com/spec", label: "the spec" }, { href: "mid:abc@example.com" }, { id: "b", path: "B" }] },
+      { relationship: "cites", via: "direct", count: 1, items: [{ href: "file:///etc/passwd", label: "old", metadata: { year: 2024 }, state: "external" }] },
+    ], in: [] } }, "v35")!;
+    expect(l.external).toEqual([
+      { relationship: "wikilink", via: "body", href: "https://example.com/spec", label: "the spec" },
+      { relationship: "wikilink", via: "body", href: "mid:abc@example.com" },
+      { relationship: "cites", href: "file:///etc/passwd", label: "old", metadata: { year: 2024 } },
+    ]);
+    expect(l.unresolved).toEqual([]);
+    expect(l.rows.map((r) => r.id)).toEqual(["b"]);
+    expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 3, more: false, shown: 3 }, { dir: "out", relationship: "cites", count: 1, more: false, shown: 1 }]);
+    // the same link out said twice is one row (its count with it); a blank label is no label
+    const twice = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 2, items: [{ href: "https://x.example", label: " " }, { href: "https://x.example", label: "again" }] }], in: [] } }, "v35")!;
+    expect(twice.external).toEqual([{ relationship: "wikilink", via: "body", href: "https://x.example" }]);
+    expect(twice.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 1, more: false, shown: 1 }]);
+    // on a list page, each on its own
+    const page = linksOf({ id: "a", links: { out: [{ href: "mailto:a@example.com", relationship: "contact", via: "field" }, { id: "b", path: "B", relationship: "contact", via: "field" }], in: [] } }, "v35")!;
+    expect(page.external).toEqual([{ relationship: "contact", via: "field", href: "mailto:a@example.com" }]);
+    expect(page.groups).toEqual([{ dir: "out", relationship: "contact", via: "field", count: 2, more: false, shown: 2 }]);
+    // handed on to applets with its words, its far end never judged as a record's
+    expect(recOf({ id: "a", path: "A", links_shape: "v35", links: { out: [{ relationship: "cites", via: "body", count: 1, items: [{ href: "matrix:r/room:example.org", label: "Room", metadata: { x: 1 } }] }], in: [] } }))
+      .toMatchObject({ links: [], unresolved: [], external: [{ relationship: "cites", via: "body", href: "matrix:r/room:example.org", label: "Room" }], linkGroups: [{ relationship: "cites", count: 1, shown: 1 }] });
   });
   it("one shape is never read as the other: the shape is the caller's to say", () => {
     expect(linksOf({ id: "a", links: grouped }, "hydrated")).toBeNull();
@@ -190,6 +217,14 @@ describe("the record door marks the links' shape from the engine's schema_versio
 });
 
 describe("the Vault applet's links and references (applets/vault/helpers.tsx)", () => {
+  it("a link out as a person reads it: the host it really goes to; http kept apart; a user name shows it whole", () => {
+    expect(applet.hrefWords("https://www.example.com/a/")).toBe("example.com/a");
+    expect(applet.hrefWords("https://example.com/")).toBe("example.com");
+    expect(applet.hrefWords("http://example.com/x?y=1")).toBe("http://example.com/x?y=1");
+    expect(applet.hrefWords("https://bank.com@evil.example/login")).toBe("https://bank.com@evil.example/login");
+    expect(applet.hrefWords("mailto:a@example.com?subject=Hi")).toBe("a@example.com");
+    expect(applet.hrefWords("mid:abc@example.com")).toBe("mid:abc@example.com");
+  });
   it("a relationship as a person reads it", () => {
     expect(["wikilink", "author", "worked_on", "see-also"].map(applet.relWord)).toEqual(["mention", "author", "worked on", "see also"]);
   });

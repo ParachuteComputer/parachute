@@ -4,8 +4,8 @@
 //                         the shell for a note of the applet's own vault;  .follow(target, {from, choose})  open it;
 //                         .open(record)  open a note of its own vault;  .parse(text) what a link names;
 //                         .find(text) the links in plain text
-//   Link     one link: a note's address, `<vault>:<ULID>`, `[[target]]` (with `from`, the note it is in) or a web
-//            address. A note link is drawn as a link only when the shell says it leads somewhere ("note" or "away");
+//   Link     one link: a note's address, `<vault>:<ULID>`, `[[target]]` (with `from`, the note it is in) or a link
+//            out (http, https, mailto; matrix: opens as its matrix.to page; any other scheme is its words, links/out.ts). A note link is drawn as a link only when the shell says it leads somewhere ("note" or "away");
 //            until then, and when it leads nowhere (a vault name the person doesn't have), it is the plain text. A tap
 //            asks the shell to open it (open-with decides how); a long-press or right-click asks with Open with…
 //   Linked   plain text with every link in it drawn as a Link
@@ -13,6 +13,7 @@
 // or couldn't be asked, again when the applet is shown again or the app comes back to the front.
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { findLinks, LINKS_PER_CALL, parseNoteRef } from "../links/note";
+import { openableOut } from "../links/out";
 import "./parts.css";
 
 export type Answer = "note" | "away" | null;
@@ -136,9 +137,6 @@ export function useAnswers(links: readonly string[], from?: string): Map<string,
   return got;
 }
 
-const WEB = /^(https?:|mailto:)/i;
-const isWeb = (s: string) => WEB.test(s) && !/[\u0000- \u007f]/.test(s);
-
 /** Open what a link leads to: a note link through the shell (an address it can't place opens as a web address). */
 async function go(to: string, from: string | undefined, choose: boolean): Promise<boolean> {
   const ref = parseNoteRef(to);
@@ -147,7 +145,9 @@ async function go(to: string, from: string | undefined, choose: boolean): Promis
     if ((await app().follow?.(to, { from, choose }).catch(() => false)) === true) return true;
     if (ref.kind !== "address") return false;
   }
-  return isWeb(to) ? ((await app().openLink?.(to).catch(() => false)) ?? false) : false;
+  // a link out: http, https and mailto as written, a matrix: URI as its matrix.to page, nothing else (links/out.ts)
+  const out = openableOut(to);
+  return out ? ((await app().openLink?.(out).catch(() => false)) ?? false) : false;
 }
 
 /** Each note's address, once asked (a second tap opens at once, inside the tap's moment). */
@@ -187,10 +187,12 @@ export function Link({ to, from, children }: { to: string; from?: string; childr
   // a short form or wikilink that leads nowhere (or isn't known yet to lead anywhere) is its text; an address is a link
   // whatever the answer (one the shell can't place opens as a web address)
   if (ref && ref.kind !== "address" && !answer) return <>{shown}</>;
-  if (!ref && !isWeb(to)) return <>{shown}</>;
+  // a link out that opens nothing (mid:, file:, javascript:…) is its words, never a link
+  const out = ref ? null : openableOut(to);
+  if (!ref && !out) return <>{shown}</>;
   const open = (choose: boolean) => { void go(to, from, choose); };
   return (
-    <a className={ref && answer ? "pa-link pa-note-link" : "pa-link"} href={to} title={to} rel="noreferrer"
+    <a className={ref && answer ? "pa-link pa-note-link" : "pa-link"} href={out ?? to} title={to} rel="noreferrer"
       onPointerDown={(e) => { down.current = { at: Date.now(), mouse: e.pointerType === "mouse" }; held.current = false; }}
       onPointerUp={(e) => {
         // held on a touch screen: Open with… (the lift is the tap the shell needs), unless the hold's menu already asked
