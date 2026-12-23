@@ -40,8 +40,9 @@ export type KeyringStatus = { everyday: string; approval: string; same: boolean;
 
 export interface Native {
   /** Register an allowed applet's services for a frame's session. `hubs`: the Parachute hub origins the web side knows
-   *  (the person's list, and the hubs of the vaults on this device). Resolves who signs. */
-  open(session: string, applet: { name: string; subject: string }, services: Service[], hubs: string[]): Promise<{ pubkey: string }>;
+   *  (the person's list, and the hubs of the vaults on this device). Resolves who signs: `null` when the device has no
+   *  key and the applet's services are all `none` and `token` http ones (they need none). */
+  open(session: string, applet: { name: string; subject: string }, services: Service[], hubs: string[]): Promise<{ pubkey: string | null }>;
   close(session: string): Promise<void>;
   /** NIP-42: kind 22242 for the session's declared relay and this challenge. */
   relayAuth(session: string, service: string, challenge: string): Promise<SignedEvent>;

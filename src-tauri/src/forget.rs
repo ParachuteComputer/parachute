@@ -297,12 +297,21 @@ mod tests {
         let hub = url::Url::parse("https://hub-a.example").unwrap();
         let keys = nostr::Keys::generate();
         let broker = crate::services::Broker::new(d.clone()).unwrap();
+        broker.hold_token_secret(crate::services::TokenSecret::new([3; 32]));
         let svc = serde_json::json!({ "id": "matrix", "kind": "http", "url": "https://matrix.example/_matrix/", "auth": "token" });
         let sv = d.join(crate::saved::DIR);
+        // a token kept before T-1520, sealed with the person's key, noted as its slot was then
+        let legacy = |v: &str| crate::services::token_slot(&format!("{v} | custom-applet"), "old", "https://old.example/");
         for v in ["va", "vb"] {
             // (the broker is handed the subject shown plain: src/services/shellNative.ts; saved state as it is)
             let shown = format!("{v} | custom-applet");
-            broker.token_set(&keys, &shown, &svc, Some("syt_secret")).unwrap();
+            // sealed with this device's secret (T-1520)
+            broker.token_set(&shown, &svc, Some("syt_secret")).unwrap();
+            let path = d.join(crate::services::TOKENS_FILE);
+            let mut all: BTreeMap<String, String> = crate::services::read_json(&path);
+            all.insert(legacy(v), crate::services::seal_token(&keys, &shown, "old", "https://old.example/", "syt_old").unwrap());
+            crate::services::write_json(&path, &all).unwrap();
+            crate::subjects::note(&sv, &shown, Some(&legacy(v)), None);
             broker.log_outside(&shown, "Custom", "matrix", "signed".into(), None).unwrap();
             let subject = format!("{v}\0custom-applet");
             crate::saved::write(&sv, &subject, r#"{"draft":"secret"}"#).unwrap();
@@ -325,13 +334,15 @@ mod tests {
         forget_hub_in(&d, &hub, Some("va"), &["va\0parachute:vault".into()], &[], false, false).unwrap();
 
         let toks: BTreeMap<String, String> = crate::services::read_json(&d.join(crate::services::TOKENS_FILE));
+        assert!(toks[&slot("vb")].starts_with(crate::services::DEVICE_SEALED), "sealed with this device's secret");
         assert!(!toks.contains_key(&slot("va")), "its sealed token");
+        assert!(!toks.contains_key(&legacy("va")), "its token sealed with the key");
         assert!(!log("va").exists(), "its service log");
         assert!(!post("va").exists(), "its Techne post list");
         assert_eq!(crate::saved::read(&sv, "va\0custom-applet").unwrap(), "{}", "its saved state");
         assert!(crate::saved::file_keys(&sv, "va\0custom-applet").is_empty(), "its kept files");
         // the vault that stays keeps all of its own
-        assert!(toks.contains_key(&slot("vb")));
+        assert!(toks.contains_key(&slot("vb")) && toks.contains_key(&legacy("vb")));
         assert!(log("vb").exists() && post("vb").exists());
         assert_eq!(crate::saved::read(&sv, "vb\0custom-applet").unwrap(), r#"{"draft":"secret"}"#);
         assert_eq!(crate::saved::file_keys(&sv, "vb\0custom-applet"), vec!["voice".to_string()]);

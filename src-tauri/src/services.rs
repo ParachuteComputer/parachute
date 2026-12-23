@@ -5,7 +5,9 @@
 //! what is actually being sent. A line is written to the applet's log for each signature made.
 //!
 //! The core is [`Broker`]: plain methods over `&Keys` and a data directory, so tests drive it without an app. The
-//! `svc_*` commands at the bottom are thin wrappers that take the key from [`KeyState`].
+//! `svc_*` commands at the bottom are thin wrappers that take the key from [`KeyState`]. An applet whose services are
+//! all `none` and `token` http ones needs no key ([`needs_key`]): its tokens are sealed with this device's own secret
+//! ([`TokenSecret`]), so it works on a device signed in by email or passkey.
 //!
 //! Errors are `{ code, message }`. Codes: `no_key`, `no_session`, `not_granted` (no such service in the session),
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
@@ -148,6 +150,9 @@ const HTTP_AUTH_KIND: u16 = 27235;
 const BLOSSOM_KIND: u16 = 24242;
 const TOKEN_SALT: &[u8] = b"parachute-service-tokens-v1";
 pub(crate) const TOKENS_FILE: &str = "service-tokens.json";
+/// Held across every read, change and write of `service-tokens.json` (the broker's, and a vault's sign-out:
+/// [`forget_hub_services`]), so a token moved to the device secret can't write back one a sign-out just removed.
+static TOKENS_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) const LOG_DIR: &str = "service-log";
 /// The posts each applet made on Techne (program.rs `CREATE_POST`), the only ones it may delete.
 pub(crate) const POSTS_DIR: &str = "techne-posts";
@@ -998,11 +1003,16 @@ pub fn open_from_self(keys: &Keys, payload: &str) -> Result<String, Refusal> {
     nip44::decrypt(keys.secret_key(), &keys.public_key(), payload).map_err(|_| no("bad_event", "The note doesn't open with your key."))
 }
 
-/// The key a token is sealed with: derived from the secret key for this purpose only, per applet and service. HKDF-SHA256,
-/// salt `parachute-service-tokens-v1`, info `subject \0 id \0 url`.
+/// The key a token was sealed with before T-1520: derived from the person's secret key for this purpose only, per applet
+/// and service. HKDF-SHA256, salt `parachute-service-tokens-v1`, info `subject \0 id \0 url`. Such an entry is only
+/// opened now, and sealed again with this device's [`TokenSecret`] as it is ([`Broker`] `token_get`).
 pub fn token_key(keys: &Keys, subject: &str, id: &str, url: &str) -> ConversationKey {
     let secret = Zeroizing::new(keys.secret_key().secret_bytes());
-    let prk = nostr::util::hkdf::extract(TOKEN_SALT, secret.as_slice());
+    derive_token_key(TOKEN_SALT, secret.as_slice(), subject, id, url)
+}
+
+fn derive_token_key(salt: &[u8], secret: &[u8], subject: &str, id: &str, url: &str) -> ConversationKey {
+    let prk = nostr::util::hkdf::extract(salt, secret);
     let info = format!("{subject}\0{id}\0{url}");
     let okm = Zeroizing::new(nostr::util::hkdf::expand(prk.as_byte_array(), info.as_bytes(), 32));
     let mut bytes = Zeroizing::new([0u8; 32]);
@@ -1010,16 +1020,88 @@ pub fn token_key(keys: &Keys, subject: &str, id: &str, url: &str) -> Conversatio
     ConversationKey::new(*bytes)
 }
 
+/// A token sealed with the person's key (the scheme before T-1520): kept only so tests can make one as an older app did.
 pub fn seal_token(keys: &Keys, subject: &str, id: &str, url: &str, token: &str) -> Result<String, Refusal> {
-    let ck = token_key(keys, subject, id, url);
-    nip44::v2::encrypt_to_bytes(&ck, token.as_bytes()).map(|b| B64.encode(b)).map_err(|_| no("storage", "The token couldn't be sealed."))
+    seal_with(&token_key(keys, subject, id, url), token)
 }
 
 pub fn open_token(keys: &Keys, subject: &str, id: &str, url: &str, sealed: &str) -> Option<Zeroizing<String>> {
-    let ck = token_key(keys, subject, id, url);
+    open_with(&token_key(keys, subject, id, url), sealed)
+}
+
+fn seal_with(ck: &ConversationKey, token: &str) -> Result<String, Refusal> {
+    nip44::v2::encrypt_to_bytes(ck, token.as_bytes()).map(|b| B64.encode(b)).map_err(|_| no("storage", "The token couldn't be sealed."))
+}
+
+fn open_with(ck: &ConversationKey, sealed: &str) -> Option<Zeroizing<String>> {
     let bytes = B64.decode(sealed).ok()?;
-    let plain = nip44::v2::decrypt_to_bytes(&ck, &bytes).ok()?;
-    String::from_utf8(plain).ok().map(Zeroizing::new)
+    let plain = nip44::v2::decrypt_to_bytes(ck, &bytes).ok()?;
+    String::from_utf8(plain).map(Zeroizing::new).map_err(|e| drop(Zeroizing::new(e.into_bytes()))).ok()
+}
+
+/// What starts a token sealed with this device's [`TokenSecret`] in `service-tokens.json`. An entry sealed with the
+/// person's key (before T-1520) is bare base64, which never holds a `:`.
+pub const DEVICE_SEALED: &str = "d1:";
+const DEVICE_TOKEN_SALT: &[u8] = b"parachute-service-tokens-device-v1";
+
+/// The key this device seals service tokens with: 32 random bytes made on first use and kept in the platform's secure
+/// storage (key.rs `Which::ServiceTokens`), as the PIN's pepper is, never in the data folder. Tokens don't need the
+/// person's key, so an applet with only `none` and `token` services works on a device that has none (T-1520).
+#[derive(Clone)]
+pub struct TokenSecret(Zeroizing<[u8; 32]>);
+
+impl TokenSecret {
+    pub fn new(bytes: [u8; 32]) -> Self {
+        TokenSecret(Zeroizing::new(bytes))
+    }
+    fn make() -> Self {
+        TokenSecret::new(nostr::secp256k1::rand::random::<[u8; 32]>())
+    }
+    fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if s.len() != 64 || !s.is_ascii() {
+            return None;
+        }
+        let mut b = [0u8; 32];
+        for (i, out) in b.iter_mut().enumerate() {
+            *out = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+        }
+        Some(TokenSecret::new(b))
+    }
+    fn text(&self) -> Zeroizing<String> {
+        Zeroizing::new(hex(&self.0[..]))
+    }
+    /// The key one applet's service's token is sealed with: HKDF-SHA256 of this secret, salt
+    /// `parachute-service-tokens-device-v1`, info `subject \0 id \0 url`.
+    fn key(&self, subject: &str, id: &str, url: &str) -> ConversationKey {
+        derive_token_key(DEVICE_TOKEN_SALT, &self.0[..], subject, id, url)
+    }
+}
+
+/// A token sealed with this device's secret: `d1:` and the NIP-44 v2 payload (which carries its own MAC).
+pub fn seal_device_token(secret: &TokenSecret, subject: &str, id: &str, url: &str, token: &str) -> Result<String, Refusal> {
+    Ok(format!("{DEVICE_SEALED}{}", seal_with(&secret.key(subject, id, url), token)?))
+}
+
+/// A device-sealed token opened, or `None` when it isn't one or doesn't open with this secret (another device's, a
+/// secret made again, a changed byte): never the stored text itself.
+pub fn open_device_token(secret: &TokenSecret, subject: &str, id: &str, url: &str, sealed: &str) -> Option<Zeroizing<String>> {
+    open_with(&secret.key(subject, id, url), sealed.strip_prefix(DEVICE_SEALED)?)
+}
+
+/// This device's token secret from the platform's store, made and kept there when there is none (or what is there
+/// never reads as one: its tokens are then asked for again). A store that doesn't answer is an error, and nothing is
+/// made: a secret not kept would lose every token sealed with it at the next start.
+pub(crate) async fn token_secret<R: Runtime>(app: &AppHandle<R>) -> Result<TokenSecret, String> {
+    use crate::key::store::{self, Stored, Which};
+    if let Stored::Secret(s) = store::load_which(app, Which::ServiceTokens).await? {
+        if let Some(t) = TokenSecret::parse(&s) {
+            return Ok(t);
+        }
+    }
+    let t = TokenSecret::make();
+    store::save_which(app, Which::ServiceTokens, &t.text()).await?;
+    Ok(t)
 }
 
 pub(crate) fn token_slot(subject: &str, id: &str, url: &str) -> String {
@@ -1031,6 +1113,7 @@ pub(crate) fn token_slot(subject: &str, id: &str, url: &str) -> String {
 /// When `last_on_device` is true, removes `service-tokens.json`, `service-log/`, and `techne-posts/` wholly.
 pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slots: &[String], subjects: &[String], posts: &[String], last_on_device: bool) -> std::io::Result<()> {
     let tokens_path = dir.join(TOKENS_FILE);
+    let tokens_held = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if tokens_path.exists() {
         if last_on_device {
             match std::fs::remove_file(&tokens_path) {
@@ -1057,6 +1140,7 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
             }
         }
     }
+    drop(tokens_held);
     let log_dir = dir.join(LOG_DIR);
     if log_dir.exists() {
         if last_on_device {
@@ -1168,7 +1252,9 @@ pub struct Applet {
 
 #[derive(Serialize, Debug)]
 pub struct Opened {
-    pub pubkey: String,
+    /// The person's public key (hex); `None` for an applet opened on a device with no key, whose services are all
+    /// `none` and `token` http ones ([`needs_key`]).
+    pub pubkey: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -1211,6 +1297,8 @@ pub struct Broker {
     probe_http: reqwest::Client,
     /// Techne's program sign-ins: a DPoP key and a token per applet, key and service, in memory (program.rs).
     programs: crate::program::Programs,
+    /// The key service tokens are sealed with, once read from the platform's store ([`token_secret`]) or given by a test.
+    tokens: OnceLock<TokenSecret>,
 }
 
 impl Broker {
@@ -1226,12 +1314,29 @@ impl Broker {
             http: client(30)?,
             probe_http: client(10)?,
             programs: crate::program::Programs::default(),
+            tokens: OnceLock::new(),
         })
+    }
+
+    /// Hold this device's token secret for this run (the commands read it from the platform's store first; a test
+    /// gives its own). The first one held stays.
+    pub fn hold_token_secret(&self, secret: TokenSecret) {
+        let _ = self.tokens.set(secret);
+    }
+
+    pub fn holds_token_secret(&self) -> bool {
+        self.tokens.get().is_some()
+    }
+
+    fn token_secret(&self) -> Result<&TokenSecret, Refusal> {
+        self.tokens.get().ok_or_else(|| no("storage", "This device's store for tokens isn't available. Try again."))
     }
 
     /// Register an allowed applet's services for a frame's session (a session id already open is replaced). Every
     /// service is checked again; one Rust refuses, or one on a hub this device knows or the web side lists, refuses all.
-    pub fn open(&self, keys: &Keys, session: &str, applet: &Applet, services: &[Value], hubs: &[String]) -> Result<Opened, Refusal> {
+    /// Without a key only an applet whose services all go without one opens ([`needs_key`]); any other is `no_key`.
+    pub fn open<'k>(&self, keys: impl Into<Option<&'k Keys>>, session: &str, applet: &Applet, services: &[Value], hubs: &[String]) -> Result<Opened, Refusal> {
+        let keys: Option<&Keys> = keys.into();
         if !name_ok(session, 128) || !name_ok(&applet.name, 200) || !name_ok(&applet.subject, 512) {
             return Err(bad("a session, applet name or subject that isn't plain"));
         }
@@ -1271,6 +1376,9 @@ impl Broker {
                 return Err(bad("a service id is named twice"));
             }
         }
+        if keys.is_none() && by_id.values().any(needs_key) {
+            return Err(no("no_key", "This applet talks to a server as you: it needs your key on this device."));
+        }
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(session) {
             // frames that ended without closing (a reload of the web side): the oldest goes
@@ -1280,7 +1388,7 @@ impl Broker {
         }
         let opened = self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         sessions.insert(session.to_string(), Session { applet: applet.name.clone(), subject: applet.subject.clone(), services: by_id, hubs: listed, opened });
-        Ok(Opened { pubkey: keys.public_key().to_hex() })
+        Ok(Opened { pubkey: keys.map(|k| k.public_key().to_hex()) })
     }
 
     /// Where it keeps its files (a test starts a broker again from them).
@@ -1321,6 +1429,15 @@ impl Broker {
             ServiceKind::Relay { .. } => Err(no("not_granted", "It may not answer approvals there.")),
             ServiceKind::Http { .. } => Err(scope(format!("{service} isn't a relay"))),
         }
+    }
+
+    /// How a session's http service signs in (`None` for a relay), so a command asks for the key only when it's needed.
+    pub fn auth_of(&self, session: &str, service: &str) -> Result<Option<Auth>, Refusal> {
+        let call = self.call(session, service)?;
+        Ok(match call.service.kind {
+            ServiceKind::Http { auth, .. } => Some(auth),
+            ServiceKind::Relay { .. } => None,
+        })
     }
 
     /// The host a service talks to, as the unlock prompt names it.
@@ -1483,7 +1600,9 @@ impl Broker {
 
     /// Send a request, signed (for nip98) with `keys` in `role`: the role is worked out again here from what is sent,
     /// and must be the one the caller took the keys for.
-    pub async fn http(&self, keys: &Keys, role: &Role, session: &str, service: &str, req: &HttpReq) -> Result<HttpRes, Refusal> {
+    /// `keys` may be `None` for a `none` or `token` service; any other is refused `no_key` without one.
+    pub async fn http<'k>(&self, keys: impl Into<Option<&'k Keys>>, role: &Role, session: &str, service: &str, req: &HttpReq) -> Result<HttpRes, Refusal> {
+        let keys: Option<&Keys> = keys.into();
         let call = self.call(session, service)?;
         let (auth, methods, approve, join, program) = match &call.service.kind {
             ServiceKind::Http { auth, methods, approve, join, program } => (*auth, methods.clone(), approve.clone(), join.clone(), program.clone()),
@@ -1509,8 +1628,10 @@ impl Broker {
             }
         }
         let body = req.body.as_deref().map(decode_body).transpose()?;
+        let keyed = || keys.ok_or_else(|| no("no_key", "This device has no key."));
         match auth {
             Auth::Nip98 => {
+                let keys = keyed()?;
                 let worked_out = roles(approve.as_ref(), join.as_ref(), body.as_deref())?;
                 if &worked_out != role {
                     return Err(no("refused", "That request is signed with another key."));
@@ -1538,7 +1659,7 @@ impl Broker {
             }
             Auth::Program => {
                 let p = program.ok_or_else(|| bad("a program service without its program"))?;
-                return self.program_http(keys, &call, &p, &method, url, headers, body).await;
+                return self.program_http(keyed()?, &call, &p, &method, url, headers, body).await;
             }
             Auth::None => {}
         }
@@ -1838,8 +1959,9 @@ impl Broker {
         }
     }
 
-    /// Keep (or with `None`, forget) the token for an applet's `token` service, sealed. It never comes back out.
-    pub fn token_set(&self, keys: &Keys, subject: &str, service: &Value, token: Option<&str>) -> Result<(), Refusal> {
+    /// Keep (or with `None`, forget) the token for an applet's `token` service, sealed with this device's token
+    /// secret: no key is needed. It never comes back out.
+    pub fn token_set(&self, subject: &str, service: &Value, token: Option<&str>) -> Result<(), Refusal> {
         let s = Self::token_service(subject, service)?;
         let slot = token_slot(subject, &s.id, &s.url);
         let sealed = match token {
@@ -1847,11 +1969,12 @@ impl Broker {
                 if t.is_empty() || t.len() > MAX_TOKEN || !t.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
                     return Err(scope("a token is one word of plain characters, at most 4096"));
                 }
-                Some(seal_token(keys, subject, &s.id, &s.url, t)?)
+                Some(seal_device_token(self.token_secret()?, subject, &s.id, &s.url, t)?)
             }
             None => None,
         };
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(TOKENS_FILE);
         let mut all: BTreeMap<String, String> = read_json(&path);
         let kept = sealed.is_some();
@@ -1871,17 +1994,71 @@ impl Broker {
         crate::subjects::note(&self.dir.join(crate::saved::DIR), subject, slot, post);
     }
 
-    /// Is a token kept for this applet's service that opens with this key?
-    pub fn token_has(&self, keys: &Keys, subject: &str, service: &Value) -> Result<bool, Refusal> {
+    /// How the token for an applet's `token` service is kept here, if one is.
+    pub fn token_kept(&self, subject: &str, service: &Value) -> Result<Option<Kept>, Refusal> {
         let s = Self::token_service(subject, service)?;
-        Ok(self.token_get(keys, subject, &s)?.is_some())
+        Ok(self.kept(subject, &s))
     }
 
-    fn token_get(&self, keys: &Keys, subject: &str, s: &Service) -> Result<Option<Zeroizing<String>>, Refusal> {
-        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        let all: BTreeMap<String, String> = read_json(&self.dir.join(TOKENS_FILE));
-        Ok(all.get(&token_slot(subject, &s.id, &s.url)).and_then(|sealed| open_token(keys, subject, &s.id, &s.url, sealed)))
+    /// The same for a session's service (`None` too for one that isn't a `token` service).
+    pub fn token_kept_for(&self, session: &str, service: &str) -> Result<Option<Kept>, Refusal> {
+        let call = self.call(session, service)?;
+        Ok(self.kept(&call.subject, &call.service))
     }
+
+    fn kept(&self, subject: &str, s: &Service) -> Option<Kept> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let all: BTreeMap<String, String> = read_json(&self.dir.join(TOKENS_FILE));
+        all.get(&token_slot(subject, &s.id, &s.url)).map(|v| if v.starts_with(DEVICE_SEALED) { Kept::Device } else { Kept::Key })
+    }
+
+    /// Is a token kept for this applet's service that opens here? (One sealed with the person's key opens only with it,
+    /// and is sealed again with this device's secret as it does.)
+    pub fn token_has<'k>(&self, keys: impl Into<Option<&'k Keys>>, subject: &str, service: &Value) -> Result<bool, Refusal> {
+        let s = Self::token_service(subject, service)?;
+        Ok(self.token_get(keys.into(), subject, &s)?.is_some())
+    }
+
+    /// The token kept for a service, opened. A device-sealed one opens with this device's secret only. One sealed with
+    /// the person's key (before T-1520) opens with that key when the device holds it, and is then sealed again with the
+    /// device's secret, written whole (write_json): when that write fails the old entry stays as it was and the token
+    /// still goes this time. A token that doesn't open is `None` (the person gives it again), never the stored text.
+    fn token_get(&self, keys: Option<&Keys>, subject: &str, s: &Service) -> Result<Option<Zeroizing<String>>, Refusal> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.dir.join(TOKENS_FILE);
+        let mut all: BTreeMap<String, String> = read_json(&path);
+        let slot = token_slot(subject, &s.id, &s.url);
+        let Some(sealed) = all.get(&slot) else { return Ok(None) };
+        if sealed.starts_with(DEVICE_SEALED) {
+            return Ok(open_device_token(self.token_secret()?, subject, &s.id, &s.url, sealed));
+        }
+        let Some(token) = keys.and_then(|k| open_token(k, subject, &s.id, &s.url, sealed)) else { return Ok(None) };
+        if let Some(again) = self.tokens.get().and_then(|d| seal_device_token(d, subject, &s.id, &s.url, &token).ok()) {
+            all.insert(slot.clone(), again);
+            if write_json(&path, &all).is_ok() {
+                self.noted(subject, Some(&slot), None);
+            }
+        }
+        Ok(Some(token))
+    }
+}
+
+/// How a service's token is kept here, read without opening it: so a command reaches the platform's store (for the
+/// device secret, or the key) only when there is something to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// Sealed with this device's [`TokenSecret`].
+    Device,
+    /// Sealed with the person's key, before T-1520: opens (and moves) only with it.
+    Key,
+}
+
+/// Does this service need the person's key? Every relay service (it signs as them), and an http one signed with NIP-98
+/// or Techne's program sign-in; `none` and `token` don't (src/key/needsKey.ts reads the same).
+pub fn needs_key(s: &Service) -> bool {
+    !matches!(s.kind, ServiceKind::Http { auth: Auth::None | Auth::Token, .. })
 }
 
 /// A response body, refused past `cap` bytes whatever its length header says.
@@ -1901,9 +2078,9 @@ async fn read_capped(mut res: reqwest::Response, cap: usize) -> Result<Vec<u8>, 
 
 // ── the commands ──
 
-/// The broker for this app, made on first use in the app's data directory.
+/// The broker for this app, made on first use in the app's data directory; and one read of the token secret at a time.
 #[derive(Default)]
-pub struct ServicesState(OnceLock<Broker>);
+pub struct ServicesState(OnceLock<Broker>, tokio::sync::Mutex<()>);
 
 impl ServicesState {
     pub(crate) fn broker<R: Runtime>(&self, app: &AppHandle<R>) -> Result<&Broker, Refusal> {
@@ -1914,10 +2091,43 @@ impl ServicesState {
         let _ = self.0.set(Broker::new(dir)?);
         self.0.get().ok_or_else(|| no("storage", "The broker couldn't start."))
     }
+
+    /// The broker, holding this device's token secret (read from the platform's store, or made there, once a run).
+    pub(crate) async fn token_broker<R: Runtime>(&self, app: &AppHandle<R>) -> Result<&Broker, Refusal> {
+        let b = self.broker(app)?;
+        if b.holds_token_secret() {
+            return Ok(b);
+        }
+        let _one = self.1.lock().await;
+        if !b.holds_token_secret() {
+            b.hold_token_secret(token_secret(app).await.map_err(|m| no("storage", m))?);
+        }
+        Ok(b)
+    }
 }
 
 pub(crate) async fn held<R: Runtime>(app: &AppHandle<R>, keys: &KeyState) -> Result<Keys, Refusal> {
     keys.get(app).await.map_err(|m| no("no_key", m))?.ok_or_else(|| no("no_key", "This device has no key."))
+}
+
+/// What a `token` service's request or check needs, by how its token is kept: nothing kept, neither store is asked (no
+/// secret is made for a question); a device-sealed one, this device's token secret; one sealed with the person's key
+/// (before T-1520), the key as well, when the device holds one. A key store that can't be read then says so, rather
+/// than the token reading as missing.
+async fn token_ready<'a, R: Runtime>(app: &AppHandle<R>, keys: &KeyState, state: &'a ServicesState, kept: Option<Kept>) -> Result<(&'a Broker, Option<Keys>), Refusal> {
+    match kept {
+        None => Ok((state.broker(app)?, None)),
+        Some(Kept::Device) => Ok((state.token_broker(app).await?, None)),
+        Some(Kept::Key) => {
+            let k = keys.get(app).await.map_err(|m| no("no_key", m))?;
+            // without the device's secret it still opens with the key; it moves at a later read
+            let broker = match state.token_broker(app).await {
+                Ok(b) => b,
+                Err(_) => state.broker(app)?,
+            };
+            Ok((broker, k))
+        }
+    }
 }
 
 fn event_json(ev: &Event) -> Value {
@@ -1926,8 +2136,14 @@ fn event_json(ev: &Event) -> Value {
 
 #[tauri::command]
 pub async fn svc_open<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, applet: Applet, services: Vec<Value>, hubs: Vec<String>) -> Result<Opened, Refusal> {
-    let k = held(&app, &keys).await?;
-    state.broker(&app)?.open(&k, &session, &applet, &services, &hubs)
+    // an applet with only `none` and `token` services opens without a key (T-1520); any other still needs one, and
+    // a key store that couldn't be read says why
+    let k = keys.get(&app).await;
+    let held = k.as_ref().ok().and_then(Option::as_ref);
+    state.broker(&app)?.open(held, &session, &applet, &services, &hubs).map_err(|r| match (&k, r.code) {
+        (Err(m), "no_key") => no("no_key", m.clone()),
+        _ => r,
+    })
 }
 
 #[tauri::command]
@@ -1952,14 +2168,23 @@ pub async fn svc_sign_event<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeySt
 #[allow(clippy::too_many_arguments)]
 pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, ring: State<'_, crate::keyring::KeyringState>, levels: State<'_, crate::levels::LevelsState>, state: State<'_, ServicesState>, session: String, service: String, req: HttpReq, passcode: Option<String>, pressed: bool) -> Result<HttpRes, Refusal> {
     let passcode = passcode.map(Zeroizing::new);
-    let k = held(&app, &keys).await?;
     let broker = state.broker(&app)?;
     let role = broker.http_role(&session, &service, &req)?;
     match role {
-        Role::Everyday => broker.http(&k, &role, &session, &service, &req).await,
+        // the key only where the request is signed: `none` goes without it, `token` with this device's token secret
+        // (and the key, when there is one, to open a token kept before T-1520)
+        Role::Everyday => match broker.auth_of(&session, &service)? {
+            Some(Auth::None) => broker.http(None, &role, &session, &service, &req).await,
+            Some(Auth::Token) => {
+                let (broker, k) = token_ready(&app, &keys, &state, broker.token_kept_for(&session, &service)?).await?;
+                broker.http(k.as_ref(), &role, &session, &service, &req).await
+            }
+            _ => broker.http(&held(&app, &keys).await?, &role, &session, &service, &req).await,
+        },
         // the approval key, behind this device's approvals level (a grace this applet earned may cover the unlock:
         // these are routine)
         Role::Approval(ref op) => {
+            let k = held(&app, &keys).await?;
             let approval = ring.approval(&app, &k).await?;
             let subject = broker.subject_of(&session)?;
             let host = broker.host_of(&session, &service)?;
@@ -1977,6 +2202,7 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
         // asking to join a private network: the person's key, behind this device's join level (what confirms here, by
         // default), never a grace
         Role::Join(ref op) => {
+            let k = held(&app, &keys).await?;
             let subject = broker.subject_of(&session)?;
             let host = broker.host_of(&session, &service)?;
             let level = levels.levels(&app).await?.join;
@@ -2021,16 +2247,17 @@ pub async fn svc_private_save<R: Runtime>(app: AppHandle<R>, keys: State<'_, Key
 }
 
 #[tauri::command]
-pub async fn svc_token_set<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, subject: String, service: Value, token: Option<String>) -> Result<(), Refusal> {
-    let k = held(&app, &keys).await?;
+pub async fn svc_token_set<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Value, token: Option<String>) -> Result<(), Refusal> {
     let token = token.map(Zeroizing::new);
-    state.broker(&app)?.token_set(&k, &subject, &service, token.as_deref().map(String::as_str))
+    // forgetting one needs no secret: only keeping one does
+    let broker = if token.is_some() { state.token_broker(&app).await? } else { state.broker(&app)? };
+    broker.token_set(&subject, &service, token.as_deref().map(String::as_str))
 }
 
 #[tauri::command]
 pub async fn svc_token_has<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, subject: String, service: Value) -> Result<bool, Refusal> {
-    let k = held(&app, &keys).await?;
-    state.broker(&app)?.token_has(&k, &subject, &service)
+    let (broker, k) = token_ready(&app, &keys, &state, state.broker(&app)?.token_kept(&subject, &service)?).await?;
+    broker.token_has(k.as_ref(), &subject, &service)
 }
 
 #[tauri::command]
@@ -2221,7 +2448,7 @@ mod tests {
         let k = Keys::generate();
         let d = dir("open");
         let b = Broker::new(d.clone()).unwrap();
-        assert_eq!(b.open(&k, "s", &applet(), &[relay(), mail()], &[]).unwrap().pubkey, k.public_key().to_hex());
+        assert_eq!(b.open(&k, "s", &applet(), &[relay(), mail()], &[]).unwrap().pubkey, Some(k.public_key().to_hex()));
         assert_eq!(code(b.open(&k, "s", &applet(), &[relay(), with(mail(), "auth", json!("basic"))], &[])), "bad_service");
         assert_eq!(code(b.open(&k, "s", &applet(), &[mail(), mail()], &[])), "bad_service", "an id twice");
         assert_eq!(code(b.open(&k, "s", &applet(), &[mail()], &["https://MAIL.example./".into()])), "hub_listed");
@@ -2489,18 +2716,233 @@ mod tests {
 
         let d = dir("tokens");
         let b = Broker::new(d.clone()).unwrap();
+        b.hold_token_secret(TokenSecret::new([1; 32]));
         assert!(!b.token_has(&k, "applet-a", &matrix()).unwrap());
-        b.token_set(&k, "applet-a", &matrix(), Some("syt_secret")).unwrap();
+        b.token_set("applet-a", &matrix(), Some("syt_secret")).unwrap();
         assert!(b.token_has(&k, "applet-a", &matrix()).unwrap());
+        assert!(b.token_has(None, "applet-a", &matrix()).unwrap(), "no key is needed to open it");
         assert!(!b.token_has(&k, "applet-b", &matrix()).unwrap(), "a second applet asks for its own");
         let file = std::fs::read_to_string(d.join(TOKENS_FILE)).unwrap();
         assert!(!file.contains("syt_secret") && !file.contains("applet-a"));
-        b.token_set(&k, "applet-a", &matrix(), None).unwrap();
+        b.token_set("applet-a", &matrix(), None).unwrap();
         assert!(!b.token_has(&k, "applet-a", &matrix()).unwrap());
-        assert_eq!(code(b.token_set(&k, "applet-a", &mail(), Some("x"))), "out_of_scope", "a nip98 service takes no token");
-        assert_eq!(code(b.token_set(&k, "applet-a", &matrix(), Some("has space"))), "out_of_scope");
-        assert_eq!(code(b.token_set(&k, "applet-a", &matrix(), Some(&"x".repeat(MAX_TOKEN + 1)))), "out_of_scope");
-        assert_eq!(code(b.token_set(&k, "a\0b", &matrix(), Some("x"))), "bad_service");
+        assert_eq!(code(b.token_set("applet-a", &mail(), Some("x"))), "out_of_scope", "a nip98 service takes no token");
+        assert_eq!(code(b.token_set("applet-a", &matrix(), Some("has space"))), "out_of_scope");
+        assert_eq!(code(b.token_set("applet-a", &matrix(), Some(&"x".repeat(MAX_TOKEN + 1)))), "out_of_scope");
+        assert_eq!(code(b.token_set("a\0b", &matrix(), Some("x"))), "bad_service");
+        // a broker that couldn't read this device's token secret keeps nothing (never a token in the clear)
+        let none = Broker::new(dir("tokens-none")).unwrap();
+        assert_eq!(code(none.token_set("applet-a", &matrix(), Some("syt_secret"))), "storage");
+        assert!(!none.dir_for_tests().join(TOKENS_FILE).exists());
+    }
+
+    // ── keyless applets (T-1520) ──
+
+    fn plain() -> Value {
+        json!({ "id": "weather", "kind": "http", "url": "https://weather.example/api/" })
+    }
+    fn program() -> Value {
+        json!({ "id": "techne-me", "kind": "http", "url": "https://techne.example/xrpc/", "auth": "program",
+            "program": { "client": "https://techne.example/client-metadata.json", "scope": "atproto", "proxy": "did:web:techne.example#atproto_appview" } })
+    }
+    const URL: &str = "https://matrix.example/_matrix/";
+    fn sealed_entry(d: &Path, subject: &str) -> String {
+        let all: BTreeMap<String, String> = read_json(&d.join(TOKENS_FILE));
+        all.get(&token_slot(subject, "matrix", URL)).cloned().unwrap_or_default()
+    }
+    fn put_entry(d: &Path, subject: &str, sealed: &str) {
+        let mut all: BTreeMap<String, String> = read_json(&d.join(TOKENS_FILE));
+        all.insert(token_slot(subject, "matrix", URL), sealed.to_string());
+        write_json(&d.join(TOKENS_FILE), &all).unwrap();
+    }
+
+    #[test]
+    fn an_applet_with_only_none_and_token_services_opens_without_a_key() {
+        let b = Broker::new(dir("keyless-open")).unwrap();
+        assert_eq!(b.open(None, "s", &applet(), &[plain(), matrix()], &[]).unwrap().pubkey, None);
+        assert_eq!(b.auth_of("s", "matrix").unwrap(), Some(Auth::Token));
+        assert_eq!(b.auth_of("s", "weather").unwrap(), Some(Auth::None));
+        // what signs as the person still needs the key: a relay, NIP-98 (approve and join ride on it), Techne's program
+        for needs in [vec![relay()], vec![mail()], vec![program()], vec![matrix(), mail()], vec![plain(), relay()]] {
+            assert!(parse_service(&needs[needs.len() - 1]).is_ok(), "{needs:?} parses");
+            assert_eq!(code(b.open(None, "t", &applet(), &needs, &[])), "no_key", "{needs:?}");
+        }
+        assert!(b.call("t", "mail").is_err(), "nothing of a refused session is kept");
+        // the hub guard still refuses first
+        assert_eq!(code(b.open(None, "u", &applet(), &[plain()], &["https://weather.example/".into()])), "hub_listed");
+        let k = Keys::generate();
+        assert!(needs_key(&parse_service(&with(mail(), "auth", json!("nip98"))).unwrap()));
+        assert!(!needs_key(&parse_service(&plain()).unwrap()) && !needs_key(&parse_service(&matrix()).unwrap()));
+        assert!(b.open(&k, "k", &applet(), &[relay(), mail(), program()], &[]).is_ok(), "with the key, as before");
+    }
+
+    #[tokio::test]
+    async fn a_signed_request_without_the_key_is_refused_before_anything_goes() {
+        let k = Keys::generate();
+        let b = broker("keyless-http", &k);
+        // a session opened with the key; a request handed no key: NIP-98 is refused, nothing signed or logged
+        assert_eq!(code(b.http(None, &Role::Everyday, "s1", "mail", &HttpReq { method: "GET".into(), path: "x".into(), ..Default::default() }).await), "no_key");
+        assert!(b.log_lines("vault:home/rooms@abc").is_empty());
+        let p = Broker::new(dir("keyless-program")).unwrap();
+        p.open(&k, "s", &applet(), &[program()], &[]).unwrap();
+        assert_eq!(code(p.http(None, &Role::Everyday, "s", "techne-me", &HttpReq { method: "GET".into(), path: "com.atproto.server.getSession".into(), ..Default::default() }).await), "no_key");
+    }
+
+    #[test]
+    fn a_device_sealed_token_opens_only_with_its_secret_and_fails_closed() {
+        let secret = TokenSecret::new([7; 32]);
+        let sealed = seal_device_token(&secret, "applet-a", "matrix", URL, "syt_secret").unwrap();
+        assert!(sealed.starts_with(DEVICE_SEALED) && !sealed.contains("syt_secret"));
+        assert_eq!(open_device_token(&secret, "applet-a", "matrix", URL, &sealed).unwrap().as_str(), "syt_secret");
+        assert!(open_device_token(&TokenSecret::new([8; 32]), "applet-a", "matrix", URL, &sealed).is_none(), "another device's secret");
+        assert!(open_device_token(&secret, "applet-b", "matrix", URL, &sealed).is_none(), "another applet's");
+        assert!(open_device_token(&secret, "applet-a", "matrix", "https://n.example/", &sealed).is_none());
+        // a changed byte, a prefix on plain text, a legacy entry: none opens, and none comes back as text
+        let mut bytes = B64.decode(&sealed[DEVICE_SEALED.len()..]).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 1;
+        let tampered = format!("{DEVICE_SEALED}{}", B64.encode(&bytes));
+        assert!(open_device_token(&secret, "applet-a", "matrix", URL, &tampered).is_none());
+        assert!(open_device_token(&secret, "applet-a", "matrix", URL, "d1:syt_secret").is_none());
+        let k = Keys::generate();
+        assert!(open_device_token(&secret, "applet-a", "matrix", URL, &seal_token(&k, "applet-a", "matrix", URL, "t").unwrap()).is_none());
+        // not the key-derived key either way
+        assert_ne!(secret.key("a", "b", "c").as_bytes(), TokenSecret::new([8; 32]).key("a", "b", "c").as_bytes());
+        assert!(open_token(&k, "applet-a", "matrix", URL, &sealed).is_none(), "a device-sealed entry isn't read as a key-sealed one");
+
+        let d = dir("tokens-tampered");
+        let b = Broker::new(d.clone()).unwrap();
+        b.hold_token_secret(secret.clone());
+        put_entry(&d, "applet-a", &tampered);
+        assert!(!b.token_has(&k, "applet-a", &matrix()).unwrap());
+        b.open(None, "s", &Applet { name: "M".into(), subject: "applet-a".into() }, &[matrix()], &[]).unwrap();
+        let r = tauri::async_runtime::block_on(b.http(None, &Role::Everyday, "s", "matrix", &HttpReq { method: "GET".into(), path: "x".into(), ..Default::default() }));
+        assert_eq!(code(r), "no_token", "asked for again, never sent as it is kept");
+        // a secret made again on this device (the store lost it): the token is asked for again
+        let again = Broker::new(d.clone()).unwrap();
+        again.hold_token_secret(TokenSecret::new([9; 32]));
+        put_entry(&d, "applet-a", &sealed);
+        assert!(!again.token_has(None, "applet-a", &matrix()).unwrap());
+        assert_eq!(sealed_entry(&d, "applet-a"), sealed, "a token that doesn't open is left as it was");
+    }
+
+    #[test]
+    fn a_token_sealed_with_the_key_moves_to_the_device_secret_and_then_opens_without_the_key() {
+        let k = Keys::generate();
+        let d = dir("tokens-migrate");
+        let b = Broker::new(d.clone()).unwrap();
+        b.hold_token_secret(TokenSecret::new([5; 32]));
+        let legacy = seal_token(&k, "va | m", "matrix", URL, "syt_old").unwrap();
+        put_entry(&d, "va | m", &legacy);
+        assert!(!b.token_has(None, "va | m", &matrix()).unwrap(), "without the key it doesn't open yet");
+        assert_eq!(sealed_entry(&d, "va | m"), legacy, "and stays as it was");
+        assert!(!b.token_has(&Keys::generate(), "va | m", &matrix()).unwrap(), "another key doesn't open it");
+        assert_eq!(sealed_entry(&d, "va | m"), legacy);
+        // the key held: it opens, and is sealed again with this device's secret
+        assert!(b.token_has(&k, "va | m", &matrix()).unwrap());
+        let moved = sealed_entry(&d, "va | m");
+        assert!(moved.starts_with(DEVICE_SEALED) && !moved.contains("syt_old"), "{moved}");
+        assert_eq!(open_device_token(&TokenSecret::new([5; 32]), "va | m", "matrix", URL, &moved).unwrap().as_str(), "syt_old");
+        // its slot is noted for the vault's sign-out (subjects.rs)
+        let noted = crate::subjects::of_vault(&d.join(crate::saved::DIR), "va");
+        assert!(noted.iter().any(|(_, h)| h.slots.contains(&token_slot("va | m", "matrix", URL))), "{:?}", noted.len());
+        // and from now on without the key
+        assert!(b.token_has(None, "va | m", &matrix()).unwrap());
+    }
+
+    /// The commands on a device with no key (the app's own states, the test's memory store for secrets: key.rs
+    /// `store::memory`), as an email or passkey sign-in leaves it.
+    mod commands {
+        use super::*;
+        use crate::key::store::{self, Which};
+
+        struct App(tauri::App<tauri::test::MockRuntime>, PathBuf);
+        impl Drop for App {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.1);
+            }
+        }
+        fn mock() -> App {
+            let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+            ctx.config_mut().identifier = format!("computer.parachute.test-svc-{}", random_nonce());
+            let app = tauri::test::mock_builder().build(ctx).unwrap();
+            app.manage(KeyState::default());
+            app.manage(ServicesState::default());
+            let dir = app.path().app_data_dir().unwrap();
+            assert!(!dir.exists(), "a test's data folder is its own");
+            std::fs::create_dir_all(&dir).unwrap();
+            App(app, dir)
+        }
+        fn rooms() -> Applet {
+            Applet { name: "Weather".into(), subject: "va | weather".into() }
+        }
+
+        #[tokio::test]
+        async fn without_a_key_a_none_and_token_applet_opens_and_its_token_is_kept() {
+            let a = mock();
+            let app = a.0.handle().clone();
+            let (keys, state) = (app.state::<KeyState>(), app.state::<ServicesState>());
+            let opened = svc_open(app.clone(), keys.clone(), state.clone(), "s".into(), rooms(), vec![plain(), matrix()], vec![]).await.unwrap();
+            assert_eq!(opened.pubkey, None);
+            assert!(!svc_token_has(app.clone(), keys.clone(), state.clone(), "va | weather".into(), matrix()).await.unwrap());
+            svc_token_set(app.clone(), state.clone(), "va | weather".into(), matrix(), None).await.unwrap();
+            assert!(matches!(store::load_which(&app, Which::ServiceTokens).await.unwrap(), store::Stored::Nothing), "no secret made to answer a question");
+            svc_token_set(app.clone(), state.clone(), "va | weather".into(), matrix(), Some("syt_abc".into())).await.unwrap();
+            assert!(svc_token_has(app.clone(), keys.clone(), state.clone(), "va | weather".into(), matrix()).await.unwrap());
+            let kept = sealed_entry(&a.1, "va | weather");
+            assert!(kept.starts_with(DEVICE_SEALED) && !kept.contains("syt_abc"), "{kept}");
+            // the secret it is sealed with is in the platform's store, not the data folder
+            assert!(matches!(store::load_which(&app, Which::ServiceTokens).await.unwrap(), store::Stored::Secret(s) if s.len() == 64));
+            // what signs as the person still needs the key
+            for needs in [vec![relay()], vec![mail()], vec![program()], vec![matrix(), mail()]] {
+                let r = svc_open(app.clone(), keys.clone(), state.clone(), "t".into(), rooms(), needs.clone(), vec![]).await;
+                assert_eq!(code(r), "no_key", "{needs:?}");
+            }
+            assert_eq!(code(svc_relay_auth(app.clone(), keys.clone(), state.clone(), "s".into(), "matrix".into(), "c".into()).await), "no_key");
+        }
+
+        #[tokio::test]
+        async fn a_secret_the_store_lost_asks_for_the_token_again_and_a_key_moves_an_old_one() {
+            let a = mock();
+            let app = a.0.handle().clone();
+            let (keys, state) = (app.state::<KeyState>(), app.state::<ServicesState>());
+            // a token from another secret, and what is kept for this device's secret never reads as one
+            put_entry(&a.1, "va | weather", &seal_device_token(&TokenSecret::new([2; 32]), "va | weather", "matrix", URL, "syt_x").unwrap());
+            store::save_which(&app, Which::ServiceTokens, &Zeroizing::new("not hex".into())).await.unwrap();
+            assert!(!svc_token_has(app.clone(), keys.clone(), state.clone(), "va | weather".into(), matrix()).await.unwrap(), "asked for again");
+            assert!(matches!(store::load_which(&app, Which::ServiceTokens).await.unwrap(), store::Stored::Secret(s) if s.len() == 64), "a new secret is kept");
+            // a token sealed with the key before T-1520: the key held, it opens and moves
+            let k = Keys::generate();
+            keys.install(&app, k.clone()).await.unwrap();
+            put_entry(&a.1, "va | weather", &seal_token(&k, "va | weather", "matrix", URL, "syt_old").unwrap());
+            assert!(svc_token_has(app.clone(), keys.clone(), state.clone(), "va | weather".into(), matrix()).await.unwrap());
+            assert!(sealed_entry(&a.1, "va | weather").starts_with(DEVICE_SEALED));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_cant_be_written_keeps_the_old_entry_and_still_gives_the_token() {
+        use std::os::unix::fs::PermissionsExt;
+        let k = Keys::generate();
+        let d = dir("tokens-migrate-ro");
+        let b = Broker::new(d.clone()).unwrap();
+        b.hold_token_secret(TokenSecret::new([5; 32]));
+        let legacy = seal_token(&k, "applet-a", "matrix", URL, "syt_old").unwrap();
+        put_entry(&d, "applet-a", &legacy);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
+        if std::fs::write(d.join("probe"), b"x").is_ok() {
+            // (root ignores the mode: nothing here can make the write fail)
+            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+            return;
+        }
+        let had = b.token_has(&k, "applet-a", &matrix());
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(had.unwrap());
+        assert_eq!(sealed_entry(&d, "applet-a"), legacy, "the old entry, whole");
+        // the next read, once it can be written, moves it
+        assert!(b.token_has(&k, "applet-a", &matrix()).unwrap());
+        assert!(sealed_entry(&d, "applet-a").starts_with(DEVICE_SEALED));
     }
 
     #[test]
