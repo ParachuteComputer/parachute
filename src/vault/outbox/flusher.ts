@@ -16,7 +16,9 @@
 //   401      one refresh of the sign-in; the hub refusing it (or the retry refused again) → the vault's items wait for
 //            sign-in (kept, never dropped). A refresh that got no answer (offline, a timeout, the hub's own trouble) is
 //            no refusal: the vault waits as a whole, as for no answer, and tries again.
-//   403      the sign-in only reads now → the same. An applet whose card no longer reaches the folder → that item parked.
+//   403      that item waits for sign-in alone (`refused`), what waits on it held; the rest go on. It isn't sent again until
+//            the sign-in is renewed or the person asks (Try again). An applet whose card no longer reaches the folder →
+//            that item parked.
 //   400/422/413  that item is parked (rejected) with the hub's words, and what waits on it is held; the rest go on.
 //   429      the vault waits for its Retry-After.
 //   502/503/530  the hub can't answer for now (its gateway or itself): the vault waits as a whole, as for no answer (a
@@ -31,7 +33,7 @@
 import { ulid } from "./ulid";
 import { inOrder, type OutboxStore } from "./store";
 import type { DiarizeOption } from "../transcription";
-import { lastMark, type Names, type OutboxBlob, type OutboxItem } from "./types";
+import { holdsVault, lastMark, type Names, type OutboxBlob, type OutboxItem } from "./types";
 
 /** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's or 503's
  *  Retry-After (s). */
@@ -92,6 +94,12 @@ const noteOf = (a: HubAnswer): HubNote | null => (plain(a.body) && typeof a.body
 /** The hub can't answer for now (its gateway can't reach it, or it says it is unavailable): the whole vault's trouble,
  *  not this item's (as vault/readCache.ts gatewayDown). */
 const hubDown = (status: number) => status === 502 || status === 503 || status === 530;
+/** A 403 in plain words: the sign-in only reads, or the hub's own words for what it may not do. */
+const notAllowed = (a: HubAnswer): string => {
+  const needs = plain(a.body) ? String(a.body.required_scope ?? "") : "";
+  if (errorType(a) === "insufficient_scope" && !needs.endsWith("admin")) return "This device may only read this vault now: sign in again with write to send it.";
+  return `Your vault didn't allow this one: ${messageOf(a, "it gave no reason").replace(/\.$/, "")}.`;
+};
 const errorType = (a: HubAnswer) => (plain(a.body) ? String(a.body.error_type ?? a.body.error ?? "") : "");
 
 /** A path with words after its name, before its extension: "Notes/Walk.md" + " 14-05" → "Notes/Walk 14-05.md". */
@@ -233,7 +241,8 @@ export function createFlusher(deps: FlusherDeps) {
       await needsSignIn(item, "Sign in again to send it.");
       return true;
     }
-    if (a.status === 403) { await needsSignIn(item, "This device may only read this vault now: sign in again with write to send it."); return true; }
+    // refused as this sign-in is (it only reads now, or may not write there): this item's alone, as another may be allowed
+    if (a.status === 403) { await park(store.get(item.id) ?? item, "needs-sign-in", notAllowed(a), { refused: true }); return true; }
     if (hubDown(a.status)) {
       const key = item.vault.key, was = down.get(item.id), count = heard.get(key) ?? 0;
       // its hub answered others since this item last found it down: down for this item alone (it backs off, the rest
@@ -519,7 +528,7 @@ export function createFlusher(deps: FlusherDeps) {
    *  its sign-in holds all. */
   function free(key: string): OutboxItem[] {
     const list = store.all().filter((i) => i.vault.key === key);
-    if (list.some((i) => i.state === "needs-sign-in")) return [];
+    if (list.some(holdsVault)) return [];
     const open = new Set(list.filter((i) => i.state !== "done" && i.state !== "conflict").map((i) => i.id));
     return list.filter((i, k) => i.state === "waiting" && !i.after?.some((a) => open.has(a)) && !list.slice(0, k).some((e) => open.has(e.id) && e.record === i.record));
   }
@@ -549,7 +558,7 @@ export function createFlusher(deps: FlusherDeps) {
     for (const id of [...down.keys()]) if (!store.get(id)) down.delete(id);
     for (const [key, account] of [...resumed]) {
       resumed.delete(key);
-      for (const i of store.all()) if (i.vault.key === key && i.state === "needs-sign-in" && (i.vault.account === null || account === null || i.vault.account === account)) await put({ ...i, state: "waiting", last: undefined, nextAttemptAt: undefined });
+      for (const i of store.all()) if (i.vault.key === key && i.state === "needs-sign-in" && (i.vault.account === null || account === null || i.vault.account === account)) await put({ ...i, state: "waiting", refused: undefined, last: undefined, nextAttemptAt: undefined });
     }
     if (sendNowFor.size) {
       const all = sendNowFor.has(null), keys = new Set(sendNowFor);
@@ -568,7 +577,7 @@ export function createFlusher(deps: FlusherDeps) {
     // a vault waiting for its sign-in: what was queued for it since waits with the rest
     for (const i of store.all()) {
       if (i.state !== "waiting") continue;
-      const held = store.all().find((x) => x.vault.key === i.vault.key && x.state === "needs-sign-in");
+      const held = store.all().find((x) => x.vault.key === i.vault.key && holdsVault(x));
       if (held) await put({ ...i, state: "needs-sign-in", last: held.last });
     }
     const keys = [...new Set(store.all().filter((i) => i.state === "waiting").map((i) => i.vault.key))];
@@ -615,7 +624,8 @@ export function createFlusher(deps: FlusherDeps) {
       sendNowFor.add(key ?? null);
       return kick();
     },
-    /** A vault's sign-in renewed: what waited for it goes again (same account). */
+    /** A vault's sign-in renewed (or the person's Try again): what waited for it, or was refused under it, goes again
+     *  (same account). */
     signedIn(key: string, account: string | null): Promise<void> {
       lanes.delete(key);
       resumed.set(key, account);

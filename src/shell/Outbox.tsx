@@ -184,6 +184,8 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
       <p className="small">{item.last}</p>
       <div className="outbox-acts">
         {item.state === "needs-sign-in" && rec && <button type="button" className="quiet-button" onClick={signIn}>Sign in to {item.vault.name}</button>}
+        {/* (refused, not signed out: it may be allowed again under the same sign-in) */}
+        {item.state === "needs-sign-in" && item.refused && rec && <button type="button" className="quiet-button" onClick={() => void outboxSender().signedIn(item.vault.key, item.vault.account)}>Try again</button>}
         {item.state === "conflict" && item.copy && rec && (
           <>
             <Link className="quiet-button" to={compareHref(item.vault.key, item.id)} onClick={onClose}>Compare</Link>

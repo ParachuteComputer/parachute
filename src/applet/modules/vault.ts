@@ -151,6 +151,8 @@ export type QueuedRow = {
   kind: "create" | "change" | "attach";
   path: string | null;
   state: string;
+  /** needs-sign-in for this one alone (the vault refused it): others still go */
+  refused?: true;
   madeAt: string;
   last: string | null;
   recording?: string | null;

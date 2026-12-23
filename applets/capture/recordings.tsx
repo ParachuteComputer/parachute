@@ -68,6 +68,9 @@ export function queuedNotice(items: readonly { state: string }[]): string {
   return `Kept on this device. ${said[0]!.toUpperCase()}${said.slice(1)}.`;
 }
 
+/** Would a write queued now wait for a sign-in? One the vault refused alone (`refused`) holds no other. */
+export const heldForSignIn = (queued: readonly { state: string; refused?: true }[]) => queued.some((q) => q.state === "needs-sign-in" && !q.refused);
+
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
@@ -192,7 +195,7 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
     }
     const wantDiarize = hintFor(r);
     await vault.queueAttachRecording!(noteId, r.id, { transcribe: r.sent ? r.sent.transcribe : tx.ask, ...(wantDiarize !== undefined ? { diarize: wantDiarize } : {}), ...(after ? { after } : {}) });
-    toast(queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
+    toast(queuedNotice(heldForSignIn(queued) ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
   };
   const send = async (r: Kept, name: string) => {
     const named = name.trim();

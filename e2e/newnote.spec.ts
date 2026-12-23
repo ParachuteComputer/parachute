@@ -2,7 +2,8 @@
 // one column at a reading width, its Start here said whole (no "…"). New note is named by its first line: written
 // "Architecture Notes", it is Notes/Architecture Notes (a second, "… 2"), a [[Architecture Notes]] in another note
 // leads to it, and drawn richly (it has a task) its title is that line; a note New note made before (Notes/<hex>)
-// shows its first line as its title, never the hex. Set T601_SHOTS=<dir> for screenshots.
+// shows its first line as its title, never the hex. A New note opened while the one before is still being saved starts
+// empty, and each is made once (T-679). Set T601_SHOTS=<dir> for screenshots.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
@@ -27,7 +28,7 @@ test.beforeAll(async () => {
   for (const n of await notes()) await api(hub(), "DELETE", `notes/${n.id}`, undefined, V);
 });
 test.afterAll(async () => {
-  for (const n of await kNotes()) if (/^Notes\/(Architecture Notes|3f9a2c41d07be6a1b2c3)|^Plan for the walk/.test(n.path)) await api(kHub(), "DELETE", `notes/${n.id}`, undefined, K);
+  for (const n of await kNotes()) if (/^Notes\/(Architecture Notes|3f9a2c41d07be6a1b2c3|Roof quote|Bean seeds)|^Plan for the walk/.test(n.path)) await api(kHub(), "DELETE", `notes/${n.id}`, undefined, K);
   try { cli(hubState(), ["vault", "remove", V, "--yes"]); } catch { /* gone */ } });
 
 /** Start here's descriptions: none cut short ("…"), each whole on its lines. */
@@ -103,4 +104,39 @@ test("New note is named by its first line; a [[link]] finds it; the rich view sh
   await v.getByRole("button", { name: /^Architecture Notes(?! 2)/ }).first().click();
   await expect(v.locator("article .rn-title")).toHaveText(/Architecture Notes/, { timeout: 20_000 });
   await shot(page, "t601-phone-new-note");
+});
+
+test("New note while the one before is still being saved: an empty box, each note made once, no words lost (T-679)", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto(`/vault?vault=${K}`);
+  const v = vaultUi(page), box = v.getByRole("textbox", { name: "The note's words" });
+  const made = async () => (await kNotes()).filter((n) => /^Notes\/(Roof quote|Bean seeds)/.test(n.path)).map((n) => n.path).sort();
+  // the first note's save is held on its way to the hub
+  let release = () => {}, held = 0;
+  const go = new Promise<void>((r) => { release = r; });
+  await page.route("**/vault/**", async (route) => {
+    const r = route.request();
+    if (r.method() === "POST" && /\/api\/(?:records|notes)$/.test(new URL(r.url()).pathname) && (r.postData() ?? "").includes("Roof quote")) { held++; await go; }
+    await route.fallback();
+  });
+  await v.getByRole("button", { name: "New note" }).first().click();
+  await box.fill("Roof quote\n\nAsk about the flashing.");
+  await expect.poll(() => held, { timeout: 20_000 }).toBe(1);
+  await page.getByRole("button", { name: /^Back/ }).first().click();
+  await v.getByRole("button", { name: "New note" }).first().click();
+  await expect(box).toHaveValue("");
+  await expect(v.getByText("Restored unsaved draft")).toHaveCount(0);
+  await shot(page, "t679-phone-new-note-empty");
+  await box.fill("Bean seeds\n\nOrder in March.");
+  await expect.poll(made, { timeout: 20_000 }).toEqual(["Notes/Bean seeds"]);
+  release();
+  await expect.poll(made, { timeout: 20_000 }).toEqual(["Notes/Bean seeds", "Notes/Roof quote"]);
+  await expect(box).toHaveValue("Bean seeds\n\nOrder in March.");
+  // nothing is brought back in the next one, and neither is made again
+  await page.getByRole("button", { name: /^Back/ }).first().click();
+  await v.getByRole("button", { name: "New note" }).first().click();
+  await expect(box).toHaveValue("");
+  await page.waitForTimeout(2000);
+  expect(held).toBe(1);
+  expect(await made()).toEqual(["Notes/Bean seeds", "Notes/Roof quote"]);
 });

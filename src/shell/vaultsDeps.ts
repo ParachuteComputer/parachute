@@ -393,6 +393,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
           path: i.result?.path ?? i.payload.path ?? null,
           ...(i.payload.body !== undefined ? { body: i.payload.body } : {}),
           state: i.state,
+          ...(i.refused ? { refused: true as const } : {}),
           madeAt: i.madeAt,
           last: i.last ?? null,
           ...(rid ? { recording: rid } : {}),

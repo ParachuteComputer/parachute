@@ -21,6 +21,8 @@ export type Queued = {
   kind: "create" | "change" | "attach";
   path: string | null;
   state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done";
+  /** needs-sign-in for this one alone (the vault refused it): others still go */
+  refused?: true;
   madeAt: string;
   last: string | null;
   recording?: string | null;

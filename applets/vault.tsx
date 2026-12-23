@@ -1203,7 +1203,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const [parseIssue, setParseIssue] = useState("");
   const [more, setMore] = useState<boolean | null>(null);
   // outbox items for this vault (waiting edits and unresolved conflict copies)
-  type QueuedItem = { id: string; vault: string; record: string; kind: "create" | "change" | "attach"; path: string | null; body?: string; state: string; madeAt: string; last: string | null; copy?: { id: string; path: string; of: string } | null };
+  type QueuedItem = { id: string; vault: string; record: string; kind: "create" | "change" | "attach"; path: string | null; body?: string; state: string; refused?: true; madeAt: string; last: string | null; copy?: { id: string; path: string; of: string } | null };
   const [queued, setQueued] = useState<QueuedItem[]>([]);
   useEffect(() => {
     const vq = vaults as unknown as { queued?: (k?: string) => Promise<QueuedItem[]>; onQueued?: (cb: (items: QueuedItem[]) => void) => () => void };
@@ -1392,7 +1392,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
         const n = { ...cur, ...(c.body !== undefined ? { body: c.body as string } : {}), fields: nextFields };
         shownRef.current = n; rRef.current = n; return n;
       });
-      const heldForSignIn = queuedRow?.state === "needs-sign-in" || queued.some((q) => q.state === "needs-sign-in");
+      const heldForSignIn = queuedRow?.state === "needs-sign-in" || queued.some((q) => q.state === "needs-sign-in" && !q.refused);
       toast(queuedBanner(heldForSignIn ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
       return rRef.current;
     };

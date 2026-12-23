@@ -360,12 +360,96 @@ describe("the outbox's sender", () => {
     expect(s.store.get(a.id)).toBeFalsy();
   });
 
-  it("403 (the sign-in only reads now): waits for sign-in, nothing dropped", async () => {
+  it("403: that item alone waits for sign-in, never sent again by itself; what waits on it held; the rest go on", async () => {
+    const s = setup({ kitchen: new Hub(), letters: new Hub() });
+    const hub = s.hubs.kitchen;
+    hub.queue.create = [403];
+    const no = await s.queue({ kind: "create", payload: { path: "Team/Plan", body: "my words" } });
+    const after = await s.queue({ kind: "change", record: no.id, payload: { body: "my later words" } });
+    const waits = await s.queue({ kind: "create", after: [no.id], payload: { path: "Notes/Waits", body: "w" } });
+    const fine = await s.queue({ kind: "create", payload: { path: "Notes/Fine", body: "f" } });
+    const other = await s.queue({ kind: "create", ...inVault("letters"), payload: { path: "Letters/One", body: "o" } });
+    await s.pass();
+    expect(s.store.get(no.id)).toMatchObject({ state: "needs-sign-in", refused: true, last: "Your vault didn't allow this one: refused 403.", payload: { path: "Team/Plan", body: "my words" } });
+    expect([after, waits, fine, other].map((i) => s.state(i.id))).toEqual(["waiting", "waiting", "done", "done"]);
+    // queued later: it goes too
+    const later = await s.queue({ kind: "create", payload: { path: "Notes/Later", body: "l" } });
+    await s.pass();
+    expect(s.state(later.id)).toBe("done");
+    // nothing asks again on its own: no timer, not the next events, not Send now
+    expect(s.timers).toHaveLength(0);
+    await s.advance(48 * 3600_000);
+    await s.pass();
+    await s.f.sendNow("kitchen");
+    expect(hub.calls.filter((c) => c === "create Team/Plan")).toHaveLength(1);
+    expect(hub.refreshes).toBe(0);
+    // allowed again (signed in again, or Try again): it goes, and what waited on it after it, in order
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect([no, after, waits].map((i) => s.state(i.id))).toEqual(["done", "done", "done"]);
+    expect(s.store.get(no.id)?.refused).toBeUndefined();
+    expect(hub.records.get(no.id)).toMatchObject({ path: "Team/Plan", content: "my later words" });
+    expect(hub.records.size).toBe(4);
+  });
+
+  it("403 again after a sign-in: asked once each time, still kept", async () => {
     const s = setup();
-    s.hubs.kitchen.queue.create = [403];
+    s.hubs.kitchen.queue.create = [403, 403];
     const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
     await s.pass();
-    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in" });
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect(s.hubs.kitchen.calls).toEqual(["create Notes/A", `get ${a.id}`, "get Notes/A", "create Notes/A"]);
+    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in", refused: true, payload: { body: "a" } });
+  });
+
+  it("a sign-in that only reads now (403 insufficient_scope) says so; each write is asked once, and all go once it may write", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen, r = hub.put({ path: "Notes/Old", content: "old" });
+    const readOnly = async (): Promise<HubAnswer> => { hub.calls.push("refused"); return { status: 403, body: { error: "Forbidden", error_type: "insufficient_scope", message: "This endpoint requires the 'vault:write' scope.", required_scope: "vault:write" } }; };
+    const create = hub.create, patch = hub.patch;
+    hub.create = readOnly; hub.patch = readOnly;
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    const b = await s.queue({ kind: "change", record: r.id, payload: { body: "new", base: { updatedAt: r.updatedAt, bodyRev: rev("old") } } });
+    await s.pass();
+    await s.pass();
+    expect(hub.calls.filter((c) => c === "refused")).toHaveLength(2);
+    for (const i of [a, b]) expect(s.store.get(i.id)).toMatchObject({ state: "needs-sign-in", last: "This device may only read this vault now: sign in again with write to send it." });
+    hub.create = create; hub.patch = patch;
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect([s.state(a.id), s.state(b.id)]).toEqual(["done", "done"]);
+    expect(hub.records.get(r.id)?.content).toBe("new");
+  });
+
+  it("a 401 after a 403 still holds the whole vault, and one sign-in frees both", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [403, 401];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    const b = await s.queue({ kind: "create", payload: { path: "Notes/B", body: "b" } });
+    const c = await s.queue({ kind: "create", payload: { path: "Notes/C", body: "c" } });
+    await s.pass();
+    expect([a, b, c].map((i) => s.state(i.id))).toEqual(["needs-sign-in", "needs-sign-in", "needs-sign-in"]);
+    expect([a, b, c].map((i) => !!s.store.get(i.id)?.refused)).toEqual([true, false, false]);
+    expect(s.hubs.kitchen.records.size).toBe(0);
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect(s.hubs.kitchen.records.size).toBe(3);
+  });
+
+  it("a file whose link is refused (403) keeps where it was uploaded: allowed again, its bytes aren't sent twice", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen, r = hub.put({ path: "Notes/Old", content: "old" });
+    hub.linkQueue = [403];
+    const a = await s.queue({ kind: "attach", record: r.id, blobs: [{ key: "file", type: "image/png", size: 3 }] });
+    await s.backend.blobPut(a.id, "file", new Uint8Array([1, 2, 3]).buffer);
+    await s.pass();
+    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in", refused: true, blobs: [{ uploaded: ["2026-12-10/1.bin"] }] });
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect(s.state(a.id)).toBe("done");
+    expect(hub.uploads).toBe(1);
+    expect(hub.files.get(r.id)).toEqual(["2026-12-10/1.bin"]);
   });
 
   it("400/422: that item parked with the hub's words; what waits on it held; the rest of the vault and other vaults go on", async () => {

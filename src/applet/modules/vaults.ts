@@ -339,6 +339,8 @@ export type VaultsQueuedRow = {
   path: string | null;
   body?: string;
   state: string;
+  /** needs-sign-in for this one alone (the vault refused it): others still go */
+  refused?: true;
   madeAt: string;
   last: string | null;
   recording?: string | null;

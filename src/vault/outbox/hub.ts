@@ -25,6 +25,9 @@ export function accountOf(rec: Pick<VaultRecord, "accessToken">): string | null 
   } catch { return null; }
 }
 
+/** What a write to a vault this device only reads is answered with here, before it is sent (as the hub would). */
+const READS_ONLY: HubAnswer = { status: 403, body: { error_type: "insufficient_scope", message: "this device only reads this vault" } };
+
 const retryAfter = (res: Response): number | null => {
   const h = res.headers.get("retry-after");
   if (!h) return null;
@@ -38,7 +41,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
   const base = `${vaultUrlOf(rec).replace(/\/+$/, "")}/api`;
   const call = async (method: string, path: string, body?: unknown): Promise<HubAnswer> => {
     // a vault this device only reads is refused here, before it is sent (the hub would): it waits for a sign-in with write
-    if (method !== "GET" && !canWrite(rec.key)) return { status: 403, body: { message: "this device only reads this vault" } };
+    if (method !== "GET" && !canWrite(rec.key)) return READS_ONLY;
     const token = findVault(rec.key)?.accessToken ?? rec.accessToken;
     let res: Response;
     try {
@@ -54,7 +57,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
     versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
     attach: async (id, bytes, type, transcribe = false, diarize, meta, uploaded, stored) => {
-      if (!canWrite(rec.key)) return { status: 403, body: null };
+      if (!canWrite(rec.key)) return READS_ONLY;
       const c = clientFor(rec);
       // the device's own disk refusing to keep the path is no answer of the hub's: it breaks the lane, as any put does
       let kept: { error: unknown } | null = null;
@@ -102,7 +105,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
       }
     },
     attachRecording: async (id, blob, item) => {
-      if (!canWrite(rec.key)) return { status: 403, body: null };
+      if (!canWrite(rec.key)) return READS_ONLY;
       const subject = blob.subject ?? (item.subject.kind === "applet" ? item.subject.subject : CAPTURE_RECORDINGS);
       const sheetFor = blob.sheetFor ?? (item.subject.kind === "applet" ? item.subject.subject : subject);
       const from = await recordingSource(subject, blob.recording, rec.key, blob.inherits ?? [], sheetFor).catch(() => null);
