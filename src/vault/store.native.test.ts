@@ -17,7 +17,7 @@ const invoke = async (cmd: string, args: Record<string, unknown> = {}) => {
 
 import { _restartTokensForTest, findVault, listVaults, openTokens, saveVault, tokensKept, tokensToRead, updateVault, VAULTS_KEY } from "./store";
 import { lastRefreshFailure, refreshOnce } from "./client";
-import { pendingClears, retryClearVault, signOutVault, _resetPendingClearsForTest } from "./signOut";
+import { pendingClears, registerVaultForgetter, retryClearVault, signOutVault, _resetPendingClearsForTest } from "./signOut";
 
 const HUB = "https://hub.example";
 const rec = (vault: string, t = "t", issuer = HUB) => ({ issuer, vault, tokenEndpoint: `${issuer}/oauth/token`, revocationEndpoint: `${issuer}/oauth/revoke`, clientId: "c", accessToken: `${t}-access`, refreshToken: `${t}-refresh`, scope: `vault:${vault}:write`, addedAt: "" });
@@ -186,7 +186,7 @@ describe("signing out", () => {
     expect(listVaults()).toEqual([]);
     expect(pendingClears()[0]).toMatchObject({ failed: ["sign-in-tokens"], errors: ["The sign-in couldn't be removed from this device's key store."] });
     keyStore.down = false;
-    expect((await retryClearVault("home"))?.ok).toBe(true);
+    expect((await retryClearVault("home", HUB))?.ok).toBe(true);
     expect(keyStore.kept).toEqual({});
   });
 
@@ -206,7 +206,7 @@ describe("signing out", () => {
     expect(pendingClears().map((p) => p.origin)).toEqual([HUB]);
     saveVault(rec("home", "b", B));
     await tokensKept();
-    await retryClearVault("home");
+    await retryClearVault("home", HUB);
     expect(Object.keys(keyStore.kept)).toEqual([`${B} home`]);
     expect(pendingClears()).toEqual([]);
     // A's home under the longer key, left; then signed in again under the short one
@@ -217,8 +217,53 @@ describe("signing out", () => {
     await signOutVault(findVault("home")!);
     saveVault(rec("home", "a2"));
     await tokensKept();
-    await retryClearVault("home@hub.example");
+    await retryClearVault("home@hub.example", HUB);
     expect(keyStore.kept[`${HUB} home`]?.refreshToken).toBe("a2-refresh");
+  });
+
+  it("clears the row pressed, when two hubs' vaults left theirs under one key", async () => {
+    hub();
+    const B = "https://other.example";
+    for (const [who, on] of [["a", HUB], ["b", B]] as const) {
+      saveVault(rec("home", who, on));
+      await tokensKept();
+      keyStore.down = true;
+      await signOutVault(findVault("home")!);
+      keyStore.down = false;
+      _restartTokensForTest();
+      await openTokens();
+    }
+    expect(pendingClears().map((p) => p.origin)).toEqual([HUB, B]);
+    expect((await retryClearVault("home", B))?.ok).toBe(true);
+    expect(Object.keys(keyStore.kept)).toEqual([`${HUB} home`]);
+    expect(pendingClears().map((p) => p.origin)).toEqual([HUB]);
+  });
+
+  it("never clears under a key what another hub's vault left there since", async () => {
+    hub();
+    const cleared: string[] = [];
+    let fail = true;
+    const off = registerVaultForgetter("by-key", (scope) => { if (fail) throw new Error("no"); cleared.push(scope.origin); });
+    try {
+      saveVault(rec("home", "a"));
+      await tokensKept();
+      keyStore.down = true;
+      await signOutVault(findVault("home")!);
+      keyStore.down = false;
+      fail = false;
+      expect(pendingClears()[0]!.failed.sort()).toEqual(["by-key", "sign-in-tokens"]);
+      _restartTokensForTest();
+      await openTokens();
+      saveVault(rec("home", "b", "https://other.example"));
+      await tokensKept();
+      await signOutVault(findVault("home")!);
+      cleared.length = 0;
+      expect(pendingClears()).toMatchObject([{ origin: HUB, failed: ["sign-in-tokens"], errors: ["The sign-in couldn't be removed from this device's key store."] }]);
+      await retryClearVault("home", HUB);
+      expect(cleared).toEqual([]);
+      expect(keyStore.kept).toEqual({});
+      expect(pendingClears()).toEqual([]);
+    } finally { off(); }
   });
 
   it("is clean on a computer with no keyring, whose tokens were only ever in the app's storage", async () => {

@@ -16,7 +16,7 @@ import {
   retryClearVault,
   signOutVault,
 } from "./signOut";
-import { listVaults, removeVault, saveVault, type VaultRecord } from "./store";
+import { listVaults, originOf, removeVault, saveVault, type VaultRecord } from "./store";
 import { forgetWhoseCache, HOME_KEY, setWhose, WHOSE_KEY } from "./whose";
 import { createKeptStore, memoryKeptBackend, setDeviceKept } from "./kept/store";
 import { createOutboxStore, memoryBackend, setDeviceOutbox } from "./outbox/store";
@@ -337,7 +337,7 @@ describe("honest failure reporting and retry (T-751 Step 2)", () => {
     try {
       await signOutVault(rec);
       expect(pendingClears()).toHaveLength(1);
-      const retry = await retryClearVault(rec.key);
+      const retry = await retryClearVault(rec.key, originOf(rec.issuer));
       expect(retry?.ok).toBe(false);
       expect(pendingClears()).toHaveLength(1);
       expect(pendingClears()[0]!.failed).toEqual(["still-failing"]);
@@ -359,7 +359,7 @@ describe("honest failure reporting and retry (T-751 Step 2)", () => {
       // another vault on that hub signed in since: the retry mustn't take the hub's files from it
       makeRec(HUB_A, "letters");
       failing = false;
-      await retryClearVault(rec.key);
+      await retryClearVault(rec.key, originOf(rec.issuer));
       expect(seen.at(-1)).toEqual({ key: rec.key, lastOnHub: false });
       expect(pendingClears()).toEqual([]);
 
@@ -371,7 +371,7 @@ describe("honest failure reporting and retry (T-751 Step 2)", () => {
       makeRec(HUB_A, "pantry");
       expect(pendingClears()).toEqual([]);
       failing = false;
-      expect(await retryClearVault(again.key)).toBeNull();
+      expect(await retryClearVault(again.key, originOf(again.issuer))).toBeNull();
       expect(seen.length).toBe(calls);
     } finally {
       unregister();
