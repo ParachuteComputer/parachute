@@ -287,7 +287,8 @@ with a key derived from the person's key: it opens while the device holds that k
 device's secret then. A device whose secret is gone (a restore onto another phone) asks for its tokens again. Rust
 opens a token only to add the header to a request it is sending for that applet to that origin. A second applet
 declaring the same server asks for its own token. Signing out of a vault removes its applets' tokens either way (the
-slot is the same).
+slot is the same). A device-sealed token belongs to this device and vault, not to the key: removing or replacing the
+key leaves it working; signing out of the vault is what removes it.
 
 **The frame transport.** Requests stay at 8 KB, but `services.fetch` may carry bytes (an `ArrayBuffer`, at most 25 MB)
 and `services.upload` / `services.cleanImage` may carry media bytes (at most 200 MB, at most 250 MB in flight per frame)

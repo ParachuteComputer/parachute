@@ -1035,8 +1035,8 @@ fn seal_with(ck: &ConversationKey, token: &str) -> Result<String, Refusal> {
 
 fn open_with(ck: &ConversationKey, sealed: &str) -> Option<Zeroizing<String>> {
     let bytes = B64.decode(sealed).ok()?;
-    let plain = Zeroizing::new(nip44::v2::decrypt_to_bytes(ck, &bytes).ok()?);
-    String::from_utf8(plain.to_vec()).ok().map(Zeroizing::new)
+    let plain = nip44::v2::decrypt_to_bytes(ck, &bytes).ok()?;
+    String::from_utf8(plain).map(Zeroizing::new).map_err(|e| drop(Zeroizing::new(e.into_bytes()))).ok()
 }
 
 /// What starts a token sealed with this device's [`TokenSecret`] in `service-tokens.json`. An entry sealed with the
