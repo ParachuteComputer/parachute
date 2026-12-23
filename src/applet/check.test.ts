@@ -264,6 +264,13 @@ describe("checkAppletRecord", () => {
     expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, services: [door({})] } })).errors).toEqual([]);
   });
 
+  it("an http service that signs in with OAuth needs level 26: an older app refuses that auth and with it every service", async () => {
+    const services = [{ id: "chat", kind: "http", url: "https://matrix.example/_matrix/client/v3/", auth: "oauth2", oauth: { issuer: "https://matrix.example", scope: ["read"] } }];
+    const bare = await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 25, services } });
+    expect(bare.errors.some((e) => e.includes("level 26") && e.includes('"needs": 26')), JSON.stringify(bare.errors)).toBe(true);
+    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 26, services } })).errors).toEqual([]);
+  });
+
   it("a relay service with room admin (9000, 9002, 9007) needs level 20: an older app refuses those kinds and with them every service", async () => {
     const relay = (publish: number[]) => ({ id: "buzz", kind: "nostr-relay", url: "wss://relay.example", publish });
     for (const publish of [[9, 9007], [9, 9000], [9002]]) {

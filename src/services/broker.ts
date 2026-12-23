@@ -86,7 +86,9 @@ export async function withPasscode<T>(shell: Pick<Shell, "passcode">, what: stri
   return withPin(shell.passcode, what, call).catch((e: unknown) => { throw codeOf(e) === PIN_CANCELLED ? new BrokerError("failed", "Cancelled: nothing was sent.") : e; });
 }
 
-export function createBroker(opts: { native: Native; session: string; applet: { name: string; subject: string }; services: Service[]; hubs: string[]; emit: Emit; socket?: (url: string) => WebSocket; shell?: Shell }) {
+export function createBroker(opts: { native: Native; session: string; applet: { name: string; subject: string }; services: Service[]; hubs: string[]; emit: Emit; socket?: (url: string) => WebSocket; shell?: Shell;
+  /** An `oauth2` service has no sign-in that holds: the shell offers one beside the applet (services/oauth.ts). */
+  needsSignIn?: (service: HttpService) => void }) {
   const shell = opts.shell ?? NO_SHELL;
   /** The shell's approval sheet: the person's press on it, or a refusal in the shell's words. */
   const asked = async (v: Omit<ApprovalAsk, "applet">): Promise<"yes" | "all"> => {
@@ -313,7 +315,7 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       try {
         await opened;
         const req = { method, path: p.path, headers, ...(bytes ? { body: toB64(bytes) } : {}) };
-        const res = held === null ? await native.http(session, s.id, req)
+        const res = held === null ? await native.http(session, s.id, req).catch((e: unknown) => { if (codeOf(e) === "needs_sign_in") opts.needsSignIn?.(s); throw e; })
           : await unlocked(pressedOr(pressed, heldAsk, (p) => withPasscode(shell, heldWhat, (code) => native.http(session, s.id, req, code, p))));
         if (res.graced) shell.say("Approved with your key: your unlock a moment ago covered it.");
         const body = fromB64(res.body);

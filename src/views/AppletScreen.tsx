@@ -102,6 +102,9 @@ import { setOwn } from "../services/signals";
 import { useDeviceSheets, type Resend } from "./DeviceSheets";
 import { createServicesModule } from "../applet/modules/services";
 import { createBroker, type Broker } from "../services/broker";
+import { hostWords, type HttpService } from "../applet/services";
+import { OPEN_THE_APP, signInHost, signInTo, stopSignIn } from "../services/oauth";
+import { SignInStep } from "./SignInStep";
 import { useShellSheets } from "./ShellSheets";
 import { keepOwnPick, keptAll, keptIn, ownSubject, useVaultPick, refOf } from "./useVaultPick";
 import { useSeveral } from "../vault/several";
@@ -353,6 +356,8 @@ export default function AppletScreen() {
   // no Techne sign-in kept for it on this device (Techne's own page, TechneSignInStep.tsx): its press signs in, then
   // `frameRun` starts the applet again
   const [techneSignIn, setTechneSignIn] = useState(false);
+  // an `oauth2` service with no sign-in that holds (SignInStep.tsx, services/oauth.ts), or one no browser tab can keep
+  const [serviceSignIn, setServiceSignIn] = useState<{ service: HttpService; here: boolean } | null>(null);
   const [frameRun, setFrameRun] = useState(0);
   // the run that stopped as it loaded or drew (its frame's report, applet/report.ts), of the code that ran then
   const [crash, setCrash] = useState<(FrameReport & { hash: string | null }) | null>(null);
@@ -958,11 +963,19 @@ export default function AppletScreen() {
     // a recorder or picker open for the frame that went answers none (its session can't take the answer)
     if (sessionRef.current && sessionRef.current !== s) { device.cancel(); chosen.current.clear(); }
     sessionRef.current = s;
-    if (!s || !entry?.services.length || !rec || !subject) return;
+    if (!s || !entry || !rec || !subject) return;
     const services = entry.services;
+    // an applet that no longer names any server keeps no sign-in (with one, services.rs `open` drops the others)
+    if (!services.length) { if (!official) void nativeNow().then((n) => n?.oauthForget(subject, [])).catch(() => {}); return; }
     brokerRef.current = { session: s, broker: nativeNow().then((native) => {
-      if (!native) { servicesWhy.current = "its servers need the Parachute app on a device, which holds your key"; return null; }
-      return createBroker({ native, session: `s${Math.random().toString(36).slice(2)}`, applet: { name: entry.manifest.name, subject }, services, hubs: knownHubs(), emit: (event, data) => s.sendEvent(event, data), shell: sheets.shell });
+      if (!native) {
+        servicesWhy.current = "its servers need the Parachute app on a device, which holds your key and your sign-ins";
+        const o = services.find((x): x is HttpService => x.kind === "http" && x.auth === "oauth2");
+        if (o && sessionNow.current === s) setServiceSignIn({ service: o, here: false });
+        return null;
+      }
+      return createBroker({ native, session: `s${Math.random().toString(36).slice(2)}`, applet: { name: entry.manifest.name, subject }, services, hubs: knownHubs(), emit: (event, data) => s.sendEvent(event, data), shell: sheets.shell,
+        needsSignIn: (service) => { if (sessionNow.current === s) setServiceSignIn({ service, here: true }); } });
     }) };
   };
   useEffect(() => () => { void brokerRef.current?.broker.then((b) => b?.close()); brokerRef.current = null; }, []);
@@ -1656,6 +1669,10 @@ export default function AppletScreen() {
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
     {techneSignIn && !techneStep && entry.techne && techne && <TechneSignInStep name={name} host={techneHost(entry.techne)}
       onSignIn={async () => { await techne.signIn(); setTechneSignIn(false); setFrameRun((n) => n + 1); }} onClose={() => setTechneSignIn(false)} />}
+    {serviceSignIn && subject && entry.services.some((s) => s.id === serviceSignIn.service.id) && <SignInStep key={serviceSignIn.service.id} to={signInHost(serviceSignIn.service)}
+      says={<>{name} reaches {hostWords(serviceSignIn.service)} as you. You sign in on its own page, in your browser. {name} never sees your password or the sign-in.</>}
+      waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={serviceSignIn.here ? undefined : OPEN_THE_APP}
+      onSignIn={async () => { await signInTo(subject, serviceSignIn.service); setServiceSignIn(null); setFrameRun((n) => n + 1); }} onStop={stopSignIn} onClose={() => setServiceSignIn(null)} />}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}

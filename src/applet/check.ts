@@ -7,7 +7,7 @@ import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, scanImports, stringsAfter } from "./imports.ts";
 import { BARE_CALL_LEVEL, MEMBER_LEVEL, PART_LEVEL, PART_NAMES } from "./kits/partLevel.ts";
-import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, ROOM_ADMIN_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
+import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, OAUTH_LEVEL, ROOM_ADMIN_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { ROOM_ADMIN_KINDS } from "./services.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
 import { typedOf, unshape } from "../vault/builtins.ts";
@@ -208,6 +208,8 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
   const later = Array.isArray(meta.services) ? (meta.services as unknown[]).flatMap((x) => (x && typeof x === "object" && (x as Record<string, unknown>).kind === "http"
     ? (["methods", "notify"] as const).filter((k) => (x as Record<string, unknown>)[k] !== undefined) : [])) : [];
   if (later.length && levelNeeded(meta.needs) < HTTP_SERVICE_LEVEL) errors.push(`an http service with ${[...new Set(later)].join(" and ")} needs app level ${HTTP_SERVICE_LEVEL}: add "needs": ${HTTP_SERVICE_LEVEL} in fields, so an older app says to update rather than reaching no service`);
+  if (Array.isArray(meta.services) && (meta.services as unknown[]).some((x) => x && typeof x === "object" && (x as Record<string, unknown>).auth === "oauth2") && levelNeeded(meta.needs) < OAUTH_LEVEL)
+    errors.push(`an http service with auth oauth2 needs app level ${OAUTH_LEVEL}: add "needs": ${OAUTH_LEVEL} in fields, so an older app says to update rather than reaching no service`);
   // room admin was a denied kind before: an older app refuses it, and then every service
   const admin = Array.isArray(meta.services) ? (meta.services as unknown[]).flatMap((x) => (x && typeof x === "object" && Array.isArray((x as Record<string, unknown>).publish)
     ? ((x as Record<string, unknown>).publish as unknown[]).filter((k): k is number => ROOM_ADMIN_KINDS.includes(k as number)) : [])) : [];

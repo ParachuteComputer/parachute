@@ -93,11 +93,13 @@ describe("the face keeps every stressed line's facts", () => {
   });
   it("rooms the applet names, a token, a plain server, every vault, links, someone else's page and code", () => {
     const { g, folder } = grantFor("rooms", (f) => ({ ...f, app: ["links", "recent"], services: [{ id: "r", kind: "nostr-relay", url: "wss://xn--bcher-kva.example/", publish: [9, 5], media: false, rooms: [{ id: "abcdef0123456789", name: "Garden" }] },
-      { id: "t", kind: "http", url: "https://matrix.example.org/", auth: "token" }, { id: "n", kind: "http", url: "https://plain.example.org/", auth: "none" }] }));
+      { id: "t", kind: "http", url: "https://matrix.example.org/", auth: "token" }, { id: "n", kind: "http", url: "https://plain.example.org/", auth: "none" },
+      { id: "o", kind: "http", url: "https://api.example.org/v3/", auth: "oauth2", methods: ["GET"], oauth: { issuer: "https://login.example.org", scope: ["urn:matrix:client:api:*"] } }] }));
     const imports: Imported[] = [{ id: "chart", name: "Chart", vault: "techne", host: "techne.example", own: false, whose: "trusted", kind: "tsx", source: "", hash: "" }];
     const face = holds({ ...g, embedsFrom: ["techne at techne.example"] }, folder, trusted, imports);
     const t = faceTexts(face).join("\n");
     expect(t).toContain("bücher.example (xn--bcher-kva.example)");
+    expect(t).toContain("Signs in to api.example.org, at login.example.org, as you on its own page. That sign-in covers your whole account there. Parachute holds this applet to GET requests to api.example.org, under /v3/. What it reads can go there.");
     expect(t).toContain("only in «Garden» (abcdef01…), named by the applet");
   });
   it("names every kind it posts: messages and reactions in words, any other by its number", () => {

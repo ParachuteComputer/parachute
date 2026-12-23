@@ -46,6 +46,23 @@ describe("links in", () => {
     await tick();
     expect(went).toEqual([]);
   });
+  it("hands a server's sign-in return to Rust and keeps nothing of its code; the same one after a reload isn't handed again", async () => {
+    for (const base of ["computer.parachute:/oauth/callback", "http://127.0.0.1:41234/oauth/callback"]) {
+      sessionStorage.clear();
+      const RET = `${base}?state=s1&code=the-code&iss=https%3A%2F%2Faccount.matrix.example%2F`;
+      const went: string[] = [], taken: string[] = [];
+      const listen = () => listenForLinks((x) => went.push(x), plugin(RET), sessionStorage, async () => { throw new Error("not Techne's"); }, () => {}, async (u) => { taken.push(u); return { ok: true, message: null }; });
+      listen(); await tick(); listen(); await tick();
+      expect(went).toEqual([]);
+      expect(taken).toEqual([RET]);
+      expect(sessionStorage.getItem(HANDLED_KEY)).toBe(`${base}?state=s1`);
+    }
+    // a web address that only looks like one is a link
+    const went: string[] = [];
+    listenForLinks((x) => went.push(x), plugin("https://127.0.0.1.evil.example/oauth/callback?state=s"));
+    await tick();
+    expect(went).toHaveLength(1);
+  });
   it("hands Techne's sign-in return to Rust and stays put: never a note to open", async () => {
     const RET = "computer.parachute:/techne/callback?state=s1&code=c&iss=https%3A%2F%2Fpds.techne.town";
     const went: string[] = [], taken: string[] = [], said: string[] = [];

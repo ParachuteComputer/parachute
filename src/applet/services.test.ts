@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import vectors from "./command-approval.json";
 import fuzz from "./command-approval-fuzz.json";
 import notifyCases from "./http-notify.json";
-import { DENIED, NAMED_KINDS, checkFilters, checkPublish, deniedKind, httpNotifyOf, isCommandApproval, normalUrl, parseServices, requestUrl, serviceLines, servicesKeyPart, type HttpService, type RelayService } from "./services";
+import oauthCases from "./http-oauth.json";
+import { DENIED, NAMED_KINDS, checkFilters, checkPublish, deniedKind, httpNotifyOf, isCommandApproval, normalUrl, oauthOf, parseServices, requestUrl, serviceLines, servicesKeyPart, type HttpService, type RelayService } from "./services";
 import { canonical, grantKey, grantLines, grantOf } from "./grant";
 import { faceOf, faceTexts } from "./face";
 import { sha256Hex } from "./needs";
@@ -364,6 +365,43 @@ describe("a bot's approval, read as leniently as the bot reads it", () => {
   });
   it("gives the answers Rust's test holds it to, on a few thousand mixed strings", () => {
     for (const [t, want] of fuzz as [string, boolean][]) expect(isCommandApproval(t), JSON.stringify(t)).toBe(want);
+  });
+});
+
+describe("signing in with OAuth (auth: oauth2)", () => {
+  const matrix = (x: Record<string, unknown> = {}) => ({ id: "chat", kind: "http", url: "https://matrix.example/_matrix/client/v3/", auth: "oauth2", methods: ["GET", "PUT"],
+    oauth: { issuer: "https://account.matrix.example/", scope: ["urn:matrix:client:api:*", "urn:matrix:client:device:{device}"] }, ...x });
+  it("reads and refuses the same cases as oauth2.rs (http-oauth.json)", () => {
+    for (const c of oauthCases.cases) {
+      const raw: Record<string, unknown> = { id: "chat", kind: "http", url: "https://matrix.example/_matrix/client/v3/", auth: "oauth2", ...c.with };
+      const r = parse([raw]);
+      expect(r.ok, JSON.stringify(c.with)).toBe(c.oauth !== null);
+      if (c.oauth === null) continue;
+      expect((one(raw) as HttpService).oauth, JSON.stringify(c.with)).toEqual(c.oauth);
+      expect(oauthOf(raw.oauth, new URL(raw.url as string))).toEqual({ ok: true, value: c.oauth });
+    }
+  });
+  it("is never a Parachute hub, as the server or as where it signs in", () => {
+    for (const hub of ["https://matrix.example", "https://account.matrix.example"]) {
+      const r = parse([matrix()], (o) => o === hub);
+      expect(r.ok ? "" : r.error, hub).toMatch(/is a Parachute hub/);
+    }
+  });
+  it("is in the grant's key: another issuer, scope, prefix or methods asks again, and a grant made before it holds", () => {
+    const key = (raw: Record<string, unknown>) => JSON.stringify(servicesKeyPart([one<HttpService>(raw)]));
+    const was = key(matrix());
+    expect(key(matrix({ oauth: { issuer: "https://account.matrix.example/", scope: ["urn:matrix:client:device:{device}", "urn:matrix:client:api:*"] } })), "the same words in another order").toBe(was);
+    for (const change of [{ oauth: { issuer: "https://account.matrix.example", scope: ["urn:matrix:client:api:*", "urn:matrix:client:device:{device}"] } }, { oauth: { issuer: "https://account.matrix.example/", scope: ["urn:matrix:client:api:*"] } },
+      { url: "https://matrix.example/_matrix/client/" }, { methods: ["GET"] }]) expect(key(matrix(change)), JSON.stringify(change)).not.toBe(was);
+    expect(key(http())).not.toContain("oauth");
+  });
+  it("says the server, what the sign-in covers, what holds the applet to less, and where what it reads can go", () => {
+    expect(serviceLines([one<HttpService>(matrix())])).toEqual([
+      { text: "Sign in to matrix.example, at account.matrix.example, as you, on its own page. That sign-in covers your whole account there. Parachute holds this applet to GET and PUT requests to matrix.example, under /_matrix/client/v3/", stress: true },
+      { text: "What it reads here could reach matrix.example", stress: true }]);
+    // elsewhere the scope's own words, and the same address said once; no methods, no claim of any
+    expect(serviceLines([one<HttpService>(matrix({ methods: undefined, url: "https://files.example/", oauth: { issuer: "https://files.example", scope: ["files.read", "openid"] } }))])[0].text)
+      .toBe("Sign in to files.example as you, on its own page. That sign-in asks for files.read and openid. Parachute holds this applet to requests to files.example");
   });
 });
 

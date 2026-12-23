@@ -8,12 +8,15 @@
 //         private: [{ kind: 30078, d: "read-state:", t: read-state }] }
 //     - { id: mail, kind: http, url: https://mail.example/mail/, auth: nip98 }
 //     - { id: people, kind: http, url: https://mail.example/msg/v1/people/, auth: nip98, methods: [GET] }
+//     - { id: chat, kind: http, url: https://matrix.example/_matrix/client/v3/, auth: oauth2, methods: [GET, PUT],
+//         oauth: { issuer: https://account.matrix.example/, scope: ["urn:matrix:client:api:*"] } }
 import { npubEncode } from "nostr-tools/nip19";
 import { hasHidden, hasOnly, plain } from "./contract.ts";
 import denied from "./denied-kinds.json";
+import techneHosts from "./techne-hosts.json";
 
 export const SERVICE_KINDS = ["nostr-relay", "http"] as const;
-export const HTTP_AUTHS = ["none", "nip98", "token"] as const;
+export const HTTP_AUTHS = ["none", "nip98", "token", "oauth2"] as const;
 export type HttpAuth = (typeof HTTP_AUTHS)[number];
 /** The methods a request to an http service may use; `methods` on one narrows it to some of them. */
 export const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
@@ -36,10 +39,14 @@ export type RelayService = { id: string; kind: "nostr-relay"; url: string; publi
 /** A request whose JSON body's `field` is one of `ops` is signed with the approval key, and only with it; the everyday
  *  key signs only a JSON body whose `field` is a string not in `ops` (docs/design/KEYRING.md). */
 export type Approve = { field: string; ops: string[] };
+/** Where an `auth: "oauth2"` service signs in, and for what (docs/design/SERVICES.md "Signing in with OAuth"): the issuer
+ *  as its own metadata names it, and the scope words, sorted (`{device}`: a random id made at each sign-in). Rust finds
+ *  the rest from the issuer, holds the token, and refuses an issuer that isn't for this service's address. */
+export type Oauth = { issuer: string; scope: string[] };
 /** `join`: ops that ask to join a private network, signed as you only after this device's join level (what confirms
  *  here, by default: docs/design/KEYRING.md "Joining a network"). `methods`: the only methods it may send
  *  (upper case, each once, sorted); absent, any of METHODS. */
-export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program; notify?: HttpNotify };
+export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program; oauth?: Oauth; notify?: HttpNotify };
 export type Service = RelayService | HttpService;
 /** How much a push says when an http service's door pushes to this phone: nothing, who sent it, or a preview. */
 export const NOTIFY_DETAILS = ["none", "sender", "preview"] as const;
@@ -191,7 +198,7 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     return { ok: true, value: s };
   }
   if (x.kind === "http") {
-    if (!hasOnly(x, ["id", "kind", "url", "auth", "methods", "approve", "join", "notify"])) return fail(`${id}: an http service is {id, kind, url, auth?, methods?, approve?, join?, notify?}`);
+    if (!hasOnly(x, ["id", "kind", "url", "auth", "methods", "approve", "join", "oauth", "notify"])) return fail(`${id}: an http service is {id, kind, url, auth?, methods?, approve?, join?, oauth?, notify?}`);
     const u = normalUrl(x.url, ["https", "http"], true);
     if (!u.ok) return fail(`${id}: ${u.error}`);
     const auth = x.auth === undefined ? "none" : x.auth;
@@ -216,6 +223,12 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if (approve && join && (approve.field !== join.field || approve.ops.some((o) => join.ops.includes(o)))) return fail(`${id}: approve and join name their ops in one field, each op in one of them`);
     const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
     if (isHub(originOf(s))) return fail(`${id}: that address is a Parachute hub, which no applet reaches as a service`);
+    if (auth === "oauth2") {
+      const o = oauthOf(x.oauth, u.value);
+      if (!o.ok) return fail(`${id}: ${o.error}`);
+      if (isHub(new URL(o.value.issuer).origin)) return fail(`${id}: oauth.issuer is a Parachute hub, which no applet signs in to`);
+      s.oauth = o.value;
+    } else if (x.oauth !== undefined) return fail(`${id}: oauth goes with auth oauth2`);
     // the door pushes to this phone through its gateway (T-668 1.3): services/notify.ts makes it a sender
     if (x.notify !== undefined) {
       const n = httpNotifyOf(x.notify, u.value, auth);
@@ -244,6 +257,22 @@ export function httpNotifyOf(x: unknown, url: URL, auth: unknown): Parsed<HttpNo
   // words ride only where the sender is the source: a gateway elsewhere is told nothing it could read
   if (new URL(gateway).origin !== url.origin && detail !== "none") return fail("notify.gateway is on another origin than the service, so its pushes carry no words: say detail: none");
   return { ok: true, value: { gateway, detail } };
+}
+
+const isTechne = (u: URL) => { const h = u.hostname.replace(/\.$/, ""); return techneHosts.some((t) => h === t || h.endsWith(`.${t}`)); };
+/** An `oauth2` service's `oauth`, given its url as read (oauth2.rs `parse` reads it the same; http-oauth.json holds both to it). */
+export function oauthOf(x: unknown, url: URL): Parsed<Oauth> {
+  if (!plain(x) || !hasOnly(x, ["issuer", "scope"])) return fail("oauth is {issuer, scope}: the server's own sign-in, and what to ask it for");
+  const u = normalUrl(x.issuer, ["https", "http"], false);
+  if (!u.ok) return fail(`oauth.issuer: ${u.error}`);
+  // compared letter for letter with what the server says of itself, and shown on the card: only the plain form
+  if (u.value.href !== x.issuer && u.value.href !== `${x.issuer as string}/`) return fail("oauth.issuer is written plainly, as the server names itself");
+  const word = (w: unknown) => typeof w === "string" && /^[\x21\x23-\x5b\x5d-\x7e]{1,200}$/.test(w) && !/[{}]/.test(w.replaceAll("{device}", ""))
+    // atproto's own words sign in to a personal data server: that is Techne's sign-in, wherever it is hosted
+    && w !== "atproto" && !w.startsWith("transition:");
+  if (!Array.isArray(x.scope) || !x.scope.length || x.scope.length > 16 || !x.scope.every(word) || new Set(x.scope).size !== x.scope.length) return fail("oauth.scope is a list of 1 to 16 plain words, each once ({device} is the only placeholder)");
+  if (isTechne(url) || isTechne(u.value)) return fail("that address is Techne, which an applet reaches only through techne");
+  return { ok: true, value: { issuer: x.issuer as string, scope: [...(x.scope as string[])].sort() } };
 }
 
 /** An http service's `methods`: 1 to 6 of METHODS, in any ASCII case, made upper case, each once and sorted (services.rs
@@ -321,6 +350,15 @@ export function httpWords(s: Pick<HttpService, "url" | "methods">): { requests: 
   const path = new URL(s.url).pathname;
   return { requests: `only ${joinWords(s.methods)} requests`, under: path === "/" ? "" : `, under ${path}` };
 }
+/** What an `oauth2` service's card says of its sign-in: where, what the sign-in itself covers (Matrix has no narrower one
+ *  than the whole account, so it is said), and what holds this applet to less: Parachute, by methods and path. */
+export function oauthWords(s: HttpService): { where: string; covers: string; limit: string } {
+  const issuer = hostWords({ kind: "http", url: s.oauth?.issuer ?? s.url }), at = hostWords(s), path = new URL(s.url).pathname;
+  const scope = s.oauth?.scope ?? [];
+  const whole = scope.some((w) => /^urn:matrix:(?:client|org\.matrix\.msc2967\.client):api:\*$/.test(w));
+  return { where: issuer === at ? at : `${at}, at ${issuer},`, covers: whole ? "covers your whole account there" : `asks for ${joinWords(scope)}`,
+    limit: `Parachute holds this applet to ${s.methods ? `${joinWords(s.methods)} requests` : "requests"} to ${at}${path === "/" ? "" : `, under ${path}`}` };
+}
 export const EVERYDAY = "With your everyday key: ";
 export const HIGH_RISK = "High risk. With your key: ";
 
@@ -355,6 +393,7 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
     } else {
       const { requests, under } = httpWords(s);
       out.push(s.auth === "nip98" ? { text: `${EVERYDAY}send ${requests} to ${at}${under}${under ? "," : ""} signed as you`, stress: true }
+        : s.auth === "oauth2" ? { text: `Sign in to ${oauthWords(s).where} as you, on its own page. That sign-in ${oauthWords(s).covers}. ${oauthWords(s).limit}`, stress: true }
         : s.auth === "token" ? { text: s.methods ? `Use a token you give it for ${requests} to ${at}${under}` : `Use a token you give it for ${at}`, stress: true }
         : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });
@@ -381,6 +420,7 @@ export const servicesKeyPart = (services: readonly Service[]) =>
         ...(s.notify ? { notify: { mentions: s.notify.mentions, from: [...s.notify.from].sort(), ...(s.notify.gateway ? { gateway: s.notify.gateway } : {}) } } : {}) }
     : { id: s.id, kind: s.kind, url: s.url, auth: s.auth, ...(s.methods ? { methods: [...s.methods].sort() } : {}), ...(s.approve ? { approve: { field: s.approve.field, ops: [...s.approve.ops].sort() } } : {}),
         ...(s.join ? { join: { field: s.join.field, ops: [...s.join.ops].sort() } } : {}),
+        ...(s.oauth ? { oauth: { issuer: s.oauth.issuer, scope: [...s.oauth.scope].sort() } } : {}),
         ...(s.notify ? { notify: { gateway: s.notify.gateway, detail: s.notify.detail } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
 
 // ── the checks on each call ──
