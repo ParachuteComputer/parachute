@@ -133,9 +133,9 @@ export function techneDeps(o: TechneShell): TechneShellDeps {
     const r = await b.fetch({ service, path: `${nsid}${q ? `?${q}` : ""}`, method: http, as: "json",
       ...(http === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify(input ?? {}) } : {}) });
     if (keyNotLinked(r)) {
-      // by default, a key Techne doesn't let in makes way for Techne's own page (here, from now on); a key the person
-      // chose shows how to turn it on
-      if (keyRefused(at)) return sendPage(http, nsid, `${nsid}${q ? `?${q}` : ""}`, input);
+      // by default, in the app, a key Techne doesn't let in makes way for Techne's own page (here, from now on); a key
+      // the person chose, or a build with no page route (a browser tab, the test build), shows how to turn it on
+      if (inShell() && keyRefused(at)) return sendPage(http, nsid, `${nsid}${q ? `?${q}` : ""}`, input);
       o.notLinked?.();
     }
     return { status: r.status, body: r.body };
