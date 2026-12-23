@@ -18,12 +18,14 @@ export default function TechneSettings() {
   const [, redraw] = useState(0);
   const [warn, setWarn] = useState<{ to: TechneRoute; text: string } | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  if (!inShell()) return null;
+  // nothing until the key is read: the way in depends on it
+  if (!inShell() || key === undefined) return null;
   // each Techne this device has met, the way it signs in there now, and who it signed in as
   const rows = knownInstances().map((at) => ({ at, route: routeFor(at, !!key), seen: seenAs(at) }));
   const allPage = rows.every((r) => r.route === "page");
   const to: TechneRoute = allPage ? "key" : "page";
-  const account = accountPageOf({ at: rows[0].at });
+  // the account page link only when there is one Techne to mean
+  const account = rows.length === 1 ? accountPageOf({ at: rows[0].at }) : null;
   const go = (r: TechneRoute) => { chooseRoute(r); redraw((n) => n + 1); setWarn(null); setSaid(null); };
   const ask = () => {
     const text = rows.map((r) => switchWarning(r.at, to)).find(Boolean);
@@ -61,7 +63,7 @@ export default function TechneSettings() {
           : <button type="button" className="quiet-button" onClick={ask}>Use Techne's sign-in page</button>}
         <button type="button" className="quiet-button" onClick={() => void signOut()}>Sign out of Techne here</button>
       </div>}
-    {allPage && !key && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
+    {allPage && key === null && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
     {said && <p role="status">{said}{said.includes("account page") && account && <> <a href={account} onClick={(e) => { e.preventDefault(); void openLinkOut(account).catch(() => undefined); }}>Open your account</a></>}</p>}
   </section>;
 }

@@ -48,7 +48,7 @@ const MAX_PENDING: usize = 16;
 const MAX_WORDS: usize = 32;
 const MAX_TOKEN: usize = 16 * 1024;
 /// A token this close to its end is renewed first.
-const MARGIN_SECS: u64 = 30;
+const MARGIN_SECS: u64 = 60;
 const SMALL: usize = 64 * 1024;
 const ANSWER_CAP: usize = 4 * 1024 * 1024;
 const STORE_FILE: &str = "techne-oauth.json";
@@ -269,13 +269,20 @@ fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Res
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
     std::fs::create_dir_all(dir)?;
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(&serde_json::to_vec(value).map_err(std::io::Error::other)?)?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, path)?;
+    let written = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec(value).map_err(std::io::Error::other)?)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return written;
+    }
+    // the new file is in place: syncing its folder is best effort (some file systems can't)
     #[cfg(unix)]
-    std::fs::File::open(dir)?.sync_all()?;
+    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     Ok(())
 }
 
@@ -325,6 +332,8 @@ struct Pending {
     verifier: Zeroizing<String>,
     dpop: Zeroizing<Vec<u8>>,
     at: Instant,
+    /// the sign-outs counted when it began: a sign-out since then means it is never kept
+    epoch: u64,
 }
 
 /// Who signed in, and for what (never a token).
@@ -390,7 +399,8 @@ fn read_tokens(v: &Value) -> Result<Tokens, Refusal> {
     }
     let sub = v["sub"].as_str().filter(|s| s.starts_with("did:") && s.len() <= 256 && !s.contains(char::is_whitespace)).ok_or_else(odd)?.to_string();
     let scope = v["scope"].as_str().filter(|s| s.split(' ').any(|w| w == "atproto") && s.len() <= 8192).ok_or_else(odd)?.to_string();
-    let secs = v["expires_in"].as_u64().unwrap_or(3600).clamp(60, 24 * 3600);
+    // at least twice the renewal margin, so a short token isn't renewed on every call
+    let secs = v["expires_in"].as_u64().unwrap_or(3600).clamp(2 * MARGIN_SECS, 24 * 3600);
     Ok(Tokens { access, refresh: tok("refresh_token"), sub, scope, expires_at: now_secs() + secs })
 }
 
@@ -403,6 +413,7 @@ pub struct TechneOauth {
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     nonces: Mutex<HashMap<String, String>>,
     files: Mutex<()>,
+    signed_out: std::sync::atomic::AtomicU64,
 }
 
 impl TechneOauth {
@@ -412,7 +423,7 @@ impl TechneOauth {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|_| no("storage", "The connection couldn't be made."))?;
-        Ok(TechneOauth { dir, seal: Seal::new(secret)?, http, pending: Mutex::default(), locks: Mutex::default(), nonces: Mutex::default(), files: Mutex::default() })
+        Ok(TechneOauth { dir, seal: Seal::new(secret)?, http, pending: Mutex::default(), locks: Mutex::default(), nonces: Mutex::default(), files: Mutex::default(), signed_out: Default::default() })
     }
 
     fn lock_of(&self, slot: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -570,7 +581,7 @@ impl TechneOauth {
             let Some(oldest) = p.iter().min_by_key(|(_, x)| x.at).map(|(k, _)| k.clone()) else { break };
             p.remove(&oldest);
         }
-        p.insert(state.clone(), Pending { subject: subject.to_string(), want: want.clone(), server, verifier, dpop: pkcs8, at: Instant::now() });
+        p.insert(state.clone(), Pending { subject: subject.to_string(), want: want.clone(), server, verifier, dpop: pkcs8, at: Instant::now(), epoch: self.signed_out.load(std::sync::atomic::Ordering::SeqCst) });
         Ok((state, page))
     }
 
@@ -634,13 +645,20 @@ impl TechneOauth {
         };
         let slot = slot_of(&p.subject, &w.pds, &w.client);
         let lock = self.lock_of(&slot);
-        let _g = lock.lock().await;
+        let g = lock.lock().await;
+        if self.signed_out.load(std::sync::atomic::Ordering::SeqCst) != p.epoch {
+            // the person signed out while this one was finishing: not kept, and ended at Techne
+            drop(g);
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke_remote(&kept)).await;
+            return Err(no("cancelled", "You signed out of Techne while this sign-in was finishing."));
+        }
         let before = self.load(&slot);
         self.put(&slot, Some(&kept))?;
+        drop(g);
         // the session this one replaces (reading only, before a write was added) is ended at Techne too, so a sign-out
-        // later leaves none behind; best effort, as a sign-out's
+        // later leaves none behind; best effort and brief, after the slot is free again
         if let Some(old) = before {
-            let _ = self.revoke_remote(&old).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke_remote(&old)).await;
         }
         Ok(Signed { subject: p.subject, sub: tokens.sub, handle, scope: tokens.scope })
     }
@@ -672,7 +690,10 @@ impl TechneOauth {
         let dpop = k.key()?;
         let token = Url::parse(&k.token_url).map_err(|_| again())?;
         let r = self.post_form(&dpop, &token, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", &k.client)]).await?;
-        if r.status == 400 && ["invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope", "invalid_dpop_key_binding"].contains(&r.error().as_str()) {
+        if r.status == 408 || r.status == 429 {
+            return Err(no("unreachable", "Techne is busy. Try again in a moment."));
+        }
+        if (r.status == 400 || r.status == 401) && ["invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope", "invalid_dpop_key_binding"].contains(&r.error().as_str()) {
             // reused, ended or refused for good: never tried again with the same token
             self.put(slot, None)?;
             return Err(again());
@@ -802,9 +823,10 @@ impl TechneOauth {
 
     /// Every applet's session on this device signed out (Settings → Techne): (how many, how many Techne didn't revoke).
     pub async fn sign_out_all(&self) -> Result<(usize, usize), Refusal> {
-        // a sign-in still in the browser doesn't come back after this
+        // a sign-in still in the browser, or finishing now, doesn't come back after this
+        self.signed_out.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        let (mut n, mut failed) = (0, 0);
+        let (mut n, mut failed, mut kept_here) = (0, 0, false);
         for slot in self.slots() {
             match self.revoke_slot(&slot).await {
                 Ok(r) if r.held => {
@@ -812,9 +834,12 @@ impl TechneOauth {
                     failed += usize::from(!r.remote);
                 }
                 Ok(_) => {}
-                // couldn't be deleted here: counted as not ended, and the rest go on
-                Err(_) => failed += 1,
+                // couldn't be deleted here: the rest go on, and it is said, never counted as signed out
+                Err(_) => kept_here = true,
             }
+        }
+        if kept_here {
+            return Err(no("storage", "Some Techne sign-ins couldn't be removed from this device. Try again."));
         }
         Ok((n, failed))
     }

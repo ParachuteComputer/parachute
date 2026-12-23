@@ -510,6 +510,13 @@ async fn sign_out_deletes_here_even_when_techne_doesnt_answer() {
     let r = app.revoke("applet-1", &want).await.unwrap();
     assert_eq!((r.held, r.remote), (true, false), "said, so the person can end it on their account page");
     assert!(app.status("applet-1", &want).is_none());
+    // a sign-in still in the browser when the person signs out never comes back as a session
+    t.m.lock().unwrap().revoke_fails = false;
+    let (_, page) = app.begin("applet-1", &want).await.unwrap();
+    app.sign_out_all().await.unwrap();
+    let ret = t.approve(&page, ME, Some(&t.origin));
+    assert_eq!(app.finish(&ret).await.1.unwrap_err().code, "not_ours");
+    assert!(app.status("applet-1", &want).is_none());
     // a method nobody declared never goes, signed in or not
     t.sign_in(&app, &[&[READ]]).await;
     let e = app.call("applet-1", &t.xrpc(), &t.decl(&[READ]), "POST", "com.atproto.server.deleteAccount", Some(b"{}".to_vec())).await.unwrap_err();
