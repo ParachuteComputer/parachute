@@ -229,7 +229,8 @@ function savePending(next: PendingClear[]) {
 }
 
 function recordPendingClear(result: EraseResult) {
-  const cur = loadPending().filter((p) => p.key !== result.scope.vaultKey);
+  // (the key alone isn't it: another hub's vault may have taken it since)
+  const cur = loadPending().filter((p) => !(p.key === result.scope.vaultKey && p.origin === result.scope.origin && p.vault === result.scope.vaultName));
   if (result.ok) {
     if (cur.length !== loadPending().length) savePending(cur);
     return;
@@ -246,8 +247,26 @@ function recordPendingClear(result: EraseResult) {
   savePending([...cur, entry]);
 }
 
+/** A vault that had `key` is signed out: of an older leftover of another hub's under that key only the tokens in the key
+ *  store are still its own. What is kept by key alone was the later vault's, and may be left on purpose (its recordings). */
+function keyWasTaken(key: string, origin: string) {
+  const all = loadPending();
+  if (!all.some((p) => p.key === key && p.origin !== origin)) return;
+  savePending(all.flatMap((p) => {
+    if (p.key !== key || p.origin === origin) return [p];
+    const i = p.failed.indexOf("sign-in-tokens");
+    return i < 0 ? [] : [{ ...p, failed: [p.failed[i]!], errors: p.errors.slice(i, i + 1) }];
+  }));
+}
+
 /** What is still listed as not fully cleared: a vault signed in again is its new sign-in's, not a leftover. */
-const stillPending = (): PendingClear[] => { const all = loadPending(); return all.some((p) => findVault(p.key)) ? all.filter((p) => !findVault(p.key)) : all; };
+const stillPending = (): PendingClear[] => { const all = loadPending(); return all.some((p) => !leftOf(p).length) ? all.filter((p) => leftOf(p).length) : all; };
+/** The stores a pending clear still has to clear. What is kept under the vault's key is a new sign-in's once one has that
+ *  key; the key store files a sign-in under its hub, so an old one's tokens there are still left when that is another's. */
+function leftOf(p: PendingClear): string[] {
+  const here = listVaults().some((v) => originOf(v.issuer) === p.origin && v.vault === p.vault);
+  return p.failed.filter((n) => (n === "sign-in-tokens" ? !here : !findVault(p.key)));
+}
 export const pendingClears = (): PendingClear[] => stillPending();
 export function subscribePendingClears(cb: () => void): () => void {
   pendingListeners.add(cb);
@@ -266,11 +285,12 @@ export function _resetPendingClearsForTest() {
 }
 
 /** Retry only the remaining failed forgetters for a vault listed as "Signed out, not fully cleared". */
-export async function retryClearVault(key: string): Promise<EraseResult | null> {
-  const entry = loadPending().find((p) => p.key === key);
+export async function retryClearVault(key: string, origin: string): Promise<EraseResult | null> {
+  const entry = loadPending().find((p) => p.key === key && p.origin === origin);
   if (!entry) return null;
   // signed in to again since: what is kept now is that sign-in's, so nothing is cleared and the leftover is dropped
-  if (findVault(key)) { savePending(loadPending().filter((p) => p.key !== key)); return null; }
+  const left = leftOf(entry);
+  if (!left.length) { savePending(loadPending().filter((p) => p !== entry)); return null; }
   // the other vaults held now, not when the sign-out ran: a vault signed in on that hub since keeps the hub's files
   const others = listVaults();
   const onHub = others.filter((v) => originOf(v.issuer) === entry.scope.origin);
@@ -281,7 +301,7 @@ export async function retryClearVault(key: string): Promise<EraseResult | null> 
     isLastVaultOnDevice: entry.scope.isLastVaultOnDevice && others.length === 0,
     why: "retry",
   };
-  const result = await runVaultForgetters(scope, entry.failed);
+  const result = await runVaultForgetters(scope, left);
   recordPendingClear(result);
   return result;
 }
@@ -375,6 +395,7 @@ export async function signOutVault(
   const result = await eraseVaultHere(v.key, scope.why, { rec: v, scope });
   await revoke(v, opts?.fetch);
   removeVault(v.key);
+  keyWasTaken(v.key, scope.origin);
   recordPendingClear(result);
   if (inShell()) void syncNotify();
   return result;

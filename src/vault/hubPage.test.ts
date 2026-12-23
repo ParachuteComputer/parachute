@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 const { goTo } = await import("./hubPage");
+const { saveVault } = await import("./store");
 
 const real = window.location;
 let went: string[];
@@ -26,6 +27,19 @@ describe("goTo", () => {
     await goTo("https://hub.example/oauth/authorize?state=s", true);
     expect(invoke).toHaveBeenCalledWith("hub_window_open", { url: "https://hub.example/oauth/authorize?state=s" });
     expect(went).toEqual([`replace /hub-window?at=${encodeURIComponent("https://hub.example")}`]);
+  });
+
+  it("leaves the page only once a renewed sign-in is in the key store", async () => {
+    let kept = () => {};
+    invoke.mockImplementation((cmd: string) => (cmd === "vault_tokens_put" ? new Promise<void>((r) => { kept = r; }) : Promise.resolve(false)));
+    saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "a", refreshToken: "r", scope: "", addedAt: "" });
+    const going = goTo("https://hub.example/a");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("vault_tokens_put", expect.anything()));
+    expect(went).toEqual([]);
+    kept();
+    await going;
+    expect(went).toEqual(["assign https://hub.example/a"]);
+    localStorage.clear();
   });
 
   it("loads it here on a phone (no hub window), and when the shell refuses it, even an address that needs this page's to be whole", async () => {

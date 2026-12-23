@@ -27,6 +27,7 @@ pub mod services;
 pub mod subjects;
 pub mod techne_oauth;
 pub mod toast;
+mod vault_tokens;
 
 use tauri::{Runtime, Url};
 
@@ -187,6 +188,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_dialog::init());
     builder
         .manage(key::KeyState::default())
+        .manage(vault_tokens::VaultTokensState::default())
         .manage(pairing::PairState::default())
         .manage(pairing::SendState::default())
         .manage(services::ServicesState::default())
@@ -270,6 +272,9 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         levels::idle_touch,
         levels::idle_unlock,
         levels::idle_lock_now,
+        vault_tokens::vault_tokens_get,
+        vault_tokens::vault_tokens_put,
+        vault_tokens::vault_tokens_drop,
         key::key_status,
         cards::svc_card_view,
         cards::svc_card_trust,

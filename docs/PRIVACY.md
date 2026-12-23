@@ -1,6 +1,6 @@
 # Parachute app: privacy policy
 
-Last updated 2026-12-17. This covers the Parachute app for Android, Mac and the web, made by Open Parachute, PBC.
+Last updated 2026-12-22. This covers the Parachute app for Android, Mac, Linux and the web, made by Open Parachute, PBC.
 Questions: hello@parachute.computer.
 
 ## The short version
@@ -21,7 +21,7 @@ Cloud), and the relays, push services and sites your applets name. What you writ
   push service learns that address, the relay, and which rooms and keys to tell you about; what it sends holds no
   words. If you have no UnifiedPush app, the app keeps its own connection to the relay instead, and Android shows that
   it is running.
-- **Pairing.** When you pair your key from another device, it comes over the relay named in the pairing link,
+- **Pairing.** When you pair your key from one device to another, it goes over the relay named in the pairing link,
   encrypted end to end. The relay can't read it.
 - **Applets.** An applet can reach only the services you allowed on its card, and it asks before it uses a new one.
 - **Parachute's own applets** (Vault and Capture) come inside the app; nothing is fetched for them. If a later
@@ -33,14 +33,24 @@ We never sell data, never share it with advertisers, and never use it to train A
 
 ## What stays on your device
 
-Your Nostr key is kept by the device's own key store (Android Keystore, or the Mac's Keychain). The app never sends it
-anywhere; it only signs with it. It shows it to you, as your recovery key, only when you ask (Back up your key, after
-your device's unlock), so you can keep a copy somewhere private. On Android, while it shows, the screen can't be
-captured: no screenshot, recording or app-switcher picture. The app also keeps, on this device only: which Parachutes you signed in to and
-their sign-in tokens, cached reads and offline-kept folders, unsent outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals you gave, and settings. None of it goes into Android's
-backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac, moving the app to the Bin
-leaves it behind: also delete the folder `~/Library/Application Support/computer.parachute.app` and, in Keychain
-Access, the item `computer.parachute.app`.
+Your Nostr key is kept by the device's own key store (Android Keystore, the Mac's Keychain, or the Secret Service on
+Linux), and we never receive it. It leaves this device in two ways, both yours to start: you pair another device, and it
+goes there encrypted end to end; or you copy your recovery key yourself. The app shows the recovery key only when you ask
+(Back up your key, after what confirms on this device: its unlock or your Parachute PIN), so you can keep a copy
+somewhere private. On Android, while it shows, the screen can't be
+captured: no screenshot, recording or app-switcher picture.
+
+Your vaults' sign-in tokens are kept in the same key store. If it can't be used (a Linux desktop with no keyring
+running), they stay in the app's own storage until it can. In a web browser, which has no key store, they are in the
+browser's storage for this site.
+
+The app also keeps, on this device only: which Parachutes you signed in to, cached reads and offline-kept folders, unsent
+outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals you gave, and settings. None of it goes
+into Android's backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac or Linux, the
+steps below remove your key too, so copy your recovery key first. On a Mac, moving the app to the Bin leaves it behind:
+also delete the folder `~/Library/Application Support/computer.parachute.app` and, in Keychain Access, the items named
+`computer.parachute.app`. On Linux too: delete `~/.local/share/computer.parachute.app`, and clear the keyring with
+`secret-tool clear service computer.parachute.app`.
 
 ## Permissions
 
@@ -69,7 +79,7 @@ Two things stay on this device after signing out of a vault:
   forget it in Settings or uninstall the app.
 
 If a Parachute tells the app that your account or vault was permanently deleted, the app clears what was kept on this
-device for it and shows a plain notice. Uninstalling the app (or, on a Mac, removing its data folder and Keychain item
+device for it and shows a plain notice. Uninstalling the app (or, on a Mac or Linux, removing its data folder and key store items
 as described above) removes everything.
 
 ## Children

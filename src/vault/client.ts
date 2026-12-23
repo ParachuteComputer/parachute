@@ -50,6 +50,8 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
   if (running) return running;
   const p = (async () => {
     const cur = findVault(key);
+    // the device's key store no longer has this sign-in (store.ts): only signing in again helps, as after a refusal
+    if (cur && !cur.accessToken) { refreshFailed.set(key, "refused"); return null; }
     // no refresh token: the app can't ask, so it can't say the hub refused
     if (!cur?.refreshToken) { refreshFailed.set(key, "unreachable"); return null; }
     try {

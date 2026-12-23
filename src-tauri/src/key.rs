@@ -289,8 +289,8 @@ pub async fn key_forget<R: Runtime>(
 const FORGET_SUBJECT: &str = "key-forget";
 
 /// The platform's secure storage for the secrets this app keeps: the everyday key, the approval key when the person
-/// made a separate one (keyring.rs), the PIN's pepper (pin.rs), the key service tokens are sealed with (services.rs)
-/// and the device secret that seals Techne's sign-ins (techne_oauth.rs).
+/// made a separate one (keyring.rs), the PIN's pepper (pin.rs), the vaults' sign-in tokens (vault_tokens.rs), the key
+/// service tokens are sealed with (services.rs) and the device secret that seals Techne's sign-ins (techne_oauth.rs).
 pub(crate) mod store {
     use tauri::{AppHandle, Runtime};
     use zeroize::Zeroizing;
@@ -302,6 +302,8 @@ pub(crate) mod store {
         Approval,
         /// The key the Parachute PIN's hash is keyed with (pin.rs): 64 hex characters.
         PinPepper,
+        /// The vaults' sign-in tokens (vault_tokens.rs): one JSON map.
+        VaultTokens,
         /// The key this device seals applets' service tokens with (services.rs `TokenSecret`): 64 hex characters.
         ServiceTokens,
         /// The device's own secret that seals Techne's sign-ins (tokens and DPoP keys, techne_oauth.rs): 64 hex
@@ -316,6 +318,7 @@ pub(crate) mod store {
                 Which::Everyday => "nostr_key",
                 Which::Approval => "approval_key",
                 Which::PinPepper => "pin_pepper",
+                Which::VaultTokens => "vault_tokens", // KeptSecrets.VAULT_TOKENS
                 Which::ServiceTokens => "service_tokens",
                 Which::TechneSeal => "techne_seal",
             }
@@ -327,6 +330,7 @@ pub(crate) mod store {
                 Which::Everyday => desktop::ACCOUNT,
                 Which::Approval => desktop::APPROVAL_ACCOUNT,
                 Which::PinPepper => desktop::PIN_PEPPER_ACCOUNT,
+                Which::VaultTokens => desktop::VAULT_TOKENS_ACCOUNT,
                 Which::ServiceTokens => desktop::SERVICE_TOKENS_ACCOUNT,
                 Which::TechneSeal => desktop::TECHNE_SEAL_ACCOUNT,
             }
@@ -360,6 +364,8 @@ pub(crate) mod store {
         pub const APPROVAL_ACCOUNT: &str = "approval-key";
         #[cfg_attr(test, allow(dead_code))]
         pub const PIN_PEPPER_ACCOUNT: &str = "pin-pepper";
+        #[cfg_attr(test, allow(dead_code))]
+        pub const VAULT_TOKENS_ACCOUNT: &str = "vault-tokens";
         #[cfg_attr(test, allow(dead_code))]
         pub const SERVICE_TOKENS_ACCOUNT: &str = "service-tokens";
         #[cfg_attr(test, allow(dead_code))]
@@ -425,6 +431,11 @@ pub(crate) mod store {
         use std::collections::HashMap;
         use std::sync::Mutex;
         static KEPT: Mutex<Option<HashMap<(String, &'static str), String>>> = Mutex::new(None);
+        static LOSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        /// From now on this app's saves say they went well and keep nothing.
+        pub fn lose_writes(app: String) {
+            LOSING.lock().unwrap().push(app);
+        }
         pub fn id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> String {
             app.config().identifier.clone()
         }
@@ -432,6 +443,9 @@ pub(crate) mod store {
             KEPT.lock().unwrap().as_ref().and_then(|m| m.get(&(app, which.name())).cloned())
         }
         pub fn put(app: String, which: super::Which, v: Option<&str>) {
+            if LOSING.lock().unwrap().contains(&app) {
+                return;
+            }
             let mut g = KEPT.lock().unwrap();
             let m = g.get_or_insert_with(HashMap::new);
             match v {
@@ -448,6 +462,7 @@ pub(crate) mod store {
                 Which::Everyday => "everyday",
                 Which::Approval => "approval",
                 Which::PinPepper => "pin-pepper",
+                Which::VaultTokens => "vault-tokens",
                 Which::ServiceTokens => "service-tokens",
                 Which::TechneSeal => "techne-seal",
             }

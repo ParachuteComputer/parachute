@@ -1,0 +1,139 @@
+//! The vaults' sign-in tokens, in the same secure storage as the person's key (key.rs `store`: Android Keystore through
+//! KeptSecrets.kt, the Mac's Keychain, the Secret Service on Linux): one entry, a JSON map from a vault's sign-in
+//! (`<hub origin> <vault name>`, src/vault/store.ts `slotOf`) to its tokens. The web side keeps the rest of each vault's
+//! record, and asks for the tokens once a start: it is the one that talks to the hubs.
+//!
+//! A write is read back before it is called kept: the web side clears its own copy on that word. Storage that doesn't
+//! answer is an error, never "no tokens" (nothing is written over what couldn't be read).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Runtime, State};
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+use crate::key::store::{self, Stored, Which};
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Tokens {
+    access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+}
+
+type Kept = BTreeMap<String, Tokens>;
+
+/// One read-change-write at a time.
+#[derive(Default)]
+pub struct VaultTokensState(Mutex<()>);
+
+/// What is kept. An entry that will never read again (its Keystore key gone, damaged) holds nothing anyone can use.
+async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Kept, String> {
+    Ok(match store::load_which(app, Which::VaultTokens).await? {
+        Stored::Secret(s) => serde_json::from_str(&s).unwrap_or_default(),
+        Stored::Nothing | Stored::Unreadable => Kept::new(),
+    })
+}
+
+async fn write<R: Runtime>(app: &AppHandle<R>, kept: &Kept) -> Result<(), String> {
+    if kept.is_empty() {
+        return store::clear_which(app, Which::VaultTokens).await;
+    }
+    let text = Zeroizing::new(serde_json::to_string(kept).map_err(|_| "The sign-ins couldn't be written down.".to_string())?);
+    store::save_which(app, Which::VaultTokens, &text).await?;
+    match store::load_which(app, Which::VaultTokens).await? {
+        Stored::Secret(back) if *back == *text => Ok(()),
+        _ => Err("The key store didn't keep the sign-ins.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn vault_tokens_get<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>) -> Result<Kept, String> {
+    let _one = state.0.lock().await;
+    read(&app).await
+}
+
+/// Keep these sign-ins' tokens beside the others kept. Ok only once they read back.
+#[tauri::command]
+pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, tokens: Kept) -> Result<(), String> {
+    let _one = state.0.lock().await;
+    let mut kept = read(&app).await?;
+    kept.extend(tokens);
+    write(&app, &kept).await
+}
+
+/// Forget one sign-in's tokens (signing out of its vault). The entry goes with the last one.
+#[tauri::command]
+pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, slot: String) -> Result<(), String> {
+    let _one = state.0.lock().await;
+    let mut kept = read(&app).await?;
+    kept.remove(&slot);
+    write(&app, &kept).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::key::store::memory;
+    use tauri::Manager;
+
+    fn mock() -> tauri::App<tauri::test::MockRuntime> {
+        let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+        let n: String = nostr::secp256k1::rand::random::<[u8; 8]>().iter().map(|b| format!("{b:02x}")).collect();
+        ctx.config_mut().identifier = format!("computer.parachute.test-tokens-{n}");
+        let app = tauri::test::mock_builder().build(ctx).unwrap();
+        app.manage(VaultTokensState::default());
+        app
+    }
+    fn t(a: &str) -> Tokens {
+        Tokens { access_token: a.into(), refresh_token: Some(format!("{a}-r")) }
+    }
+    fn one(slot: &str, a: &str) -> Kept {
+        BTreeMap::from([(slot.to_string(), t(a))])
+    }
+    async fn get(app: &tauri::App<tauri::test::MockRuntime>) -> Kept {
+        vault_tokens_get(app.handle().clone(), app.state()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn each_sign_in_is_kept_beside_the_others_and_the_entry_goes_with_the_last() {
+        let app = mock();
+        let h = app.handle().clone();
+        memory::put(memory::id(&h), Which::Everyday, Some("nsec1keep"));
+        assert!(get(&app).await.is_empty());
+        vault_tokens_put(h.clone(), app.state(), one("https://a.example home", "a1")).await.unwrap();
+        vault_tokens_put(h.clone(), app.state(), one("https://b.example home", "b1")).await.unwrap();
+        // renewed: only its own
+        vault_tokens_put(h.clone(), app.state(), one("https://a.example home", "a2")).await.unwrap();
+        let kept = get(&app).await;
+        assert!(kept.len() == 2 && kept["https://a.example home"] == t("a2") && kept["https://b.example home"] == t("b1"));
+
+        vault_tokens_drop(h.clone(), app.state(), "https://a.example home".into()).await.unwrap();
+        assert_eq!(get(&app).await.keys().collect::<Vec<_>>(), ["https://b.example home"]);
+        vault_tokens_drop(h.clone(), app.state(), "https://b.example home".into()).await.unwrap();
+        assert_eq!(memory::get(memory::id(&h), Which::VaultTokens), None, "no empty entry stays behind");
+        // the person's key is another entry
+        assert_eq!(memory::get(memory::id(&h), Which::Everyday).as_deref(), Some("nsec1keep"));
+    }
+
+    /// The web side clears its own copy when `put` says Ok: a store that takes a write and doesn't hold it must not.
+    #[tokio::test]
+    async fn a_store_that_loses_the_write_is_an_error() {
+        let app = mock();
+        let h = app.handle().clone();
+        vault_tokens_put(h.clone(), app.state(), one("https://a.example home", "a1")).await.unwrap();
+        memory::lose_writes(memory::id(&h));
+        assert!(vault_tokens_put(h.clone(), app.state(), one("https://a.example home", "a2")).await.is_err());
+        assert!(get(&app).await["https://a.example home"] == t("a1"));
+    }
+
+    /// The names the web side reads (src/vault/store.ts).
+    #[test]
+    fn tokens_cross_in_the_web_sides_words() {
+        assert_eq!(serde_json::to_value(t("a")).unwrap(), serde_json::json!({ "accessToken": "a", "refreshToken": "a-r" }));
+        let bare: Tokens = serde_json::from_str(r#"{"accessToken":"a"}"#).unwrap();
+        assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"accessToken":"a"}"#);
+    }
+}

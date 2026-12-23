@@ -80,6 +80,7 @@ export default function ConnectAI() {
       ) : (
         <p>Claude, ChatGPT, Gemini and other AIs read and write a vault through its address. Copy one, paste it into your AI, and allow it on Parachute's page, with <b>Write</b> if it should save things there.</p>
       )}
+      <p className="small">When you connect Claude, ChatGPT or another AI, that company receives the notes it reads. You choose which vaults it gets. You can stop it any time, but not take back what it already read.</p>
       {ones.length || own.length
         ? <List label={ones.length ? "Your address for AIs" : "Your vaults' addresses"} hideLabel rows={ones.length ? [...ones.map(hubRow), ...rest.map(vaultRow)] : own.map(vaultRow)} />
         : <p className="quiet">None of your vaults here has an address for an AI.</p>}

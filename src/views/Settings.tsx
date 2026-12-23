@@ -394,7 +394,7 @@ function PendingClearRow({ entry }: { entry: PendingClear }) {
     setBusy(true);
     setSaid("");
     try {
-      const res = await retryClearVault(entry.key);
+      const res = await retryClearVault(entry.key, entry.origin);
       if (res && !res.ok) setSaid(`Still couldn't clear: ${res.errors.map((e) => e.message).join("; ")}`);
       else if (res) signedOut(entry.vault);
     } finally {
@@ -463,7 +463,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
           {pending.length > 0 && (
             <section className="settings-parachute" aria-label="Signed out, not fully cleared">
               <ul className="plain vault-rows">
-                {pending.map((entry) => <PendingClearRow key={entry.key} entry={entry} />)}
+                {pending.map((entry) => <PendingClearRow key={`${entry.origin} ${entry.key}`} entry={entry} />)}
               </ul>
             </section>
           )}
