@@ -65,6 +65,7 @@ const vaults = {
 const follow = vi.fn();
 const kit = {
   ...KitParts, ...KitScreen, ...KitData, ...KitIcons, ...KitV2, ...KitNote, when,
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
   link: { parse: () => null, follow },
   app: { open: vi.fn(), copy: vi.fn() },
   toast: (text: string) => { toasts.push(text); },
@@ -448,5 +449,238 @@ describe("A new note written offline (T-679)", () => {
       off.mockRestore();
       delete (vaults as Record<string, unknown>).queue;
     }
+  }, 20_000);
+});
+
+describe("In-flight new-note save race (T-679)", () => {
+  it("opening a new note while an earlier new note's create is in flight starts empty and does not create a duplicate", async () => {
+    let finishFirst!: (r: R) => void;
+    vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((res) => { finishFirst = res; }));
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Note A\nFirst line" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+
+    pressBack();
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    const boxB = await screen.findByLabelText("The note's words");
+    expect(boxB).toHaveProperty("value", "");
+    expect(screen.queryByText("Restored unsaved draft")).toBeNull();
+    // wait past the 800ms autosave delay: B must neither wipe A's in-flight draft nor trigger a duplicate create
+    await act(async () => { await new Promise((r) => setTimeout(r, 1000)); });
+    expect(vaults.create).toHaveBeenCalledTimes(1);
+    expect(saved.get("draft:home:new")).toBe("Note A\nFirst line");
+
+    const made = rec("r-a", "Notes/Note A", "Note A\nFirst line", 0);
+    recs.push(made);
+    await act(async () => { finishFirst(made); });
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+    expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "");
+    expect(vaults.create).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it("typing in a new note while an earlier new note's create is in flight is not clobbered or cleared when the first create resolves", async () => {
+    let finishFirst!: (r: R) => void;
+    vaults.create.mockReset()
+      .mockImplementationOnce(() => new Promise<R>((res) => { finishFirst = res; }))
+      .mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-b", o.path, o.body, 0); recs.push(r); return r; });
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Note A\nBody" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+
+    pressBack();
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    const boxB = await screen.findByLabelText("The note's words");
+    expect(boxB).toHaveProperty("value", "");
+    fireEvent.change(boxB, { target: { value: "Note B words" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Note B words"));
+    expect(saved.get("draft:home:new:1")).toBe("Note A\nBody");
+
+    const madeA = rec("r-a", "Notes/Note A", "Note A\nBody", 0);
+    recs.push(madeA);
+    await act(async () => { finishFirst(madeA); });
+    await waitFor(() => expect(saved.has("draft:home:new:1")).toBe(false));
+    expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "Note B words");
+    expect(saved.get("draft:home:new")).toBe("Note B words");
+    expect(vaults.create).toHaveBeenCalledTimes(1);
+
+    pressBack();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Note B words" })));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+  }, 20_000);
+
+  it("if note A's in-flight create rejects while view B has its own words, B is untouched, the error is toasted, and A's words come back in the next new note", async () => {
+    let failFirst!: (e: Error) => void;
+    let aAttempts = 0;
+    let rejectA = true;
+    vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => {
+      if (o.body === "Note A\nUnsaved" && rejectA) {
+        aAttempts++;
+        if (aAttempts === 1) return new Promise<R>((_res, rej) => { failFirst = rej; });
+        throw Object.assign(new Error("POST /api/notes → 502"), { status: 502 });
+      }
+      const r = rec(`r-${recs.length + 1}`, o.path, o.body, 0);
+      recs.push(r);
+      return r;
+    });
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Note A\nUnsaved" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+
+    pressBack();
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    const boxB = await screen.findByLabelText("The note's words");
+    expect(boxB).toHaveProperty("value", "");
+    fireEvent.change(boxB, { target: { value: "Note B draft" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Note B draft"));
+
+    await act(async () => { failFirst(Object.assign(new Error("POST /api/notes → 502"), { status: 502 })); });
+    await waitFor(() => expect(aAttempts).toBe(2));
+    await waitFor(() => expect(toasts.filter((t) => t.startsWith("Your new note wasn't saved")).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "Note B draft");
+    expect(saved.get("draft:home:new")).toBe("Note B draft");
+    expect(saved.get("draft:home:new:1")).toBe("Note A\nUnsaved");
+
+    rejectA = false;
+    pressBack();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Note B draft" })));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    await waitFor(() => expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "Note A\nUnsaved"));
+    expect(screen.getByText("Restored unsaved draft")).toBeTruthy();
+    await waitFor(() => expect(saved.has("draft:home:new:1")).toBe(false));
+    pressBack();
+    await waitFor(() => expect(recs.some((r) => r.body === "Note A\nUnsaved")).toBe(true));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+  }, 20_000);
+
+  it("if note A's in-flight create rejects while view B is open and empty, B stays empty and later typing in B preserves A's failed words", async () => {
+    let failFirst!: (e: Error) => void;
+    let aAttempts = 0;
+    let rejectA = true;
+    vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => {
+      if (o.body === "Note A\nKeep me" && rejectA) {
+        aAttempts++;
+        if (aAttempts === 1) return new Promise<R>((_res, rej) => { failFirst = rej; });
+        throw Object.assign(new Error("POST /api/notes → 502"), { status: 502 });
+      }
+      const r = rec(`r-${recs.length + 1}`, o.path, o.body, 0);
+      recs.push(r);
+      return r;
+    });
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Note A\nKeep me" } });
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+
+    pressBack();
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    const boxB = await screen.findByLabelText("The note's words");
+    expect(boxB).toHaveProperty("value", "");
+
+    await act(async () => { failFirst(Object.assign(new Error("POST /api/notes → 502"), { status: 502 })); });
+    await waitFor(() => expect(aAttempts).toBe(2));
+    await waitFor(() => expect(toasts.filter((t) => t.startsWith("Your new note wasn't saved")).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "");
+    expect(screen.queryByText("Restored unsaved draft")).toBeNull();
+
+    fireEvent.change(boxB, { target: { value: "Note B fresh" } });
+    await waitFor(() => expect(saved.get("draft:home:new")).toBe("Note B fresh"));
+    expect(saved.get("draft:home:new:1")).toBe("Note A\nKeep me");
+
+    rejectA = false;
+    pressBack();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Note B fresh" })));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    await waitFor(() => expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "Note A\nKeep me"));
+    await waitFor(() => expect(saved.has("draft:home:new:1")).toBe(false));
+    pressBack();
+    await waitFor(() => expect(recs.some((r) => r.body === "Note A\nKeep me")).toBe(true));
+    await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+  }, 20_000);
+
+  it("in wide layout, clicking New note directly while an unsaved single-line note is open starts B empty and saves A once", async () => {
+    const was = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: /min-width: 900px/.test(q), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    try {
+      let finishFirst!: (r: R) => void;
+      vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((res) => { finishFirst = res; }));
+      launch = { vault: "home", show: "new" };
+      render(<Vault />);
+      fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Single line A" } });
+      await waitFor(() => expect(saved.get("draft:home:new")).toBe("Single line A"));
+
+      fireEvent.click(screen.getByRole("button", { name: "New note" }));
+      await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+      expect(vaults.create).toHaveBeenCalledWith("home", expect.objectContaining({ body: "Single line A" }));
+      expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "");
+      expect(screen.queryByText("Restored unsaved draft")).toBeNull();
+
+      const made = rec("r-single", "Notes/Single line A", "Single line A", 0);
+      recs.push(made);
+      await act(async () => { finishFirst(made); });
+      await waitFor(() => expect(saved.has("draft:home:new")).toBe(false));
+      expect(screen.getByLabelText("The note's words")).toHaveProperty("value", "");
+      expect(vaults.create).toHaveBeenCalledTimes(1);
+    } finally { window.matchMedia = was; }
+  }, 20_000);
+
+  it("several earlier notes' failed words are each kept in a place of their own, and come back one New note at a time", async () => {
+    const fails: ((e: Error) => void)[] = [];
+    vaults.create.mockReset().mockImplementation(() => new Promise<R>((_res, rej) => { fails.push(rej); }));
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    for (const [n, text] of ["One", "Two", "Three"].entries()) {
+      if (n) fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+      const box = await screen.findByLabelText("The note's words");
+      expect(box).toHaveProperty("value", "");
+      fireEvent.change(box, { target: { value: text } });
+      pressBack();
+      await waitFor(() => expect(fails).toHaveLength(n + 1));
+    }
+    const kept = () => [...saved].filter(([k]) => k.startsWith("draft:home:new")).map(([, w]) => w).sort();
+    expect(kept()).toEqual(["One", "Three", "Two"]);
+    await act(async () => { for (const f of fails) f(Object.assign(new Error("POST /api/notes → 502"), { status: 502 })); });
+    await waitFor(() => expect(toasts).toHaveLength(3));
+    expect(toasts[0]).toMatch(/^Your new note wasn't saved: .*\. New note brings its words back\.$/);
+    expect(kept()).toEqual(["One", "Three", "Two"]);
+
+    vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec(`r-${o.body}`, o.path, o.body, 0); recs.push(r); return r; });
+    for (let n = 1; n <= 3; n++) {
+      fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+      await screen.findByText("Restored unsaved draft");
+      pressBack();
+      await waitFor(() => expect(recs).toHaveLength(n));
+      await waitFor(() => expect(kept()).toHaveLength(3 - n));
+    }
+    expect(recs.map((r) => r.body).sort()).toEqual(["One", "Three", "Two"]);
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    expect(await screen.findByLabelText("The note's words")).toHaveProperty("value", "");
+  }, 20_000);
+
+  it("with no place left to move an earlier note's words to, they stay where they are: none is written over", async () => {
+    for (let n = 1; n <= 32; n++) saved.set(`draft:home:new:${n}`, `Kept ${n}`);
+    let failFirst!: (e: Error) => void;
+    vaults.create.mockReset().mockImplementationOnce(() => new Promise<R>((_res, rej) => { failFirst = rej; }))
+      .mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec("r-b", o.path, o.body, 0); recs.push(r); return r; });
+    saved.set("draft:home:new", "Note A");
+    launch = { vault: "home", show: "new" };
+    render(<Vault />);
+    await screen.findByText("Restored unsaved draft");
+    pressBack();
+    await waitFor(() => expect(vaults.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole("button", { name: "New note" }));
+    fireEvent.change(await screen.findByLabelText("The note's words"), { target: { value: "Note B" } });
+    pressBack();
+    await waitFor(() => expect(recs.map((r) => r.body)).toEqual(["Note B"]));
+    await act(async () => { failFirst(Object.assign(new Error("POST /api/notes → 502"), { status: 502 })); });
+    await waitFor(() => expect(toasts).toHaveLength(1));
+    expect(saved.get("draft:home:new")).toBe("Note A");
+    for (let n = 1; n <= 32; n++) expect(saved.get(`draft:home:new:${n}`)).toBe(`Kept ${n}`);
   }, 20_000);
 });

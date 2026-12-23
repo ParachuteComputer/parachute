@@ -357,6 +357,37 @@ function useWide(): boolean {
 const NEW_NOTE: Rec = { id: "", path: "", title: "New note", createdAt: null, updatedAt: null, types: [], tags: [], fields: {}, body: "" };
 const freshKey = () => `new-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+/** New notes written on this device and not in a vault yet (T-679). They share one place for their words,
+ *  `draft:<vault>:new`. While one is still open, or its first save is on its way, the next new note starts empty: to
+ *  bring those words back in it would make the note twice. Once that next one has words of its own it takes the place,
+ *  and the earlier words move to a free `draft:<vault>:new:<n>`, kept until their save lands or, if it fails, brought
+ *  back by a later New note (signing out names and clears them as any draft: src/vault/drafts.ts). */
+type NewDraft = { vault: string; /** its words are the ones at `draft:<vault>:new` */ owns: boolean; /** where they were moved */ movedTo: string | null; /** its box is open */ live: boolean; /** saves on their way */ pending: number; made: boolean };
+const NEW_DRAFT_SLOTS = 32;
+/** the longest key the app keeps (src/applet/files.ts STORAGE_KEY_MAX) */
+const SAVED_KEY_MAX = 100;
+const newDrafts = new Set<NewDraft>();
+const savedStore = () => (globalThis as unknown as { parachute?: { saved?: { get(key: string): unknown; set(key: string, value: unknown): void } } }).parachute?.saved;
+const draftAt = (key: string): string | null => { const t = savedStore()?.get(key); return typeof t === "string" && t.trim() ? t : null; };
+const movedKeys = (vault: string) => Array.from({ length: NEW_DRAFT_SLOTS }, (_, i) => `draft:${vault}:new:${i + 1}`).filter((k) => k.length <= SAVED_KEY_MAX);
+const stillGoing = (d: NewDraft) => !d.made && (d.live || d.pending > 0);
+const track = (d: NewDraft) => { if (stillGoing(d)) newDrafts.add(d); else newDrafts.delete(d); };
+const newNoteGoing = (vault: string) => [...newDrafts].some((d) => d.vault === vault && stillGoing(d));
+/** The words at `draft:<vault>:new` moved out of the way of `mine`: an earlier new note's still being saved, or ones
+ *  whose save failed while this box stood empty. false: nowhere to move them, so they stay and `mine` waits. */
+const makeRoom = (mine: NewDraft): boolean => {
+  const place = `draft:${mine.vault}:new`, words = draftAt(place);
+  const owner = [...newDrafts].find((d) => d !== mine && d.vault === mine.vault && d.owns);
+  if (words !== null) {
+    const to = movedKeys(mine.vault).find((k) => draftAt(k) === null);
+    if (!to) return false;
+    savedStore()?.set(to, words);
+    if (owner) owner.movedTo = to;
+  }
+  if (owner) owner.owns = false;
+  return true;
+};
+
 /** A vault's first screen: its notes. A calm list, newest first; a search; New note in one tap; the open note beside the
  *  list on a computer, in its place on a phone. Types and tables, Changes and Sharing are one step away. */
 function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, clearRules, open, write, made, tables, sharing, changes, applets, follow, readAt }: { v: Held; alone: boolean; /** the list of vaults, with more than one */ vaults?: () => void; record: string | null; fresh: string | null; openRules?: boolean; clearRules?: () => void;
@@ -1143,10 +1174,27 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   // a new note's words, kept on this device until the vault has them (its first save failed: offline): they come back in
   // the next new note, never lost
   const [newDraft, setNewDraft] = useSaved<string | null>(`draft:${v.key}:new`, null);
+  // (`from`: where they were moved to, when a newer new note had taken their place)
+  const [back] = useState<{ text: string; from: string | null } | null>(() => {
+    if (given !== null || newNoteGoing(v.key)) return null;
+    if (newDraft?.trim()) return { text: newDraft, from: null };
+    const from = movedKeys(v.key).find((k) => draftAt(k) !== null);
+    return from ? { text: draftAt(from)!, from } : null;
+  });
+  const movedFrom = useRef(back?.from ?? null);
+  const mineRef = useRef<NewDraft | null>(null);
+  mineRef.current ??= given === null ? { vault: v.key, owns: !!back && !back.from, movedTo: null, live: false, pending: 0, made: false } : null;
   // (once the note is made: the draft is this note's, as made or as written since, which its next save sends; a newer
   // new note's own words stay)
-  const clearNewDraft = (made: string) => setNewDraft((was) => (was === made || was === editingRef.current ? null : was));
-  const [editing, setEditing] = useState<string | null>(given === null ? newDraft ?? "" : null);
+  const clearNewDraft = (made: string) => {
+    const mine = mineRef.current;
+    if (!mine) return;
+    if (mine.movedTo) savedStore()?.set(mine.movedTo, null);
+    if (mine.owns) setNewDraft((was) => (was === made || was === editingRef.current ? null : was));
+    mine.movedTo = null; mine.owns = false; mine.made = true;
+    track(mine);
+  };
+  const [editing, setEditing] = useState<string | null>(given === null ? back?.text ?? "" : null);
   const [busy, setBusy] = useState(false);
   // the words as you write them are kept as you go (a new note is made with its first words): what the vault has now,
   // whether a save is under way, and one waiting behind it
@@ -1464,7 +1512,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
       // (a new note not made: said so, not that its words are lost; they are the device's draft unless a newer new
       // note's are)
-      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : `Your new note wasn't saved: ${plainSaid(e)}`, { error: true }); }
+      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : `Your new note wasn't saved: ${plainSaid(e).replace(/\.?$/, ".")}${mineRef.current?.owns || mineRef.current?.movedTo ? " New note brings its words back." : ""}`, { error: true }); }
       else if (/not_confirmed|needs_tap/.test(m)) { setState(""); quiet(e, "Not saved"); }
       else { setWhy(plainSaid(e)); setState("failed"); }
       return false;
@@ -1473,16 +1521,18 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   /** Keep the words: one save at a time, each of the words as they are when its turn comes. Resolves once everything
    *  asked for so far is done (so Done, tapped while a save is on its way, waits for it and then closes). */
   const saveWords = (): Promise<boolean> => {
+    const mine = !idRef.current && editingRef.current?.trim() ? mineRef.current : null;
+    if (mine) { mine.pending++; track(mine); }
     const next = chain.current.then(saveOnce, saveOnce);
     chain.current = next.catch(() => false);
-    return next;
+    return mine ? next.finally(() => { mine.pending--; track(mine); }) : next;
   };
   // the words being written are kept on this device too, until the vault has them: a save that fails, the app closed,
   // a published note left with Cancel unasked: they come back the next time it opens (`at`: the version written over)
   const [draft, setDraft] = useSaved<{ text: string; at: string | null; bodyRev?: string | null } | null>(`draft:${v.key}:${id ?? ""}`, null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const [restored, setRestored] = useState(given === null && !!newDraft);
+  const [restored, setRestored] = useState(back !== null);
   // a published note's Cancel (or Escape, or Back) with words not saved asks first
   const [asking, setAsking] = useState(false);
   // Back while writing in a note that was there before closes the writing, not the note
@@ -1545,7 +1595,19 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   // each change kept on this device as it is written (the app gathers them: one write a second at most)
   useEffect(() => {
     // (a new note: its words as they are, until it is made)
-    if (!idRef.current && editing !== null) { setNewDraft(editing.trim() ? editing : null); return; }
+    if (!idRef.current && editing !== null) {
+      const mine = mineRef.current;
+      if (!mine) return;
+      const has = !!editing.trim();
+      mine.live = has;
+      track(mine);
+      if (has && !mine.owns) mine.owns = makeRoom(mine);
+      if (!mine.owns) return;
+      setNewDraft(has ? editing : null);
+      mine.owns = has;
+      if (movedFrom.current) { savedStore()?.set(movedFrom.current, null); movedFrom.current = null; }
+      return;
+    }
     if (!idRef.current || editing === null || kept.current === null) return;
     if (editing === kept.current) { if (draftRef.current && !stuck.current) setDraft(null); return; }
     // (under "It changed somewhere else" the copy keeps the version it was written over: the next open asks again,
@@ -1579,6 +1641,8 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
     const off = typeof onShown === "function" ? onShown((on: boolean) => { if (!on && autoRef.current && !stuck.current) void saveWords(); }) : undefined;
     return () => {
       off?.(); gone.current = true;
+      const mine = mineRef.current;
+      if (mine) { mine.live = false; track(mine); }
       if (deletedRef.current) { const text = orphanRef.current; if (text) void keepAsNew(text).then(() => toast("Your words were kept as a new note."), (e: unknown) => toast(`Your words weren't kept: ${said(e)}`, { error: true })); return; }
       if (!autoRef.current) return;
       const text = editingRef.current;
