@@ -10,6 +10,7 @@ import { revokeFloor, type Subject } from "../applet/approvals";
 import { createBroker, withPasscode, type Broker, type Shell } from "../services/broker";
 import { nativeNow } from "../services/native";
 import { knownHubs } from "../services/hubs";
+import { inShell } from "../vault/oauth";
 import { keyRefused, noteSeen, routeFor, type TechneRoute } from "../applet/techneRoute";
 import { signInOnTechne, techneCall, TechneSignInError, type TechneSigned } from "../services/techneOauth";
 
@@ -93,7 +94,9 @@ export function techneDeps(o: TechneShell): TechneShellDeps {
       : null));
   };
   const at = o.techne.at;
-  const route = async (): Promise<TechneRoute> => routeFor(at, (await o.hasKey?.()) ?? false);
+  // Techne's own page needs the app (Rust holds the session and takes the return); outside it (a browser tab, or the
+  // test build's signer) the key's broker is the only way, and with no native side it says the app is needed
+  const route = async (): Promise<TechneRoute> => (inShell() ? routeFor(at, (await o.hasKey?.()) ?? false) : "key");
   // the page route: one session per applet, through Rust (techne_oauth.rs), for the services of what it holds now
   const services = (caps: readonly TechneCap[]) => {
     const all = techneServices(o.techne, picked());

@@ -380,8 +380,11 @@ async fn read_only_sign_in_then_restart_refresh_then_a_write_added_then_revoke()
 
     // a write it wasn't signed in for: asked once more on Techne's page, with following added
     assert_eq!(app.call("applet-1", &t.xrpc(), &t.decl(&[FOLLOW]), "POST", FOLLOW, Some(br#"{"subject":"did:plc:friend"}"#.to_vec())).await.unwrap_err().code, "needs_scope");
+    let revoked_before = t.m.lock().unwrap().revoked.len();
     let scope = t.sign_in(&app, &[&[READ], &[FOLLOW]]).await;
     assert!(scope.contains(FOLLOW), "{scope}");
+    // the reading-only session it replaced is ended at Techne too
+    assert!(t.m.lock().unwrap().revoked.len() > revoked_before, "the old session revoked");
     let f = app.call("applet-1", &t.xrpc(), &t.decl(&[FOLLOW]), "POST", FOLLOW, Some(br#"{"subject":"did:plc:friend"}"#.to_vec())).await.unwrap();
     assert_eq!(f.status, 200);
     // another applet holds nothing of it

@@ -48,7 +48,7 @@ const MAX_PENDING: usize = 16;
 const MAX_WORDS: usize = 32;
 const MAX_TOKEN: usize = 16 * 1024;
 /// A token this close to its end is renewed first.
-const MARGIN_SECS: u64 = 60;
+const MARGIN_SECS: u64 = 30;
 const SMALL: usize = 64 * 1024;
 const ANSWER_CAP: usize = 4 * 1024 * 1024;
 const STORE_FILE: &str = "techne-oauth.json";
@@ -262,6 +262,23 @@ impl Seal {
     }
 }
 
+/// Write whole and to the disk (the temporary file synced, then renamed, then its folder synced): a renewal Techne has
+/// taken must not be lost to a crash, or the old refresh token would be the only one left, and refused.
+fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec(value).map_err(std::io::Error::other)?)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
 /// One applet's session on one instance, as sealed.
 #[derive(Serialize, Deserialize)]
 struct Kept {
@@ -423,7 +440,7 @@ impl TechneOauth {
             Some(s) => all.insert(slot.to_string(), s),
             None => all.remove(slot),
         };
-        write_json(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be kept on this device."))
+        write_synced(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be kept on this device."))
     }
     fn slots(&self) -> Vec<String> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
@@ -618,7 +635,13 @@ impl TechneOauth {
         let slot = slot_of(&p.subject, &w.pds, &w.client);
         let lock = self.lock_of(&slot);
         let _g = lock.lock().await;
+        let before = self.load(&slot);
         self.put(&slot, Some(&kept))?;
+        // the session this one replaces (reading only, before a write was added) is ended at Techne too, so a sign-out
+        // later leaves none behind; best effort, as a sign-out's
+        if let Some(old) = before {
+            let _ = self.revoke_remote(&old).await;
+        }
         Ok(Signed { subject: p.subject, sub: tokens.sub, handle, scope: tokens.scope })
     }
 
@@ -649,9 +672,13 @@ impl TechneOauth {
         let dpop = k.key()?;
         let token = Url::parse(&k.token_url).map_err(|_| again())?;
         let r = self.post_form(&dpop, &token, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", &k.client)]).await?;
-        if r.status == 401 || (r.status == 400 && r.error() == "invalid_grant") {
-            // reused, ended or refused: never tried again with the same token
+        if r.status == 400 && ["invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope", "invalid_dpop_key_binding"].contains(&r.error().as_str()) {
+            // reused, ended or refused for good: never tried again with the same token
             self.put(slot, None)?;
+            return Err(again());
+        }
+        if (400..500).contains(&r.status) {
+            // refused for a reason that may pass (a 401 from something between): kept, and the person is asked to sign in
             return Err(again());
         }
         if r.status != 200 {
@@ -757,8 +784,12 @@ impl TechneOauth {
         let k = self.load(slot);
         self.put(slot, None)?;
         let Some(k) = k else { return Ok(Revoked { held: false, remote: true }) };
-        let Some(at) = k.revoke_url.as_deref().and_then(|u| Url::parse(u).ok()) else { return Ok(Revoked { held: true, remote: false }) };
-        let dpop = k.key()?;
+        Ok(Revoked { held: true, remote: self.revoke_remote(&k).await })
+    }
+
+    /// Ask Techne to end a session's tokens: true when it said it did.
+    async fn revoke_remote(&self, k: &Kept) -> bool {
+        let (Some(at), Ok(dpop)) = (k.revoke_url.as_deref().and_then(|u| Url::parse(u).ok()), k.key()) else { return false };
         let mut remote = true;
         for (tok, hint) in [(k.refresh.as_deref(), "refresh_token"), (Some(k.access.as_str()), "access_token")] {
             if let Some(t) = tok {
@@ -766,17 +797,23 @@ impl TechneOauth {
                 remote &= ok;
             }
         }
-        Ok(Revoked { held: true, remote })
+        remote
     }
 
     /// Every applet's session on this device signed out (Settings → Techne): (how many, how many Techne didn't revoke).
     pub async fn sign_out_all(&self) -> Result<(usize, usize), Refusal> {
+        // a sign-in still in the browser doesn't come back after this
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let (mut n, mut failed) = (0, 0);
         for slot in self.slots() {
-            let r = self.revoke_slot(&slot).await?;
-            if r.held {
-                n += 1;
-                failed += usize::from(!r.remote);
+            match self.revoke_slot(&slot).await {
+                Ok(r) if r.held => {
+                    n += 1;
+                    failed += usize::from(!r.remote);
+                }
+                Ok(_) => {}
+                // couldn't be deleted here: counted as not ended, and the rest go on
+                Err(_) => failed += 1,
             }
         }
         Ok((n, failed))

@@ -12,10 +12,12 @@ let asked: Asked[];
 let answer: (cmd: string, args: Record<string, unknown>) => unknown;
 beforeEach(() => {
   localStorage.clear();
+  // in the app: Techne's own page is only there
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
   asked = [];
   setTechneInvoke(async <R,>(cmd: string, args?: Record<string, unknown>) => { asked.push({ cmd, args: args ?? {} }); const a = answer(cmd, args ?? {}); if (a instanceof Error) throw { code: a.name, message: a.message }; return a as R; });
 });
-afterEach(() => setTechneInvoke(null));
+afterEach(() => { setTechneInvoke(null); delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
 
 const shell = (over: { needsSignIn?: () => void } = {}) => techneDeps({
   techne: T, name: "Garden", subject: "s1",
@@ -88,5 +90,13 @@ describe("Techne on its own sign-in page", () => {
     await takeTechneReturn("computer.parachute:/techne/callback?state=state-3");
     await again;
     expect((await d.held()).has("follow")).toBe(true);
+  });
+  it("outside the app (a browser tab, the test build's signer) it stays on the key's broker, never Rust's page route", async () => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    answer = () => { throw new Error("no native side here"); };
+    const d = shell();
+    expect(await d.route()).toBe("key");
+    await expect(d.send("GET", "social.scenius.getProfile", {}, undefined)).rejects.toThrow("Techne needs the Parachute app");
+    expect(asked).toEqual([]);
   });
 });

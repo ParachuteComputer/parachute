@@ -6,25 +6,29 @@ import { useState } from "react";
 import { inShell } from "../vault/oauth";
 import { useKey } from "../key/key";
 import { accountPageOf } from "../applet/techne";
-import { chooseRoute, routeFor, seenAs, switchWarning, type Seen, type TechneRoute } from "../applet/techneRoute";
+import { chooseRoute, knownInstances, routeFor, seenAs, switchWarning, type Seen, type TechneRoute } from "../applet/techneRoute";
 import { techneSignOutAll } from "../services/techneOauth";
 import { openLinkOut } from "../shell/device";
 
-const AT = "https://techne.computer/";
 const who = (s: Seen | undefined) => (s ? (s.handle ? `@${s.handle}` : s.did) : null);
+const hostOf = (at: string) => { try { return new URL(at).host; } catch { return at; } };
 
 export default function TechneSettings() {
   const key = useKey();
-  const [route, setRoute] = useState<TechneRoute>(() => routeFor(AT, !!key));
+  const [, redraw] = useState(0);
   const [warn, setWarn] = useState<{ to: TechneRoute; text: string } | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   if (!inShell()) return null;
-  const now = key === undefined ? route : routeFor(AT, !!key);
-  const seen = seenAs(AT);
-  const account = accountPageOf({ at: AT });
-  const to: TechneRoute = now === "page" ? "key" : "page";
-  const go = (r: TechneRoute) => { chooseRoute(r); setRoute(r); setWarn(null); setSaid(null); };
-  const ask = () => { const text = switchWarning(AT, to); if (text) setWarn({ to, text }); else go(to); };
+  // each Techne this device has met, the way it signs in there now, and who it signed in as
+  const rows = knownInstances().map((at) => ({ at, route: routeFor(at, !!key), seen: seenAs(at) }));
+  const allPage = rows.every((r) => r.route === "page");
+  const to: TechneRoute = allPage ? "key" : "page";
+  const account = accountPageOf({ at: rows[0].at });
+  const go = (r: TechneRoute) => { chooseRoute(r); redraw((n) => n + 1); setWarn(null); setSaid(null); };
+  const ask = () => {
+    const text = rows.map((r) => switchWarning(r.at, to)).find(Boolean);
+    if (text) setWarn({ to, text }); else go(to);
+  };
   const signOut = async () => {
     setSaid(null);
     try {
@@ -33,15 +37,16 @@ export default function TechneSettings() {
         : `Signed out ${r.signedOut === 1 ? "one applet" : `${r.signedOut} applets`} here.${r.notRevoked ? ` Techne didn't confirm it ended ${r.notRevoked === 1 ? "one" : r.notRevoked}; end it on your Techne account page.` : ""}`);
     } catch (e) { setSaid(e instanceof Error ? e.message : "It couldn't sign out."); }
   };
+  const way = (r: TechneRoute) => (r === "page" ? "on Techne's own page (email, phone, passkey or key)" : "with your key");
   return <section className="card stack" aria-labelledby="s-techne">
     <h3 id="s-techne">Techne</h3>
-    <p>{now === "page"
-      ? "Applets sign in to Techne on Techne's own page: your email, phone, passkey or key."
-      : "Applets sign in to Techne with your key."}</p>
-    {(seen.page || seen.key) && <p className="quiet small">
-      {seen.page && <>Techne's page signed you in as {who(seen.page)}. </>}
-      {seen.key && <>Your key signed you in as {who(seen.key)}.</>}
-    </p>}
+    {rows.length === 1
+      ? <p>Applets sign in to Techne {way(rows[0].route)}.</p>
+      : <ul className="plain">{rows.map((r) => <li key={r.at}>At {hostOf(r.at)}, applets sign in {way(r.route)}.</li>)}</ul>}
+    {rows.some((r) => r.seen.page || r.seen.key) && <ul className="plain quiet small">{rows.flatMap((r) => [
+      r.seen.page && <li key={`${r.at}p`}>Techne's page signed you in as {who(r.seen.page)}{rows.length > 1 ? ` at ${hostOf(r.at)}` : ""}.</li>,
+      r.seen.key && <li key={`${r.at}k`}>Your key signed you in as {who(r.seen.key)}{rows.length > 1 ? ` at ${hostOf(r.at)}` : ""}.</li>,
+    ].filter(Boolean))}</ul>}
     {warn
       ? <div role="alert" className="stack">
         <p><strong>{warn.text}</strong></p>
@@ -51,12 +56,12 @@ export default function TechneSettings() {
         </div>
       </div>
       : <div className="row-buttons">
-        {now === "page"
+        {allPage
           ? <button type="button" className="quiet-button" disabled={!key} onClick={ask}>Use your key instead</button>
           : <button type="button" className="quiet-button" onClick={ask}>Use Techne's sign-in page</button>}
         <button type="button" className="quiet-button" onClick={() => void signOut()}>Sign out of Techne here</button>
       </div>}
-    {now === "page" && !key && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
+    {allPage && !key && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
     {said && <p role="status">{said}{said.includes("account page") && account && <> <a href={account} onClick={(e) => { e.preventDefault(); void openLinkOut(account).catch(() => undefined); }}>Open your account</a></>}</p>}
   </section>;
 }

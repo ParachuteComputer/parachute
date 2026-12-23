@@ -56,3 +56,9 @@ export function switchWarning(at: string, to: TechneRoute, s?: Store | null): st
   const words = { key: "your key", page: "Techne's sign-in page" };
   return `These are two different Techne accounts: ${words[from]} signed you in as ${name(a)}, and ${words[to]} as ${name(b)}. Applets will act as ${name(b)} from now on.`;
 }
+
+/** Every Techne this device has met (signed in to, or had a key refused at), with techne.computer first. */
+export function knownInstances(first = "https://techne.computer/", s?: Store | null): string[] {
+  const k = read(s ?? store());
+  return [...new Set([first, ...Object.keys(k.seen ?? {}), ...Object.keys(k.keyRefused ?? {})])];
+}
