@@ -22,6 +22,7 @@ pub mod notify;
 pub mod pairing;
 pub mod pin;
 pub mod saved;
+pub mod oauth2;
 pub mod outbox;
 pub mod services;
 pub mod subjects;
@@ -330,6 +331,11 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         services::svc_token_set,
         services::svc_token_has,
         services::svc_log,
+        oauth2::svc_oauth_begin,
+        oauth2::svc_oauth_finish,
+        oauth2::svc_oauth_status,
+        oauth2::svc_oauth_revoke,
+        oauth2::svc_oauth_forget,
         techne_oauth::techne_oauth_begin,
         techne_oauth::techne_oauth_finish,
         techne_oauth::techne_oauth_status,

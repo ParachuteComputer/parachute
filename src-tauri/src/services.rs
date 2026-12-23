@@ -6,13 +6,13 @@
 //!
 //! The core is [`Broker`]: plain methods over `&Keys` and a data directory, so tests drive it without an app. The
 //! `svc_*` commands at the bottom are thin wrappers that take the key from [`KeyState`]. An applet whose services are
-//! all `none` and `token` http ones needs no key ([`needs_key`]): its tokens are sealed with this device's own secret
-//! ([`TokenSecret`]), so it works on a device signed in by email or passkey.
+//! all `none`, `token` and `oauth2` http ones needs no key ([`needs_key`]): its tokens are sealed with this device's own
+//! secret ([`TokenSecret`]), so it works on a device signed in by email or passkey. `oauth2` is oauth2.rs.
 //!
 //! Errors are `{ code, message }`. Codes: `no_key`, `no_session`, `not_granted` (no such service in the session),
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
-//! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
+//! `needs_sign_in` (an `oauth2` service with no sign-in that holds), `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
 //! (a picture or recording `cleanImage` can't clean, or one an upload asked to fit can't make smaller: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
@@ -152,7 +152,7 @@ const TOKEN_SALT: &[u8] = b"parachute-service-tokens-v1";
 pub(crate) const TOKENS_FILE: &str = "service-tokens.json";
 /// Held across every read, change and write of `service-tokens.json` (the broker's, and a vault's sign-out:
 /// [`forget_hub_services`]), so a token moved to the device secret can't write back one a sign-out just removed.
-static TOKENS_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static TOKENS_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) const LOG_DIR: &str = "service-log";
 /// The posts each applet made on Techne (program.rs `CREATE_POST`), the only ones it may delete.
 pub(crate) const POSTS_DIR: &str = "techne-posts";
@@ -184,6 +184,8 @@ pub enum Auth {
     None,
     Nip98,
     Token,
+    /// The person signs in on the server's own page, and the token stays here (oauth2.rs), with its `oauth`.
+    Oauth2,
     /// Techne's program sign-in (program.rs): the shell's own Techne services only, with their `program`.
     Program,
 }
@@ -205,8 +207,8 @@ pub enum ServiceKind {
     /// private network, signed with the person's key only after this device's `join` level (levels.rs).
     /// `program`: what an `auth: "program"` service signs in for (program.rs), and only then.
     /// `methods`: the only methods a request may use (upper case, each once, sorted: [`methods_of`]); `None`, any of
-    /// [`METHODS`].
-    Http { auth: Auth, methods: Option<Vec<String>>, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program> },
+    /// [`METHODS`]. `oauth`: where an `auth: "oauth2"` service signs in, and for what (oauth2.rs), and only then.
+    Http { auth: Auth, methods: Option<Vec<String>>, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program>, oauth: Option<crate::oauth2::Oauth> },
 }
 
 /// One declared service, normalised: `url` as the web side shows and keys it (a relay's without its trailing `/`, an
@@ -219,7 +221,7 @@ pub struct Service {
     pub kind: ServiceKind,
 }
 
-fn is_loopback(host: &str) -> bool {
+pub(crate) fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
@@ -299,7 +301,7 @@ fn t_word_ok(t: &str) -> bool {
     (1..=40).contains(&b.len()) && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
 }
 
-fn only_keys(o: &serde_json::Map<String, Value>, allowed: &[&str]) -> bool {
+pub(crate) fn only_keys(o: &serde_json::Map<String, Value>, allowed: &[&str]) -> bool {
     o.keys().all(|k| allowed.contains(&k.as_str()))
 }
 
@@ -448,16 +450,17 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             Ok(Service { id, url, origin, kind: ServiceKind::Relay { publish, media, private, rooms, approvals } })
         }
         Some("http") => {
-            if !only_keys(o, &["id", "kind", "url", "auth", "methods", "approve", "join", "program", "notify"]) {
-                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, methods?, approve?, join?, program?, notify?}}")));
+            if !only_keys(o, &["id", "kind", "url", "auth", "methods", "approve", "join", "program", "oauth", "notify"]) {
+                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, methods?, approve?, join?, program?, oauth?, notify?}}")));
             }
             let u = normal_url(o.get("url").unwrap_or(&Value::Null), "https", "http", true).map_err(|e| bad(format!("{id}: {e}")))?;
             let auth = match o.get("auth").map(|a| a.as_str()) {
                 None | Some(Some("none")) => Auth::None,
                 Some(Some("nip98")) => Auth::Nip98,
                 Some(Some("token")) => Auth::Token,
+                Some(Some("oauth2")) => Auth::Oauth2,
                 Some(Some("program")) => Auth::Program,
-                _ => return Err(bad(format!("{id}: auth is none, nip98, token or program"))),
+                _ => return Err(bad(format!("{id}: auth is none, nip98, token, oauth2 or program"))),
             };
             let methods = match o.get("methods") {
                 None => None,
@@ -501,13 +504,18 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                 _ if o.contains_key("program") => return Err(bad(format!("{id}: program goes with auth program"))),
                 _ => None,
             };
+            let oauth = match auth {
+                Auth::Oauth2 => Some(crate::oauth2::parse(o.get("oauth"), &u).map_err(|e| bad(format!("{id}: {e}")))?),
+                _ if o.contains_key("oauth") => return Err(bad(format!("{id}: oauth goes with auth oauth2"))),
+                _ => None,
+            };
             // read and held to its rules; the broker's service is the same without it (the door's pushes go through the
             // senders list, notify.rs `push_door`, T-668 1.3)
             if let Some(n) = o.get("notify") {
                 http_notify(n, &u, &auth).map_err(|e| bad(format!("{id}: {e}")))?;
             }
             let origin = Url::parse(&origin_key(&u)).map_err(|_| bad(format!("{id}: url must be an address")))?;
-            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, methods, approve, join, program } })
+            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, methods, approve, join, program, oauth } })
         }
         _ => Err(bad(format!("{id}: kind is nostr-relay or http"))),
     }
@@ -869,6 +877,12 @@ pub fn request_url(base: &str, path: &str) -> Result<Url, Refusal> {
 /// Is this a path nothing is signed for, on any origin (a hub's account, sign-in door or vaults)? Checked as a server
 /// that decodes escapes and folds repeated slashes would route it: `//account/x` and `/%61ccount/x` are `/account/x`.
 pub fn hub_path(path: &str) -> bool {
+    let p = route(path);
+    HUB_PATHS.iter().any(|h| p == *h || p.starts_with(&format!("{h}/")) || p.starts_with(&format!("{h};")))
+}
+
+/// A path as a server that decodes escapes and folds repeated slashes and case would route it.
+fn route(path: &str) -> String {
     let decoded = percent_decode(path).to_ascii_lowercase();
     let mut p = String::with_capacity(decoded.len());
     for c in decoded.chars() {
@@ -876,7 +890,12 @@ pub fn hub_path(path: &str) -> bool {
             p.push(c);
         }
     }
-    HUB_PATHS.iter().any(|h| p == *h || p.starts_with(&format!("{h}/")) || p.starts_with(&format!("{h};")))
+    p
+}
+
+/// The same without a trailing slash: how one path is compared with another (oauth2.rs).
+pub(crate) fn plain_route(path: &str) -> String {
+    route(path).trim_end_matches('/').to_string()
 }
 
 fn percent_decode(s: &str) -> String {
@@ -1029,11 +1048,11 @@ pub fn open_token(keys: &Keys, subject: &str, id: &str, url: &str, sealed: &str)
     open_with(&token_key(keys, subject, id, url), sealed)
 }
 
-fn seal_with(ck: &ConversationKey, token: &str) -> Result<String, Refusal> {
+pub(crate) fn seal_with(ck: &ConversationKey, token: &str) -> Result<String, Refusal> {
     nip44::v2::encrypt_to_bytes(ck, token.as_bytes()).map(|b| B64.encode(b)).map_err(|_| no("storage", "The token couldn't be sealed."))
 }
 
-fn open_with(ck: &ConversationKey, sealed: &str) -> Option<Zeroizing<String>> {
+pub(crate) fn open_with(ck: &ConversationKey, sealed: &str) -> Option<Zeroizing<String>> {
     let bytes = B64.decode(sealed).ok()?;
     let plain = nip44::v2::decrypt_to_bytes(ck, &bytes).ok()?;
     String::from_utf8(plain).map(Zeroizing::new).map_err(|e| drop(Zeroizing::new(e.into_bytes()))).ok()
@@ -1074,7 +1093,11 @@ impl TokenSecret {
     /// The key one applet's service's token is sealed with: HKDF-SHA256 of this secret, salt
     /// `parachute-service-tokens-device-v1`, info `subject \0 id \0 url`.
     fn key(&self, subject: &str, id: &str, url: &str) -> ConversationKey {
-        derive_token_key(DEVICE_TOKEN_SALT, &self.0[..], subject, id, url)
+        self.key_for(DEVICE_TOKEN_SALT, subject, id, url)
+    }
+    /// The same for another use, by its own salt (oauth2.rs).
+    pub(crate) fn key_for(&self, salt: &[u8], subject: &str, id: &str, url: &str) -> ConversationKey {
+        derive_token_key(salt, &self.0[..], subject, id, url)
     }
 }
 
@@ -1121,7 +1144,7 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
-        } else if !tokens.is_empty() || !slots.is_empty() {
+        } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
             let mut all: BTreeMap<String, String> = read_json(&tokens_path);
             let mut changed = false;
             for slot in tokens.iter().map(|(subject, id, url)| token_slot(subject, id, url)).chain(slots.iter().cloned()) {
@@ -1129,6 +1152,10 @@ pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slot
                     changed = true;
                 }
             }
+            // an OAuth sign-in says whose it is without this device's secret (oauth2.rs)
+            let before = all.len();
+            all.retain(|_, v| !crate::oauth2::entry_of(v, subjects));
+            changed |= all.len() != before;
             if all.is_empty() {
                 match std::fs::remove_file(&tokens_path) {
                     Ok(()) => {}
@@ -1235,10 +1262,10 @@ pub(crate) struct Grantee {
 }
 
 /// What a call needs from its session, copied out so no lock is held across a request.
-struct Call {
+pub(crate) struct Call {
     applet: String,
-    subject: String,
-    service: Service,
+    pub(crate) subject: String,
+    pub(crate) service: Service,
     hubs: HashSet<String>,
 }
 
@@ -1251,8 +1278,12 @@ pub struct Applet {
 #[derive(Serialize, Debug)]
 pub struct Opened {
     /// The person's public key (hex); `None` for an applet opened on a device with no key, whose services are all
-    /// `none` and `token` http ones ([`needs_key`]).
+    /// `none`, `token` and `oauth2` http ones ([`needs_key`]).
     pub pubkey: Option<String>,
+    /// OAuth sign-ins this applet's older declaration left, taken off this device as it opened: for their servers to be
+    /// told (oauth2.rs).
+    #[serde(skip)]
+    pub dropped: Vec<crate::oauth2::Dropped>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -1285,18 +1316,20 @@ pub struct Media {
 }
 
 pub struct Broker {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
     /// origin → answers as a hub; only definite answers are kept (for this run)
     probes: Mutex<HashMap<String, bool>>,
     files: Mutex<()>,
     opened: std::sync::atomic::AtomicU64,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
     probe_http: reqwest::Client,
     /// Techne's program sign-ins: a DPoP key and a token per applet, key and service, in memory (program.rs).
     programs: crate::program::Programs,
     /// The key service tokens are sealed with, once read from the platform's store ([`token_secret`]) or given by a test.
     tokens: OnceLock<TokenSecret>,
+    /// OAuth sign-ins under way (oauth2.rs); the ones made are sealed in `service-tokens.json`.
+    pub(crate) oauth: crate::oauth2::Signins,
 }
 
 impl Broker {
@@ -1313,6 +1346,7 @@ impl Broker {
             probe_http: client(10)?,
             programs: crate::program::Programs::default(),
             tokens: OnceLock::new(),
+            oauth: crate::oauth2::Signins::default(),
         })
     }
 
@@ -1326,7 +1360,7 @@ impl Broker {
         self.tokens.get().is_some()
     }
 
-    fn token_secret(&self) -> Result<&TokenSecret, Refusal> {
+    pub(crate) fn token_secret(&self) -> Result<&TokenSecret, Refusal> {
         self.tokens.get().ok_or_else(|| no("storage", "This device's store for tokens isn't available. Try again."))
     }
 
@@ -1360,6 +1394,14 @@ impl Broker {
             if listed.contains(&o) {
                 return Err(no("hub_listed", format!("{}: that address is one of your Parachute hubs", s.id)));
             }
+            // where it signs in is never a hub either (services.ts refuses the same); every address the issuer names is
+            // checked again as it is used (oauth2.rs)
+            if let ServiceKind::Http { oauth: Some(oa), .. } = &s.kind {
+                let i = Url::parse(&oa.issuer).map(|u| origin_key(&u)).unwrap_or_default();
+                if known.contains(&i) || listed.contains(&i) {
+                    return Err(no(if known.contains(&i) { "hub_known" } else { "hub_listed" }, format!("{}: oauth.issuer is a Parachute hub", s.id)));
+                }
+            }
             // its push gateway (notify.gateway) is reached as a service too: never a hub (services.ts refuses the same)
             if let Some(g) = notify_gateway(raw, &s) {
                 let g = origin_key(&g);
@@ -1377,6 +1419,8 @@ impl Broker {
         if keys.is_none() && by_id.values().any(needs_key) {
             return Err(no("no_key", "This applet talks to a server as you: it needs your key on this device."));
         }
+        // a sign-in made for another address, issuer, scope or methods doesn't outlive the declaration it was for
+        let dropped = self.oauth_drop(&applet.subject, &by_id.values().collect::<Vec<_>>())?;
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(session) {
             // frames that ended without closing (a reload of the web side): the oldest goes
@@ -1386,7 +1430,7 @@ impl Broker {
         }
         let opened = self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         sessions.insert(session.to_string(), Session { applet: applet.name.clone(), subject: applet.subject.clone(), services: by_id, hubs: listed, opened });
-        Ok(Opened { pubkey: keys.map(|k| k.public_key().to_hex()) })
+        Ok(Opened { pubkey: keys.map(|k| k.public_key().to_hex()), dropped })
     }
 
     /// Where it keeps its files (a test starts a broker again from them).
@@ -1404,7 +1448,7 @@ impl Broker {
         }
     }
 
-    fn call(&self, session: &str, service: &str) -> Result<Call, Refusal> {
+    pub(crate) fn call(&self, session: &str, service: &str) -> Result<Call, Refusal> {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let s = sessions.get(session).ok_or_else(|| no("no_session", "This applet's session isn't open."))?;
         let svc = s.services.get(service).ok_or_else(|| no("not_granted", format!("{service} isn't one of this applet's services")))?;
@@ -1603,7 +1647,7 @@ impl Broker {
         let keys: Option<&Keys> = keys.into();
         let call = self.call(session, service)?;
         let (auth, methods, approve, join, program) = match &call.service.kind {
-            ServiceKind::Http { auth, methods, approve, join, program } => (*auth, methods.clone(), approve.clone(), join.clone(), program.clone()),
+            ServiceKind::Http { auth, methods, approve, join, program, .. } => (*auth, methods.clone(), approve.clone(), join.clone(), program.clone()),
             ServiceKind::Relay { .. } => return Err(scope(format!("{service} isn't an http service"))),
         };
         let method = req.method.to_ascii_uppercase();
@@ -1654,6 +1698,10 @@ impl Broker {
                 let mut v = reqwest::header::HeaderValue::from_str(&bearer).map_err(|_| no("no_token", "The token kept isn't usable."))?;
                 v.set_sensitive(true);
                 headers.insert(reqwest::header::AUTHORIZATION, v);
+            }
+            Auth::Oauth2 => {
+                let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| scope("method"))?;
+                return self.oauth_http(&call.subject, &call.service, &call.hubs, &m, &url, headers, body).await;
             }
             Auth::Program => {
                 let p = program.ok_or_else(|| bad("a program service without its program"))?;
@@ -1763,6 +1811,12 @@ impl Broker {
 
     /// The server's answer as the web side gets it: its status, only plain headers, the body (capped).
     async fn answer(res: reqwest::Response) -> Result<HttpRes, Refusal> {
+        Self::answer_without(res, &[]).await
+    }
+
+    /// The same, refused when the server wrote one of `secrets` back in it (a debugging endpoint that echoes its
+    /// request): an applet gets its sign-in's token from nowhere (oauth2.rs).
+    pub(crate) async fn answer_without(res: reqwest::Response, secrets: &[&str]) -> Result<HttpRes, Refusal> {
         let status = res.status().as_u16();
         let mut out = BTreeMap::new();
         for h in RESPONSE_HEADERS {
@@ -1771,6 +1825,10 @@ impl Broker {
             }
         }
         let body = read_capped(res, MAX_BYTES).await?;
+        let holds = |hay: &[u8]| secrets.iter().any(|s| !s.is_empty() && hay.windows(s.len()).any(|w| w == s.as_bytes()));
+        if holds(&body) || out.values().any(|v| holds(v.as_bytes())) {
+            return Err(no("refused", "The server's answer has your sign-in in it, so the applet doesn't get it."));
+        }
         Ok(HttpRes { status, headers: out, body: B64.encode(body), graced: false })
     }
 
@@ -1988,7 +2046,7 @@ impl Broker {
     }
 
     /// Whose a file written here is (subjects.rs), so signing out of its vault finds it.
-    fn noted(&self, subject: &str, slot: Option<&str>, post: Option<&str>) {
+    pub(crate) fn noted(&self, subject: &str, slot: Option<&str>, post: Option<&str>) {
         crate::subjects::note(&self.dir.join(crate::saved::DIR), subject, slot, post);
     }
 
@@ -2054,13 +2112,13 @@ pub enum Kept {
 }
 
 /// Does this service need the person's key? Every relay service (it signs as them), and an http one signed with NIP-98
-/// or Techne's program sign-in; `none` and `token` don't (src/key/needsKey.ts reads the same).
+/// or Techne's program sign-in; `none`, `token` and `oauth2` don't (src/key/needsKey.ts reads the same).
 pub fn needs_key(s: &Service) -> bool {
-    !matches!(s.kind, ServiceKind::Http { auth: Auth::None | Auth::Token, .. })
+    !matches!(s.kind, ServiceKind::Http { auth: Auth::None | Auth::Token | Auth::Oauth2, .. })
 }
 
 /// A response body, refused past `cap` bytes whatever its length header says.
-async fn read_capped(mut res: reqwest::Response, cap: usize) -> Result<Vec<u8>, Refusal> {
+pub(crate) async fn read_capped(mut res: reqwest::Response, cap: usize) -> Result<Vec<u8>, Refusal> {
     if res.content_length().is_some_and(|n| n > cap as u64) {
         return Err(no("too_large", "The server's answer is too large."));
     }
@@ -2138,10 +2196,12 @@ pub async fn svc_open<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
     // a key store that couldn't be read says why
     let k = keys.get(&app).await;
     let held = k.as_ref().ok().and_then(Option::as_ref);
-    state.broker(&app)?.open(held, &session, &applet, &services, &hubs).map_err(|r| match (&k, r.code) {
+    let mut opened = state.broker(&app)?.open(held, &session, &applet, &services, &hubs).map_err(|r| match (&k, r.code) {
         (Err(m), "no_key") => no("no_key", m.clone()),
         _ => r,
-    })
+    })?;
+    crate::oauth2::end_later(&app, std::mem::take(&mut opened.dropped));
+    Ok(opened)
 }
 
 #[tauri::command]
@@ -2176,6 +2236,11 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
             Some(Auth::Token) => {
                 let (broker, k) = token_ready(&app, &keys, &state, broker.token_kept_for(&session, &service)?).await?;
                 broker.http(k.as_ref(), &role, &session, &service, &req).await
+            }
+            Some(Auth::Oauth2) => {
+                // nothing kept: refused as not signed in, without asking the platform's store for a secret
+                let broker = if broker.oauth_kept(&session, &service)? { state.token_broker(&app).await? } else { broker };
+                broker.http(None, &role, &session, &service, &req).await
             }
             _ => broker.http(&held(&app, &keys).await?, &role, &session, &service, &req).await,
         },
@@ -2978,7 +3043,7 @@ mod tests {
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "https://push.example/" } })).is_ok());
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "http://localhost:8790/" } })).is_ok());
         let h = parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "approve": { "field": "op", "ops": ["send.approve"] } })).unwrap();
-        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, methods: None, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
+        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, methods: None, oauth: None, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
         for bad in [
             json!({ "rooms": [] }), json!({ "rooms": [{ "id": "a b", "name": "x" }] }), json!({ "rooms": [{ "id": "a", "name": "x" }, { "id": "a", "name": "y" }] }),
             json!({ "approvals": { "from": [] } }), json!({ "approvals": { "from": ["npub1x"] } }), json!({ "approvals": { "from": [uni, uni] } }),

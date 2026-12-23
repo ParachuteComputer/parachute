@@ -273,7 +273,7 @@ impl Seal {
 
 /// Write whole and to the disk (the temporary file synced, then renamed, then its folder synced): a renewal Techne has
 /// taken must not be lost to a crash, or the old refresh token would be the only one left, and refused.
-fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
+pub(crate) fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
     std::fs::create_dir_all(dir)?;
@@ -1227,6 +1227,7 @@ mod tests {
             app.manage(crate::notify::NotifyState::default());
             app.manage(crate::notify::SignalState::default());
             app.manage(crate::notify::SenderState::default());
+            app.manage(crate::services::ServicesState::default());
             Mock(app)
         }
         fn id(&self) -> String {
@@ -1244,6 +1245,7 @@ mod tests {
             app.manage(crate::notify::NotifyState::default());
             app.manage(crate::notify::SignalState::default());
             app.manage(crate::notify::SenderState::default());
+            app.manage(crate::services::ServicesState::default());
             std::mem::forget(self);
             Mock(app)
         }
@@ -1253,7 +1255,7 @@ mod tests {
         /// The sign-out's own command, as src/vault/signOut.ts calls it.
         async fn forget(&self, vault: &str, last: bool) -> Result<(), Refusal> {
             let a = &self.0;
-            crate::forget::forget_hub(a.handle().clone(), a.state(), a.state(), a.state(), "https://hub.example".into(), Some(vault.into()), None, None, Some(last), Some(last)).await
+            crate::forget::forget_hub(a.handle().clone(), a.state(), a.state(), a.state(), a.state(), "https://hub.example".into(), Some(vault.into()), None, None, Some(last), Some(last)).await
         }
     }
     impl Drop for Mock {
