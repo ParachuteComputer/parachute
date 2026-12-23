@@ -647,7 +647,7 @@ describe("In-flight new-note save race (T-679)", () => {
     expect(kept()).toEqual(["One", "Three", "Two"]);
     await act(async () => { for (const f of fails) f(Object.assign(new Error("POST /api/notes → 502"), { status: 502 })); });
     await waitFor(() => expect(toasts).toHaveLength(3));
-    expect(toasts[0]).toMatch(/^Your new note wasn't saved: .*\. New note brings its words back\.$/);
+    expect(toasts[0]).toMatch(/^Your new note wasn't saved: .*\. Its words come back in a new note\.$/);
     expect(kept()).toEqual(["One", "Three", "Two"]);
 
     vaults.create.mockReset().mockImplementation(async (_k: string, o: { path: string; body: string }) => { const r = rec(`r-${o.body}`, o.path, o.body, 0); recs.push(r); return r; });

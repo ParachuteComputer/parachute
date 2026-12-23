@@ -47,7 +47,7 @@ it("a file whose link is refused is sent once and kept, in plain words; a new to
   await new Promise((r) => setTimeout(r, 200));
   await f.settled();
   expect({ links, refreshes }).toEqual({ links: 2, refreshes: 0 });
-  expect(store.get(a.id)).toMatchObject({ refused: true, last: "This device may only read this vault now: sign in again with write to send it." });
+  expect(store.get(a.id)).toMatchObject({ refused: "read-only", last: "This device may only read this vault now: sign in again with write to send it." });
   allowed = true;
   saveVault({ ...findVault("kitchen")!, accessToken: "t-signed-in", refreshToken: "r-signed-in" });
   await vi.waitFor(() => expect([a, b].map((i) => store.get(i.id)?.state)).toEqual(["done", "done"]));

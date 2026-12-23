@@ -586,8 +586,9 @@ const queued = useQueued();   // [{ id, record, kind, path, state, refused?, mad
   HH-MM)` and theirs is left alone; if it was removed, yours is saved as a new note in its folder.
 - **What the vault refuses** (a 400 or 422) waits for the person in the app's *Waiting to send* sheet, with what the vault
   said, and so does what waits on it (`after`); nothing else is held by it. What this sign-in
-  may not write (a 403) waits there the same way, as `needs-sign-in` with `refused: true`, and goes once the person
-  signs in again or taps Try again. `needs-sign-in` without `refused` is a sign-in that ran out, and holds everything for that vault
+  may not write (a 403) waits there the same way, as `needs-sign-in` with `refused` (`"read-only"`: the
+  sign-in may not write; `"this-one"`: something else, `last` says what), and goes once the person signs in again or
+  taps Try again. `needs-sign-in` without `refused` is a sign-in that ran out, and holds everything for that vault
   until they sign in again. Nothing is dropped.
 - **Files and recordings** go behind what they go onto:
   - `vault.attach(id, source, opts?)` with bytes or a picked file, while the vault can't be reached, keeps the file on

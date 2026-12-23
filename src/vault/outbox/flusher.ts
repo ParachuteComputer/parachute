@@ -95,10 +95,10 @@ const noteOf = (a: HubAnswer): HubNote | null => (plain(a.body) && typeof a.body
  *  not this item's (as vault/readCache.ts gatewayDown). */
 const hubDown = (status: number) => status === 502 || status === 503 || status === 530;
 /** A 403 in plain words: the sign-in only reads, or the hub's own words for what it may not do. */
-const notAllowed = (a: HubAnswer): string => {
+const notAllowed = (a: HubAnswer): { refused: "read-only" | "this-one"; last: string } => {
   const needs = plain(a.body) ? String(a.body.required_scope ?? "") : "";
-  if (errorType(a) === "insufficient_scope" && !needs.endsWith("admin")) return "This device may only read this vault now: sign in again with write to send it.";
-  return `Your vault didn't allow this one: ${messageOf(a, "it gave no reason").replace(/\.$/, "")}.`;
+  if (errorType(a) === "insufficient_scope" && (!needs || needs.endsWith("write"))) return { refused: "read-only", last: "This device may only read this vault now: sign in again with write to send it." };
+  return { refused: "this-one", last: `Your vault didn't allow this one: ${messageOf(a, "it gave no reason").replace(/\.$/, "")}.` };
 };
 const errorType = (a: HubAnswer) => (plain(a.body) ? String(a.body.error_type ?? a.body.error ?? "") : "");
 
@@ -242,7 +242,7 @@ export function createFlusher(deps: FlusherDeps) {
       return true;
     }
     // refused as this sign-in is (it only reads now, or may not write there): this item's alone, as another may be allowed
-    if (a.status === 403) { await park(store.get(item.id) ?? item, "needs-sign-in", notAllowed(a), { refused: true }); return true; }
+    if (a.status === 403) { const { refused, last } = notAllowed(a); await park(store.get(item.id) ?? item, "needs-sign-in", last, { refused }); return true; }
     if (hubDown(a.status)) {
       const key = item.vault.key, was = down.get(item.id), count = heard.get(key) ?? 0;
       // its hub answered others since this item last found it down: down for this item alone (it backs off, the rest

@@ -140,7 +140,7 @@ function useKitAudio(): KitAudioState | null {
 const pendingForRecord = (items: readonly Queued[], recordId: string): Attachment[] =>
   items
     // (what the vault refused waits for the person in the Waiting to send sheet, not here as if it were going)
-    .filter((q) => q.kind === "attach" && q.record === recordId && (q.state === "waiting" || q.state === "sending" || q.state === "needs-sign-in") && !!q.attachment)
+    .filter((q) => q.kind === "attach" && q.record === recordId && (q.state === "waiting" || q.state === "sending" || (q.state === "needs-sign-in" && q.refused !== "this-one")) && !!q.attachment)
     .map((q) => ({
       id: null,
       path: "",

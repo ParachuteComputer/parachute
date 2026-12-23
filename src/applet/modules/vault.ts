@@ -151,8 +151,9 @@ export type QueuedRow = {
   kind: "create" | "change" | "attach";
   path: string | null;
   state: string;
-  /** needs-sign-in for this one alone (the vault refused it): others still go */
-  refused?: true;
+  /** needs-sign-in for this one alone (the vault refused it): others still go. "read-only": the sign-in may not write;
+   *  "this-one": something else it may not do there (`last` says what) */
+  refused?: "read-only" | "this-one";
   madeAt: string;
   last: string | null;
   recording?: string | null;
@@ -1326,7 +1327,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (!ob) return [];
     return ob.mine()
       // (what the vault refused waits for the person in the Waiting to send sheet, not here as if it were going)
-      .filter((r) => r.kind === "attach" && r.record === recordId && STILL_GOING.includes(r.state) && r.attachment)
+      .filter((r) => r.kind === "attach" && r.record === recordId && STILL_GOING.includes(r.state) && r.refused !== "this-one" && r.attachment)
       .map((r) => ({
         id: null,
         path: "",

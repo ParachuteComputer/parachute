@@ -370,7 +370,7 @@ describe("the outbox's sender", () => {
     const fine = await s.queue({ kind: "create", payload: { path: "Notes/Fine", body: "f" } });
     const other = await s.queue({ kind: "create", ...inVault("letters"), payload: { path: "Letters/One", body: "o" } });
     await s.pass();
-    expect(s.store.get(no.id)).toMatchObject({ state: "needs-sign-in", refused: true, last: "Your vault didn't allow this one: refused 403.", payload: { path: "Team/Plan", body: "my words" } });
+    expect(s.store.get(no.id)).toMatchObject({ state: "needs-sign-in", refused: "this-one", last: "Your vault didn't allow this one: refused 403.", payload: { path: "Team/Plan", body: "my words" } });
     expect([after, waits, fine, other].map((i) => s.state(i.id))).toEqual(["waiting", "waiting", "done", "done"]);
     // queued later: it goes too
     const later = await s.queue({ kind: "create", payload: { path: "Notes/Later", body: "l" } });
@@ -400,7 +400,7 @@ describe("the outbox's sender", () => {
     await s.f.signedIn("kitchen", null);
     await s.f.settled();
     expect(s.hubs.kitchen.calls).toEqual(["create Notes/A", `get ${a.id}`, "get Notes/A", "create Notes/A"]);
-    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in", refused: true, payload: { body: "a" } });
+    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in", refused: "this-one", payload: { body: "a" } });
   });
 
   it("a sign-in that only reads now (403 insufficient_scope) says so; each write is asked once, and all go once it may write", async () => {
@@ -414,12 +414,21 @@ describe("the outbox's sender", () => {
     await s.pass();
     await s.pass();
     expect(hub.calls.filter((c) => c === "refused")).toHaveLength(2);
-    for (const i of [a, b]) expect(s.store.get(i.id)).toMatchObject({ state: "needs-sign-in", last: "This device may only read this vault now: sign in again with write to send it." });
+    for (const i of [a, b]) expect(s.store.get(i.id)).toMatchObject({ state: "needs-sign-in", refused: "read-only", last: "This device may only read this vault now: sign in again with write to send it." });
     hub.create = create; hub.patch = patch;
     await s.f.signedIn("kitchen", null);
     await s.f.settled();
     expect([s.state(a.id), s.state(b.id)]).toEqual(["done", "done"]);
     expect(hub.records.get(r.id)?.content).toBe("new");
+  });
+
+  it("a sign-in that may not read there isn't said to be one that only reads", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    hub.get = async () => ({ status: 403, body: { error: "Forbidden", error_type: "insufficient_scope", message: "This endpoint requires the 'vault:read' scope.", required_scope: "vault:read" } });
+    const a = await s.queue({ kind: "change", payload: { body: "new" } });
+    await s.pass();
+    expect(s.store.get(a.id)).toMatchObject({ refused: "this-one", last: "Your vault didn't allow this one: This endpoint requires the 'vault:read' scope." });
   });
 
   it("a 401 after a 403 still holds the whole vault, and one sign-in frees both", async () => {
@@ -444,7 +453,7 @@ describe("the outbox's sender", () => {
     const a = await s.queue({ kind: "attach", record: r.id, blobs: [{ key: "file", type: "image/png", size: 3 }] });
     await s.backend.blobPut(a.id, "file", new Uint8Array([1, 2, 3]).buffer);
     await s.pass();
-    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in", refused: true, blobs: [{ uploaded: ["2026-12-10/1.bin"] }] });
+    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in", refused: "this-one", blobs: [{ uploaded: ["2026-12-10/1.bin"] }] });
     await s.f.signedIn("kitchen", null);
     await s.f.settled();
     expect(s.state(a.id)).toBe("done");

@@ -127,19 +127,20 @@ describe("a write the vault refused alone (403)", () => {
   const open = async (account: string | null) => {
     saveVault({ issuer: "http://hub", vault: "kitchen", tokenEndpoint: "http://hub/oauth/token", clientId: "c", accessToken: token("me"), refreshToken: "r", scope: "vault:kitchen:write", addedAt: "" });
     const no = item("needs-sign-in"), later = { ...item("waiting"), record: no.record, kind: "change" as const };
-    await store.put({ ...no, vault: { ...no.vault, account }, refused: true, last: "Your vault didn't allow this one: tag." });
+    await store.put({ ...no, vault: { ...no.vault, account }, refused: "this-one", last: "Your vault didn't allow this one: tag." });
     await store.put(later);
+    await store.put({ ...item("waiting", "kitchen", "Notes/After"), after: [later.id] });
     await store.put(item("waiting", "kitchen", "Notes/Else"));
     render(<MemoryRouter><OutboxLine /></MemoryRouter>);
-    fireEvent.click(screen.getByRole("button", { name: "2 waiting to send · 1 needs you" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 waiting to send · 1 needs you" }));
     return screen.getByRole("dialog", { name: "Waiting to send" });
   };
   afterEach(() => { localStorage.clear(); });
-  it("asks for a choice, not only a sign-in; a later change to it says what it goes after; Try again is there", async () => {
+  it("asks for a choice, not a sign-in; what is held behind it, each in turn, says so; Try again is there", async () => {
     const sheet = await open("me");
     expect(sheet.querySelector("p.quiet")!.textContent).toBe("Kept on this device. What waits goes when your vault can be reached; what needs you goes only once you choose what to do with it.");
     const rows = [...sheet.querySelectorAll('[aria-label="Waiting"] li')].map((l) => l.textContent!.includes("goes after one that needs you"));
-    expect(rows).toEqual([true, false]);
+    expect(rows).toEqual([true, true, false]);
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
   it("written under another account than the one signed in now: no Try again that would do nothing", async () => {

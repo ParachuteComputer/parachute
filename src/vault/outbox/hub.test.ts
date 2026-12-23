@@ -200,6 +200,25 @@ describe("outbox hub attachRecording with long_audio (T-701)", () => {
   });
 });
 
+describe("a recording gone from the device", () => {
+  it("is let go only when the vault's own answer says so: an expired sign-in or no answer is passed on, never taken as lost", async () => {
+    setRecorderBackend({ ...fakeRecorder({} as Rec, () => {}), list: async () => [] });
+    const { hubFor } = await import("./hub");
+    const item = makeItem("k", "n1"), blob = item.blobs![0] as Extract<NonNullable<OutboxItem["blobs"]>[number], { recording: string }>;
+    const look = vi.fn();
+    mockClient.mockReturnValue({ listAttachments: look } as unknown as VaultClient);
+    const send = async () => (await hubFor(vaultRec("k")).attachRecording!("n1", blob, item)).status;
+    look.mockRejectedValueOnce(Object.assign(new Error("Unauthorized"), { status: 401 }));
+    expect(await send()).toBe(401);
+    look.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect(await send()).toBe(0);
+    look.mockResolvedValueOnce([{ mimeType: "audio/ogg" }]);
+    expect(await send()).toBe(200);
+    look.mockResolvedValueOnce([]);
+    expect(await send()).toBe(410);
+  });
+});
+
 describe("the outbox's sign-in refresh (T-679 audit P0-2)", () => {
   afterEach(() => { refreshing.token = "fresh"; refreshing.failure = null; refreshing.refreshToken = "r"; });
   it("says ok, the hub's no, or no answer, as the refresh ended", async () => {

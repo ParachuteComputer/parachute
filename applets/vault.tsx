@@ -1203,7 +1203,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const [parseIssue, setParseIssue] = useState("");
   const [more, setMore] = useState<boolean | null>(null);
   // outbox items for this vault (waiting edits and unresolved conflict copies)
-  type QueuedItem = { id: string; vault: string; record: string; kind: "create" | "change" | "attach"; path: string | null; body?: string; state: string; refused?: true; madeAt: string; last: string | null; copy?: { id: string; path: string; of: string } | null };
+  type QueuedItem = { id: string; vault: string; record: string; kind: "create" | "change" | "attach"; path: string | null; body?: string; state: string; refused?: "read-only" | "this-one"; madeAt: string; last: string | null; copy?: { id: string; path: string; of: string } | null };
   const [queued, setQueued] = useState<QueuedItem[]>([]);
   useEffect(() => {
     const vq = vaults as unknown as { queued?: (k?: string) => Promise<QueuedItem[]>; onQueued?: (cb: (items: QueuedItem[]) => void) => () => void };
@@ -1340,11 +1340,11 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
       || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(m);
   };
   const vqQueue = (vaults as unknown as { queue?: (k: string, rec: Record<string, unknown>) => Promise<{ id: string; path: string | null; waiting: true; state?: string }> }).queue;
-  const queuedBanner = (items: readonly { state: string; refused?: true }[]) => {
+  const queuedBanner = (items: readonly { state: string; refused?: string; last?: string | null }[]) => {
     const waiting = items.filter((i) => i.state === "waiting" || i.state === "sending");
     const needs = items.filter((i) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected");
-    const signIn = needs.some((i) => i.state === "needs-sign-in" && !i.refused);
-    const choose = needs.some((i) => i.state !== "needs-sign-in" || i.refused);
+    const signIn = needs.some((i) => i.state === "needs-sign-in" && i.refused !== "this-one");
+    const choose = needs.some((i) => i.state !== "needs-sign-in" || i.refused === "this-one");
     if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
     const parts = [
       ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
@@ -1392,7 +1392,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
         const n = { ...cur, ...(c.body !== undefined ? { body: c.body as string } : {}), fields: nextFields };
         shownRef.current = n; rRef.current = n; return n;
       });
-      const heldForSignIn = queuedRow?.state === "needs-sign-in" || queued.some((q) => q.state === "needs-sign-in" && !q.refused);
+      const heldForSignIn = queuedRow?.state === "needs-sign-in" || queued.some((q) => q.state === "needs-sign-in" && q.refused !== "this-one");
       toast(queuedBanner(heldForSignIn ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
       return rRef.current;
     };
@@ -1512,7 +1512,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
       if (/conflict/.test(m)) { stuck.current = true; if (gone.current) keepAside(editingRef.current ?? text); else setState("changed"); }
       // (a new note not made: said so, not that its words are lost; they are the device's draft unless a newer new
       // note's are)
-      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : `Your new note wasn't saved: ${plainSaid(e).replace(/\.?$/, ".")}${mineRef.current?.owns || mineRef.current?.movedTo ? " New note brings its words back." : ""}`, { error: true }); }
+      else if (gone.current) { if (!/not_confirmed/.test(m)) toast(idRef.current ? `Your last words weren't kept: ${plainSaid(e)}` : `Your new note wasn't saved: ${plainSaid(e).replace(/\.?$/, ".")}${mineRef.current?.owns || mineRef.current?.movedTo ? " Its words come back in a new note." : ""}`, { error: true }); }
       else if (/not_confirmed|needs_tap/.test(m)) { setState(""); quiet(e, "Not saved"); }
       else { setWhy(plainSaid(e)); setState("failed"); }
       return false;
@@ -1850,7 +1850,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const ago = when.ago(r.updatedAt);
   const readHead = [whereClean, ago ? `changed ${ago}` : "", r.changedBy ? honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who : ""].filter(Boolean).join(" · ");
   const say = deleted ? "This note was deleted elsewhere."
-    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.refused ? "Needs you" : pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
+    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.refused === "this-one" ? "Needs you" : pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
@@ -1957,7 +1957,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
         </Said>
       )}
       {editing === null && pendingChange && (
-        <p className="note-meta">{queuedBanner([pendingChange])}</p>
+        <p className="note-meta">{pendingChange.refused === "this-one" && pendingChange.last ? `Kept on this device. ${pendingChange.last}` : queuedBanner([pendingChange])}</p>
       )}
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}

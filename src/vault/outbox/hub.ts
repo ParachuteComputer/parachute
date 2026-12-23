@@ -62,7 +62,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     create: (b) => call("POST", "/notes", b),
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
-    versions: async (id) => (await versionsOf(rec, id, undefined, senderClientFor(rec)))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
+    versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
     attach: async (id, bytes, type, transcribe = false, diarize, meta, uploaded, stored) => {
       if (!canWrite(rec.key)) return READS_ONLY;
       const c = senderClientFor(rec);
@@ -119,7 +119,9 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
       if (!from) {
         // gone from the device: let go once it was sent whole (the app stopped before the send was marked done), so
         // the note holding its sound already says it went
-        const l = await senderClientFor(rec).listAttachments(id).catch(() => null);
+        // (a look the hub didn't answer, or refused, says nothing of the recording: answered as it was)
+        let l: unknown;
+        try { l = await senderClientFor(rec).listAttachments(id); } catch (e) { return { status: statusOf(e), body: bodyOf(e) }; }
         if (Array.isArray(l) && l.some((a) => /^audio\//.test(String((a as { mimeType?: unknown; mime_type?: unknown }).mimeType ?? (a as { mime_type?: unknown }).mime_type ?? "")))) return { status: 200, body: null };
         return { status: 410, body: { message: "recording not on this device" } };
       }

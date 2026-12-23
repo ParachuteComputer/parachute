@@ -339,8 +339,9 @@ export type VaultsQueuedRow = {
   path: string | null;
   body?: string;
   state: string;
-  /** needs-sign-in for this one alone (the vault refused it): others still go */
-  refused?: true;
+  /** needs-sign-in for this one alone (the vault refused it): others still go. "read-only": the sign-in may not write;
+   *  "this-one": something else it may not do there (`last` says what) */
+  refused?: "read-only" | "this-one";
   madeAt: string;
   last: string | null;
   recording?: string | null;
@@ -982,7 +983,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (!deps.outbox) return [];
             const active = new Set(["waiting", "sending", "needs-sign-in"]);
             return deps.outbox.list(vault)
-              .filter((r) => r.kind === "attach" && r.record === recordId && active.has(r.state) && !!r.attachment)
+              .filter((r) => r.kind === "attach" && r.record === recordId && active.has(r.state) && r.refused !== "this-one" && !!r.attachment)
               .map((r) => ({
                 id: null,
                 path: "",

@@ -19,7 +19,7 @@ recordings and the note editor move onto it next (Slice 2).
 | `payload` | path, body, types, tags, fields; a change's base (`updatedAt`, `bodyRev`) |
 | `blobs` | files staged beside it (25 MB in a browser, 200 MB on a device) |
 | `state` | `waiting`, `sending`, `needs-sign-in`, `conflict`, `rejected`, `done` |
-| `refused` | `needs-sign-in` for this item alone (a 403): it doesn't hold its vault |
+| `refused` | `needs-sign-in` for this item alone (a 403): it doesn't hold its vault. `read-only`: the sign-in may not write; `this-one`: something else, in the hub's words |
 | `tries`, `last`, `nextAttemptAt`, `doneAt` | how it went, in plain words |
 
 ## The store

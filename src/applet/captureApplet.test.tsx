@@ -792,8 +792,8 @@ describe("Capture's long recordings", () => {
     expect(toasts.some((t) => !t.error && /Kept on this device/.test(t.text))).toBe(true);
   });
 
-  it("another capture the vault refused alone doesn't hold this one: it goes when the vault can be reached; a sign-in that ended holds all", async () => {
-    for (const refused of [true, undefined] as const) {
+  it("another capture the vault refused alone doesn't hold this one: it goes when the vault can be reached; a sign-in that ended, or only reads, holds all", async () => {
+    for (const refused of ["this-one", "read-only", undefined] as const) {
       kept = [keptRec()];
       const id = ulid();
       pushQueued({ id, record: id, kind: "create", path: "Team/Plan", state: "needs-sign-in", ...(refused ? { refused } : {}), madeAt: new Date().toISOString(), last: "x" });
@@ -802,7 +802,7 @@ describe("Capture's long recordings", () => {
       fireEvent.click(await screen.findByText("Bee course"));
       fireEvent.click(await screen.findByRole("button", { name: "Send to your vault" }));
       await waitFor(() => expect(toasts.at(-1)?.text).toMatch(/^Kept on this device/));
-      expect(toasts.at(-1)?.text).toBe(refused ? "Kept on this device. It goes to your vault when it can be reached." : "Kept on this device. It goes once you sign in again with write access.");
+      expect(toasts.at(-1)?.text).toBe(refused === "this-one" ? "Kept on this device. It goes to your vault when it can be reached." : "Kept on this device. It goes once you sign in again with write access.");
       cleanup(); toasts.length = 0; queuedItems.length = 0;
     }
   });

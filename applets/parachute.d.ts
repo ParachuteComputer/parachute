@@ -33,7 +33,7 @@ declare module "parachute" {
   /** One of its writes kept on this device until its vault can be reached (`vault.queue`). `state`: waiting, sending,
    *  needs-sign-in (`refused`: this one alone, others still go), conflict (changed elsewhere meanwhile: its version saved beside it), rejected (the vault refused
    *  it: `last` says why), done. `record` the record it makes or changes; `last` what happened last, in plain words. */
-  export interface Queued { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; refused?: true; madeAt: string; last: string | null; recording?: string | null; attachment?: { name: string; type: string; kind: AttachmentKind; size: number; width?: number; height?: number; seconds?: number } | null; copy?: { id: string; path: string; of: string } | null }
+  export interface Queued { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; refused?: "read-only" | "this-one"; madeAt: string; last: string | null; recording?: string | null; attachment?: { name: string; type: string; kind: AttachmentKind; size: number; width?: number; height?: number; seconds?: number } | null; copy?: { id: string; path: string; of: string } | null }
   /** `cb(items)` as its kept writes change. Not on an app before 12-11. */
   export function onQueued(cb: (items: Queued[]) => void): () => void;
   /** Whether the app can reach the applet's vaults now, and when the oldest cached copy it answered from was read (ms, or null). */
