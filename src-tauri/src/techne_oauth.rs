@@ -301,6 +301,9 @@ struct Kept {
     access: String,
     refresh: Option<String>,
     expires_at: u64,
+    /// how long Techne said the access token lasts (renewal starts at the lesser of a minute or half of it before)
+    #[serde(default)]
+    lifetime: u64,
     /// the DPoP key's private half, PKCS#8, base64url
     dpop: String,
 }
@@ -389,6 +392,7 @@ struct Tokens {
     sub: String,
     scope: String,
     expires_at: u64,
+    lifetime: u64,
 }
 fn read_tokens(v: &Value) -> Result<Tokens, Refusal> {
     let odd = || no("bad_server", "Techne's answer isn't a DPoP token.");
@@ -399,9 +403,8 @@ fn read_tokens(v: &Value) -> Result<Tokens, Refusal> {
     }
     let sub = v["sub"].as_str().filter(|s| s.starts_with("did:") && s.len() <= 256 && !s.contains(char::is_whitespace)).ok_or_else(odd)?.to_string();
     let scope = v["scope"].as_str().filter(|s| s.split(' ').any(|w| w == "atproto") && s.len() <= 8192).ok_or_else(odd)?.to_string();
-    // at least twice the renewal margin, so a short token isn't renewed on every call
-    let secs = v["expires_in"].as_u64().unwrap_or(3600).clamp(2 * MARGIN_SECS, 24 * 3600);
-    Ok(Tokens { access, refresh: tok("refresh_token"), sub, scope, expires_at: now_secs() + secs })
+    let secs = v["expires_in"].as_u64().unwrap_or(3600).clamp(1, 24 * 3600);
+    Ok(Tokens { access, refresh: tok("refresh_token"), sub, scope, expires_at: now_secs() + secs, lifetime: secs })
 }
 
 /// Techne's ordinary sign-in on this device.
@@ -565,6 +568,8 @@ impl TechneOauth {
         if subject.is_empty() || subject.len() > 512 {
             return Err(no("bad_service", "which applet"));
         }
+        // read before anything is awaited: a sign-out while this starts ends it too
+        let epoch = self.signed_out.load(std::sync::atomic::Ordering::SeqCst);
         let server = self.discover(&want.pds).await?;
         self.check_client(want).await?;
         let (dpop, pkcs8) = DpopKey::generate()?;
@@ -586,7 +591,7 @@ impl TechneOauth {
             let Some(oldest) = p.iter().min_by_key(|(_, x)| x.at).map(|(k, _)| k.clone()) else { break };
             p.remove(&oldest);
         }
-        p.insert(state.clone(), Pending { subject: subject.to_string(), want: want.clone(), server, verifier, dpop: pkcs8, at: Instant::now(), epoch: self.signed_out.load(std::sync::atomic::Ordering::SeqCst) });
+        p.insert(state.clone(), Pending { subject: subject.to_string(), want: want.clone(), server, verifier, dpop: pkcs8, at: Instant::now(), epoch });
         Ok((state, page))
     }
 
@@ -646,6 +651,7 @@ impl TechneOauth {
             access: tokens.access.to_string(),
             refresh: tokens.refresh.as_ref().map(|r| r.to_string()),
             expires_at: tokens.expires_at,
+            lifetime: tokens.lifetime,
             dpop: b64u(&p.dpop),
         };
         let slot = slot_of(&p.subject, &w.pds, &w.client);
@@ -659,6 +665,13 @@ impl TechneOauth {
         }
         let before = self.load(&slot);
         self.put(&slot, Some(&kept))?;
+        if self.signed_out.load(std::sync::atomic::Ordering::SeqCst) != p.epoch {
+            // a sign-out began while it was written (and may have listed the slots before it): undone
+            self.put(&slot, before.as_ref())?;
+            drop(g);
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke_remote(&kept)).await;
+            return Err(no("cancelled", "You signed out of Techne while this sign-in was finishing."));
+        }
         drop(g);
         // the session this one replaces (reading only, before a write was added) is ended at Techne too, so a sign-out
         // later leaves none behind; best effort and brief, after the slot is free again
@@ -728,6 +741,7 @@ impl TechneOauth {
             access: t.access.to_string(),
             refresh: t.refresh.as_ref().map(|r| r.to_string()).or_else(|| k.refresh.clone()),
             expires_at: t.expires_at,
+            lifetime: t.lifetime,
             dpop: k.dpop.clone(),
         };
         self.put(slot, Some(&fresh))?;
@@ -740,7 +754,7 @@ impl TechneOauth {
         let lock = self.lock_of(slot);
         let _g = lock.lock().await;
         let k = self.load(slot).ok_or_else(|| no("needs_sign_in", "Sign in to Techne first."))?;
-        if stale.is_some_and(|s| s == k.access) || k.expires_at <= now_secs() + MARGIN_SECS {
+        if stale.is_some_and(|s| s == k.access) || k.expires_at <= now_secs() + MARGIN_SECS.min(k.lifetime / 2) {
             return self.renew(slot, &k).await;
         }
         Ok(k)
@@ -827,11 +841,11 @@ impl TechneOauth {
     }
 
     /// Every applet's session on this device signed out (Settings → Techne): (how many, how many Techne didn't revoke).
-    pub async fn sign_out_all(&self) -> Result<(usize, usize), Refusal> {
+    pub async fn sign_out_all(&self) -> Result<(usize, usize, usize), Refusal> {
         // a sign-in still in the browser, or finishing now, doesn't come back after this
         self.signed_out.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        let (mut n, mut failed, mut kept_here) = (0, 0, false);
+        let (mut n, mut failed, mut kept_here) = (0, 0, 0);
         for slot in self.slots() {
             match self.revoke_slot(&slot).await {
                 Ok(r) if r.held => {
@@ -840,13 +854,10 @@ impl TechneOauth {
                 }
                 Ok(_) => {}
                 // couldn't be deleted here: the rest go on, and it is said, never counted as signed out
-                Err(_) => kept_here = true,
+                Err(_) => kept_here += 1,
             }
         }
-        if kept_here {
-            return Err(no("storage", "Some Techne sign-ins couldn't be removed from this device. Try again."));
-        }
-        Ok((n, failed))
+        Ok((n, failed, kept_here))
     }
 }
 
@@ -976,8 +987,8 @@ pub async fn techne_oauth_revoke<R: tauri::Runtime>(app: tauri::AppHandle<R>, st
 
 #[tauri::command]
 pub async fn techne_oauth_sign_out_all<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>) -> Result<Value, Refusal> {
-    let (n, failed) = state.get(&app).await?.sign_out_all().await?;
-    Ok(serde_json::json!({ "signedOut": n, "notRevoked": failed }))
+    let (n, failed, kept) = state.get(&app).await?.sign_out_all().await?;
+    Ok(serde_json::json!({ "signedOut": n, "notRevoked": failed, "notDeleted": kept }))
 }
 
 #[cfg(test)]

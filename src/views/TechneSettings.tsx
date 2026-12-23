@@ -4,7 +4,7 @@
 // out ends every applet's Techne sign-in on this device (deleted here, then Techne asked to end it).
 import { useState } from "react";
 import { inShell } from "../vault/oauth";
-import { useKey } from "../key/key";
+import { useKey, useKeyProblem } from "../key/key";
 import { accountPageOf } from "../applet/techne";
 import { chooseRoute, knownInstances, routeFor, seenAs, switchWarning, type Seen, type TechneRoute } from "../applet/techneRoute";
 import { techneSignOutAll } from "../services/techneOauth";
@@ -15,13 +15,16 @@ const hostOf = (at: string) => { try { return new URL(at).host; } catch { return
 
 export default function TechneSettings() {
   const key = useKey();
+  // a key store that didn't answer isn't "no key" (key.ts keyHeld): the key's way stays, and no "make one" is offered
+  const problem = useKeyProblem();
+  const hasKey = !!key || problem?.code === "unavailable";
   const [, redraw] = useState(0);
   const [warn, setWarn] = useState<{ to: TechneRoute; text: string } | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   // nothing until the key is read: the way in depends on it
   if (!inShell() || key === undefined) return null;
   // each Techne this device has met, the way it signs in there now, and who it signed in as
-  const rows = knownInstances().map((at) => ({ at, route: routeFor(at, !!key), seen: seenAs(at) }));
+  const rows = knownInstances().map((at) => ({ at, route: routeFor(at, hasKey), seen: seenAs(at) }));
   const allPage = rows.every((r) => r.route === "page");
   const to: TechneRoute = allPage ? "key" : "page";
   // the account page link only when there is one Techne to mean
@@ -35,8 +38,11 @@ export default function TechneSettings() {
     setSaid(null);
     try {
       const r = await techneSignOutAll();
-      setSaid(r.signedOut === 0 ? "No applet here was signed in on Techne's page."
-        : `Signed out ${r.signedOut === 1 ? "one applet" : `${r.signedOut} applets`} here.${r.notRevoked ? ` Techne didn't confirm it ended ${r.notRevoked === 1 ? "one" : r.notRevoked}; end it on your Techne account page.` : ""}`);
+      setSaid([
+        r.signedOut === 0 && !r.notDeleted ? "No applet here was signed in on Techne's page." : r.signedOut ? `Signed out ${r.signedOut === 1 ? "one applet" : `${r.signedOut} applets`} here.` : "",
+        r.notDeleted ? `${r.notDeleted === 1 ? "One sign-in" : `${r.notDeleted} sign-ins`} couldn't be removed from this device. Try again.` : "",
+        r.notRevoked ? `Techne didn't confirm it ended ${r.notRevoked === 1 ? "one" : r.notRevoked}; end it on your Techne account page.` : "",
+      ].filter(Boolean).join(" "));
     } catch (e) { setSaid(e instanceof Error ? e.message : "It couldn't sign out."); }
   };
   const way = (r: TechneRoute) => (r === "page" ? "on Techne's own page (email, phone, passkey or key)" : "with your key");
@@ -59,11 +65,11 @@ export default function TechneSettings() {
       </div>
       : <div className="row-buttons">
         {allPage
-          ? <button type="button" className="quiet-button" disabled={!key} onClick={ask}>Use your key instead</button>
+          ? <button type="button" className="quiet-button" disabled={!hasKey} onClick={ask}>Use your key instead</button>
           : <button type="button" className="quiet-button" onClick={ask}>Use Techne's sign-in page</button>}
         <button type="button" className="quiet-button" onClick={() => void signOut()}>Sign out of Techne here</button>
       </div>}
-    {allPage && key === null && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
+    {allPage && key === null && !problem && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
     {said && <p role="status">{said}{said.includes("account page") && account && <> <a href={account} onClick={(e) => { e.preventDefault(); void openLinkOut(account).catch(() => undefined); }}>Open your account</a></>}</p>}
   </section>;
 }

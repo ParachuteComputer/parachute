@@ -72,4 +72,4 @@ export const techneStatus = (subject: string, services: readonly HttpService[]) 
   services.length ? call<TechneSigned | null>("techne_oauth_status", { subject, xrpc: services[0].url, services: programs(services) }) : Promise.resolve(null);
 
 /** Sign every applet out of Techne on this device: deleted here first, then Techne asked to end each. */
-export const techneSignOutAll = () => call<{ signedOut: number; notRevoked: number }>("techne_oauth_sign_out_all").catch((e) => { throw asError(e); });
+export const techneSignOutAll = () => call<{ signedOut: number; notRevoked: number; notDeleted: number }>("techne_oauth_sign_out_all").catch((e) => { throw asError(e); });

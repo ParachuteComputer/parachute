@@ -48,6 +48,8 @@ struct Mock {
     refreshes: u32,
     revoked: Vec<String>,
     revoke_fails: bool,
+    /// hold the token endpoint's answer this long (a sign-in still finishing)
+    token_delay_ms: u64,
     seen: Vec<String>,
 }
 
@@ -262,6 +264,10 @@ async fn serve() -> (Shared, String) {
                     buf.extend_from_slice(&chunk[..n]);
                 }
                 let body = String::from_utf8_lossy(&buf[head_end + 4..]).to_string();
+                let delay = if first.get(1).is_some_and(|p| p.starts_with("/oauth/token")) { m.lock().unwrap().token_delay_ms } else { 0 };
+                if delay > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                }
                 let (status, v, extra) = m.lock().unwrap().handle(Req { method: first[0].into(), path: first.get(1).unwrap_or(&"/").to_string(), headers, body });
                 let b = v.to_string();
                 let mut out = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n", b.len());
@@ -513,7 +519,7 @@ async fn sign_out_deletes_here_even_when_techne_doesnt_answer() {
     // a sign-in still in the browser when the person signs out never comes back as a session
     t.m.lock().unwrap().revoke_fails = false;
     let (_, page) = app.begin("applet-1", &want).await.unwrap();
-    app.sign_out_all().await.unwrap();
+    assert_eq!(app.sign_out_all().await.unwrap().2, 0);
     let ret = t.approve(&page, ME, Some(&t.origin));
     assert_eq!(app.finish(&ret).await.1.unwrap_err().code, "not_ours");
     assert!(app.status("applet-1", &want).is_none());
@@ -538,4 +544,21 @@ async fn live_metadata_passes_the_checks_a_sign_in_runs() {
     assert_eq!(s.authorize.as_str(), "https://auth.pds.techne.town/oauth/authorize");
     app.check_client(&want).await.unwrap();
     eprintln!("live: issuer {} authorize {} par {} revoke {:?}", s.issuer, s.authorize, s.par, s.revoke.map(|u| u.to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_finishing_while_the_person_signs_out_is_not_kept_and_is_ended() {
+    let t = T::new().await;
+    let app = Arc::new(t.app());
+    let want = t.want(&[&[READ]]);
+    let (_, page) = app.begin("applet-1", &want).await.unwrap();
+    let ret = t.approve(&page, ME, Some(&t.origin));
+    t.m.lock().unwrap().token_delay_ms = 400;
+    let a = app.clone();
+    let finishing = tokio::spawn(async move { a.finish(&ret).await.1 });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    app.sign_out_all().await.unwrap();
+    assert_eq!(finishing.await.unwrap().unwrap_err().code, "cancelled");
+    assert!(app.status("applet-1", &want).is_none(), "not kept after the sign-out");
+    assert!(t.m.lock().unwrap().revoked.iter().any(|x| x.starts_with("rt-")), "and ended at Techne");
 }
