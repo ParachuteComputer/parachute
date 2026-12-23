@@ -288,8 +288,9 @@ pub async fn key_forget<R: Runtime>(
 /// The unlock's subject for removing the key: never an applet's, so its grace covers no applet's card.
 const FORGET_SUBJECT: &str = "key-forget";
 
-/// The platform's secure storage for the secrets this app keeps: the everyday key, and the approval key when the person
-/// made a separate one (keyring.rs).
+/// The platform's secure storage for the secrets this app keeps: the everyday key, the approval key when the person
+/// made a separate one (keyring.rs), the PIN's pepper (pin.rs), the key service tokens are sealed with (services.rs)
+/// and the device secret that seals Techne's sign-ins (techne_oauth.rs).
 pub(crate) mod store {
     use tauri::{AppHandle, Runtime};
     use zeroize::Zeroizing;
@@ -301,6 +302,8 @@ pub(crate) mod store {
         Approval,
         /// The key the Parachute PIN's hash is keyed with (pin.rs): 64 hex characters.
         PinPepper,
+        /// The key this device seals applets' service tokens with (services.rs `TokenSecret`): 64 hex characters.
+        ServiceTokens,
         /// The device's own secret that seals Techne's sign-ins (tokens and DPoP keys, techne_oauth.rs): 64 hex
         /// characters, made here, never a Nostr key, never sent anywhere.
         TechneSeal,
@@ -313,6 +316,7 @@ pub(crate) mod store {
                 Which::Everyday => "nostr_key",
                 Which::Approval => "approval_key",
                 Which::PinPepper => "pin_pepper",
+                Which::ServiceTokens => "service_tokens",
                 Which::TechneSeal => "techne_seal",
             }
         }
@@ -323,6 +327,7 @@ pub(crate) mod store {
                 Which::Everyday => desktop::ACCOUNT,
                 Which::Approval => desktop::APPROVAL_ACCOUNT,
                 Which::PinPepper => desktop::PIN_PEPPER_ACCOUNT,
+                Which::ServiceTokens => desktop::SERVICE_TOKENS_ACCOUNT,
                 Which::TechneSeal => desktop::TECHNE_SEAL_ACCOUNT,
             }
         }
@@ -355,6 +360,8 @@ pub(crate) mod store {
         pub const APPROVAL_ACCOUNT: &str = "approval-key";
         #[cfg_attr(test, allow(dead_code))]
         pub const PIN_PEPPER_ACCOUNT: &str = "pin-pepper";
+        #[cfg_attr(test, allow(dead_code))]
+        pub const SERVICE_TOKENS_ACCOUNT: &str = "service-tokens";
         #[cfg_attr(test, allow(dead_code))]
         pub const TECHNE_SEAL_ACCOUNT: &str = "techne-seal";
 
@@ -441,6 +448,7 @@ pub(crate) mod store {
                 Which::Everyday => "everyday",
                 Which::Approval => "approval",
                 Which::PinPepper => "pin-pepper",
+                Which::ServiceTokens => "service-tokens",
                 Which::TechneSeal => "techne-seal",
             }
         }

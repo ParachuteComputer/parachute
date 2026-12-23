@@ -56,6 +56,9 @@ describe("metadata.app", () => {
     // Connect an AI, the app's own screen (T-582), exactly: nothing under it, no query
     expect(appHref("/connect")).toBe(true);
     for (const bad of ["/connect/x", "/connect?x=1", "/connect/", "/connected"]) expect(appHref(bad), bad).toBe(false);
+    // a vault's Start now screen, exactly
+    expect(appHref("/v/kitchen/start-now")).toBe(true);
+    for (const bad of ["/v/kitchen/start-now/x", "/v/kitchen/start-now?x=1", "/v/kitchen/start-now/", "/start-now", "/v/start-now/"]) expect(appHref(bad), bad).toBe(false);
     for (const bad of ["//evil.example", "https://evil.example", "/settings", "/add", "/applets/x", "/applets?x=1", "/v/k/n/x?y=1", "/v/k/x/y", "/oauth/callback", "javascript:alert(1)",
       // what the browser would read as another address: a backslash, encoded or plain dot segments, a stripped tab
       "/v/kitchen/n/a\\..\\..\\..\\..\\settings", "/v/%2e%2e/n/x", "/v/%2E%2E", "/v/k/n/..", "/v/../a/x", "/v/k/n/a\t", "/v/k/n/a\n"]) expect(appHref(bad), bad).toBe(false);
