@@ -18,7 +18,6 @@ export function KeyNeeded({ name, need, onMaking, onDone }: { name: string; need
       {!making && <>
         <PairLink back={`${pathname}${search}`} />
         <ExistingKey onKept={onDone} />
-        {need.techne && <p className="quiet small">Techne asks one more step the first time: turning on your key in your Techne account. Parachute shows you how.</p>}
       </>}
     </section>
   );

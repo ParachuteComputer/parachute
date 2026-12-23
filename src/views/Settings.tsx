@@ -22,6 +22,7 @@ import FrameSettings from "./FrameSettings";
 import { homeVault, readFrameRecord, useFrameSource } from "../shell/frameSource";
 import ThemeSettings from "./ThemeSettings";
 import ServicesSettings from "./ServicesSettings";
+import TechneSettings from "./TechneSettings";
 import { appletsNow, subscribeApplets } from "../applet/useApplets";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { embedSubjectParts, isEmbedSubject } from "../applet/embeds";
@@ -490,6 +491,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
         <Group id="g-applets-own" title="Applets" quiet>
           <AppletSettings vaults={vaults} />
           <ServicesSettings />
+          <TechneSettings />
         </Group>
         {/* the sections the person's applets draw (BundleSections.tsx): last, so a frame that changes height moves
             nothing of Settings' own under a tap */}

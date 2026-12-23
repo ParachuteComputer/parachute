@@ -226,10 +226,24 @@ pub struct DpopKey {
 
 impl DpopKey {
     pub fn new() -> Result<Self, Refusal> {
+        Ok(Self::generate()?.0)
+    }
+
+    /// A new key and its private half as PKCS#8, for a caller that seals it to disk beside its token
+    /// (techne_oauth.rs: Techne's ordinary sign-in renews across restarts, so its key must outlive the process). The
+    /// program sign-in's keys (`new`) are never written anywhere.
+    pub fn generate() -> Result<(Self, Zeroizing<Vec<u8>>), Refusal> {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).map_err(|_| no("refused", "A key for Techne couldn't be made."))?;
+        let bytes = Zeroizing::new(pkcs8.as_ref().to_vec());
+        Ok((Self::from_pkcs8(&bytes)?, bytes))
+    }
+
+    /// The key again from its sealed PKCS#8 (techne_oauth.rs).
+    pub fn from_pkcs8(pkcs8: &[u8]) -> Result<Self, Refusal> {
         let rng = SystemRandom::new();
         let fail = || no("refused", "A key for Techne couldn't be made.");
-        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).map_err(|_| fail())?;
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).map_err(|_| fail())?;
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8, &rng).map_err(|_| fail())?;
         // uncompressed: 0x04, x, y
         let p = pair.public_key().as_ref();
         if p.len() != 65 || p[0] != 4 {
