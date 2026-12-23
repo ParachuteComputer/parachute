@@ -669,8 +669,11 @@ impl Broker {
     /// `redirect`: where the page sends the person back, [`REDIRECT_URI`] or this device's loopback listener. `press`: the
     /// web side's name for this attempt ([`Broker::oauth_stop`]).
     pub async fn oauth_begin(&self, press: &str, subject: &str, service: &Value, hubs: &[String], redirect: &str) -> Result<(String, Url), Refusal> {
-        if subject.is_empty() || subject.len() > 512 || press.is_empty() || press.len() > 64 {
+        if subject.is_empty() || subject.len() > 512 {
             return Err(no("bad_service", "which applet"));
+        }
+        if press.is_empty() || press.len() > 64 {
+            return Err(no("bad_service", "which sign-in"));
         }
         let s = parse_service(service)?;
         let slot = slot_of(subject, &s)?;

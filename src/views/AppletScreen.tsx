@@ -359,10 +359,9 @@ export default function AppletScreen() {
   // an `oauth2` service with no sign-in that holds (SignInStep.tsx, services/oauth.ts), or one no browser tab can keep
   // (each by its id, the first shown, so one waiting for the browser stays up)
   const [signIns, setSignIns] = useState<{ ids: readonly string[]; here: boolean }>({ ids: [], here: true });
-  // the ones put away with Not now: not offered again by this run's next request
+  // the ones put away with Not now: not offered again until the applet is opened again, or reloaded by the person
   const signInLater = useRef(new Set<string>());
-  // the run a sign-in starts is no reopening: what was put away stays put away
-  const signedInNow = useRef(false);
+  useEffect(() => { if (kept.shown) signInLater.current.clear(); }, [kept.shown]);
   const [frameRun, setFrameRun] = useState(0);
   // the run that stopped as it loaded or drew (its frame's report, applet/report.ts), of the code that ran then
   const [crash, setCrash] = useState<(FrameReport & { hash: string | null }) | null>(null);
@@ -972,8 +971,6 @@ export default function AppletScreen() {
     const services = entry.services;
     // an applet that no longer names any server keeps no sign-in (with one, services.rs `open` drops the others)
     if (!services.length) { if (!official) void nativeNow().then((n) => n?.oauthForget(subject, [])).then((left) => { if (left?.length) toast(notConfirmed(left), { error: true }); }, () => {}); return; }
-    if (!signedInNow.current) signInLater.current.clear();
-    signedInNow.current = false;
     brokerRef.current = { session: s, broker: nativeNow().then((native) => {
       if (!native) {
         servicesWhy.current = "its servers need the Parachute app on a device, which holds your key and your sign-ins";
@@ -1673,7 +1670,7 @@ export default function AppletScreen() {
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {crash && crash.hash === keys.html && <CrashLine name={name} report={crash} copied={crashCopied}
       onCopy={() => void copyCrash(name, crash).then((ok) => { if (crashRef.current !== crash) return; setCrashCopied(ok); if (!ok) toast("It couldn't be copied here.", { error: true }); })}
-      onReload={tap(() => { setCrash(null); setCrashCopied(false); setFrameRun((n) => n + 1); })}
+      onReload={tap(() => { signInLater.current.clear(); setCrash(null); setCrashCopied(false); setFrameRun((n) => n + 1); })}
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
@@ -1682,7 +1679,7 @@ export default function AppletScreen() {
     {signInService && subject && <SignInStep key={signInService.id} to={signInHost(signInService)}
       says={<>{name} reaches {hostWords(signInService)} as you. You sign in on {oauthWords(signInService).page}, in your browser. {name} never sees your password or the sign-in.</>}
       waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={signIns.here ? undefined : OPEN_THE_APP}
-      onSignIn={async () => { await signInTo(subject, signInService); signInAsked(signInService.id); signedInNow.current = true; setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
+      onSignIn={async () => { await signInTo(subject, signInService); signInAsked(signInService.id); setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
       onClose={() => { signInLater.current.add(signInService.id); signInAsked(signInService.id); }} />}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
