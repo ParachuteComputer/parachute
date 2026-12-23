@@ -1,7 +1,7 @@
 // The outbox's sender talks to a vault's hub through the same fetch every client of that vault sends on
 // (vault/client.ts: the record door, the current token, the read copies told of a write), and reads the answers
 // itself: the status and the hub's own words (`error_type: "id_conflict"`), which surface-client's errors don't keep.
-import { clientFor, hubFetchFor, lastRefreshFailure, refreshOnce, versionsOf } from "../client";
+import { clientFor, hubFetchFor, lastRefreshFailure, refreshOnce, senderClientFor, versionsOf } from "../client";
 import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
 import { bareName, extensionFor, mediaType } from "../../applet/files";
@@ -27,6 +27,13 @@ export function accountOf(rec: Pick<VaultRecord, "accessToken">): string | null 
 
 /** What a write to a vault this device only reads is answered with here, before it is sent (as the hub would). */
 const READS_ONLY: HubAnswer = { status: 403, body: { error_type: "insufficient_scope", message: "this device only reads this vault" } };
+
+/** What a failed call of surface-client's says: a refusal's own body as the hub sent it, else the error's words. */
+const bodyOf = (e: unknown): unknown => {
+  const raw = statusOf(e) === 403 ? (e as { body?: unknown }).body : null;
+  if (typeof raw === "string") { try { const b: unknown = JSON.parse(raw); if (b && typeof b === "object") return b; } catch { /* not JSON */ } }
+  return { message: e instanceof Error ? e.message : String(e) };
+};
 
 const retryAfter = (res: Response): number | null => {
   const h = res.headers.get("retry-after");
@@ -55,10 +62,10 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     create: (b) => call("POST", "/notes", b),
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
-    versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
+    versions: async (id) => (await versionsOf(rec, id, undefined, senderClientFor(rec)))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
     attach: async (id, bytes, type, transcribe = false, diarize, meta, uploaded, stored) => {
       if (!canWrite(rec.key)) return READS_ONLY;
-      const c = clientFor(rec);
+      const c = senderClientFor(rec);
       // the device's own disk refusing to keep the path is no answer of the hub's: it breaks the lane, as any put does
       let kept: { error: unknown } | null = null;
       try {
@@ -93,15 +100,15 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
       } catch (e) {
         if (kept) throw (kept as { error: unknown }).error;
         const status = statusOf(e);
-        return { status, body: { message: e instanceof Error ? e.message : String(e) } };
+        return { status, body: bodyOf(e) };
       }
     },
     attachments: async (id) => {
       try {
-        const l = await clientFor(rec).listAttachments(id);
+        const l = await senderClientFor(rec).listAttachments(id);
         return { status: 200, body: Array.isArray(l) ? l.map((a) => ({ path: (a as { path?: unknown }).path })) : [] };
       } catch (e) {
-        return { status: statusOf(e), body: { message: e instanceof Error ? e.message : String(e) } };
+        return { status: statusOf(e), body: bodyOf(e) };
       }
     },
     attachRecording: async (id, blob, item) => {
@@ -112,14 +119,14 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
       if (!from) {
         // gone from the device: let go once it was sent whole (the app stopped before the send was marked done), so
         // the note holding its sound already says it went
-        const l = await clientFor(rec).listAttachments(id).catch(() => null);
+        const l = await senderClientFor(rec).listAttachments(id).catch(() => null);
         if (Array.isArray(l) && l.some((a) => /^audio\//.test(String((a as { mimeType?: unknown; mime_type?: unknown }).mimeType ?? (a as { mime_type?: unknown }).mime_type ?? "")))) return { status: 200, body: null };
         return { status: 410, body: { message: "recording not on this device" } };
       }
       // (one sent as a stitched file that has more parts since, recovered late, is sent again)
       if (from.rec.sent?.done && from.rec.sent.note === id && from.rec.sent.vault === rec.key && (from.rec.sent.of ?? from.rec.parts) >= from.rec.parts) return { status: 200, body: { parts: from.rec.parts } };
       if (sendingNow.has(from.rec.id)) return { status: 429, retryAfter: 5, body: { message: "recording is already sending" } };
-      const c = clientFor(rec);
+      const c = senderClientFor(rec);
       sendingNow.add(from.rec.id);
       let lastErr: unknown = null;
       const track = <T,>(p: Promise<T>): Promise<T> => p.catch((e: unknown) => { lastErr = e; throw e; });
@@ -137,14 +144,14 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
       };
       try {
         const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false, ...(blob.diarize !== undefined ? { diarize: blob.diarize } : {}) }, from.part, io, from.keep, { whole: from.whole, wholeOnly: () => track(vaultLongAudio(base, () => c.vaultInfo(false))) });
-        if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
+        if (sent.done && !sent.single && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(clientFor(rec), id));
         return { status: 201, body: { parts: sent.parts.length } };
       } catch (e) {
         // (the hub's own answer when a step to it gave up; else what failed here, such as a part read on the device:
         // an answer passed over before, like a 413 for the stitched file, isn't its cause)
         const cause = e instanceof UploadError ? lastErr ?? e : e;
         const status = statusOf(cause) || ((cause as { name?: string })?.name === "VaultNotFoundError" ? 404 : 0);
-        return { status, body: { message: cause instanceof Error ? cause.message : String(cause) } };
+        return { status, body: bodyOf(cause) };
       } finally {
         sendingNow.delete(from.rec.id);
       }

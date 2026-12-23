@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { Link } from "react-router";
 import { deviceOutbox } from "../vault/outbox/store";
 import { discard, discardVault, fileOf, outboxSender, saveAsPlainNote, unsentFor } from "../vault/outbox";
-import { going, needsYou, type OutboxItem } from "../vault/outbox/types";
+import { accountOf } from "../vault/outbox/hub";
+import { going, holdsVault, needsYou, type OutboxItem } from "../vault/outbox/types";
 import { isHousekeepingPath } from "../applet/tiers";
 import { findVault, listVaults, type VaultRecord } from "../vault/store";
 import { firstWords, folderOf, noteHref } from "../vault/notes";
@@ -102,10 +103,10 @@ export function OutboxLine({ stacked = false }: { stacked?: boolean }) {
 }
 
 /** The sheet's first line, true to what is in it (T-700 R2): what waits by itself goes when the vault can be reached;
- *  what a vault refused (a sign-in that reads only, or was refused: 401/403) goes only once the person signs in again
- *  with write, and what it refused for good, or that changed meanwhile, only once they say what to do. */
+ *  what waits for a sign-in that ended (401) goes only once the person signs in again with write, and what the vault
+ *  refused (a 403 included: its own line says why), or that changed meanwhile, only once they say what to do. */
 export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly OutboxItem[]): string {
-  const signIn = needs.some((i) => i.state === "needs-sign-in"), choose = needs.some((i) => i.state !== "needs-sign-in");
+  const signIn = needs.some(holdsVault), choose = needs.some((i) => !holdsVault(i));
   if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
   const parts = [
     ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
@@ -115,6 +116,12 @@ export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly Out
   const said = parts.join("; ");
   return `Kept on this device. ${said[0]!.toUpperCase()}${said.slice(1)}.`;
 }
+
+/** Whether an item waits for one that needs the person (named in its `after`, or earlier on the same record), as the
+ *  sender holds it (flusher.ts free); `items` in order. */
+const behindOne = (i: OutboxItem, items: readonly OutboxItem[]) =>
+  items.slice(0, items.indexOf(i)).some((e) => e.record === i.record && e.vault.key === i.vault.key && needsYou(e) && e.state !== "conflict")
+  || !!i.after?.some((id) => items.some((e) => e.id === id && needsYou(e) && e.state !== "conflict"));
 
 /** Waiting to send: what waits, what needs the person, what went this week. */
 export function OutboxSheet({ onClose }: { onClose: () => void }) {
@@ -142,7 +149,7 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
               {waiting.map((i) => (
                 <li key={i.id}>
                   <strong>{nameOf(i)}</strong>
-                  <span className="quiet"> · {whereOf(i)} · written {when.short(Date.parse(i.madeAt))}{i.last ? ` · ${i.last}` : ""}</span>
+                  <span className="quiet"> · {whereOf(i)} · written {when.short(Date.parse(i.madeAt))}{behindOne(i, items) ? " · goes after one that needs you" : i.last ? ` · ${i.last}` : ""}</span>
                 </li>
               ))}
             </ul>
@@ -184,8 +191,9 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
       <p className="small">{item.last}</p>
       <div className="outbox-acts">
         {item.state === "needs-sign-in" && rec && <button type="button" className="quiet-button" onClick={signIn}>Sign in to {item.vault.name}</button>}
-        {/* (refused, not signed out: it may be allowed again under the same sign-in) */}
-        {item.state === "needs-sign-in" && item.refused && rec && <button type="button" className="quiet-button" onClick={() => void outboxSender().signedIn(item.vault.key, item.vault.account)}>Try again</button>}
+        {/* (refused, not signed out: it may be allowed again under the same sign-in, if it was written under that one) */}
+        {item.state === "needs-sign-in" && item.refused && rec && (!item.vault.account || !accountOf(rec) || accountOf(rec) === item.vault.account)
+          && <button type="button" className="quiet-button" onClick={() => void outboxSender().signedIn(item.vault.key, accountOf(rec))}>Try again</button>}
         {item.state === "conflict" && item.copy && rec && (
           <>
             <Link className="quiet-button" to={compareHref(item.vault.key, item.id)} onClick={onClose}>Compare</Link>

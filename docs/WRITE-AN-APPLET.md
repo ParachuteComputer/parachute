@@ -573,7 +573,7 @@ sends it when the vault can be reached, in the order it was written, once.
 ```tsx
 const { id } = await vault.queue({ path: `Journal/${when.path(Date.now())}`, body: words });  // a new record
 await vault.queue({ id, body: words + "\nAnd then rain." });                                 // a change to it
-const queued = useQueued();   // [{ id, record, kind, path, state, madeAt, last, recording?, copy? }]
+const queued = useQueued();   // [{ id, record, kind, path, state, refused?, madeAt, last, recording?, copy? }]
 ```
 
 - **Judged now, kept, then answered.** A queued write is held to the same card as a direct one (its folders, the types
@@ -585,8 +585,10 @@ const queued = useQueued();   // [{ id, record, kind, path, state, madeAt, last,
   fields, yours is laid on theirs; if its words changed too, yours is saved beside it as `<name> (offline copy MM-DD
   HH-MM)` and theirs is left alone; if it was removed, yours is saved as a new note in its folder.
 - **What the vault refuses** (a 400 or 422) waits for the person in the app's *Waiting to send* sheet, with what the vault
-  said, and so does what waits on it (`after`); nothing else is held by it. A sign-in that ran out waits for the person
-  to sign in again: nothing is dropped.
+  said, and so does what waits on it (`after`); nothing else is held by it. What this sign-in
+  may not write (a 403) waits there the same way, as `needs-sign-in` with `refused: true`, and goes once the person
+  signs in again or taps Try again. `needs-sign-in` without `refused` is a sign-in that ran out, and holds everything for that vault
+  until they sign in again. Nothing is dropped.
 - **Files and recordings** go behind what they go onto:
   - `vault.attach(id, source, opts?)` with bytes or a picked file, while the vault can't be reached, keeps the file on
     the device (25 MB at most: a bigger one fails with *Too large to queue offline*) and sends it once it can, onto a

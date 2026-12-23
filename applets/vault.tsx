@@ -1340,11 +1340,11 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
       || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(m);
   };
   const vqQueue = (vaults as unknown as { queue?: (k: string, rec: Record<string, unknown>) => Promise<{ id: string; path: string | null; waiting: true; state?: string }> }).queue;
-  const queuedBanner = (items: readonly { state: string }[]) => {
+  const queuedBanner = (items: readonly { state: string; refused?: true }[]) => {
     const waiting = items.filter((i) => i.state === "waiting" || i.state === "sending");
     const needs = items.filter((i) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected");
-    const signIn = needs.some((i) => i.state === "needs-sign-in");
-    const choose = needs.some((i) => i.state !== "needs-sign-in");
+    const signIn = needs.some((i) => i.state === "needs-sign-in" && !i.refused);
+    const choose = needs.some((i) => i.state !== "needs-sign-in" || i.refused);
     if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
     const parts = [
       ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
@@ -1850,7 +1850,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const ago = when.ago(r.updatedAt);
   const readHead = [whereClean, ago ? `changed ${ago}` : "", r.changedBy ? honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who : ""].filter(Boolean).join(" · ");
   const say = deleted ? "This note was deleted elsewhere."
-    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
+    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.refused ? "Needs you" : pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`

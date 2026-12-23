@@ -653,6 +653,7 @@ export default function Capture() {
   const waitingMeta = (q: Queued) => {
     const folder = q.path && q.path.includes("/") ? q.path.slice(0, q.path.lastIndexOf("/")) : "";
     const status = q.state === "sending" ? "Sending…"
+      : q.refused ? (q.last || "Couldn't be sent")
       : q.state === "needs-sign-in" ? "Sign in again to send"
       : q.state === "rejected" ? (q.last || "Couldn't be sent")
       : attachedRecords.has(q.record) ? "Audio waiting to send"
@@ -736,9 +737,9 @@ export default function Capture() {
               ? (justQueued.length ? queuedNotice(justQueued) : just.said)
               : just.recordingWaiting && justQueued.length
                 ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
-                    justQueued.some((q) => q.state === "needs-sign-in")
+                    heldForSignIn(justQueued)
                       ? "goes once you sign in again with write access."
-                      : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
+                      : justQueued.some((q) => q.refused || q.state === "rejected" || q.state === "conflict")
                         ? "goes only once you choose what to do with it."
                         : "goes to your vault when it can be reached."
                   }`

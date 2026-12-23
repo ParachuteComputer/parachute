@@ -20,7 +20,7 @@ import { fieldChanges, fieldInputs, fieldLabel, fieldProblem, isUploadField, typ
 import { bodyRev } from "../vault/bodyRev";
 import { queueWrite } from "../vault/outbox";
 import { deviceOutbox, inOrder } from "../vault/outbox/store";
-import { going, needsYou, unsent, type OutboxBlob, type OutboxItem } from "../vault/outbox/types";
+import { going, holdsVault, needsYou, unsent, type OutboxBlob, type OutboxItem } from "../vault/outbox/types";
 import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, newDraftKey, newDraftKeys, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 import { bytesOf, strippedFile } from "../applet/stripExif";
@@ -824,7 +824,7 @@ export default function NoteEdit() {
           if (!active.length && !(queuedId && !queuedNewItem)) return null;
           const waiting = active.filter(going);
           const needs = active.filter(needsYou);
-          const lead = needs.some((i) => i.state === "needs-sign-in")
+          const lead = needs.some(holdsVault)
             ? "Sign in again"
             : needs.length
               ? "Needs you"

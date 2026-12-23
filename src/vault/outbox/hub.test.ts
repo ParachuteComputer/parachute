@@ -13,6 +13,7 @@ const mockClient = vi.fn<() => VaultClient>();
 const refreshing = vi.hoisted(() => ({ token: "fresh" as string | null, failure: null as "refused" | "unreachable" | null, refreshToken: "r" as string | undefined }));
 vi.mock("../client", () => ({
   clientFor: () => mockClient(),
+  senderClientFor: () => mockClient(),
   hubFetchFor: () => fetch,
   refreshOnce: async () => refreshing.token,
   lastRefreshFailure: () => refreshing.failure,
