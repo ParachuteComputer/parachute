@@ -1,6 +1,8 @@
 // A write the hub doesn't allow (403), through the app's own client and sign-in store: only the network is stood in for.
 // Sent once, never on a loop of its own (a refresh made for a 403 would bring a new token, which sends what waited).
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setRecorderBackend } from "../../shell/recorder";
+import type { RecorderBackend } from "../../shell/recorder/types";
 import { findVault, saveVault } from "../store";
 import { startOutbox, stopOutbox } from "./index";
 import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } from "./store";
@@ -78,4 +80,21 @@ it("a file is uploaded with the sign-in's token of now, on the first request as 
   saveVault({ ...findVault("kitchen")!, accessToken: "t-renewed" });
   expect((await attach()).status).toBe(201);
   expect(sent).toEqual(["Bearer t0", "Bearer t-renewed"]);
+});
+
+it("a recording gone from the device is given up only on the vault's own answer: an expired sign-in or no answer is passed on", async () => {
+  const { hubFor } = await import("./hub");
+  setRecorderBackend({ list: async () => [] } as unknown as RecorderBackend);
+  let answer: () => Response = () => Response.json({}, { status: 401 });
+  vi.stubGlobal("fetch", vi.fn(async () => answer()));
+  const send = async () => (await hubFor(findVault("kitchen")!).attachRecording!("n1", { recording: "r1gone" }, { subject: { kind: "applet", subject: "s" } } as OutboxItem)).status;
+  try {
+    expect(await send()).toBe(401);
+    answer = () => { throw new TypeError("Failed to fetch"); };
+    expect(await send()).toBe(0);
+    answer = () => Response.json([{ id: "a", path: "x.ogg", mimeType: "audio/ogg" }]);
+    expect(await send()).toBe(200);
+    answer = () => Response.json([]);
+    expect(await send()).toBe(410);
+  } finally { setRecorderBackend(null); }
 });

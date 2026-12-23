@@ -312,8 +312,8 @@ export default function NoteEdit() {
   // queued outbox items for this note (waiting / needs-sign-in / rejected edit indicator & conflict copy notice)
   const pendingChange = !isNew && rec && id
     // (one that needs the person first: what was written after it waits behind it)
-    ? ((mine) => mine.find(needsYou) ?? mine.find((i) => i.kind === "change") ?? null)(
-        [...outboxItems].reverse().filter((i) => i.vault.key === rec.key && (i.kind === "change" || (i.kind === "create" && needsYou(i))) && i.record === id && unsent(i) && i.state !== "conflict"))
+    ? ((mine) => { const last = mine.map((i) => i.kind).lastIndexOf("change"); return last < 0 ? null : mine.slice(0, last).find(needsYou) ?? mine[last]!; })(
+        outboxItems.filter((i) => i.vault.key === rec.key && i.record === id && unsent(i) && i.state !== "conflict"))
     : null;
   const queuedNewItem = isNew && queuedId
     ? outboxItems.find((i) => i.id === queuedId) ?? null
@@ -832,7 +832,7 @@ export default function NoteEdit() {
               ? "Needs you"
               : "Waiting to send";
           // (refused for a reason of its own: said, as the choices are in the Waiting to send sheet)
-          const why = needs.find((i) => i.refused === "this-one")?.last;
+          const why = needs.find((i) => i.refused === "this-one" || i.state === "rejected")?.last;
           return <p className="quiet small" role="status">{lead} · {why ? `Kept on this device. ${why}` : outboxHeader(waiting, needs)}</p>;
         })()}
         {restored && (

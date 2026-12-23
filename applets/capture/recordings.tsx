@@ -53,9 +53,10 @@ export const recordingPath = (r: { name: string; started: number }) => {
 };
 /** Truthful queued-item wording matching shell `outboxHeader` (T-700 R3 P2-4): never claims the vault is unreachable
  *  when an item is held for a sign-in with write or needs the person's choice. */
-export function queuedNotice(items: readonly { state: string; refused?: string }[]): string {
-  const waiting = items.filter((i) => i.state === "waiting" || i.state === "sending");
+export function queuedNotice(items: readonly { state: string; refused?: string; record?: string }[]): string {
   const needs = items.filter((i) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected");
+  // (one on the same note as one that needs the person waits with it)
+  const waiting = items.filter((i) => (i.state === "waiting" || i.state === "sending") && !(i.record && needs.some((n) => n.record === i.record && n.state !== "conflict")));
   // (one the vault refused for its own reasons may need more than a sign-in: its own line says why)
   const signIn = heldForSignIn(needs);
   const choose = needs.some((i) => i.state !== "needs-sign-in" || i.refused === "this-one");
