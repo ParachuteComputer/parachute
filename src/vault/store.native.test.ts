@@ -201,6 +201,11 @@ describe("signing out", () => {
     saveVault(rec("home", "b", B));
     await tokensKept();
     expect(pendingClears()).toHaveLength(1);
+    // signing out of B's leaves A's listed
+    await signOutVault(findVault("home")!);
+    expect(pendingClears().map((p) => p.origin)).toEqual([HUB]);
+    saveVault(rec("home", "b", B));
+    await tokensKept();
     await retryClearVault("home");
     expect(Object.keys(keyStore.kept)).toEqual([`${B} home`]);
     expect(pendingClears()).toEqual([]);

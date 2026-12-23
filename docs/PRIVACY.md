@@ -49,7 +49,8 @@ outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals 
 into Android's backup or a device-to-device transfer. On Android, uninstalling the app removes it. On a Mac, moving the app to the Bin
 leaves it behind: also delete the folder `~/Library/Application Support/computer.parachute.app` and, in Keychain
 Access, the items named `computer.parachute.app`. On Linux too: delete `~/.local/share/computer.parachute.app`, and clear
-the keyring with `secret-tool clear service computer.parachute.app`.
+the keyring with `secret-tool clear service computer.parachute.app`. Those items hold your key too: copy your recovery
+key first.
 
 ## Permissions
 

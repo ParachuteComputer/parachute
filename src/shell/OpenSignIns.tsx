@@ -12,10 +12,11 @@ export function OpenSignIns({ children }: { children: ReactNode }) {
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let on = true;
-    const slow = setTimeout(() => { if (on) setAt("slow"); }, SLOW_MS);
+    const slow = setTimeout(() => { if (on) setAt((s) => (s === "reading" ? "slow" : s)); }, SLOW_MS);
     openTokens().then(() => { if (on) setAt("open"); }, (e: unknown) => {
       console.warn("the key store couldn't be read", e);
-      if (on) setAt("failed");
+      // (the person may have opened the app without them meanwhile: it stays open)
+      if (on) setAt((s) => (s === "open" ? s : "failed"));
     }).finally(() => clearTimeout(slow));
     return () => { on = false; clearTimeout(slow); };
   }, [tries]);

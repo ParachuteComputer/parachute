@@ -30,6 +30,17 @@ it("draws the app only once the sign-ins are read, and says what it waits for wh
   await screen.findByText("token: a");
 });
 
+it("keeps the app open once the person opened it without them, when the key store then refuses", async () => {
+  let refuse = (_: unknown) => {};
+  answer = () => new Promise((_, no) => { refuse = no; });
+  render(<OpenSignIns><App /></OpenSignIns>);
+  fireEvent.click(await screen.findByRole("button", { name: "Open without them" }, { timeout: 5000 }));
+  refuse("locked");
+  await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 20));
+  screen.getByText("token: none");
+});
+
 it("says a key store that can't be opened, tries again, or opens without the sign-ins", async () => {
   answer = () => Promise.reject("locked");
   render(<OpenSignIns><App /></OpenSignIns>);
