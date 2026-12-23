@@ -67,7 +67,7 @@ describe("what looks like a key is replaced", () => {
     for (const before of ["> ", "    ", " ".repeat(12)]) expect(checkKeys(cut.split("\n").map((l) => before + l).join("\n")).text).toBe(before + REMOVED);
     expect(checkKeys(`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n${fill(9)}= is mine`).text).toBe(`${REMOVED} is mine`);
     expect(checkKeys(`-----BEGIN PRIVATE KEY-----\\r\\n${fill(64)}\\r\\n${fill(9)}=`).text).toBe(REMOVED);
-    for (const next of ["3 kids live with me", "2026 was good", "and/or tea"]) expect(checkKeys(`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n${next}`).text).toBe(`${REMOVED}\n${next}`);
+    for (const next of ["3 kids live with me", "2026 was good", "and/or tea", "name=Bob"]) expect(checkKeys(`-----BEGIN PRIVATE KEY-----\n${fill(64)}\n${next}`).text).toBe(`${REMOVED}\n${next}`);
   });
 
   it.each(["AWS Secret Access Key: ", "**AWS Secret Access Key:** ", "SecretAccessKey: ", "aws_secret_key=", `"secret_access_key": "`])("an AWS secret after %j", (label) => {

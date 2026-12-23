@@ -48,7 +48,7 @@ const BLOCK_LINE = /(?:\\[nr]|[\s>]){0,64}[A-Za-z0-9+/=]{20,}/y;
  *  and alone on its line
  *  unless it ends in the padding (`=`) only a key has. */
 const BLOCK_HEADERS = /(?:(?:\\[nr]|[\s>]){1,64}[A-Za-z-]{3,20}: [^\n\\]{1,100}){1,5}/y;
-const BLOCK_LAST = /(?:(?:\\r)?\\n|\r?\n)[ \t>]{0,64}(?:[A-Za-z0-9+/]{1,19}={1,2}|(?=[A-Za-z+/]{0,19}[\d+/])[A-Za-z0-9+/]{1,19}(?=[ \t]{0,8}(?:[\r\n\\"'`]|$)))/y;
+const BLOCK_LAST = /(?:(?:\\r)?\\n|\r?\n)[ \t>]{0,64}(?:[A-Za-z0-9+/]{1,19}={1,2}(?![\w+/=-])|(?=[A-Za-z+/]{0,19}[\d+/])[A-Za-z0-9+/]{1,19}(?=[ \t]{0,8}(?:[\r\n\\"'`]|$)))/y;
 /** Where `re` ends when it matches at `at`; else -1. */
 const past = (re: RegExp, text: string, at: number) => { re.lastIndex = at; return re.test(text) ? re.lastIndex : -1; };
 
