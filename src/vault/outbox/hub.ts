@@ -28,10 +28,10 @@ export function accountOf(rec: Pick<VaultRecord, "accessToken">): string | null 
 /** What a write to a vault this device only reads is answered with here, before it is sent (as the hub would). */
 const READS_ONLY: HubAnswer = { status: 403, body: { error_type: "insufficient_scope", message: "this device only reads this vault" } };
 
-/** What a failed call of surface-client's says: a refusal's own body as the hub sent it, else the error's words. */
+/** What a failed call of surface-client's says: a refusal's own body as the hub sent it (null when it gave no reason),
+ *  else the error's words. */
 const bodyOf = (e: unknown): unknown => {
-  const raw = statusOf(e) === 403 ? (e as { body?: unknown }).body : null;
-  if (typeof raw === "string") { try { const b: unknown = JSON.parse(raw); if (b && typeof b === "object") return b; } catch { /* not JSON */ } }
+  if (statusOf(e) === 403) { try { return JSON.parse(String((e as { body?: unknown }).body)); } catch { return null; } }
   return { message: e instanceof Error ? e.message : String(e) };
 };
 
@@ -62,7 +62,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     create: (b) => call("POST", "/notes", b),
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
-    versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
+    versions: async (id) => (await versionsOf(rec, id, undefined, senderClientFor(rec)))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
     attach: async (id, bytes, type, transcribe = false, diarize, meta, uploaded, stored) => {
       if (!canWrite(rec.key)) return READS_ONLY;
       const c = senderClientFor(rec);

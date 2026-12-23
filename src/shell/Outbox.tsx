@@ -11,6 +11,7 @@ import { going, needsYou, wantsSignIn, type OutboxItem } from "../vault/outbox/t
 import { isHousekeepingPath } from "../applet/tiers";
 import { findVault, listVaults, type VaultRecord } from "../vault/store";
 import { firstWords, folderOf, noteHref } from "../vault/notes";
+import { canWrite } from "../vault/writeAsk";
 import { askVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
 import { saveFileOut } from "./device";
@@ -200,7 +201,7 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
       <div className="outbox-acts">
         {item.state === "needs-sign-in" && rec && <button type="button" className="quiet-button" onClick={signIn}>Sign in to {item.vault.name}</button>}
         {/* (refused, not signed out: it may be allowed again under the same sign-in, if it was written under that one) */}
-        {item.state === "needs-sign-in" && item.refused && rec && (!item.vault.account || !accountOf(rec) || accountOf(rec) === item.vault.account)
+        {item.state === "needs-sign-in" && item.refused && rec && canWrite(rec.key) && (!item.vault.account || !accountOf(rec) || accountOf(rec) === item.vault.account)
           && <button type="button" className="quiet-button" onClick={() => void outboxSender().signedIn(item.vault.key, accountOf(rec))}>Try again</button>}
         {item.state === "conflict" && item.copy && rec && (
           <>

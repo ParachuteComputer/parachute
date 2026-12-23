@@ -52,3 +52,13 @@ it("a file whose link is refused is sent once and kept, in plain words; a new to
   saveVault({ ...findVault("kitchen")!, accessToken: "t-signed-in", refreshToken: "r-signed-in" });
   await vi.waitFor(() => expect([a, b].map((i) => store.get(i.id)?.state)).toEqual(["done", "done"]));
 });
+
+it("a look at a note's versions refused (403) renews nothing: a new token would send again what was refused", async () => {
+  const { hubFor } = await import("./hub");
+  vi.stubGlobal("fetch", vi.fn(async (u: unknown) => {
+    if (String(u).includes("/oauth/token")) { refreshes++; return Response.json({ access_token: "t9", refresh_token: "r9" }); }
+    return Response.json({ error: "Forbidden", error_type: "tag_scope_violation", message: "no" }, { status: 403 });
+  }));
+  expect(await hubFor(findVault("kitchen")!).versions("n1").catch(() => null)).toBeNull();
+  expect(refreshes).toBe(0);
+});

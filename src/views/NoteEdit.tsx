@@ -311,7 +311,9 @@ export default function NoteEdit() {
 
   // queued outbox items for this note (waiting / needs-sign-in / rejected edit indicator & conflict copy notice)
   const pendingChange = !isNew && rec && id
-    ? [...outboxItems].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && unsent(i) && i.state !== "conflict") ?? null
+    // (one that needs the person first: what was written after it waits behind it)
+    ? ((mine) => mine.find(needsYou) ?? mine.find((i) => i.kind === "change") ?? null)(
+        [...outboxItems].reverse().filter((i) => i.vault.key === rec.key && (i.kind === "change" || (i.kind === "create" && needsYou(i))) && i.record === id && unsent(i) && i.state !== "conflict"))
     : null;
   const queuedNewItem = isNew && queuedId
     ? outboxItems.find((i) => i.id === queuedId) ?? null

@@ -1357,6 +1357,8 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const pendingChange = id
     ? [...queued].reverse().find((q) => q.record === id && (q.kind === "change" || q.kind === "create") && (q.state === "waiting" || q.state === "sending" || q.state === "needs-sign-in")) ?? null
     : null;
+  /** What its line says: one that needs the person first, as what was written after it waits behind it. */
+  const pendingSaid = pendingChange && (queued.find((q) => q.record === id && q.kind !== "attach" && q.state === "needs-sign-in") ?? pendingChange);
   const conflictItem = id
     ? queued.find((q) => q.state === "conflict" && q.copy?.of === id && q.copy?.id) ?? null
     : null;
@@ -1393,7 +1395,9 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
         shownRef.current = n; rRef.current = n; return n;
       });
       const heldForSignIn = queuedRow?.state === "needs-sign-in" || queued.some((q) => q.state === "needs-sign-in" && q.refused !== "this-one");
-      toast(queuedBanner(heldForSignIn ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
+      // (behind one of this note's the vault refused: it waits with that one)
+      const behind = queued.some((q) => q.record === r.id && q.refused === "this-one");
+      toast(queuedBanner(heldForSignIn ? [{ state: "needs-sign-in" }] : behind ? [{ state: "needs-sign-in", refused: "this-one" }] : [{ state: "waiting" }]));
       return rRef.current;
     };
     try {
@@ -1850,7 +1854,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const ago = when.ago(r.updatedAt);
   const readHead = [whereClean, ago ? `changed ${ago}` : "", r.changedBy ? honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who : ""].filter(Boolean).join(" · ");
   const say = deleted ? "This note was deleted elsewhere."
-    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingChange ? (pendingChange.refused === "this-one" ? "Needs you" : pendingChange.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
+    : editing === null ? (isNew ? `A new note in ${v.name}` : pendingSaid ? (pendingSaid.refused === "this-one" ? "Needs you" : pendingSaid.state === "needs-sign-in" ? "Sign in again" : "Waiting to send") : readHead)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
@@ -1956,8 +1960,8 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
           Your offline edit was saved as a copy, because this note changed meanwhile.
         </Said>
       )}
-      {editing === null && pendingChange && (
-        <p className="note-meta">{pendingChange.refused === "this-one" && pendingChange.last ? `Kept on this device. ${pendingChange.last}` : queuedBanner([pendingChange])}</p>
+      {editing === null && pendingSaid && (
+        <p className="note-meta">{pendingSaid.refused === "this-one" && pendingSaid.last ? `Kept on this device. ${pendingSaid.last}` : queuedBanner([pendingSaid])}</p>
       )}
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
