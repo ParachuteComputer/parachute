@@ -144,11 +144,13 @@ test("a browser tab says to open the app, and signs in nowhere", async ({ page }
 
 test("two servers: each sign-in is offered in turn, and Not now on one leaves the other", async ({ page }) => {
   test.setTimeout(90_000);
-  const two = `import { useEffect } from "react";
+  const two = `import { useEffect, useState } from "react";
 import { Page, services } from "parachute";
 export default function Both() {
-  useEffect(() => { for (const id of ["one", "two"]) void services.fetch(id, "x").catch(() => {}); }, []);
-  return <Page title="Both">Here</Page>;
+  const [n, setN] = useState("");
+  // both answered: which of them are signed in
+  useEffect(() => { void Promise.all(["one", "two"].map((id) => services.fetch(id, "x").then(() => id, () => ""))).then((a) => setN(a.join(""))); }, []);
+  return <Page title="Both">Here {n}</Page>;
 }
 `;
   const service = (id: string, port: number) => ({ id, kind: "http", url: `http://127.0.0.1:${port}/api/`, auth: "oauth2", methods: ["GET"], oauth: { issuer: `http://127.0.0.1:${port}`, scope: ["read"] } });
@@ -163,8 +165,16 @@ export default function Both() {
     await expect(step(9)).toBeVisible({ timeout: 20_000 });
     await expect(step(19)).toHaveCount(0);
     await step(9).getByRole("button", { name: "Not now" }).click();
-    await expect(step(19)).toBeVisible();
-    await step(19).getByRole("button", { name: "Not now" }).click();
+    // signed in to the other, the applet starts again, and the one put away stays away
+    await step(19).getByRole("button", { name: /^Sign in to/ }).click();
+    await page.waitForFunction(() => "__parachuteE2EReturn" in window);
+    await page.route("http://127.0.0.1:19/**", (r) => r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ access_token: "t-two-secret", token_type: "Bearer" }) }));
+    await page.evaluate(async () => {
+      const w = window as unknown as { __parachuteE2ESignIn: { state: string; issuer: string }; __parachuteE2EReturn(u: string): Promise<unknown> };
+      await w.__parachuteE2EReturn(`computer.parachute:/oauth/callback?state=${w.__parachuteE2ESignIn.state}&code=c&iss=${encodeURIComponent(w.__parachuteE2ESignIn.issuer)}`);
+    });
+    await expect(step(19)).toHaveCount(0);
+    await expect(frame(page).getByText("Here two")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("region", { name: /^Sign in to/ })).toHaveCount(0);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {}); }
 });

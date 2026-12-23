@@ -669,7 +669,7 @@ impl Broker {
     /// `redirect`: where the page sends the person back, [`REDIRECT_URI`] or this device's loopback listener. `press`: the
     /// web side's name for this attempt ([`Broker::oauth_stop`]).
     pub async fn oauth_begin(&self, press: &str, subject: &str, service: &Value, hubs: &[String], redirect: &str) -> Result<(String, Url), Refusal> {
-        if subject.is_empty() || subject.len() > 512 {
+        if subject.is_empty() || subject.len() > 512 || press.is_empty() || press.len() > 64 {
             return Err(no("bad_service", "which applet"));
         }
         let s = parse_service(service)?;
@@ -844,7 +844,7 @@ impl Broker {
             }
             Ok(None) => {
                 self.oauth_end(&held).await;
-                Err(no("cancelled", "You signed out while this sign-in was finishing, so it wasn't kept."))
+                Err(no("cancelled", "This sign-in was stopped as it was finishing, so it wasn't kept."))
             }
             Err(e) => {
                 self.oauth_end(&held).await;
