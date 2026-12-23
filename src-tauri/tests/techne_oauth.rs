@@ -522,3 +522,20 @@ async fn sign_out_deletes_here_even_when_techne_doesnt_answer() {
     let e = app.call("applet-1", &t.xrpc(), &t.decl(&[READ]), "POST", "com.atproto.server.deleteAccount", Some(b"{}".to_vec())).await.unwrap_err();
     assert_eq!(e.code, "out_of_scope");
 }
+
+/// The live documents, read-only (no sign-in, nothing sent but GETs): Techne's PDS and issuer metadata and Parachute's
+/// client file for techne.computer, through the same code a sign-in runs. `cargo test --test techne_oauth -- --ignored`.
+#[tokio::test]
+#[ignore = "reaches pds.techne.town and parachute.computer"]
+async fn live_metadata_passes_the_checks_a_sign_in_runs() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let app = TechneOauth::new(std::env::temp_dir().join("techne-oauth-live"), &SECRET).unwrap();
+    let aud = "did:web:techne.computer%23atproto_appview";
+    let decl = |scope: String| json!({ "client": "https://parachute.computer/techne/client-metadata.json", "scope": scope, "proxy": "did:web:techne.computer#atproto_appview" });
+    let want = want_of("https://pds.techne.town/xrpc/", &[decl("atproto".into()), decl(format!("atproto rpc:{READ}?aud={aud}")), decl(format!("atproto rpc:{FOLLOW}?aud={aud}"))]).unwrap();
+    let s = app.discover(&want.pds).await.unwrap();
+    assert_eq!(s.issuer, "https://pds.techne.town");
+    assert_eq!(s.authorize.as_str(), "https://auth.pds.techne.town/oauth/authorize");
+    app.check_client(&want).await.unwrap();
+    eprintln!("live: issuer {} authorize {} par {} revoke {:?}", s.issuer, s.authorize, s.par, s.revoke.map(|u| u.to_string()));
+}

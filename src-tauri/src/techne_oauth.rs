@@ -554,6 +554,11 @@ impl TechneOauth {
         read_server(&issuer, pds, &self.get_json(&at(&issuer, "oauth-authorization-server")?).await?)
     }
 
+    /// Parachute's client metadata, read where its id says, checked for this sign-in.
+    pub async fn check_client(&self, want: &Want) -> Result<(), Refusal> {
+        read_client(&want.client, &want.scope, &self.get_json(&Url::parse(&want.client).map_err(|_| no("bad_client", "client"))?).await?)
+    }
+
     /// Start a sign-in: checked metadata, a pushed request (PAR) with PKCE and a new DPoP key, and the address of
     /// Techne's own page to open in the system browser. Returns the `state` and that address.
     pub async fn begin(&self, subject: &str, want: &Want) -> Result<(String, Url), Refusal> {
@@ -561,7 +566,7 @@ impl TechneOauth {
             return Err(no("bad_service", "which applet"));
         }
         let server = self.discover(&want.pds).await?;
-        read_client(&want.client, &want.scope, &self.get_json(&Url::parse(&want.client).map_err(|_| no("bad_client", "client"))?).await?)?;
+        self.check_client(want).await?;
         let (dpop, pkcs8) = DpopKey::generate()?;
         let verifier = Zeroizing::new(b64u(&random::<32>()?));
         let challenge = b64u(&sha(verifier.as_bytes()));
