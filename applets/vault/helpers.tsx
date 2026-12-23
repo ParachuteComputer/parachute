@@ -196,13 +196,13 @@ export function refName(r: { target: string; label: string | null }): string {
 }
 /** A value that is one `[[…]]` link, or a list of nothing else (schema 35 reads every link value so). */
 export const allLinks = (v: unknown) => { const xs = Array.isArray(v) ? v : [v]; return xs.length > 0 && xs.every((x) => parseRef(x)?.bracketed === true); };
-/** A relationship as a person reads it: a link in the words is a mention; a field's name with its underscores spaced. */
 /** A link out as a person reads it: a web address without its scheme (and `www.`), an email address without `mailto:`,
  *  anything else (matrix:, mid:, file:…) as written. */
 export const hrefWords = (href: string) => {
   const web = /^https?:\/\/(?:www\.)?(.+?)\/?$/i.exec(href);
-  return web ? web[1] : /^mailto:/i.test(href) ? href.slice(7) : href;
+  return web ? web[1] : /^mailto:/i.test(href) ? href.slice(7).split("?")[0] || href : href;
 };
+/** A relationship as a person reads it: a link in the words is a mention; a field's name with its underscores spaced. */
 export const relWord = (rel: string) => (rel === "wikilink" ? "mention" : rel.replace(/[_-]+/g, " ").trim() || "link");
 /** A link's identity for a list's key (D14, A1): its way, relationship, how it was written, its record and its words, so
  *  two relationships to one record (an author also mentioned) are two rows. */

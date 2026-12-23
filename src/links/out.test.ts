@@ -2,6 +2,7 @@
 // page, and nothing else.
 import { describe, expect, it } from "vitest";
 import { matrixTo, openableOut } from "./out";
+import { linkOk } from "../applet/files";
 
 describe("openableOut", () => {
   it.each([
@@ -18,8 +19,15 @@ describe("openableOut", () => {
     "file:///etc/passwd", "FILE:///C:/Windows/win.ini", "javascript:alert(1)", " javascript:alert(1)", "data:text/html,<script>alert(1)</script>",
     "vbscript:msgbox(1)", "mid:abc@example.com", "cid:part1@example.com", "smb://host/share", "ms-settings:privacy", "ms-officecmd:x",
     "https://example.com/a b", "https://example.com/\nx", "https://example.com/\tx", "https://exa\u007fmple.com", "", "matrix:r/bad alias:example.org",
-    "matrix:", "tel:+15555550100", "//example.com/a",
+    "matrix:", "tel:+15555550100", "//example.com/a", "http:example.org", "https://", "https://exa\u202emple.com", "https://example.com/\u200b",
+    "matrix:constructor/a:example.org", "matrix:__proto__/a:example.org", "matrix:toString/a:example.org", "matrix:r/a\u202e:example.org",
   ])("opens nothing for %j", (raw) => expect(openableOut(raw)).toBeNull());
+});
+
+// the shell opens only what applet/files.ts linkOk passes: a link out drawn as a link is one a tap opens
+it("a web address opens here exactly when the shell would open it", () => {
+  for (const u of ["https://example.com/a", "http://example.com", "mailto:a@example.com", "http:example.org", "https://", "https:///x", "https://exa\u202emple.com",
+    "https://example.com/\u200b", "https://a b", "mailto:", "HTTPS://EXAMPLE.COM", "https://[::1]/", "https://user:pw@example.com/"]) expect(openableOut(u) !== null, u).toBe(linkOk(u));
 });
 
 describe("matrixTo", () => {

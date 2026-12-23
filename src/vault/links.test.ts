@@ -124,6 +124,10 @@ describe("linksOf: include_links in each shape", () => {
     expect(l.unresolved).toEqual([]);
     expect(l.rows.map((r) => r.id)).toEqual(["b"]);
     expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 3, more: false, shown: 3 }, { dir: "out", relationship: "cites", count: 1, more: false, shown: 1 }]);
+    // the same link out said twice is one row (its count with it); a blank label is no label
+    const twice = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 2, items: [{ href: "https://x.example", label: " " }, { href: "https://x.example", label: "again" }] }], in: [] } }, "v35")!;
+    expect(twice.external).toEqual([{ relationship: "wikilink", via: "body", href: "https://x.example" }]);
+    expect(twice.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 1, more: false, shown: 1 }]);
     // on a list page, each on its own
     const page = linksOf({ id: "a", links: { out: [{ href: "mailto:a@example.com", relationship: "contact", via: "field" }, { id: "b", path: "B", relationship: "contact", via: "field" }], in: [] } }, "v35")!;
     expect(page.external).toEqual([{ relationship: "contact", via: "field", href: "mailto:a@example.com" }]);

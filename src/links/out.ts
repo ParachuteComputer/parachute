@@ -6,10 +6,21 @@
 // turned into its https://matrix.to/#/… page: a raw `matrix:` never reaches the system. Anything else (`mid:`, `file:`,
 // `javascript:`, `data:`, `smb:`, a malformed `matrix:`) opens nothing: it is drawn as its words.
 
-const WEB = /^(https?:|mailto:)/i;
 /** No control character, space or DEL anywhere (a smuggled newline or tab is no address). */
-const CLEAN = /^[^\u0000- \u007f]+$/;
+const CLEAN = /^[^\u0000-\u0020\u007f]+$/;
+/** Nothing invisible either (a bidi override, a zero-width space): applet/contract.ts `hasHidden`'s set. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\u2028\u2029]/u;
 const MAX = 2000;
+
+/** An http, https or mailto address the shell will open: the same rule as applet/files.ts `linkOk` (out.test.ts holds
+ *  the two to the same answers), so a link drawn is one a tap opens. */
+function webOk(url: string): boolean {
+  if (!/^(https?:\/\/|mailto:)/i.test(url)) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "mailto:" || ((u.protocol === "http:" || u.protocol === "https:") && !!u.hostname);
+  } catch { return false; }
+}
 
 /** A server name: a DNS name or IPv4 address, or an IPv6 literal, with an optional port. */
 const SERVER = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$/;
@@ -29,12 +40,12 @@ function idOk(id: string, local: RegExp, serverOptional: boolean): boolean {
 /** A Matrix URI's matrix.to page, or null when it isn't a canonical one. The identifiers are percent-encoded whole
  *  (sigil included), as the spec writes matrix.to links; only `via` servers are kept from the query. */
 export function matrixTo(raw: string): string | null {
-  if (typeof raw !== "string" || raw.length > MAX || !CLEAN.test(raw) || raw.includes("..") || raw.includes("#")) return null;
+  if (typeof raw !== "string" || raw.length > MAX || !CLEAN.test(raw) || HIDDEN.test(raw) || raw.includes("..") || raw.includes("#")) return null;
   const m = /^matrix:([^?]*)(?:\?(.*))?$/i.exec(raw);
   if (!m) return null;
   const parts = m[1].split("/");
   const kind = parts[0] as keyof typeof SIGIL;
-  if (!(kind in SIGIL) || (parts.length !== 2 && parts.length !== 4)) return null;
+  if (!Object.hasOwn(SIGIL, kind) || (parts.length !== 2 && parts.length !== 4)) return null;
   const id = decode(parts[1]);
   if (!id || !idOk(id, kind === "roomid" ? OPAQUE : LOCAL, kind === "roomid")) return null;
   let path = encodeURIComponent(`${SIGIL[kind]}${id}`);
@@ -57,8 +68,8 @@ export function matrixTo(raw: string): string | null {
 
 /** What a tap on a link out opens, or null when it opens nothing (drawn as its words). */
 export function openableOut(raw: string): string | null {
-  if (typeof raw !== "string" || !raw || raw.length > MAX || !CLEAN.test(raw)) return null;
-  if (WEB.test(raw)) return raw;
+  if (typeof raw !== "string" || !raw || raw.length > MAX || !CLEAN.test(raw) || HIDDEN.test(raw)) return null;
+  if (webOk(raw)) return raw;
   if (/^matrix:/i.test(raw)) return matrixTo(raw);
   return null;
 }

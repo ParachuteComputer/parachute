@@ -1948,7 +1948,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
                   <div className="note-links-col">
                     <List label="Links to" rows={[...out.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), go: true, onPress: () => open(l.id) })),
                       ...unresolved.map((u) => ({ key: linkKey({ dir: "out", ...u }), title: u.written, meta: `${relWord(u.relationship)} · no record by this name` })),
-                      // a link out (T-1527): the kit's Link opens https, mailto and matrix: (as matrix.to); mid:, file: and
+                      // a link out (T-1527): the kit's Link opens http, https, mailto and matrix: (as matrix.to); mid:, file: and
                       // the rest are their plain words, never a link
                       ...external.map((x) => ({ key: `ext|${x.relationship}|${x.via ?? ""}|${x.href}`, title: <Link to={x.href}>{x.label ?? hrefWords(x.href)}</Link>,
                         meta: [relWord(x.relationship), x.label ? hrefWords(x.href) : ""].filter(Boolean).join(" · ") }))]} />

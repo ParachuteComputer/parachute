@@ -153,8 +153,10 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
         // a link out (`href`, no record): shown by its words, whichever its scheme (only some open, links/out.ts)
         const href = typeof it.id === "string" && it.id ? undefined : strOf(it.href);
         if (href) {
-          if (dir === "out") {
-            out.external.push({ relationship, href, ...(via ? { via } : {}), ...(strOf(it.label) ? { label: it.label as string } : {}),
+          // one link out said twice under one relationship and way is one (as a link by its words is)
+          if (dir === "out" && !out.external.some((x) => x.relationship === relationship && x.via === via && x.href === href)) {
+            const label = strOf(it.label)?.trim();
+            out.external.push({ relationship, href, ...(via ? { via } : {}), ...(label ? { label } : {}),
               ...(plain(it.metadata) && Object.keys(it.metadata).length ? { metadata: it.metadata } : {}) });
             group.shown++;
           } else group.count--;
