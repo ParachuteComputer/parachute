@@ -57,7 +57,7 @@ draws no HTML from a vault or a hub (everything such is drawn inside a sealed fr
 | `/` | The home: Vault, opening on the vault's notes (the starting layout, which everyone gets until they choose another) |
 | `/?add=<a vault's address>` | Signs in for that vault alone, one ask on the hub, and opens it; held already, just opens it. An address that isn't one of the host's vaults does nothing |
 | `/?add=<…>&redirect=/new` | The same, then a new note, ready to type in |
-| `/?add=<…>&redirect=/import` | The same, then the vault's types and tables, where **Import from Notion** is |
+| `/?add=<…>&redirect=/import` | The same, then the vault's types and tables, where **From ChatGPT or Claude** and **Import from Notion** are |
 | `/connect` | Connect an AI (Settings → Your AI) |
 | `/v/<vault>/n/<id>` | A note |
 | `/v/<vault>/a/<applet's record id>` | An applet: its card the first time, then one **Open** tap |

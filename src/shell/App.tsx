@@ -24,6 +24,7 @@ import { KeptFrame } from "./FrameArea";
 import KeyStart from "../key/KeyStart";
 import OfficialRoute from "../views/OfficialRoute";
 import NewVault from "../views/NewVault";
+import StartNow from "../views/StartNow";
 import Parts from "../views/Parts";
 import NoteEdit from "../views/NoteEdit";
 import ConflictCompare from "../views/ConflictCompare";
@@ -294,8 +295,8 @@ function useStart(): boolean {
 
 /** The addresses the bar is at the foot of: the frame's, an applet's, Settings. */
 const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || /^\/settings\/[a-z-]+$/.test(path) || path === "/add" || path === "/accept" || path === "/vaults/new" || path === "/parts" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
-/** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
-const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit|compare\/[^/]+)$/.test(path);
+/** The app's own editor (a new note, a note's words, what another AI wrote about you): a shell screen, so the frame never writes (docs/SIMPLE.md). */
+const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|start-now|n\/[^/]+\/edit|compare\/[^/]+)$/.test(path);
 
 /** The person's copy of Vault, when Make it mine put it in the home screen's place: the bar names no home screen, and
  *  the home applet is that copy, in the home vault. Any other home applet is opened by a start only (shell/start.ts). */
@@ -363,6 +364,7 @@ function ShellRoutes() {
         <Route path="/journal" element={<OfficialRoute key="journal" which="vault" />} />
         <Route path="/vault" element={<OfficialRoute key={`vault${location.search}`} which="vault" />} />
         <Route path="/v/:vault/new" element={<NoteEdit key={location.key} />} />
+        <Route path="/v/:vault/start-now" element={<StartNow />} />
         <Route path="/v/:vault/n/:id/edit" element={<NoteEdit key={location.key} />} />
         <Route path="/v/:vault/compare/:itemId" element={<ConflictCompare key={location.key} />} />
         <Route path="/open-link" element={<OpenLink />} />
