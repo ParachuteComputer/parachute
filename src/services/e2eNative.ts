@@ -102,7 +102,7 @@ export function e2eNative(secretHex: string): Native {
   const tokenKey = (subject: string, s: Service) => `${subject}\u0000${s.id}\u0000${s.url}`;
   // an `oauth2` service (oauth2.rs, whose rules have their own tests: src-tauri/tests/oauth2.rs): the stand-in issuer's
   // token, kept as the tokens are. The test plays the person's browser: it reads __parachuteE2ESignIn, and hands the
-  // return link to __parachuteE2EReturn, as the device's links would.
+  // return link to __parachuteE2EReturn (src/links/LinksIn.tsx), as the device's links would.
   const oauthPart = (subject: string) => `oauth\u0000${subject}\u0000`;
   const oauthKey = (subject: string, s: Service) => `${oauthPart(subject)}${s.kind === "http" ? JSON.stringify([s.id, s.url, s.methods, s.oauth]) : ""}`;
   const flows = new Map<string, { press: string; subject: string; service: Service }>();
@@ -214,9 +214,8 @@ export function e2eNative(secretHex: string): Native {
     async oauthBegin(press, subject, service) {
       const state = crypto.randomUUID();
       flows.set(state, { press, subject, service });
-      const w = window as unknown as { __parachuteE2ESignIn?: { state: string; issuer: string }; __parachuteE2EReturn?: (url: string) => Promise<unknown> };
+      const w = window as unknown as { __parachuteE2ESignIn?: { state: string; issuer: string } };
       w.__parachuteE2ESignIn = { state, issuer: issuerOf(service) };
-      w.__parachuteE2EReturn = async (url) => (await import("./oauth")).takeOauthReturn(url);
       return state;
     },
     async oauthFinish(url) {

@@ -167,7 +167,7 @@ export default function Both() {
     await step(9).getByRole("button", { name: "Not now" }).click();
     // signed in to the other, the applet starts again, and the one put away stays away
     await step(19).getByRole("button", { name: /^Sign in to/ }).click();
-    await page.waitForFunction(() => "__parachuteE2EReturn" in window);
+    await page.waitForFunction(() => "__parachuteE2ESignIn" in window);
     await page.route("http://127.0.0.1:19/**", (r) => r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ access_token: "t-two-secret", token_type: "Bearer" }) }));
     await page.evaluate(async () => {
       const w = window as unknown as { __parachuteE2ESignIn: { state: string; issuer: string }; __parachuteE2EReturn(u: string): Promise<unknown> };

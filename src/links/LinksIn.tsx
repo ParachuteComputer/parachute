@@ -79,6 +79,8 @@ export function LinksIn() {
   // would be lost
   const navRef = useRef(nav);
   navRef.current = nav;
+  // the browser tests' way to bring a sign-in's return back (services/e2eNative.ts); in no other build
+  useEffect(() => { if (import.meta.env.VITE_E2E_SIGNER) (window as unknown as { __parachuteE2EReturn: typeof takeOauthReturn }).__parachuteE2EReturn = takeOauthReturn; }, []);
   // an applet revoked anywhere is signed out of its servers
   useEffect(() => { if (inShell()) followRevokes(); }, []);
   useEffect(() => (inShell() ? listenForLinks((path) => navRef.current(path), undefined, sessionStorage, takeTechneReturn, (m) => toast(m, { error: true })) : undefined), []);
