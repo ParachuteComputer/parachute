@@ -301,6 +301,9 @@ pub(crate) mod store {
         Approval,
         /// The key the Parachute PIN's hash is keyed with (pin.rs): 64 hex characters.
         PinPepper,
+        /// The device's own secret that seals Techne's sign-ins (tokens and DPoP keys, techne_oauth.rs): 64 hex
+        /// characters, made here, never a Nostr key, never sent anywhere.
+        TechneSeal,
     }
 
     impl Which {
@@ -310,6 +313,7 @@ pub(crate) mod store {
                 Which::Everyday => "nostr_key",
                 Which::Approval => "approval_key",
                 Which::PinPepper => "pin_pepper",
+                Which::TechneSeal => "techne_seal",
             }
         }
         #[cfg(not(target_os = "android"))]
@@ -319,6 +323,7 @@ pub(crate) mod store {
                 Which::Everyday => desktop::ACCOUNT,
                 Which::Approval => desktop::APPROVAL_ACCOUNT,
                 Which::PinPepper => desktop::PIN_PEPPER_ACCOUNT,
+                Which::TechneSeal => desktop::TECHNE_SEAL_ACCOUNT,
             }
         }
     }
@@ -350,6 +355,8 @@ pub(crate) mod store {
         pub const APPROVAL_ACCOUNT: &str = "approval-key";
         #[cfg_attr(test, allow(dead_code))]
         pub const PIN_PEPPER_ACCOUNT: &str = "pin-pepper";
+        #[cfg_attr(test, allow(dead_code))]
+        pub const TECHNE_SEAL_ACCOUNT: &str = "techne-seal";
 
         fn entry(account: &str) -> Result<keyring::Entry, String> {
             keyring::Entry::new(SERVICE, account).map_err(|e| format!("This computer's keyring can't be used ({e})."))
@@ -434,6 +441,7 @@ pub(crate) mod store {
                 Which::Everyday => "everyday",
                 Which::Approval => "approval",
                 Which::PinPepper => "pin-pepper",
+                Which::TechneSeal => "techne-seal",
             }
         }
     }

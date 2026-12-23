@@ -1,0 +1,1055 @@
+//! Techne's ordinary sign-in (docs/design/TECHNE.md, "Signing in on Techne's own page"): the person signs in on
+//! Techne's own page in the system browser, with email, phone, passkey or key, and no Nostr key is needed on this
+//! device. Standard atproto OAuth for a public native client: Parachute's client metadata (already live, one file per
+//! Techne instance), PAR, PKCE (S256), DPoP (ES256), and the `iss` of the return checked against the issuer the PDS
+//! names. The program sign-in with the person's key (program.rs) stays as "Use your key instead".
+//!
+//! What is held here, never on the web side: the tokens and their DPoP key, sealed together on disk (AES-256-GCM) under
+//! a secret this device made for it (key.rs `Which::TechneSeal`, in the OS keyring or the Android Keystore; never a
+//! Nostr key). The web side declares which services it wants, as for the program sign-in (src/applet/techne.ts
+//! `techneServices`), and Rust checks each declaration (`program::parse`), the instance (Parachute's client id names
+//! its own PDS: `KNOWN`), and each call: who am I or a method the token's scope names, the circles picked
+//! (`program::circle_ok`), and a delete only of a post this applet made.
+//!
+//! One session per applet per instance (its slot): it starts with reading only, and the first write signs in once more
+//! with that write added, so Techne holds the line too. Renewal is single-flight per slot and the new tokens are written
+//! before they are used; a refresh token Techne refuses (reused, or ended) clears the slot, and the applet asks to sign
+//! in again. Sign out deletes the slot here first, then asks Techne to revoke it.
+//!
+//! Token sealing is its own here so this module stays apart from services.rs (T-1520 is changing it in parallel); once
+//! both land, `Seal` and services.rs's sealed tokens can share one helper.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use nostr::base64::engine::general_purpose::URL_SAFE_NO_PAD as B64U;
+use nostr::base64::Engine;
+use nostr::hashes::{sha256, Hash};
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::door::Refusal;
+use crate::program::{self, DpopKey, Program, CIRCLE_SPACE, WHO_AM_I};
+use crate::services::{origin_key, read_json, sha256_hex, write_json};
+
+/// Where Techne's page sends the person back: listed in Parachute's client metadata (both instances, read 12-22).
+pub const REDIRECT_URI: &str = "computer.parachute:/techne/callback";
+pub const CALLBACK_SCHEME: &str = "computer.parachute";
+pub const CALLBACK_PATH: &str = "/techne/callback";
+/// A sign-in's `state` lasts this long, once.
+pub const STATE_TTL: Duration = Duration::from_secs(600);
+const MAX_PENDING: usize = 16;
+const MAX_WORDS: usize = 32;
+const MAX_TOKEN: usize = 16 * 1024;
+/// A token this close to its end is renewed first.
+const MARGIN_SECS: u64 = 60;
+const SMALL: usize = 64 * 1024;
+const ANSWER_CAP: usize = 4 * 1024 * 1024;
+const STORE_FILE: &str = "techne-oauth.json";
+const POSTS_FILE: &str = "techne-oauth-posts.json";
+
+/// Parachute's client id for each Techne instance, and the PDS it signs in at: a sign-in for one never goes to another
+/// server, whatever the web side names. (A loopback stand-in, for building and tests, is its own PDS.)
+pub const KNOWN: [(&str, &str); 2] = [
+    ("https://parachute.computer/techne/client-metadata.json", "https://pds.techne.town"),
+    ("https://parachute.computer/techne/staging/client-metadata.json", "https://pds.beacon-staging.gitcoin.co"),
+];
+
+fn no(code: &'static str, message: impl Into<String>) -> Refusal {
+    Refusal { code, message: message.into() }
+}
+fn b64u(b: &[u8]) -> String {
+    B64U.encode(b)
+}
+fn sha(b: &[u8]) -> [u8; 32] {
+    sha256::Hash::hash(b).to_byte_array()
+}
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+fn random<const N: usize>() -> Result<[u8; N], Refusal> {
+    let mut b = [0u8; N];
+    SystemRandom::new().fill(&mut b).map_err(|_| no("refused", "This device couldn't make a random number."))?;
+    Ok(b)
+}
+fn loopback(u: &Url) -> bool {
+    matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+/// An endpoint a server names: https, or http to this device (a stand-in); no name, password or fragment.
+pub fn endpoint(v: &Value) -> Option<Url> {
+    let u = Url::parse(v.as_str()?).ok()?;
+    let ok = (u.scheme() == "https" || (u.scheme() == "http" && loopback(&u))) && u.host_str().is_some_and(|h| !h.is_empty()) && u.username().is_empty() && u.password().is_none() && u.fragment().is_none();
+    ok.then_some(u)
+}
+
+fn strings(v: &Value) -> Vec<&str> {
+    v.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+}
+
+// ── what is asked for ──
+
+/// One sign-in: the PDS (its origin, as the protected-resource metadata names it), Parachute's client id for it, the
+/// AppView (`proxy`) and the scope, the union of the services declared.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Want {
+    pub pds: String,
+    pub xrpc: String,
+    pub client: String,
+    pub proxy: String,
+    pub scope: String,
+}
+
+/// Is `client` Parachute's for this PDS? The two known instances, or a stand-in on this device that is its own PDS.
+pub fn instance_ok(client: &str, pds: &str) -> bool {
+    if KNOWN.iter().any(|(c, p)| *c == client && *p == pds) {
+        return true;
+    }
+    let (Ok(c), Ok(p)) = (Url::parse(client), Url::parse(pds)) else { return false };
+    loopback(&c) && loopback(&p) && origin_key(&c) == origin_key(&p) && c.scheme() == "http"
+}
+
+/// The sign-in for these declarations (each as `program::parse` checks it, on the PDS's `/xrpc/`): one client and one
+/// AppView, the scope words of them all, once each, `atproto` first.
+pub fn want_of(xrpc: &str, decls: &[Value]) -> Result<Want, Refusal> {
+    let bad = |m: String| no("bad_service", m);
+    let base = Url::parse(xrpc).map_err(|_| bad("the PDS's address".into()))?;
+    if decls.is_empty() || decls.len() > 8 {
+        return Err(bad("one to eight services".into()));
+    }
+    let mut words: Vec<String> = vec!["atproto".into()];
+    let (mut client, mut proxy) = (None::<String>, None::<String>);
+    for d in decls {
+        let p = program::parse(Some(d), &base).map_err(bad)?;
+        if client.get_or_insert_with(|| p.client.clone()) != &p.client || proxy.get_or_insert_with(|| p.proxy.clone()) != &p.proxy {
+            return Err(bad("one sign-in is for one app and one AppView".into()));
+        }
+        for w in p.scope.split(' ').skip(1) {
+            if !words.iter().any(|x| x == w) {
+                words.push(w.to_string());
+            }
+        }
+    }
+    if words.len() > MAX_WORDS {
+        return Err(bad("too many scope words".into()));
+    }
+    let (client, proxy) = (client.unwrap_or_default(), proxy.unwrap_or_default());
+    let pds = origin_key(&base);
+    if !instance_ok(&client, &pds) {
+        return Err(bad("that isn't Parachute's sign-in for that Techne".into()));
+    }
+    Ok(Want { pds, xrpc: base.as_str().to_string(), client, proxy, scope: words.join(" ") })
+}
+
+/// Does a granted scope cover this call: sign-in, the method's own `rpc:` word (who am I needs none), and every circle
+/// when the service reaches circles.
+pub fn covers(granted: &str, p: &Program, nsid: &str) -> bool {
+    let has = |w: &str| granted.split(' ').any(|x| x == w);
+    has("atproto") && (nsid == WHO_AM_I || has(&format!("rpc:{nsid}?aud={}", p.proxy.replace('#', "%23")))) && (p.circles.is_empty() || has(CIRCLE_SPACE))
+}
+
+// ── the servers' metadata, checked ──
+
+/// The authorization server, as its own metadata names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthServer {
+    pub issuer: String,
+    pub authorize: Url,
+    pub token: Url,
+    pub par: Url,
+    pub revoke: Option<Url>,
+}
+
+/// The PDS's protected-resource metadata: it names itself, and its one authorization server (the issuer).
+pub fn read_resource(pds: &str, v: &Value) -> Result<String, Refusal> {
+    let odd = |m: &str| no("bad_server", format!("Techne's server metadata: {m}"));
+    if v["resource"].as_str() != Some(pds) {
+        return Err(odd("it names another server"));
+    }
+    let issuer = strings(&v["authorization_servers"]).first().map(|s| s.to_string()).ok_or_else(|| odd("no authorization server"))?;
+    let u = endpoint(&Value::String(issuer.clone())).ok_or_else(|| odd("the issuer isn't https"))?;
+    if origin_key(&u) != issuer {
+        return Err(odd("the issuer isn't an origin"));
+    }
+    Ok(issuer)
+}
+
+/// The authorization server's metadata, for the issuer the PDS named: exactly that issuer, the return's `iss`, S256,
+/// ES256 DPoP, PAR, a public client allowed, and this PDS among the resources it serves. The token, PAR and revoke
+/// endpoints are on the issuer's own origin, so a token never goes anywhere else.
+pub fn read_server(issuer: &str, pds: &str, v: &Value) -> Result<AuthServer, Refusal> {
+    let odd = |m: &str| no("bad_server", format!("Techne's sign-in metadata: {m}"));
+    if v["issuer"].as_str() != Some(issuer) {
+        return Err(odd("the issuer doesn't match"));
+    }
+    let must = |field: &str, word: &str| strings(&v[field]).contains(&word);
+    if v["authorization_response_iss_parameter_supported"] != Value::Bool(true) {
+        return Err(odd("it doesn't name itself on the return (iss)"));
+    }
+    if !must("code_challenge_methods_supported", "S256") || !must("dpop_signing_alg_values_supported", "ES256") || !must("token_endpoint_auth_methods_supported", "none") || !must("response_types_supported", "code") {
+        return Err(odd("it doesn't offer S256, ES256 DPoP and a public client"));
+    }
+    if v["protected_resources"].is_array() && !must("protected_resources", pds) {
+        return Err(odd("it doesn't serve this server"));
+    }
+    let at = |f: &str| endpoint(&v[f]).ok_or_else(|| odd(&format!("{f} isn't https")));
+    let (authorize, token, par) = (at("authorization_endpoint")?, at("token_endpoint")?, at("pushed_authorization_request_endpoint")?);
+    let revoke = endpoint(&v["revocation_endpoint"]);
+    for u in [Some(&token), Some(&par), revoke.as_ref()].into_iter().flatten() {
+        if origin_key(u) != issuer {
+            return Err(odd("a token endpoint is on another server"));
+        }
+    }
+    Ok(AuthServer { issuer: issuer.to_string(), authorize, token, par, revoke })
+}
+
+/// Parachute's client metadata, as the live file is (read 12-22): this client id, our return link, a public native
+/// client with DPoP-bound tokens and renewal, and every word asked for listed.
+pub fn read_client(client: &str, scope: &str, v: &Value) -> Result<(), Refusal> {
+    let odd = |m: &str| no("bad_client", format!("Parachute's client metadata: {m}"));
+    if v["client_id"].as_str() != Some(client) {
+        return Err(odd("it names another client"));
+    }
+    if !strings(&v["redirect_uris"]).contains(&REDIRECT_URI) {
+        return Err(odd("it doesn't list the app's return link"));
+    }
+    if v["token_endpoint_auth_method"] != "none" || v["dpop_bound_access_tokens"] != Value::Bool(true) || !strings(&v["grant_types"]).contains(&"refresh_token") {
+        return Err(odd("it isn't a public client with DPoP and renewal"));
+    }
+    let listed: Vec<&str> = v["scope"].as_str().unwrap_or("").split(' ').collect();
+    if let Some(w) = scope.split(' ').find(|w| !listed.contains(w)) {
+        return Err(odd(&format!("it doesn't list {w}")));
+    }
+    Ok(())
+}
+
+// ── sealing ──
+
+/// Tokens and DPoP keys sealed under this device's own secret. The slot's key is the additional data, so a sealed
+/// session moved to another slot doesn't open.
+pub struct Seal(LessSafeKey);
+
+impl Seal {
+    pub fn new(secret: &[u8; 32]) -> Result<Self, Refusal> {
+        Ok(Seal(LessSafeKey::new(UnboundKey::new(&AES_256_GCM, secret).map_err(|_| no("storage", "The seal couldn't be made."))?)))
+    }
+    pub fn seal(&self, aad: &str, plain: &[u8]) -> Result<String, Refusal> {
+        let n = random::<NONCE_LEN>()?;
+        let mut buf = plain.to_vec();
+        self.0.seal_in_place_append_tag(Nonce::assume_unique_for_key(n), Aad::from(aad.as_bytes()), &mut buf).map_err(|_| no("storage", "It couldn't be sealed."))?;
+        let mut out = n.to_vec();
+        out.extend_from_slice(&buf);
+        buf.zeroize();
+        Ok(b64u(&out))
+    }
+    /// None for anything that doesn't open: changed, moved or made under another secret (fails closed).
+    pub fn open(&self, aad: &str, sealed: &str) -> Option<Zeroizing<Vec<u8>>> {
+        let raw = B64U.decode(sealed).ok()?;
+        if raw.len() < NONCE_LEN + 16 {
+            return None;
+        }
+        let n = Nonce::try_assume_unique_for_key(&raw[..NONCE_LEN]).ok()?;
+        let mut buf = Zeroizing::new(raw[NONCE_LEN..].to_vec());
+        let len = self.0.open_in_place(n, Aad::from(aad.as_bytes()), &mut buf).ok()?.len();
+        buf.truncate(len);
+        Some(buf)
+    }
+}
+
+/// One applet's session on one instance, as sealed.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    subject: String,
+    pds: String,
+    client: String,
+    issuer: String,
+    token_url: String,
+    revoke_url: Option<String>,
+    sub: String,
+    handle: Option<String>,
+    scope: String,
+    access: String,
+    refresh: Option<String>,
+    expires_at: u64,
+    /// the DPoP key's private half, PKCS#8, base64url
+    dpop: String,
+}
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.access.zeroize();
+        self.refresh.zeroize();
+        self.dpop.zeroize();
+    }
+}
+impl Kept {
+    fn key(&self) -> Result<DpopKey, Refusal> {
+        let raw = Zeroizing::new(B64U.decode(&self.dpop).map_err(|_| no("needs_sign_in", "Sign in to Techne again."))?);
+        DpopKey::from_pkcs8(&raw)
+    }
+}
+
+/// Where a session is kept: the applet, the PDS and the client.
+pub fn slot_of(subject: &str, pds: &str, client: &str) -> String {
+    sha256_hex(format!("{subject}\n{pds}\n{client}").as_bytes())
+}
+
+// ── the flow ──
+
+struct Pending {
+    subject: String,
+    want: Want,
+    server: AuthServer,
+    verifier: Zeroizing<String>,
+    dpop: Zeroizing<Vec<u8>>,
+    at: Instant,
+}
+
+/// Who signed in, and for what (never a token).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Signed {
+    pub subject: String,
+    pub sub: String,
+    pub handle: Option<String>,
+    pub scope: String,
+}
+
+/// A call's answer, as the techne module hands it to the applet.
+#[derive(Serialize, Debug)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Value,
+}
+
+/// How a sign-out went: nothing was held, or it was deleted here and Techne revoked it (or didn't answer: then the
+/// person can end it on their account page).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Revoked {
+    pub held: bool,
+    pub remote: bool,
+}
+
+struct Reply {
+    status: u16,
+    headers: reqwest::header::HeaderMap,
+    body: Vec<u8>,
+}
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+    fn error(&self) -> String {
+        self.json()["error"].as_str().unwrap_or("").chars().take(80).collect()
+    }
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    let mut s = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in pairs {
+        s.append_pair(k, v);
+    }
+    s.finish()
+}
+
+/// A token answer, checked: a DPoP token for a DID, with sign-in in its scope.
+struct Tokens {
+    access: Zeroizing<String>,
+    refresh: Option<Zeroizing<String>>,
+    sub: String,
+    scope: String,
+    expires_at: u64,
+}
+fn read_tokens(v: &Value) -> Result<Tokens, Refusal> {
+    let odd = || no("bad_server", "Techne's answer isn't a DPoP token.");
+    let tok = |f: &str| v[f].as_str().filter(|a| !a.is_empty() && a.len() <= MAX_TOKEN && a.bytes().all(|b| b.is_ascii_graphic())).map(|s| Zeroizing::new(s.to_string()));
+    let access = tok("access_token").ok_or_else(odd)?;
+    if !v["token_type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("DPoP")) {
+        return Err(odd());
+    }
+    let sub = v["sub"].as_str().filter(|s| s.starts_with("did:") && s.len() <= 256 && !s.contains(char::is_whitespace)).ok_or_else(odd)?.to_string();
+    let scope = v["scope"].as_str().filter(|s| s.split(' ').any(|w| w == "atproto") && s.len() <= 8192).ok_or_else(odd)?.to_string();
+    let secs = v["expires_in"].as_u64().unwrap_or(3600).clamp(60, 24 * 3600);
+    Ok(Tokens { access, refresh: tok("refresh_token"), sub, scope, expires_at: now_secs() + secs })
+}
+
+/// Techne's ordinary sign-in on this device.
+pub struct TechneOauth {
+    dir: PathBuf,
+    seal: Seal,
+    http: reqwest::Client,
+    pending: Mutex<HashMap<String, Pending>>,
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    nonces: Mutex<HashMap<String, String>>,
+    files: Mutex<()>,
+}
+
+impl TechneOauth {
+    pub fn new(dir: PathBuf, secret: &[u8; 32]) -> Result<Self, Refusal> {
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| no("storage", "The connection couldn't be made."))?;
+        Ok(TechneOauth { dir, seal: Seal::new(secret)?, http, pending: Mutex::default(), locks: Mutex::default(), nonces: Mutex::default(), files: Mutex::default() })
+    }
+
+    fn lock_of(&self, slot: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(slot.to_string()).or_default().clone()
+    }
+
+    // ── the sealed store ──
+
+    fn load(&self, slot: &str) -> Option<Kept> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let all: BTreeMap<String, String> = read_json(&self.dir.join(STORE_FILE));
+        let plain = self.seal.open(slot, all.get(slot)?)?;
+        serde_json::from_slice(&plain).ok()
+    }
+    /// Write whole (a temporary file, then renamed) before the tokens in it are used.
+    fn put(&self, slot: &str, k: Option<&Kept>) -> Result<(), Refusal> {
+        let sealed = match k {
+            Some(k) => Some(self.seal.seal(slot, &Zeroizing::new(serde_json::to_vec(k).map_err(|_| no("storage", "It couldn't be kept."))?))?),
+            None => None,
+        };
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.dir.join(STORE_FILE);
+        let mut all: BTreeMap<String, String> = read_json(&path);
+        match sealed {
+            Some(s) => all.insert(slot.to_string(), s),
+            None => all.remove(slot),
+        };
+        write_json(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be kept on this device."))
+    }
+    fn slots(&self) -> Vec<String> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        read_json::<BTreeMap<String, String>>(&self.dir.join(STORE_FILE)).into_keys().collect()
+    }
+
+    fn posts_key(subject: &str, sub: &str) -> String {
+        sha256_hex(format!("{subject}\n{sub}").as_bytes())
+    }
+    fn posts_of(&self, subject: &str, sub: &str) -> Vec<String> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        read_json::<BTreeMap<String, Vec<String>>>(&self.dir.join(POSTS_FILE)).remove(&Self::posts_key(subject, sub)).unwrap_or_default()
+    }
+    fn keep_post(&self, subject: &str, sub: &str, key: &str, made: bool) {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.dir.join(POSTS_FILE);
+        let mut all: BTreeMap<String, Vec<String>> = read_json(&path);
+        let list = all.entry(Self::posts_key(subject, sub)).or_default();
+        list.retain(|k| k != key);
+        if made {
+            list.push(key.to_string());
+            if list.len() > 2000 {
+                list.remove(0);
+            }
+        }
+        let _ = write_json(&path, &all);
+    }
+
+    // ── HTTP with DPoP ──
+
+    async fn read(r: reqwest::Response, cap: usize) -> Result<Reply, Refusal> {
+        let status = r.status().as_u16();
+        let headers = r.headers().clone();
+        if r.content_length().is_some_and(|n| n > cap as u64) {
+            return Err(no("too_large", "Techne's answer is too large."));
+        }
+        let mut r = r;
+        let mut body = Vec::new();
+        while let Some(c) = r.chunk().await.map_err(|_| no("unreachable", "Techne's answer broke off."))? {
+            if body.len() + c.len() > cap {
+                return Err(no("too_large", "Techne's answer is too large."));
+            }
+            body.extend_from_slice(&c);
+        }
+        Ok(Reply { status, headers, body })
+    }
+
+    async fn get_json(&self, url: &Url) -> Result<Value, Refusal> {
+        let r = self.http.get(url.clone()).header("accept", "application/json").send().await.map_err(|_| no("unreachable", "Techne didn't answer."))?;
+        let r = Self::read(r, SMALL).await?;
+        if r.status != 200 {
+            return Err(no("bad_server", format!("Techne answered {} for its metadata.", r.status)));
+        }
+        serde_json::from_slice(&r.body).map_err(|_| no("bad_server", "Techne's metadata isn't JSON."))
+    }
+
+    /// Send with a DPoP proof (and the token, when one goes), again once with a nonce the server moved to.
+    async fn send(&self, dpop: &DpopKey, method: &str, url: &Url, token: Option<&str>, headers: reqwest::header::HeaderMap, body: Option<(&str, Vec<u8>)>, cap: usize) -> Result<Reply, Refusal> {
+        let origin = origin_key(url);
+        let mut tried = false;
+        loop {
+            let nonce = self.nonces.lock().unwrap_or_else(|e| e.into_inner()).get(&origin).cloned();
+            let mut h = headers.clone();
+            h.insert("dpop", reqwest::header::HeaderValue::from_str(&dpop.proof(method, url, nonce.as_deref(), token)?).map_err(|_| no("refused", "proof"))?);
+            if let Some(t) = token {
+                let mut v = reqwest::header::HeaderValue::from_str(&format!("DPoP {t}")).map_err(|_| no("needs_sign_in", "The token kept isn't usable."))?;
+                v.set_sensitive(true);
+                h.insert(reqwest::header::AUTHORIZATION, v);
+            }
+            let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| no("out_of_scope", "method"))?;
+            let mut rb = self.http.request(m, url.clone()).headers(h);
+            if let Some((ct, b)) = &body {
+                rb = rb.header("content-type", *ct).body(b.clone());
+            }
+            let r = Self::read(rb.send().await.map_err(|_| no("unreachable", "Techne didn't answer."))?, cap).await?;
+            let fresh = r.headers.get("dpop-nonce").and_then(|v| v.to_str().ok()).filter(|n| !n.is_empty() && n.len() <= 512).map(str::to_string);
+            let moved = fresh.is_some() && fresh != nonce;
+            if let Some(f) = fresh {
+                self.nonces.lock().unwrap_or_else(|e| e.into_inner()).insert(origin.clone(), f);
+            }
+            let asks_nonce = (r.status == 400 && r.error() == "use_dpop_nonce")
+                || (r.status == 401 && r.headers.get("www-authenticate").and_then(|v| v.to_str().ok()).is_some_and(|w| w.contains("use_dpop_nonce")));
+            if asks_nonce && moved && !tried {
+                tried = true;
+                continue;
+            }
+            return Ok(r);
+        }
+    }
+
+    async fn post_form(&self, dpop: &DpopKey, url: &Url, pairs: &[(&str, &str)]) -> Result<Reply, Refusal> {
+        self.send(dpop, "POST", url, None, reqwest::header::HeaderMap::new(), Some(("application/x-www-form-urlencoded", form(pairs).into_bytes())), SMALL).await
+    }
+
+    /// The PDS's issuer and the issuer's metadata, both checked.
+    pub async fn discover(&self, pds: &str) -> Result<AuthServer, Refusal> {
+        let at = |base: &str, p: &str| Url::parse(&format!("{base}/.well-known/{p}")).map_err(|_| no("bad_server", "an address"));
+        let issuer = read_resource(pds, &self.get_json(&at(pds, "oauth-protected-resource")?).await?)?;
+        read_server(&issuer, pds, &self.get_json(&at(&issuer, "oauth-authorization-server")?).await?)
+    }
+
+    /// Start a sign-in: checked metadata, a pushed request (PAR) with PKCE and a new DPoP key, and the address of
+    /// Techne's own page to open in the system browser. Returns the `state` and that address.
+    pub async fn begin(&self, subject: &str, want: &Want) -> Result<(String, Url), Refusal> {
+        if subject.is_empty() || subject.len() > 512 {
+            return Err(no("bad_service", "which applet"));
+        }
+        let server = self.discover(&want.pds).await?;
+        read_client(&want.client, &want.scope, &self.get_json(&Url::parse(&want.client).map_err(|_| no("bad_client", "client"))?).await?)?;
+        let (dpop, pkcs8) = DpopKey::generate()?;
+        let verifier = Zeroizing::new(b64u(&random::<32>()?));
+        let challenge = b64u(&sha(verifier.as_bytes()));
+        let state = b64u(&random::<32>()?);
+        let r = self
+            .post_form(&dpop, &server.par, &[("client_id", &want.client), ("response_type", "code"), ("code_challenge", &challenge), ("code_challenge_method", "S256"), ("state", &state), ("redirect_uri", REDIRECT_URI), ("scope", &want.scope)])
+            .await?;
+        if r.status != 201 && r.status != 200 {
+            return Err(no("refused", format!("Techne didn't start the sign-in ({}{}).", r.status, if r.error().is_empty() { String::new() } else { format!(": {}", r.error()) })));
+        }
+        let uri = r.json()["request_uri"].as_str().filter(|u| u.starts_with("urn:ietf:params:oauth:request_uri:") && u.len() <= 512).map(str::to_string).ok_or_else(|| no("bad_server", "Techne's answer has no request_uri."))?;
+        let mut page = server.authorize.clone();
+        page.query_pairs_mut().append_pair("client_id", &want.client).append_pair("request_uri", &uri);
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.retain(|_, x| x.at.elapsed() < STATE_TTL);
+        while p.len() >= MAX_PENDING {
+            let Some(oldest) = p.iter().min_by_key(|(_, x)| x.at).map(|(k, _)| k.clone()) else { break };
+            p.remove(&oldest);
+        }
+        p.insert(state.clone(), Pending { subject: subject.to_string(), want: want.clone(), server, verifier, dpop: pkcs8, at: Instant::now() });
+        Ok((state, page))
+    }
+
+    /// Take the return (`computer.parachute:/techne/callback?…`): its `state` started here, once, within ten minutes;
+    /// its `iss` is the issuer asked; the code is traded with the verifier and the same DPoP key; and the account that
+    /// came back is one that PDS holds. Then the session is sealed. Returns the `state` (to tell the waiting sign-in)
+    /// with how it went.
+    pub async fn finish(&self, raw: &str) -> (Option<String>, Result<Signed, Refusal>) {
+        let parsed = match read_return(raw) {
+            Ok(r) => r,
+            Err(e) => return (None, Err(e)),
+        };
+        let state = parsed.state.clone();
+        // single use: taken out before anything else is checked
+        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&state);
+        let out = match pending {
+            None => Err(no("not_ours", "This sign-in wasn't started here, or it was used already. Start it again.")),
+            Some(p) if p.at.elapsed() >= STATE_TTL => Err(no("expired", "This sign-in took more than ten minutes. Start it again.")),
+            Some(p) => self.complete(p, parsed).await,
+        };
+        (Some(state), out)
+    }
+
+    async fn complete(&self, p: Pending, r: Return) -> Result<Signed, Refusal> {
+        if r.iss.as_deref() != Some(p.server.issuer.as_str()) {
+            return Err(no("wrong_issuer", "The return didn't come from the Techne this sign-in started at."));
+        }
+        if let Some(e) = r.error {
+            return Err(if e == "access_denied" { no("cancelled", "You didn't allow it on Techne's page.") } else { no("refused", format!("Techne didn't sign you in ({e}).")) });
+        }
+        let code = r.code.ok_or_else(|| no("bad_return", "The return has no code."))?;
+        let dpop = DpopKey::from_pkcs8(&p.dpop)?;
+        let w = &p.want;
+        let t = self.post_form(&dpop, &p.server.token, &[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", REDIRECT_URI), ("code_verifier", &p.verifier), ("client_id", &w.client)]).await?;
+        if t.status != 200 {
+            return Err(no("refused", format!("Techne didn't finish the sign-in ({}{}).", t.status, if t.error().is_empty() { String::new() } else { format!(": {}", t.error()) })));
+        }
+        let tokens = read_tokens(&t.json())?;
+        // the account is the PDS's own: it answers who am I for it, with this token
+        let who = Url::parse(&format!("{}{WHO_AM_I}", w.xrpc)).map_err(|_| no("bad_service", "address"))?;
+        let s = self.send(&dpop, "GET", &who, Some(&tokens.access), reqwest::header::HeaderMap::new(), None, SMALL).await?;
+        let sv = s.json();
+        if s.status != 200 || sv["did"].as_str() != Some(tokens.sub.as_str()) {
+            return Err(no("wrong_account", "The account that signed in isn't one this Techne holds."));
+        }
+        let handle = sv["handle"].as_str().filter(|h| h.len() <= 253).map(str::to_string);
+        let kept = Kept {
+            subject: p.subject.clone(),
+            pds: w.pds.clone(),
+            client: w.client.clone(),
+            issuer: p.server.issuer.clone(),
+            token_url: p.server.token.to_string(),
+            revoke_url: p.server.revoke.as_ref().map(Url::to_string),
+            sub: tokens.sub.clone(),
+            handle: handle.clone(),
+            scope: tokens.scope.clone(),
+            access: tokens.access.to_string(),
+            refresh: tokens.refresh.as_ref().map(|r| r.to_string()),
+            expires_at: tokens.expires_at,
+            dpop: b64u(&p.dpop),
+        };
+        let slot = slot_of(&p.subject, &w.pds, &w.client);
+        let lock = self.lock_of(&slot);
+        let _g = lock.lock().await;
+        self.put(&slot, Some(&kept))?;
+        Ok(Signed { subject: p.subject, sub: tokens.sub, handle, scope: tokens.scope })
+    }
+
+    /// For tests: every sign-in started here as if `by` had passed (the ten minutes can't be waited out in a test).
+    #[doc(hidden)]
+    pub fn age_pending(&self, by: Duration) {
+        for p in self.pending.lock().unwrap_or_else(|e| e.into_inner()).values_mut() {
+            if let Some(t) = p.at.checked_sub(by) {
+                p.at = t;
+            }
+        }
+    }
+
+    /// Who this applet is signed in as on this instance, and for what; None when it isn't (or what is kept doesn't open).
+    pub fn status(&self, subject: &str, want: &Want) -> Option<Signed> {
+        let k = self.load(&slot_of(subject, &want.pds, &want.client))?;
+        Some(Signed { subject: k.subject.clone(), sub: k.sub.clone(), handle: k.handle.clone(), scope: k.scope.clone() })
+    }
+
+    /// Renew under the slot's lock (held by the caller), written before it is used. A refresh token Techne refuses
+    /// clears the slot: sign in again.
+    async fn renew(&self, slot: &str, k: &Kept) -> Result<Kept, Refusal> {
+        let again = || no("needs_sign_in", "Techne asks you to sign in again.");
+        let Some(refresh) = k.refresh.as_deref() else {
+            self.put(slot, None)?;
+            return Err(again());
+        };
+        let dpop = k.key()?;
+        let token = Url::parse(&k.token_url).map_err(|_| again())?;
+        let r = self.post_form(&dpop, &token, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", &k.client)]).await?;
+        if r.status == 401 || (r.status == 400 && r.error() == "invalid_grant") {
+            // reused, ended or refused: never tried again with the same token
+            self.put(slot, None)?;
+            return Err(again());
+        }
+        if r.status != 200 {
+            return Err(no("unreachable", format!("Techne didn't renew the sign-in ({}).", r.status)));
+        }
+        let t = read_tokens(&r.json())?;
+        if t.sub != k.sub {
+            self.put(slot, None)?;
+            return Err(no("wrong_account", "Techne renewed the sign-in for another account. Sign in again."));
+        }
+        let fresh = Kept {
+            subject: k.subject.clone(),
+            pds: k.pds.clone(),
+            client: k.client.clone(),
+            issuer: k.issuer.clone(),
+            token_url: k.token_url.clone(),
+            revoke_url: k.revoke_url.clone(),
+            sub: k.sub.clone(),
+            handle: k.handle.clone(),
+            scope: t.scope.clone(),
+            access: t.access.to_string(),
+            refresh: t.refresh.as_ref().map(|r| r.to_string()).or_else(|| k.refresh.clone()),
+            expires_at: t.expires_at,
+            dpop: k.dpop.clone(),
+        };
+        self.put(slot, Some(&fresh))?;
+        Ok(fresh)
+    }
+
+    /// A live session for the slot: renewed first when it is about to end, or when `stale` is the access token a call
+    /// was just refused with (unless a call beside it renewed already). One renewal at a time per slot.
+    async fn live(&self, slot: &str, stale: Option<&str>) -> Result<Kept, Refusal> {
+        let lock = self.lock_of(slot);
+        let _g = lock.lock().await;
+        let k = self.load(slot).ok_or_else(|| no("needs_sign_in", "Sign in to Techne first."))?;
+        if stale.is_some_and(|s| s == k.access) || k.expires_at <= now_secs() + MARGIN_SECS {
+            return self.renew(slot, &k).await;
+        }
+        Ok(k)
+    }
+
+    /// One call to Techne for an applet, on the service the web side declared (as `techneServices` makes it).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn call(&self, subject: &str, xrpc: &str, decl: &Value, method: &str, path: &str, body: Option<Vec<u8>>) -> Result<Answer, Refusal> {
+        let scope = |m: String| no("out_of_scope", m);
+        if !matches!(method, "GET" | "POST") {
+            return Err(scope("Techne's methods are GET or POST".into()));
+        }
+        let want = want_of(xrpc, std::slice::from_ref(decl))?;
+        let base = Url::parse(&want.xrpc).map_err(|_| no("bad_service", "address"))?;
+        let p = program::parse(Some(decl), &base).map_err(|e| no("bad_service", e))?;
+        let url = crate::services::request_url(&want.xrpc, path)?;
+        let rel = url.path().strip_prefix(base.path()).ok_or_else(|| scope("outside the service".into()))?;
+        let (nsid, platform) = program::method_of(&p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this service is for")))?;
+        program::circle_ok(&p, &nsid, method, &url, body.as_deref()).map_err(scope)?;
+        let slot = slot_of(subject, &want.pds, &want.client);
+        let mut k = self.live(&slot, None).await?;
+        if !covers(&k.scope, &p, &nsid) {
+            return Err(no("needs_scope", "Sign in to Techne once more to let it do this."));
+        }
+        let deleting = if nsid == program::DELETE_POST {
+            let d = program::delete_key(body.as_deref()).ok_or_else(|| scope("a delete names its collective and rkey".into()))?;
+            if !self.posts_of(subject, &k.sub).contains(&d) {
+                return Err(scope("it may delete only a post it made itself".into()));
+            }
+            Some(d)
+        } else {
+            None
+        };
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("accept", reqwest::header::HeaderValue::from_static("application/json"));
+        if platform {
+            h.insert("atproto-proxy", reqwest::header::HeaderValue::from_str(&p.proxy).map_err(|_| no("bad_service", "proxy"))?);
+        }
+        let b = body.clone().map(|b| ("application/json", b));
+        let mut r = self.send(&k.key()?, method, &url, Some(&k.access), h.clone(), b.clone(), ANSWER_CAP).await?;
+        if r.status == 401 {
+            // the token stopped before its time (revoked, or the clock): renewed once, then the answer stands
+            let stale = k.access.clone();
+            k = self.live(&slot, Some(&stale)).await?;
+            r = self.send(&k.key()?, method, &url, Some(&k.access), h, b, ANSWER_CAP).await?;
+        }
+        if (200..300).contains(&r.status) {
+            if nsid == program::CREATE_POST {
+                if let Some(made) = program::created_key(body.as_deref(), &r.body) {
+                    self.keep_post(subject, &k.sub, &made, true);
+                }
+            } else if let Some(d) = deleting {
+                self.keep_post(subject, &k.sub, &d, false);
+            }
+        }
+        Ok(Answer { status: r.status, body: r.json() })
+    }
+
+    /// Sign this applet out: deleted here first, then Techne is asked to revoke it.
+    pub async fn revoke(&self, subject: &str, want: &Want) -> Result<Revoked, Refusal> {
+        self.revoke_slot(&slot_of(subject, &want.pds, &want.client)).await
+    }
+
+    async fn revoke_slot(&self, slot: &str) -> Result<Revoked, Refusal> {
+        let lock = self.lock_of(slot);
+        let _g = lock.lock().await;
+        let k = self.load(slot);
+        self.put(slot, None)?;
+        let Some(k) = k else { return Ok(Revoked { held: false, remote: true }) };
+        let Some(at) = k.revoke_url.as_deref().and_then(|u| Url::parse(u).ok()) else { return Ok(Revoked { held: true, remote: false }) };
+        let dpop = k.key()?;
+        let mut remote = true;
+        for (tok, hint) in [(k.refresh.as_deref(), "refresh_token"), (Some(k.access.as_str()), "access_token")] {
+            if let Some(t) = tok {
+                let ok = self.post_form(&dpop, &at, &[("token", t), ("token_type_hint", hint), ("client_id", &k.client)]).await.is_ok_and(|r| r.status == 200);
+                remote &= ok;
+            }
+        }
+        Ok(Revoked { held: true, remote })
+    }
+
+    /// Every applet's session on this device signed out (Settings → Techne): (how many, how many Techne didn't revoke).
+    pub async fn sign_out_all(&self) -> Result<(usize, usize), Refusal> {
+        let (mut n, mut failed) = (0, 0);
+        for slot in self.slots() {
+            let r = self.revoke_slot(&slot).await?;
+            if r.held {
+                n += 1;
+                failed += usize::from(!r.remote);
+            }
+        }
+        Ok((n, failed))
+    }
+}
+
+/// A return, read: `state` once (required), and `code`, `iss`, `error` at most once each.
+#[derive(Debug, PartialEq)]
+pub struct Return {
+    pub state: String,
+    pub code: Option<String>,
+    pub iss: Option<String>,
+    pub error: Option<String>,
+}
+
+pub fn is_return(raw: &str) -> bool {
+    Url::parse(raw).is_ok_and(|u| u.scheme() == CALLBACK_SCHEME && u.path() == CALLBACK_PATH && u.host_str().is_none_or(str::is_empty))
+}
+
+pub fn read_return(raw: &str) -> Result<Return, Refusal> {
+    let bad = || no("bad_return", "That isn't a Techne sign-in return.");
+    if raw.len() > 8192 || !is_return(raw) {
+        return Err(bad());
+    }
+    let u = Url::parse(raw).map_err(|_| bad())?;
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for (k, v) in u.query_pairs() {
+        if ["state", "code", "iss", "error"].contains(&k.as_ref()) && seen.insert(k.to_string(), v.to_string()).is_some() {
+            return Err(bad());
+        }
+    }
+    let state = seen.remove("state").filter(|s| !s.is_empty() && s.len() <= 256).ok_or_else(bad)?;
+    Ok(Return { state, code: seen.remove("code"), iss: seen.remove("iss"), error: seen.remove("error").map(|e| e.chars().take(80).collect()) })
+}
+
+/// Can this copy of the app get the return at all? A Linux AppImage registers no link scheme, so Techne's page would
+/// send the person back to nothing: it is said before a browser opens, never left as a silent wait.
+pub fn return_link_works(appimage: bool) -> Result<(), Refusal> {
+    if appimage {
+        return Err(no("no_return", "This copy of Parachute (an AppImage) can't take Techne's sign-in back. Install Parachute's .deb package, or use your key instead (Settings → Techne)."));
+    }
+    Ok(())
+}
+
+// ── the commands ──
+
+/// The sign-in for this app, made on first use (the device's seal secret read or made then).
+#[derive(Default)]
+pub struct TechneOauthState(tokio::sync::OnceCell<TechneOauth>);
+
+impl TechneOauthState {
+    async fn get<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) -> Result<&TechneOauth, Refusal> {
+        use crate::key::store::{self, Stored, Which};
+        use tauri::Manager;
+        self.0
+            .get_or_try_init(|| async {
+                let dir = app.path().app_data_dir().map_err(|_| no("storage", "The app's data folder isn't available."))?;
+                let parse = |s: &str| -> Option<[u8; 32]> {
+                    let b = (0..s.len()).step_by(2).map(|i| s.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect::<Option<Vec<u8>>>()?;
+                    b.try_into().ok()
+                };
+                let held = match store::load_which(app, Which::TechneSeal).await.map_err(|m| no("storage", m))? {
+                    Stored::Secret(s) => parse(&s),
+                    Stored::Nothing | Stored::Unreadable => None,
+                };
+                let secret = Zeroizing::new(match held {
+                    Some(b) => b,
+                    None => {
+                        // a new secret: whatever was sealed under an old one no longer opens (signed out, never read)
+                        let b = random::<32>()?;
+                        let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                        store::save_which(app, Which::TechneSeal, &Zeroizing::new(hex)).await.map_err(|m| no("storage", m))?;
+                        b
+                    }
+                });
+                TechneOauth::new(dir, &secret)
+            })
+            .await
+    }
+}
+
+#[derive(Serialize)]
+pub struct Finished {
+    pub state: Option<String>,
+    pub ok: bool,
+    pub code: Option<&'static str>,
+    pub message: Option<String>,
+    pub signed: Option<Signed>,
+}
+
+/// Start a sign-in on Techne's own page for this applet and these services, in the system browser (never a webview).
+#[tauri::command]
+pub async fn techne_oauth_begin<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>, subject: String, xrpc: String, services: Vec<Value>) -> Result<String, Refusal> {
+    use tauri_plugin_opener::OpenerExt;
+    return_link_works(cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some())?;
+    let want = want_of(&xrpc, &services)?;
+    let (s, page) = state.get(&app).await?.begin(&subject, &want).await?;
+    app.opener().open_url(page.as_str(), None::<&str>).map_err(|_| no("no_browser", "The browser didn't open."))?;
+    Ok(s)
+}
+
+/// The return link, handed over by the web side's links (src/links/LinksIn.tsx).
+#[tauri::command]
+pub async fn techne_oauth_finish<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>, url: String) -> Result<Finished, Refusal> {
+    let (s, out) = state.get(&app).await?.finish(&url).await;
+    Ok(match out {
+        Ok(signed) => Finished { state: s, ok: true, code: None, message: None, signed: Some(signed) },
+        Err(r) => Finished { state: s, ok: false, code: Some(r.code), message: Some(r.message), signed: None },
+    })
+}
+
+#[tauri::command]
+pub async fn techne_oauth_status<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>, subject: String, xrpc: String, services: Vec<Value>) -> Result<Option<Signed>, Refusal> {
+    let want = want_of(&xrpc, &services)?;
+    Ok(state.get(&app).await?.status(&subject, &want))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn techne_oauth_call<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>, subject: String, xrpc: String, service: Value, method: String, path: String, body: Option<String>) -> Result<Answer, Refusal> {
+    let method = method.to_ascii_uppercase();
+    state.get(&app).await?.call(&subject, &xrpc, &service, &method, &path, body.map(String::into_bytes)).await
+}
+
+#[tauri::command]
+pub async fn techne_oauth_revoke<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>, subject: String, xrpc: String, services: Vec<Value>) -> Result<Revoked, Refusal> {
+    let want = want_of(&xrpc, &services)?;
+    state.get(&app).await?.revoke(&subject, &want).await
+}
+
+#[tauri::command]
+pub async fn techne_oauth_sign_out_all<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: tauri::State<'_, TechneOauthState>) -> Result<Value, Refusal> {
+    let (n, failed) = state.get(&app).await?.sign_out_all().await?;
+    Ok(serde_json::json!({ "signedOut": n, "notRevoked": failed }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const PROD: &str = "https://parachute.computer/techne/client-metadata.json";
+    const AUD: &str = "did:web:techne.computer%23atproto_appview";
+    fn decl(scope: &str) -> Value {
+        json!({ "client": PROD, "scope": scope, "proxy": "did:web:techne.computer#atproto_appview" })
+    }
+
+    /// The live documents, as read 12-22 (curl, read-only): the parsing holds to what Techne and Parachute publish.
+    fn live_server() -> Value {
+        json!({"issuer":"https://pds.techne.town","request_parameter_supported":true,"request_uri_parameter_supported":true,"require_request_uri_registration":true,"scopes_supported":["atproto","transition:email","transition:generic","transition:chat.bsky"],"subject_types_supported":["public"],"response_types_supported":["code"],"response_modes_supported":["query","fragment","form_post"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"ui_locales_supported":["en-US"],"display_values_supported":["page","popup","touch"],"authorization_response_iss_parameter_supported":true,"jwks_uri":"https://pds.techne.town/oauth/jwks","authorization_endpoint":"https://auth.pds.techne.town/oauth/authorize","token_endpoint":"https://pds.techne.town/oauth/token","token_endpoint_auth_methods_supported":["none","private_key_jwt"],"revocation_endpoint":"https://pds.techne.town/oauth/revoke","pushed_authorization_request_endpoint":"https://pds.techne.town/oauth/par","require_pushed_authorization_requests":true,"dpop_signing_alg_values_supported":["RS256","ES256","ES256K"],"protected_resources":["https://pds.techne.town"],"client_id_metadata_document_supported":true,"prompt_values_supported":["none","login","consent","select_account","create"]})
+    }
+    fn live_resource() -> Value {
+        json!({"resource":"https://pds.techne.town","authorization_servers":["https://pds.techne.town"],"scopes_supported":[],"bearer_methods_supported":["header"],"resource_documentation":"https://atproto.com"})
+    }
+    fn live_client() -> Value {
+        let words: Vec<String> = ["social.scenius.getProfile", "pub.techne.draft.query.listRecords", "pub.techne.draft.query.getRecords", "pub.techne.draft.query.countRecords", "social.scenius.listCirclePosts", "social.scenius.getCircleThread", "social.scenius.listCircleProfiles", "social.scenius.createCirclePost", "social.scenius.deleteCirclePost", "social.scenius.offerConnection"].iter().map(|m| format!("rpc:{m}?aud={AUD}")).collect();
+        json!({"client_id":PROD,"client_name":"Parachute","application_type":"native","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["computer.parachute:/techne/callback"],"scope":format!("atproto {} {CIRCLE_SPACE}", words.join(" ")),"token_endpoint_auth_method":"none","dpop_bound_access_tokens":true})
+    }
+
+    #[test]
+    fn the_live_metadata_reads_as_techne_publishes_it() {
+        let issuer = read_resource("https://pds.techne.town", &live_resource()).unwrap();
+        assert_eq!(issuer, "https://pds.techne.town");
+        let s = read_server(&issuer, "https://pds.techne.town", &live_server()).unwrap();
+        assert_eq!(s.authorize.as_str(), "https://auth.pds.techne.town/oauth/authorize");
+        assert_eq!(s.par.as_str(), "https://pds.techne.town/oauth/par");
+        assert_eq!(s.revoke.unwrap().as_str(), "https://pds.techne.town/oauth/revoke");
+        let read = want_of("https://pds.techne.town/xrpc/", &[decl("atproto"), decl(&format!("atproto rpc:social.scenius.getProfile?aud={AUD}"))]).unwrap();
+        assert_eq!(read.scope, format!("atproto rpc:social.scenius.getProfile?aud={AUD}"));
+        read_client(PROD, &read.scope, &live_client()).unwrap();
+        read_client(PROD, &format!("{} {CIRCLE_SPACE}", read.scope), &live_client()).unwrap();
+    }
+
+    #[test]
+    fn metadata_that_names_another_server_or_lacks_a_safeguard_is_refused() {
+        let pds = "https://pds.techne.town";
+        let mut r = live_resource();
+        r["resource"] = json!("https://evil.example");
+        assert!(read_resource(pds, &r).is_err());
+        let mut r = live_resource();
+        r["authorization_servers"] = json!(["http://pds.techne.town"]);
+        assert!(read_resource(pds, &r).is_err());
+        for (field, v) in [
+            ("issuer", json!("https://pds.techne.town/")),
+            ("authorization_response_iss_parameter_supported", json!(false)),
+            ("code_challenge_methods_supported", json!(["plain"])),
+            ("dpop_signing_alg_values_supported", json!(["RS256"])),
+            ("protected_resources", json!(["https://other.example"])),
+            ("token_endpoint", json!("https://evil.example/oauth/token")),
+            ("pushed_authorization_request_endpoint", Value::Null),
+            ("revocation_endpoint", json!("https://evil.example/oauth/revoke")),
+            ("token_endpoint_auth_methods_supported", json!(["private_key_jwt"])),
+        ] {
+            let mut s = live_server();
+            s[field] = v.clone();
+            assert!(read_server("https://pds.techne.town", pds, &s).is_err(), "{field} {v}");
+        }
+        for (field, v) in [("client_id", json!("https://evil.example/c.json")), ("redirect_uris", json!(["https://evil.example/cb"])), ("token_endpoint_auth_method", json!("private_key_jwt")), ("dpop_bound_access_tokens", json!(false))] {
+            let mut c = live_client();
+            c[field] = v.clone();
+            assert!(read_client(PROD, "atproto", &c).is_err(), "{field} {v}");
+        }
+        assert!(read_client(PROD, "atproto rpc:social.scenius.putProfile?aud=x", &live_client()).is_err(), "a word the file doesn't list");
+    }
+
+    #[test]
+    fn a_sign_in_is_for_parachutes_client_at_its_own_pds() {
+        assert!(want_of("https://pds.techne.town/xrpc/", &[decl("atproto")]).is_ok());
+        // Parachute's techne.computer client at another server: refused, whatever the web side says
+        let evil = json!({ "client": PROD, "scope": "atproto", "proxy": "did:web:evil.example#atproto_appview" });
+        assert!(want_of("https://evil.example/xrpc/", &[evil]).is_err());
+        let staging = json!({ "client": KNOWN[1].0, "scope": "atproto", "proxy": "did:plc:3kq2zbktb5riq7mof3noi5n7#atproto_appview" });
+        assert!(want_of("https://pds.techne.town/xrpc/", &[staging.clone()]).is_err());
+        assert!(want_of("https://pds.beacon-staging.gitcoin.co/xrpc/", &[staging]).is_ok());
+        // a stand-in on this device is its own PDS, and only that
+        let local = json!({ "client": "http://127.0.0.1:4000/client-metadata.json", "scope": "atproto", "proxy": "did:web:127.0.0.1%3A4000#atproto_appview" });
+        assert!(want_of("http://127.0.0.1:4000/xrpc/", &[local.clone()]).is_ok());
+        assert!(want_of("http://127.0.0.1:4001/xrpc/", &[local]).is_err());
+        // two AppViews in one sign-in
+        let other = json!({ "client": PROD, "scope": "atproto", "proxy": "did:web:other.example#atproto_appview" });
+        assert!(want_of("https://pds.techne.town/xrpc/", &[decl("atproto"), other]).is_err());
+    }
+
+    #[test]
+    fn a_granted_scope_covers_only_its_methods_and_circles() {
+        let base = Url::parse("https://pds.techne.town/xrpc/").unwrap();
+        let p = program::parse(Some(&decl(&format!("atproto rpc:social.scenius.createCirclePost?aud={AUD} {CIRCLE_SPACE}")).as_object().cloned().map(|mut o| {
+            o.insert("circles".into(), json!(["did:plc:garden2circle2aaaaaaaaaa"]));
+            Value::Object(o)
+        }).unwrap()), &base).unwrap();
+        let read_only = format!("atproto rpc:social.scenius.getProfile?aud={AUD}");
+        assert!(!covers(&read_only, &p, "social.scenius.createCirclePost"));
+        assert!(!covers(&format!("atproto rpc:social.scenius.createCirclePost?aud={AUD}"), &p, "social.scenius.createCirclePost"), "no circles word");
+        assert!(covers(&format!("atproto rpc:social.scenius.createCirclePost?aud={AUD} {CIRCLE_SPACE}"), &p, "social.scenius.createCirclePost"));
+        assert!(covers("atproto", &program::parse(Some(&decl("atproto")), &base).unwrap(), WHO_AM_I));
+    }
+
+    #[test]
+    fn the_return_is_read_strictly() {
+        let r = read_return("computer.parachute:/techne/callback?state=s1&code=c&iss=https%3A%2F%2Fpds.techne.town").unwrap();
+        assert_eq!(r, Return { state: "s1".into(), code: Some("c".into()), iss: Some("https://pds.techne.town".into()), error: None });
+        for bad in [
+            "computer.parachute:/techne/callback?code=c",                     // no state
+            "computer.parachute:/techne/callback?state=a&state=b&code=c",     // state twice
+            "computer.parachute:/techne/callback?state=a&iss=x&iss=y",        // iss twice
+            "computer.parachute:/oauth/callback?state=a",                     // another path
+            "parachute://techne/callback?state=a",                            // another scheme
+            "computer.parachute://evil.example/techne/callback?state=a",      // a host
+        ] {
+            assert!(read_return(bad).is_err(), "{bad}");
+        }
+        assert!(is_return("computer.parachute:/techne/callback?state=x"));
+        assert!(!is_return("parachute://open?url=x"));
+    }
+
+    #[test]
+    fn a_sealed_session_opens_only_in_its_own_slot_under_its_own_secret() {
+        let s = Seal::new(&[7u8; 32]).unwrap();
+        let sealed = s.seal("slot-a", b"tokens").unwrap();
+        assert_eq!(s.open("slot-a", &sealed).unwrap().as_slice(), b"tokens");
+        assert!(s.open("slot-b", &sealed).is_none(), "moved to another slot");
+        assert!(Seal::new(&[8u8; 32]).unwrap().open("slot-a", &sealed).is_none(), "another device's secret");
+        let mut raw = B64U.decode(&sealed).unwrap();
+        let last = raw.len() - 1;
+        raw[last] ^= 1;
+        assert!(s.open("slot-a", &b64u(&raw)).is_none(), "changed");
+        assert!(!sealed.contains("tokens"));
+    }
+
+    #[test]
+    fn an_appimage_says_why_before_any_browser_opens() {
+        let e = return_link_works(true).unwrap_err();
+        assert_eq!(e.code, "no_return");
+        assert!(e.message.contains("use your key instead"));
+        assert!(return_link_works(false).is_ok());
+    }
+}
