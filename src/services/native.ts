@@ -66,8 +66,8 @@ export interface Native {
   oauthBegin(subject: string, service: Service, hubs: string[]): Promise<string>;
   /** The return link, checked and used once. */
   oauthFinish(url: string): Promise<{ state: string | null; ok: boolean; code: string | null; message: string | null }>;
-  /** The person stopped waiting: what comes back for this `state` is no longer taken. */
-  oauthStop(state: string): Promise<void>;
+  /** The person stopped waiting: no page opens, and what comes back is no longer taken. */
+  oauthStop(subject: string, service: Service): Promise<void>;
   /** Signed in for this service as declared; with null, for any this applet ever declared. */
   oauthStatus(subject: string, service: Service | null): Promise<boolean>;
   /** Sign out: deleted here first. `remote`: whether `host` confirmed it ended there too. */

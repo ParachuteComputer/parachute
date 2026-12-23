@@ -918,16 +918,9 @@ fn written(s: &str) -> Vec<Vec<u8>> {
     out
 }
 
-fn memmem(hay: &[u8], needle: &[u8]) -> bool {
-    let Some((first, _)) = needle.split_first() else { return false };
-    let mut at = 0;
-    while let Some(i) = hay[at..].iter().position(|b| b == first) {
-        if hay[at + i..].starts_with(needle) {
-            return true;
-        }
-        at += i + 1;
-    }
-    false
+/// Does this address, whole or relative, carry a sign-in's code or token in its query or fragment?
+fn carries_code(l: &str) -> bool {
+    l.split(['?', '#']).skip(1).any(|part| url::form_urlencoded::parse(part.as_bytes()).any(|(k, _)| k == "code" || k == "access_token"))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -1451,8 +1444,11 @@ impl Broker {
         if keys.is_none() && by_id.values().any(needs_key) {
             return Err(no("no_key", "This applet talks to a server as you: it needs your key on this device."));
         }
-        // a sign-in made for another address, issuer, scope or methods doesn't outlive the declaration it was for
-        let dropped = self.oauth_drop(&applet.subject, &by_id.values().collect::<Vec<_>>())?;
+        // a sign-in made for another address, issuer, scope or methods doesn't outlive the declaration it was for. The
+        // shell's own broker for the applet's Techne calls (techneDeps.ts) opens beside it, under the same subject, and
+        // names none of them: it drops nothing
+        let own = by_id.values().any(|s| matches!(s.kind, ServiceKind::Http { auth: Auth::Program, .. }));
+        let dropped = if own { Vec::new() } else { self.oauth_drop(&applet.subject, &by_id.values().collect::<Vec<_>>())? };
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(session) {
             // frames that ended without closing (a reload of the web side): the oldest goes
@@ -1859,12 +1855,12 @@ impl Broker {
                 out.insert(h.to_string(), v.to_string());
             }
         }
-        if out.get("location").is_some_and(|l| l.contains("code=") || l.contains("access_token=")) {
+        if !secrets.is_empty() && out.get("location").is_some_and(|l| carries_code(l)) {
             out.remove("location");
         }
         let body = read_capped(res, MAX_BYTES).await?;
         let forms: Vec<Vec<u8>> = secrets.iter().filter(|s| !s.is_empty()).flat_map(|s| written(s)).collect();
-        let holds = |hay: &[u8]| forms.iter().any(|f| memmem(hay, f));
+        let holds = |hay: &[u8]| forms.iter().any(|f| memchr::memmem::find(hay, f).is_some());
         if holds(&body) || out.values().any(|v| holds(v.as_bytes())) {
             return Err(no("refused", "The server's answer has your sign-in in it, so the applet doesn't get it."));
         }

@@ -118,7 +118,7 @@ export function e2eNative(secretHex: string): Native {
   return {
     async open(session, applet, services) {
       const keep = services.map((s) => oauthKey(applet.subject, s));
-      for (const k of [...tokens.keys()]) if (k.startsWith(oauthPart(applet.subject)) && !keep.includes(k)) { tokens.delete(k); keepTokens(); }
+      if (!services.some((s) => s.kind === "http" && s.auth === "program")) for (const k of [...tokens.keys()]) if (k.startsWith(oauthPart(applet.subject)) && !keep.includes(k)) { tokens.delete(k); keepTokens(); }
       sessions.set(session, { applet, services: new Map(services.map((s) => [s.id, s])) }); return { pubkey }; },
     async close(session) { sessions.delete(session); for (const k of [...programs.keys()]) if (k.startsWith(`${session}\n`)) programs.delete(k); },
     async relayAuth(session, service, challenge) { const s = svc(session, service); const ev = sign(22242, "", [["relay", s.url], ["challenge", challenge]]); log(session, service, "sign-in", ev.id); return ev; },
@@ -228,7 +228,7 @@ export function e2eNative(secretHex: string): Native {
       tokens.set(oauthKey(f.subject, f.service), nip44.encrypt(((await r.json()) as { access_token: string }).access_token, selfKey())); keepTokens();
       return { state, ok: true, code: null, message: null };
     },
-    async oauthStop(state) { flows.delete(state); },
+    async oauthStop(subject, s) { for (const [k, f] of [...flows]) if (oauthKey(f.subject, f.service) === oauthKey(subject, s)) flows.delete(k); },
     async oauthStatus(subject, s) { return s ? tokens.has(oauthKey(subject, s)) : [...tokens.keys()].some((k) => k.startsWith(oauthPart(subject))); },
     async oauthRevoke(subject, s) { const key = oauthKey(subject, s), held = tokens.has(key); return { held, remote: await endOauth(key, s), host: new URL(issuerOf(s)).host }; },
     async oauthForget(subject, keep) {

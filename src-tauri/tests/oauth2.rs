@@ -34,16 +34,18 @@ struct Idp {
     n: u32,
     expires_in: u64,
     refreshes: u32,
-    /// requests that reached the token endpoint, before it answers
+    /// requests that reached the token endpoint or the pushed request's, before it answers
     at_token: u32,
     revoked: Vec<String>,
     revoke_status: u16,
     no_refresh_token: bool,
     /// the scope the token answer names, when not the one asked
     grants: Option<String>,
+    /// what its tokens end in
+    tail: &'static str,
     /// how long the token endpoint takes
     slow_ms: u64,
-    /// the token endpoint answers nothing while this is set (20 s at most)
+    /// those two answer nothing while this is set (20 s at most)
     hold: bool,
     refresh_error: Option<(u16, &'static str)>,
     dpop: bool,
@@ -65,7 +67,7 @@ fn js(status: u16, v: Value) -> Reply {
 impl Idp {
     fn mint(&mut self, scope: &str) -> Value {
         self.n += 1;
-        let access = format!("access-secret-{}", self.n);
+        let access = format!("access-secret-{}{}", self.n, self.tail);
         self.live.push(access.clone());
         let mut v = json!({ "access_token": access, "token_type": if self.dpop { "DPoP" } else { "Bearer" }, "expires_in": self.expires_in, "scope": self.grants.clone().unwrap_or(scope.to_string()) });
         if !self.no_refresh_token {
@@ -108,6 +110,21 @@ async fn stand_in(set: impl FnOnce(&mut Idp)) -> (String, Shared, Log) {
     (o, idp, seen)
 }
 
+/// A request is here (`reached`); it is answered when the test lets it be.
+fn held(state: &Shared, slow: u64) {
+    state.lock().unwrap().at_token += 1;
+    // off the runtime's worker, or what is queued on it waits as long
+    tokio::task::block_in_place(|| {
+        std::thread::sleep(Duration::from_millis(slow));
+        for _ in 0..2000 {
+            if !state.lock().unwrap().hold {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+}
+
 fn answer(state: &Shared, origin: &str, s: &Seen) -> Reply {
     let path = s.path.split('?').next().unwrap_or("").to_string();
     {
@@ -127,22 +144,15 @@ fn answer(state: &Shared, origin: &str, s: &Seen) -> Reply {
             let b: Value = serde_json::from_slice(&s.body).unwrap();
             js(201, json!({ "client_id": "client-1", "redirect_uris": b["redirect_uris"], "token_endpoint_auth_method": "none" }))
         }
-        ("POST", "/par") => js(201, json!({ "request_uri": format!("urn:par:{}", b64u(&s.body)), "expires_in": 60 })),
+        ("POST", "/par") => {
+            held(state, 0);
+            js(201, json!({ "request_uri": format!("urn:par:{}", b64u(&s.body)), "expires_in": 60 }))
+        }
         ("POST", "/token") => {
             if nonce_missing {
                 return reply(400, &[("dpop-nonce", "n1"), ("content-type", "application/json")], b"{\"error\":\"use_dpop_nonce\"}");
             }
-            state.lock().unwrap().at_token += 1;
-            // off the runtime's worker, or what is queued on it waits as long
-            tokio::task::block_in_place(|| {
-                std::thread::sleep(Duration::from_millis(slow));
-                for _ in 0..2000 {
-                    if !state.lock().unwrap().hold {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            });
+            held(state, slow);
             let f = form(&s.body);
             let mut i = state.lock().unwrap();
             if f["grant_type"] == "refresh_token" {
@@ -186,6 +196,8 @@ fn answer(state: &Shared, origin: &str, s: &Seen) -> Reply {
             match p {
                 "/api/echo" => reply(200, &[], format!("you sent {auth}").as_bytes()),
                 "/api/echo64" => reply(200, &[], B64.encode(format!("{} {auth}", s.path.split_once('?').map_or("", |x| x.1))).as_bytes()),
+                "/api/echojson" => reply(200, &[], auth.replace('/', "\\/").as_bytes()),
+                "/api/echoweb" => reply(200, &[], url::form_urlencoded::byte_serialize(auth.as_bytes()).collect::<String>().as_bytes()),
                 "/api/part" => reply(200, &[], s.header("range").unwrap_or("whole").as_bytes()),
                 "/api/go" => reply(302, &[("location", &format!("{origin}/back?{}", s.path.split_once('?').map_or("", |x| x.1)))], b""),
                 // its own step, not the token's end
@@ -310,13 +322,16 @@ async fn an_applet_signs_in_and_never_sees_a_token() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_echoes_the_token_back_is_not_passed_on() {
-    let (o, idp, _) = stand_in(|_| {}).await;
+    let (o, idp, _) = stand_in(|i| i.tail = "/+z").await;
     let b = broker("echo");
     open(&b, &[decl(&o)]);
     sign_in(&b, &idp, &o, &decl(&o)).await;
     let e = get(&b, "echo").await.unwrap_err();
     assert_eq!(e.code, "refused");
     assert!(!e.message.contains("secret"));
+    // as JSON or a web address writes it
+    assert_eq!(code(get(&b, "echojson").await), "refused");
+    assert_eq!(code(get(&b, "echoweb").await), "refused");
     // in base64 too, wherever the token starts in it
     for before in ["", "a", "ab"] {
         assert_eq!(code(get(&b, &format!("echo64?{before}")).await), "refused", "{before:?}");
@@ -328,7 +343,7 @@ async fn a_server_that_echoes_the_token_back_is_not_passed_on() {
     assert_eq!(B64.decode(&r.body).unwrap(), b"whole");
     // nor a sign-in's code, where the server would send a browser
     assert!(!get(&b, "go?code=c1").await.unwrap().headers.contains_key("location"));
-    assert!(get(&b, "go?room=1").await.unwrap().headers.contains_key("location"));
+    assert!(get(&b, "go?postcode=1").await.unwrap().headers.contains_key("location"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -340,7 +355,7 @@ async fn the_issuers_own_endpoints_take_no_applet_request() {
     open(&b, &[d.clone()]);
     sign_in(&b, &idp, &o, &d).await;
     let before = paths(&seen).len();
-    for p in ["token", "/token/", "//token", "%74oken", "TOKEN", "revoke", "register", "authorize?x=1", "token;x=1", "token%3Bx=1", "register/client-1", "authorize/"] {
+    for p in ["token", "/token/", "//token", "%74oken", "TOKEN", "revoke", "register", "authorize?x=1", "token;x=1", "token%3Bx=1", ";a/token", "api/..;/token", "register/client-1", "authorize/"] {
         assert_eq!(code(get(&b, p).await), "out_of_scope", "{p}");
     }
     assert_eq!(paths(&seen).len(), before);
@@ -464,10 +479,36 @@ async fn a_stopped_sign_in_takes_nothing_that_comes_back() {
     let (o, idp, seen) = stand_in(|_| {}).await;
     let b = broker("stop");
     let (state, page) = begin(&b, &decl(&o)).await.unwrap();
-    b.oauth_stop(&state);
+    b.oauth_stop(SUBJECT, &with(decl(&o), "id", json!("other"))).unwrap();
+    assert!(b.oauth_finish(&format!("{REDIRECT_URI}?state={state}x")).await.1.is_err());
+    b.oauth_stop(SUBJECT, &decl(&o)).unwrap();
     assert_eq!(code(b.oauth_finish(&approve(&idp, &page, Some(&o))).await.1), "not_ours");
     assert!(!paths(&seen).contains(&"/token".to_string()));
     assert!(!b.oauth_any(SUBJECT));
+    // stopped while it starts (a slow server): no page to open
+    idp.lock().unwrap().hold = true;
+    idp.lock().unwrap().meta = json!({ "require_pushed_authorization_requests": true, "pushed_authorization_request_endpoint": format!("{o}/par") });
+    idp.lock().unwrap().at_token = 0;
+    let b = Arc::new(b);
+    let (b2, d) = (b.clone(), decl(&o));
+    let going = tokio::spawn(async move { begin(&b2, &d).await });
+    reached(&idp).await;
+    b.oauth_stop(SUBJECT, &decl(&o)).unwrap();
+    idp.lock().unwrap().hold = false;
+    assert_eq!(code(going.await.unwrap()), "cancelled");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_shells_own_techne_session_drops_no_sign_in() {
+    let (o, idp, _) = stand_in(|_| {}).await;
+    let b = broker("beside");
+    open(&b, &[decl(&o)]);
+    sign_in(&b, &idp, &o, &decl(&o)).await;
+    let techne = json!({ "id": "techne", "kind": "http", "url": "https://beacon.example/xrpc/", "auth": "program",
+        "program": { "client": "https://parachute.computer/techne/client-metadata.json", "scope": "atproto", "proxy": "did:web:beacon.example#atproto_appview" } });
+    let opened = b.open(Some(&nostr::Keys::generate()), "t", &applet(), &[techne], &[]).unwrap();
+    assert!(opened.dropped.is_empty());
+    assert_eq!(get(&b, "rooms").await.unwrap().status, 200);
 }
 
 #[tokio::test(flavor = "multi_thread")]

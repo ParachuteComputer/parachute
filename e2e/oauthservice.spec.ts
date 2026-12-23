@@ -15,13 +15,14 @@ const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const shot = async (page: Page, name: string) => { if (process.env.OAUTH_SHOTS) await page.screenshot({ path: `${process.env.OAUTH_SHOTS}/${name}.png` }); };
 
 const body = `import { useEffect, useState } from "react";
-import { List, Page, services } from "parachute";
+import { Button, List, Page, services } from "parachute";
 export default function Chat() {
   const [rooms, setRooms] = useState([]), [said, setSaid] = useState("");
-  useEffect(() => {
+  const read = () => {
     void services.fetch("chat", "joined_rooms", { as: "json" }).then((r) => (r.status === 200 ? setRooms(r.body.rooms) : setSaid("The server said " + r.status)), (e) => setSaid(e.message));
-  }, []);
-  return <Page title="Matrix rooms">{said && <p>{said}</p>}<List label="Rooms" rows={rooms.map((r) => ({ key: r, title: r }))} /></Page>;
+  };
+  useEffect(read, []);
+  return <Page title="Matrix rooms">{said && <p>{said}</p>}{said && <Button onClick={read}>Try again</Button>}<List label="Rooms" rows={rooms.map((r) => ({ key: r, title: r }))} /></Page>;
 }
 `;
 
@@ -65,6 +66,12 @@ test("signs in on the server's own page, reads as the person, and signs out", as
     await expect(frame(page).getByText(`Sign in to ${host} first.`)).toBeVisible();
     expect(auth).toEqual([]);
     await shot(page, "02-sign-in");
+    await step.getByRole("button", { name: "Not now" }).click();
+    await frame(page).getByRole("button", { name: "Try again" }).click();
+    await page.waitForTimeout(500); // the refused request has had its time to bring it back
+    await expect(step).toHaveCount(0);
+    await open();
+    await expect(step).toBeVisible({ timeout: 20_000 });
     await step.getByRole("button", { name: /^Sign in to/ }).click();
     await expect(step.getByRole("status")).toContainText("Finish signing in on that page in your browser.");
     await shot(page, "03-in-the-browser");

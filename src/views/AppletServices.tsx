@@ -58,7 +58,7 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
     <span role="status">{busy && !has ? `Finish signing in on ${at}'s page in your browser.` : has === true ? `Signed in to ${at}.` : `Not signed in to ${at}.`}</span>{" "}
     {has === "no app" ? <span className="quiet">{OPEN_THE_APP}</span>
       : has ? <button type="button" className="quiet-button" disabled={busy} onClick={() => void act(signOut)}>Sign out</button>
-      : busy ? <button type="button" className="quiet-button" onClick={stopSignIn}>Stop waiting</button>
+      : busy ? <button type="button" className="quiet-button" onClick={() => stopSignIn(subject, service)}>Stop waiting</button>
       : <button type="button" className="quiet-button" onClick={() => void act(() => signInTo(subject, service).then(() => null))}>Sign in</button>}
     {said && <p className="error" role="alert">{said}</p>}
   </div>;

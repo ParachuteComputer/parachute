@@ -265,16 +265,20 @@ fn metadata_urls(issuer: &str) -> Vec<Url> {
 }
 
 /// Does this request go to one of the issuer's own endpoints, or under one, as a server that drops `;` parameters,
-/// decodes escapes and folds slashes and case would route it?
+/// decodes escapes and folds slashes and case would route it? One that such a server would read as a step up (`..;`)
+/// may lead anywhere, so it counts as one.
 fn own_endpoint(own: &[String], url: &Url) -> bool {
     let plain = |u: &Url| {
         let p = services::plain_route(u.path());
-        (origin_key(u), p.split('/').map(|s| s.split(';').next().unwrap_or("")).collect::<Vec<_>>().join("/"))
+        (origin_key(u), p.split('/').map(|s| s.split(';').next().unwrap_or("").to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>())
     };
     let (o, p) = plain(url);
+    if p.iter().any(|s| s == "." || s == "..") {
+        return true;
+    }
     own.iter().filter_map(|x| Url::parse(x).ok()).any(|x| {
         let (xo, xp) = plain(&x);
-        o == xo && (p == xp || (!xp.is_empty() && p.starts_with(&format!("{xp}/"))))
+        o == xo && (p == xp || (!xp.is_empty() && p.starts_with(&xp)))
     })
 }
 
@@ -691,9 +695,11 @@ impl Broker {
         }
     }
 
-    /// Stop a sign-in under way: its return is no longer taken.
-    pub fn oauth_stop(&self, state: &str) {
-        lock(&self.oauth.flows).remove(state);
+    /// Stop this service's sign-in under way: one still starting opens no page, and what comes back is not taken.
+    pub fn oauth_stop(&self, subject: &str, service: &Value) -> Result<(), Refusal> {
+        let slot = slot_of(subject, &parse_service(service)?)?;
+        lock(&self.oauth.flows).retain(|_, f| f.slot != slot);
+        Ok(())
     }
 
     /// The loopback a sign-in comes back to: it ends with the sign-in, or now if that is over.
@@ -1150,11 +1156,10 @@ pub async fn svc_oauth_finish<R: Runtime>(app: AppHandle<R>, state: State<'_, Se
     })
 }
 
-/// The person stopped waiting: what comes back for this sign-in is no longer taken.
+/// The person stopped waiting: no page opens, and what comes back is no longer taken.
 #[tauri::command]
-pub async fn svc_oauth_stop<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, sign_in: String) -> Result<(), Refusal> {
-    state.broker(&app)?.oauth_stop(&sign_in);
-    Ok(())
+pub async fn svc_oauth_stop<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Value) -> Result<(), Refusal> {
+    state.broker(&app)?.oauth_stop(&subject, &service)
 }
 
 /// Is this applet signed in for this service, as declared here; or, with none, for any it ever declared?

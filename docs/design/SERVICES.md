@@ -341,6 +341,8 @@ page in the system browser; the return link goes to Rust, and the applet starts 
   (there a token buys another token), and refuses an answer with the token in it, as it is or written as JSON, a web
   address or base64. `Range` isn't sent, and a `location` that carries a code isn't passed on. That last check is best
   effort: a server that hides the token some other way gives it away itself.
+  Where a server answers 401 to an ended token without saying `invalid_token`, and gave no refresh token, the applet gets
+  the 401 and the person signs out and in again in Settings.
 - **Signing out** (Settings, the service's line; revoking the applet; signing out of its vault) deletes here first, then
   asks the server to end it (RFC 7009). When the server doesn't confirm, the person is told, and where to end it; the
   same for a sign-in dropped by a changed declaration or replaced by a new one. While an applet's record differs from

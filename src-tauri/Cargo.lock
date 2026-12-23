@@ -3625,6 +3625,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "memchr",
  "nostr",
  "objc2",
  "objc2-foundation",

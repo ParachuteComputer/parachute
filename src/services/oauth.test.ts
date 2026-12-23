@@ -12,7 +12,7 @@ import { followRevokes, isOauthReturn, OPEN_THE_APP, signInTo, stopSignIn, takeO
 const chat: HttpService = { id: "chat", kind: "http", url: "https://matrix.example/", auth: "oauth2", oauth: { issuer: "https://account.matrix.example/", scope: ["read"] } };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 beforeEach(() => { app = true; for (const f of Object.values(native)) f.mockReset(); });
-afterEach(() => { stopSignIn(); document.body.innerHTML = ""; });
+afterEach(() => { stopSignIn("v\u0000c", chat); document.body.innerHTML = ""; });
 
 describe("signing in to an applet's server", () => {
   it("ends when its own return is back and Rust took it, not on another's", async () => {
@@ -42,9 +42,23 @@ describe("signing in to an applet's server", () => {
     native.oauthBegin.mockResolvedValue("s1");
     const going = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
     await tick();
-    stopSignIn();
+    stopSignIn("v\u0000c", { ...chat, id: "other" });
+    await tick();
+    native.oauthStop.mockClear();
+    stopSignIn("v\u0000c", chat);
     await going; await tick();
-    expect(native.oauthStop.mock.calls).toEqual([["s1"]]);
+    expect(native.oauthStop.mock.calls).toEqual([["v\u0000c", chat]]);
+  });
+  it("stopped while it starts, says so at once and tells Rust again when it has started", async () => {
+    let started = (_: string) => {};
+    native.oauthBegin.mockReturnValue(new Promise<string>((r) => { started = r; }));
+    const going = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
+    await tick();
+    stopSignIn("v\u0000c", chat);
+    await going;
+    started("s1");
+    await tick(); await tick();
+    expect(native.oauthStop).toHaveBeenCalledTimes(2);
   });
   it("in a browser tab says to open the app, and starts nothing", async () => {
     app = false;
