@@ -110,10 +110,11 @@ import { heldIn, KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../appl
 import { CircleTicks } from "./CircleTicks";
 import { setDevicePick } from "../applet/pickStore";
 import { createTechneModule } from "../applet/modules/techne";
-import { keysHere, useKey, useKeyProblem } from "../key/key";
+import { keyHeld, keysHere, useKey, useKeyProblem } from "../key/key";
 import { needsKey } from "../key/needsKey";
 import { KeyNeeded } from "../key/KeyNeeded";
 import { TechneKeyStep } from "../key/TechneKeyStep";
+import { TechneSignInStep } from "./TechneSignInStep";
 import { accountPageOf, techneHost } from "../applet/techne";
 import { techneDeps } from "../shell/techneDeps";
 import { lineOptions, useKeyring } from "../services/keyring";
@@ -349,6 +350,9 @@ export default function AppletScreen() {
   const [keyFlow, setKeyFlow] = useState(false);
   // Techne said this key can't sign in yet (key/TechneKeyStep.tsx); `frameRun` starts the applet again once it can
   const [techneStep, setTechneStep] = useState(false);
+  // no Techne sign-in kept for it on this device (Techne's own page, TechneSignInStep.tsx): its press signs in, then
+  // `frameRun` starts the applet again
+  const [techneSignIn, setTechneSignIn] = useState(false);
   const [frameRun, setFrameRun] = useState(0);
   // the run that stopped as it loaded or drew (its frame's report, applet/report.ts), of the code that ran then
   const [crash, setCrash] = useState<(FrameReport & { hash: string | null }) | null>(null);
@@ -1001,7 +1005,8 @@ export default function AppletScreen() {
   const techne = useMemo(() => (rec && entry?.techne ? techneDeps({ techne: entry.techne, name: entry.manifest.name, subject: subjectOf(rec.key, entry.noteId),
     // only while it is allowed here: a frame still going for a moment after Revoke holds nothing
     now: () => (grants.record(subjectOf(rec.key, entry.noteId)) ? techneNow.current : null),
-    confirm: (q) => sheetsRef.current.confirm(q), shell: () => sheetsRef.current.shell, notLinked: () => setTechneStep(true) }) : null), [rec?.key, allowedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    confirm: (q) => sheetsRef.current.confirm(q), shell: () => sheetsRef.current.shell, notLinked: () => setTechneStep(true),
+    hasKey: keyHeld, needsSignIn: () => setTechneSignIn(true) }) : null), [rec?.key, allowedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => techne?.close(), [techne]);
   // left (another applet, the launcher, the shell's Back): whatever this applet was managing ends with it
   const managing = rec && entry ? subjectOf(rec.key, entry.noteId) : null;
@@ -1649,6 +1654,8 @@ export default function AppletScreen() {
       onRevoke={official ? null : tap(() => { setCrash(null); revoke(); })} />}
     {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
+    {techneSignIn && !techneStep && entry.techne && techne && <TechneSignInStep name={name} host={techneHost(entry.techne)}
+      onSignIn={async () => { await techne.signIn(); setTechneSignIn(false); setFrameRun((n) => n + 1); }} onClose={() => setTechneSignIn(false)} />}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}

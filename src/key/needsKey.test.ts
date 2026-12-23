@@ -8,18 +8,22 @@ const plain: Service = { id: "web", kind: "http", url: "https://web.example/", a
 const token: Service = { id: "api", kind: "http", url: "https://api.example/", auth: "token" };
 
 describe("which applets need the key", () => {
-  it("a Buzz relay, a request signed as you, or Techne", () => {
-    expect(needsKey({ services: [relay] })).toEqual({ buzz: true, techne: false, signed: false });
-    expect(needsKey({ services: [signed] })).toEqual({ buzz: false, techne: false, signed: true });
-    expect(needsKey({ services: [], techne: { at: "https://techne.computer/", can: ["read"] } })).toEqual({ buzz: false, techne: true, signed: false });
+  it("a Buzz relay, or a request signed as you (NIP-98)", () => {
+    expect(needsKey({ services: [relay] })).toEqual({ buzz: true, signed: false });
+    expect(needsKey({ services: [signed] })).toEqual({ buzz: false, signed: true });
+    expect(needsKey({ services: [relay, signed], techne: { at: "https://techne.computer/", can: ["read", "post"] } })).toEqual({ buzz: true, signed: true });
+  });
+  it("not Techne: it signs in on Techne's own page (email, phone, passkey or key), so a Techne-only applet needs no key", () => {
+    expect(needsKey({ services: [], techne: { at: "https://techne.computer/", can: ["read", "post", "follow"] } })).toBeNull();
+    expect(needsKey({ services: [plain], techne: { at: "https://techne.computer/", can: ["read"] } })).toBeNull();
   });
   it("nothing else: an email-only person opens it without meeting a key", () => {
     expect(needsKey({ services: [] })).toBeNull();
     expect(needsKey({ services: [plain, token] })).toBeNull();
   });
   it("says why in plain words", () => {
-    expect(needWords({ buzz: true, techne: true, signed: false })).toBe("It talks on Buzz and Techne as you");
-    expect(needWords({ buzz: false, techne: false, signed: true })).toBe("It sends requests as you");
+    expect(needWords({ buzz: true, signed: false })).toBe("It talks on Buzz as you");
+    expect(needWords({ buzz: false, signed: true })).toBe("It sends requests as you");
   });
 });
 
