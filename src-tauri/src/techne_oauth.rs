@@ -481,6 +481,7 @@ impl TechneOauth {
     }
 
     /// Send with a DPoP proof (and the token, when one goes), again once with a nonce the server moved to.
+    #[allow(clippy::too_many_arguments)]
     async fn send(&self, dpop: &DpopKey, method: &str, url: &Url, token: Option<&str>, headers: reqwest::header::HeaderMap, body: Option<(&str, Vec<u8>)>, cap: usize) -> Result<Reply, Refusal> {
         let origin = origin_key(url);
         let mut tried = false;
@@ -792,7 +793,7 @@ pub struct Return {
 }
 
 pub fn is_return(raw: &str) -> bool {
-    Url::parse(raw).is_ok_and(|u| u.scheme() == CALLBACK_SCHEME && u.path() == CALLBACK_PATH && u.host_str().is_none_or(str::is_empty))
+    Url::parse(raw).is_ok_and(|u| u.scheme() == CALLBACK_SCHEME && u.path() == CALLBACK_PATH && u.host_str().map_or(true, str::is_empty))
 }
 
 pub fn read_return(raw: &str) -> Result<Return, Refusal> {
@@ -988,11 +989,11 @@ mod tests {
         let evil = json!({ "client": PROD, "scope": "atproto", "proxy": "did:web:evil.example#atproto_appview" });
         assert!(want_of("https://evil.example/xrpc/", &[evil]).is_err());
         let staging = json!({ "client": KNOWN[1].0, "scope": "atproto", "proxy": "did:plc:3kq2zbktb5riq7mof3noi5n7#atproto_appview" });
-        assert!(want_of("https://pds.techne.town/xrpc/", &[staging.clone()]).is_err());
+        assert!(want_of("https://pds.techne.town/xrpc/", std::slice::from_ref(&staging)).is_err());
         assert!(want_of("https://pds.beacon-staging.gitcoin.co/xrpc/", &[staging]).is_ok());
         // a stand-in on this device is its own PDS, and only that
         let local = json!({ "client": "http://127.0.0.1:4000/client-metadata.json", "scope": "atproto", "proxy": "did:web:127.0.0.1%3A4000#atproto_appview" });
-        assert!(want_of("http://127.0.0.1:4000/xrpc/", &[local.clone()]).is_ok());
+        assert!(want_of("http://127.0.0.1:4000/xrpc/", std::slice::from_ref(&local)).is_ok());
         assert!(want_of("http://127.0.0.1:4001/xrpc/", &[local]).is_err());
         // two AppViews in one sign-in
         let other = json!({ "client": PROD, "scope": "atproto", "proxy": "did:web:other.example#atproto_appview" });
