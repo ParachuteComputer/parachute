@@ -397,11 +397,14 @@ describe("signing in with OAuth (auth: oauth2)", () => {
   });
   it("says the server, what the sign-in covers, what holds the applet to less, and where what it reads can go", () => {
     expect(serviceLines([one<HttpService>(matrix())])).toEqual([
-      { text: "Sign in to matrix.example, at account.matrix.example, as you, on its own page. That sign-in covers your whole account there. Parachute holds this applet to GET and PUT requests to matrix.example, under /_matrix/client/v3/", stress: true },
+      { text: "Sign in to matrix.example as you, on account.matrix.example's page. That sign-in covers your whole account there. Parachute holds this applet to GET and PUT requests to matrix.example, under /_matrix/client/v3/", stress: true },
       { text: "What it reads here could reach matrix.example", stress: true }]);
     // elsewhere the scope's own words, and the same address said once; no methods, no claim of any
     expect(serviceLines([one<HttpService>(matrix({ methods: undefined, url: "https://files.example/", oauth: { issuer: "https://files.example", scope: ["files.read", "openid"] } }))])[0].text)
       .toBe("Sign in to files.example as you, on its own page. That sign-in asks for files.read and openid. Parachute holds this applet to requests to files.example");
+    // a word beside Matrix's own is never folded into "your whole account"
+    expect(serviceLines([one<HttpService>(matrix({ oauth: { issuer: "https://account.matrix.example/", scope: ["urn:matrix:client:api:*", "urn:matrix:client:device:{device}", "urn:synapse:admin:*"] } }))])[0].text)
+      .toContain("That sign-in covers your whole account there and asks for urn:synapse:admin:*.");
   });
 });
 

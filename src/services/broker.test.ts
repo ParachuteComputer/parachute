@@ -29,7 +29,7 @@ const native = (): Native => ({
   relayAuth: async () => ({ ...ev("auth"), kind: 22242 }), signEvent: async (_s, _v, t) => ({ ...ev("e"), ...t, pubkey: "a".repeat(64) }),
   http: async () => ({ status: 200, headers: {}, body: "" }), upload: async () => ({}), cleanImage: async (b) => b, media: async () => ({ type: "", body: "" }),
   privateOpen: async () => "", privateSave: async () => ev("p"), tokenSet: async () => {}, tokenHas: async () => false, log: async () => [],
-  oauthBegin: async () => "", oauthFinish: async () => ({ state: null, ok: false, code: null, message: null }), oauthStatus: async () => false, oauthRevoke: async () => ({ held: false, remote: true, host: "" }), oauthForget: async () => [],
+  oauthBegin: async () => "", oauthFinish: async () => ({ state: null, ok: false, code: null, message: null }), oauthStop: async () => {}, oauthStatus: async () => false, oauthRevoke: async () => ({ held: false, remote: true, host: "" }), oauthForget: async () => [],
   cardView: async (_s, _v, e) => ({ kind: null, event_id: e.id, refused: "no", rows: [] }), cardAnswer: async () => ({ wraps: [], graced: false, summary: "" }), cardSent: async () => {},
   cardSummary: async () => ({ title: "Approve a credential", reason: "Uni: x." }), cardQueue: async () => [], cardAnswerAll: async () => { throw new Error("no"); },
   secretView: async () => { throw new Error("no"); }, secretSend: async () => ev("w"), secretForget: async () => ev("w"), cardTrust: async () => {},

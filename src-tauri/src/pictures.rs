@@ -48,6 +48,16 @@ pub fn global(ip: IpAddr) -> bool {
     }
 }
 
+/// Is this address's host on the public internet, as far as its name says (a public name may still lead inside)?
+pub(crate) fn public_host(u: &url::Url) -> bool {
+    match u.host() {
+        Some(url::Host::Domain(d)) => !local_name(d),
+        Some(url::Host::Ipv4(v)) => global(IpAddr::V4(v)),
+        Some(url::Host::Ipv6(v)) => global(IpAddr::V6(v)),
+        None => false,
+    }
+}
+
 /// A web picture's address that may be fetched: http or https, at most 2,000 bytes, nothing hidden or spaced in it, a
 /// public name or a global address written out. The address, parsed.
 pub fn checked(raw: &str) -> Result<url::Url, String> {

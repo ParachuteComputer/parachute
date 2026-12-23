@@ -30,11 +30,12 @@ export function isOauthReturn(raw: string): boolean {
   } catch { return false; }
 }
 
-/** The host a service signs in at, as its card names it. */
+/** The host whose page a service signs in on, as its card names it. */
 export const signInHost = (s: HttpService) => hostWords({ kind: "http", url: s.oauth?.issuer ?? s.url });
 
 const wait = signInWait<void>((code, message) => new SignInError(code, message));
-export const stopSignIn = () => wait.stop();
+/** Stop waiting, and take nothing that comes back after. */
+export const stopSignIn = () => { for (const state of wait.stop()) void nativeNow().then((n) => n?.oauthStop(state)).catch(() => {}); };
 
 /** Sign this applet in to this service. Resolves when the person is back from the browser and Rust has kept it. */
 export async function signInTo(subject: string, service: HttpService): Promise<void> {
@@ -63,10 +64,14 @@ export const notConfirmed = (hosts: readonly string[]) => {
 
 let followed = false;
 /** An applet no longer allowed here, however it was revoked (its menu, Settings, a vault signed out of), is signed out of
- *  its servers. Its sign-in for an older declaration goes when it next opens (services.rs `open`). */
+ *  its servers. Its sign-in for an older declaration goes when it next opens (services.rs `open`), and Rust says so when a
+ *  server didn't confirm that (`oauth-unconfirmed`, oauth2.rs). */
 export function followRevokes() {
   if (followed) return;
   followed = true;
+  void import("@tauri-apps/api/event").then(({ listen }) => listen<unknown>("oauth-unconfirmed", (e) => {
+    if (Array.isArray(e.payload)) toast(notConfirmed(e.payload.filter((h): h is string => typeof h === "string")), { error: true });
+  })).catch(() => {});
   const grants = deviceGrants();
   let before = new Set(grants.subjects());
   grants.onChange(() => {

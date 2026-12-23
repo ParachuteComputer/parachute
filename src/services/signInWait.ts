@@ -16,7 +16,7 @@ export function signInWait<T>(fail: (code: string, message: string) => Error) {
       waiting.set(state, { resolve, reject, timer });
     }),
     take,
-    /** Stop waiting for all of them (Not now, or the screen closed). Rust's own `state` still ends on time. */
-    stop() { for (const s of [...waiting.keys()]) take(s)?.reject(fail("cancelled", "The sign-in was stopped.")); },
+    /** Stop waiting for all of them (Stop waiting). Answers with their `state`s; Rust's own still ends on time. */
+    stop() { const all = [...waiting.keys()]; for (const s of all) take(s)?.reject(fail("cancelled", "The sign-in was stopped.")); return all; },
   };
 }

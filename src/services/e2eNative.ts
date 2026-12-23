@@ -228,7 +228,8 @@ export function e2eNative(secretHex: string): Native {
       tokens.set(oauthKey(f.subject, f.service), nip44.encrypt(((await r.json()) as { access_token: string }).access_token, selfKey())); keepTokens();
       return { state, ok: true, code: null, message: null };
     },
-    async oauthStatus(subject, s) { return tokens.has(oauthKey(subject, s)); },
+    async oauthStop(state) { flows.delete(state); },
+    async oauthStatus(subject, s) { return s ? tokens.has(oauthKey(subject, s)) : [...tokens.keys()].some((k) => k.startsWith(oauthPart(subject))); },
     async oauthRevoke(subject, s) { const key = oauthKey(subject, s), held = tokens.has(key); return { held, remote: await endOauth(key, s), host: new URL(issuerOf(s)).host }; },
     async oauthForget(subject, keep) {
       const kept = keep.map((s) => oauthKey(subject, s));

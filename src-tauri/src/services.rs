@@ -898,6 +898,38 @@ pub(crate) fn plain_route(path: &str) -> String {
     route(path).trim_end_matches('/').to_string()
 }
 
+/// How a server might write `s` in an answer: as it is, in JSON with `/` escaped, in a web address, and in base64 (the
+/// part of it that comes out the same wherever `s` starts, in both alphabets).
+fn written(s: &str) -> Vec<Vec<u8>> {
+    let mut out = vec![s.as_bytes().to_vec(), s.replace('/', "\\/").into_bytes(), url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>().into_bytes()];
+    // too short a middle would be found in anything
+    if s.len() >= 12 {
+        for lead in 0..3usize {
+            let text = B64.encode([vec![0u8; lead], s.as_bytes().to_vec()].concat());
+            let from = [0, 2, 3][lead];
+            let whole = (lead + s.len()) / 3 * 4;
+            let mid = &text[from..whole];
+            out.push(mid.as_bytes().to_vec());
+            out.push(mid.replace('+', "-").replace('/', "_").into_bytes());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn memmem(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((first, _)) = needle.split_first() else { return false };
+    let mut at = 0;
+    while let Some(i) = hay[at..].iter().position(|b| b == first) {
+        if hay[at + i..].starts_with(needle) {
+            return true;
+        }
+        at += i + 1;
+    }
+    false
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -1700,6 +1732,8 @@ impl Broker {
                 headers.insert(reqwest::header::AUTHORIZATION, v);
             }
             Auth::Oauth2 => {
+                // whole answers only: a token echoed in two halves would pass the check of the answer
+                headers.remove("range");
                 let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| scope("method"))?;
                 return self.oauth_http(&call.subject, &call.service, &call.hubs, &m, &url, headers, body).await;
             }
@@ -1815,7 +1849,8 @@ impl Broker {
     }
 
     /// The same, refused when the server wrote one of `secrets` back in it (a debugging endpoint that echoes its
-    /// request): an applet gets its sign-in's token from nowhere (oauth2.rs).
+    /// request), as it is or as JSON, a web address or base64 would write it; and without a `location` that carries a
+    /// sign-in's code (oauth2.rs). Best effort: a server that hides the token some other way gives it away itself.
     pub(crate) async fn answer_without(res: reqwest::Response, secrets: &[&str]) -> Result<HttpRes, Refusal> {
         let status = res.status().as_u16();
         let mut out = BTreeMap::new();
@@ -1824,8 +1859,12 @@ impl Broker {
                 out.insert(h.to_string(), v.to_string());
             }
         }
+        if out.get("location").is_some_and(|l| l.contains("code=") || l.contains("access_token=")) {
+            out.remove("location");
+        }
         let body = read_capped(res, MAX_BYTES).await?;
-        let holds = |hay: &[u8]| secrets.iter().any(|s| !s.is_empty() && hay.windows(s.len()).any(|w| w == s.as_bytes()));
+        let forms: Vec<Vec<u8>> = secrets.iter().filter(|s| !s.is_empty()).flat_map(|s| written(s)).collect();
+        let holds = |hay: &[u8]| forms.iter().any(|f| memmem(hay, f));
         if holds(&body) || out.values().any(|v| holds(v.as_bytes())) {
             return Err(no("refused", "The server's answer has your sign-in in it, so the applet doesn't get it."));
         }

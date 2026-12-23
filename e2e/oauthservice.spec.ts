@@ -96,6 +96,21 @@ test("signs in on the server's own page, reads as the person, and signs out", as
     await row.getByRole("button", { name: "Sign out" }).click();
     await expect(row.getByText(`Not signed in to ${host} on this device.`)).toBeVisible();
     await expect(row.getByRole("alert")).toHaveCount(0);
+
+    // its record asks for more than was allowed: Settings signs out of what the allowed version had, and offers no
+    // sign-in for what no card has shown
+    await row.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByRole("button", { name: "Stop waiting" })).toBeVisible();
+    await comeBack("c3");
+    await expect(row.getByText(`Signed in to ${host} on this device.`)).toBeVisible();
+    const cur = await api(hubState(), "GET", `notes/${note.id}`) as { metadata: { services: { oauth: { scope: string[] } }[] }; updatedAt: string };
+    const services = cur.metadata.services.map((s) => ({ ...s, oauth: { ...s.oauth, scope: [...s.oauth.scope, "urn:synapse:admin:*"] } }));
+    await api(hubState(), "PATCH", `notes/${note.id}`, { metadata: { services }, if_updated_at: cur.updatedAt });
+    await page.reload();
+    await expect(row.getByText("Signed in to its servers, as the version you allowed.")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+    await row.getByRole("button", { name: "Sign out" }).click();
+    await expect(row.getByText("Signed in to its servers")).toHaveCount(0);
   } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});
     await new Promise<void>((r) => server.close(() => r()));
@@ -112,7 +127,7 @@ test("a browser tab says to open the app, and signs in nowhere", async ({ page }
   try {
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Matrix tab/ }).click();
-    await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Signs in to matrix.example, at account.matrix.example, as you on its own page.");
+    await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Signs in to matrix.example as you on account.matrix.example's page.");
     await page.getByRole("button", { name: "Allow" }).click();
     const step = page.getByRole("region", { name: "Sign in to account.matrix.example" });
     await expect(step).toContainText("Open Parachute's app on this device to sign in.", { timeout: 20_000 });

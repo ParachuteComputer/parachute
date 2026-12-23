@@ -21,7 +21,7 @@
 //!   sign-out meanwhile stands. A refresh token the server refuses clears the slot.
 //! - Never a Parachute hub, and never Techne: checked for the service and for every address the issuer names, at the
 //!   sign-in, at each renewal and at each request.
-//! - Signing out deletes here first, then asks the server.
+//! - Signing out deletes here first, then asks the server. One the server didn't confirm is said ([`UNCONFIRMED`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -59,6 +59,10 @@ const MAX_TOKEN: usize = 16 * 1024;
 const SMALL: usize = 256 * 1024;
 /// A token this close to its end is renewed first.
 const MARGIN_SECS: u64 = 60;
+/// A token this new isn't renewed because a server said 401, unless it calls the token invalid.
+const FRESH_SECS: u64 = 60;
+/// Sent to the app's window, with the hosts, when a server didn't confirm a sign-in's end that nobody waits for.
+pub const UNCONFIRMED: &str = "oauth-unconfirmed";
 /// How long a sign-out waits for the server to confirm.
 const REVOKE_WAIT: Duration = Duration::from_secs(8);
 
@@ -184,12 +188,14 @@ pub struct Server {
 }
 
 /// An address a server names: https (or http to this device, when the issuer is on this device), with no name,
-/// password or fragment.
+/// password or fragment. One on this device or the local network only where the issuer is on that same host: the card
+/// names the issuer, never these.
 fn endpoint(v: &Value, issuer: &Url) -> Option<Url> {
     let u = Url::parse(v.as_str().filter(|s| s.len() <= 2000)?).ok()?;
     let here = |u: &Url| u.scheme() == "http" && is_loopback(u.host_str().unwrap_or(""));
     let ok = (u.scheme() == "https" || (here(&u) && here(issuer))) && u.host_str().is_some_and(|h| !h.is_empty()) && u.username().is_empty() && u.password().is_none() && u.fragment().is_none();
-    ok.then_some(u)
+    let near = |u: &Url| !crate::pictures::public_host(u);
+    (ok && (!near(&u) || u.host_str() == issuer.host_str())).then_some(u)
 }
 
 /// The metadata of the issuer an applet declared, checked: exactly that issuer, its name on the return, a code with
@@ -258,6 +264,20 @@ fn metadata_urls(issuer: &str) -> Vec<Url> {
     [format!("{o}/.well-known/oauth-authorization-server{path}"), format!("{o}{path}/.well-known/openid-configuration")].iter().filter_map(|x| Url::parse(x).ok()).collect()
 }
 
+/// Does this request go to one of the issuer's own endpoints, or under one, as a server that drops `;` parameters,
+/// decodes escapes and folds slashes and case would route it?
+fn own_endpoint(own: &[String], url: &Url) -> bool {
+    let plain = |u: &Url| {
+        let p = services::plain_route(u.path());
+        (origin_key(u), p.split('/').map(|s| s.split(';').next().unwrap_or("")).collect::<Vec<_>>().join("/"))
+    };
+    let (o, p) = plain(url);
+    own.iter().filter_map(|x| Url::parse(x).ok()).any(|x| {
+        let (xo, xp) = plain(&x);
+        o == xo && (p == xp || (!xp.is_empty() && p.starts_with(&format!("{xp}/"))))
+    })
+}
+
 // ── what is held ──
 
 /// One sign-in, as sealed. Never crosses to the web side.
@@ -276,6 +296,10 @@ struct Held {
     refresh: Option<String>,
     expires_at: Option<u64>,
     lifetime: u64,
+    /// when this token was given
+    since: u64,
+    /// the person's hubs as the web side listed them, for the requests no session makes
+    hubs: Vec<String>,
     /// the DPoP key's private half, PKCS#8, base64url
     dpop: Option<String>,
 }
@@ -294,6 +318,10 @@ impl Held {
     }
     fn stale(&self) -> bool {
         self.expires_at.is_some_and(|e| e <= now_secs() + MARGIN_SECS.min(self.lifetime / 2))
+    }
+    /// Given moments ago (a clock set back doesn't make one new).
+    fn new(&self) -> bool {
+        now_secs().checked_sub(self.since).is_some_and(|age| age < FRESH_SECS)
     }
     fn secrets(&self) -> Vec<&str> {
         [Some(self.access.as_str()), self.refresh.as_deref()].into_iter().flatten().collect()
@@ -342,8 +370,25 @@ struct Flow {
     subject: String,
     slot: String,
     at: Instant,
+    /// the same by the clock: `at` may stand still while the device sleeps
+    clock: SystemTime,
+    /// the loopback it comes back to, which ends with it
+    _listener: Option<Listening>,
     /// None until the browser is about to open, and again once its return came: a return counts once
     started: Option<Box<Started>>,
+}
+
+impl Flow {
+    fn old(&self) -> bool {
+        self.at.elapsed() >= STATE_TTL || self.clock.elapsed().is_ok_and(|e| e >= STATE_TTL)
+    }
+}
+/// A loopback listener, stopped when its sign-in is over.
+struct Listening(tauri::async_runtime::JoinHandle<()>);
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// The sign-ins under way, one lock a slot for renewals, and each server's DPoP nonce. In memory only.
@@ -424,6 +469,8 @@ pub struct Signed {
     pub subject: String,
     pub service: String,
     pub host: String,
+    /// it replaced one the server didn't confirm the end of
+    pub left: bool,
 }
 
 /// How a sign-out went: nothing was held; or it was deleted here, and `remote` says whether `host` confirmed it ended.
@@ -490,6 +537,12 @@ impl Broker {
     pub fn oauth_kept(&self, session: &str, service: &str) -> Result<bool, Refusal> {
         let call = self.call(session, service)?;
         Ok(self.oauth_sealed(&slot_of(&call.subject, &call.service)?).is_some())
+    }
+
+    /// Is any sign-in of this applet kept, whatever it was declared as?
+    pub fn oauth_any(&self, subject: &str) -> bool {
+        let _t = lock(&TOKENS_LOCK);
+        read_json::<BTreeMap<String, String>>(&self.dir.join(TOKENS_FILE)).values().any(|v| entry_of(v, &[subject.to_string()]))
     }
 
     /// Is this applet signed in for this service, as declared now?
@@ -616,12 +669,12 @@ impl Broker {
         {
             // known from here on, so a sign-out while it starts ends it; one at a time for a slot
             let mut flows = lock(&self.oauth.flows);
-            flows.retain(|_, f| f.at.elapsed() < STATE_TTL && f.slot != slot);
+            flows.retain(|_, f| !f.old() && f.slot != slot);
             while flows.len() >= MAX_FLOWS {
                 let Some(oldest) = flows.iter().min_by_key(|(_, f)| f.at).map(|(k, _)| k.clone()) else { break };
                 flows.remove(&oldest);
             }
-            flows.insert(state.clone(), Flow { subject: subject.to_string(), slot, at: Instant::now(), started: None });
+            flows.insert(state.clone(), Flow { subject: subject.to_string(), slot, at: Instant::now(), clock: SystemTime::now(), _listener: None, started: None });
         }
         let out = self.oauth_prepare(&s, hubs, redirect, &state).await;
         let mut flows = lock(&self.oauth.flows);
@@ -635,6 +688,18 @@ impl Broker {
                 flows.remove(&state);
                 Err(e)
             }
+        }
+    }
+
+    /// Stop a sign-in under way: its return is no longer taken.
+    pub fn oauth_stop(&self, state: &str) {
+        lock(&self.oauth.flows).remove(state);
+    }
+
+    /// The loopback a sign-in comes back to: it ends with the sign-in, or now if that is over.
+    fn oauth_listen(&self, state: &str, listener: Listening) {
+        if let Some(f) = lock(&self.oauth.flows).get_mut(state) {
+            f._listener = Some(listener);
         }
     }
 
@@ -677,10 +742,10 @@ impl Broker {
             Err(e) => return (None, Err(e)),
         };
         let state = r.state.clone();
-        let taken = lock(&self.oauth.flows).get_mut(&state).and_then(|f| f.started.take().map(|s| (f.subject.clone(), f.slot.clone(), f.at, s)));
+        let taken = lock(&self.oauth.flows).get_mut(&state).and_then(|f| f.started.take().map(|s| (f.subject.clone(), f.slot.clone(), f.old(), s)));
         let out = match taken {
             None => return (Some(state), Err(no("not_ours", "This sign-in wasn't started here, or it was used already. Start it again."))),
-            Some((_, _, at, _)) if at.elapsed() >= STATE_TTL => Err(no("expired", "This sign-in took more than ten minutes. Start it again.")),
+            Some((_, _, true, _)) => Err(no("expired", "This sign-in took more than ten minutes. Start it again.")),
             Some((subject, slot, _, s)) => self.oauth_complete(&state, subject, slot, *s, r).await,
         };
         lock(&self.oauth.flows).remove(&state);
@@ -726,6 +791,8 @@ impl Broker {
             refresh: tokens.refresh.as_ref().map(|r| r.to_string()),
             expires_at: tokens.lifetime.map(|l| now_secs().saturating_add(l)),
             lifetime: tokens.lifetime.unwrap_or(0),
+            since: now_secs(),
+            hubs: s.hubs.iter().cloned().collect(),
             dpop: s.dpop.as_ref().map(|d| b64u(d)),
         };
         if tokens.wider {
@@ -744,10 +811,11 @@ impl Broker {
             Ok(Some(old)) => {
                 self.noted(&subject, Some(&slot), None);
                 // the sign-in this one replaces ends at the server too
-                if let Some(sealed) = old {
-                    self.oauth_end_dropped(&Dropped { slot, sealed }).await;
-                }
-                Ok(Signed { subject, service: s.service.id.clone(), host: at })
+                let left = match old {
+                    Some(sealed) => !self.oauth_end_dropped(&Dropped { slot, sealed }).await.remote,
+                    None => false,
+                };
+                Ok(Signed { subject, service: s.service.id.clone(), host: at, left })
             }
             Ok(None) => {
                 self.oauth_end(&held).await;
@@ -782,14 +850,15 @@ impl Broker {
         self.oauth_guard(hubs, &url).await?;
         let r = self.oauth_form(h.key()?.as_ref(), &url, &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", &h.client)]).await?;
         if r.status != 200 {
-            // used before, ended, or the client is gone: never tried again with the same token
-            if ["invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope"].contains(&r.error()) {
+            // used before, ended, or the client is gone, in the protocol's words or not: never tried again with the same
+            // token. Only a server in trouble, or one asking for its nonce again, keeps the sign-in
+            if (r.status == 400 || r.status == 401) && r.error() != "use_dpop_nonce" {
                 self.oauth_swap(slot, &sealed, None)?;
                 return Err(again(issuer));
             }
             return Err(no("unreachable", format!("{at} didn't renew the sign-in ({}). Try again in a moment.", r.status)));
         }
-        let Some(t) = read_tokens(&r.json, &h.scope, h.dpop.is_some()).filter(|t| !t.wider) else {
+        let Some(t) = read_tokens(&r.json, &h.scope, h.dpop.is_some()) else {
             // the old refresh token may be used up by now, and this answer can't be kept
             self.oauth_swap(slot, &sealed, None)?;
             return Err(again(issuer));
@@ -802,12 +871,20 @@ impl Broker {
         fresh.dpop_bound = t.dpop_bound;
         fresh.expires_at = t.lifetime.map(|l| now_secs().saturating_add(l));
         fresh.lifetime = t.lifetime.unwrap_or(0);
-        if !self.oauth_swap(slot, &sealed, Some(seal(secret, subject, slot, &fresh)?))? {
-            // signed out while it renewed: the new token goes too
+        fresh.since = now_secs();
+        if t.wider {
+            self.oauth_swap(slot, &sealed, None)?;
             self.oauth_end(&fresh).await;
             return Err(again(issuer));
         }
-        Ok(fresh)
+        match seal(secret, subject, slot, &fresh).and_then(|new| self.oauth_swap(slot, &sealed, Some(new))) {
+            Ok(true) => Ok(fresh),
+            // signed out while it renewed, or it couldn't be written: the new token goes too
+            wrote => {
+                self.oauth_end(&fresh).await;
+                Err(wrote.err().unwrap_or_else(|| again(issuer)))
+            }
+        }
     }
 
     async fn oauth_send(&self, h: &Held, method: &reqwest::Method, url: &Url, headers: &HeaderMap, body: &Option<Vec<u8>>) -> Result<reqwest::Response, Refusal> {
@@ -843,17 +920,18 @@ impl Broker {
         self.oauth_guard(hubs, url).await?;
         let mut h = self.oauth_live(subject, &slot, issuer, hubs, None).await?;
         // the token buys nothing at the issuer's own endpoints but another token
-        let to = format!("{}{}", origin_key(url), services::plain_route(url.path()));
-        if h.own.iter().any(|o| to == o.to_ascii_lowercase().trim_end_matches('/')) {
+        if own_endpoint(&h.own, url) {
             return Err(no("out_of_scope", "That address is the server's own sign-in, which no applet calls."));
         }
         let mut res = self.oauth_send(&h, method, url, &headers, &body).await?;
         if res.status().as_u16() == 401 {
-            if h.refresh.is_some() {
-                // ended before its time: renewed once, and then the answer stands (a server may use 401 for its own steps)
+            let invalid = challenge(&res, "invalid_token");
+            if h.refresh.is_some() && (invalid || !h.new()) {
+                // ended before its time: renewed once, and then the answer stands (a server may use 401 for its own
+                // steps, so one that doesn't call a new token invalid renews nothing)
                 h = self.oauth_live(subject, &slot, issuer, hubs, Some(&h.access)).await?;
                 res = self.oauth_send(&h, method, url, &headers, &body).await?;
-            } else if challenge(&res, "invalid_token") {
+            } else if invalid && h.refresh.is_none() {
                 self.oauth_live(subject, &slot, issuer, hubs, Some(&h.access)).await?;
             }
         }
@@ -867,7 +945,7 @@ impl Broker {
         let work = async {
             let Some(url) = h.revoke_url.as_deref().and_then(|u| Url::parse(u).ok()) else { return false };
             let Ok(key) = h.key() else { return false };
-            if self.oauth_guard(&HashSet::new(), &url).await.is_err() {
+            if self.oauth_guard(&h.hubs.iter().cloned().collect(), &url).await.is_err() {
                 return false;
             }
             let mut all = true;
@@ -908,6 +986,7 @@ impl Broker {
     #[doc(hidden)]
     pub fn oauth_age(&self, by: Duration) {
         for f in lock(&self.oauth.flows).values_mut() {
+            f.clock -= by;
             if let Some(t) = f.at.checked_sub(by) {
                 f.at = t;
             }
@@ -921,6 +1000,8 @@ fn challenge(res: &reqwest::Response, word: &str) -> bool {
 
 // ── a build that registers no link scheme (a Linux AppImage) ──
 
+/// Connections the loopback answers at once.
+const MAX_CALLERS: usize = 32;
 /// The page the browser shows once the sign-in came back.
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Parachute</title><body style=\"font:18px system-ui;margin:20vh auto;max-width:22em;padding:0 1em\"><p>Go back to Parachute. You can close this tab.";
 
@@ -929,14 +1010,22 @@ const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport 
 pub async fn loopback_return(listener: tokio::net::TcpListener, state: String) -> Option<String> {
     let port = listener.local_addr().ok()?.port();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(1);
+    let room = Arc::new(tokio::sync::Semaphore::new(MAX_CALLERS));
     let wait = async {
         loop {
             tokio::select! {
                 got = rx.recv() => return got,
                 conn = listener.accept() => {
-                    let Ok((sock, _)) = conn else { continue };
+                    let Ok((sock, _)) = conn else {
+                        // out of descriptors, say: not asked again in a tight loop
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        continue;
+                    };
+                    // too many at once: this one is closed
+                    let Ok(place) = room.clone().try_acquire_owned() else { continue };
                     let (tx, state) = (tx.clone(), state.clone());
                     tauri::async_runtime::spawn(async move {
+                        let _place = place;
                         let _ = tokio::time::timeout(Duration::from_secs(10), loopback_answer(sock, port, state, tx)).await;
                     });
                 }
@@ -974,6 +1063,14 @@ async fn loopback_answer(mut sock: tokio::net::TcpStream, port: u16, state: Stri
 
 // ── the commands ──
 
+/// Say in the app's window which servers didn't confirm that a sign-in ended (src/services/oauth.ts `followRevokes`).
+fn say_left<R: Runtime>(app: &AppHandle<R>, hosts: Vec<String>) {
+    use tauri::Emitter;
+    if !hosts.is_empty() {
+        let _ = app.emit_to("main", UNCONFIRMED, hosts);
+    }
+}
+
 /// Tell the servers of dropped sign-ins, without holding up what dropped them.
 pub(crate) fn end_later<R: Runtime>(app: &AppHandle<R>, dropped: Vec<Dropped>) {
     if dropped.is_empty() {
@@ -982,11 +1079,19 @@ pub(crate) fn end_later<R: Runtime>(app: &AppHandle<R>, dropped: Vec<Dropped>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<ServicesState>();
-        if let Ok(b) = state.token_broker(&app).await {
-            for d in &dropped {
-                b.oauth_end_dropped(d).await;
+        let broker = match state.token_broker(&app).await {
+            Ok(b) => Ok(b),
+            Err(_) => state.broker(&app),
+        };
+        let Ok(b) = broker else { return };
+        let mut left = Vec::new();
+        for d in &dropped {
+            let r = b.oauth_end_dropped(d).await;
+            if !r.remote {
+                left.push(r.host);
             }
         }
+        say_left(&app, left);
     });
 }
 
@@ -1008,13 +1113,14 @@ pub async fn svc_oauth_begin<R: Runtime>(app: AppHandle<R>, state: State<'_, Ser
     let (s, page) = broker.oauth_begin(&subject, &service, &hubs, &redirect).await?;
     if let Some(l) = listener {
         use tauri::Emitter;
-        let (app, s) = (app.clone(), s.clone());
-        tauri::async_runtime::spawn(async move {
-            if let Some(url) = loopback_return(l, s).await {
+        let (app, state) = (app.clone(), s.clone());
+        let waits = tauri::async_runtime::spawn(async move {
+            if let Some(url) = loopback_return(l, state).await {
                 // the same way in as a link (src/links/LinksIn.tsx)
                 let _ = app.emit("deep-link://new-url", vec![url]);
             }
         });
+        broker.oauth_listen(&s, Listening(waits));
     }
     app.opener().open_url(page.as_str(), None::<&str>).map_err(|_| no("no_browser", "The browser didn't open."))?;
     Ok(s)
@@ -1034,14 +1140,28 @@ pub async fn svc_oauth_finish<R: Runtime>(app: AppHandle<R>, state: State<'_, Se
     let url = Zeroizing::new(url);
     let (s, out) = state.token_broker(&app).await?.oauth_finish(&url).await;
     Ok(match out {
-        Ok(_) => Finished { state: s, ok: true, code: None, message: None },
+        Ok(signed) => {
+            if signed.left {
+                say_left(&app, vec![signed.host]);
+            }
+            Finished { state: s, ok: true, code: None, message: None }
+        }
         Err(r) => Finished { state: s, ok: false, code: Some(r.code), message: Some(r.message) },
     })
 }
 
+/// The person stopped waiting: what comes back for this sign-in is no longer taken.
 #[tauri::command]
-pub async fn svc_oauth_status<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Value) -> Result<bool, Refusal> {
+pub async fn svc_oauth_stop<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, sign_in: String) -> Result<(), Refusal> {
+    state.broker(&app)?.oauth_stop(&sign_in);
+    Ok(())
+}
+
+/// Is this applet signed in for this service, as declared here; or, with none, for any it ever declared?
+#[tauri::command]
+pub async fn svc_oauth_status<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Option<Value>) -> Result<bool, Refusal> {
     let b = state.broker(&app)?;
+    let Some(service) = service else { return Ok(b.oauth_any(&subject)) };
     // nothing kept: the platform's store isn't asked for a secret just to say no
     if b.oauth_sealed(&slot_of(&subject, &parse_service(&service)?)?).is_none() {
         return Ok(false);

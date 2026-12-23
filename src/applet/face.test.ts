@@ -99,7 +99,7 @@ describe("the face keeps every stressed line's facts", () => {
     const face = holds({ ...g, embedsFrom: ["techne at techne.example"] }, folder, trusted, imports);
     const t = faceTexts(face).join("\n");
     expect(t).toContain("bücher.example (xn--bcher-kva.example)");
-    expect(t).toContain("Signs in to api.example.org, at login.example.org, as you on its own page. That sign-in covers your whole account there. Parachute holds this applet to GET requests to api.example.org, under /v3/. What it reads can go there.");
+    expect(t).toContain("Signs in to api.example.org as you on login.example.org's page. That sign-in covers your whole account there. Parachute holds this applet to GET requests to api.example.org, under /v3/. What it reads can go there.");
     expect(t).toContain("only in «Garden» (abcdef01…), named by the applet");
   });
   it("names every kind it posts: messages and reactions in words, any other by its number", () => {

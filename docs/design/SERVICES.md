@@ -193,11 +193,11 @@ as the person or opens a way out:
   you on msg.example (your everyday key): sends only GET requests, under /msg/v1/people/, signed as you. What it reads
   can go there." Without `methods` the words are as they were before it: a card kept with an approval marks every line
   it didn't have "New" (face.ts `changeOf`), and a service that didn't change shouldn't read as asking for more.
-- http with `oauth2`: **"Sign in to matrix.example, at account.matrix.example, as you, on its own page. That sign-in
+- http with `oauth2`: **"Sign in to matrix.example as you, on account.matrix.example's page. That sign-in
   covers your whole account there. Parachute holds this applet to GET and PUT requests to matrix.example, under
   /_matrix/client/v3/"**. Many servers have no narrower scope (Matrix has one for the whole account), so the card says
-  what the sign-in covers and that the address and methods are the limit. When the scope isn't Matrix's whole-account
-  one, it says what is asked for instead.
+  what the sign-in covers and that the address and methods are the limit. Every other word asked for is named, beside
+  Matrix's whole-account one too. "Its own page" is said only when the issuer is that server.
 - for each service, as with embeds: **"What it reads here could reach mail.example"** (stressed).
 - a host with non-ASCII letters is shown as written and in punycode beside it (look-alike letters); "on this device"
   after a loopback address.
@@ -323,7 +323,8 @@ page in the system browser; the return link goes to Rust, and the applet starts 
   **Matrix Authentication Service doesn't send it (read 2026-12-23), so matrix.org and servers like it are refused
   today.** `tests/oauth2.rs` asks matrix.org itself (`--ignored`) and fails the day that changes.
 - **`state`** is random, used once, good for ten minutes, for one applet's one service, on the return address it went out
-  with. A sign-in under way is kept in memory only: if the app closes meanwhile, start again.
+  with. A sign-in under way is kept in memory only: if the app closes meanwhile, start again. **Stop waiting** ends it:
+  what comes back after is not taken.
 - **The return address** is `computer.parachute:/oauth/callback`. A Linux AppImage registers no scheme, so there the page
   comes back to `http://127.0.0.1:<port>/oauth/callback`, which takes one GET with that `state` and that Host. A browser
   tab can't keep a sign-in: it says to open the app.
@@ -332,14 +333,20 @@ page in the system browser; the return link goes to Rust, and the applet starts 
   old sign-in is dropped when the applet next opens.
 - **Renewed one at a time for a slot**, and the new token is written before it is used, only over the one it renews. A
   refresh token the server refuses (used before, or ended) clears the slot: sign in again. A server in trouble doesn't.
+  A 401 renews a token under a minute old only when it says `invalid_token`, so an applet can't keep it renewing.
 - **Never more than was asked:** a token granted for a word the applet didn't declare is ended and not kept.
 - **Never a hub, never Techne:** the service, the issuer and every address its metadata names, at the sign-in; each
-  request and each renewal again.
-- **The token never reaches the applet:** Rust adds it, refuses an answer that contains it, and refuses a request to the
-  issuer's own endpoints (there a token buys another token).
+  request and each renewal again. An address on this device or the local network is taken only on the issuer's own host.
+- **The token never reaches the applet:** Rust adds it, refuses a request to the issuer's own endpoints and under them
+  (there a token buys another token), and refuses an answer with the token in it, as it is or written as JSON, a web
+  address or base64. `Range` isn't sent, and a `location` that carries a code isn't passed on. That last check is best
+  effort: a server that hides the token some other way gives it away itself.
 - **Signing out** (Settings, the service's line; revoking the applet; signing out of its vault) deletes here first, then
-  asks the server to end it (RFC 7009). When the server doesn't confirm, the first two say so and where to end it; a
-  vault's sign-out asks in the background and says nothing.
+  asks the server to end it (RFC 7009). When the server doesn't confirm, the person is told, and where to end it; the
+  same for a sign-in dropped by a changed declaration or replaced by a new one. While an applet's record differs from
+  what was allowed, Settings offers Sign out for what is kept and no Sign in: the new version's card comes first.
+- **Not stopped:** a hostile issuer the person signs in on can send them through another server's page that sends no
+  `iss`, with a client it registered there itself. It could do that from a page of its own too.
 
 Techne's own page ([TECHNE.md](TECHNE.md)) keeps its own code: its client is published and its scopes are the
 capabilities'. Both share the step, the wait for the return, the DPoP key and the sealed file.

@@ -102,7 +102,7 @@ import { setOwn } from "../services/signals";
 import { useDeviceSheets, type Resend } from "./DeviceSheets";
 import { createServicesModule } from "../applet/modules/services";
 import { createBroker, type Broker } from "../services/broker";
-import { hostWords, type HttpService } from "../applet/services";
+import { hostWords, oauthWords, type HttpService } from "../applet/services";
 import { OPEN_THE_APP, signInHost, signInTo, stopSignIn } from "../services/oauth";
 import { SignInStep } from "./SignInStep";
 import { useShellSheets } from "./ShellSheets";
@@ -1670,7 +1670,7 @@ export default function AppletScreen() {
     {techneSignIn && !techneStep && entry.techne && techne && <TechneSignInStep name={name} host={techneHost(entry.techne)}
       onSignIn={async () => { await techne.signIn(); setTechneSignIn(false); setFrameRun((n) => n + 1); }} onClose={() => setTechneSignIn(false)} />}
     {serviceSignIn && subject && entry.services.some((s) => s.id === serviceSignIn.service.id) && <SignInStep key={serviceSignIn.service.id} to={signInHost(serviceSignIn.service)}
-      says={<>{name} reaches {hostWords(serviceSignIn.service)} as you. You sign in on its own page, in your browser. {name} never sees your password or the sign-in.</>}
+      says={<>{name} reaches {hostWords(serviceSignIn.service)} as you. You sign in on {oauthWords(serviceSignIn.service).page}, in your browser. {name} never sees your password or the sign-in.</>}
       waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={serviceSignIn.here ? undefined : OPEN_THE_APP}
       onSignIn={async () => { await signInTo(subject, serviceSignIn.service); setServiceSignIn(null); setFrameRun((n) => n + 1); }} onStop={stopSignIn} onClose={() => setServiceSignIn(null)} />}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}

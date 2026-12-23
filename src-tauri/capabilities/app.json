@@ -104,6 +104,7 @@
     "allow-svc-log",
     "allow-svc-oauth-begin",
     "allow-svc-oauth-finish",
+    "allow-svc-oauth-stop",
     "allow-svc-oauth-status",
     "allow-svc-oauth-revoke",
     "allow-svc-oauth-forget",

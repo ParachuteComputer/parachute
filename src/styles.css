@@ -189,6 +189,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
 .line + .line { border-top: var(--divider-w) solid var(--line); }
 .line.line-wrap { flex-wrap: wrap; }
+.applet-services:empty { display: none; }
 .line > .applet-services, .line > .applet-techne, .line > .applet-kept { flex-basis: 100%; }
 .applet-techne, .applet-kept { margin: 0; padding: 0 0 0 1.4em; }
 .applet-kept-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

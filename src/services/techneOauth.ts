@@ -42,7 +42,7 @@ export async function signInOnTechne(subject: string, services: readonly HttpSer
 }
 
 /** Stop waiting for every sign-in started here (Not now, or the screen closed). Rust's own `state` still ends on time. */
-export const stopWaiting = () => wait.stop();
+export const stopWaiting = () => { wait.stop(); };
 
 /** The return link, handed to Rust. A return nobody waits for (the app restarted meanwhile, or a replay) is said back
  *  in words, never taken. */

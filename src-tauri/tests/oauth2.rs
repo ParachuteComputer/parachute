@@ -43,6 +43,8 @@ struct Idp {
     grants: Option<String>,
     /// how long the token endpoint takes
     slow_ms: u64,
+    /// the token endpoint answers nothing while this is set (20 s at most)
+    hold: bool,
     refresh_error: Option<(u16, &'static str)>,
     dpop: bool,
     /// the tokens file, and its text each time the issuer or the API was reached
@@ -131,7 +133,16 @@ fn answer(state: &Shared, origin: &str, s: &Seen) -> Reply {
                 return reply(400, &[("dpop-nonce", "n1"), ("content-type", "application/json")], b"{\"error\":\"use_dpop_nonce\"}");
             }
             state.lock().unwrap().at_token += 1;
-            std::thread::sleep(Duration::from_millis(slow));
+            // off the runtime's worker, or what is queued on it waits as long
+            tokio::task::block_in_place(|| {
+                std::thread::sleep(Duration::from_millis(slow));
+                for _ in 0..2000 {
+                    if !state.lock().unwrap().hold {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
             let f = form(&s.body);
             let mut i = state.lock().unwrap();
             if f["grant_type"] == "refresh_token" {
@@ -174,6 +185,11 @@ fn answer(state: &Shared, origin: &str, s: &Seen) -> Reply {
             let known = i.live.iter().any(|a| auth == format!("{} {a}", if i.dpop { "DPoP" } else { "Bearer" }));
             match p {
                 "/api/echo" => reply(200, &[], format!("you sent {auth}").as_bytes()),
+                "/api/echo64" => reply(200, &[], B64.encode(format!("{} {auth}", s.path.split_once('?').map_or("", |x| x.1))).as_bytes()),
+                "/api/part" => reply(200, &[], s.header("range").unwrap_or("whole").as_bytes()),
+                "/api/go" => reply(302, &[("location", &format!("{origin}/back?{}", s.path.split_once('?').map_or("", |x| x.1)))], b""),
+                // its own step, not the token's end
+                "/api/step" => reply(401, &[], b"{\"flows\":[]}"),
                 _ if known => js(200, json!({ "ok": true })),
                 _ => reply(401, &[("www-authenticate", "Bearer error=\"invalid_token\"")], b"{}"),
             }
@@ -301,6 +317,18 @@ async fn a_server_that_echoes_the_token_back_is_not_passed_on() {
     let e = get(&b, "echo").await.unwrap_err();
     assert_eq!(e.code, "refused");
     assert!(!e.message.contains("secret"));
+    // in base64 too, wherever the token starts in it
+    for before in ["", "a", "ab"] {
+        assert_eq!(code(get(&b, &format!("echo64?{before}")).await), "refused", "{before:?}");
+    }
+    // nor in halves
+    let mut req = HttpReq { method: "GET".into(), path: "part".into(), ..Default::default() };
+    req.headers.insert("range".into(), "bytes=0-9".into());
+    let r = b.http(None, &Role::Everyday, "s", "chat", &req).await.unwrap();
+    assert_eq!(B64.decode(&r.body).unwrap(), b"whole");
+    // nor a sign-in's code, where the server would send a browser
+    assert!(!get(&b, "go?code=c1").await.unwrap().headers.contains_key("location"));
+    assert!(get(&b, "go?room=1").await.unwrap().headers.contains_key("location"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -312,7 +340,7 @@ async fn the_issuers_own_endpoints_take_no_applet_request() {
     open(&b, &[d.clone()]);
     sign_in(&b, &idp, &o, &d).await;
     let before = paths(&seen).len();
-    for p in ["token", "/token/", "//token", "%74oken", "TOKEN", "revoke", "register", "authorize?x=1"] {
+    for p in ["token", "/token/", "//token", "%74oken", "TOKEN", "revoke", "register", "authorize?x=1", "token;x=1", "token%3Bx=1", "register/client-1", "authorize/"] {
         assert_eq!(code(get(&b, p).await), "out_of_scope", "{p}");
     }
     assert_eq!(paths(&seen).len(), before);
@@ -390,6 +418,10 @@ async fn metadata_without_a_safeguard_is_refused() {
         ("token_endpoint", json!("http://api.example/token")),
         ("revocation_endpoint", json!("http://api.example/revoke")),
         ("authorization_endpoint", json!("javascript:alert(1)")),
+        // on this device's network, which the card never names
+        ("registration_endpoint", json!("https://192.168.1.1/register")),
+        ("token_endpoint", json!("https://router.local/token")),
+        ("revocation_endpoint", json!("https://box.tail1234.ts.net/revoke")),
         ("registration_endpoint", Value::Null),
     ] {
         let (o, _, seen) = stand_in(|i| i.meta = json!({ k: v })).await;
@@ -425,6 +457,29 @@ async fn a_state_is_good_once_for_ten_minutes_where_it_was_made() {
     assert!(b.oauth_finish(&back).await.1.is_ok());
     assert_eq!(code(b.oauth_finish(&back).await.1), "not_ours");
     assert_eq!(paths(&seen).iter().filter(|p| *p == "/token").count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_sign_in_takes_nothing_that_comes_back() {
+    let (o, idp, seen) = stand_in(|_| {}).await;
+    let b = broker("stop");
+    let (state, page) = begin(&b, &decl(&o)).await.unwrap();
+    b.oauth_stop(&state);
+    assert_eq!(code(b.oauth_finish(&approve(&idp, &page, Some(&o))).await.1), "not_ours");
+    assert!(!paths(&seen).contains(&"/token".to_string()));
+    assert!(!b.oauth_any(SUBJECT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_sign_in_says_when_the_one_it_replaces_was_not_ended() {
+    let (o, idp, _) = stand_in(|_| {}).await;
+    let b = broker("again");
+    for (status, left) in [(200, false), (200, false), (503, true)] {
+        idp.lock().unwrap().revoke_status = status;
+        let (_, page) = begin(&b, &decl(&o)).await.unwrap();
+        assert_eq!(b.oauth_finish(&approve(&idp, &page, Some(&o))).await.1.unwrap().left, left);
+        assert!(b.oauth_any(SUBJECT) && !b.oauth_any("someone else"));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -564,6 +619,27 @@ async fn a_server_in_trouble_does_not_end_the_sign_in() {
     }
     idp.lock().unwrap().refresh_error = None;
     assert_eq!(get(&b, "rooms").await.unwrap().status, 200);
+    // refused in words of its own: not asked again with the same token
+    idp.lock().unwrap().live.clear();
+    idp.lock().unwrap().refresh_error = Some((400, "nope"));
+    let before = idp.lock().unwrap().refreshes;
+    for _ in 0..2 {
+        assert_eq!(code(get(&b, "rooms").await), "needs_sign_in");
+    }
+    assert_eq!(idp.lock().unwrap().refreshes, before + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_applet_cannot_make_it_renew_again_and_again() {
+    let (o, idp, _) = stand_in(|_| {}).await;
+    let b = broker("loop");
+    open(&b, &[decl(&o)]);
+    sign_in(&b, &idp, &o, &decl(&o)).await;
+    for _ in 0..3 {
+        // the server's own step answers 401 each time, and the applet gets that answer
+        assert_eq!(get(&b, "step").await.unwrap().status, 401);
+    }
+    assert_eq!(idp.lock().unwrap().refreshes, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -647,7 +723,7 @@ async fn signing_out_deletes_here_first_and_says_when_the_server_did_not_confirm
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_out_stands_against_a_sign_in_or_renewal_still_going() {
-    let (o, idp, _) = stand_in(|i| i.slow_ms = 1500).await;
+    let (o, idp, _) = stand_in(|i| i.hold = true).await;
     let b = Arc::new(broker("race"));
     let d = decl(&o);
     open(&b, &[d.clone()]);
@@ -659,17 +735,29 @@ async fn a_sign_out_stands_against_a_sign_in_or_renewal_still_going() {
     let going = tokio::spawn(async move { b2.oauth_finish(&back).await.1 });
     reached(&idp).await;
     b.oauth_revoke(SUBJECT, &d).await.unwrap();
+    idp.lock().unwrap().hold = false;
     assert_eq!(code(going.await.unwrap()), "cancelled");
     assert!(kept(&b).is_empty());
     assert!(!idp.lock().unwrap().revoked.is_empty(), "what it was given is ended too");
     // a renewal going
     sign_in(&b, &idp, &o, &d).await;
-    idp.lock().unwrap().live.clear();
-    idp.lock().unwrap().at_token = 0;
+    {
+        let mut i = idp.lock().unwrap();
+        i.live.clear();
+        i.at_token = 0;
+        i.hold = true;
+    }
     let b2 = b.clone();
     let going = tokio::spawn(async move { get(&b2, "rooms").await });
     reached(&idp).await;
-    b.oauth_revoke(SUBJECT, &d).await.unwrap();
+    // (the stand-in answers one request at a time: the sign-out's own waits for the renewal's)
+    let (b2, d2) = (b.clone(), d.clone());
+    let out = tokio::spawn(async move { b2.oauth_revoke(SUBJECT, &d2).await });
+    while !kept(&b).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    idp.lock().unwrap().hold = false;
+    out.await.unwrap().unwrap();
     assert_eq!(code(going.await.unwrap()), "needs_sign_in");
     assert!(kept(&b).is_empty(), "the renewed token isn't written back");
     let i = idp.lock().unwrap();
@@ -759,6 +847,8 @@ async fn a_token_for_more_than_was_asked_is_ended_and_not_kept() {
     drop(i);
     assert_eq!(code(get(&b, "rooms").await), "needs_sign_in");
     assert!(kept(&b).is_empty());
+    let i = idp.lock().unwrap();
+    assert!(i.revoked.contains(i.live.last().unwrap()), "the wider token is ended too");
 }
 
 #[tokio::test(flavor = "multi_thread")]

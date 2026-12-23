@@ -64,7 +64,27 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
   </div>;
 }
 
-export default function AppletServices({ subject, entry }: { subject: string; entry: AppletEntry }) {
+/** The applet's record changed since it was allowed here: the sign-ins kept are for the version that was, so the new
+ *  one's are not offered before its card; what is kept can go. */
+function SignInsBefore({ subject }: { subject: string }) {
+  const [has, setHas] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => { void nativeNow().then((n) => n?.oauthStatus(subject, null) ?? false).then(setHas, () => setHas(false)); }, [subject]);
+  const out = async () => {
+    setBusy(true); setSaid(null);
+    try { const left = await (await nativeNow())?.oauthForget(subject, []) ?? []; setHas(false); if (left.length) setSaid(notConfirmed(left)); }
+    catch (e) { setSaid(words(e)); } finally { setBusy(false); }
+  };
+  if (!has && !said) return null;
+  return <div className="service-token">
+    {has && <><span role="status">Signed in to its servers, as the version you allowed.</span>{" "}
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => void out()}>Sign out</button></>}
+    {said && <p className="error" role="alert">{said}</p>}
+  </div>;
+}
+
+export default function AppletServices({ subject, entry, allowed }: { subject: string; entry: AppletEntry; /** its record asks what was allowed here, no more and no less */ allowed: boolean }) {
   const [log, setLog] = useState<LogLine[] | null>(null);
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -74,7 +94,7 @@ export default function AppletServices({ subject, entry }: { subject: string; en
   return <div className="applet-services">
     {entry.servicesError && <p className="quiet">It reaches no server: {entry.servicesError}.</p>}
     {entry.services.filter((s) => s.kind === "http" && s.auth === "token").map((s) => <TokenFor key={s.id} subject={subject} service={s} />)}
-    {entry.services.map((s) => (s.kind === "http" && s.auth === "oauth2" ? <SignInFor key={s.id} subject={subject} service={s} /> : null))}
+    {!allowed ? <SignInsBefore subject={subject} /> : entry.services.map((s) => (s.kind === "http" && s.auth === "oauth2" ? <SignInFor key={s.id} subject={subject} service={s} /> : null))}
     {entry.services.length > 0 && <details onToggle={(e) => setShown((e.target as HTMLDetailsElement).open)}>
       <summary>What the app signed for it</summary>
       {log === null ? <p className="quiet">Reading…</p> : !log.length ? <p className="quiet">Nothing yet.</p> :

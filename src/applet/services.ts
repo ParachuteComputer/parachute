@@ -350,13 +350,18 @@ export function httpWords(s: Pick<HttpService, "url" | "methods">): { requests: 
   const path = new URL(s.url).pathname;
   return { requests: `only ${joinWords(s.methods)} requests`, under: path === "/" ? "" : `, under ${path}` };
 }
-/** What an `oauth2` service's card says of its sign-in: where, what the sign-in itself covers (Matrix has no narrower one
+const MATRIX_WHOLE = /^urn:matrix:(?:client|org\.matrix\.msc2967\.client):api:\*$/;
+const MATRIX_DEVICE = /^urn:matrix:(?:client|org\.matrix\.msc2967\.client):device:\{device\}$/;
+/** What an `oauth2` service's card says of its sign-in: where, on whose page, what the sign-in itself covers (Matrix has no narrower one
  *  than the whole account, so it is said), and what holds this applet to less: Parachute, by methods and path. */
-export function oauthWords(s: HttpService): { where: string; covers: string; limit: string } {
+export function oauthWords(s: HttpService): { at: string; page: string; covers: string; limit: string } {
   const issuer = hostWords({ kind: "http", url: s.oauth?.issuer ?? s.url }), at = hostWords(s), path = new URL(s.url).pathname;
   const scope = s.oauth?.scope ?? [];
-  const whole = scope.some((w) => /^urn:matrix:(?:client|org\.matrix\.msc2967\.client):api:\*$/.test(w));
-  return { where: issuer === at ? at : `${at}, at ${issuer},`, covers: whole ? "covers your whole account there" : `asks for ${joinWords(scope)}`,
+  const whole = scope.some((w) => MATRIX_WHOLE.test(w));
+  // whatever is asked beside Matrix's two usual words is named: a server may give more for it
+  const more = whole ? scope.filter((w) => !MATRIX_WHOLE.test(w) && !MATRIX_DEVICE.test(w)) : scope;
+  return { at, page: issuer === at ? "its own page" : `${issuer}'s page`,
+    covers: [...(whole ? ["covers your whole account there"] : []), ...(more.length ? [`asks for ${joinWords(more)}`] : [])].join(" and "),
     limit: `Parachute holds this applet to ${s.methods ? `${joinWords(s.methods)} requests` : "requests"} to ${at}${path === "/" ? "" : `, under ${path}`}` };
 }
 export const EVERYDAY = "With your everyday key: ";
@@ -393,7 +398,7 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
     } else {
       const { requests, under } = httpWords(s);
       out.push(s.auth === "nip98" ? { text: `${EVERYDAY}send ${requests} to ${at}${under}${under ? "," : ""} signed as you`, stress: true }
-        : s.auth === "oauth2" ? { text: `Sign in to ${oauthWords(s).where} as you, on its own page. That sign-in ${oauthWords(s).covers}. ${oauthWords(s).limit}`, stress: true }
+        : s.auth === "oauth2" ? { text: `Sign in to ${at} as you, on ${oauthWords(s).page}. That sign-in ${oauthWords(s).covers}. ${oauthWords(s).limit}`, stress: true }
         : s.auth === "token" ? { text: s.methods ? `Use a token you give it for ${requests} to ${at}${under}` : `Use a token you give it for ${at}`, stress: true }
         : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });

@@ -4,7 +4,7 @@ import { deviceGrants } from "../applet/grants";
 import type { Native } from "./native";
 
 // the native side (Rust) is outside this code: what it was asked, and what it answers
-const native = { oauthBegin: vi.fn(), oauthFinish: vi.fn(), oauthForget: vi.fn() };
+const native = { oauthBegin: vi.fn(), oauthFinish: vi.fn(), oauthForget: vi.fn(), oauthStop: vi.fn() };
 let app = true;
 vi.mock("./native", () => ({ nativeNow: async () => (app ? native as unknown as Native : null) }));
 import { followRevokes, isOauthReturn, OPEN_THE_APP, signInTo, stopSignIn, takeOauthReturn } from "./oauth";
@@ -37,6 +37,14 @@ describe("signing in to an applet's server", () => {
     expect(await takeOauthReturn("x")).toEqual({ ok: false, message: null });
     await going;
     expect((await takeOauthReturn("x")).message).toMatch(/isn't from/);
+  });
+  it("stopped, tells Rust to take nothing that comes back for it", async () => {
+    native.oauthBegin.mockResolvedValue("s1");
+    const going = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
+    await tick();
+    stopSignIn();
+    await going; await tick();
+    expect(native.oauthStop.mock.calls).toEqual([["s1"]]);
   });
   it("in a browser tab says to open the app, and starts nothing", async () => {
     app = false;
