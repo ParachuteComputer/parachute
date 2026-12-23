@@ -277,10 +277,17 @@ public address is the last line. Tested: a throwaway hub refuses what the broker
 
 **Tokens for `token` services.** The person gives one to the shell on its own sheet (Settings, the service's line, or
 the card's "Give it a token" when one is missing; for Matrix, the sheet signs in with a name and password and keeps the
-token the homeserver returns). Rust seals it with a key derived from the person's key for this purpose only (not
-NIP-44 to self, so nothing a relay holds opens it), per applet and service, and the shell keeps only the sealed text
-on this device. Rust opens it only to add the header to a request it is sending for that applet to that origin. A
-second applet declaring the same server asks for its own token.
+token the homeserver returns). Rust seals it with a key derived, per applet and service, from a random secret this
+device makes for this purpose only and keeps in the platform's secure storage (Android Keystore, the desktop's keyring;
+key.rs `Which::ServiceTokens`), never in the data folder; the shell keeps only the sealed text (`d1:` and NIP-44 v2) on
+this device. A token needs no Nostr key, so an applet whose services are all `none` and `token` opens and works on a
+device signed in by email or passkey; one with a relay, `nip98` or Techne still needs the key, and Rust refuses its
+session (`no_key`) without one (services.rs `needs_key`, as src/key/needsKey.ts). A token kept by an earlier version (before T-1520) was sealed
+with a key derived from the person's key: it opens while the device holds that key, and is sealed again with the
+device's secret then. A device whose secret is gone (a restore onto another phone) asks for its tokens again. Rust
+opens a token only to add the header to a request it is sending for that applet to that origin. A second applet
+declaring the same server asks for its own token. Signing out of a vault removes its applets' tokens either way (the
+slot is the same).
 
 **The frame transport.** Requests stay at 8 KB, but `services.fetch` may carry bytes (an `ArrayBuffer`, at most 25 MB)
 and `services.upload` / `services.cleanImage` may carry media bytes (at most 200 MB, at most 250 MB in flight per frame)
