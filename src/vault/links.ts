@@ -54,7 +54,10 @@ export type Unresolved = { relationship: string; written: string; via?: "body" |
 export type LinkGroup = { dir: "out" | "in"; relationship: string; via?: "body" | "field" | "link"; label?: string; count: number; more: boolean;
   /** how many of `count` were sent and kept (rows and links by their words): the rest is what wasn't sent */
   shown: number };
-export type Links = { rows: LinkRow[]; unresolved: Unresolved[]; groups: LinkGroup[]; also: { out: number; in: number } };
+/** A link out of the vault (schema 35, T-1527): its URI as written (`href`), its words (`label`), its own facts. Which
+ *  of them a tap may open is links/out.ts's word; every one is shown. */
+export type External = { relationship: string; href: string; via?: "body" | "field" | "link"; label?: string; metadata?: Record<string, unknown> };
+export type Links = { rows: LinkRow[]; unresolved: Unresolved[]; external: External[]; groups: LinkGroup[]; also: { out: number; in: number } };
 
 export type LinksShape = "v35" | "hydrated";
 /** The engine's schema from which `include_links` answers in groups (D11). */
@@ -106,7 +109,7 @@ function hydrated(list: unknown[], self: string | null): Links {
       ...(plain(l.metadata) && Object.keys(l.metadata).length ? { metadata: l.metadata } : {}),
       types: strs(end?.types), tags: strs(end?.tags), described: !!end }];
   });
-  return { rows, unresolved: [], groups: [], also: { out: 0, in: 0 } };
+  return { rows, unresolved: [], external: [], groups: [], also: { out: 0, in: 0 } };
 }
 
 /** A link by its words, once: the same words under one relationship and way said twice (in a group and in §4.1's list) are one. */
@@ -116,14 +119,15 @@ const unresolvedAdd = (l: Links, u: Unresolved) => { if (!l.unresolved.some((x) 
  *  `also: {relationships: n}`; an item is the far end in brief (`id`, `path` or §4.1's `to`/`from`, `types`, `title`,
  *  `written`, `state`, `metadata?`). The engine leaves `types` off an item whose record carries none (a plain note, most
  *  notes): read as `types: []`. An item without a path can't be judged (A5) and is left out by readers.
- *  An item with no record behind it (no `id`), and the §4.1 `unresolved` list, are links by their words alone. */
+ *  An item with no record behind it (no `id`), and the §4.1 `unresolved` list, are links by their words alone; one with
+ *  an `href` (and no `id`) is a link out of the vault, `{href, label?, metadata?}`. */
 /** A list page (D12) gives each link on its own, with its relationship and no counts: gathered into one group per
  *  relationship and way it was made, as a record's groups come. A record's groups pass as they are. */
 function pageGroups(list: unknown[]): unknown[] {
   const byKey = new Map<string, { relationship: unknown; via: unknown; count: number; items: unknown[] }>();
   const out: unknown[] = [];
   for (const g of list) {
-    if (!plain(g) || Array.isArray(g.items) || !("id" in g || "written" in g)) { out.push(g); continue; }
+    if (!plain(g) || Array.isArray(g.items) || !("id" in g || "written" in g || "href" in g)) { out.push(g); continue; }
     const k = `${String(g.relationship)}\u0000${String(g.via)}`;
     const group = byKey.get(k);
     if (group) { group.items.push(g); group.count++; continue; }
@@ -135,7 +139,7 @@ function pageGroups(list: unknown[]): unknown[] {
 }
 
 function grouped(links: Record<string, unknown>, self: string | null): Links {
-  const out: Links = { rows: [], unresolved: [], groups: [], also: { out: 0, in: 0 } };
+  const out: Links = { rows: [], unresolved: [], external: [], groups: [], also: { out: 0, in: 0 } };
   for (const dir of ["out", "in"] as const) {
     const groups = pageGroups(Array.isArray(links[dir]) ? links[dir] as unknown[] : []);
     for (const g of groups) {
@@ -146,6 +150,16 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
       out.groups.push(group);
       for (const it of items) {
         const written = strOf(it.written);
+        // a link out (`href`, no record): shown by its words, whichever its scheme (only some open, links/out.ts)
+        const href = typeof it.id === "string" && it.id ? undefined : strOf(it.href);
+        if (href) {
+          if (dir === "out") {
+            out.external.push({ relationship, href, ...(via ? { via } : {}), ...(strOf(it.label) ? { label: it.label as string } : {}),
+              ...(plain(it.metadata) && Object.keys(it.metadata).length ? { metadata: it.metadata } : {}) });
+            group.shown++;
+          } else group.count--;
+          continue;
+        }
         // an item never shown (itself, or no record and no words) is taken off the count, so nothing says "more" for it
         if (typeof it.id !== "string" || !it.id) {
           if (dir === "out" && written) { unresolvedAdd(out, { relationship, written, ...(via ? { via } : {}), ...(strOf(it.state) ? { state: it.state as string } : {}) }); group.shown++; } else group.count--;

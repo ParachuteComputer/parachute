@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Icon, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Said, Search, Table, Tabs, toast, useSaved, vaults, when, Write, type Attachment } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, SearchProblem, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, capFirst, clean, enumTone, honestWho, iconForTypes, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, plainSaid, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, SearchProblem, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, capFirst, clean, enumTone, honestWho, iconForTypes, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, makeNamed, namingLineDone, notePath, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, hrefWords, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, plainSaid, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -1744,7 +1744,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const links = r.links ?? [];
   /** A reference to many as the list it is (one held as a single string is a list of one), or null for any other field. */
   const refList = (x: unknown, many: boolean): unknown[] | null => (!many ? null : Array.isArray(x) ? x : typeof x === "string" && x ? [x] : null);
-  const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in"), unresolved = r.unresolved ?? [];
+  const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in"), unresolved = r.unresolved ?? [], external = r.external ?? [];
   /** Schema 35 sends up to five links of each relationship and their count: what wasn't sent, said in a line. */
   const moreOf = (dir: "out" | "in") => {
     const left = (r.linkGroups ?? []).filter((g) => g.dir === dir).map((g) => ({ g, n: Math.max(0, g.count - (g.shown ?? links.filter((l) => l.dir === dir && l.relationship === g.relationship && (l.via ?? "") === (g.via ?? "")).length)) }))
@@ -1936,18 +1936,22 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
             {!deleted && !fmt && files && files.length > 0 && <Attached files={files} body={pendingChange?.body ?? r.body ?? ""} drawn={drawsPictures} open={onView ? (f) => Promise.resolve(onView(f.path)).catch((e: unknown) => quiet(e, "It didn't open")) : undefined} />}
             {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
             {/* Backlinks & outbound links surfaced cleanly at the foot of the note (Vault Lab v1 inspired) */}
-            {!deleted && (out.length > 0 || into.length > 0 || unresolved.length > 0) && (
-              <div className={`note-links${into.length > 0 && (out.length > 0 || unresolved.length > 0) ? " two-cols" : ""}`}>
+            {!deleted && (out.length > 0 || into.length > 0 || unresolved.length > 0 || external.length > 0) && (
+              <div className={`note-links${into.length > 0 && (out.length > 0 || unresolved.length > 0 || external.length > 0) ? " two-cols" : ""}`}>
                 {into.length > 0 && (
                   <div className="note-links-col">
                     <List label="Linked from" rows={into.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), go: true, onPress: () => open(l.id) }))} />
                     {moreOf("in") && <p className="note-meta">{moreOf("in")}</p>}
                   </div>
                 )}
-                {(out.length > 0 || unresolved.length > 0) && (
+                {(out.length > 0 || unresolved.length > 0 || external.length > 0) && (
                   <div className="note-links-col">
                     <List label="Links to" rows={[...out.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), go: true, onPress: () => open(l.id) })),
-                      ...unresolved.map((u) => ({ key: linkKey({ dir: "out", ...u }), title: u.written, meta: `${relWord(u.relationship)} · no record by this name` }))]} />
+                      ...unresolved.map((u) => ({ key: linkKey({ dir: "out", ...u }), title: u.written, meta: `${relWord(u.relationship)} · no record by this name` })),
+                      // a link out (T-1527): the kit's Link opens https, mailto and matrix: (as matrix.to); mid:, file: and
+                      // the rest are their plain words, never a link
+                      ...external.map((x) => ({ key: `ext|${x.relationship}|${x.via ?? ""}|${x.href}`, title: <Link to={x.href}>{x.label ?? hrefWords(x.href)}</Link>,
+                        meta: [relWord(x.relationship), x.label ? hrefWords(x.href) : ""].filter(Boolean).join(" · ") }))]} />
                     {moreOf("out") && <p className="note-meta">{moreOf("out")}</p>}
                   </div>
                 )}

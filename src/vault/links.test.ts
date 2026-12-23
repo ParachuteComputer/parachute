@@ -65,7 +65,7 @@ describe("linksOf: include_links in each shape", () => {
     expect(linksOf({ id: "a", links: hydrated }, "hydrated")).toEqual({ rows: [
       { dir: "out", id: "b", path: "People/Ada", relationship: "author", metadata: { role: "lead" }, types: ["person"], tags: ["person"], described: true },
       { dir: "in", id: "c", path: "Meetings/1", relationship: "wikilink", types: [], tags: [], described: true },
-    ], unresolved: [], groups: [], also: { out: 0, in: 0 } });
+    ], unresolved: [], external: [], groups: [], also: { out: 0, in: 0 } });
   });
   it("grouped (schema 35): rows from the items, a missing record by its words, each group's count, and also", () => {
     const l = linksOf({ id: "a", links: grouped }, "v35")!;
@@ -108,6 +108,29 @@ describe("linksOf: include_links in each shape", () => {
     // two links of one relationship are one group of two, as a record's come
     const two = linksOf({ id: "a", links: { out: [{ id: "b", path: "I/B", relationship: "has" }, { id: "c", path: "I/C", relationship: "has" }], in: [] } }, "v35")!;
     expect(two.groups).toEqual([{ dir: "out", relationship: "has", count: 2, more: false, shown: 2 }]);
+  });
+  // T-1527: core's links out (link-reads.ts toItem): `{href, label?, metadata?}`, no id, no written; on a list page
+  // with their relationship and via
+  it("a link out of the vault is kept by its href, counted as shown, never a missing record", () => {
+    const l = linksOf({ id: "a", links: { out: [
+      { relationship: "wikilink", via: "body", count: 3, items: [{ href: "https://example.com/spec", label: "the spec" }, { href: "mid:abc@example.com" }, { id: "b", path: "B" }] },
+      { relationship: "cites", via: "direct", count: 1, items: [{ href: "file:///etc/passwd", label: "old", metadata: { year: 2024 }, state: "external" }] },
+    ], in: [] } }, "v35")!;
+    expect(l.external).toEqual([
+      { relationship: "wikilink", via: "body", href: "https://example.com/spec", label: "the spec" },
+      { relationship: "wikilink", via: "body", href: "mid:abc@example.com" },
+      { relationship: "cites", href: "file:///etc/passwd", label: "old", metadata: { year: 2024 } },
+    ]);
+    expect(l.unresolved).toEqual([]);
+    expect(l.rows.map((r) => r.id)).toEqual(["b"]);
+    expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 3, more: false, shown: 3 }, { dir: "out", relationship: "cites", count: 1, more: false, shown: 1 }]);
+    // on a list page, each on its own
+    const page = linksOf({ id: "a", links: { out: [{ href: "mailto:a@example.com", relationship: "contact", via: "field" }, { id: "b", path: "B", relationship: "contact", via: "field" }], in: [] } }, "v35")!;
+    expect(page.external).toEqual([{ relationship: "contact", via: "field", href: "mailto:a@example.com" }]);
+    expect(page.groups).toEqual([{ dir: "out", relationship: "contact", via: "field", count: 2, more: false, shown: 2 }]);
+    // handed on to applets with its words, its far end never judged as a record's
+    expect(recOf({ id: "a", path: "A", links_shape: "v35", links: { out: [{ relationship: "cites", via: "body", count: 1, items: [{ href: "matrix:r/room:example.org", label: "Room", metadata: { x: 1 } }] }], in: [] } }))
+      .toMatchObject({ links: [], unresolved: [], external: [{ relationship: "cites", via: "body", href: "matrix:r/room:example.org", label: "Room" }], linkGroups: [{ relationship: "cites", count: 1, shown: 1 }] });
   });
   it("one shape is never read as the other: the shape is the caller's to say", () => {
     expect(linksOf({ id: "a", links: grouped }, "hydrated")).toBeNull();

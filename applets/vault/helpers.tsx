@@ -61,6 +61,8 @@ export type Rec = { id: string; path: string; extension?: string; title: string;
   /** schema 35 (T-655): links by their words alone, with no record the reader sees; and each relationship's count, of
    *  which `links` holds up to five. Absent before 35 and from an older app */
   unresolved?: { relationship: string; written: string; via?: string }[];
+  /** schema 35 (T-1527): links out of the vault, any scheme; the kit's Link opens only the safe ones. Absent from an older app */
+  external?: { relationship: string; href: string; label?: string; via?: string }[];
   linkGroups?: { dir: "out" | "in"; relationship: string; via?: string; label?: string; count: number; more: boolean; shown?: number }[] };
 /** A link of a record, its far end one the reader sees: `title` and `via`, `written` from schema 35 (absent before). */
 export type Link = { dir: "out" | "in"; id: string; path: string; relationship: string; title?: string; via?: string; written?: string };
@@ -195,6 +197,12 @@ export function refName(r: { target: string; label: string | null }): string {
 /** A value that is one `[[…]]` link, or a list of nothing else (schema 35 reads every link value so). */
 export const allLinks = (v: unknown) => { const xs = Array.isArray(v) ? v : [v]; return xs.length > 0 && xs.every((x) => parseRef(x)?.bracketed === true); };
 /** A relationship as a person reads it: a link in the words is a mention; a field's name with its underscores spaced. */
+/** A link out as a person reads it: a web address without its scheme (and `www.`), an email address without `mailto:`,
+ *  anything else (matrix:, mid:, file:…) as written. */
+export const hrefWords = (href: string) => {
+  const web = /^https?:\/\/(?:www\.)?(.+?)\/?$/i.exec(href);
+  return web ? web[1] : /^mailto:/i.test(href) ? href.slice(7) : href;
+};
 export const relWord = (rel: string) => (rel === "wikilink" ? "mention" : rel.replace(/[_-]+/g, " ").trim() || "link");
 /** A link's identity for a list's key (D14, A1): its way, relationship, how it was written, its record and its words, so
  *  two relationships to one record (an author also mentioned) are two rows. */
