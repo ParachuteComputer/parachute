@@ -172,6 +172,7 @@ describe("Start now", () => {
     hold = new Promise<void>((r) => { answer = r; });
     open(); pick("ChatGPT"); paste("Words."); save();
     await waitFor(() => expect(posted).toHaveLength(1));
+    expect(screen.getByRole("radio", { name: "Claude" }).matches(":disabled")).toBe(true);
     act(() => go("/connect"));
     answer();
     await waitFor(async () => expect(await draftsFor(rec.key)).toEqual([]));

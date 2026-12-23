@@ -148,11 +148,11 @@ function Paste({ rec }: { rec: VaultRecord }) {
     <h2>1. Ask your old AI</h2>
     <CopyLine text={ASK} label="what to ask" />
     <h2>2. Paste its answer</h2>
-    <fieldset className="plain choice">
+    <fieldset className="plain choice" disabled={busy}>
       <legend className="sr-only">Which AI wrote it?</legend>
       {AIS.map((a) => <label key={a}><input type="radio" name="ai" checked={d.ai === a} onChange={() => change({ ai: a })} /> {a}</label>)}
     </fieldset>
-    {d.ai === "Other" && <label className="field"><span>Its name</span><input value={d.other} maxLength={40} onChange={(e) => change({ other: e.target.value })} /></label>}
+    {d.ai === "Other" && <label className="field"><span>Its name</span><input value={d.other} maxLength={40} disabled={busy} onChange={(e) => change({ other: e.target.value })} /></label>}
     <div className="sn-note">
       {d.ai && <><strong>{titleFor(name)}</strong><span className="small quiet">{firstLine(name)}</span></>}
       <textarea ref={box} className="note-text" aria-label="Its answer" placeholder="Paste here" value={d.text} readOnly={busy} onChange={(e) => write(e.target.value)} />
