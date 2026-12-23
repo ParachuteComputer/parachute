@@ -206,8 +206,13 @@ export function clientFor(rec: VaultRecord): VaultClient {
 
 /** The vault's client for the outbox's sender: as `clientFor`, but it never renews the sign-in itself. The sender does,
  *  once, on a 401 (vault/outbox/flusher.ts). surface-client renews on a 403 too, and a new token sends again what was
- *  refused: a refused file would go round without end. */
-export const senderClientFor = (rec: VaultRecord): VaultClient => makeClient(rec, chainFor(rec), false);
+ *  refused: a refused file would go round without end. Made for each send, with the token of now: an upload goes with the
+ *  one its client last used, never asking for a newer. */
+export function senderClientFor(rec: VaultRecord): VaultClient {
+  const client = makeClient(rec, chainFor(rec), false);
+  client.setAccessToken(findVault(rec.key)?.accessToken ?? rec.accessToken);
+  return client;
+}
 
 const keptClients = new Map<string, { at: string; client: VaultClient }>();
 /**

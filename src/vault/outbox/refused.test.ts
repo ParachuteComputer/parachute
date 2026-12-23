@@ -62,3 +62,20 @@ it("a look at a note's versions refused (403) renews nothing: a new token would 
   expect(await hubFor(findVault("kitchen")!).versions("n1").catch(() => null)).toBeNull();
   expect(refreshes).toBe(0);
 });
+
+it("a file is uploaded with the sign-in's token of now, on the first request as after a renewal", async () => {
+  const { hubFor } = await import("./hub");
+  allowed = true;
+  const sent: string[] = [];
+  vi.stubGlobal("XMLHttpRequest", class {
+    status = 0; responseText = ""; onload: (() => void) | null = null;
+    open() {}
+    setRequestHeader(k: string, v: string) { if (k === "Authorization") sent.push(v); }
+    send() { this.status = 201; this.responseText = JSON.stringify({ path: "2026-12-23/a.png" }); setTimeout(() => this.onload?.(), 0); }
+  });
+  const hub = hubFor(findVault("kitchen")!), attach = () => hub.attach("n1", new Uint8Array([1]).buffer, "image/png");
+  expect((await attach()).status).toBe(201);
+  saveVault({ ...findVault("kitchen")!, accessToken: "t-renewed" });
+  expect((await attach()).status).toBe(201);
+  expect(sent).toEqual(["Bearer t0", "Bearer t-renewed"]);
+});
