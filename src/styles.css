@@ -900,6 +900,19 @@ main.settings-page.settings-look { max-width: 920px; }
 .connect-ai .cnx-how { margin: calc(var(--gap, 12px) * 1.5) 0 0; }
 .connect-ai .cnx-how h2 { margin: 0 0 4px; font: 600 var(--fs-body) var(--sans); }
 .connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
+
+/* Start now (views/StartNow.tsx) */
+.start-now h2 { margin: calc(var(--gap, 12px) * 1.5) 0 4px; font: 600 var(--fs-body) var(--sans); }
+.start-now p { margin: 0 0 var(--gap, 12px); }
+.start-now .choice { margin: 0; }
+.start-now .choice label { display: inline-flex; align-items: center; min-height: 44px; }
+.start-now .choice input { margin-top: 0; }
+.start-now .sn-copy { padding: 10px 12px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background: var(--surface); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.start-now .sn-note { margin: 0 0 var(--gap, 12px); }
+.start-now .sn-note > strong, .start-now .sn-note > .quiet { display: block; overflow-wrap: anywhere; }
+.start-now .sn-note textarea { box-sizing: border-box; width: 100%; min-height: 12em; margin-top: 8px; font: max(16px, var(--fs-body))/1.5 var(--sans); }
+.start-now .sn-found { margin: 0 0 var(--gap, 12px); padding: 0; list-style: none; }
+.start-now .sn-found li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 }
 
 /* The safety surfaces, one rule (T-625, T-798, T-1256): what asks the person something or is their way back (an approval

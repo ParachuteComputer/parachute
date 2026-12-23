@@ -422,8 +422,8 @@ function StartHere({ v }: { v: FrameVault }) {
     <section aria-label="Start here">
       <h2 className="lately-label">Start here</h2>
       <ol className="entries start-here">
-        {/* Vault opens on a vault's notes; importing and packs are one step from them, and this row leads straight there */}
-        {row(vault, "Bring in what you have", "Import from Notion, or start from a pack: clients and sessions, a reading list, people and projects", `?${new URLSearchParams({ vault: v.key, show: "tables" })}`)}
+        {/* Vault opens on a vault's notes; Start now, importing and packs are one step from them, and this row leads straight there */}
+        {row(vault, "Bring in what you have", "What ChatGPT or Claude knows about you, Import from Notion, or a pack: clients and sessions, a reading list, people and projects", `?${new URLSearchParams({ vault: v.key, show: "tables" })}`)}
         {/* Connect an AI is the app's own screen (/connect, views/ConnectAI.tsx) */}
         <li><Link className="entry" to="/connect">
           <span className="entry-glyph" aria-hidden="true"><Glyph g="⌁" /></span>

@@ -289,7 +289,8 @@ pub async fn key_forget<R: Runtime>(
 const FORGET_SUBJECT: &str = "key-forget";
 
 /// The platform's secure storage for the secrets this app keeps: the everyday key, the approval key when the person
-/// made a separate one (keyring.rs), the PIN's pepper (pin.rs) and the vaults' sign-in tokens (vault_tokens.rs).
+/// made a separate one (keyring.rs), the PIN's pepper (pin.rs), the vaults' sign-in tokens (vault_tokens.rs) and the key
+/// service tokens are sealed with (services.rs).
 pub(crate) mod store {
     use tauri::{AppHandle, Runtime};
     use zeroize::Zeroizing;
@@ -303,6 +304,8 @@ pub(crate) mod store {
         PinPepper,
         /// The vaults' sign-in tokens (vault_tokens.rs): one JSON map.
         VaultTokens,
+        /// The key this device seals applets' service tokens with (services.rs `TokenSecret`): 64 hex characters.
+        ServiceTokens,
     }
 
     impl Which {
@@ -313,6 +316,7 @@ pub(crate) mod store {
                 Which::Approval => "approval_key",
                 Which::PinPepper => "pin_pepper",
                 Which::VaultTokens => "vault_tokens", // KeptSecrets.VAULT_TOKENS
+                Which::ServiceTokens => "service_tokens",
             }
         }
         #[cfg(not(target_os = "android"))]
@@ -323,6 +327,7 @@ pub(crate) mod store {
                 Which::Approval => desktop::APPROVAL_ACCOUNT,
                 Which::PinPepper => desktop::PIN_PEPPER_ACCOUNT,
                 Which::VaultTokens => desktop::VAULT_TOKENS_ACCOUNT,
+                Which::ServiceTokens => desktop::SERVICE_TOKENS_ACCOUNT,
             }
         }
     }
@@ -356,6 +361,8 @@ pub(crate) mod store {
         pub const PIN_PEPPER_ACCOUNT: &str = "pin-pepper";
         #[cfg_attr(test, allow(dead_code))]
         pub const VAULT_TOKENS_ACCOUNT: &str = "vault-tokens";
+        #[cfg_attr(test, allow(dead_code))]
+        pub const SERVICE_TOKENS_ACCOUNT: &str = "service-tokens";
 
         fn entry(account: &str) -> Result<keyring::Entry, String> {
             keyring::Entry::new(SERVICE, account).map_err(|e| format!("This computer's keyring can't be used ({e})."))
@@ -449,6 +456,7 @@ pub(crate) mod store {
                 Which::Approval => "approval",
                 Which::PinPepper => "pin-pepper",
                 Which::VaultTokens => "vault-tokens",
+                Which::ServiceTokens => "service-tokens",
             }
         }
     }

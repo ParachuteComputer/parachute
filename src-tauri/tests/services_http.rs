@@ -12,7 +12,7 @@ use http_server::{reply, serve, Seen};
 use nostr::base64::engine::general_purpose::STANDARD as B64;
 use nostr::base64::Engine;
 use nostr::{Event, Keys};
-use parachute_lib::services::{sha256_hex, Applet, Broker, HttpReq, Role};
+use parachute_lib::services::{sha256_hex, Applet, Broker, HttpReq, Role, TokenSecret};
 use serde_json::{json, Value};
 
 fn dir(name: &str) -> std::path::PathBuf {
@@ -147,13 +147,48 @@ async fn a_kept_token_is_sent_as_bearer() {
     let k = Keys::generate();
     let svc = json!({ "id": "matrix", "kind": "http", "url": format!("{origin}/_matrix/"), "auth": "token" });
     let b = broker("token", &k, std::slice::from_ref(&svc));
-    b.token_set(&k, "vault:home/mail@1", &svc, Some("syt_abc")).unwrap();
+    b.hold_token_secret(TokenSecret::new([4; 32]));
+    b.token_set("vault:home/mail@1", &svc, Some("syt_abc")).unwrap();
     let mut r = req("GET", "client/v3/sync");
     r.headers.insert("authorization".into(), "Bearer other".into());
     assert_eq!(b.http(&k, &Role::Everyday, "s", "matrix", &r).await.unwrap().status, 200);
     let seen = seen.lock().unwrap().clone();
     let sent: Vec<&Seen> = seen.iter().filter(not_probe).collect();
     assert_eq!(sent[0].header("authorization"), Some("Bearer syt_abc"));
+}
+
+/// A device with no key (an email or passkey sign-in, T-1520): an applet with `none` and `token` services opens, its
+/// token goes as a bearer, and the path and redirect rules hold as they do with a key.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_key_a_token_and_a_plain_service_still_work_inside_their_prefix() {
+    start();
+    let (origin, seen) = serve(plain_server(|s| match s.path.as_str() {
+        "/_matrix/moved" => reply(302, &[("location", "http://127.0.0.1:9/elsewhere")], b""),
+        _ => reply(200, &[], b"{}"),
+    }))
+    .await;
+    let matrix = json!({ "id": "matrix", "kind": "http", "url": format!("{origin}/_matrix/"), "auth": "token" });
+    let web = json!({ "id": "web", "kind": "http", "url": format!("{origin}/api/") });
+    let d = dir("keyless");
+    let b = Broker::new(d.clone()).unwrap();
+    assert_eq!(b.open(None, "s", &applet(), &[matrix.clone(), web], &[]).unwrap().pubkey, None);
+    assert_eq!(b.http(None, &Role::Everyday, "s", "matrix", &req("GET", "client/v3/sync")).await.unwrap_err().code, "no_token");
+    // a token kept (by another start of the broker), while this one couldn't read the device's secret: nothing goes
+    let other = Broker::new(d).unwrap();
+    other.hold_token_secret(TokenSecret::new([4; 32]));
+    other.token_set("vault:home/mail@1", &matrix, Some("syt_abc")).unwrap();
+    assert_eq!(b.http(None, &Role::Everyday, "s", "matrix", &req("GET", "client/v3/sync")).await.unwrap_err().code, "storage", "no token secret held");
+    b.hold_token_secret(TokenSecret::new([4; 32]));
+    assert_eq!(b.http(None, &Role::Everyday, "s", "matrix", &req("GET", "client/v3/sync")).await.unwrap().status, 200);
+    assert_eq!(b.http(None, &Role::Everyday, "s", "web", &req("GET", "status")).await.unwrap().status, 200);
+    assert_eq!(b.http(None, &Role::Everyday, "s", "matrix", &req("GET", "../api/x")).await.unwrap_err().code, "out_of_scope", "out of its prefix");
+    assert_eq!(b.http(None, &Role::Everyday, "s", "matrix", &req("GET", "moved")).await.unwrap().status, 302, "a redirect isn't followed");
+    let seen = seen.lock().unwrap().clone();
+    let sent: Vec<&Seen> = seen.iter().filter(not_probe).collect();
+    assert_eq!(sent.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), vec!["/_matrix/client/v3/sync", "/api/status", "/_matrix/moved"], "nothing followed, nothing outside");
+    assert_eq!(sent[0].header("authorization"), Some("Bearer syt_abc"));
+    assert_eq!(sent[1].header("authorization"), None, "auth none: nothing added");
+    assert!(b.log_lines("vault:home/mail@1").is_empty(), "nothing signed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
