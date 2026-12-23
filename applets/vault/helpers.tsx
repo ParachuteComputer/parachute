@@ -196,11 +196,18 @@ export function refName(r: { target: string; label: string | null }): string {
 }
 /** A value that is one `[[…]]` link, or a list of nothing else (schema 35 reads every link value so). */
 export const allLinks = (v: unknown) => { const xs = Array.isArray(v) ? v : [v]; return xs.length > 0 && xs.every((x) => parseRef(x)?.bracketed === true); };
-/** A link out as a person reads it: a web address without its scheme (and `www.`), an email address without `mailto:`,
- *  anything else (matrix:, mid:, file:…) as written. */
+/** A link out as a person reads it: a web address by the host it really goes to and its path (without `https://` and
+ *  `www.`; `http://` kept, so the two differ), whole when it names a user (`bank.com@evil.example` is evil.example's);
+ *  an email address without `mailto:` and its query; anything else (matrix:, mid:, file:…) as written. */
 export const hrefWords = (href: string) => {
-  const web = /^https?:\/\/(?:www\.)?(.+?)\/?$/i.exec(href);
-  return web ? web[1] : /^mailto:/i.test(href) ? href.slice(7).split("?")[0] || href : href;
+  if (/^mailto:/i.test(href)) return href.slice(7).split("?")[0] || href;
+  if (!/^https?:\/\//i.test(href)) return href;
+  try {
+    const u = new URL(href);
+    if (u.username || u.password) return href;
+    const rest = `${u.pathname}${u.search}${u.hash}`.replace(/^\/$/, "");
+    return `${u.protocol === "http:" ? "http://" : ""}${u.host.replace(/^www\./, "")}${rest.endsWith("/") ? rest.slice(0, -1) : rest}`;
+  } catch { return href; }
 };
 /** A relationship as a person reads it: a link in the words is a mention; a field's name with its underscores spaced. */
 export const relWord = (rel: string) => (rel === "wikilink" ? "mention" : rel.replace(/[_-]+/g, " ").trim() || "link");

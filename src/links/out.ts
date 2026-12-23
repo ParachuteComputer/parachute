@@ -27,6 +27,8 @@ const SERVER = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9
 /** A room alias's or user's localpart (the spec's historical set, less `/`), and an opaque room or event id. */
 const LOCAL = /^[A-Za-z0-9._=+-]{1,255}$/;
 const OPAQUE = /^[A-Za-z0-9._=+-]{1,255}$/;
+/** An event id: room versions 1 and 2 `opaque:server`, 3 standard base64 (`+`, `/`), 4 on URL-safe base64. */
+const EVENT = /^[A-Za-z0-9._=+\/-]{1,255}$/;
 const SIGIL = { r: "#", u: "@", roomid: "!" } as const;
 
 const decode = (s: string): string | null => { try { return decodeURIComponent(s); } catch { return null; } };
@@ -53,7 +55,7 @@ export function matrixTo(raw: string): string | null {
     // an event, only in a room: written without its `$` (the spec), with one tolerated
     if (kind === "u" || parts[2] !== "e") return null;
     const ev = decode(parts[3])?.replace(/^\$/, "");
-    if (!ev || !OPAQUE.test(ev)) return null;
+    if (!ev || ev.includes("..") || !idOk(ev, EVENT, true)) return null;
     path += `/${encodeURIComponent(`$${ev}`)}`;
   }
   const via: string[] = [];

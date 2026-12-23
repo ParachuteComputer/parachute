@@ -14,8 +14,8 @@ import { listItems, valueFrom } from "../kit/parts-data";
 const src = readFileSync(`${process.cwd()}/applets/vault/helpers.tsx`, "utf8");
 const start = src.indexOf("// ── link helpers"), end = src.indexOf("// ── end link helpers ──");
 if (start < 0 || end <= start) throw new Error("could not locate the link helpers block in applets/vault/helpers.tsx");
-const applet = new Function(`${transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code}; return { parseRef, refName, allLinks, relWord, linkKey, refsForEdit, refsFromEdit };`)() as {
-  parseRef: typeof parseRef; refName: typeof refName; allLinks(v: unknown): boolean; relWord(r: string): string;
+const applet = new Function(`${transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code}; return { parseRef, refName, allLinks, relWord, hrefWords, linkKey, refsForEdit, refsFromEdit };`)() as {
+  parseRef: typeof parseRef; refName: typeof refName; allLinks(v: unknown): boolean; relWord(r: string): string; hrefWords(h: string): string;
   linkKey(l: { dir: string; relationship: string; via?: string; id?: string; written?: string }): string;
   refsForEdit(v: readonly unknown[]): unknown[]; refsFromEdit(typed: readonly unknown[], was: readonly unknown[], linked: boolean): unknown[];
 };
@@ -217,6 +217,14 @@ describe("the record door marks the links' shape from the engine's schema_versio
 });
 
 describe("the Vault applet's links and references (applets/vault/helpers.tsx)", () => {
+  it("a link out as a person reads it: the host it really goes to; http kept apart; a user name shows it whole", () => {
+    expect(applet.hrefWords("https://www.example.com/a/")).toBe("example.com/a");
+    expect(applet.hrefWords("https://example.com/")).toBe("example.com");
+    expect(applet.hrefWords("http://example.com/x?y=1")).toBe("http://example.com/x?y=1");
+    expect(applet.hrefWords("https://bank.com@evil.example/login")).toBe("https://bank.com@evil.example/login");
+    expect(applet.hrefWords("mailto:a@example.com?subject=Hi")).toBe("a@example.com");
+    expect(applet.hrefWords("mid:abc@example.com")).toBe("mid:abc@example.com");
+  });
   it("a relationship as a person reads it", () => {
     expect(["wikilink", "author", "worked_on", "see-also"].map(applet.relWord)).toEqual(["mention", "author", "worked on", "see also"]);
   });

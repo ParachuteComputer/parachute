@@ -760,7 +760,7 @@ person has, without telling the applet which those are:
 | a `<vault>:<ULID>` of a vault they don't have, or of a note that isn't there (or, in another vault, that can't be asked now); a `[[wikilink]]` to nothing | plain text, asked again when they come back to the applet (at most once a minute) | nothing: no guess |
 | any other `http`, `https` or `mailto` address | a link | the browser or mail app (with `links`) |
 | a `matrix:` URI (`matrix:r/…`, `matrix:u/…`, `matrix:roomid/…[/e/…]`) | a link | its `https://matrix.to/#/…` page in the browser (with `links`); the raw `matrix:` never leaves the app |
-| any other scheme (`mid:`, `file:`, `javascript:`, `data:`, `smb:`, a malformed `matrix:`…) | plain text | nothing |
+| any other scheme given to `Link` (`mid:`, `file:`, `javascript:`, `data:`, `smb:`, a malformed `matrix:`…) | plain text | nothing |
 
 The app looks a note up by its id only: an address or short form that names a path or a title is never asked for, and
 a note found some other way doesn't count, so an applet can't learn which notes exist outside what it may read.

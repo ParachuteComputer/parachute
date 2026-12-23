@@ -43,6 +43,9 @@ describe("matrixTo", () => {
     ["matrix:roomid/abc:example.org/e/%24ev1", "https://matrix.to/#/!abc%3Aexample.org/%24ev1"],
     ["matrix:u/alice:example.org:8448", "https://matrix.to/#/%40alice%3Aexample.org%3A8448"],
     ["matrix:u/alice:[::1]", "https://matrix.to/#/%40alice%3A%5B%3A%3A1%5D"],
+    // a room version 1-2 event (with its server) and a version 3 one (standard base64, `/` percent-encoded)
+    ["matrix:roomid/abc:example.org/e/ev:example.org", "https://matrix.to/#/!abc%3Aexample.org/%24ev%3Aexample.org"],
+    ["matrix:roomid/abc:example.org/e/%24AbC%2Fdef+g", "https://matrix.to/#/!abc%3Aexample.org/%24AbC%2Fdef%2Bg"],
     // via servers kept, other query words (action) dropped
     ["matrix:roomid/abc:example.org?via=a.example&action=join&via=b.example", "https://matrix.to/#/!abc%3Aexample.org?via=a.example&via=b.example"],
   ])("%s → %s", (raw, want) => expect(matrixTo(raw)).toBe(want));
@@ -52,6 +55,6 @@ describe("matrixTo", () => {
     "matrix://example.org/r/a", "matrix:r/a/../../etc:example.org", "matrix:r/..:example.org", "matrix:r/a:exa..mple.org", "matrix:r/a%2Fb:example.org",
     "matrix:r/a:example.org/e", "matrix:r/a:example.org/x/ev", "matrix:r/a:example.org?via=evil.example/path", "matrix:r/a:example.org?via=%E0%A4%A",
     "matrix:r/a:example.org#frag", "matrix:r/noserver", "matrix:u/a:", "matrix:r/a%0A:example.org", "matrix:r/a:example.org\n", "matrix:r/%E2%80%AEa:example.org",
-    "matrix:r/a:javascript:alert(1)", "matrix:r/a:example.org/e/ev/extra/x", "matrix:r/a:-bad-.org",
+    "matrix:r/a:javascript:alert(1)", "matrix:r/a:example.org/e/ev/extra/x", "matrix:r/a:-bad-.org", "matrix:roomid/abc:example.org/e/%2E%2E%2Fx", "matrix:roomid/abc:example.org/e/ev:bad_server",
   ])("refuses %j", (raw) => expect(matrixTo(raw)).toBeNull());
 });
