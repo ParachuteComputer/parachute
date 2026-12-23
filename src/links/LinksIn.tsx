@@ -7,6 +7,8 @@
 // after Android killed the process too: MainActivity drops the old intent), and a fresh tap of the same link does.
 // On desktop a link opens the app from cold when the app is installed from its .deb (which registers the scheme; an
 // AppImage registers nothing); a second link while it runs starts a second window (no single-instance plugin in step 1).
+// The return from Techne's own sign-in page (`computer.parachute:/techne/callback`, services/techneOauth.ts) is no note
+// to open: it goes to Rust, which checks it, and the screen stays where the person was.
 import { useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { inShell } from "../vault/oauth";
@@ -15,6 +17,7 @@ import { parseLinkIn } from "./parse";
 import { holds, hrefIn } from "./resolve";
 import { Bar } from "../ui/Bar";
 import { registerVaultForgetter } from "../vault/forget";
+import { toast } from "../kit/screen";
 
 export const HANDLED_KEY = "parachute.links.handled";
 
@@ -31,24 +34,31 @@ registerVaultForgetter("links-handled", (scope) => {
 export const openLinkPath = (raw: string) => notifyPath(raw) ?? `/open-link?url=${encodeURIComponent(raw)}`;
 
 import { notifyPath } from "../services/notifyLink";
+import { isTechneReturn, takeTechneReturn } from "../services/techneOauth";
 
 type Plugin = { getCurrent(): Promise<string[] | null>; onOpenUrl(cb: (urls: string[]) => void): Promise<() => void> };
 
-/** Wire the shell's links to the app. `plugin` and `store` are for tests; the shell's plugin otherwise. */
-export function listenForLinks(go: (path: string) => void, plugin?: Plugin, store: Pick<Storage, "getItem" | "setItem"> = sessionStorage): () => void {
+/** Wire the shell's links to the app. `plugin`, `store` and `techne` are for tests; the shell's own otherwise. A
+ *  Techne sign-in return goes to `techne` (Rust checks it); what it says back, when it went wrong, to `said`. */
+export function listenForLinks(go: (path: string) => void, plugin?: Plugin, store: Pick<Storage, "getItem" | "setItem"> = sessionStorage,
+  techne: (url: string) => Promise<{ ok: boolean; message: string | null }> = takeTechneReturn, said: (message: string) => void = () => {}): () => void {
   let stop: (() => void) | undefined, gone = false;
+  const take = (u: string) => {
+    if (isTechneReturn(u)) { void techne(u).then((r) => { if (!r.ok && r.message) said(r.message); }).catch(() => {}); return; }
+    go(openLinkPath(u));
+  };
   void (async () => {
     const p: Plugin = plugin ?? (await import("@tauri-apps/plugin-deep-link"));
     const start = (await p.getCurrent().catch(() => null))?.[0];
     const startedAt = Date.now();
-    if (start && store.getItem(HANDLED_KEY) !== start) { store.setItem(HANDLED_KEY, start); if (!gone) go(openLinkPath(start)); }
+    if (start && store.getItem(HANDLED_KEY) !== start) { store.setItem(HANDLED_KEY, start); if (!gone) take(start); }
     const un = await p.onOpenUrl((urls) => {
       const u = urls[0];
       if (!u || gone) return;
       // some platforms also send the start link as an event: the same link within moments of starting is that, not a tap
       if (u === start && Date.now() - startedAt < 3000) return;
       store.setItem(HANDLED_KEY, u);
-      go(openLinkPath(u));
+      take(u);
     });
     if (gone) un(); else stop = un;
   })();
@@ -62,7 +72,7 @@ export function LinksIn() {
   // would be lost
   const navRef = useRef(nav);
   navRef.current = nav;
-  useEffect(() => (inShell() ? listenForLinks((path) => navRef.current(path)) : undefined), []);
+  useEffect(() => (inShell() ? listenForLinks((path) => navRef.current(path), undefined, sessionStorage, takeTechneReturn, (m) => toast(m, { error: true })) : undefined), []);
   return null;
 }
 

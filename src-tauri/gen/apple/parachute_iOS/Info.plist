@@ -58,6 +58,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>parachute</string>
+				<string>computer.parachute</string>
 			</array>
 			<key>CFBundleURLName</key>
 			<string>parachute</string>

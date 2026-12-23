@@ -25,6 +25,7 @@ pub mod saved;
 pub mod outbox;
 pub mod services;
 pub mod subjects;
+pub mod techne_oauth;
 pub mod toast;
 
 use tauri::{Runtime, Url};
@@ -196,6 +197,7 @@ pub fn run() {
         .manage(notify::SignalState::default())
         .manage(notify::SenderState::default())
         .manage(toast::ToastState::default())
+        .manage(techne_oauth::TechneOauthState::default())
         .invoke_handler(commands())
         .setup(|app| {
             #[cfg(any(desktop, target_os = "ios"))]
@@ -319,6 +321,12 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         services::svc_token_set,
         services::svc_token_has,
         services::svc_log,
+        techne_oauth::techne_oauth_begin,
+        techne_oauth::techne_oauth_finish,
+        techne_oauth::techne_oauth_status,
+        techne_oauth::techne_oauth_call,
+        techne_oauth::techne_oauth_revoke,
+        techne_oauth::techne_oauth_sign_out_all,
         notify::notify_set,
         notify::notify_open_settings,
         notify::push_status,

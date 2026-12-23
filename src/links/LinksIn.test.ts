@@ -46,4 +46,21 @@ describe("links in", () => {
     await tick();
     expect(went).toEqual([]);
   });
+  it("hands Techne's sign-in return to Rust and stays put: never a note to open", async () => {
+    const RET = "computer.parachute:/techne/callback?state=s1&code=c&iss=https%3A%2F%2Fpds.techne.town";
+    const went: string[] = [], taken: string[] = [], said: string[] = [];
+    const p = plugin(RET);
+    listenForLinks((x) => went.push(x), p, sessionStorage, async (u) => { taken.push(u); return u.includes("s2") ? { ok: false, message: "This sign-in wasn't started here" } : { ok: true, message: null }; }, (m) => said.push(m));
+    await tick();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 5000;
+    try { p.tap(RET.replace("s1", "s2")); } finally { Date.now = realNow; }
+    await tick();
+    expect(went).toEqual([]);
+    expect(taken).toEqual([RET, RET.replace("s1", "s2")]);
+    expect(said).toEqual(["This sign-in wasn't started here"]);
+    // a lookalike on the app's own scheme is still a link to open, never taken as a return
+    p.tap("parachute://techne/callback?state=x");
+    expect(went).toHaveLength(1);
+  });
 });

@@ -52,6 +52,13 @@ export function useKey(): KeyInfo | null | undefined {
 }
 const asProblem = (e: unknown): KeyProblem => e && typeof e === "object" && ((e as KeyProblem).code === "unreadable" || (e as KeyProblem).code === "unavailable")
   ? e as KeyProblem : { code: "unavailable", message: errorText(e, "The key store didn't answer.") };
+/** Does this device hold a key, read first when it hasn't been? A store that didn't answer counts as holding one (the
+ *  key may be fine): Techne's route then stays the key's, as before (applet/techneRoute.ts). */
+export async function keyHeld(): Promise<boolean> {
+  if (!keysHere()) return false;
+  if (known === undefined) await read();
+  return !!known || problem?.code === "unavailable";
+}
 /** Read the key again (after the key store didn't answer). */
 export const readKeyAgain = () => read();
 

@@ -73,14 +73,16 @@
       "mobile": [
         {
           "scheme": [
-            "parachute"
+            "parachute",
+            "computer.parachute"
           ],
           "appLink": false
         }
       ],
       "desktop": {
         "schemes": [
-          "parachute"
+          "parachute",
+          "computer.parachute"
         ]
       }
     },
