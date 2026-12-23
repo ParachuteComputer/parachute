@@ -69,7 +69,7 @@ export default function TechneSettings() {
           : <button type="button" className="quiet-button" onClick={ask}>Use Techne's sign-in page</button>}
         <button type="button" className="quiet-button" onClick={() => void signOut()}>Sign out of Techne here</button>
       </div>}
-    {allPage && key === null && !problem && <p className="quiet small">This device has no key. Make or bring one under You to use it here.</p>}
+    {allPage && key === null && <p className="quiet small">{problem ? problem.message : "This device has no key. Make or bring one under You to use it here."}</p>}
     {said && <p role="status">{said}{said.includes("account page") && account && <> <a href={account} onClick={(e) => { e.preventDefault(); void openLinkOut(account).catch(() => undefined); }}>Open your account</a></>}</p>}
   </section>;
 }

@@ -586,6 +586,9 @@ impl TechneOauth {
         let mut page = server.authorize.clone();
         page.query_pairs_mut().append_pair("client_id", &want.client).append_pair("request_uri", &uri);
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if self.signed_out.load(std::sync::atomic::Ordering::SeqCst) != epoch {
+            return Err(no("cancelled", "You signed out of Techne while this sign-in was starting."));
+        }
         p.retain(|_, x| x.at.elapsed() < STATE_TTL);
         while p.len() >= MAX_PENDING {
             let Some(oldest) = p.iter().min_by_key(|(_, x)| x.at).map(|(k, _)| k.clone()) else { break };
@@ -667,7 +670,9 @@ impl TechneOauth {
         self.put(&slot, Some(&kept))?;
         if self.signed_out.load(std::sync::atomic::Ordering::SeqCst) != p.epoch {
             // a sign-out began while it was written (and may have listed the slots before it): undone
-            self.put(&slot, before.as_ref())?;
+            if self.put(&slot, before.as_ref()).is_err() {
+                let _ = self.put(&slot, None);
+            }
             drop(g);
             let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke_remote(&kept)).await;
             return Err(no("cancelled", "You signed out of Techne while this sign-in was finishing."));
@@ -754,7 +759,7 @@ impl TechneOauth {
         let lock = self.lock_of(slot);
         let _g = lock.lock().await;
         let k = self.load(slot).ok_or_else(|| no("needs_sign_in", "Sign in to Techne first."))?;
-        if stale.is_some_and(|s| s == k.access) || k.expires_at <= now_secs() + MARGIN_SECS.min(k.lifetime / 2) {
+        if stale.is_some_and(|s| s == k.access) || k.expires_at <= now_secs() + if k.lifetime == 0 { MARGIN_SECS } else { MARGIN_SECS.min(k.lifetime / 2) } {
             return self.renew(slot, &k).await;
         }
         Ok(k)
@@ -840,7 +845,8 @@ impl TechneOauth {
         remote
     }
 
-    /// Every applet's session on this device signed out (Settings → Techne): (how many, how many Techne didn't revoke).
+    /// Every applet's session on this device signed out (Settings → Techne): (how many, how many Techne didn't
+    /// revoke, how many couldn't be removed here). A slot that can't be removed doesn't stop the rest.
     pub async fn sign_out_all(&self) -> Result<(usize, usize, usize), Refusal> {
         // a sign-in still in the browser, or finishing now, doesn't come back after this
         self.signed_out.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
