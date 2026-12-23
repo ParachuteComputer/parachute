@@ -268,7 +268,7 @@ fn code<T: std::fmt::Debug>(r: Result<T, Refusal>) -> &'static str {
     r.expect_err("a refusal").code
 }
 async fn begin(b: &Broker, d: &Value) -> Result<(String, Url), Refusal> {
-    b.oauth_begin(SUBJECT, d, &[], REDIRECT_URI).await
+    b.oauth_begin("press", SUBJECT, d, &[], REDIRECT_URI).await
 }
 async fn sign_in(b: &Broker, idp: &Shared, origin: &str, d: &Value) {
     let (_, page) = begin(b, d).await.unwrap();
@@ -478,10 +478,14 @@ async fn a_state_is_good_once_for_ten_minutes_where_it_was_made() {
 async fn a_stopped_sign_in_takes_nothing_that_comes_back() {
     let (o, idp, seen) = stand_in(|_| {}).await;
     let b = broker("stop");
-    let (state, page) = begin(&b, &decl(&o)).await.unwrap();
-    b.oauth_stop(SUBJECT, &with(decl(&o), "id", json!("other"))).unwrap();
-    assert!(b.oauth_finish(&format!("{REDIRECT_URI}?state={state}x")).await.1.is_err());
-    b.oauth_stop(SUBJECT, &decl(&o)).unwrap();
+    // stopping another press leaves this one
+    let (_, page) = begin(&b, &decl(&o)).await.unwrap();
+    b.oauth_stop("another");
+    b.oauth_finish(&approve(&idp, &page, Some(&o))).await.1.unwrap();
+    b.oauth_revoke(SUBJECT, &decl(&o)).await.unwrap();
+    seen.lock().unwrap().clear();
+    let (_, page) = begin(&b, &decl(&o)).await.unwrap();
+    b.oauth_stop("press");
     assert_eq!(code(b.oauth_finish(&approve(&idp, &page, Some(&o))).await.1), "not_ours");
     assert!(!paths(&seen).contains(&"/token".to_string()));
     assert!(!b.oauth_any(SUBJECT));
@@ -493,9 +497,14 @@ async fn a_stopped_sign_in_takes_nothing_that_comes_back() {
     let (b2, d) = (b.clone(), decl(&o));
     let going = tokio::spawn(async move { begin(&b2, &d).await });
     reached(&idp).await;
-    b.oauth_stop(SUBJECT, &decl(&o)).unwrap();
+    b.oauth_stop("press");
     idp.lock().unwrap().hold = false;
     assert_eq!(code(going.await.unwrap()), "cancelled");
+    // stopped before it began (the key store was asking): nothing is asked of the server
+    b.oauth_stop("early");
+    let before = paths(&seen).len();
+    assert_eq!(code(b.oauth_begin("early", SUBJECT, &decl(&o), &[], REDIRECT_URI).await), "cancelled");
+    assert_eq!(paths(&seen).len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -811,7 +820,7 @@ async fn a_vault_signed_out_takes_its_applets_sign_ins() {
     let b = broker("vault");
     let d = decl(&o);
     sign_in(&b, &idp, &o, &d).await;
-    let (_, page) = b.oauth_begin("vault:other | app@1", &d, &[], REDIRECT_URI).await.unwrap();
+    let (_, page) = b.oauth_begin("press", "vault:other | app@1", &d, &[], REDIRECT_URI).await.unwrap();
     b.oauth_finish(&approve(&idp, &page, Some(&o))).await.1.unwrap();
     // the files alone (a cold start, with the store shut): named as the web side does, by its raw subject
     parachute_lib::forget::forget_hub_in(&b.dir_for_tests(), &Url::parse("https://hub.example").unwrap(), None, &["vault:home\0chat@1".into()], &[], false, false).unwrap();
@@ -833,7 +842,7 @@ async fn a_hub_is_refused_at_the_sign_in_and_at_every_request() {
     let b = broker("hub");
     let d = decl(&o);
     // on the web side's list
-    assert_eq!(code(b.oauth_begin(SUBJECT, &d, &[o.clone()], REDIRECT_URI).await), "hub_listed");
+    assert_eq!(code(b.oauth_begin("press", SUBJECT, &d, &[o.clone()], REDIRECT_URI).await), "hub_listed");
     // a server that answers as a hub, as the issuer, or as an endpoint the issuer names
     let hub = |_: &Seen| js(200, json!({ "vaults": [] }));
     let (h, _) = serve(hub).await;

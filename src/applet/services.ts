@@ -226,7 +226,7 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if (auth === "oauth2") {
       const o = oauthOf(x.oauth, u.value);
       if (!o.ok) return fail(`${id}: ${o.error}`);
-      if (isHub(new URL(o.value.issuer).origin)) return fail(`${id}: oauth.issuer is a Parachute hub, which no applet signs in to`);
+      if (isHub(new URL(o.value.issuer).origin)) return fail(`${id}: oauth.issuer is a Parachute hub, which no applet reaches as a service`);
       s.oauth = o.value;
     } else if (x.oauth !== undefined) return fail(`${id}: oauth goes with auth oauth2`);
     // the door pushes to this phone through its gateway (T-668 1.3): services/notify.ts makes it a sender

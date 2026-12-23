@@ -62,12 +62,13 @@ export interface Native {
   tokenSet(subject: string, service: Service, token: string | null): Promise<void>;
   tokenHas(subject: string, service: Service): Promise<boolean>;
   /** An `oauth2` service's sign-in (oauth.ts, src-tauri/src/oauth2.rs). Begin opens the server's page in the system
-   *  browser and answers with the sign-in's `state`; `hubs`: this device's Parachute hubs, never signed in to. */
-  oauthBegin(subject: string, service: Service, hubs: string[]): Promise<string>;
+   *  browser and answers with the sign-in's `state`; `press`: a name for this attempt, to stop it by; `hubs`: this
+   *  device's Parachute hubs, never signed in to. */
+  oauthBegin(press: string, subject: string, service: Service, hubs: string[]): Promise<string>;
   /** The return link, checked and used once. */
   oauthFinish(url: string): Promise<{ state: string | null; ok: boolean; code: string | null; message: string | null }>;
-  /** The person stopped waiting: no page opens, and what comes back is no longer taken. */
-  oauthStop(subject: string, service: Service): Promise<void>;
+  /** The person stopped this attempt: no page opens, and what comes back is no longer taken. */
+  oauthStop(press: string): Promise<void>;
   /** Signed in for this service as declared; with null, for any this applet ever declared. */
   oauthStatus(subject: string, service: Service | null): Promise<boolean>;
   /** Sign out: deleted here first. `remote`: whether `host` confirmed it ended there too. */

@@ -357,7 +357,8 @@ export default function AppletScreen() {
   // `frameRun` starts the applet again
   const [techneSignIn, setTechneSignIn] = useState(false);
   // an `oauth2` service with no sign-in that holds (SignInStep.tsx, services/oauth.ts), or one no browser tab can keep
-  const [serviceSignIn, setServiceSignIn] = useState<{ id: string; here: boolean } | null>(null);
+  // (each by its id, the first shown, so one waiting for the browser stays up)
+  const [signIns, setSignIns] = useState<{ ids: readonly string[]; here: boolean }>({ ids: [], here: true });
   // the ones put away with Not now: not offered again by this run's next request
   const signInLater = useRef(new Set<string>());
   const [frameRun, setFrameRun] = useState(0);
@@ -974,12 +975,11 @@ export default function AppletScreen() {
       if (!native) {
         servicesWhy.current = "its servers need the Parachute app on a device, which holds your key and your sign-ins";
         const o = services.find((x): x is HttpService => x.kind === "http" && x.auth === "oauth2");
-        if (o && sessionNow.current === s) setServiceSignIn({ id: o.id, here: false });
+        if (o && sessionNow.current === s) setSignIns({ ids: [o.id], here: false });
         return null;
       }
       return createBroker({ native, session: `s${Math.random().toString(36).slice(2)}`, applet: { name: entry.manifest.name, subject }, services, hubs: knownHubs(), emit: (event, data) => s.sendEvent(event, data), shell: sheets.shell,
-        // one at a time, and one showing stays (it may be waiting for the browser)
-        needsSignIn: (service) => { if (sessionNow.current === s && !signInLater.current.has(service.id)) setServiceSignIn((now) => (now && services.some((x) => x.id === now.id) ? now : { id: service.id, here: true })); } });
+        needsSignIn: ({ id }) => { if (sessionNow.current === s && !signInLater.current.has(id)) setSignIns((now) => ({ ids: now.ids.includes(id) ? now.ids : [...now.ids, id], here: true })); } });
     }) };
   };
   useEffect(() => () => { void brokerRef.current?.broker.then((b) => b?.close()); brokerRef.current = null; }, []);
@@ -1169,7 +1169,8 @@ export default function AppletScreen() {
   const handed = (official || decision === "run") && claim && note ? { note: { id: note.id, path: note.path ?? "" }, screen: screenOf(entry!.manifest, claim.screen ?? askedScreen).id } : null;
   const name = entry?.manifest.name ?? "Applet";
   // as declared now
-  const signInService = entry?.services.find((s): s is HttpService => s.id === serviceSignIn?.id && s.kind === "http" && s.auth === "oauth2");
+  const signInService = signIns.ids.map((id) => entry?.services.find((s): s is HttpService => s.id === id && s.kind === "http" && s.auth === "oauth2")).find((s) => s);
+  const signInAsked = (id: string) => setSignIns((now) => ({ ...now, ids: now.ids.filter((x) => x !== id) }));
   const sized = !!entry?.embeds.length;
   // Pin, in the ⋯ menu: one tap puts it on the bar or takes it off, written to the open bundle's record (as the list's
   // Pin and Settings → On the bar do). Pinning runs nothing, so it is there while the applet asks or is stopped too
@@ -1675,11 +1676,11 @@ export default function AppletScreen() {
       onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
     {techneSignIn && !techneStep && entry.techne && techne && <TechneSignInStep name={name} host={techneHost(entry.techne)}
       onSignIn={async () => { await techne.signIn(); setTechneSignIn(false); setFrameRun((n) => n + 1); }} onClose={() => setTechneSignIn(false)} />}
-    {signInService && serviceSignIn && subject && <SignInStep key={signInService.id} to={signInHost(signInService)}
+    {signInService && subject && <SignInStep key={signInService.id} to={signInHost(signInService)}
       says={<>{name} reaches {hostWords(signInService)} as you. You sign in on {oauthWords(signInService).page}, in your browser. {name} never sees your password or the sign-in.</>}
-      waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={serviceSignIn.here ? undefined : OPEN_THE_APP}
-      onSignIn={async () => { await signInTo(subject, signInService); setServiceSignIn(null); setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
-      onClose={() => { signInLater.current.add(signInService.id); setServiceSignIn(null); }} />}
+      waits={<>Finish signing in on that page in your browser. {name} goes on once you're back.</>} unavailable={signIns.here ? undefined : OPEN_THE_APP}
+      onSignIn={async () => { await signInTo(subject, signInService); signInAsked(signInService.id); setFrameRun((n) => n + 1); }} onStop={() => stopSignIn(subject, signInService)}
+      onClose={() => { signInLater.current.add(signInService.id); signInAsked(signInService.id); }} />}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} sheet shown={kept.shown} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onReport={onReport} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}

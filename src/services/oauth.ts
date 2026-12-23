@@ -38,29 +38,28 @@ const wait = signInWait<void>((code, message) => new SignInError(code, message))
 const going = new Map<string, () => void>();
 const keyOf = (subject: string, s: HttpService) => `${subject}\u0000${s.id}`;
 /** Stop this one, still starting or in the browser: no page opens, and nothing that comes back is taken. */
-export function stopSignIn(subject: string, service: HttpService) {
-  going.get(keyOf(subject, service))?.();
-  void nativeNow().then((n) => n?.oauthStop(subject, service)).catch(() => {});
-}
+export const stopSignIn = (subject: string, service: HttpService) => going.get(keyOf(subject, service))?.();
 
-/** Sign this applet in to this service. Resolves when the person is back from the browser and Rust has kept it. */
+/** Sign this applet in to this service. Resolves when the person is back from the browser and Rust has kept it. A new
+ *  one for the same service stops the one before (Rust keeps one, too). */
 export async function signInTo(subject: string, service: HttpService): Promise<void> {
-  const native = await nativeNow();
-  if (!native) throw new SignInError("no_app", OPEN_THE_APP);
-  const key = keyOf(subject, service);
-  let state: string | null = null, stopped = false;
-  const stop = new Promise<never>((_, reject) => {
-    going.set(key, () => { stopped = true; wait.take(state); reject(new SignInError("cancelled", "The sign-in was stopped.")); });
-  });
-  const mine = going.get(key);
+  const key = keyOf(subject, service), press = crypto.randomUUID();
+  going.get(key)?.();
+  let state: string | null = null, halt = () => {};
+  const stopped = new Promise<never>((_, reject) => { halt = () => reject(new SignInError("cancelled", "The sign-in was stopped.")); });
+  const stop = () => {
+    going.delete(key); wait.take(state); halt();
+    void nativeNow().then((n) => n?.oauthStop(press)).catch(() => {});
+  };
+  going.set(key, stop);
   const work = (async () => {
-    state = await native.oauthBegin(subject, service, knownHubs()).catch((e: unknown) => { throw asError(e); });
-    // stopped too early for Rust to know of it: said again, now that it does
-    if (stopped) return native.oauthStop(subject, service);
-    return wait.until(state);
+    const native = await nativeNow();
+    if (!native) throw new SignInError("no_app", OPEN_THE_APP);
+    state = await native.oauthBegin(press, subject, service, knownHubs()).catch((e: unknown) => { throw asError(e); });
+    if (going.get(key) === stop) await wait.until(state);
   })();
-  try { await Promise.race([work, stop]); }
-  finally { work.catch(() => {}); if (going.get(key) === mine) going.delete(key); }
+  try { await Promise.race([stopped, work]); }
+  finally { work.catch(() => {}); if (going.get(key) === stop) going.delete(key); }
 }
 
 /** The return link, handed to Rust. `message`: why it wasn't taken, when no one here waits to be told. */

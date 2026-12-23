@@ -105,7 +105,7 @@ export function e2eNative(secretHex: string): Native {
   // return link to __parachuteE2EReturn, as the device's links would.
   const oauthPart = (subject: string) => `oauth\u0000${subject}\u0000`;
   const oauthKey = (subject: string, s: Service) => `${oauthPart(subject)}${s.kind === "http" ? JSON.stringify([s.id, s.url, s.methods, s.oauth]) : ""}`;
-  const flows = new Map<string, { subject: string; service: Service }>();
+  const flows = new Map<string, { press: string; subject: string; service: Service }>();
   const issuerOf = (s: Service) => (s.kind === "http" && s.oauth ? s.oauth.issuer.replace(/\/$/, "") : "");
   const endOauth = async (key: string, s: Service) => {
     const held = tokens.get(key); tokens.delete(key); keepTokens();
@@ -211,9 +211,9 @@ export function e2eNative(secretHex: string): Native {
     },
     async tokenSet(subject, s, token) { if (token === null) tokens.delete(tokenKey(subject, s)); else tokens.set(tokenKey(subject, s), nip44.encrypt(token, selfKey())); keepTokens(); },
     async tokenHas(subject, s) { return tokens.has(tokenKey(subject, s)); },
-    async oauthBegin(subject, service) {
+    async oauthBegin(press, subject, service) {
       const state = crypto.randomUUID();
-      flows.set(state, { subject, service });
+      flows.set(state, { press, subject, service });
       const w = window as unknown as { __parachuteE2ESignIn?: { state: string; issuer: string }; __parachuteE2EReturn?: (url: string) => Promise<unknown> };
       w.__parachuteE2ESignIn = { state, issuer: issuerOf(service) };
       w.__parachuteE2EReturn = async (url) => (await import("./oauth")).takeOauthReturn(url);
@@ -228,7 +228,7 @@ export function e2eNative(secretHex: string): Native {
       tokens.set(oauthKey(f.subject, f.service), nip44.encrypt(((await r.json()) as { access_token: string }).access_token, selfKey())); keepTokens();
       return { state, ok: true, code: null, message: null };
     },
-    async oauthStop(subject, s) { for (const [k, f] of [...flows]) if (oauthKey(f.subject, f.service) === oauthKey(subject, s)) flows.delete(k); },
+    async oauthStop(press) { for (const [k, f] of [...flows]) if (f.press === press) flows.delete(k); },
     async oauthStatus(subject, s) { return s ? tokens.has(oauthKey(subject, s)) : [...tokens.keys()].some((k) => k.startsWith(oauthPart(subject))); },
     async oauthRevoke(subject, s) { const key = oauthKey(subject, s), held = tokens.has(key); return { held, remote: await endOauth(key, s), host: new URL(issuerOf(s)).host }; },
     async oauthForget(subject, keep) {

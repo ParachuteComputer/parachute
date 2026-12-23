@@ -141,3 +141,30 @@ test("a browser tab says to open the app, and signs in nowhere", async ({ page }
     await expect(step.getByRole("button", { name: /^Sign in/ })).toHaveCount(0);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {}); }
 });
+
+test("two servers: each sign-in is offered in turn, and Not now on one leaves the other", async ({ page }) => {
+  test.setTimeout(90_000);
+  const two = `import { useEffect } from "react";
+import { Page, services } from "parachute";
+export default function Both() {
+  useEffect(() => { for (const id of ["one", "two"]) void services.fetch(id, "x").catch(() => {}); }, []);
+  return <Page title="Both">Here</Page>;
+}
+`;
+  const service = (id: string, port: number) => ({ id, kind: "http", url: `http://127.0.0.1:${port}/api/`, auth: "oauth2", methods: ["GET"], oauth: { issuer: `http://127.0.0.1:${port}`, scope: ["read"] } });
+  await page.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, Buffer.from(generateSecretKey()).toString("hex"));
+  const note = await record(hubState(), "create", { path: "Applets/Both", extension: "tsx", tags: ["applet"], body: two,
+    fields: { needs: 26, applet: { contract: 2, id: "both", name: "Both", glyph: "◍" }, services: [service("one", 9), service("two", 19)] } });
+  try {
+    await page.goto(`/v/${VAULT}?with=vault`);
+    await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Both/ }).click();
+    await page.getByRole("button", { name: "Allow" }).click();
+    const step = (port: number) => page.getByRole("region", { name: `Sign in to 127.0.0.1:${port} on this device` });
+    await expect(step(9)).toBeVisible({ timeout: 20_000 });
+    await expect(step(19)).toHaveCount(0);
+    await step(9).getByRole("button", { name: "Not now" }).click();
+    await expect(step(19)).toBeVisible();
+    await step(19).getByRole("button", { name: "Not now" }).click();
+    await expect(page.getByRole("region", { name: /^Sign in to/ })).toHaveCount(0);
+  } finally { await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {}); }
+});

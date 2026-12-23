@@ -38,27 +38,42 @@ describe("signing in to an applet's server", () => {
     await going;
     expect((await takeOauthReturn("x")).message).toMatch(/isn't from/);
   });
-  it("stopped, tells Rust to take nothing that comes back for it", async () => {
+  const pressOf = (n: number) => native.oauthBegin.mock.calls[n]![0] as string;
+  it("stopped, says so at once and tells Rust which one; another service's goes on", async () => {
     native.oauthBegin.mockResolvedValue("s1");
     const going = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
     await tick();
     stopSignIn("v\u0000c", { ...chat, id: "other" });
     await tick();
-    native.oauthStop.mockClear();
+    expect(native.oauthStop).not.toHaveBeenCalled();
     stopSignIn("v\u0000c", chat);
     await going; await tick();
-    expect(native.oauthStop.mock.calls).toEqual([["v\u0000c", chat]]);
+    expect(native.oauthStop.mock.calls).toEqual([[pressOf(0)]]);
   });
-  it("stopped while it starts, says so at once and tells Rust again when it has started", async () => {
+  it("stopped while it starts, never stops the one pressed after it", async () => {
     let started = (_: string) => {};
-    native.oauthBegin.mockReturnValue(new Promise<string>((r) => { started = r; }));
-    const going = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
+    native.oauthBegin.mockReturnValueOnce(new Promise<string>((r) => { started = r; })).mockResolvedValue("s2");
+    const first = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
     await tick();
     stopSignIn("v\u0000c", chat);
-    await going;
+    await first;
+    const second = signInTo("v\u0000c", chat);
+    await tick();
     started("s1");
-    await tick(); await tick();
-    expect(native.oauthStop).toHaveBeenCalledTimes(2);
+    await tick();
+    expect(native.oauthStop.mock.calls).toEqual([[pressOf(0)]]);
+    native.oauthFinish.mockResolvedValue({ state: "s2", ok: true, code: null, message: null });
+    await takeOauthReturn("x");
+    await second;
+  });
+  it("pressed again elsewhere, ends the first wait", async () => {
+    native.oauthBegin.mockResolvedValueOnce("s1").mockResolvedValue("s2");
+    const first = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
+    await tick();
+    const second = expect(signInTo("v\u0000c", chat)).rejects.toMatchObject({ code: "cancelled" });
+    await first; await tick();
+    stopSignIn("v\u0000c", chat);
+    await second;
   });
   it("in a browser tab says to open the app, and starts nothing", async () => {
     app = false;

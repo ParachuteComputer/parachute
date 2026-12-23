@@ -54,6 +54,7 @@ const CLIENT_NAME: &str = "Parachute";
 /// The return scheme is this host backwards, as a server that checks native clients wants it (RFC 8252 7.1).
 const CLIENT_URI: &str = "https://parachute.computer";
 const MAX_FLOWS: usize = 16;
+const MAX_STOPPED: usize = 64;
 const MAX_SCOPES: usize = 16;
 const MAX_TOKEN: usize = 16 * 1024;
 const SMALL: usize = 256 * 1024;
@@ -371,6 +372,8 @@ struct Started {
 }
 /// In the map from the moment it starts until its token is written: taken out of it (a sign-out), it is never kept.
 struct Flow {
+    /// the press that started it, named by the web side: how it is stopped
+    press: String,
     subject: String,
     slot: String,
     at: Instant,
@@ -399,6 +402,8 @@ impl Drop for Listening {
 #[derive(Default)]
 pub struct Signins {
     flows: Mutex<HashMap<String, Flow>>,
+    /// presses stopped before their sign-in was in `flows` (the key store may ask the person something first)
+    stopped: Mutex<std::collections::VecDeque<String>>,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     nonces: Mutex<HashMap<String, String>>,
 }
@@ -661,8 +666,9 @@ impl Broker {
     // ── signing in ──
 
     /// Start a sign-in for one applet's one service: the `state`, and the server's page to open in the system browser.
-    /// `redirect`: where the page sends the person back, [`REDIRECT_URI`] or this device's loopback listener.
-    pub async fn oauth_begin(&self, subject: &str, service: &Value, hubs: &[String], redirect: &str) -> Result<(String, Url), Refusal> {
+    /// `redirect`: where the page sends the person back, [`REDIRECT_URI`] or this device's loopback listener. `press`: the
+    /// web side's name for this attempt ([`Broker::oauth_stop`]).
+    pub async fn oauth_begin(&self, press: &str, subject: &str, service: &Value, hubs: &[String], redirect: &str) -> Result<(String, Url), Refusal> {
         if subject.is_empty() || subject.len() > 512 {
             return Err(no("bad_service", "which applet"));
         }
@@ -673,12 +679,15 @@ impl Broker {
         {
             // known from here on, so a sign-out while it starts ends it; one at a time for a slot
             let mut flows = lock(&self.oauth.flows);
+            if lock(&self.oauth.stopped).iter().any(|p| p == press) {
+                return Err(no("cancelled", "This sign-in was stopped."));
+            }
             flows.retain(|_, f| !f.old() && f.slot != slot);
             while flows.len() >= MAX_FLOWS {
                 let Some(oldest) = flows.iter().min_by_key(|(_, f)| f.at).map(|(k, _)| k.clone()) else { break };
                 flows.remove(&oldest);
             }
-            flows.insert(state.clone(), Flow { subject: subject.to_string(), slot, at: Instant::now(), clock: SystemTime::now(), _listener: None, started: None });
+            flows.insert(state.clone(), Flow { press: press.to_string(), subject: subject.to_string(), slot, at: Instant::now(), clock: SystemTime::now(), _listener: None, started: None });
         }
         let out = self.oauth_prepare(&s, hubs, redirect, &state).await;
         let mut flows = lock(&self.oauth.flows);
@@ -695,11 +704,21 @@ impl Broker {
         }
     }
 
-    /// Stop this service's sign-in under way: one still starting opens no page, and what comes back is not taken.
-    pub fn oauth_stop(&self, subject: &str, service: &Value) -> Result<(), Refusal> {
-        let slot = slot_of(subject, &parse_service(service)?)?;
-        lock(&self.oauth.flows).retain(|_, f| f.slot != slot);
-        Ok(())
+    /// Stop one press's sign-in and no other: one still starting opens no page, and what comes back is not taken.
+    pub fn oauth_stop(&self, press: &str) {
+        let mut flows = lock(&self.oauth.flows);
+        let before = flows.len();
+        flows.retain(|_, f| f.press != press);
+        if flows.len() == before {
+            let mut stopped = lock(&self.oauth.stopped);
+            if stopped.len() >= MAX_STOPPED {
+                stopped.pop_front();
+            }
+            stopped.push_back(press.chars().take(64).collect());
+        }
+    }
+    fn oauth_stands(&self, state: &str) -> bool {
+        lock(&self.oauth.flows).contains_key(state)
     }
 
     /// The loopback a sign-in comes back to: it ends with the sign-in, or now if that is over.
@@ -1103,7 +1122,7 @@ pub(crate) fn end_later<R: Runtime>(app: &AppHandle<R>, dropped: Vec<Dropped>) {
 
 /// Open the server's own sign-in page in the system browser (never a webview). Answers with the sign-in's `state`.
 #[tauri::command]
-pub async fn svc_oauth_begin<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Value, hubs: Vec<String>) -> Result<String, Refusal> {
+pub async fn svc_oauth_begin<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, press: String, subject: String, service: Value, hubs: Vec<String>) -> Result<String, Refusal> {
     use tauri_plugin_opener::OpenerExt;
     let broker = state.token_broker(&app).await?;
     // an AppImage registers no link scheme: the page comes back to this device's loopback instead
@@ -1116,7 +1135,7 @@ pub async fn svc_oauth_begin<R: Runtime>(app: AppHandle<R>, state: State<'_, Ser
         Some(a) => format!("http://127.0.0.1:{}{LOOPBACK_PATH}", a.port()),
         None => REDIRECT_URI.to_string(),
     };
-    let (s, page) = broker.oauth_begin(&subject, &service, &hubs, &redirect).await?;
+    let (s, page) = broker.oauth_begin(&press, &subject, &service, &hubs, &redirect).await?;
     if let Some(l) = listener {
         use tauri::Emitter;
         let (app, state) = (app.clone(), s.clone());
@@ -1127,6 +1146,9 @@ pub async fn svc_oauth_begin<R: Runtime>(app: AppHandle<R>, state: State<'_, Ser
             }
         });
         broker.oauth_listen(&s, Listening(waits));
+    }
+    if !broker.oauth_stands(&s) {
+        return Err(no("cancelled", "This sign-in was stopped."));
     }
     app.opener().open_url(page.as_str(), None::<&str>).map_err(|_| no("no_browser", "The browser didn't open."))?;
     Ok(s)
@@ -1158,8 +1180,9 @@ pub async fn svc_oauth_finish<R: Runtime>(app: AppHandle<R>, state: State<'_, Se
 
 /// The person stopped waiting: no page opens, and what comes back is no longer taken.
 #[tauri::command]
-pub async fn svc_oauth_stop<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, subject: String, service: Value) -> Result<(), Refusal> {
-    state.broker(&app)?.oauth_stop(&subject, &service)
+pub async fn svc_oauth_stop<R: Runtime>(app: AppHandle<R>, state: State<'_, ServicesState>, press: String) -> Result<(), Refusal> {
+    state.broker(&app)?.oauth_stop(&press);
+    Ok(())
 }
 
 /// Is this applet signed in for this service, as declared here; or, with none, for any it ever declared?
