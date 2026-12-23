@@ -43,12 +43,12 @@ const KEYS: readonly (readonly [KeyKind, RegExp])[] = [
 const BLOCK_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 const BLOCK_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 /** One more line of a key whose END never came (`\n` written out, as JSON holds it, or a real one). */
-const BLOCK_LINE = /(?:\\[nr]|[\s>]){0,24}[A-Za-z0-9+/=]{20,}/y;
+const BLOCK_LINE = /(?:\\[nr]|[\s>]){0,64}[A-Za-z0-9+/=]{20,}/y;
 /** The lines some keys have before their own (`Proc-Type: 4,ENCRYPTED`), and its last line, shorter than the rest
  *  and alone on its line
  *  unless it ends in the padding (`=`) only a key has. */
-const BLOCK_HEADERS = /(?:(?:\\[nr]|[\s>]){1,24}[A-Za-z-]{3,20}: [^\n\\]{1,100}){1,5}/y;
-const BLOCK_LAST = /(?:(?:\\r)?\\n|\r?\n)[ \t>]{0,24}(?:[A-Za-z0-9+/]{1,19}={1,2}|(?=[A-Za-z+/]{0,19}[\d+/])[A-Za-z0-9+/]{1,19}(?=[ \t]{0,8}(?:[\r\n\\"'`]|$)))/y;
+const BLOCK_HEADERS = /(?:(?:\\[nr]|[\s>]){1,64}[A-Za-z-]{3,20}: [^\n\\]{1,100}){1,5}/y;
+const BLOCK_LAST = /(?:(?:\\r)?\\n|\r?\n)[ \t>]{0,64}(?:[A-Za-z0-9+/]{1,19}={1,2}|(?=[A-Za-z+/]{0,19}[\d+/])[A-Za-z0-9+/]{1,19}(?=[ \t]{0,8}(?:[\r\n\\"'`]|$)))/y;
 /** Where `re` ends when it matches at `at`; else -1. */
 const past = (re: RegExp, text: string, at: number) => { re.lastIndex = at; return re.test(text) ? re.lastIndex : -1; };
 
