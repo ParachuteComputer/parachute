@@ -11,6 +11,10 @@ const vaultFrame = (page: Page) => page.frameLocator('iframe.applet-frame[title=
 
 test("links out on a record: https, mailto and matrix: open; mid: and a legacy file: are plain words", async ({ page }, info) => {
   test.setTimeout(90_000);
+  // links out ({href} in links.add, state 'external') are schema 35, core #255: an older hub has neither to show
+  const schema = await fetch(`${hubState().origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${hubState().token}` } })
+    .then((r) => r.json()).then((b: { schema_version?: unknown }) => b.schema_version);
+  test.skip(typeof schema === "number" && schema < 35, `this hub's vault is schema ${String(schema)}: links out came with schema 35 (parachute-core #255)`);
   const made = await api(hubState(), "POST", "notes", { path: "Notes/Analytical Engine reading", content: "Notes from the reading group on Menabrea's paper." });
   const add = [
     { href: "https://example.com/menabrea-1842", label: "Menabrea's paper", relationship: "cites" },
