@@ -320,6 +320,8 @@ async fn an_applet_signs_in_and_never_sees_a_token() {
     // on disk: sealed, whose it is only as a hash
     let file = std::fs::read_to_string(tokens_file(&b)).unwrap();
     assert!(file.contains(SEALED) && !file.contains("secret") && !file.contains("chat@1"), "{file}");
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(tokens_file(&b)).unwrap().permissions()) & 0o777, 0o600, "this account's alone");
     // its own rules still hold: the method, and the prefix
     let put = |method: &str, path: &str| HttpReq { method: method.into(), path: path.into(), ..Default::default() };
     assert_eq!(code(b.http(None, &Role::Everyday, "s", "chat", &put("DELETE", "rooms")).await), "out_of_scope");

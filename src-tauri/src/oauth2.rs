@@ -523,9 +523,22 @@ impl Broker {
         let mut all: BTreeMap<String, String> = read_json(&path);
         let (changed, out) = f(&mut all)?;
         if changed {
-            crate::techne_oauth::write_synced(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be written on this device."))?;
+            services::write_json(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be written on this device."))?;
         }
         Ok(out)
+    }
+
+    /// A sign-in kept for `subject`, as one made through the browser is (its tokens `access-…`, `refresh-…`).
+    #[cfg(test)]
+    pub(crate) fn oauth_keep_for_tests(&self, subject: &str, service: &Value, revoke: &str) {
+        let slot = slot_of(subject, &parse_service(service).unwrap()).unwrap();
+        let held = Held {
+            issuer: service["oauth"]["issuer"].as_str().unwrap().into(), client: "c".into(), token_url: revoke.into(), revoke_url: Some(revoke.into()), own: vec![], scope: "read".into(), dpop_bound: false,
+            access: format!("access-{}", host(revoke)), refresh: Some(format!("refresh-{}", &slot[..8])), expires_at: None, lifetime: 0, since: now_secs(), hubs: vec![], dpop: None,
+        };
+        let sealed = seal(self.token_secret().unwrap(), subject, &slot, &held).unwrap();
+        self.oauth_change(|all| Ok((true, all.insert(slot.clone(), sealed)))).unwrap();
+        self.noted(subject, Some(&slot), None);
     }
 
     /// Put `new` where `old` is, only if `old` is still there: false when a sign-out or another sign-in came first.

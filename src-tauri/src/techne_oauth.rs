@@ -273,7 +273,7 @@ impl Seal {
 
 /// Write whole and to the disk (the temporary file synced, then renamed, then its folder synced): a renewal Techne has
 /// taken must not be lost to a crash, or the old refresh token would be the only one left, and refused.
-pub(crate) fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
+fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
     std::fs::create_dir_all(dir)?;
@@ -1320,6 +1320,59 @@ mod tests {
         write_json(&app.dir().join(STORE_FILE), &all).unwrap();
         app.forget("vb", true).await.unwrap();
         assert!(!app.dir().join(STORE_FILE).exists() && !app.dir().join(POSTS_FILE).exists());
+    }
+
+    /// One sign-out ends both kinds of sign-in, Techne's page and any server's OAuth (oauth2.rs): off the device, and the
+    /// servers told. Another vault keeps its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forgetting_a_vault_ends_its_techne_and_its_oauth_sign_ins() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let app = Mock::new();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", server.local_addr().unwrap());
+        // what each of them is told to end; anything but a revocation is not found
+        let told: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let log = told.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = server.accept().await {
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let (mut got, mut b) = (String::new(), [0u8; 4096]);
+                    // (a GET's head, or a form's body: both kinds name the token in it)
+                    while !got.split_once("\r\n\r\n").is_some_and(|(head, body)| head.starts_with("GET") || body.contains("client_id=")) {
+                        match s.read(&mut b).await {
+                            Ok(n) if n > 0 => got.push_str(&String::from_utf8_lossy(&b[..n])),
+                            _ => return,
+                        }
+                    }
+                    let status = if got.starts_with("POST") { 200 } else { 404 };
+                    log.lock().unwrap().push(got);
+                    let _ = s.write_all(format!("HTTP/1.1 {status} X\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{{}}").as_bytes()).await;
+                });
+            }
+        });
+        let services = app.0.state::<crate::services::ServicesState>();
+        let broker = services.broker(app.0.handle()).unwrap();
+        broker.hold_token_secret(crate::services::TokenSecret::new([7; 32]));
+        let chat = json!({ "id": "chat", "kind": "http", "url": format!("{at}/api/"), "auth": "oauth2", "methods": ["GET"], "oauth": { "issuer": at, "scope": ["read"] } });
+        let t = app.techne().await;
+        for s in ["va\0applet", "vb\0other"] {
+            let (slot, k) = session(s, Some(format!("{at}/techne/revoke")));
+            assert!(t.put(&slot, &k, 0).unwrap());
+            broker.oauth_keep_for_tests(&crate::subjects::plain(s), &chat, &format!("{at}/oauth/revoke"));
+        }
+        app.forget("va", false).await.unwrap();
+        assert!(!broker.oauth_status("va | applet", &chat).unwrap() && broker.oauth_status("vb | other", &chat).unwrap());
+        assert!(t.load(&session("va\0applet", None).0).is_none() && t.load(&session("vb\0other", None).0).is_some());
+        // (the OAuth server is told after the sign-out, which doesn't wait for it)
+        let count = |path: &str| told.lock().unwrap().iter().filter(|r| r.starts_with(&format!("POST {path} "))).count();
+        let both = async {
+            while (count("/techne/revoke"), count("/oauth/revoke")) != (2, 2) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(20), both).await;
+        assert!(done.is_ok(), "each server is asked twice (a refresh and an access token): {:?}", (count("/techne/revoke"), count("/oauth/revoke")));
     }
 
     /// No Techne sign-in here: the key store isn't asked (it may put a prompt before the person), nor written.
