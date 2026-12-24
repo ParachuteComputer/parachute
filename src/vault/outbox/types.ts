@@ -57,6 +57,10 @@ export type OutboxItem = {
   blobs?: OutboxBlob[];
   state: OutboxState;
   tries: number;
+  /** `needs-sign-in` for this item alone: the hub refused it (a 403), not the sign-in, so the vault's others still go.
+   *  `read-only`: the sign-in may not write (signing in again with write sends it); `this-one`: anything else it may
+   *  not do there (its own `last` says what) */
+  refused?: "read-only" | "this-one";
   /** what went wrong last, in plain words */
   last?: string;
   /** ms since the epoch: not tried again before */
@@ -92,6 +96,10 @@ export const BLOB_MAX_NATIVE = 200 * 1024 * 1024;
 export const unsent = (i: OutboxItem) => i.state !== "done";
 /** Those the person is asked about ("needs you"). */
 export const needsYou = (i: OutboxItem) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected";
+/** One that holds all of its vault: the sign-in itself ended (not a write the hub refused alone). */
+export const holdsVault = (i: Pick<OutboxItem, "state" | "refused">) => i.state === "needs-sign-in" && !i.refused;
+/** One a sign-in with write sends: the sign-in ended, or it may only read. */
+export const wantsSignIn = (i: Pick<OutboxItem, "state" | "refused">) => i.state === "needs-sign-in" && i.refused !== "this-one";
 /** Those still going on their own. */
 export const going = (i: OutboxItem) => i.state === "waiting" || i.state === "sending";
 /** Device recording ids referenced by an item's blobs (for delete guards and Capture's recording list). */

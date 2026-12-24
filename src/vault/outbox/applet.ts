@@ -19,6 +19,7 @@ const rowOf = (i: OutboxItem): QueuedRow => {
     kind: i.kind === "create" ? "create" : i.kind === "attach" ? "attach" : "change",
     path: i.result?.path ?? i.payload.path ?? null,
     state: i.state,
+    ...(i.refused ? { refused: i.refused } : {}),
     madeAt: i.madeAt,
     last: i.last ?? null,
     ...(rec ? { recording: rec } : {}),

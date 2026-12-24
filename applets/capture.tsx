@@ -11,7 +11,7 @@
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { app, Button, ChipGroup, Drawer, Empty, Field, Icon, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useQueued, useSaved, useSettings, useTranscripts, vault, vaults, when, Write, type Queued } from "parachute";
-import { DEFAULT_TX, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
+import { DEFAULT_TX, heldForSignIn, LiveRecording, OpenedRecording, queuedNotice, readTranscription, RECORDING_CSS, RecordingList, useRecorder, type TranscriptionInfo } from "./recordings";
 import {
   aOr, buildChoices, type CaptureMode, type Choices, computeModeSwap, DEFAULTS, explainChoices, folderOf, INBOX,
   ManageModesScreen, MODE_CSS, type ModeDraft, ModeEditorDrawer, modeFolderPrefix, modeHint, modeOfRecord, ModePicker, NAME, OFFERED,
@@ -483,7 +483,7 @@ export default function Capture() {
     setPicked(notAttached);
     // (the mode picked stays for the next capture, this sitting)
     if (made.waiting || attachWaiting) {
-      setJust({ r: made, mode, said: queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
+      setJust({ r: made, mode, said: queuedNotice(heldForSignIn(queued) ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
     } else {
       const withFiles = attached > 0 ? ` with ${attached === 1 ? "1 attachment" : `${attached} attachments`}` : "";
       const noteFailed = attachFailed > 0 ? ` (${attachFailed} failed to attach)` : "";
@@ -555,7 +555,7 @@ export default function Capture() {
       if (r.duration > 0 && typeof vault.queue === "function") {
         await vault.queue({ id: r.note.id, fields: { seconds: Math.round(r.duration) } }).catch(() => {});
       }
-      setJust({ r: r.note, mode: createdMode, said: queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
+      setJust({ r: r.note, mode: createdMode, said: queuedNotice(heldForSignIn(queued) ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]), waiting: true });
       return;
     }
 
@@ -581,7 +581,7 @@ export default function Capture() {
     }
     await ctx.keepSeconds(r.note.id, r.duration, ctx.here).catch(() => {});
     setJust({ r: finalRec, mode: landedMode, ...(r.note.waiting ? { recordingWaiting: true } : {}), said: r.note.waiting
-      ? `Saved to ${landedMode.name}. The recording is kept on this device and ${queued.some((q) => q.state === "needs-sign-in") ? "goes once you sign in again with write access." : "goes to your vault when it can be reached."}`
+      ? `Saved to ${landedMode.name}. The recording is kept on this device and ${heldForSignIn(queued) ? "goes once you sign in again with write access." : "goes to your vault when it can be reached."}`
       // (words promised only when they were asked for: not of a vault that said it can't transcribe)
       : `Saved ${long(r.duration)} of voice to ${landedMode.name}.${created?.asked ?? ctx.tx.ask ? " The words follow in a moment." : ""}` });
     await ctx.load().catch(() => {});
@@ -653,6 +653,7 @@ export default function Capture() {
   const waitingMeta = (q: Queued) => {
     const folder = q.path && q.path.includes("/") ? q.path.slice(0, q.path.lastIndexOf("/")) : "";
     const status = q.state === "sending" ? "Sending…"
+      : q.refused === "this-one" ? (q.last || "Couldn't be sent")
       : q.state === "needs-sign-in" ? "Sign in again to send"
       : q.state === "rejected" ? (q.last || "Couldn't be sent")
       : attachedRecords.has(q.record) ? "Audio waiting to send"
@@ -736,9 +737,9 @@ export default function Capture() {
               ? (justQueued.length ? queuedNotice(justQueued) : just.said)
               : just.recordingWaiting && justQueued.length
                 ? `Saved to ${just.mode.name}. The recording is kept on this device and ${
-                    justQueued.some((q) => q.state === "needs-sign-in")
+                    heldForSignIn(justQueued)
                       ? "goes once you sign in again with write access."
-                      : justQueued.some((q) => q.state === "rejected" || q.state === "conflict")
+                      : justQueued.some((q) => q.refused === "this-one" || q.state === "rejected" || q.state === "conflict")
                         ? "goes only once you choose what to do with it."
                         : "goes to your vault when it can be reached."
                   }`

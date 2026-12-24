@@ -19,6 +19,7 @@ recordings and the note editor move onto it next (Slice 2).
 | `payload` | path, body, types, tags, fields; a change's base (`updatedAt`, `bodyRev`) |
 | `blobs` | files staged beside it (25 MB in a browser, 200 MB on a device) |
 | `state` | `waiting`, `sending`, `needs-sign-in`, `conflict`, `rejected`, `done` |
+| `refused` | `needs-sign-in` for this item alone (a 403): it doesn't hold its vault. `read-only`: the sign-in may not write; `this-one`: something else, in the hub's words |
 | `tries`, `last`, `nextAttemptAt`, `doneAt` | how it went, in plain words |
 
 ## The store
@@ -48,7 +49,7 @@ Consecutive unsent changes to one record fold into one (the latest body on the e
 | change: body already landed (or among its versions) | done |
 | change: record gone (404) | saved as `<name> (recovered MM-DD HH-MM)` in its folder |
 | 401 | one refresh; refused again → the vault's items wait for sign-in (kept) |
-| 403 | waits for sign-in (only read is held); an applet no longer allowed there → that item parked |
+| 403 | that item alone waits for sign-in (`needs-sign-in`, `refused`), in the hub's words; what waits on it held; the rest go on. The sender's client never renews the sign-in on a 403 (`senderClientFor`, `src/vault/client.ts`): the new token would send it again. Sent again only when the sign-in is renewed (once for each new token) or the person taps Try again (offered where this device may write). A sign-in that only reads now gets one 403 for each write. An applet no longer allowed there → that item parked |
 | 400, 413, 422 | that item parked with the hub's words; what waits on it held; the rest go on |
 | 502, 503, 530 (the hub can't answer for now) | the vault waits as a whole, as for no answer (a 503's Retry-After kept where the answer carries it); any answer from its hub sends again at once; when the wait ends, items that didn't find it down go first; down again for the same item after its hub answered other calls since (or another item landed) → that item backs off alone (at least a 503's Retry-After), as any other 5xx, until it lands or the vault waits as a whole again |
 | any other 5xx | the item backs off; 8 tries over a day while others land, then parked |
@@ -74,7 +75,7 @@ with no base (written on the device's own create) is laid on the version that cr
 `src/shell/Outbox.tsx`. One quiet line above the bar (above any other line there) while anything waits ("2 waiting to send", "1 needs you"), counting
 what the person made (`userWaiting`): a file or a change waiting on its note's own create is folded into it, two changes to
 one note count once, and the app's own bookkeeping (follow-ups, `Parachute/` settings) isn't counted or listed; its
-sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; an offline copy with both to open, what a vault refused: Save as plain note,
+sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; one the vault refused alone: Try again too; an offline copy with both to open, what a vault refused: Save as plain note,
 Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign out of a vault, or of a whole Parachute, with
 unsent work, or an unsaved draft of it (the editor's, Capture's, or Vault's kept in another vault: `src/vault/drafts.ts`),
 asks first, naming each: Send now, Save as files, Sign out anyway, Cancel. Signing out clears every draft of the vault

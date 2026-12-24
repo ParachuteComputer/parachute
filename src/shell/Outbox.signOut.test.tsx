@@ -69,6 +69,15 @@ describe("signing out with work this device hasn't sent", () => {
     expect((await draftsFor("kitchen")).map((d) => d.words).sort()).toEqual(["Call the plumber", "Private: kitchen budget", "Secret recipe: two eggs", "edited words"]);
   });
 
+  it("a new note's words Vault moved out of a newer one's way (draft:<vault>:new:<n>) are named too, and go with the vault", async () => {
+    await saved().put(vaultApplet("letters"), { "draft:kitchen:new:1": "Moved: roof quote" });
+    render(<SignOut v={kitchen} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });
+    expect(screen.getByRole("dialog", { name: "Sign out of kitchen" }).textContent).toContain("A new note · “Moved: roof quote” · not saved");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out anyway" })); });
+    await vi.waitFor(async () => expect(await saved().read(vaultApplet("letters"))).toEqual({ "draft:letters:new": "Dear Sam" }));
+  });
+
   it("Sign out anyway: the vault goes, and with it what waited for it and every draft of it, wherever it was kept", async () => {
     render(<SignOut v={kitchen} />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });

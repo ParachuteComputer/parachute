@@ -4,10 +4,11 @@
 //   1. the answer to a create is lost (the hub made it, the line dropped): one record, never two
 //   2. a change meets a body changed on the hub since it was read: an offline copy beside it, theirs untouched
 //   3. the hub refuses one (422): it waits in Needs you while the rest are sent
-//   4. the hub refuses the sign-in mid-queue (401, and the refresh too): they wait for sign-in, kept; renewed, they go
+//   4. the hub itself refuses one for what the sign-in may do (403): that one waits, the rest go; Try again sends it
+//   5. the hub refuses the sign-in mid-queue (401, and the refresh too): they wait for sign-in, kept; renewed, they go
 // A test applet calls the kit as any applet would; the hub's answers are cut or replaced with page.route.
 import { expect, test, type Page, type Route } from "./test";
-import { api, hubState, record, VAULT } from "./hub";
+import { api, hubState, mintToken, record, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -173,6 +174,53 @@ test("a write the hub refuses (422) waits in Needs you while the rest are sent",
   await sheet.getByRole("button", { name: "Discard" }).click();
   await sheet.getByRole("button", { name: "Discard" }).click();
   await expect(sheet.getByText("Nothing waits: everything you wrote has reached your vaults.")).toBeVisible();
+});
+
+test("a write the hub itself doesn't allow (403) waits alone, never asked again by itself; Try again sends it once it is allowed", async ({ page }) => {
+  test.setTimeout(120_000);
+  const folder = `OutboxForbidden${Date.now().toString(36)}`;
+  const { f, queueNew } = await openProbe(page, folder);
+  // this one reaches the hub under a key that only reads: the 403 is the hub's own
+  const reads = mintToken(`vault:${VAULT}:read`);
+  let allowed = false, asked = 0;
+  const statuses: number[] = [];
+  await page.route("**/vault/**", async (route: Route) => {
+    const r = route.request();
+    if (!allowed && isCreate(r) && (r.postData() ?? "").includes("Not allowed yet.")) {
+      asked++;
+      const answer = await route.fetch({ headers: { ...r.headers(), authorization: `Bearer ${reads}` } });
+      statuses.push(answer.status());
+      await route.fulfill({ response: answer });
+      return;
+    }
+    await route.fallback();
+  });
+  await queueNew(`${folder}/Plan`, "Not allowed yet.");
+  await queueNew(`${folder}/Fine`, "This one.");
+  await expect(f.locator("#queued")).toHaveText("needs-sign-in,done", { timeout: 30_000 });
+  // what is written after it goes too, and it isn't asked again
+  await queueNew(`${folder}/Later`, "And this one.");
+  await expect(f.locator("#queued")).toHaveText("needs-sign-in,done,done", { timeout: 30_000 });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(3000);
+  expect({ asked, statuses }).toEqual({ asked: 1, statuses: [403] });
+  expect((await listed(`${folder}/`)).map((n) => n.content).sort()).toEqual(["And this one.", "This one."]);
+  await page.getByRole("button", { name: "1 needs you" }).click();
+  const sheet = page.getByRole("dialog", { name: "Waiting to send" });
+  await expect(sheet.getByText("This device may only read this vault now: sign in again with write to send it.")).toBeVisible();
+  for (const name of [`Sign in to ${VAULT}`, "Try again", "Save as file", "Discard"]) await expect(sheet.getByRole("button", { name })).toBeVisible();
+  await shot(page, "t679-15-not-allowed");
+  // still refused: it comes back, its words kept
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => asked).toBe(2);
+  await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
+  // allowed now
+  allowed = true;
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await expect(sheet.getByText("Nothing waits: everything you wrote has reached your vaults.")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "t679-16-sent");
+  expect((await listed(`${folder}/`)).map((n) => n.content).sort()).toEqual(["And this one.", "Not allowed yet.", "This one."]);
 });
 
 test("the hub refuses the sign-in mid-queue: kept, waiting for sign-in; renewed, they go", async ({ page }) => {

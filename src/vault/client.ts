@@ -162,10 +162,10 @@ const tellsAnswered = (key: string, f: typeof fetch): typeof fetch => async (inp
 /** The fetch every client of this vault sends on (the record door, a body's revision, the current token, the read
  *  copies told of a write): for a caller that reads the hub's answers itself (vault/outbox/hub.ts). */
 export const hubFetchFor = (rec: VaultRecord): typeof fetch => chainFor(rec);
-const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => shapedLive(new VaultClient({
+const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch, renews = true) => shapedLive(new VaultClient({
   vaultUrl: vaultUrlOf(rec),
   tokenProvider: () => findVault(rec.key)?.accessToken ?? rec.accessToken,
-  onAuthError: () => refreshOnce(rec.key),
+  ...(renews ? { onAuthError: () => refreshOnce(rec.key) } : {}),
   fetchImpl,
 }), vaultUrlOf(rec));
 
@@ -201,6 +201,16 @@ export function clientFor(rec: VaultRecord): VaultClient {
   if (hit) forgetWriters(rec.key);
   const client = makeClient(rec, chainFor(rec));
   clients.set(rec.key, { at, client });
+  return client;
+}
+
+/** The vault's client for the outbox's sender: as `clientFor`, but it never renews the sign-in itself. The sender does,
+ *  once, on a 401 (vault/outbox/flusher.ts). surface-client renews on a 403 too, and a new token sends again what was
+ *  refused: a refused file would go round without end. Made for each send, with the token of now: an upload goes with the
+ *  one its client last used, never asking for a newer. */
+export function senderClientFor(rec: VaultRecord): VaultClient {
+  const client = makeClient(rec, chainFor(rec), false);
+  client.setAccessToken(findVault(rec.key)?.accessToken ?? rec.accessToken);
   return client;
 }
 
@@ -257,9 +267,9 @@ export async function signInState(key: string): Promise<"alive" | "refused" | "u
 
 /** A note's kept versions, newest first, as the hub lists them (`/versions`): each the content before a write (its
  *  sha-256) and who made that write, when. null where it keeps none or can't say (an older hub, history off). */
-export async function versionsOf(rec: VaultRecord, id: string, limit = 50): Promise<{ content_hash: string | null; actor: string | null; via: string | null; superseded_at: string; version_ix: number | null }[] | null> {
+export async function versionsOf(rec: VaultRecord, id: string, limit = 50, client: VaultClient = clientFor(rec)): Promise<{ content_hash: string | null; actor: string | null; via: string | null; superseded_at: string; version_ix: number | null }[] | null> {
   // the client's own request: the vault's address, its token and a refresh on a 401, as every other call
-  const c = clientFor(rec) as unknown as { request<T>(path: string, init?: RequestInit): Promise<T> };
+  const c = client as unknown as { request<T>(path: string, init?: RequestInit): Promise<T> };
   try {
     const r = await c.request<{ versions?: unknown }>(`/api/notes/${encodeURIComponent(id)}/versions?limit=${limit}`);
     if (!r || !Array.isArray(r.versions)) return null;

@@ -247,6 +247,19 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     const signInBanner = await screen.findByRole("status");
     expect(signInBanner.textContent).toBe("Sign in again · Kept on this device. It goes once you sign in again with write access.");
     expect(signInBanner.textContent).not.toContain("when it can be reached");
+
+    // refused for a reason of its own, and edited again since: the later edit waits behind it, so its reason is said
+    await act(async () => {
+      await store.put({ ...store.get(wid)!, refused: "this-one", last: "Your vault didn't allow this one: tag." });
+      await store.put({ ...store.get(wid)!, id: ulid(), state: "waiting", refused: undefined, last: undefined });
+    });
+    expect((await screen.findByRole("status")).textContent).toBe("Needs you · Kept on this device. Your vault didn't allow this one: tag.");
+    // the note's own create refused, with nothing written since: said too
+    await act(async () => {
+      for (const i of store.all()) if (i.id !== wid) await store.drop(i.id);
+      await store.put({ ...store.get(wid)!, kind: "create", state: "rejected", refused: undefined, last: "Your vault refused it: no." });
+    });
+    expect((await screen.findByRole("status")).textContent).toBe("Needs you · Kept on this device. Your vault refused it: no.");
   });
 
   it("a new note queued offline says so until it leaves the outbox: discarded in the sheet, nothing is said of it any more", async () => {

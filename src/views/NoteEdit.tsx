@@ -20,7 +20,7 @@ import { fieldChanges, fieldInputs, fieldLabel, fieldProblem, isUploadField, typ
 import { bodyRev } from "../vault/bodyRev";
 import { queueWrite } from "../vault/outbox";
 import { deviceOutbox, inOrder } from "../vault/outbox/store";
-import { going, needsYou, unsent, type OutboxBlob, type OutboxItem } from "../vault/outbox/types";
+import { going, needsYou, unsent, wantsSignIn, type OutboxBlob, type OutboxItem } from "../vault/outbox/types";
 import { outboxHeader, useOutbox } from "../shell/Outbox";
 import { EDITOR_DRAFT_PREFIX, newDraftKey, newDraftKeys, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 import { bytesOf, strippedFile } from "../applet/stripExif";
@@ -311,7 +311,9 @@ export default function NoteEdit() {
 
   // queued outbox items for this note (waiting / needs-sign-in / rejected edit indicator & conflict copy notice)
   const pendingChange = !isNew && rec && id
-    ? [...outboxItems].reverse().find((i) => i.vault.key === rec.key && i.kind === "change" && i.record === id && unsent(i) && i.state !== "conflict") ?? null
+    // (one that needs the person first: what was written after it waits behind it)
+    ? ((mine) => { const last = mine.map((i) => i.kind).lastIndexOf("change"); return last < 0 ? mine.find((i) => i.kind === "create" && needsYou(i)) ?? null : mine.slice(0, last).find(needsYou) ?? mine[last]!; })(
+        outboxItems.filter((i) => i.vault.key === rec.key && i.record === id && unsent(i) && i.state !== "conflict"))
     : null;
   const queuedNewItem = isNew && queuedId
     ? outboxItems.find((i) => i.id === queuedId) ?? null
@@ -329,7 +331,7 @@ export default function NoteEdit() {
     : null;
   const queuedAttachments: Attachment[] = !isNew && rec && id
     ? outboxItems
-        .filter((i) => i.vault.key === rec.key && i.kind === "attach" && i.record === id && (going(i) || i.state === "needs-sign-in"))
+        .filter((i) => i.vault.key === rec.key && i.kind === "attach" && i.record === id && (going(i) || wantsSignIn(i)))
         .flatMap((i): Attachment[] => {
           const b = (i.blobs ?? []).find((x): x is Extract<OutboxBlob, { key: string }> => "key" in x);
           if (!b) return [];
@@ -824,12 +826,14 @@ export default function NoteEdit() {
           if (!active.length && !(queuedId && !queuedNewItem)) return null;
           const waiting = active.filter(going);
           const needs = active.filter(needsYou);
-          const lead = needs.some((i) => i.state === "needs-sign-in")
+          const lead = needs.some(wantsSignIn)
             ? "Sign in again"
             : needs.length
               ? "Needs you"
               : "Waiting to send";
-          return <p className="quiet small" role="status">{lead} · {outboxHeader(waiting, needs)}</p>;
+          // (refused for a reason of its own: said, as the choices are in the Waiting to send sheet)
+          const why = needs.find((i) => i.refused === "this-one" || i.state === "rejected")?.last;
+          return <p className="quiet small" role="status">{lead} · {why ? `Kept on this device. ${why}` : outboxHeader(waiting, needs)}</p>;
         })()}
         {restored && (
           <p className="quiet small" role="status">

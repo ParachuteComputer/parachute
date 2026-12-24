@@ -52,12 +52,14 @@ export const recordingPath = (r: { name: string; started: number }) => {
   return `${FOLDER}${when.path(new Date(r.started))}${words ? ` ${words}` : ""}`;
 };
 /** Truthful queued-item wording matching shell `outboxHeader` (T-700 R3 P2-4): never claims the vault is unreachable
- *  when an item is held for sign-in (401/403 read-only key) or needs the person's choice. */
-export function queuedNotice(items: readonly { state: string }[]): string {
-  const waiting = items.filter((i) => i.state === "waiting" || i.state === "sending");
+ *  when an item is held for a sign-in with write or needs the person's choice. */
+export function queuedNotice(items: readonly { state: string; refused?: string; record?: string }[]): string {
   const needs = items.filter((i) => i.state === "needs-sign-in" || i.state === "conflict" || i.state === "rejected");
-  const signIn = needs.some((i) => i.state === "needs-sign-in");
-  const choose = needs.some((i) => i.state !== "needs-sign-in");
+  // (one on the same note as one that needs the person waits with it)
+  const waiting = items.filter((i) => (i.state === "waiting" || i.state === "sending") && !(i.record && needs.some((n) => n.record === i.record && n.state !== "conflict")));
+  // (one the vault refused for its own reasons may need more than a sign-in: its own line says why)
+  const signIn = heldForSignIn(needs);
+  const choose = needs.some((i) => i.state !== "needs-sign-in" || i.refused === "this-one");
   if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
   const parts = [
     ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
@@ -68,6 +70,9 @@ export function queuedNotice(items: readonly { state: string }[]): string {
   return `Kept on this device. ${said[0]!.toUpperCase()}${said.slice(1)}.`;
 }
 
+/** Would a write queued now wait for a sign-in? (it ended, or it may only read; one refused for its own reasons, `this-one`, holds no other) */
+export const heldForSignIn = (queued: readonly { state: string; refused?: string }[]) => queued.some((q) => q.state === "needs-sign-in" && q.refused !== "this-one");
+
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null, queued?: Queued | null) => {
   if (r.state !== "done") return "Recording now";
@@ -75,6 +80,7 @@ export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | nul
   if (sending) return sending.parts > 1 && sending.sent > 0 ? `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}` : "Sending…";
   if (queued && queued.state !== "done") {
     if (queued.state === "sending") return "Sending…";
+    if (queued.refused === "this-one") return queued.last || "Couldn't be sent";
     if (queued.state === "needs-sign-in") return "Waiting for sign-in";
     if (queued.state === "rejected") return queued.last || "Couldn't be sent";
     return "Waiting to send";
@@ -192,7 +198,7 @@ export function useRecorder(queued: readonly Queued[] = [], tx: TranscriptionInf
     }
     const wantDiarize = hintFor(r);
     await vault.queueAttachRecording!(noteId, r.id, { transcribe: r.sent ? r.sent.transcribe : tx.ask, ...(wantDiarize !== undefined ? { diarize: wantDiarize } : {}), ...(after ? { after } : {}) });
-    toast(queuedNotice(queued.some((q) => q.state === "needs-sign-in") ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
+    toast(queuedNotice(heldForSignIn(queued) ? [{ state: "needs-sign-in" }] : [{ state: "waiting" }]));
   };
   const send = async (r: Kept, name: string) => {
     const named = name.trim();

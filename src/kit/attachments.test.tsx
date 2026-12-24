@@ -494,7 +494,7 @@ describe("Attachment kit parts & useAttachments", () => {
     const row = (id: string, state: string, name: string) => ({ id, record: "r1", kind: "attach", path: "Journal/Trip", state, madeAt: "2026-12-14T10:00:00Z", last: null,
       attachment: { name, type: "application/pdf", kind: "pdf" as const, size: 1024 } });
     (globalThis as unknown as { parachute: unknown }).parachute = {
-      vault: { attachments: vi.fn(async () => []), queued: vi.fn(async () => [row("01J00000000000000000000003", "needs-sign-in", "held.pdf"), row("01J00000000000000000000004", "rejected", "refused.pdf")]) },
+      vault: { attachments: vi.fn(async () => []), queued: vi.fn(async () => [row("01J00000000000000000000003", "needs-sign-in", "held.pdf"), row("01J00000000000000000000004", "rejected", "refused.pdf"), { ...row("01J00000000000000000000006", "needs-sign-in", "not-allowed.pdf"), refused: "this-one" }]) },
       onQueued: () => () => {},
     };
     render(<Attachments record="r1" />);
@@ -502,6 +502,7 @@ describe("Attachment kit parts & useAttachments", () => {
     expect(screen.getByText("Sign in again to send")).toBeTruthy();
     expect(screen.queryByText("Waiting to send")).toBeNull();
     expect(screen.queryByText("refused.pdf")).toBeNull();
+    expect(screen.queryByText("not-allowed.pdf")).toBeNull();
   });
 
   it("with a file waiting to send, a sent one still opens in the viewer, paging only through the sent files (T-684)", async () => {

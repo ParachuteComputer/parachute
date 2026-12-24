@@ -6,10 +6,12 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { Link } from "react-router";
 import { deviceOutbox } from "../vault/outbox/store";
 import { discard, discardVault, fileOf, outboxSender, saveAsPlainNote, unsentFor } from "../vault/outbox";
-import { going, needsYou, type OutboxItem } from "../vault/outbox/types";
+import { accountOf } from "../vault/outbox/hub";
+import { going, needsYou, wantsSignIn, type OutboxItem } from "../vault/outbox/types";
 import { isHousekeepingPath } from "../applet/tiers";
 import { findVault, listVaults, type VaultRecord } from "../vault/store";
 import { firstWords, folderOf, noteHref } from "../vault/notes";
+import { canWrite } from "../vault/writeAsk";
 import { askVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
 import { saveFileOut } from "./device";
@@ -102,10 +104,10 @@ export function OutboxLine({ stacked = false }: { stacked?: boolean }) {
 }
 
 /** The sheet's first line, true to what is in it (T-700 R2): what waits by itself goes when the vault can be reached;
- *  what a vault refused (a sign-in that reads only, or was refused: 401/403) goes only once the person signs in again
- *  with write, and what it refused for good, or that changed meanwhile, only once they say what to do. */
+ *  what waits for a sign-in that ended, or may only read, goes only once the person signs in again with write, and what
+ *  the vault refused for its own reasons, or that changed meanwhile, only once they say what to do. */
 export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly OutboxItem[]): string {
-  const signIn = needs.some((i) => i.state === "needs-sign-in"), choose = needs.some((i) => i.state !== "needs-sign-in");
+  const signIn = needs.some(wantsSignIn), choose = needs.some((i) => !wantsSignIn(i));
   if (!needs.length) return "Kept on this device. It goes to your vault when it can be reached.";
   const parts = [
     ...(waiting.length ? ["what waits goes when your vault can be reached"] : []),
@@ -116,10 +118,24 @@ export function outboxHeader(waiting: readonly OutboxItem[], needs: readonly Out
   return `Kept on this device. ${said[0]!.toUpperCase()}${said.slice(1)}.`;
 }
 
+/** The items held by one that needs the person (named in their `after`, or earlier on the same record, or held behind
+ *  such a one), as the sender holds them (flusher.ts free); `items` in order. */
+function heldBehind(items: readonly OutboxItem[]): Set<OutboxItem> {
+  const stuck = new Set<string>(), records = new Set<string>(), held = new Set<OutboxItem>();
+  for (const i of items) {
+    const at = `${i.vault.key}\u0000${i.record}`;
+    const behind = i.state === "waiting" && (records.has(at) || !!i.after?.some((a) => stuck.has(a)));
+    if (behind) held.add(i);
+    if (behind || (needsYou(i) && i.state !== "conflict")) { stuck.add(i.id); records.add(at); }
+  }
+  return held;
+}
+
 /** Waiting to send: what waits, what needs the person, what went this week. */
 export function OutboxSheet({ onClose }: { onClose: () => void }) {
   const items = useOutbox();
   const waiting = userWaiting(items), needs = items.filter(needsYou), sent = items.filter((i) => i.state === "done").reverse();
+  const held = heldBehind(items);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   useModalFocus(dialogRef, onClose);
@@ -128,7 +144,7 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
     <div className="sheet-scrim sheet-over-frames" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section ref={dialogRef} tabIndex={-1} className="sheet outbox-sheet" role="dialog" aria-modal="true" aria-label="Waiting to send">
         <h2>Waiting to send</h2>
-        <p className="quiet">{outboxHeader(waiting, needs)}</p>
+        <p className="quiet">{outboxHeader(waiting.filter((i) => !held.has(i)), needs)}</p>
         {needs.length > 0 && (
           <section aria-label="Needs you">
             <h3>Needs you</h3>
@@ -142,7 +158,7 @@ export function OutboxSheet({ onClose }: { onClose: () => void }) {
               {waiting.map((i) => (
                 <li key={i.id}>
                   <strong>{nameOf(i)}</strong>
-                  <span className="quiet"> · {whereOf(i)} · written {when.short(Date.parse(i.madeAt))}{i.last ? ` · ${i.last}` : ""}</span>
+                  <span className="quiet"> · {whereOf(i)} · written {when.short(Date.parse(i.madeAt))}{held.has(i) ? " · goes after one that needs you" : i.last ? ` · ${i.last}` : ""}</span>
                 </li>
               ))}
             </ul>
@@ -184,6 +200,9 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
       <p className="small">{item.last}</p>
       <div className="outbox-acts">
         {item.state === "needs-sign-in" && rec && <button type="button" className="quiet-button" onClick={signIn}>Sign in to {item.vault.name}</button>}
+        {/* (refused, not signed out: it may be allowed again under the same sign-in, if it was written under that one) */}
+        {item.state === "needs-sign-in" && item.refused && rec && canWrite(rec.key) && (!item.vault.account || !accountOf(rec) || accountOf(rec) === item.vault.account)
+          && <button type="button" className="quiet-button" onClick={() => void outboxSender().signedIn(item.vault.key, accountOf(rec))}>Try again</button>}
         {item.state === "conflict" && item.copy && rec && (
           <>
             <Link className="quiet-button" to={compareHref(item.vault.key, item.id)} onClick={onClose}>Compare</Link>
