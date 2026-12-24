@@ -376,7 +376,9 @@ async fn read_only_sign_in_then_restart_refresh_then_a_write_added_then_revoke()
 
     // nothing in the store reads as a token or a key
     let file = std::fs::read_to_string(t.dir.0.join("techne-oauth.json")).unwrap();
-    assert!(!file.contains("at-") && !file.contains("rt-") && !file.contains(ME), "sealed: {file}");
+    // (the tokens themselves: three letters like "at-" turn up in sealed text by chance)
+    let tokens: Vec<String> = { let m = t.m.lock().unwrap(); m.access.keys().chain(m.refresh.keys()).cloned().collect() };
+    assert!(!tokens.is_empty() && !tokens.iter().any(|x| file.contains(x.as_str())) && !file.contains(ME), "sealed: {file}");
 
     // the app restarts: a new instance over the same folder and device secret renews with the DPoP key it sealed
     drop(app);

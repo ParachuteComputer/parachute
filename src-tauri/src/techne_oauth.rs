@@ -38,7 +38,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::door::Refusal;
 use crate::program::{self, DpopKey, Program, CIRCLE_SPACE, WHO_AM_I};
-use crate::services::{origin_key, read_json, sha256_hex, write_json};
+use crate::services::{origin_key, sha256_hex};
 use crate::subjects::in_vault;
 
 /// Where Techne's page sends the person back: listed in Parachute's client metadata (both instances, read 12-22).
@@ -277,7 +277,9 @@ fn write_synced<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Res
     std::fs::create_dir_all(dir)?;
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     let written = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
+        // made new, never opened as it is there: what a crash left goes, and a link isn't followed to another file
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::File::options().write(true).create_new(true).open(&tmp)?;
         f.write_all(&serde_json::to_vec(value).map_err(std::io::Error::other)?)?;
         f.sync_all()?;
         drop(f);
@@ -328,6 +330,20 @@ impl Kept {
     }
 }
 
+/// A file of entries, one by one: one that isn't as written costs only itself, never the others' (other vaults' among
+/// them). True with them when something there couldn't be read as an entry (all of it, when it isn't JSON), which nobody
+/// can use and the next write leaves out. No file is no entries; one that can't be read is an error, never "nothing".
+fn entries<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> std::io::Result<(BTreeMap<String, T>, bool)> {
+    let raw = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((BTreeMap::new(), false)),
+        r => r?,
+    };
+    let Ok(all) = serde_json::from_slice::<BTreeMap<String, Value>>(&raw) else { return Ok((BTreeMap::new(), true)) };
+    let had = all.len();
+    let good: BTreeMap<String, T> = all.into_iter().filter_map(|(k, v)| Some((k, serde_json::from_value(v).ok()?))).collect();
+    let odd = good.len() < had;
+    Ok((good, odd))
+}
 /// Write a file of entries, or remove it with its last one: with no file, a sign-out has no key store to ask.
 fn write_or_remove<T: Serialize>(path: &std::path::Path, all: &BTreeMap<String, T>) -> std::io::Result<()> {
     if all.is_empty() { remove_file(path) } else { write_synced(path, all) }
@@ -351,10 +367,11 @@ fn forget_posts(dir: &std::path::Path, names: &[String], last_on_device: bool) -
     let done = if last_on_device {
         remove_file(&path)
     } else {
-        let mut all: BTreeMap<String, Vec<String>> = read_json(&path);
-        let had = all.len();
-        all.retain(|k, _| !names.contains(k));
-        if all.len() == had { Ok(()) } else { write_or_remove(&path, &all) }
+        entries::<Vec<String>>(&path).and_then(|(mut all, odd)| {
+            let had = all.len();
+            all.retain(|k, _| !names.contains(k));
+            if all.len() == had && !odd { Ok(()) } else { write_or_remove(&path, &all) }
+        })
     };
     done.map_err(|_| no("storage", "The list of its Techne posts couldn't be removed from this device."))
 }
@@ -511,7 +528,7 @@ impl TechneOauth {
 
     fn load(&self, slot: &str) -> Option<Kept> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        let all: BTreeMap<String, String> = read_json(&self.dir.join(STORE_FILE));
+        let (all, _) = entries::<String>(&self.dir.join(STORE_FILE)).ok()?;
         let plain = self.seal.open(slot, all.get(slot)?)?;
         serde_json::from_slice(&plain).ok()
     }
@@ -525,23 +542,23 @@ impl TechneOauth {
             return Ok(false);
         }
         let path = self.dir.join(STORE_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
-        all.insert(slot.to_string(), sealed);
-        write_synced(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be kept on this device."))?;
+        let kept = entries::<String>(&path).and_then(|(mut all, _)| {
+            all.insert(slot.to_string(), sealed);
+            write_synced(&path, &all)
+        });
+        kept.map_err(|_| no("storage", "The sign-in couldn't be kept on this device."))?;
         Ok(true)
     }
     fn remove(&self, slot: &str) -> Result<(), Refusal> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(STORE_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
-        if all.remove(slot).is_none() {
-            return Ok(());
-        }
-        write_or_remove(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be removed from this device."))
+        let removed = entries::<String>(&path).and_then(|(mut all, _)| if all.remove(slot).is_none() { Ok(()) } else { write_or_remove(&path, &all) });
+        removed.map_err(|_| no("storage", "The sign-in couldn't be removed from this device."))
     }
-    fn slots(&self) -> Vec<String> {
+    fn slots(&self) -> Result<Vec<String>, Refusal> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        read_json::<BTreeMap<String, String>>(&self.dir.join(STORE_FILE)).into_keys().collect()
+        let (all, _) = entries::<String>(&self.dir.join(STORE_FILE)).map_err(|_| no("storage", "The Techne sign-ins on this device couldn't be read. Try again."))?;
+        Ok(all.into_keys().collect())
     }
 
     fn posts_key(subject: &str, sub: &str) -> String {
@@ -549,7 +566,7 @@ impl TechneOauth {
     }
     fn posts_of(&self, subject: &str, sub: &str) -> Vec<String> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        read_json::<BTreeMap<String, Vec<String>>>(&self.dir.join(POSTS_FILE)).remove(&Self::posts_key(subject, sub)).unwrap_or_default()
+        entries::<Vec<String>>(&self.dir.join(POSTS_FILE)).ok().and_then(|(mut all, _)| all.remove(&Self::posts_key(subject, sub))).unwrap_or_default()
     }
     /// (nothing once its vault was signed out of since `epoch`, `Outs::of_vault`: a call on its way leaves no list behind.
     /// Techne's own sign-out keeps the lists, for when the applet signs in again)
@@ -559,7 +576,7 @@ impl TechneOauth {
             return;
         }
         let path = self.dir.join(POSTS_FILE);
-        let mut all: BTreeMap<String, Vec<String>> = read_json(&path);
+        let Ok((mut all, _)) = entries::<Vec<String>>(&path) else { return };
         let name = Self::posts_key(subject, sub);
         // noted for its vault's sign-out, which may come after the session that names it is gone
         crate::subjects::note(&self.dir.join(crate::saved::DIR), subject, None, Some(&name));
@@ -571,7 +588,7 @@ impl TechneOauth {
                 list.remove(0);
             }
         }
-        let _ = write_json(&path, &all);
+        let _ = write_synced(&path, &all);
     }
 
     // ── HTTP with DPoP ──
@@ -939,7 +956,7 @@ impl TechneOauth {
         self.outs.counts().techne += 1;
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let (mut n, mut failed, mut kept_here) = (0, 0, 0);
-        for slot in self.slots() {
+        for slot in self.slots()? {
             match self.revoke_slot(&slot).await {
                 Ok(r) if r.held => {
                     n += 1;
@@ -979,23 +996,20 @@ impl TechneOauth {
         self.outs.vault(vault, last_on_device);
         let path = self.dir.join(STORE_FILE);
         let mut gone: Vec<Kept> = Vec::new();
-        let sessions = match std::fs::read(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-            Ok(b) => {
-                let mut all: BTreeMap<String, String> = serde_json::from_slice(&b).unwrap_or_default();
-                let had = all.len();
-                all.retain(|slot, sealed| {
-                    let Some(k) = self.seal.open(slot, sealed).and_then(|p| serde_json::from_slice::<Kept>(&p).ok()) else { return false };
-                    let stays = !last_on_device && !in_vault(&k.subject, vault);
-                    if !stays {
-                        gone.push(k);
-                    }
-                    stays
-                });
-                if all.len() == had && had > 0 { Ok(()) } else { write_or_remove(&path, &all) }
-            }
-        };
+        let sessions = entries::<String>(&path).and_then(|(mut all, odd)| {
+            let had = all.len();
+            all.retain(|slot, sealed| {
+                let Some(k) = self.seal.open(slot, sealed).and_then(|p| serde_json::from_slice::<Kept>(&p).ok()) else { return false };
+                let stays = !last_on_device && !in_vault(&k.subject, vault);
+                if !stays {
+                    gone.push(k);
+                }
+                stays
+            });
+            if all.len() == had && !odd { Ok(()) } else { write_or_remove(&path, &all) }
+        });
+        // (the last vault's file goes even when it can't be read)
+        let sessions = if last_on_device { remove_file(&path) } else { sessions };
         let mut lists = posts.to_vec();
         lists.extend(gone.iter().map(|k| Self::posts_key(&k.subject, &k.sub)));
         let lists = forget_posts(&self.dir, &lists, last_on_device);
@@ -1102,7 +1116,7 @@ impl TechneOauthState {
         }
         // (the lists need no key, so they don't wait for it)
         let lists = forget_posts(dir, posts, last_on_device);
-        if !dir.join(STORE_FILE).exists() {
+        if matches!(dir.join(STORE_FILE).try_exists(), Ok(false)) {
             return lists;
         }
         match tokio::time::timeout(KEY_WAIT, self.get(app)).await.unwrap_or_else(|_| Err(no("storage", "The key store didn't answer, so the Techne sign-ins couldn't be removed."))) {
@@ -1179,6 +1193,7 @@ pub async fn techne_oauth_sign_out_all<R: tauri::Runtime>(app: tauri::AppHandle<
 mod tests {
     use super::*;
     use crate::key::store::{memory, Which};
+    use crate::services::{read_json, write_json};
     use serde_json::json;
     use tauri::Manager;
 
@@ -1295,6 +1310,81 @@ mod tests {
         app.forget("va", false).await.unwrap();
         app.forget("va", true).await.unwrap();
         assert_eq!(memory::get(app.id(), Which::TechneSeal), None);
+    }
+
+    /// Two vaults signed in with a list of posts each, `va` about to be signed out of.
+    async fn two_vaults(app: &Mock) -> (String, String) {
+        let t = app.techne().await;
+        let ((a, ka), (b, kb)) = (session("va\0applet", None), session("vb\0other", None));
+        assert!(t.put(&a, &ka, 0).unwrap() && t.put(&b, &kb, 0).unwrap());
+        t.keep_post("va\0applet", "did:plc:maya", "c/p1", true, 0);
+        t.keep_post("vb\0other", "did:plc:maya", "c/p2", true, 0);
+        (a, b)
+    }
+
+    /// A link left where a temporary file goes is never written through.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_at_the_temporary_files_name_is_not_followed() {
+        let app = Mock::new();
+        let (a, b) = two_vaults(&app).await;
+        let theirs = app.dir().join("theirs.txt");
+        std::fs::write(&theirs, b"not ours").unwrap();
+        let plant = || {
+            for f in [STORE_FILE, POSTS_FILE] {
+                let _ = std::os::unix::fs::symlink(&theirs, app.dir().join(f).with_extension(format!("tmp{}", std::process::id())));
+            }
+        };
+        plant();
+        app.forget("va", false).await.unwrap();
+        plant();
+        let t = app.techne().await;
+        t.keep_post("vb\0other", "did:plc:maya", "c/p3", true, 0);
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"not ours");
+        assert!(t.load(&a).is_none() && t.load(&b).is_some());
+        assert_eq!(t.posts_of("vb\0other", "did:plc:maya"), ["c/p2", "c/p3"]);
+        assert!(!app.dir().join(POSTS_FILE).is_symlink());
+    }
+
+    /// One value that isn't as written spoils neither file for the rest: another vault's sign-in and list go on, before
+    /// and after the sign-out, and what can't be read as anyone's goes with it.
+    #[tokio::test]
+    async fn an_odd_value_in_a_file_costs_no_other_vault_its_sign_in() {
+        let app = Mock::new();
+        let (a, b) = two_vaults(&app).await;
+        let (store, posts) = (app.dir().join(STORE_FILE), app.dir().join(POSTS_FILE));
+        for path in [&store, &posts] {
+            let mut all: BTreeMap<String, Value> = read_json(path);
+            all.insert("odd".into(), json!(5));
+            write_json(path, &all).unwrap();
+        }
+        let t = app.techne().await;
+        assert!(t.load(&b).is_some());
+        app.forget("va", false).await.unwrap();
+        assert!(t.load(&a).is_none() && t.load(&b).is_some());
+        assert_eq!(read_json::<BTreeMap<String, Value>>(&store).into_keys().collect::<Vec<_>>(), [b]);
+        assert_eq!(posts_in(&app.dir()), [TechneOauth::posts_key("vb\0other", "did:plc:maya")]);
+    }
+
+    /// A list file that can't be read is an error and stays noted, so clearing again finds the vault's; one that isn't
+    /// JSON any more can't be read by anyone, and goes.
+    #[tokio::test]
+    async fn a_post_file_that_cant_be_read_is_never_taken_for_empty() {
+        let app = Mock::new();
+        two_vaults(&app).await;
+        let (posts, aside) = (app.dir().join(POSTS_FILE), app.dir().join("aside"));
+        // (a folder there: reading it fails, whoever runs the test)
+        std::fs::rename(&posts, &aside).unwrap();
+        std::fs::create_dir(&posts).unwrap();
+        assert_eq!(app.forget("va", false).await.unwrap_err().code, "storage");
+        std::fs::remove_dir(&posts).unwrap();
+        std::fs::rename(&aside, &posts).unwrap();
+        app.forget("va", false).await.unwrap();
+        assert_eq!(posts_in(&app.dir()), [TechneOauth::posts_key("vb\0other", "did:plc:maya")]);
+
+        std::fs::write(&posts, b"{\"cut off").unwrap();
+        app.forget("va", false).await.unwrap();
+        assert!(!posts.exists());
     }
 
     /// A post list that couldn't be written stays noted, so clearing again finds it (its session is gone by then).

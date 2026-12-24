@@ -70,9 +70,9 @@ last vault there), revokes the sign-in token, and clears everything kept on this
 reads, offline-kept folders and files, unsent outbox items, drafts, applet grants and saved state, approved applet
 releases, and per-vault or per-hub preferences and registrations. If the vault's applets were signed in to Techne on
 Techne's own page, those sign-ins are deleted here first, and then Techne is asked to end them too. If Techne can't be
-reached within a few seconds they are still gone from this device, and you can end them on your Techne account page. If any part of that wipe fails, the app does not
-pretend it succeeded: it lists the vault in Settings › Vaults as "Signed out, not fully cleared" with a "Clear again"
-button.
+reached within a few seconds they are still gone from this device, and you can end them on your Techne account page.
+If any part of that wipe fails, the app does not pretend it succeeded: it lists the vault in Settings › Vaults as
+"Signed out, not fully cleared" with a "Clear again" button.
 
 Three things stay on this device after signing out of a vault:
 - **Long recordings** stay on this device by default so you don't lose them. Whenever recordings are kept for a vault
