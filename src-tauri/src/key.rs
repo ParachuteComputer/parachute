@@ -436,6 +436,29 @@ pub(crate) mod store {
         pub fn lose_writes(app: String) {
             LOSING.lock().unwrap().push(app);
         }
+        static REFUSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        static SLOW: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        /// From now on this app's store doesn't answer a read (a locked keyring); false: it does again.
+        pub fn refuse_reads(app: String, on: bool) {
+            let mut g = REFUSING.lock().unwrap();
+            g.retain(|a| *a != app);
+            if on {
+                g.push(app);
+            }
+        }
+        pub fn refuses(app: &str) -> bool {
+            REFUSING.lock().unwrap().iter().any(|a| a == app)
+        }
+        /// From now on this app's saves take a while (300 ms).
+        pub fn slow_writes(app: String) {
+            SLOW.lock().unwrap().push(app);
+        }
+        pub async fn wait(app: &str) {
+            let slow = SLOW.lock().unwrap().iter().any(|a| a == app);
+            if slow {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+        }
         pub fn id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> String {
             app.config().identifier.clone()
         }
@@ -471,7 +494,11 @@ pub(crate) mod store {
 
     pub async fn load_which<R: Runtime>(_app: &AppHandle<R>, which: Which) -> Result<Stored, String> {
         #[cfg(test)]
-        return Ok(memory::get(memory::id(_app), which).map_or(Stored::Nothing, |s| Stored::Secret(Zeroizing::new(s))));
+        return if memory::refuses(&memory::id(_app)) {
+            Err("The key store couldn't be read.".into())
+        } else {
+            Ok(memory::get(memory::id(_app), which).map_or(Stored::Nothing, |s| Stored::Secret(Zeroizing::new(s))))
+        };
         #[cfg(all(not(test), target_os = "android"))]
         {
             #[derive(serde::Deserialize)]
@@ -499,6 +526,7 @@ pub(crate) mod store {
     pub async fn save_which<R: Runtime>(_app: &AppHandle<R>, which: Which, nsec: &Zeroizing<String>) -> Result<(), String> {
         #[cfg(test)]
         return {
+            memory::wait(&memory::id(_app)).await;
             memory::put(memory::id(_app), which, Some(nsec));
             Ok(())
         };

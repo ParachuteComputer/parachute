@@ -1,7 +1,8 @@
 //! Device wipe in the native shell (T-751 Step 2): signing out of a vault, `forget_hub` drops its applets' sealed
 //! service tokens, service logs, Techne post lists and `saved/` entries (those the web side names, and every one noted
-//! for the vault on this device: subjects.rs); when it was the last vault on its hub (`whole_hub`), it also
-//! clears that hub from `signed-in-hubs.json`, `push-registered.json`, `push-doors.json` and `outbox/`.
+//! for the vault on this device: subjects.rs), and ends their sign-ins on Techne's page (techne_oauth.rs); when it was
+//! the last vault on its hub (`whole_hub`), it also clears that hub from `signed-in-hubs.json`, `push-registered.json`,
+//! `push-doors.json` and `outbox/`.
 //!
 //! The person's signing key in the keyring is never touched here: it belongs to the person, not to any vault or hub.
 
@@ -108,9 +109,14 @@ pub async fn forget_hub<R: Runtime>(
     if whole_hub {
         crate::notify::drop_state_for_hub(&notify, &signals, &senders, &url);
     }
+    // its applets' sign-ins on Techne's page, before the notes that name their post lists go (techne_oauth.rs)
+    let techne = match vault.as_deref() {
+        Some(v) => app.state::<crate::techne_oauth::TechneOauthState>().sign_out_vault(&app, &dir, v, last_on_device.unwrap_or(false)).await,
+        None => Ok(()),
+    };
     let subjects = subjects.unwrap_or_default();
     let tokens = tokens.unwrap_or_default();
-    forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub)
+    forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub).and(techne)
 }
 
 #[cfg(test)]

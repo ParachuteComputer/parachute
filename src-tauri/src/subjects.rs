@@ -34,7 +34,7 @@ pub struct Held {
     /// sealed service token slots in `service-tokens.json`
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub slots: BTreeSet<String>,
-    /// file names in `techne-posts/`
+    /// file names in `techne-posts/`, and names of lists in `techne-oauth-posts.json` (techne_oauth.rs)
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub posts: BTreeSet<String>,
 }
@@ -83,12 +83,16 @@ fn unsee() {
     *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Is `subject` (either way it is written) one of the vault's own applets?
+pub fn in_vault(subject: &str, vault: &str) -> bool {
+    subject.strip_prefix(vault).is_some_and(|r| r.starts_with('\0') || r.starts_with(" | ")) && !DEVICE_SUBJECTS.contains(&subject)
+}
+
 /// Every subject noted for the vault `vault` (its key), with what it holds.
 pub fn of_vault(saved: &Path, vault: &str) -> Vec<(String, Held)> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (raw, shown) = (format!("{vault}\0"), format!("{vault} | "));
     let all: BTreeMap<String, Held> = crate::services::read_json(&saved.join(FILE));
-    all.into_iter().filter(|(s, _)| (s.starts_with(&raw) || s.starts_with(&shown)) && !DEVICE_SUBJECTS.contains(&s.as_str())).collect()
+    all.into_iter().filter(|(s, _)| in_vault(s, vault)).collect()
 }
 
 /// Forget the notes of `subjects` (once their files are gone).

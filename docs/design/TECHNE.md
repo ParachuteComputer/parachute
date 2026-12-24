@@ -75,6 +75,11 @@ Nostr key is needed on the device (`key/needsKey.ts` no longer counts Techne).
   refuses (reused, ended) clears the slot and the applet asks to sign in again; it is never tried twice.
 - **Sign out** (Settings → Techne, *Sign out of Techne here*): deleted here first, then Techne asked to revoke. If
   Techne doesn't confirm, Settings says so with a link to the account page.
+- **Signing out of a vault** does the same for that vault's applets (`sign_out_vault`, from `forget_hub`): each session
+  is matched by the applet named inside its seal; Techne is waited for 5 seconds in all. The vault's sign-ins still in
+  the browser are dropped, another vault's go on. With the last vault on the device both files go. If the key store
+  can't be read, the vault is listed with **Clear again**. Turning one applet's Techne off doesn't end its session yet
+  (`techne_oauth_revoke` has no caller).
 - **Where the return can't land.** A Linux AppImage registers no link scheme: Sign in says so before any browser opens
   (*Install Parachute's .deb package, or use your key instead*). A browser tab has no native side and reaches no Techne,
   as before. The .deb, Android, iPhone and the Mac register `computer.parachute` (tauri.conf.json).
