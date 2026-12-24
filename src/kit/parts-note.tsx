@@ -64,14 +64,14 @@ async function copyText(text: string): Promise<boolean> {
 function linksIn(body: string): { wikis: string[]; shorts: string[] } {
   const wikis = new Set<string>(), shorts = new Set<string>();
   eachProse(body, (text) => {
-    for (const m of text.matchAll(/\[\[([^\]\n]{1,512})\]\]/g)) { const t = wikiTarget(m[1]); if (t) wikis.add(t); }
+    for (const m of text.matchAll(/\[\[([^\]\n]{1,512})\]\]/g)) { const t = wikiTarget(m[1].replace(/&amp;/g, "&")); if (t) wikis.add(t); }
     for (const f of findNoteRefs(text)) if (f.ref.kind === "short") shorts.add(f.raw);
     return text;
   });
   return { wikis: [...wikis], shorts: [...shorts] };
 }
 /** The note's text with `f` applied to its prose: not fenced code (top-level or indented inside lists), not inline code. */
-function eachProse(body: string, f: (text: string) => string): string {
+function eachProse(body: string, f: (text: string) => string, skip?: (line: string) => boolean): string {
   let fence: string | null = null;
   // in a list: an indented line is the item's own words (a nested item, a second paragraph), not code
   let inList = false;
@@ -82,11 +82,24 @@ function eachProse(body: string, f: (text: string) => string): string {
     if (m) { fence = m[1]; return line; }
     if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) inList = true;
     else if (/^\S/.test(line)) inList = false;
+    if (skip?.(line)) return line;
     // an indented code line (outside a list) stays as written too
     if (!inList && /^(?: {4}|\t)/.test(line)) return line;
     // inline code spans stay as written
     return line.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 ? part : f(part))).join("");
   }).join("\n");
+}
+
+/** Says which lines are in an HTML block (a callout another editor kept as one), up to its blank line: Markdown put there
+ *  would show as its marks. One in a list item ends with the item. */
+function htmlBlock(): (line: string) => boolean {
+  let on = false, item = false;
+  return (line) => {
+    if (on && (line.trim() === "" || (item && /^\S|^\s*(?:[-*+]|\d+[.)])\s/.test(line)))) on = false;
+    if (on) return true;
+    item = /^\s*(?:[-*+]|\d+[.)])\s/.test(line);
+    return (on = /^\s*(?:(?:[-*+]|\d+[.)]|>)\s*)*<div\b/i.test(line));
+  };
 }
 
 type Files = {
@@ -155,7 +168,7 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
         at = f.end;
       }
       return out + text.slice(at);
-    })
+    }, htmlBlock())
     : body), [body, leads.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   // (which wikilinks the applet says lead somewhere: drawn again when that changes, its links read after its words)
   const known = onLink && linkExists ? found.wikis.map((t) => (linkExists(t) ? "1" : "0")).join("") : "";
