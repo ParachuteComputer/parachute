@@ -61,48 +61,58 @@ async function copyText(text: string): Promise<boolean> {
   return false;
 }
 
-/** The `[[targets]]` and `<vault>:<ULID>`s in a note's text, outside code. */
+/** The `[[targets]]` and `<vault>:<ULID>`s in a note's text, outside code. A target is said as the renderers read it: its
+ *  entities (`&#38;`) and, in Markdown, its escapes (`\_`) read, before a `#` is taken for a heading. */
 function linksIn(body: string): { wikis: string[]; shorts: string[] } {
   const wikis = new Set<string>(), shorts = new Set<string>();
+  const named = (text: string) => { for (const m of decodeText(text).matchAll(/\[\[([^\]\n]{1,512})\]\]/g)) { const t = wikiTarget(m[1]); if (t) wikis.add(t); } };
   eachProse(body, (text) => {
-    // (by the name as drawn: its entities read, `&#38;` too, before a `#` is taken for a heading)
-    for (const m of decodeText(text).matchAll(/\[\[([^\]\n]{1,512})\]\]/g)) { const t = wikiTarget(m[1]); if (t) wikis.add(t); }
+    named(text.replace(/\\([!-/:-@[-`{-~])/g, "$1"));
     for (const f of findNoteRefs(text)) if (f.ref.kind === "short") shorts.add(f.raw);
     return text;
-  });
+  }, named);
   return { wikis: [...wikis], shorts: [...shorts] };
 }
-/** The note's text with `f` applied to its prose: not fenced code (top-level or indented inside lists), not inline code. */
-function eachProse(body: string, f: (text: string) => string, skip?: (line: string) => boolean): string {
+/** The note's text with `f` applied to its prose: not fenced code (top-level or indented inside lists), not inline code,
+ *  not an HTML block (a callout another editor kept as one), where Markdown would show as its marks: `html` is told those
+ *  lines, whole. */
+function eachProse(body: string, f: (text: string) => string, html?: (line: string) => void): string {
   let fence: string | null = null;
   // in a list: an indented line is the item's own words (a nested item, a second paragraph), not code
   let inList = false;
+  const inHtml = htmlBlock();
   return body.split("\n").map((line) => {
+    const block = !fence && inHtml(line);
     // a fence: up to three spaces in, or any in a list (a fence under a list item, ```` ```bash ```` indented to it)
-    const m = (inList ? /^\s*(```+|~~~+)/ : /^\s{0,3}(```+|~~~+)/).exec(line);
+    const m = block ? null : (inList ? /^\s*(```+|~~~+)/ : /^\s{0,3}(```+|~~~+)/).exec(line);
     if (fence) { if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null; return line; }
     if (m) { fence = m[1]; return line; }
     if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) inList = true;
     else if (/^\S/.test(line)) inList = false;
-    if (skip?.(line)) return line;
+    if (block) { html?.(line); return line; }
     // an indented code line (outside a list) stays as written too
     if (!inList && /^(?: {4}|\t)/.test(line)) return line;
     // inline code spans stay as written
     return line.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 ? part : f(part))).join("");
   }).join("\n");
 }
-
-/** Says which lines are in an HTML block (a callout another editor kept as one), up to its blank line: Markdown put there
- *  would show as its marks. One in a list item or a quote ends with it. */
+/** Says, line after line, which are in an HTML block: from a `<div` up to a blank line, or to the end of the list item or
+ *  quote it is in. */
 function htmlBlock(): (line: string) => boolean {
-  const ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
-  let on = false, item = false, quoted = false;
+  // the list items open here, by the column each one's words start at; and the one the block is in (0: none)
+  let items: number[] = [], within = 0, on = false, quoted = false;
   return (raw) => {
-    const quote = /^\s*>/.test(raw), line = raw.replace(/^(?:\s*>)+ ?/, "");
-    if (on && line.trim() !== "" && quote === quoted && !(item && (/^\S/.test(line) || ITEM.test(line)))) return true;
+    const quote = /^\s*>/.test(raw), line = raw.replace(/^(?:\s*>)+ ?/, "").replace(/\t/g, "    ");
+    if (quote !== quoted) { items = []; on = false; }
     quoted = quote;
-    item = ITEM.test(line);
-    return (on = /^\s*(?:(?:[-*+]|\d+[.)]|>)\s*)*<div\b/i.test(line));
+    if (line.trim() === "") return (on = false);
+    let at = line.search(/\S/);
+    if (on && at >= within) return true;
+    items = items.filter((c) => c <= at);
+    for (let m; (m = /^(?:[-*+]|\d{1,9}[.)]) +(?=\S)|^> ?/.exec(line.slice(at))); ) { at += m[0].length; if (m[0][0] !== ">") items.push(at); }
+    within = items[items.length - 1] ?? 0;
+    // (four in from there is code)
+    return (on = at - within < 4 && /^<div\b/i.test(line.slice(at)));
   };
 }
 
@@ -172,7 +182,7 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
         at = f.end;
       }
       return out + text.slice(at);
-    }, htmlBlock())
+    })
     : body), [body, leads.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   // (which wikilinks the applet says lead somewhere: drawn again when that changes, its links read after its words)
   const known = onLink && linkExists ? found.wikis.map((t) => (linkExists(t) ? "1" : "0")).join("") : "";

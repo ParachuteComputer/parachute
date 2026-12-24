@@ -28,10 +28,10 @@ function inner(src) {
   const root = { tag: '', children: [] }, stack = [root], re = new RegExp('<(/?)([a-z][a-z0-9]*)' + ATTRS + '/?>', 'gi');
   const say = (raw) => {
     const top = stack[stack.length - 1], kids = top.children;
-    const text = decodeText(stack.some((n) => n.tag === 'code') ? raw : raw.replace(/\s+/g, ' '));
+    const text = decodeText(stack.some((n) => n.tag === 'code') ? raw : raw.replace(/[ \t\r\n\f]+/g, ' '));
     // the space between two blocks is none of the words (between two words' marks it is)
     const prev = kids[kids.length - 1], apart = !prev || /^(p|ul|ol)$/.test(prev.tag);
-    if (!text || (/^\s*$/.test(text) && (/^(ul|ol)$/.test(top.tag) || (!top.tag && apart)))) return;
+    if (!text || (/^[ \t\r\n\f]*$/.test(text) && (/^(ul|ol)$/.test(top.tag) || (!top.tag && apart)))) return;
     if (typeof kids[kids.length - 1] === 'string') kids[kids.length - 1] += text; else kids.push(text);
   };
   let at = 0, m;

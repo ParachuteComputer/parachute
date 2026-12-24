@@ -91,6 +91,12 @@ describe.each(VIEWS)("a page from another editor, drawn by %s", (_name, more, ro
       cleanup();
     }
   });
+  it("a line break in code stays one, and a space that holds words together stays", () => {
+    const { el } = callout(box("<p>10\u00a0kg <code>npm ci<br>npm [[test]]</code></p>"));
+    expect(el!.querySelectorAll("code br")).toHaveLength(1);
+    expect(el!.querySelector("code")!.textContent).toBe("npm cinpm [[test]]");
+    expect(el!.querySelector("p")!.textContent).toContain("10\u00a0kg");
+  });
   it("a link inside a link is no page an editor writes: text, whole", () => {
     const html = box(`<p><a href="https://example.org/a">x <a href="https://example.org/b">y</a></a></p>`);
     const { container, el } = callout(html);
@@ -167,4 +173,47 @@ it.each([["&amp;", 1], ["&#38;", 2], ["&#x26;", 3], ["&", 4]] as const)("a note 
     await waitFor(() => expect([...container.querySelectorAll(".wikilink-unresolved")].map((e) => e.textContent)).toEqual([name, name]));
     expect(asked).toEqual([`[[${name}]]`]);
   } finally { delete (globalThis as unknown as { parachute?: unknown }).parachute; }
+});
+
+it("a wikilink in a link the rich view doesn't follow still opens its note", () => {
+  const onLink = vi.fn();
+  const { container } = render(<Note body={"# A\n\nLead.\n\n[see [[Peas]]](http://example.org/)\n\n- [ ] Dig"} onLink={onLink} />);
+  fireEvent.click(container.querySelector(".rn-link-off .rn-wikilink")!);
+  expect(onLink.mock.calls).toEqual([["Peas"]]);
+});
+
+describe("what a note's text asks the shell about is what it draws", () => {
+  const withShell = async (answer: "note" | null, f: (asked: string[]) => Promise<void>) => {
+    const asked: string[] = [];
+    (globalThis as unknown as { parachute?: unknown }).parachute = { app: { links: async (ls: string[]) => { asked.push(...ls); return ls.map(() => answer); } } };
+    try { await f(asked); } finally { delete (globalThis as unknown as { parachute?: unknown }).parachute; }
+  };
+  it.each([
+    ["on an indented line of a callout", `<div data-type="callout">\n    <p>See [[None 1]]</p>\n</div>`, "None 1"],
+    ["between backticks in a callout, which are only words there", box("<p>`[[None 2]]`</p>"), "None 2"],
+    ["with an escaped mark, in the prose", "[[None\\_3]]", "None_3"],
+  ])("a missing note named %s is drawn as missing", (_what, body, name) => withShell(null, async (asked) => {
+    const { container } = render(<Note body={body} />);
+    await waitFor(() => expect(container.querySelector(".wikilink-unresolved")?.textContent).toBe(name));
+    expect(asked).toEqual([`[[${name}]]`]);
+  }));
+
+  const C = `<div data-type="callout"><p>x</p></div>`;
+  it.each([
+    ["the item after a callout in an item's second paragraph", `- Intro\n\n  ${C}\n- Then REF`],
+    ["the outer item's words after a callout in a nested one", `- Intro\n  - ${C}\n\n  Then REF`],
+    ["an outer item right after a nested one's callout", `1. Intro\n   - ${C}\n2. Then REF`],
+    ["the prose right after a list that ends in a callout", `- ${C}\nThen REF`],
+  ])("a note reference is a link in %s", (_what, body) => withShell("note", async () => {
+    const ref = "garden:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const { container } = render(<Note body={`Lead ${ref}\n\n${body.replace("REF", ref)}`} />);
+    await waitFor(() => expect(container.querySelector("p > a")).not.toBeNull());
+    expect([...container.querySelectorAll("a[href]")].map((a) => a.textContent)).toEqual([ref, ref]);
+  }));
+  it("a list line inside a callout is still the callout's", () => withShell("note", async () => {
+    const ref = "garden:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const { container } = render(<Note body={`Lead ${ref}\n\n<div data-type="callout"><p>a\n- ${ref}</p></div>`} />);
+    await waitFor(() => expect(container.querySelector("p > a")).not.toBeNull());
+    expect(container.querySelector(".sr-callout-body")!.textContent).toContain(`- ${ref}`);
+  }));
 });

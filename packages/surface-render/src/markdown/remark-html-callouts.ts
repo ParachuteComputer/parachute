@@ -1,3 +1,4 @@
+import type { ElementContent } from "hast";
 import type { Html, Root, RootContent } from "mdast";
 import type { Plugin } from "unified";
 import { type CalloutNode, htmlCallouts } from "../rich/kit/callout.js";
@@ -10,12 +11,15 @@ const as = (hName: string, children: Out[], props: { className?: string; start?:
 function drawn(n: CalloutNode): Out {
   if (typeof n === "string") return { type: "text", value: n };
   if (n.tag === "br") return { type: "break" };
-  if (n.tag === "code") return { type: "inlineCode", value: words(n) };
+  // (inline code, so no later plugin reads its words; its line breaks kept)
+  if (n.tag === "code") return { type: "inlineCode", value: words(n), data: { hChildren: lines(n) } } as Out;
   const children = n.children.map(drawn);
   // MarkdownView's own link rule (isSafeHref) decides on the href, as on any link's
   if (n.tag === "a") return { type: "link", url: n.href ?? "", children } as unknown as Out;
   return as(n.tag === "s" ? "del" : n.tag, children, n.start == null ? {} : { start: n.start });
 }
+const lines = (n: CalloutNode): ElementContent[] =>
+  typeof n === "string" ? [{ type: "text", value: n }] : n.tag === "br" ? [{ type: "element", tagName: "br", properties: {}, children: [] }] : n.children.flatMap(lines);
 const words = (n: CalloutNode): string => (typeof n === "string" ? n : n.tag === "br" ? "\n" : n.children.map(words).join(""));
 
 /**
