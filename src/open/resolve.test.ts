@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candidates, resolve, type Status } from "./resolve";
+import { candidates, resolve, typesChosen, VAULT, type Status } from "./resolve";
 import type { AppletEntry } from "../applet/discovery";
 import { parseManifest } from "../applet/manifest";
 import { RECIPES } from "../applet/fixtures";
@@ -67,6 +67,14 @@ describe("resolve", () => {
       expect(of({ P: "ok", C: "ok" }, { person: "P", contact: "C" })).toMatchObject(opens("C", "default"));
       expect(of({ P: "ok", C: "ok" }, { person: "P", contact: "vault" })).toEqual({ kind: "vault", line: null, by: "default" });
       expect(of({ P: "ok", C: "ok" }, { person: "P" })).toMatchObject(opens("P", "default"));
+    });
+    it("Always for the parent's applet holds over a choice made before for the closer type", () => {
+      const cands = candidates(mira, [P, C], st({ P: "ok", C: "ok" })), p = cands.find((c) => c.entry.noteId === "P")!, c = cands.find((x) => x.entry.noteId === "C")!;
+      const after = (choice: string, picked: typeof p | null) => resolve(cands, { person: "P", contact: "C", ...Object.fromEntries(typesChosen(cands, picked).map((t) => [t, choice])) });
+      expect(after("P", p)).toMatchObject(opens("P", "default"));
+      expect(after(VAULT, null)).toMatchObject({ kind: "vault", by: "default" });
+      // the closer one's says nothing of every other person
+      expect(typesChosen(cands, c)).toEqual(["contact"]);
     });
     it("none allowed: the line names the closer one first", () => expect(of({})).toMatchObject({ kind: "vault", line: { candidate: { entry: { noteId: "C" } }, others: [{ entry: { noteId: "P" } }] } }));
   });

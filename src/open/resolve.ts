@@ -48,6 +48,11 @@ export function candidates<T extends AppletLike>(note: NoteLike, applets: readon
 /** The ones whose claimed type is closest to the note's own. */
 const closest = (cs: readonly Candidate[]) => cs.filter((c) => c.up === Math.min(...cs.map((x) => x.up)));
 
+/** The types a choice made with "Always" is kept for: the picked applet's, and any closer one the note is claimed by (whose
+ *  own choice would win over it); the vault view's, all of them. */
+export const typesChosen = (cands: readonly Candidate[], picked: Candidate | null): string[] =>
+  [...new Set(cands.filter((c) => !picked || c === picked || c.up < picked.up).map((c) => c.claim.type))];
+
 export function resolve(cands: readonly Candidate[], defaults: Record<string, Choice>): Decision {
   // 1. a default for a type this note is claimed by. Two of its types whose defaults name different places: ask, so
   //    neither type's choice wins by the order the applets happen to be in

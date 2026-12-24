@@ -13,6 +13,8 @@ describe("ancestorsOf", () => {
     expect(ancestorsOf(["person", "figure"], parents({ figure: ["person"] }))).toEqual([]);
     expect(ancestorsOf(["figure"], parents({ figure: ["person", "work"], work: ["person", "thing"] }))).toEqual([["person", "work"], ["thing"]]);
     expect(ancestorsOf(["unknown"], parents({}))).toEqual([]);
+    // a contact/work is a contact (opens.ts hasType), so it is what a contact is
+    expect(ancestorsOf(["contact/work/old"], parents({ contact: ["person"] }))).toEqual([["person"]]);
   });
   it("ends on a cycle", () => {
     expect(ancestorsOf(["a"], parents({ a: ["b"], b: ["a"] }))).toEqual([["b"]]);
@@ -62,6 +64,19 @@ describe("one record's read", () => {
       expect(n.path).toBe("People/Mira");
       expect(n).not.toHaveProperty("type_ancestors");
     }
+  });
+  it("types that fail, or are slow to come, don't hold up each read", async () => {
+    let f = hub(["contact"], () => json(403, {}));
+    await read(f); await read(f);
+    expect(asks()).toBe(1);
+    forgetDoors(); seen = [];
+    let answer!: (r: Response) => void;
+    f = hub(["contact"], () => new Promise<Response>((res) => { answer = res; }));
+    const from = Date.now();
+    expect(await read(f)).not.toHaveProperty("type_ancestors");
+    expect(Date.now() - from).toBeLessThan(1400); // a tap's read gives up at 1.5 s (shell/appDeps.ts)
+    answer(json(200, TREE));
+    await vi.waitFor(async () => expect((await read(f)).type_ancestors).toEqual([["person"]]));
   });
   it("a type changed through the app is read again at once; one changed elsewhere, behind a read a minute on", async () => {
     let tree = [{ name: "contact", parent_names: [] as string[] }];

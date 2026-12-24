@@ -3,23 +3,26 @@
 // `type_ancestors`: the parents first, then theirs, each once, at its nearest. An applet that opens `person` then claims
 // a `contact` wherever a note is judged (applet/opens.ts claimOf), also in the frame and from a copy kept of the read.
 //
-// The vault's types are asked at the first read of a record of a person's own type, a few seconds at most, and kept for
-// the session: asked again at once when the app changes one, and behind a read once they are a minute old. When they
-// can't be read the record comes without `type_ancestors`, and is claimed by its own types alone.
+// The vault's types are asked at the first read of a record of a person's own type, which waits a second for them at
+// most, and kept for the session: asked again at once when the app changes one, and behind a read once they are a minute
+// old (ten seconds, when they couldn't be read). Until they are known a record comes without `type_ancestors`, and is
+// claimed by its own types alone.
 
 import { isBuiltinType } from "./builtins";
 import { registerVaultForgetter } from "./forget";
 
 type Parents = ReadonlyMap<string, readonly string[]>;
-const WAIT_MS = 4000, FOR_MS = 60_000;
-const kept = new Map<string, { parents: Parents; at: number }>();
-const asking = new Map<string, Promise<Parents | null>>();
+const ASK_MS = 10_000, WAIT_MS = 1000, FOR_MS = 60_000, FAILED_FOR_MS = 10_000;
+const kept = new Map<string, { parents: Parents; until: number }>();
+const asking = new Map<string, Promise<Parents>>();
 
+/** A type and the ones its name is under: a `contact/work` is a `contact` (opens.ts hasType), and what a contact is. */
+const named = (t: string) => t.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
 /** What `types` are beneath, by how far up: never one of `types` itself, each name once (so a cycle ends). */
 export function ancestorsOf(types: readonly string[], parents: Parents): string[][] {
   const seen = new Set(types), out: string[][] = [];
   for (let at: readonly string[] = types; ;) {
-    const up = [...new Set(at.flatMap((t) => parents.get(t) ?? []))].filter((t) => !seen.has(t));
+    const up = [...new Set(at.flatMap(named).flatMap((t) => parents.get(t) ?? []))].filter((t) => !seen.has(t));
     if (!up.length) return out;
     up.forEach((t) => seen.add(t));
     out.push(up);
@@ -27,27 +30,33 @@ export function ancestorsOf(types: readonly string[], parents: Parents): string[
   }
 }
 
-function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Parents | null> {
+async function readParents(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Parents | null> {
+  try {
+    const r = await f(`${vaultApi}/types?include_schema=true`, { headers: auth ? { authorization: auth } : {}, signal: AbortSignal.timeout(ASK_MS) });
+    const rows = r.ok ? await r.json() as unknown : null;
+    if (!Array.isArray(rows)) return null;
+    const parents = new Map<string, string[]>();
+    for (const x of rows as ({ name?: unknown; parent_names?: unknown } | null)[]) {
+      if (typeof x?.name === "string" && Array.isArray(x.parent_names)) parents.set(x.name, x.parent_names.filter((t): t is string => typeof t === "string" && !!t));
+    }
+    return parents;
+  } catch { return null; }
+}
+/** Asked once at a time; an ask that fails keeps what was known, and is made again soon. */
+function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Parents> {
   const running = asking.get(vaultApi);
   if (running) return running;
-  const mine = () => asking.get(vaultApi) === p;
-  const p: Promise<Parents | null> = (async () => {
-    try {
-      const r = await f(`${vaultApi}/types?include_schema=true`, { headers: auth ? { authorization: auth } : {}, signal: AbortSignal.timeout(WAIT_MS) });
-      const rows = r.ok ? await r.json() as unknown : null;
-      if (!Array.isArray(rows)) return null;
-      const parents = new Map<string, string[]>();
-      for (const x of rows as ({ name?: unknown; parent_names?: unknown } | null)[]) {
-        if (typeof x?.name === "string" && Array.isArray(x.parent_names)) parents.set(x.name, x.parent_names.filter((t): t is string => typeof t === "string" && !!t));
-      }
-      // (forgotten or changed meanwhile: this answer may be from before)
-      if (mine()) kept.set(vaultApi, { parents, at: Date.now() });
-      return parents;
-    } catch { return null; }
-  })().finally(() => { if (mine()) asking.delete(vaultApi); });
+  const p: Promise<Parents> = readParents(vaultApi, auth, f).then((read) => {
+    const parents = read ?? kept.get(vaultApi)?.parents ?? new Map();
+    // (forgotten or changed meanwhile: this answer may be from before)
+    if (asking.get(vaultApi) === p) { asking.delete(vaultApi); kept.set(vaultApi, { parents, until: Date.now() + (read ? FOR_MS : FAILED_FOR_MS) }); }
+    return parents;
+  });
   asking.set(vaultApi, p);
   return p;
 }
+/** A promise's answer, or null when it takes longer than `ms`. */
+const within = <T,>(p: Promise<T>, ms: number): Promise<T | null> => new Promise((res) => { const t = setTimeout(() => res(null), ms); void p.then((x) => { clearTimeout(t); res(x); }); });
 
 /** One record, as read, with what its types are beneath; anything else (a list, a refusal, a record of no type of the
  *  person's own) as it is. Never throws. */
@@ -57,8 +66,8 @@ export async function withAncestors(a: unknown, vaultApi: string, auth: string |
   const types = r.types.filter((t): t is string => typeof t === "string" && !isBuiltinType(t));
   if (!types.length) return a;
   const had = kept.get(vaultApi);
-  if (had && had.at < Date.now() - FOR_MS) void ask(vaultApi, auth, f);
-  const parents = had?.parents ?? await ask(vaultApi, auth, f);
+  if (had && had.until < Date.now()) void ask(vaultApi, auth, f);
+  const parents = had?.parents ?? await within(ask(vaultApi, auth, f), WAIT_MS);
   const up = parents ? ancestorsOf(types, parents) : [];
   return up.length ? { ...r, type_ancestors: up } : a;
 }

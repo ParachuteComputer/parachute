@@ -250,11 +250,11 @@ export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A callout as its emoji and words, also when the preview cut it off: the app's own (src/vault/notes.ts calloutWords),
  *  copied here because an applet can't import app code: keep the two the same. */
-const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div\s+data-(?:type|emoji)[^<>]*$/gi;
+const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div\s+data-[^<>]*$/gi;
 export function calloutWords(text: string): string {
   return text.replace(CALLOUTS, (all: string, attrs?: string, inner?: string, end?: string) => {
     if (attrs === undefined || inner === undefined) return all.startsWith("`") ? all : "";
-    const words = (end ? inner : inner.replace(/<\/?[a-z0-9]*(?:\s[^<>…]*)?(…?)$/i, "$1"))
+    const words = (end ? inner : inner.replace(/<(?:\/?[a-z][a-z0-9]*(?:\s[^<>…]*)?|\/)?(…?)$/i, "$1"))
       .replace(/<\/?(?:p|br|ul|ol|li|h[1-6]|blockquote)(?:\s[^<>]*)?\/?>/gi, " ").replace(/<\/?(?:strong|em|b|i|u|s|del|code|a|span)(?:\s[^<>]*)?>/gi, "")
       .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
     return ` ${/\sdata-emoji="([^"]*)"/i.exec(attrs)?.[1] ?? ""} ${words} `.replace(/\s+/g, " ");

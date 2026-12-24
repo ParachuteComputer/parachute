@@ -69,8 +69,8 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Beds", callout)).toBe("💡 Water early.");
     expect(w("Beds", `# Beds Before. ${callout} After.`)).toBe("Before. 💡 Water early. After.");
     expect(w("Beds", `<div data-type="callout" data-emoji="💡"><p>One</p><ul><li><p>Two &amp; three</p></li></ul></div>`)).toBe("💡 One Two & three");
-    for (const [cut, want] of [["<p>Water <strong>ear", "💡 Water ear"], ["<p>Water <stro", "💡 Water"], ["<p>Water</", "💡 Water"], ["<p>Water <str…", "💡 Water …"]]) expect(w("Beds", `<div data-emoji="💡" data-type="callout">${cut}`), cut).toBe(want);
-    expect(w("Beds", `Before. <div data-emoji="💡" data-ty`)).toBe("Before.");
+    for (const [cut, want] of [["<p>Water <strong>ear", "💡 Water ear"], ["<p>Water <stro", "💡 Water"], ["<p>Water</", "💡 Water"], ["<p>Water <str…", "💡 Water …"], ["<p>if a < b", "💡 if a < b"]]) expect(w("Beds", `<div data-emoji="💡" data-type="callout">${cut}`), cut).toBe(want);
+    for (const cut of [`<div data-emoji="💡" data-ty`, "<div data-emo"]) expect(w("Beds", `Before. ${cut}`), cut).toBe("Before.");
   });
   it("leaves alone what only looks like a tag, code, and any other HTML: plain text, as written", () => {
     expect(w("Sums", "1 < 2 and 3 > 2")).toBe("1 < 2 and 3 > 2");

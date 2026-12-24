@@ -9,7 +9,7 @@ import { noteHref, titleOf } from "../../vault/notes";
 import { closeSheet, useSheet, type SheetTarget } from "./sheetState";
 import { useOpenWith, type OpenWith } from "./useOpenWith";
 import { appletHref } from "../../open/paths";
-import { VAULT, type Candidate } from "../../open/resolve";
+import { typesChosen, VAULT, type Candidate } from "../../open/resolve";
 
 export default function Sheet() {
   const target = useSheet();
@@ -26,7 +26,7 @@ function SheetFor({ vault, note, preset, fromRoute }: { vault: string; note: str
   const [always, setAlways] = useState(true);
   if (!rec) return null;
   const cands = ow.state === "ok" ? ow.cands : [];
-  const types = [...new Set(cands.map((c) => c.claim.type))];
+  const types = typesChosen(cands, null);
   const title = ow.state === "ok" && ow.note ? titleOf(ow.note) : "this note";
   const pick = (e: React.MouseEvent, c: Candidate | null) => {
     if (!e.isTrusted || ow.state !== "ok" || !ow.note) return;
@@ -38,7 +38,7 @@ function SheetFor({ vault, note, preset, fromRoute }: { vault: string; note: str
       nav(`${noteHref(rec.key, id)}?with=vault`, { replace: fromRoute });
       return;
     }
-    if (always) void setDefault(rec.key, c.claim.type, c.entry.noteId);
+    if (always) for (const t of typesChosen(cands, c)) void setDefault(rec.key, t, c.entry.noteId);
     // the choice is the person's tap: the shell sees it, and starts this applet for this note (an applet not yet
     // allowed shows its card)
     nav(appletHref(rec.key, c, id), { replace: fromRoute });
