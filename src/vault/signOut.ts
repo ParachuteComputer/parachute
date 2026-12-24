@@ -393,7 +393,8 @@ export async function signOutVault(
   const scope = buildForgetScope(v, opts?.why ?? "sign_out", { removeRecordings: opts?.removeRecordings });
   await unregisterVaultNotifications(v, scope, opts?.notifyOpts).catch(() => {});
   const result = await eraseVaultHere(v.key, scope.why, { rec: v, scope });
-  await revoke(v, opts?.fetch);
+  // (the newest: a renewal that landed during the wipe retired the one `v` has, and revoking that ends nothing)
+  await revoke(findVault(v.key) ?? v, opts?.fetch);
   removeVault(v.key);
   keyWasTaken(v.key, scope.origin);
   recordPendingClear(result);
