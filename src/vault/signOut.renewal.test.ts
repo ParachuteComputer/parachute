@@ -70,6 +70,7 @@ it("none starts once the revoke is on its way", async () => {
   }) as unknown as typeof fetch;
   await signOutVault(home, { fetch: late });
   await settle();
+  expect(hub.n).toBe(0);
   expect([...hub.live]).toEqual([]);
   expect(findVault(home.key)).toBeNull();
 });

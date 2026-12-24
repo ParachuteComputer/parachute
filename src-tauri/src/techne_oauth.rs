@@ -852,7 +852,10 @@ impl TechneOauth {
         };
         let stays = self.put(slot, &fresh, epoch);
         if !matches!(stays, Ok(true)) {
-            let _ = tokio::time::timeout(REVOKE_WAIT, self.revoke_remote(&fresh)).await;
+            // (a refresh token Techne didn't replace is the kept session's too: a write that failed leaves it good)
+            if stays.is_ok() || fresh.refresh != k.refresh {
+                let _ = tokio::time::timeout(REVOKE_WAIT, self.revoke_remote(&fresh)).await;
+            }
             return Err(stays.err().unwrap_or_else(again));
         }
         Ok(fresh)

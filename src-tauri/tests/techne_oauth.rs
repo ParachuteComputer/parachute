@@ -48,6 +48,8 @@ struct Mock {
     refreshes: u32,
     revoked: Vec<String>,
     revoke_fails: bool,
+    /// a renewal answers with no new refresh token: the one used stays good
+    keeps_refresh: bool,
     /// hold the token endpoint's answer this long (a sign-in still finishing)
     token_delay_ms: u64,
     seen: Vec<String>,
@@ -171,6 +173,11 @@ impl Mock {
                     Some("refresh_token") => {
                         self.refreshes += 1;
                         let rt = f.get("refresh_token").cloned().unwrap_or_default();
+                        if let (true, Some((t, false))) = (self.keeps_refresh, self.refresh.get(&rt).cloned()) {
+                            let mut v = self.mint(&t.sub, &t.scope, &jkt);
+                            self.refresh.remove(v["refresh_token"].take().as_str().unwrap());
+                            return if t.live { (200, v, vec![]) } else { (400, json!({ "error": "invalid_grant" }), vec![]) };
+                        }
                         match self.refresh.get_mut(&rt) {
                             Some((t, used)) if !*used && t.live && t.jkt == jkt => {
                                 *used = true;
@@ -678,4 +685,14 @@ async fn tokens_that_cant_be_kept_are_ended_at_techne() {
     std::fs::create_dir(store.with_extension(format!("tmp{}", std::process::id()))).unwrap();
     assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "storage");
     assert!(none_live());
+    // but a refresh token Techne didn't replace is still the kept session's: it goes on once the disk does
+    let blocked = store.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::remove_dir(&blocked).unwrap();
+    t.sign_in_as(&app, "va\0applet", &[&[READ]]).await;
+    t.end_access_tokens();
+    t.m.lock().unwrap().keeps_refresh = true;
+    std::fs::create_dir(&blocked).unwrap();
+    assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "storage");
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap().status, 200);
 }
