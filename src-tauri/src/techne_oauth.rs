@@ -771,12 +771,12 @@ impl TechneOauth {
         let lock = self.lock_of(&slot);
         let g = lock.lock().await;
         let before = self.load(&slot);
-        let stays = self.put(&slot, &kept, p.epoch)?;
+        let stays = self.put(&slot, &kept, p.epoch);
         drop(g);
-        if !stays {
-            // the person signed out while this one was finishing: not kept, and ended at Techne
+        if !matches!(stays, Ok(true)) {
+            // the person signed out while this one was finishing, or it couldn't be written: not kept, and ended at Techne
             let _ = tokio::time::timeout(REVOKE_WAIT, self.revoke_remote(&kept)).await;
-            return Err(no("cancelled", "You signed out while this sign-in was finishing."));
+            return Err(stays.err().unwrap_or_else(|| no("cancelled", "You signed out while this sign-in was finishing.")));
         }
         // the session this one replaces (reading only, before a write was added) is ended at Techne too, so a sign-out
         // later leaves none behind; best effort and brief, after the slot is free again
@@ -803,7 +803,8 @@ impl TechneOauth {
     }
 
     /// Renew under the slot's lock (held by the caller), written before it is used. A refresh token Techne refuses
-    /// clears the slot: sign in again. After a sign-out since `epoch` the new tokens aren't kept, and are ended at Techne.
+    /// clears the slot: sign in again. New tokens that aren't kept (a sign-out since `epoch`, a write that failed) are
+    /// ended at Techne.
     async fn renew(&self, slot: &str, k: &Kept, epoch: u64) -> Result<Kept, Refusal> {
         let again = || no("needs_sign_in", "Techne asks you to sign in again.");
         let Some(refresh) = k.refresh.as_deref() else {
@@ -849,9 +850,10 @@ impl TechneOauth {
             lifetime: t.lifetime,
             dpop: k.dpop.clone(),
         };
-        if !self.put(slot, &fresh, epoch)? {
+        let stays = self.put(slot, &fresh, epoch);
+        if !matches!(stays, Ok(true)) {
             let _ = tokio::time::timeout(REVOKE_WAIT, self.revoke_remote(&fresh)).await;
-            return Err(again());
+            return Err(stays.err().unwrap_or_else(again));
         }
         Ok(fresh)
     }

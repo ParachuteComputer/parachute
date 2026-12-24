@@ -60,9 +60,9 @@ it("one the hub answers only as the sign-out revokes", async () => {
   expect(findVault(home.key)).toBeNull();
 });
 
-it("one after another, each as the one before is revoked", async () => {
+it("none starts once the revoke is on its way", async () => {
   const home = saveVault(rec), hub = hubOf();
-  // the hub takes the renewal just before the revoke of the same token gets there
+  // (were the record still there, each revoke would end a token just renewed, and the last one stay live)
   const take = hub.fetch;
   const late = (async (url: string, init: RequestInit) => {
     if (String(url).endsWith("/oauth/revoke") && hub.n < 3) await refreshOnce(home.key, take);

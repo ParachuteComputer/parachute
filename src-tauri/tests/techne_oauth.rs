@@ -654,3 +654,28 @@ async fn a_renewal_that_lands_after_the_vaults_sign_out_is_not_kept() {
     let m = t.m.lock().unwrap();
     assert!(m.refresh.iter().all(|(r, (_, used))| *used || m.revoked.contains(r)), "no live refresh token is left at Techne");
 }
+
+/// Tokens this device can't keep (a full disk, a store that doesn't read) aren't left live at Techne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tokens_that_cant_be_kept_are_ended_at_techne() {
+    let t = T::new().await;
+    let app = t.app();
+    let none_live = || {
+        let m = t.m.lock().unwrap();
+        m.n > 0 && m.refresh.iter().all(|(r, (_, used))| *used || m.revoked.contains(r))
+    };
+    // a sign-in finishing, with a folder where the store is
+    let store = t.dir.0.join("techne-oauth.json");
+    std::fs::create_dir_all(&store).unwrap();
+    let (_, page) = app.begin("va\0applet", &t.want(&[&[READ]])).await.unwrap();
+    let ret = t.approve(&page, ME, Some(&t.origin));
+    assert_eq!(app.finish(&ret).await.1.unwrap_err().code, "storage");
+    assert!(none_live());
+    std::fs::remove_dir(&store).unwrap();
+    // a renewal, with a folder where the write's temporary file goes
+    t.sign_in_as(&app, "va\0applet", &[&[READ]]).await;
+    t.end_access_tokens();
+    std::fs::create_dir(store.with_extension(format!("tmp{}", std::process::id()))).unwrap();
+    assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "storage");
+    assert!(none_live());
+}
