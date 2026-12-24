@@ -1100,15 +1100,16 @@ impl TechneOauthState {
         if let Some(t) = self.cell.get() {
             return t.sign_out_vault(vault, last_on_device, posts).await;
         }
+        // (the lists need no key, so they don't wait for it)
+        let lists = forget_posts(dir, posts, last_on_device);
         if !dir.join(STORE_FILE).exists() {
-            return forget_posts(dir, posts, last_on_device);
+            return lists;
         }
         match tokio::time::timeout(KEY_WAIT, self.get(app)).await.unwrap_or_else(|_| Err(no("storage", "The key store didn't answer, so the Techne sign-ins couldn't be removed."))) {
             Ok(t) => t.sign_out_vault(vault, last_on_device, posts).await,
             // without the key no session can be told from another's: they wait for "Clear again". The last vault's file
-            // needs none to go; it is still said, as Techne couldn't be asked to end them. (The lists need none either.)
+            // needs none to go; it is still said, as Techne couldn't be asked to end them.
             Err(e) => {
-                let lists = forget_posts(dir, posts, last_on_device);
                 if last_on_device {
                     remove_file(&dir.join(STORE_FILE)).map_err(|_| no("storage", "Its Techne sign-ins couldn't be removed from this device."))?;
                     return lists.and(Err(no("storage", "The Techne sign-ins are gone from this device, but the key store didn't answer, so Techne couldn't be asked to end them. You can end them on your Techne account page.")));

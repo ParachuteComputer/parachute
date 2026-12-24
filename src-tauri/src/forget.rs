@@ -119,7 +119,7 @@ pub async fn forget_hub<R: Runtime>(
         Some(v) => app.state::<crate::techne_oauth::TechneOauthState>().sign_out_vault(&app, &dir, v, last_on_device.unwrap_or(false), &techne_posts).await,
         None => Ok(()),
     };
-    if let (Err(_), Some(v), false) = (&techne, vault.as_deref(), last_on_device.unwrap_or(false)) {
+    if let (Err(_), Some(v)) = (&techne, vault.as_deref()) {
         // (noted again, for "Clear again" to find)
         for p in &techne_posts {
             crate::subjects::note(&dir.join(crate::saved::DIR), &format!("{v}\0techne"), None, Some(p));
