@@ -4,17 +4,19 @@
 // a `contact` wherever a note is judged (applet/opens.ts claimOf), also in the frame and from a copy kept of the read.
 //
 // The vault's types are asked at the first read of a record of a person's own type, which waits a second for them at
-// most, and kept for the session: asked again at once when the app changes one, and behind a read once they are a minute
-// old (ten seconds, when they couldn't be read). Until they are known a record comes without `type_ancestors`, and is
-// claimed by its own types alone.
+// most (so does any read meanwhile, the same second), and kept for the session: asked again at once when the app changes one, and behind a read once they are a minute
+// old (ten seconds, when they couldn't be read). Until they are known a record comes with `type_ancestors: null`,
+// and is claimed by its own types alone; a tap leaves it to the note's route (shell/frameDeps.ts vaultAtTap).
 
 import { isBuiltinType } from "./builtins";
 import { registerVaultForgetter } from "./forget";
 
 type Parents = ReadonlyMap<string, readonly string[]>;
 const ASK_MS = 10_000, WAIT_MS = 1000, FOR_MS = 60_000, FAILED_FOR_MS = 10_000;
-const kept = new Map<string, { parents: Parents; until: number }>();
-const asking = new Map<string, Promise<Parents>>();
+/** `parents`: null when they couldn't be read. `by`: until when a read waits for the ask, whichever read made it. */
+type Ask = { answer: Promise<Parents | null>; by: number };
+const kept = new Map<string, { parents: Parents | null; until: number }>();
+const asking = new Map<string, Ask>();
 
 /** A type and the ones its name is under: a `contact/work` is a `contact` (opens.ts hasType), and what a contact is. */
 const named = (t: string) => t.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
@@ -43,17 +45,17 @@ async function readParents(vaultApi: string, auth: string | null, f: typeof fetc
   } catch { return null; }
 }
 /** Asked once at a time; an ask that fails keeps what was known, and is made again soon. */
-function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Parents> {
+function ask(vaultApi: string, auth: string | null, f: typeof fetch): Ask {
   const running = asking.get(vaultApi);
   if (running) return running;
-  const p: Promise<Parents> = readParents(vaultApi, auth, f).then((read) => {
-    const parents = read ?? kept.get(vaultApi)?.parents ?? new Map();
+  const mine: Ask = { by: Date.now() + WAIT_MS, answer: readParents(vaultApi, auth, f).then((read) => {
+    const parents = read ?? kept.get(vaultApi)?.parents ?? null;
     // (forgotten or changed meanwhile: this answer may be from before)
-    if (asking.get(vaultApi) === p) { asking.delete(vaultApi); kept.set(vaultApi, { parents, until: Date.now() + (read ? FOR_MS : FAILED_FOR_MS) }); }
+    if (asking.get(vaultApi) === mine) { asking.delete(vaultApi); kept.set(vaultApi, { parents, until: Date.now() + (read ? FOR_MS : FAILED_FOR_MS) }); }
     return parents;
-  });
-  asking.set(vaultApi, p);
-  return p;
+  }) };
+  asking.set(vaultApi, mine);
+  return mine;
 }
 /** A promise's answer, or null when it takes longer than `ms`. */
 const within = <T,>(p: Promise<T>, ms: number): Promise<T | null> => new Promise((res) => { const t = setTimeout(() => res(null), ms); void p.then((x) => { clearTimeout(t); res(x); }); });
@@ -66,9 +68,10 @@ export async function withAncestors(a: unknown, vaultApi: string, auth: string |
   const types = r.types.filter((t): t is string => typeof t === "string" && !isBuiltinType(t));
   if (!types.length) return a;
   const had = kept.get(vaultApi);
-  if (had && had.until < Date.now()) void ask(vaultApi, auth, f);
-  const parents = had?.parents ?? await within(ask(vaultApi, auth, f), WAIT_MS);
-  const up = parents ? ancestorsOf(types, parents) : [];
+  const now = !had || had.until < Date.now() ? ask(vaultApi, auth, f) : null;
+  const parents = had?.parents ?? (now && await within(now.answer, now.by - Date.now()));
+  if (!parents) return { ...r, type_ancestors: null };
+  const up = ancestorsOf(types, parents);
   return up.length ? { ...r, type_ancestors: up } : a;
 }
 

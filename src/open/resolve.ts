@@ -23,7 +23,7 @@ export const VAULT = "vault";
 import { isCodeNote } from "../vault/notes";
 
 export type Status = "ok" | "updated" | "none" | "off";
-export type NoteLike = { id: string; path?: string | null; tags?: readonly string[] | null; extension?: string | null; type_ancestors?: string[][] };
+export type NoteLike = { id: string; path?: string | null; tags?: readonly string[] | null; extension?: string | null; type_ancestors?: string[][] | null };
 /** What open-with needs of an applet: its note, what it opens, and how it is named. */
 export type AppletLike = { noteId: string; opens: Opens[]; manifest: { id: string; name: string; glyph: string } };
 /** `up`: how far above the note's own types the claimed one is (opens.ts claimAt; 0 for one of its own). */

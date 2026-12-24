@@ -66,8 +66,8 @@ export const hasType = (tags: readonly unknown[] | null | undefined, type: strin
 const inside = (folder: string, path: string | null | undefined) => inScope([folder], path);
 
 /** A note as a claim reads it. `type_ancestors`: what its types are beneath in its vault, by how far up (its read
- *  carries them: vault/typeParents.ts). */
-export type Claimed = { path?: string | null; tags?: readonly unknown[] | null; type_ancestors?: readonly (readonly string[])[] };
+ *  carries them: vault/typeParents.ts; null when they couldn't be read). */
+export type Claimed = { path?: string | null; tags?: readonly unknown[] | null; type_ancestors?: readonly (readonly string[])[] | null };
 /** The entry of `opens` that claims this note, and how far up its type is (0: one of the note's own): its type among the
  *  note's tags, or what they are beneath (a `contact` is a `person`), and its path under the entry's folder. The closest
  *  type wins, then the first listed. */

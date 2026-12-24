@@ -250,7 +250,7 @@ export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A callout as its emoji and words, also when the preview cut it off: the app's own (src/vault/notes.ts calloutWords),
  *  copied here because an applet can't import app code: keep the two the same. */
-const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div\s+data-[^<>]*$/gi;
+const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div(?:\s+data-[a-z-]*(?:="[^"<>]*"?)?)+\s*…?$/gi;
 export function calloutWords(text: string): string {
   return text.replace(CALLOUTS, (all: string, attrs?: string, inner?: string, end?: string) => {
     if (attrs === undefined || inner === undefined) return all.startsWith("`") ? all : "";

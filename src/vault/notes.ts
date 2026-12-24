@@ -39,7 +39,7 @@ export const linkName = (target: string) => { const h = target.indexOf("#"), fil
  *  words on one line, also when a preview cut it off. Only that shape and the plain tags in it: code, any other HTML and
  *  a "<" in a sum stay as written. Text in, text out, never HTML to draw. applets/vault/helpers.tsx has the same (an
  *  applet can't import app code; linkName.test.ts holds the two together). */
-const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div\s+data-[^<>]*$/gi;
+const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div(?:\s+data-[a-z-]*(?:="[^"<>]*"?)?)+\s*…?$/gi;
 export function calloutWords(text: string): string {
   return text.replace(CALLOUTS, (all: string, attrs?: string, inner?: string, end?: string) => {
     if (attrs === undefined || inner === undefined) return all.startsWith("`") ? all : "";

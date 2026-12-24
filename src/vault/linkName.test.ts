@@ -18,6 +18,7 @@ describe("a callout in a title (the editor writes it as HTML)", () => {
   it("leaves alone what only looks like a tag, code, and any other HTML", () => {
     expect(firstWords("Say 1 < 2 and 3 > 2")).toBe("Say 1 < 2 and 3 > 2");
     expect(firstWords("if a <b then c")).toBe("if a <b then c");
+    expect(firstWords("Use <div data-foo and more text\nnext")).toBe("Use <div data-foo and more text");
     expect(firstWords("<script>alert(1)</script>")).toBe("<script>alert(1)</script>");
     expect(firstWords("Use <strong>bold</strong> here")).toBe("Use <strong>bold</strong> here");
     expect(firstWords(`Write \`<div data-type="callout">\` first`)).toBe(`Write <div data-type="callout"> first`);
