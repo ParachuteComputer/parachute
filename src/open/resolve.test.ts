@@ -53,5 +53,22 @@ describe("resolve", () => {
       expect(resolve(candidates(both, order, st({ R: "ok", M: "ok" })), { recipe: "R", menu: "R" })).toMatchObject({ kind: "applet", by: "default", candidate: { entry: { noteId: "R" } } });
     }
   });
+  describe("a record whose type is beneath another (contact is a person)", () => {
+    const P = applet("P", [{ type: "person", path: "People/" }]), C = applet("C", [{ type: "contact", path: "People/" }]);
+    const mira = { id: "m", path: "People/Mira", tags: ["contact"], type_ancestors: [["person"]] };
+    const of = (s: Record<string, Status>, d: Record<string, string> = {}, order = [P, C]) => resolve(candidates(mira, order, st(s)), d);
+    const opens = (noteId: string, by: "only" | "default") => ({ kind: "applet", by, candidate: { entry: { noteId } } });
+    it("the applet for the parent opens it when it is the only one", () => expect(of({ P: "ok" }, {}, [P])).toMatchObject(opens("P", "only")));
+    it("the closer type's applet wins, whichever comes first", () => {
+      for (const order of [[P, C], [C, P]]) expect(of({ P: "ok", C: "ok" }, {}, order)).toMatchObject(opens("C", "only"));
+    });
+    it("a closer applet not allowed yet leaves it to the parent's", () => expect(of({ P: "ok", C: "none" })).toMatchObject(opens("P", "only")));
+    it("a choice made for the closer type wins over the parent's; the parent's holds when there is no other", () => {
+      expect(of({ P: "ok", C: "ok" }, { person: "P", contact: "C" })).toMatchObject(opens("C", "default"));
+      expect(of({ P: "ok", C: "ok" }, { person: "P", contact: "vault" })).toEqual({ kind: "vault", line: null, by: "default" });
+      expect(of({ P: "ok", C: "ok" }, { person: "P" })).toMatchObject(opens("P", "default"));
+    });
+    it("none allowed: the line names the closer one first", () => expect(of({})).toMatchObject({ kind: "vault", line: { candidate: { entry: { noteId: "C" } }, others: [{ entry: { noteId: "P" } }] } }));
+  });
   it("no candidates: the vault view, no line", () => expect(resolve([], {})).toEqual({ kind: "vault", line: null }));
 });

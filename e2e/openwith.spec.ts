@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { api, hubState, VAULT } from "./hub";
+import { api, defineType, hubState, onV34, VAULT } from "./hub";
 import { clearBarAndHome, expectInVault, readsApplets, ui, writeBundle } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -53,6 +53,30 @@ test("one applet allowed: a tap on a recipe opens it there, with the recipe, and
   await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Tomato toast");
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}\\?with=vault$`));
+});
+
+test("a type beneath recipe opens in the applet for recipes too, with the record, and so does a link to it there", async ({ page }) => {
+  test.skip(!(await onV34(hubState())), "a type's parents are asked of schema 34 here");
+  const st = hubState();
+  // two steps beneath: broth → soup → recipe
+  expect((await defineType("soup", { parent_names: ["recipe"] })).ok).toBe(true);
+  expect((await defineType("broth", { parent_names: ["soup"] })).ok).toBe(true);
+  const made = await api(st, "POST", "notes", { path: "Recipes/Miso broth", content: `<div data-emoji="💡" data-type="callout"><p>Stir <strong>gently</strong>.</p></div>`, types: ["broth"] });
+  try {
+    await allowApplet(page, "Recipe box");
+    const applet = new URL(page.url()).pathname;
+    await tapNote(page, "Miso broth");
+    await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Miso broth");
+    // core's `open_in` address: the applet, handed the record (from outside the app it asks before it starts)
+    await page.goto(`${applet}?note=${made.id}`);
+    await page.getByRole("button", { name: /^Open Recipe box$/ }).click();
+    await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Miso broth");
+    // and in Vault's list its callout reads as words
+    await page.goto(`/v/${VAULT}/a/parachute%3Avault`);
+    const row = page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("button", { name: /Miso broth/ }).first();
+    await expect(row).toContainText("💡 Stir gently.");
+    await expect(row).not.toContainText("callout");
+  } finally { await api(st, "DELETE", `notes/${made.id}`); }
 });
 
 test("a note no applet opens opens in Vault with no card, even with applets allowed", async ({ page }) => {

@@ -25,12 +25,14 @@
 //             shape writes reshaped (shape.ts). Any other vault's traffic is as it was.
 //   links     a record's `include_links` comes hydrated before schema 35 and grouped from it (links.ts): each record that
 //             carries links is marked `links_shape: "v35"` on a vault whose engine says 35 or later, on no other.
+//   parents   one record's read carries what its types are beneath, `type_ancestors` (typeParents.ts).
 //   untouched everything else under /api (tags, storage, the live query, the vault's info).
 
 import { isBuiltinType } from "./builtins";
 import { answerFrom34, forgetShapes, hiddenTypesOf, holdsBuiltin, knownRecord, linksShapeNow, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
 import type { LinksShape } from "./links";
 import { registerVaultForgetter } from "./forget";
+import { forgetTypeParents, typesChanged, withAncestors } from "./typeParents";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -43,7 +45,7 @@ const asking = new Map<string, Promise<Door | null>>();
 
 /** What this session found out about each vault (for tests). */
 export const doorsKnown = () => new Map(doors);
-export const forgetDoors = () => { doors.clear(); asking.clear(); typeNames.clear(); forgetShapes(); try { localStorage.removeItem(DOORS_KEY); } catch { /* none kept */ } };
+export const forgetDoors = () => { doors.clear(); asking.clear(); typeNames.clear(); forgetShapes(); forgetTypeParents(); try { localStorage.removeItem(DOORS_KEY); } catch { /* none kept */ } };
 
 /** Forget remembered record-door entries for one vault (or its whole hub when last vault on hub). */
 export function forgetVaultDoor(vaultApi: string, origin: string, isLastVaultOnHub: boolean) {
@@ -224,6 +226,8 @@ function doorOf(vaultApi: string, headers: HeadersInit | undefined, f: typeof fe
 const RECORDS = /^(.*\/api)\/records(\/.*)?$/;
 /** One tag's definition: `GET <api>/tags/<name>`. */
 const TAG = /^(.*\/api)\/tags\/([^/]+)$/;
+/** The vault's types, or one of them (a type was a tag before schema 34). */
+const TYPES = /^(.*\/api)\/(?:types|tags)(?:\/.*)?$/;
 /** A tag's definition read: where the vault keeps a type's at `/types/<name>` and refuses it here (schema 34,
  *  `use_types_endpoint`), it is read there and answered in the tag's shape (`tag` beside the type's `name`). */
 async function tagRead(u: URL, api: string, name: string, input: RequestInfo | URL, init: RequestInit | undefined, base: typeof fetch): Promise<Response> {
@@ -297,7 +301,7 @@ function linksOtherThan(a: unknown, shape: LinksShape): boolean {
 
 /** A JSON answer as the app reads it: on a schema-34 vault each record unshaped (shape.ts), and `out` after. A vault
  *  believed older that answers with a built-in type is asked again (it may have moved to 34 while the app ran). */
-async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown, again: () => Promise<Shape | null>): Promise<Response> {
+async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown | Promise<unknown>, again: () => Promise<Shape | null>): Promise<Response> {
   if ([204, 205, 304].includes(res.status) || !isJson(res)) return res;
   const text = await res.text();
   let body = text;
@@ -308,7 +312,7 @@ async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: 
     // links in the other shape than the one the vault was last known in (it moved to 35, or was restored below it, since
     // this device asked): the engine is asked again, and its answer decides, as for a built-in type above
     if (res.ok && linksOtherThan(a, linksShapeNow(vaultApi))) await again();
-    body = JSON.stringify(out(linksMarked(now34 && res.ok ? answerFrom34(a, vaultApi) : a, linksShapeNow(vaultApi))));
+    body = JSON.stringify(await out(linksMarked(now34 && res.ok ? answerFrom34(a, vaultApi) : a, linksShapeNow(vaultApi))));
   } catch { /* not JSON after all */ }
   const headers = new Headers(res.headers);
   headers.delete("content-length"); headers.delete("content-encoding");
@@ -329,7 +333,8 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       // a records call made as it is (the Vault applet's module, imports, moves): turned only on a schema-34 vault
       const rm = RECORDS.exec(u.pathname);
       if (!rm) {
-        const tm = TAG.exec(u.pathname);
+        const tm = TAG.exec(u.pathname), changed = methodOf(input, init) !== "GET" ? TYPES.exec(u.pathname) : null;
+        if (changed) return base(input, init).finally(() => typesChanged(`${u.origin}${changed[1]}`));
         return tm && methodOf(input, init) === "GET" ? tagRead(u, tm[1], tm[2], input, init, base) : base(input, init);
       }
       const vaultApi = `${u.origin}${rm[1]}`;
@@ -386,6 +391,7 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       const why = (await res.clone().json().catch(() => null)) as { error_type?: string } | null;
       if (why?.error_type === "tag_kind") res = await send(true);
     }
-    return answered(res, v34, vaultApi, answerOut, () => shapeAgain(vaultApi, auth, base));
+    const one = methodOf(input, init) === "GET" ? (a: unknown) => withAncestors(answerOut(a), vaultApi, auth, base) : answerOut;
+    return answered(res, v34, vaultApi, one, () => shapeAgain(vaultApi, auth, base));
   };
 }

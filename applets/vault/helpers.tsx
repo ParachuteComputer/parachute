@@ -248,19 +248,32 @@ export const isWorkingRule = (r: Pick<Rec, "types" | "shape">) => r.types.includ
 export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW_WORKING_RULES_UI ? "working rules" : label(t.name));
 /** A record's type as a person reads it: its vault's working-rules type as "working rules", when they show. */
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
+/** A callout as its emoji and words, also when the preview cut it off: the app's own (src/vault/notes.ts calloutWords),
+ *  copied here because an applet can't import app code: keep the two the same. */
+const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div\s+data-(?:type|emoji)[^<>]*$/gi;
+export function calloutWords(text: string): string {
+  return text.replace(CALLOUTS, (all: string, attrs?: string, inner?: string, end?: string) => {
+    if (attrs === undefined || inner === undefined) return all.startsWith("`") ? all : "";
+    const words = (end ? inner : inner.replace(/<\/?[a-z0-9]*(?:\s[^<>…]*)?(…?)$/i, "$1"))
+      .replace(/<\/?(?:p|br|ul|ol|li|h[1-6]|blockquote)(?:\s[^<>]*)?\/?>/gi, " ").replace(/<\/?(?:strong|em|b|i|u|s|del|code|a|span)(?:\s[^<>]*)?>/gi, "")
+      .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    return ` ${/\sdata-emoji="([^"]*)"/i.exec(attrs)?.[1] ?? ""} ${words} `.replace(/\s+/g, " ");
+  });
+}
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
 export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34"; path?: string }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); image embeds (complete or truncated by
   // the hub's preview) are stripped so storage UUIDs never leak into list rows; a name keeps its own underscores
   // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
-  const flat = (x: string) => x
+  const flat = (x: string) => calloutWords(x)
     .replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g, " ")
     .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a)
     .replace(/!?\[\[[^\]]*$/, " …")
     .replace(/\[([^\]]*)\]\([^)]*(?:\)|$)/g, "$1")
     .replace(/(^|\s)#{1,6}\s+/g, "$1")
-    .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
+    // (a ">" is a quote's mark only where a word would start, and not between two numbers)
+    .replace(/[*`~]/g, "").replace(/(?<=^|\s)(?<!\d\s)>+|(?<=\d\s)>+(?!\s?\d)/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
     // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
     .replace(/(^|\s)-\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
   const raw = (r.preview ?? "").trim();

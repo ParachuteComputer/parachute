@@ -2,7 +2,7 @@
 // manifest itself stays exactly as the Uni app parses it.
 //
 //   opens:
-//     - type: recipe        # a tag. Notes with it (or a tag beneath it, recipe/…)…
+//     - type: recipe        # a tag. Notes with it (or a tag beneath it, recipe/…, or a type whose parent it is)…
 //       path: Recipes/      # …under this folder open in this applet. Notes it adds here get the type.
 //       screen: home        # optional; one of the manifest's screens
 //
@@ -65,10 +65,22 @@ export const hasType = (tags: readonly unknown[] | null | undefined, type: strin
 /** The folder test the vault module uses (contract.ts `inScope`): plain segments, strictly inside `folder`. */
 const inside = (folder: string, path: string | null | undefined) => inScope([folder], path);
 
-/** The entry of `opens` that claims this note: its type among the note's tags and its path under the entry's folder. */
-export function claimOf(opens: readonly Opens[], note: { path?: string | null; tags?: readonly unknown[] | null }): Opens | null {
-  return opens.find((o) => hasType(note.tags, o.type) && inside(o.path, note.path)) ?? null;
+/** A note as a claim reads it. `type_ancestors`: what its types are beneath in its vault, by how far up (its read
+ *  carries them: vault/typeParents.ts). */
+export type Claimed = { path?: string | null; tags?: readonly unknown[] | null; type_ancestors?: readonly (readonly string[])[] };
+/** The entry of `opens` that claims this note, and how far up its type is (0: one of the note's own): its type among the
+ *  note's tags, or what they are beneath (a `contact` is a `person`), and its path under the entry's folder. The closest
+ *  type wins, then the first listed. */
+export function claimAt(opens: readonly Opens[], note: Claimed): { claim: Opens; up: number } | null {
+  const here = opens.filter((o) => inside(o.path, note.path));
+  const levels = [note.tags, ...(Array.isArray(note.type_ancestors) ? note.type_ancestors as readonly (readonly string[])[] : [])];
+  for (const [up, types] of levels.entries()) {
+    const claim = here.find((o) => hasType(types, o.type));
+    if (claim) return { claim, up };
+  }
+  return null;
 }
+export const claimOf = (opens: readonly Opens[], note: Claimed): Opens | null => claimAt(opens, note)?.claim ?? null;
 
 /** The types a note the applet adds at `path` gets: each claimed type whose folder holds it. */
 export const typesFor = (opens: readonly Opens[], path: string): string[] => [...new Set(opens.filter((o) => inside(o.path, path)).map((o) => o.type))];

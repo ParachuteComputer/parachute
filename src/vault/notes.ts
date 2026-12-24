@@ -35,10 +35,25 @@ export const titleOnly = (n: Titled): string => titleOf({ id: n.id, path: n.path
 /** A link's target as a person reads it: its note's name, not its folders; a heading's words stay ("Notes/X#A/B" → "X#A/B"). */
 export const linkName = (target: string) => { const h = target.indexOf("#"), file = h < 0 ? target : target.slice(0, h); return `${file.split("/").filter(Boolean).pop() ?? ""}${h < 0 ? "" : target.slice(h)}` || target; };
 
+/** A callout, which the editor writes as HTML (`<div data-emoji="💡" data-type="callout"><p>…</p></div>`), as its emoji and
+ *  words on one line, also when a preview cut it off. Only that shape and the plain tags in it: code, any other HTML and
+ *  a "<" in a sum stay as written. Text in, text out, never HTML to draw. applets/vault/helpers.tsx has the same (an
+ *  applet can't import app code; linkName.test.ts holds the two together). */
+const CALLOUTS = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<div(?=[^<>]*\sdata-type="callout")((?:\s+data-[a-z-]+="[^"<>]*")+)\s*>([\s\S]*?)(<\/div>|$)|<div\s+data-(?:type|emoji)[^<>]*$/gi;
+export function calloutWords(text: string): string {
+  return text.replace(CALLOUTS, (all: string, attrs?: string, inner?: string, end?: string) => {
+    if (attrs === undefined || inner === undefined) return all.startsWith("`") ? all : "";
+    const words = (end ? inner : inner.replace(/<\/?[a-z0-9]*(?:\s[^<>…]*)?(…?)$/i, "$1"))
+      .replace(/<\/?(?:p|br|ul|ol|li|h[1-6]|blockquote)(?:\s[^<>]*)?\/?>/gi, " ").replace(/<\/?(?:strong|em|b|i|u|s|del|code|a|span)(?:\s[^<>]*)?>/gi, "")
+      .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    return ` ${/\sdata-emoji="([^"]*)"/i.exec(attrs)?.[1] ?? ""} ${words} `.replace(/\s+/g, " ");
+  });
+}
+
 /** The first line of a record's words that says something, without its markdown, cut on a word: "" when none does
  *  (an empty record, or data such as JSON). */
 export function firstWords(text: string | null | undefined, max = 60): string {
-  const body = (text ?? "").replace(/^---\n[\s\S]*?\n---\n/, "");
+  const body = calloutWords((text ?? "").replace(/^---\n[\s\S]*?\n---\n/, ""));
   for (const raw of body.split("\n")) {
     // (a link by its note's name, not its folders: T-476)
     const line = raw.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? linkName(a)).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
