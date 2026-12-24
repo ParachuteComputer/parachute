@@ -92,14 +92,7 @@ export function mount(target, input, host) {
       else if (t.type === 'code_inline') top().appendChild(el('code', null, t.content));
       else if (t.nesting === 1 && INLINE[t.tag]) { const n = el(t.tag); top().appendChild(n); stack.push(n); }
       else if (t.type === 'link_open') {
-        const rawHref = String(t.attrGet('href') || '');
-        const href = safeHref(rawHref);
-        const attHref = !href && host.openLink && host.isAttachment && (() => { try { return host.isAttachment(rawHref) === true; } catch (e) { return false; } })() ? rawHref : null;
-        let a;
-        if (attHref) { a = el('a', 'rn-link rn-file-link'); a.setAttribute('href', attHref); }
-        else if (href && sealed && !host.openLink) { a = el('span', 'rn-link-off'); a.title = href; }
-        else if (href) { a = el('a', 'rn-link'); a.setAttribute('href', href); a.setAttribute('rel', 'noopener noreferrer nofollow'); a.setAttribute('referrerpolicy', 'no-referrer'); if (!sealed && !host.openLink && /^https:/i.test(href)) a.setAttribute('target', '_blank'); }
-        else a = el('span', 'rn-link-off');
+        const a = anchor(String(t.attrGet('href') || ''));
         top().appendChild(a); stack.push(a);
       }
       else if (t.nesting === -1 && stack.length > 1) stack.pop();
@@ -108,11 +101,38 @@ export function mount(target, input, host) {
       else if (t.type === 'text_special' || t.type === 'entity') top().appendChild(document.createTextNode(t.content));
     }
   }
+  function anchor(rawHref) {
+    const href = safeHref(rawHref);
+    const attHref = !href && host.openLink && host.isAttachment && (() => { try { return host.isAttachment(rawHref) === true; } catch (e) { return false; } })() ? rawHref : null;
+    let a;
+    if (attHref) { a = el('a', 'rn-link rn-file-link'); a.setAttribute('href', attHref); }
+    else if (href && sealed && !host.openLink) { a = el('span', 'rn-link-off'); a.title = href; }
+    else if (href) { a = el('a', 'rn-link'); a.setAttribute('href', href); a.setAttribute('rel', 'noopener noreferrer nofollow'); a.setAttribute('referrerpolicy', 'no-referrer'); if (!sealed && !host.openLink && /^https:/i.test(href)) a.setAttribute('target', '_blank'); }
+    else a = el('span', 'rn-link-off');
+    return a;
+  }
+  /** A callout kept as HTML (callout.js), from its plain tree. */
+  function htmlCallout(c, line) {
+    const box = setLine(el('aside', 'sr-callout'), line), body = el('div', 'sr-callout-body');
+    const draw = (kids, parent, inCode) => {
+      for (const n of kids) {
+        if (typeof n === 'string') { if (inCode) parent.appendChild(document.createTextNode(n)); else text(parent, n); continue; }
+        const e = n.tag === 'a' ? anchor(n.href) : el(n.tag);
+        if (n.start != null) e.setAttribute('start', String(n.start));
+        parent.appendChild(e); draw(n.children, e, inCode || n.tag === 'code');
+      }
+    };
+    draw(c.children, body, false);
+    box.appendChild(el('span', 'sr-callout-mark', c.emoji)); box.appendChild(body);
+    return box;
+  }
   function text(parent, s) {
     let at = 0, m; WIKI.lastIndex = 0;
+    const inLink = !!parent.closest('a'); // a wikilink in a link is its words: a tap goes to one place
     while ((m = WIKI.exec(s))) {
       if (m.index > at) parent.appendChild(document.createTextNode(s.slice(at, m.index)));
       const ref = m[1].trim(), label = (m[2] || m[1]).trim();
+      if (inLink) { parent.appendChild(document.createTextNode(label)); at = m.index + m[0].length; continue; }
       const w = el('span', 'rn-wikilink', label);
       if (host.openNote) {
         w.setAttribute('role', 'link'); w.tabIndex = 0;
@@ -215,6 +235,7 @@ export function mount(target, input, host) {
       if (t.type === 'code_block') { top().appendChild(codeFrame(setLine(el('pre', 'rn-code'), line), t.content, '')); continue; }
       if (t.type === 'hr') { top().appendChild(el('hr')); continue; }
       if (t.type === 'html_block') {
+        if (t.meta && t.meta.rnCallouts) { for (const c of t.meta.rnCallouts) top().appendChild(htmlCallout(c, line + c.line)); continue; }
         const parts = t.meta && t.meta.rnDetails;
         if (!parts) { top().appendChild(setLine(el('p', 'rn-raw', t.content.replace(/\n+$/, '')), line)); continue; }
         for (const p of parts) {

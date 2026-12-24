@@ -22,6 +22,7 @@ import {
   isSafeHref,
   remarkInlineTokens,
 } from "./remark-inline-tokens.js";
+import { remarkHtmlCallouts } from "./remark-html-callouts.js";
 import { type WikilinkResolver, remarkWikilinks } from "./remark-wikilinks.js";
 
 /**
@@ -200,6 +201,7 @@ export interface MarkdownViewProps {
  *
  * Wraps `react-markdown` with:
  *  - GFM (tables, strikethrough, task lists),
+ *  - {@link remarkHtmlCallouts}: a callout another editor kept as HTML, drawn from plain nodes,
  *  - the {@link remarkWikilinks} plugin wired to a per-surface `resolve` hook,
  *  - safe prose-only {@link remarkInlineTokens} support for `@mentions` / refs,
  *  - strict href sanitization ({@link isSafeHref}: blocks `javascript:`, `data:`,
@@ -503,6 +505,7 @@ export function MarkdownView({
   type RemarkPlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>;
   const remark: RemarkPlugins = [
     remarkGfm,
+    remarkHtmlCallouts, // before wikilinks and tokens, which then read its words too
     // Order relative to remarkWikilinks only matters for one unreachable
     // edge: a literal newline typed INSIDE [[...]] syntax. Neither order
     // handles it fully (this order: the wikilink fails to parse and raw

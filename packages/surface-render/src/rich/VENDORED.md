@@ -33,3 +33,6 @@ upstream them first):
   is only an id (a ULID, a UUID, a long hex), or whose name is its first line,
   takes that short first line as its title, drawn once; a path that is only an
   id with no such line draws no title, never the id.
+- `callout.js` + `callout.d.ts` (new), `parse.js`, `mount.js`: a callout another editor (Prism) keeps as one line of
+  HTML is drawn as one, from plain nodes (`.sr-callout`, in `../../styles.css`); `MarkdownView` uses the same parser.
+- `mount.js`: a wikilink inside a link is the link's words, not a second link.

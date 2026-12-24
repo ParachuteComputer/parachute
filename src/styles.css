@@ -858,6 +858,11 @@ footer.launcher-foot a { color: var(--ink-muted); }
 .prose-note ul, .prose-note ol { padding-left: 1.3em; }
 .prose-note code { font: .86em var(--mono); }
 .prose-note pre { overflow-x: auto; }
+/* a table as the kit's Note draws one (kit/parts.css), wider than the page it scrolls in its own frame; [data-density] is
+   MarkdownView's: a rich note (.rn) has its own tables */
+.prose-note[data-density] table { display: block; max-width: 100%; overflow-x: auto; margin: .85em 0; border-collapse: collapse; font: 400 var(--fs-small)/1.45 var(--sans); overflow-wrap: normal; }
+.prose-note[data-density] :is(td, th) { padding: 6px 12px 6px 0; border-bottom: var(--divider-w) solid var(--line); text-align: left; vertical-align: top; }
+.prose-note[data-density] th { color: var(--ink-muted); font-weight: 600; }
 .prose-note .wikilink-unresolved { border-bottom: 0; }
 }
 

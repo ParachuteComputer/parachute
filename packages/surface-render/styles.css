@@ -109,6 +109,30 @@ span.wikilink-unresolved {
   overflow-x: auto;
 }
 
+/* ── A callout another editor kept as HTML (MarkdownView and rich-notes-kit) ──
+ * Its emoji beside its words; an edge and a border, so it holds in greyscale. */
+.sr-callout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 0.65em;
+  margin: 0.75em 0;
+  padding: 10px 14px;
+  border: var(--border-w, 1px) solid var(--field-border, rgba(127, 127, 127, 0.25));
+  border-inline-start: 3px solid var(--ink-muted, currentColor);
+  border-radius: var(--radius-input, 8px);
+  background: var(--fill, rgba(127, 127, 127, 0.08));
+}
+.sr-callout-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sr-callout .sr-callout-body > :first-child {
+  margin-top: 0;
+}
+.sr-callout .sr-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
 /* ── Fenced code block header + Copy button (MarkdownView) ─────────────────
  * Uses Parachute derived theme tokens with neutral fallbacks so Light, Dark,
  * and Daylight contrast hold automatically with zero per-theme overrides.

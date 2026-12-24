@@ -8,7 +8,8 @@ applets' `Note` part draw rich notes now, from one copy (AUDIT.md, section 3).
   for two type casts in `src/markdown/remark-wikilinks.ts` (marked `parachute:`) so it type-checks against this
   repo's mdast types, and one change of behaviour there (marked `parachute (T-476)`): a link with no alias reads as
   its note's name, not its folders. `src/markdown/MarkdownView.tsx` adds one rehype step (marked `parachute (T-593)`):
-  each top-level block, list item and table row carries `data-line`, its source line, as rich-notes-kit's view already does. Its own tests stayed upstream (`src/__tests__`). The two sheets are wrapped in the app's
+  each top-level block, list item and table row carries `data-line`, its source line, as rich-notes-kit's view already does. `src/markdown/remark-html-callouts.ts` is this repo's: a callout kept as HTML (Prism's) is drawn, not shown as tags
+  (`.sr-callout` in `styles.css`). In `remark-wikilinks.ts` a wikilink inside a link is the link's words. Its own tests stayed upstream (`src/__tests__`). The two sheets are wrapped in the app's
   `parachute.parts` cascade layer (src/kit/base.css), and `rich-notes-kit.css` draws its focus ring in the app's accent
   (both marked `Parachute:`).
 - The app imports it by its published name, `@openparachute/surface-render`, which `vite.config.ts` and

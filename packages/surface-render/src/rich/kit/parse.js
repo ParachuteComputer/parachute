@@ -7,6 +7,7 @@ import { md } from './md.js';
 import { splitLines, frontMatter, decodeEntities } from './text.js';
 import { task, logLine, cellNumber, isoDate } from './rules.js';
 import { types, typeOf } from './registry.js';
+import { htmlCallouts } from './callout.js';
 
 export const RULE_TEXT = {
   'G1-yaml': 'facts written as a YAML block in the content: they belong in the note\'s metadata',
@@ -14,7 +15,7 @@ export const RULE_TEXT = {
   'G3-due': 'a due date that is not a real date (write due YYYY-MM-DD)',
   'G5-callout': 'a callout word outside the five (NOTE, TIP, IMPORTANT, WARNING, CAUTION): shown as a quote',
   'G5-nested': 'a callout inside a list or a quote: callouts are top level only',
-  'G6-html': 'HTML other than <details> and <summary>: shown as text',
+  'G6-html': 'HTML other than <details>, <summary> and a callout: shown as text',
   'G6-nested': '<details> inside a list or a quote: shown as text (top level only)',
   'R1-two-amounts': 'an ingredient line with more than one amount: one ingredient per line reads better',
   'R2-paragraphs': 'a step with more than one paragraph: one paragraph per step',
@@ -161,6 +162,8 @@ export function parse(note, opts) {
       }
     }
     if (t.type === 'html_block') {
+      const boxes = htmlCallouts(t.content);
+      if (boxes) { t.meta = { ...(t.meta || {}), rnCallouts: boxes }; return; }
       const parts = detailsParts(t.content);
       if (parts && t.level === 0) { t.meta = { ...(t.meta || {}), rnDetails: parts }; parts.forEach((p) => { if (p.open) details.push({ line: t.map[0] + 1, open: p.startsOpen, summary: null }); else if (p.summary != null && details.length) details[details.length - 1].summary = p.summary; }); }
       else warn(t.map[0] + 1, parts ? 'G6-nested' : 'G6-html');
