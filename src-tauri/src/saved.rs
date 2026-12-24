@@ -70,22 +70,7 @@ pub fn write(dir: &Path, subject: &str, json: &str) -> Result<(), Refusal> {
         };
     }
     std::fs::create_dir_all(dir).map_err(|_| no("storage", "The app's data folder can't be written."))?;
-    let tmp = path.with_extension("json.tmp");
-    let done = (|| -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(json.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, &path)?;
-        // the rename on disk too, so a power cut can't bring the older copy back
-        if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    })();
-    done.map_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-        no("storage", "What this applet saved couldn't be written.")
-    })?;
+    synced_write(&path, json.as_bytes()).map_err(|_| no("storage", "What this applet saved couldn't be written."))?;
     // whose it is, so signing out of its vault finds it with no list of the vault's applets (subjects.rs)
     crate::subjects::note(dir, subject, None, None);
     Ok(())
@@ -128,32 +113,88 @@ fn key_file(dir: &Path, subject: &str, key: &str) -> PathBuf {
 fn key_ok(k: &str) -> bool {
     !k.is_empty() && k.chars().count() <= 100
 }
+/// Write whole: a temporary file beside it, synced, then renamed over it, so a crash or a power cut leaves the old file
+/// or the new one. The file is this user's alone (0600). A write that fails leaves no temporary file, and what one the
+/// app was killed in left goes with the next write of the same file.
 pub(crate) fn synced_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let done = (|| -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)?;
-        if let Some(d) = path.parent().and_then(|p| std::fs::File::open(p).ok()) {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    })();
-    if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    // this run's own word is in each name, so a write still going on in another thread is told from one left behind
+    static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let word = || hex(&nostr::secp256k1::rand::random::<[u8; 8]>());
+    let run = RUN.get_or_init(word);
+    if let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) {
+        let (all, ours) = (format!("{name}."), format!("{name}.{run}-"));
+        let _ = sweep(dir, |n| n.starts_with(&all) && !n.starts_with(&ours));
     }
-    done
+    let (tmp, mut f) = temp_beside(path, || format!("{run}-{}", word()))?;
+    let done = f.write_all(bytes).and_then(|()| f.sync_all());
+    drop(f);
+    if let Err(e) = done.and_then(|()| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    // the rename on disk too, so a power cut can't bring the older copy back
+    if let Some(d) = path.parent().and_then(|p| std::fs::File::open(p).ok()) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
-/** The keys of the files it keeps, sorted. */
+/// A new file `<name>.<word>.tmp` beside `path`. Its name can't be guessed, and one that is taken (a link too) is never
+/// opened: another word is tried.
+fn temp_beside(path: &Path, mut word: impl FnMut() -> String) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_string_lossy();
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut tries = 0;
+    loop {
+        let tmp = path.with_file_name(format!("{name}.{}.tmp", word()));
+        match opts.open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 8 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Remove what writes that were stopped (the app killed) left in `dir`: the temporary files whose name `ours` takes.
+fn sweep(dir: &Path, ours: impl Fn(&str) -> bool) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(|n| n.ends_with(".tmp") && ours(n)) {
+            match std::fs::remove_file(entry.path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/** The keys of the files it keeps, sorted (none when the list can't be read: `listed_keys` says so). */
 pub fn file_keys(dir: &Path, subject: &str) -> Vec<String> {
-    let mut keys: Vec<String> = std::fs::read(files_dir(dir, subject).join("keys.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    listed_keys(dir, subject).unwrap_or_default()
+}
+/// The same, or a refusal when the list is there and can't be read: a change made as if it were empty would be written
+/// over it. Read entry by entry, so one that isn't a key hides none of the others.
+fn listed_keys(dir: &Path, subject: &str) -> Result<Vec<String>, Refusal> {
+    let list: Vec<serde_json::Value> = match std::fs::read(files_dir(dir, subject).join("keys.json")) {
+        Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(_) => return Err(no("storage", "The files this applet keeps can't be listed.")),
+    };
+    let mut keys: Vec<String> = list.iter().filter_map(|k| k.as_str().map(str::to_string)).collect();
     // only those whose file is there (a write that stopped between the file and the list)
     keys.retain(|k| key_file(dir, subject, k).is_file());
     keys.sort();
     keys.dedup();
-    keys
+    Ok(keys)
 }
 fn write_keys(dir: &Path, subject: &str, keys: &[String]) -> Result<(), Refusal> {
     synced_write(&files_dir(dir, subject).join("keys.json"), serde_json::to_string(keys).unwrap_or_else(|_| "[]".into()).as_bytes()).map_err(|_| no("storage", "The files this applet keeps can't be listed."))
@@ -174,7 +215,7 @@ pub fn put_file(dir: &Path, subject: &str, key: &str, bytes: &[u8]) -> Result<()
     if bytes.len() > FILE_MAX {
         return Err(no("too_large", "A file it keeps is 25 MB at most."));
     }
-    let mut keys = file_keys(dir, subject);
+    let mut keys = listed_keys(dir, subject)?;
     let others: u64 = keys.iter().filter(|k| k.as_str() != key).filter_map(|k| std::fs::metadata(key_file(dir, subject, k)).ok()).map(|m| m.len()).sum();
     if others + bytes.len() as u64 > FILES_MAX {
         return Err(no("too_large", "The files this applet keeps on this device are full (100 MB)."));
@@ -207,7 +248,7 @@ pub fn drop_file(dir: &Path, subject: &str, key: &str) -> Result<(), Refusal> {
     if !key_ok(key) {
         return Ok(());
     }
-    let mut keys = file_keys(dir, subject);
+    let mut keys = listed_keys(dir, subject)?;
     let had = keys.len();
     keys.retain(|k| k != key);
     if keys.len() != had {
@@ -270,6 +311,9 @@ pub fn forget_hub_saved(dir: &Path, subjects: &[String], last_on_device: bool) -
             }
         }
     }
+    // half-written copies of their state, named after the file each was for
+    let stems: std::collections::HashSet<String> = subjects.iter().filter_map(|s| Some(file_for(dir, s).file_stem()?.to_str()?.to_string())).collect();
+    sweep(dir, |n| n.split('.').next().is_some_and(|stem| stems.contains(stem))).map_err(|_| no("storage", "What this applet saved can't be cleared."))?;
     Ok(())
 }
 
@@ -312,7 +356,7 @@ pub async fn saved_file_keys<R: Runtime>(app: AppHandle<R>, subject: String) -> 
     if !subject_ok(&subject) {
         return Err(no("bad_request", "No such applet."));
     }
-    Ok(file_keys(&dir_of(&app)?, &subject))
+    listed_keys(&dir_of(&app)?, &subject)
 }
 
 #[cfg(test)]
@@ -403,5 +447,105 @@ mod tests {
         assert!(put_file(&d, "a", "", b"x").is_err());
         let f = key_file(&d, "a", "../../etc/passwd");
         assert_eq!(f.parent().unwrap(), files_dir(&d, "a").as_path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_at_a_temp_name_is_never_written_through() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = tmp();
+        let victim = d.join("victim");
+        std::fs::write(&victim, b"precious").unwrap();
+        symlink(&victim, file_for(&d, "s").with_extension("json.tmp")).unwrap();
+        write(&d, "s", r#"{"a":1}"#).unwrap();
+        std::fs::create_dir_all(files_dir(&d, "s")).unwrap();
+        symlink(&victim, key_file(&d, "s", "voice").with_extension("tmp")).unwrap();
+        symlink(&victim, files_dir(&d, "s").join("keys.tmp")).unwrap();
+        put_file(&d, "s", "voice", b"bytes").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        // what was written is a file of its own, the person's alone
+        for f in [file_for(&d, "s"), key_file(&d, "s", "voice"), files_dir(&d, "s").join("keys.json")] {
+            let m = std::fs::symlink_metadata(&f).unwrap();
+            assert!(m.is_file(), "{f:?}");
+            assert_eq!(m.permissions().mode() & 0o777, 0o600, "{f:?}");
+        }
+        assert_eq!(get_file(&d, "s", "voice").unwrap().as_deref(), Some(&b"bytes"[..]));
+    }
+
+    #[test]
+    fn a_temp_name_that_is_taken_is_passed_over_and_the_tries_end() {
+        let d = tmp();
+        let path = d.join("f.json");
+        std::fs::write(d.join("f.json.a.tmp"), b"another's").unwrap();
+        let mut words = ["a", "a", "b"].into_iter();
+        let (made, _) = temp_beside(&path, || words.next().unwrap().into()).unwrap();
+        assert_eq!(made, d.join("f.json.b.tmp"));
+        assert_eq!(temp_beside(&path, || "a".into()).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(d.join("f.json.a.tmp")).unwrap(), b"another's");
+    }
+
+    #[test]
+    fn one_bad_key_in_the_list_hides_no_other_file() {
+        let d = tmp();
+        put_file(&d, "a", "voice-1", b"one").unwrap();
+        std::fs::write(files_dir(&d, "a").join("keys.json"), br#"[7,"voice-1",null]"#).unwrap();
+        assert_eq!(file_keys(&d, "a"), vec!["voice-1".to_string()]);
+        put_file(&d, "a", "voice-2", b"two").unwrap();
+        assert_eq!(file_keys(&d, "a"), vec!["voice-1".to_string(), "voice-2".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_list_that_cant_be_read_is_an_error_and_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp();
+        put_file(&d, "a", "voice-1", b"one").unwrap();
+        let list = files_dir(&d, "a").join("keys.json");
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&list).is_ok() {
+            return; // root reads it anyway
+        }
+        assert!(put_file(&d, "a", "voice-2", b"two").is_err());
+        assert!(drop_file(&d, "a", "voice-1").is_err());
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(file_keys(&d, "a"), vec!["voice-1".to_string()]);
+    }
+
+    #[test]
+    fn what_a_killed_write_left_goes_with_the_next_write_or_the_sign_out() {
+        let d = tmp();
+        let left = |f: PathBuf| f.with_file_name(format!("{}.0badc0de.tmp", f.file_name().unwrap().to_str().unwrap()));
+        write(&d, "b", r#"{"draft":"y"}"#).unwrap();
+        put_file(&d, "a", "voice", b"one").unwrap();
+        let (a, b, voice) = (left(file_for(&d, "a")), left(file_for(&d, "b")), left(key_file(&d, "a", "voice")));
+        let plant = || [&a, &b, &voice].map(|f| std::fs::write(f, b"half").unwrap());
+        plant();
+        write(&d, "a", r#"{"draft":"x"}"#).unwrap();
+        put_file(&d, "a", "voice", b"two").unwrap();
+        assert!(!a.exists() && !voice.exists());
+        assert!(b.exists(), "only that file's own");
+        plant();
+        forget_hub_saved(&d, &["a".into()], false).unwrap();
+        assert!(!a.exists() && !voice.exists());
+        assert!(b.exists(), "another vault's is its own");
+        // one that can't be removed as a file doesn't stop the last vault's wipe
+        std::fs::create_dir(&a).unwrap();
+        forget_hub_saved(&d, &["a".into()], true).unwrap();
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn writes_of_one_file_at_once_all_land_whole() {
+        let d = tmp();
+        let path = d.join("f.json");
+        std::thread::scope(|s| {
+            for t in 0..8u8 {
+                let path = &path;
+                s.spawn(move || (0..20).for_each(|_| synced_write(path, &[t; 5000]).unwrap()));
+            }
+        });
+        let b = std::fs::read(&path).unwrap();
+        assert!(b.len() == 5000 && b.iter().all(|x| *x == b[0]));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
     }
 }

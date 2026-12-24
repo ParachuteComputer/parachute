@@ -15,10 +15,11 @@
 //! names (the applet list, grants), as before.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub(crate) const FILE: &str = "subjects.json";
 /// The device's own (not any vault's): kept through a vault's sign-out.
@@ -39,10 +40,44 @@ pub struct Held {
     pub posts: BTreeSet<String>,
 }
 
+/// Every note there is. Read entry by entry: what can't be read of one hides none of the others, and its subject still
+/// says whose files those are. No file is no notes, and so is one that isn't JSON (nothing in it can be told). One that
+/// is there and can't be read is an error, never no notes.
+fn load(path: &Path) -> std::io::Result<BTreeMap<String, Held>> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    };
+    let entries: serde_json::Map<String, Value> = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        log::warn!("{FILE}: not a JSON object; read as no notes");
+        Default::default()
+    });
+    let mut bad = 0;
+    let all = entries
+        .into_iter()
+        .map(|(subject, v)| {
+            let held = Held::deserialize(&v).unwrap_or_else(|_| {
+                bad += 1;
+                let words = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                Held { slots: words("slots"), posts: words("posts") }
+            });
+            (subject, held)
+        })
+        .collect();
+    if bad > 0 {
+        log::warn!("{FILE}: {bad} notes were damaged; kept what could be read of them");
+    }
+    Ok(all)
+}
+
 /// The notes this run has seen on disk already (`saved` folder, subject, slot, post): a write noted once reads nothing
 /// again (an applet saving on each keystroke).
 static SEEN: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 static LOCK: Mutex<()> = Mutex::new(());
+/// The `saved` folders whose notes a sign-out asked for and couldn't read: its `forget` fails, whatever it can read then
+/// (one that never got to `forget` fails the next, once: a "Clear again" too many, never one too few).
+static MISSED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// Note that `subject` keeps something here (with a token slot or a post file, when it is one). `saved` is the
 /// `saved/` folder. Best effort: a note that can't be written never stops the write it is for.
@@ -54,7 +89,8 @@ pub fn note(saved: &Path, subject: &str, slot: Option<&str>, post: Option<&str>)
         return;
     }
     let path = saved.join(FILE);
-    let mut all: BTreeMap<String, Held> = crate::services::read_json(&path);
+    // (notes that can't be read just now are not written over: this one waits for its next write, if there is one)
+    let Ok(mut all) = load(&path) else { return };
     let had = all.get(subject).cloned();
     let held = all.entry(subject.to_string()).or_default();
     if let Some(s) = slot {
@@ -88,22 +124,29 @@ pub fn in_vault(subject: &str, vault: &str) -> bool {
     subject.strip_prefix(vault).is_some_and(|r| r.starts_with('\0') || r.starts_with(" | ")) && !DEVICE_SUBJECTS.contains(&subject)
 }
 
-/// Every subject noted for the vault `vault` (its key), with what it holds.
+/// Every subject noted for the vault `vault` (its key), with what it holds. None when the notes can't be read: `forget`,
+/// the sign-out's last step, then fails, so it is never taken for done.
 pub fn of_vault(saved: &Path, vault: &str) -> Vec<(String, Held)> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let all: BTreeMap<String, Held> = crate::services::read_json(&saved.join(FILE));
+    let all = load(&saved.join(FILE)).unwrap_or_else(|e| {
+        log::warn!("{FILE} can't be read: {e}");
+        MISSED.lock().unwrap_or_else(|e| e.into_inner()).insert(saved.to_path_buf());
+        BTreeMap::new()
+    });
     all.into_iter().filter(|(s, _)| in_vault(s, vault)).collect()
 }
 
-/// Forget the notes of `subjects` (once their files are gone).
+/// Forget the notes of `subjects` (once their files are gone). An error when the notes can't be read, or couldn't be
+/// when `of_vault` was asked (unless they are gone since, with the whole folder).
 pub fn forget(saved: &Path, subjects: &[String]) -> std::io::Result<()> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     unsee();
     let path = saved.join(FILE);
-    if !path.exists() {
-        return Ok(());
+    let missed = MISSED.lock().unwrap_or_else(|e| e.into_inner()).remove(saved);
+    let mut all = load(&path)?;
+    if missed && path.exists() {
+        return Err(std::io::Error::other("whose files are here couldn't be read"));
     }
-    let mut all: BTreeMap<String, Held> = crate::services::read_json(&path);
     let before = all.len();
     for s in subjects {
         all.remove(s);
@@ -146,5 +189,91 @@ mod tests {
         assert!(of_vault(&d, "recipes").is_empty());
         assert_eq!(of_vault(&d, "recipes@host").len(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("parachute-subjects-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn one_bad_entry_hides_none_of_the_others() {
+        let d = tmp("bad");
+        let kept = r#"{"va\u0000n1":{"slots":["s1"]},"vb\u0000n2":7,"va | n3":{"slots":[5,"s3"],"posts":"x"},"vc\u0000n4":{"posts":["p4.json"]}}"#;
+        std::fs::write(d.join(FILE), kept).unwrap();
+        let va = of_vault(&d, "va");
+        assert_eq!(va.len(), 2, "{va:?}");
+        // (in order: ` ` after `\0`)
+        assert!(va[0].1.slots.contains("s1"));
+        assert_eq!(va[1].1.slots.iter().collect::<Vec<_>>(), ["s3"], "what can be read of a bad entry is");
+        // a bad entry still names whose files these are
+        assert_eq!(of_vault(&d, "vb"), vec![("vb\0n2".to_string(), Held::default())]);
+        // writing another keeps them all, and forgetting one vault's leaves the others'
+        note(&d, "vd\0n5", None, None);
+        forget(&d, &["va\0n1".into(), "va | n3".into()]).unwrap();
+        assert!(of_vault(&d, "va").is_empty());
+        assert_eq!((of_vault(&d, "vb").len(), of_vault(&d, "vd").len()), (1, 1));
+        assert!(of_vault(&d, "vc")[0].1.posts.contains("p4.json"));
+    }
+
+    #[test]
+    fn a_sign_out_clears_the_vaults_files_past_another_vaults_bad_entry() {
+        let d = tmp("signout");
+        let sv = d.join(crate::saved::DIR);
+        crate::saved::write(&sv, "va\0n1", r#"{"draft":"a"}"#).unwrap();
+        crate::saved::write(&sv, "vb\0n2", r#"{"draft":"b"}"#).unwrap();
+        std::fs::write(sv.join(FILE), r#"{"va\u0000n1":{},"vb\u0000n2":"not an entry"}"#).unwrap();
+        let hub = url::Url::parse("https://hub-a.example").unwrap();
+        crate::forget::forget_hub_in(&d, &hub, Some("va"), &[], &[], false, false).unwrap();
+        assert_eq!(crate::saved::read(&sv, "va\0n1").unwrap(), "{}");
+        assert_eq!(crate::saved::read(&sv, "vb\0n2").unwrap(), r#"{"draft":"b"}"#);
+        crate::forget::forget_hub_in(&d, &hub, Some("vb"), &[], &[], false, false).unwrap();
+        assert_eq!(crate::saved::read(&sv, "vb\0n2").unwrap(), "{}");
+    }
+
+    #[test]
+    fn a_sign_out_with_notes_that_cant_be_read_is_not_a_success() {
+        let d = tmp("unreadable");
+        let sv = d.join(crate::saved::DIR);
+        // (a folder in the file's place: unreadable to root too)
+        std::fs::create_dir_all(sv.join(FILE)).unwrap();
+        assert!(forget(&sv, &["va\0n1".into()]).is_err());
+        let hub = url::Url::parse("https://hub-a.example").unwrap();
+        assert!(crate::forget::forget_hub_in(&d, &hub, Some("va"), &[], &[], false, false).is_err());
+    }
+
+    #[test]
+    fn a_sign_out_that_missed_the_notes_fails_even_if_they_can_be_read_by_its_end() {
+        let d = tmp("missed");
+        std::fs::create_dir_all(d.join(FILE)).unwrap();
+        assert!(of_vault(&d, "va").is_empty());
+        std::fs::remove_dir(d.join(FILE)).unwrap();
+        std::fs::write(d.join(FILE), r#"{"va\u0000n1":{}}"#).unwrap();
+        assert!(forget(&d, &[]).is_err());
+        // "Clear again" finds them
+        assert_eq!(of_vault(&d, "va").len(), 1);
+        forget(&d, &["va\0n1".into()]).unwrap();
+        assert!(of_vault(&d, "va").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn notes_that_cant_be_read_are_never_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("locked");
+        note(&d, "va\0n1", Some("s1"), None);
+        let f = d.join(FILE);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&f).is_ok() {
+            return; // root reads it anyway
+        }
+        note(&d, "vb\0n2", None, None);
+        assert!(forget(&d, &["va\0n1".into()]).is_err());
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(of_vault(&d, "va")[0].1.slots.contains("s1"));
+        // and the one that couldn't be noted is, the next time it writes
+        note(&d, "vb\0n2", None, None);
+        assert_eq!(of_vault(&d, "vb").len(), 1);
     }
 }

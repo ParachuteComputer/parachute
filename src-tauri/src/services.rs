@@ -1209,14 +1209,12 @@ pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> 
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Write whole, through a temporary file, so a crash leaves the old file or the new one.
+/// Write whole, so a crash leaves the old file or the new one (saved.rs `synced_write`).
 pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_vec(value).map_err(std::io::Error::other)?)?;
-    std::fs::rename(&tmp, path)
+    crate::saved::synced_write(path, &serde_json::to_vec(value).map_err(std::io::Error::other)?)
 }
 
 // ── the broker ──
@@ -3336,5 +3334,47 @@ mod tests {
         assert!(e.contains("a gateway's url ends in /"), "{e}");
         // a program's sign-in has no notify either
         assert!(http_notify(&json!({}), &Url::parse("https://door.example/").unwrap(), &Auth::Program).is_err());
+    }
+
+    // ── files in the app's data directory ──
+
+    #[cfg(unix)]
+    #[test]
+    fn write_json_follows_no_planted_link_and_keeps_the_file_private() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = dir("write-json-link");
+        std::fs::create_dir_all(&d).unwrap();
+        let (path, victim) = (d.join(TOKENS_FILE), d.join("victim"));
+        std::fs::write(&victim, b"precious").unwrap();
+        symlink(&victim, path.with_extension(format!("tmp{}", std::process::id()))).unwrap();
+        symlink(&victim, path.with_extension("tmp")).unwrap();
+        for n in [1, 2] {
+            write_json(&path, &vec![n]).unwrap();
+            let m = std::fs::symlink_metadata(&path).unwrap();
+            assert!(m.is_file(), "a file, not the link renamed into place");
+            assert_eq!(m.permissions().mode() & 0o777, 0o600);
+            assert_eq!(read_json::<Vec<i32>>(&path), vec![n]);
+        }
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+    }
+
+    #[test]
+    fn a_write_json_that_fails_leaves_what_was_there_and_no_temp_file() {
+        struct Never;
+        impl Serialize for Never {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("no"))
+            }
+        }
+        let d = dir("write-json-fails");
+        write_json(&d.join("a.json"), &vec![1]).unwrap();
+        assert!(write_json(&d.join("a.json"), &Never).is_err());
+        assert_eq!(read_json::<Vec<i32>>(&d.join("a.json")), vec![1]);
+        // written, but it can't take its place: a folder with something in it is there
+        std::fs::create_dir_all(d.join("b.json/kept")).unwrap();
+        assert!(write_json(&d.join("b.json"), &vec![2]).is_err());
+        let mut names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["a.json", "b.json"]);
     }
 }
