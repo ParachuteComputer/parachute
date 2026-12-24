@@ -7,8 +7,8 @@ mod http_server;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use http_server::{reply, serve, Log, Reply, Seen};
 use nostr::base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64U};
@@ -97,6 +97,13 @@ impl Idp {
 
 type Shared = Arc<Mutex<Idp>>;
 
+/// Where the stand-ins run: apart from the test's runtime, so that one holding an answer can't stall the test that is to
+/// let it go. (On macOS CI an answer was held past the client's 30 s, once; what stalled there wasn't found.)
+fn stand_ins() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap())
+}
+
 /// One server that is both the issuer and the API it signs in for (`/api/`).
 async fn stand_in(set: impl FnOnce(&mut Idp)) -> (String, Shared, Log) {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -105,7 +112,7 @@ async fn stand_in(set: impl FnOnce(&mut Idp)) -> (String, Shared, Log) {
     let idp: Shared = Arc::new(Mutex::new(idp));
     let (at, state) = (Arc::new(Mutex::new(String::new())), idp.clone());
     let origin = at.clone();
-    let (o, seen) = serve(move |s: &Seen| answer(&state, &origin.lock().unwrap().clone(), s)).await;
+    let (o, seen) = stand_ins().spawn(serve(move |s: &Seen| answer(&state, &origin.lock().unwrap().clone(), s))).await.unwrap();
     *at.lock().unwrap() = o.clone();
     (o, idp, seen)
 }
@@ -116,10 +123,9 @@ fn held(state: &Shared, slow: u64) {
     // off the runtime's worker, or what is queued on it waits as long
     tokio::task::block_in_place(|| {
         std::thread::sleep(Duration::from_millis(slow));
-        for _ in 0..2000 {
-            if !state.lock().unwrap().hold {
-                break;
-            }
+        // (by the clock: a count of short sleeps took 105 s on a Mac runner)
+        let until = Instant::now() + Duration::from_secs(20);
+        while state.lock().unwrap().hold && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
     });
@@ -800,12 +806,14 @@ async fn a_sign_out_stands_against_a_sign_in_or_renewal_still_going() {
     let b2 = b.clone();
     let going = tokio::spawn(async move { get(&b2, "rooms").await });
     reached(&idp).await;
-    // (the stand-in answers one request at a time: the sign-out's own waits for the renewal's)
     let (b2, d2) = (b.clone(), d.clone());
     let out = tokio::spawn(async move { b2.oauth_revoke(SUBJECT, &d2).await });
-    while !kept(&b).is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let deleted = async {
+        while !kept(&b).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(15), deleted).await.expect("the sign-out deletes here without waiting for the renewal");
     idp.lock().unwrap().hold = false;
     out.await.unwrap().unwrap();
     assert_eq!(code(going.await.unwrap()), "needs_sign_in");
