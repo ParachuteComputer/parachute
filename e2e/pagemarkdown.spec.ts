@@ -107,3 +107,27 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("a wikilink inside a link: one tap opens the link, and the note stays", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await context.route("https://example.org/**", (r) => r.fulfill({ contentType: "text/html", body: "seeds" }));
+  // the first is drawn by the plain renderer; the task makes the second one rich-notes-kit's
+  for (const [kind, more] of [["plain", ""], ["rich", "\n- [ ] Dig the bed\n"]] as const) {
+    const content = `# Seeds\n\nLead.\n\n<div data-type="callout"><p>See <a href="https://example.org/seeds">[[Welcome]]</a></p></div>\n${more}`;
+    const { id } = await api(hubState(), "POST", "notes", { path: `Garden/Linked ${kind}`, content }) as { id: string };
+    made.push(id);
+    for (const at of [`/v/${VAULT}/n/${id}?with=vault`, `/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&record=${id}`]) {
+      await page.goto(at);
+      const root = at.includes("with=vault") ? ui(page) : page.frameLocator('iframe.applet-frame[title="Vault"]:visible');
+      const words = root.locator("aside.sr-callout").getByText("Welcome", { exact: true });
+      await expect(words).toBeVisible({ timeout: 20_000 });
+      const was = page.url();
+      const [out] = await Promise.all([page.waitForEvent("popup", { timeout: 10_000 }), words.click()]);
+      expect(out.url()).toBe("https://example.org/seeds");
+      await out.close();
+      await page.waitForTimeout(700); // (a second move would come after the first)
+      expect(page.url()).toBe(was);
+      await expect(words).toBeVisible();
+    }
+  }
+});

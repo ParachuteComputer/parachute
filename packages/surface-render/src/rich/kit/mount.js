@@ -128,9 +128,11 @@ export function mount(target, input, host) {
   }
   function text(parent, s) {
     let at = 0, m; WIKI.lastIndex = 0;
+    const inLink = !!parent.closest('a, .rn-link-off'); // a wikilink in a link is its words: a tap goes to one place
     while ((m = WIKI.exec(s))) {
       if (m.index > at) parent.appendChild(document.createTextNode(s.slice(at, m.index)));
       const ref = m[1].trim(), label = (m[2] || m[1]).trim();
+      if (inLink) { parent.appendChild(document.createTextNode(label)); at = m.index + m[0].length; continue; }
       const w = el('span', 'rn-wikilink', label);
       if (host.openNote) {
         w.setAttribute('role', 'link'); w.tabIndex = 0;

@@ -77,6 +77,26 @@ describe.each(VIEWS)("a page from another editor, drawn by %s", (_name, more, ro
     cleanup();
     expect(taps(box(`<p><a title="x href='https://bad.example/'" href="https://good.example/">t</a></p>`))).toEqual([["t", "https://good.example/"]]);
   });
+  it("a wikilink inside a link is the link's words: one tap, one place", () => {
+    const url = "https://example.org/";
+    for (const body of [box(`<p>See <a href="${url}">[[Garden/Peas|the peas]] [[Peas]]</a></p>`), box(`<p><a href="${url}"><strong>[[Peas]]</strong></a></p>`), `Go [to [[Peas]]](${url}) now`]) {
+      const { container, onLink } = draw(body);
+      const a = container.querySelector(`a[href="${url}"]`)!;
+      expect(a.textContent).toContain("Peas");
+      expect(container.querySelectorAll("a a, a [role=link], .rn-wikilink")).toHaveLength(0);
+      // (a tap on the words, where the wikilink would be)
+      let deepest: Element = a; while (deepest.lastElementChild) deepest = deepest.lastElementChild;
+      fireEvent.click(deepest);
+      expect(onLink.mock.calls).toEqual([[url]]);
+      cleanup();
+    }
+  });
+  it("a link inside a link is no page an editor writes: text, whole", () => {
+    const html = box(`<p><a href="https://example.org/a">x <a href="https://example.org/b">y</a></a></p>`);
+    const { container, el } = callout(html);
+    expect(el).toBeNull();
+    expect(container.textContent).toContain(html);
+  });
   it("two callouts on lines that touch are two callouts", () => {
     const { container } = draw(`${CALLOUT}\n${box("<p>Second</p>")}`);
     expect([...container.querySelectorAll(".sr-callout-body")].map((e) => e.textContent?.trim())).toEqual(["Water early.", "Second"]);
@@ -137,10 +157,14 @@ it("a vault's short form in a callout stays as written, not as Markdown", async 
   } finally { delete (globalThis as unknown as { parachute?: unknown }).parachute; }
 });
 
-it("a note that isn't there, named with an &, is drawn as missing in a callout too", async () => {
-  (globalThis as unknown as { parachute?: unknown }).parachute = { app: { links: async (ls: string[]) => ls.map(() => null) } };
+it.each([["&amp;", 1], ["&#38;", 2], ["&#x26;", 3], ["&", 4]] as const)("a note that isn't there, named with %s, is asked for by its name and drawn as missing, in a callout and in the prose", async (amp, n) => {
+  const asked: string[] = [];
+  (globalThis as unknown as { parachute?: unknown }).parachute = { app: { links: async (ls: string[]) => { asked.push(...ls); return ls.map(() => null); } } };
+  const name = `Salt & Pepper ${n}`; // (each its own: an answer is kept for a minute)
+  const wiki = `[[Salt ${amp} Pepper ${n}]]`;
   try {
-    const { container } = render(<Note body={box("<p>[[Salt &amp; Pepper]]</p>")} />);
-    await waitFor(() => expect(container.querySelector(".sr-callout .wikilink-unresolved")?.textContent).toBe("Salt & Pepper"));
+    const { container } = render(<Note body={`${wiki}\n\n${box(`<p>${wiki}</p>`)}`} />);
+    await waitFor(() => expect([...container.querySelectorAll(".wikilink-unresolved")].map((e) => e.textContent)).toEqual([name, name]));
+    expect(asked).toEqual([`[[${name}]]`]);
   } finally { delete (globalThis as unknown as { parachute?: unknown }).parachute; }
 });

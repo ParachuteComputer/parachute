@@ -127,7 +127,7 @@ interface ParentWithChildren {
   children: RootContent[];
 }
 
-function splitTextNode(text: string, resolve: WikilinkResolver): RootContent[] {
+function splitTextNode(text: string, resolve: WikilinkResolver, inLink: boolean): RootContent[] {
   const out: RootContent[] = [];
   let lastIndex = 0;
   for (const match of text.matchAll(new RegExp(WIKILINK_RE.source, WIKILINK_RE.flags))) {
@@ -141,6 +141,12 @@ function splitTextNode(text: string, resolve: WikilinkResolver): RootContent[] {
     // reads "X#A/B"); an alias is said as written
     const hash = target.indexOf("#"), file = hash < 0 ? target : target.slice(0, hash);
     const display = (match[2]?.trim() || `${file.split("/").filter(Boolean).pop() ?? ""}${hash < 0 ? "" : target.slice(hash)}` || target).trim();
+    // parachute: a wikilink inside a link is the link's words (an <a> in an <a> would take one tap to two places)
+    if (inLink) {
+      out.push({ type: "text", value: display });
+      lastIndex = matchIndex + match[0].length;
+      continue;
+    }
     const resolved = resolve(target);
 
     if (resolved === null) {
@@ -186,11 +192,11 @@ function splitTextNode(text: string, resolve: WikilinkResolver): RootContent[] {
   return out;
 }
 
-function transformChildren(node: ParentWithChildren, resolve: WikilinkResolver): void {
+function transformChildren(node: ParentWithChildren, resolve: WikilinkResolver, inLink = false): void {
   const next: RootContent[] = [];
   for (const child of node.children) {
     if (child.type === "text") {
-      const pieces = splitTextNode((child as Text).value, resolve);
+      const pieces = splitTextNode((child as Text).value, resolve, inLink);
       next.push(...pieces);
       continue;
     }
@@ -201,7 +207,7 @@ function transformChildren(node: ParentWithChildren, resolve: WikilinkResolver):
       continue;
     }
     if ("children" in child && Array.isArray((child as { children?: unknown[] }).children)) {
-      transformChildren(child as unknown as ParentWithChildren, resolve);
+      transformChildren(child as unknown as ParentWithChildren, resolve, inLink || child.type === "link" || child.type === "linkReference");
     }
     next.push(child);
   }

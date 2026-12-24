@@ -6,6 +6,7 @@ export {
   type RenderLinkProps,
   rehypeSourceLines,
 } from "./MarkdownView.js";
+export { decodeText } from "../rich/kit/callout.js";
 export { remarkHtmlCallouts } from "./remark-html-callouts.js";
 export {
   isSafeHref,

@@ -11,10 +11,10 @@ const BULB = '💡', DEEPEST = 24;
 const ATTRS = '((?:\\s+[^\\s<>"\'=/]+(?:="[^"]*"|=\'[^\']*\')?)*)\\s*';
 
 /** Entities, as markdown-it reads them in the prose beside it (its unescapeAll reads `\\` marks too: kept as written). */
-const decode = (s) => md.utils.unescapeAll(s.replace(/\\/g, '\\\\'));
+export const decodeText = (s) => md.utils.unescapeAll(s.replace(/\\/g, '\\\\'));
 function attr(attrs, name) {
   // one attribute after another, so a name inside another's value is never taken for one
-  for (const m of attrs.matchAll(/([^\s<>"'=/]+)(?:="([^"]*)"|='([^']*)')?/g)) if (m[1].toLowerCase() === name) return decode(m[2] ?? m[3] ?? '');
+  for (const m of attrs.matchAll(/([^\s<>"'=/]+)(?:="([^"]*)"|='([^']*)')?/g)) if (m[1].toLowerCase() === name) return decodeText(m[2] ?? m[3] ?? '');
   return '';
 }
 /** An emoji, by what it can't be: long, plain ASCII, or with letters or marks in it (a keycap, 1️⃣, has its digit). */
@@ -28,7 +28,7 @@ function inner(src) {
   const root = { tag: '', children: [] }, stack = [root], re = new RegExp('<(/?)([a-z][a-z0-9]*)' + ATTRS + '/?>', 'gi');
   const say = (raw) => {
     const top = stack[stack.length - 1], kids = top.children;
-    const text = decode(stack.some((n) => n.tag === 'code') ? raw : raw.replace(/\s+/g, ' '));
+    const text = decodeText(stack.some((n) => n.tag === 'code') ? raw : raw.replace(/\s+/g, ' '));
     // the space between two blocks is none of the words (between two words' marks it is)
     const prev = kids[kids.length - 1], apart = !prev || /^(p|ul|ol)$/.test(prev.tag);
     if (!text || (/^\s*$/.test(text) && (/^(ul|ol)$/.test(top.tag) || (!top.tag && apart)))) return;
@@ -42,6 +42,7 @@ function inner(src) {
     if (tag === 'br') { stack[stack.length - 1].children.push({ tag, children: [] }); continue; }
     if (m[1]) { if (stack.length < 2 || stack.pop().tag !== tag) return null; continue; }
     if (stack.length > DEEPEST) return null;
+    if (tag === 'a' && stack.some((n) => n.tag === 'a')) return null; // a tap goes to one place
     const node = { tag, children: [] };
     if (tag === 'a') node.href = attr(m[3], 'href');
     if (tag === 'ol' && /^\d{1,9}$/.test(attr(m[3], 'start'))) node.start = Number(attr(m[3], 'start'));

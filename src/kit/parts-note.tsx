@@ -19,6 +19,7 @@ import { VaultImage, isVaultStorageUrl } from "@openparachute/surface-render/emb
 import { needsRich, parseRichNote } from "@openparachute/surface-render/rich";
 import {
   MarkdownView,
+  decodeText,
   type InlineTokenMatch,
   type InlineTokenRule,
   type RenderLinkProps,
@@ -64,7 +65,8 @@ async function copyText(text: string): Promise<boolean> {
 function linksIn(body: string): { wikis: string[]; shorts: string[] } {
   const wikis = new Set<string>(), shorts = new Set<string>();
   eachProse(body, (text) => {
-    for (const m of text.matchAll(/\[\[([^\]\n]{1,512})\]\]/g)) { const t = wikiTarget(m[1].replace(/&amp;/g, "&")); if (t) wikis.add(t); }
+    // (by the name as drawn: its entities read, `&#38;` too, before a `#` is taken for a heading)
+    for (const m of decodeText(text).matchAll(/\[\[([^\]\n]{1,512})\]\]/g)) { const t = wikiTarget(m[1]); if (t) wikis.add(t); }
     for (const f of findNoteRefs(text)) if (f.ref.kind === "short") shorts.add(f.raw);
     return text;
   });
