@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candidates, resolve, type Status } from "./resolve";
+import { candidates, resolve, typesChosen, VAULT, type Status } from "./resolve";
 import type { AppletEntry } from "../applet/discovery";
 import { parseManifest } from "../applet/manifest";
 import { RECIPES } from "../applet/fixtures";
@@ -52,6 +52,55 @@ describe("resolve", () => {
       // defaults that agree still open straight away
       expect(resolve(candidates(both, order, st({ R: "ok", M: "ok" })), { recipe: "R", menu: "R" })).toMatchObject({ kind: "applet", by: "default", candidate: { entry: { noteId: "R" } } });
     }
+  });
+  describe("a record whose type is beneath another (contact is a person)", () => {
+    const P = applet("P", [{ type: "person", path: "People/" }]), C = applet("C", [{ type: "contact", path: "People/" }]);
+    const mira = { id: "m", path: "People/Mira", tags: ["contact"], type_parents: { contact: ["person"] } };
+    const of = (s: Record<string, Status>, d: Record<string, string> = {}, order = [P, C]) => resolve(candidates(mira, order, st(s)), d);
+    const opens = (noteId: string, by: "only" | "default") => ({ kind: "applet", by, candidate: { entry: { noteId } } });
+    it("the applet for the parent opens it when it is the only one", () => expect(of({ P: "ok" }, {}, [P])).toMatchObject(opens("P", "only")));
+    it("the closer type's applet wins, whichever comes first", () => {
+      for (const order of [[P, C], [C, P]]) expect(of({ P: "ok", C: "ok" }, {}, order)).toMatchObject(opens("C", "only"));
+    });
+    it("a closer applet not allowed yet leaves it to the parent's", () => expect(of({ P: "ok", C: "none" })).toMatchObject(opens("P", "only")));
+    it("a choice made for the closer type wins over the parent's; the parent's holds when there is no other", () => {
+      expect(of({ P: "ok", C: "ok" }, { person: "P", contact: "C" })).toMatchObject(opens("C", "default"));
+      expect(of({ P: "ok", C: "ok" }, { person: "P", contact: "vault" })).toEqual({ kind: "vault", line: null, by: "default" });
+      expect(of({ P: "ok", C: "ok" }, { person: "P" })).toMatchObject(opens("P", "default"));
+    });
+    it("Always for the parent's applet holds over a choice made before for the closer type", () => {
+      const cands = candidates(mira, [P, C], st({ P: "ok", C: "ok" })), p = cands.find((c) => c.entry.noteId === "P")!, c = cands.find((x) => x.entry.noteId === "C")!;
+      const after = (choice: string, picked: typeof p | null) => resolve(cands, { person: "P", contact: "C", ...Object.fromEntries(typesChosen(cands, picked).map((t) => [t, choice])) });
+      expect(after("P", p)).toMatchObject(opens("P", "default"));
+      expect(after(VAULT, null)).toMatchObject({ kind: "vault", by: "default" });
+      // the closer one's says nothing of every other person
+      expect(typesChosen(cands, c)).toEqual(["contact"]);
+    });
+    it("Always for the parent's applet leaves the choice for an unrelated type the note also has", () => {
+      const T = applet("T", [{ type: "task", path: "People/" }]), ok = st({ P: "ok", C: "ok", T: "ok" });
+      const both = candidates({ ...mira, tags: ["contact", "task"] }, [P, C, T], ok), p = both.find((c) => c.entry.noteId === "P")!;
+      expect(typesChosen(both, p)).toEqual(["contact", "person"]);
+      const now = { person: "P", contact: "P", task: "T" };
+      expect(resolve(candidates({ ...mira, tags: ["task"], type_parents: undefined }, [P, C, T], ok), now)).toMatchObject(opens("T", "default"));
+      // the note of both: two of its types' choices disagree, so it asks, also when only the parent's applet claims the contact
+      expect(resolve(both, now)).toMatchObject({ kind: "ask" });
+      expect(resolve(candidates({ ...mira, tags: ["contact", "task"] }, [P, T], ok), now)).toMatchObject({ kind: "ask" });
+    });
+    it("a contact's choice goes before a person's by what is beneath what, also when both are as close to the note", () => {
+      const ok = st({ P: "ok", C: "ok" }), was = { person: "P", contact: "C" };
+      const notes: { tags: string[]; type_parents: Record<string, string[]> }[] = [
+        { tags: ["vip"], type_parents: { vip: ["contact", "person"], contact: ["person"] } },
+        { tags: ["contact", "person"], type_parents: { contact: ["person"] } },
+        { tags: ["vip", "figure"], type_parents: { vip: ["contact"], contact: ["person"], figure: ["person"] } },
+      ];
+      for (const n of notes) {
+        const cands = candidates({ ...mira, ...n }, [P, C], ok), p = cands.find((c) => c.entry.noteId === "P")!;
+        expect(resolve(cands, was), n.tags.join()).toMatchObject(opens("C", "default"));
+        const always = Object.fromEntries(typesChosen(cands, p).map((t) => [t, "P"]));
+        expect(resolve(cands, { ...was, ...always }), n.tags.join()).toMatchObject(opens("P", "default"));
+      }
+    });
+    it("none allowed: the line names the closer one first", () => expect(of({})).toMatchObject({ kind: "vault", line: { candidate: { entry: { noteId: "C" } }, others: [{ entry: { noteId: "P" } }] } }));
   });
   it("no candidates: the vault view, no line", () => expect(resolve([], {})).toEqual({ kind: "vault", line: null }));
 });

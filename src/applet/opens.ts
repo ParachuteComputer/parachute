@@ -2,7 +2,7 @@
 // manifest itself stays exactly as the Uni app parses it.
 //
 //   opens:
-//     - type: recipe        # a tag. Notes with it (or a tag beneath it, recipe/…)…
+//     - type: recipe        # a tag. Notes with it (or a tag beneath it, recipe/…, or a type whose parent it is)…
 //       path: Recipes/      # …under this folder open in this applet. Notes it adds here get the type.
 //       screen: home        # optional; one of the manifest's screens
 //
@@ -65,10 +65,42 @@ export const hasType = (tags: readonly unknown[] | null | undefined, type: strin
 /** The folder test the vault module uses (contract.ts `inScope`): plain segments, strictly inside `folder`. */
 const inside = (folder: string, path: string | null | undefined) => inScope([folder], path);
 
-/** The entry of `opens` that claims this note: its type among the note's tags and its path under the entry's folder. */
-export function claimOf(opens: readonly Opens[], note: { path?: string | null; tags?: readonly unknown[] | null }): Opens | null {
-  return opens.find((o) => hasType(note.tags, o.type) && inside(o.path, note.path)) ?? null;
+/** A type and the ones its name is under: a `contact/work` is a `contact` (hasType), and what a contact is. */
+export const named = (t: string) => t.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
+/** What `types` are beneath, by how far up: never one of `types` itself, each name once (so a cycle ends). */
+export function ancestorsOf(types: readonly string[], parentsOf: (type: string) => readonly string[]): string[][] {
+  const seen = new Set(types), out: string[][] = [];
+  for (let at: readonly string[] = types; ;) {
+    const up = [...new Set(at.flatMap(named).flatMap((t) => parentsOf(t)))].filter((t) => !seen.has(t));
+    if (!up.length) return out;
+    up.forEach((t) => seen.add(t));
+    out.push(up);
+    at = up;
+  }
 }
+
+/** A note as a claim reads it. `type_parents`: the parents of its types in its vault, and theirs, by type (its read
+ *  carries them: vault/typeParents.ts; null when they couldn't be read). */
+export type Claimed = { path?: string | null; tags?: readonly unknown[] | null; type_parents?: Readonly<Record<string, readonly string[]>> | null };
+const parentsIn = (note: Claimed) => (t: string): readonly string[] => {
+  const p = note.type_parents;
+  const up: unknown = plain(p) && Object.hasOwn(p, t) ? p[t] : null;
+  return Array.isArray(up) ? up.filter((x): x is string => typeof x === "string") : [];
+};
+/** The entry of `opens` that claims this note: its type among the note's tags, or what they are beneath (a `contact` is a
+ *  `person`), and its path under the entry's folder. The closest type wins, then the first listed. `up`: how far up its
+ *  type is (0: one of the note's own); `above`: what that type is itself beneath. */
+export function claimAt(opens: readonly Opens[], note: Claimed): { claim: Opens; up: number; above: string[] } | null {
+  const here = opens.filter((o) => inside(o.path, note.path));
+  if (!here.length || !Array.isArray(note.tags)) return null;
+  const own = note.tags.filter((t): t is string => typeof t === "string"), parentsOf = parentsIn(note);
+  for (const [up, types] of [own, ...ancestorsOf(own, parentsOf)].entries()) {
+    const claim = here.find((o) => hasType(types, o.type));
+    if (claim) return { claim, up, above: ancestorsOf([claim.type], parentsOf).flat() };
+  }
+  return null;
+}
+export const claimOf = (opens: readonly Opens[], note: Claimed): Opens | null => claimAt(opens, note)?.claim ?? null;
 
 /** The types a note the applet adds at `path` gets: each claimed type whose folder holds it. */
 export const typesFor = (opens: readonly Opens[], path: string): string[] => [...new Set(opens.filter((o) => inside(o.path, path)).map((o) => o.type))];

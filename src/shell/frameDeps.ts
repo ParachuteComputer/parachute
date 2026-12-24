@@ -212,6 +212,8 @@ export async function vaultAtTap(href: string): Promise<string | null> {
     if (!got) return null;
     const [note, roles, list] = got;
     if (!note || typeof note.id !== "string" || !list.ok) return null;
+    // its types' parents weren't known when it was read (vault/typeParents.ts): an applet may claim it
+    if ((note as { type_parents?: unknown }).type_parents === null) return null;
     const decision = resolve(candidates(note, list.entries, (e) => e.status, roles), defaultsNow(rec.key));
     return decision.kind === "vault" && !decision.line ? viewerHref(viewer, rec.key, note.id) : null;
   } catch { return null; }

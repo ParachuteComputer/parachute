@@ -181,8 +181,8 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
 
 ## Where things open
 
-- **A record no applet opens** (no applet's `opens` claims its type, or the person's "Always" for its type is the
-  vault view) opens in Vault, when Vault is in the home vault and allowed on this device:
+- **A record no applet opens** (no applet's `opens` claims its type or a type above it, or the person's "Always" for
+  its type is the vault view) opens in Vault, when Vault is in the home vault and allowed on this device:
   `/v/<vault>/n/<id>` carries on to `/v/<home>/a/<Vault>?vault=<vault>&record=<id>`, which Vault hears as its launch.
   A record an applet opens still opens there; nothing about open-with changed.
 - **A tap in an applet on such a record** (a row's `link.open`, a note link) goes straight to Vault's address: the shell

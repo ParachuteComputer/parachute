@@ -65,6 +65,19 @@ describe("parseOpens", () => {
     for (const path of ["Recipes//x", "Recipes/../Journal/Secret", "Recipes/./x", "Recipes/a\\b", "Recipes/.md", "Recipes"])
       expect(claimOf(opens, { path, tags: ["recipe"] }), path).toBeNull();
   });
+  it("claims a record by what its type is beneath, the closest first (type_parents, vault/typeParents.ts)", () => {
+    const person = { type: "person", path: "People/", screen: "home" }, contact = { type: "contact", path: "People/" };
+    const vip = { path: "People/Mira", tags: ["vip"], type_parents: { vip: ["contact"], contact: ["person"] } };
+    expect(claimOf([person], { path: "People/Mira", tags: ["contact"], type_parents: { contact: ["person"] } })).toEqual(person);
+    expect(claimOf([person], vip)).toEqual(person);
+    // the closer type's entry, whichever is listed first
+    expect(claimOf([person, contact], vip)).toEqual(contact);
+    // an unrelated type, a folder it isn't in, and a note that says nothing of its types' parents
+    expect(claimOf([{ type: "recipe", path: "People/" }], vip)).toBeNull();
+    expect(claimOf([person], { ...vip, path: "Elsewhere/Mira" })).toBeNull();
+    expect(claimOf([person], { path: "People/Mira", tags: ["vip"] })).toBeNull();
+    for (const bad of ["person", ["person"], { vip: "person" }, { vip: [1] }, null]) expect(claimOf([person], { path: "People/Mira", tags: ["vip"], type_parents: bad as never })).toBeNull();
+  });
   it("drops the vault's role tags", () => {
     expect(withoutRoles([{ type: "recipe", path: "Recipes/" }, { type: "pinned", path: "Recipes/" }, { type: "pinned/x", path: "Recipes/" }], ["pinned"])).toEqual([{ type: "recipe", path: "Recipes/" }]);
     // any letter case, and a type a role sits beneath (it would claim the role's notes)

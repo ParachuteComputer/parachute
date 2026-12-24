@@ -64,6 +64,26 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Bees", "With [[People/Hannah Lindqvist]] and [the club](https://bees.example). **Smoke** first, see my_file.md")).toBe("With Hannah Lindqvist and the club. Smoke first, see my_file.md");
     expect(w("Bees", "_gently_ lift the lid")).toBe("gently lift the lid");
   });
+  it("reads a callout as its emoji and words, whole or cut off by the hub's preview", () => {
+    const callout = `<div data-emoji="💡" data-type="callout"><p>Water <strong>early</strong>.</p></div>`;
+    expect(w("Beds", callout)).toBe("💡 Water early.");
+    expect(w("Beds", `# Beds Before. ${callout} After.`)).toBe("Before. 💡 Water early. After.");
+    expect(w("Beds", `<div data-type="callout" data-emoji="💡"><p>One</p><ul><li><p>Two &amp; three</p></li></ul></div>`)).toBe("💡 One Two & three");
+    for (const [cut, want] of [["<p>Water <strong>ear", "💡 Water ear"], ["<p>Water <stro", "💡 Water"], ["<p>Water</", "💡 Water"], ["<p>Water <str…", "💡 Water …"], ["<p>if a < b", "💡 if a < b"]]) expect(w("Beds", `<div data-emoji="💡" data-type="callout">${cut}`), cut).toBe(want);
+    const open = `<div data-emoji="💡" data-type="callout">`;
+    for (let n = "<div data-".length; n < open.length; n++) for (const end of ["", "…"]) expect(w("Beds", `Before. ${open.slice(0, n)}${end}`), open.slice(0, n)).toBe("Before.");
+  });
+  it("leaves alone what only looks like a tag, code, and any other HTML: plain text, as written", () => {
+    expect(w("Sums", "1 < 2 and 3 > 2")).toBe("1 < 2 and 3 > 2");
+    expect(w("Sums", "if a <b then c")).toBe("if a <b then c");
+    expect(w("Page", "<script>alert(1)</script>")).toBe("<script>alert(1)</script>");
+    // unsafe HTML inside a callout isn't taken for one of its tags, and what was escaped stays words
+    expect(w("Page", `<div data-emoji="💡" data-type="callout"><p>&lt;b&gt; <script>alert(1)</script></p></div>`)).toBe("💡 <b> <script>alert(1)</script>");
+    expect(w("Page", "<div onclick=\"x()\" data-type=\"callout\"><p>Hi</p></div>")).toBe("<div onclick=\"x()\" data-type=\"callout\"><p>Hi</p></div>");
+    expect(w("Page", "Write `<div data-type=\"callout\">` first")).toBe("Write <div data-type=\"callout\"> first");
+    // a quote's mark still goes
+    expect(w("Page", "> Said once > and again")).toBe("Said once and again");
+  });
   it("says a record's types first, and is empty when there is nothing to say", () => {
     expect(w("Order seedlings", "# Order seedlings Part of the Garden plan.", ["task"])).toBe("task · Part of the Garden plan.");
     expect(w("Untitled", "")).toBe("");
