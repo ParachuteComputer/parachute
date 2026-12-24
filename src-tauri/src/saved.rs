@@ -63,11 +63,7 @@ pub fn write(dir: &Path, subject: &str, json: &str) -> Result<(), Refusal> {
     let Some(obj) = v.as_object() else { return Err(no("bad_request", "Saved state must be a JSON object.")) };
     let path = file_for(dir, subject);
     if obj.is_empty() {
-        return match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(no("storage", "What this applet saved can't be cleared.")),
-        };
+        return remove_whole(&path).map_err(|_| no("storage", "What this applet saved can't be cleared."));
     }
     std::fs::create_dir_all(dir).map_err(|_| no("storage", "The app's data folder can't be written."))?;
     synced_write(&path, json.as_bytes()).map_err(|_| no("storage", "What this applet saved couldn't be written."))?;
@@ -106,6 +102,15 @@ pub const FILES_MAX: u64 = 100 * 1024 * 1024;
 fn files_dir(dir: &Path, subject: &str) -> PathBuf {
     file_for(dir, subject).with_extension("files")
 }
+/// Refuse a link in the files folder's place: what is done through it would be done to another folder. (Clearing the
+/// files removes the link itself.)
+fn no_link(dir: &Path, subject: &str) -> Result<(), Refusal> {
+    match std::fs::symlink_metadata(files_dir(dir, subject)) {
+        Ok(m) if m.file_type().is_symlink() => Err(no("storage", "The folder this applet's files are kept in is a link to another.")),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(no("storage", "The files this applet keeps can't be read.")),
+        _ => Ok(()),
+    }
+}
 fn key_file(dir: &Path, subject: &str, key: &str) -> PathBuf {
     use nostr::hashes::{sha256, Hash};
     files_dir(dir, subject).join(hex(sha256::Hash::hash(key.as_bytes()).as_byte_array()))
@@ -115,17 +120,10 @@ fn key_ok(k: &str) -> bool {
 }
 /// Write whole: a temporary file beside it, synced, then renamed over it, so a crash or a power cut leaves the old file
 /// or the new one. The file is this user's alone (0600). A write that fails leaves no temporary file, and what one the
-/// app was killed in left goes with the next write of the same file.
+/// app was killed in left goes with the next write of the same file, or with the file (`remove_whole`).
 pub(crate) fn synced_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    // this run's own word is in each name, so a write still going on in another thread is told from one left behind
-    static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let word = || hex(&nostr::secp256k1::rand::random::<[u8; 8]>());
-    let run = RUN.get_or_init(word);
-    if let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) {
-        let (all, ours) = (format!("{name}."), format!("{name}.{run}-"));
-        let _ = sweep(dir, |n| n.starts_with(&all) && !n.starts_with(&ours));
-    }
-    let (tmp, mut f) = temp_beside(path, || format!("{run}-{}", word()))?;
+    let _ = sweep_left(path);
+    let (tmp, mut f) = temp_beside(path, || format!("{}-{}", run_word(), random_word()))?;
     let done = f.write_all(bytes).and_then(|()| f.sync_all());
     drop(f);
     if let Err(e) = done.and_then(|()| std::fs::rename(&tmp, path)) {
@@ -137,6 +135,29 @@ pub(crate) fn synced_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = d.sync_all();
     }
     Ok(())
+}
+
+fn random_word() -> String {
+    hex(&nostr::secp256k1::rand::random::<[u8; 8]>())
+}
+/// This run's own word, in each temporary file's name: a write still going on in another thread is told by it from one
+/// left behind.
+fn run_word() -> &'static str {
+    static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RUN.get_or_init(random_word)
+}
+/// Remove what earlier runs were killed writing for `path`.
+fn sweep_left(path: &Path) -> std::io::Result<()> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return Ok(()) };
+    let (all, ours) = (format!("{name}."), format!("{name}.{}-", run_word()));
+    sweep(dir, |n| n.starts_with(&all) && !n.starts_with(&ours))
+}
+/// Remove `path` (nothing there: nothing to do) and any half-written copy of it.
+fn remove_whole(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => sweep_left(path),
+    }
 }
 
 /// A new file `<name>.<word>.tmp` beside `path`. Its name can't be guessed, and one that is taken (a link too) is never
@@ -181,13 +202,15 @@ fn sweep(dir: &Path, ours: impl Fn(&str) -> bool) -> std::io::Result<()> {
 pub fn file_keys(dir: &Path, subject: &str) -> Vec<String> {
     listed_keys(dir, subject).unwrap_or_default()
 }
-/// The same, or a refusal when the list is there and can't be read: a change made as if it were empty would be written
-/// over it. Read entry by entry, so one that isn't a key hides none of the others.
+/// The same, or a refusal when the list is there and can't be read, or isn't a JSON array (cut short): a change made as
+/// if it were empty would be written over it. (Clearing the files clears it.) Read entry by entry, so one that isn't a key hides none of the others.
 fn listed_keys(dir: &Path, subject: &str) -> Result<Vec<String>, Refusal> {
+    no_link(dir, subject)?;
+    let unlisted = || no("storage", "The files this applet keeps can't be listed.");
     let list: Vec<serde_json::Value> = match std::fs::read(files_dir(dir, subject).join("keys.json")) {
-        Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
+        Ok(b) => serde_json::from_slice(&b).map_err(|_| unlisted())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(_) => return Err(no("storage", "The files this applet keeps can't be listed.")),
+        Err(_) => return Err(unlisted()),
     };
     let mut keys: Vec<String> = list.iter().filter_map(|k| k.as_str().map(str::to_string)).collect();
     // only those whose file is there (a write that stopped between the file and the list)
@@ -235,6 +258,7 @@ pub fn get_file(dir: &Path, subject: &str, key: &str) -> Result<Option<Vec<u8>>,
     if !key_ok(key) {
         return Ok(None);
     }
+    no_link(dir, subject)?;
     match std::fs::read(key_file(dir, subject, key)) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -254,11 +278,7 @@ pub fn drop_file(dir: &Path, subject: &str, key: &str) -> Result<(), Refusal> {
     if keys.len() != had {
         write_keys(dir, subject, &keys)?;
     }
-    match std::fs::remove_file(key_file(dir, subject, key)) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(no("storage", "The file it kept can't be removed.")),
-    }
+    remove_whole(&key_file(dir, subject, key)).map_err(|_| no("storage", "The file it kept can't be removed."))
 }
 
 /** Every file it keeps, gone (Revoke, signing out of its vault). */
@@ -547,5 +567,64 @@ mod tests {
         let b = std::fs::read(&path).unwrap();
         assert!(b.len() == 5000 && b.iter().all(|x| *x == b[0]));
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_damaged_key_list_is_refused_and_kept_until_the_files_are_cleared() {
+        for bad in [&br#"["voice-1","#[..], br#"{"voice-1":1}"#, b""] {
+            let d = tmp();
+            put_file(&d, "a", "voice-1", b"one").unwrap();
+            let list = files_dir(&d, "a").join("keys.json");
+            std::fs::write(&list, bad).unwrap();
+            assert!(put_file(&d, "a", "voice-2", b"two").is_err());
+            assert!(drop_file(&d, "a", "voice-1").is_err());
+            assert_eq!(std::fs::read(&list).unwrap(), bad, "not written over");
+            assert_eq!(get_file(&d, "a", "voice-1").unwrap().as_deref(), Some(&b"one"[..]), "still there by its key");
+            clear_files(&d, "a").unwrap();
+            put_file(&d, "a", "voice-2", b"two").unwrap();
+            assert_eq!(file_keys(&d, "a"), vec!["voice-2".to_string()]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_files_folders_place_is_never_gone_through() {
+        let (d, out) = (tmp(), tmp());
+        let voice = key_file(&d, "a", "voice").file_name().unwrap().to_str().unwrap().to_string();
+        let theirs = [("keys.json", r#"["voice"]"#), ("keys.json.x.tmp", "theirs"), (voice.as_str(), "their voice")];
+        for (n, b) in theirs {
+            std::fs::write(out.join(n), b).unwrap();
+        }
+        std::os::unix::fs::symlink(&out, files_dir(&d, "a")).unwrap();
+        assert!(put_file(&d, "a", "voice", b"mine").is_err());
+        assert!(put_file(&d, "a", "other", b"mine").is_err());
+        assert!(drop_file(&d, "a", "voice").is_err());
+        assert!(get_file(&d, "a", "voice").is_err());
+        assert!(file_keys(&d, "a").is_empty());
+        // clearing takes the link, never what it leads to; then the applet keeps files again
+        clear_files(&d, "a").unwrap();
+        put_file(&d, "a", "voice", b"mine").unwrap();
+        for (n, b) in theirs {
+            assert_eq!(std::fs::read_to_string(out.join(n)).unwrap(), b);
+        }
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), theirs.len());
+    }
+
+    #[test]
+    fn clearing_takes_what_a_killed_write_left_too() {
+        let d = tmp();
+        let left = |f: PathBuf| f.with_file_name(format!("{}.0badc0de.tmp", f.file_name().unwrap().to_str().unwrap()));
+        put_file(&d, "a", "voice", b"one").unwrap();
+        put_file(&d, "a", "pic", b"two").unwrap();
+        let (state, voice, pic) = (left(file_for(&d, "a")), left(key_file(&d, "a", "voice")), left(key_file(&d, "a", "pic")));
+        for f in [&state, &voice, &pic] {
+            std::fs::write(f, b"half").unwrap();
+        }
+        // (no whole copy was ever written: only the half one is there)
+        write(&d, "a", "{}").unwrap();
+        assert!(!state.exists());
+        drop_file(&d, "a", "voice").unwrap();
+        assert!(!voice.exists());
+        assert!(pic.exists(), "only that file's own");
     }
 }

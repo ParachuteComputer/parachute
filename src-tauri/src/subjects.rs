@@ -41,18 +41,15 @@ pub struct Held {
 }
 
 /// Every note there is. Read entry by entry: what can't be read of one hides none of the others, and its subject still
-/// says whose files those are. No file is no notes, and so is one that isn't JSON (nothing in it can be told). One that
-/// is there and can't be read is an error, never no notes.
+/// says whose files those are. No file is no notes. One that is there and can't be read, or isn't a JSON object (cut short),
+/// is an error, never no notes: it stays as it is, and sign-outs fail, until the last vault's wipes the folder.
 fn load(path: &Path) -> std::io::Result<BTreeMap<String, Held>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) => return Err(e),
     };
-    let entries: serde_json::Map<String, Value> = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        log::warn!("{FILE}: not a JSON object; read as no notes");
-        Default::default()
-    });
+    let entries: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
     let mut bad = 0;
     let all = entries
         .into_iter()
@@ -90,7 +87,10 @@ pub fn note(saved: &Path, subject: &str, slot: Option<&str>, post: Option<&str>)
     }
     let path = saved.join(FILE);
     // (notes that can't be read just now are not written over: this one waits for its next write, if there is one)
-    let Ok(mut all) = load(&path) else { return };
+    let mut all = match load(&path) {
+        Ok(all) => all,
+        Err(e) => return log::warn!("{FILE} can't be read, so nothing is noted in it: {e}"),
+    };
     let had = all.get(subject).cloned();
     let held = all.entry(subject.to_string()).or_default();
     if let Some(s) = slot {
@@ -255,6 +255,26 @@ mod tests {
         assert_eq!(of_vault(&d, "va").len(), 1);
         forget(&d, &["va\0n1".into()]).unwrap();
         assert!(of_vault(&d, "va").is_empty());
+    }
+
+    #[test]
+    fn damaged_notes_fail_a_sign_out_and_are_not_written_over_until_the_last_vault_goes() {
+        for bad in [r#"{"va\u0000n1":{},"#, "[]", ""] {
+            let d = tmp("damaged");
+            let sv = d.join(crate::saved::DIR);
+            crate::saved::write(&sv, "va\0n1", r#"{"draft":"a"}"#).unwrap();
+            std::fs::write(sv.join(FILE), bad).unwrap();
+            crate::saved::write(&sv, "vb\0n2", r#"{"draft":"b"}"#).unwrap();
+            assert_eq!(std::fs::read_to_string(sv.join(FILE)).unwrap(), bad);
+            let hub = url::Url::parse("https://hub-a.example").unwrap();
+            // each time, not only the first: what is va's still can't be told
+            for _ in 0..2 {
+                assert!(crate::forget::forget_hub_in(&d, &hub, Some("va"), &[], &[], false, false).is_err(), "{bad}");
+            }
+            // the last vault's sign-out wipes the folder, so nothing needs telling apart
+            crate::forget::forget_hub_in(&d, &hub, Some("vb"), &[], &[], true, false).unwrap();
+            assert_eq!(std::fs::read_dir(&sv).unwrap().count(), 0);
+        }
     }
 
     #[cfg(unix)]
