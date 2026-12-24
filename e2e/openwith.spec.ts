@@ -76,7 +76,15 @@ test("a type beneath recipe opens in the applet for recipes too, with the record
     const row = page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("button", { name: /Miso broth/ }).first();
     await expect(row).toContainText("💡 Stir gently.");
     await expect(row).not.toContainText("callout");
-  } finally { await api(st, "DELETE", `notes/${made.id}`); }
+    // the type between hidden by the person (its notes leave the lists): a link to one still opens in the applet
+    expect((await defineType("soup", { hidden: true })).ok).toBe(true);
+    const dashi = await api(st, "POST", "notes", { path: "Recipes/Dashi", content: "Kombu, then bonito.", types: ["broth"] });
+    try {
+      await page.goto(`${applet}?note=${dashi.id}`);
+      await page.getByRole("button", { name: /^Open Recipe box$/ }).click();
+      await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Dashi");
+    } finally { await api(st, "DELETE", `notes/${dashi.id}`); }
+  } finally { await defineType("soup", { hidden: false }); await api(st, "DELETE", `notes/${made.id}`); }
 });
 
 test("a note no applet opens opens in Vault with no card, even with applets allowed", async ({ page }) => {

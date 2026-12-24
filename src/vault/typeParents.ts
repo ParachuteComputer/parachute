@@ -2,11 +2,12 @@
 // only its own types; one record's read through the record door (records.ts) carries the rest beside them, as
 // `type_parents`: the parents of each of its types, and theirs, by type. An applet that opens `person` then claims a
 // `contact` wherever a note is judged (applet/opens.ts claimOf), also in the frame and from a copy kept of the read.
-// Only this puts it on a record: what an answer says of itself is dropped (records.ts noteOut).
+// Only this puts it on a record: what the door's answer says of itself is dropped (records.ts
+// noteOut); a hub with no door has no types to have parents, and its answers pass as they are.
 //
-// The vault's types are asked at the first read of a record of a person's own type, which waits a second for them at
-// most (so does any read meanwhile, the same second), and kept for the session: asked again at once when the app changes
-// one, and behind a read once they are a minute old (ten seconds, when they couldn't be read: a refusal, or an answer
+// The vault's types (the ones the person hid too) are asked at the first read of a record of a person's own type, which
+// waits a second for them at most (so does any read meanwhile, the same second), and kept for the session: asked again
+// at once when the app changes one, and behind a read once they are a minute old (ten seconds, when they couldn't be read: a refusal, or an answer
 // that isn't types as the hub lists them). Until they are known a record comes with `type_parents: null`, and is claimed
 // by its own types alone; a tap leaves it to the note's route (shell/frameDeps.ts vaultAtTap).
 
@@ -23,7 +24,7 @@ const asking = new Map<string, Ask>();
 
 async function readParents(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Parents | null> {
   try {
-    const r = await f(`${vaultApi}/types?include_schema=true`, { headers: auth ? { authorization: auth } : {}, signal: AbortSignal.timeout(ASK_MS) });
+    const r = await f(`${vaultApi}/types?include_schema=true&include_hidden=true`, { headers: auth ? { authorization: auth } : {}, signal: AbortSignal.timeout(ASK_MS) });
     const rows = r.ok ? await r.json() as unknown : null;
     if (!Array.isArray(rows)) return null;
     const parents = new Map<string, string[]>();

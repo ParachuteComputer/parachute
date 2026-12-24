@@ -49,10 +49,11 @@ export function candidates<T extends AppletLike>(note: NoteLike, applets: readon
 /** The ones whose claimed type is closest to the note's own. */
 const closest = (cs: readonly Candidate[]) => cs.filter((c) => c.up === Math.min(...cs.map((x) => x.up)));
 
-/** Is `a` claimed by a closer type than `b`, of the same line (a contact, before a person): its choice goes before `b`'s. */
-const before = (a: Candidate, b: Candidate) => a.up < b.up && hasType(a.above, b.claim.type);
+/** Is `a`'s claimed type beneath `b`'s (a contact, a person): its choice goes before `b`'s. Of two beneath each other, the
+ *  one closer to the note. */
+const before = (a: Candidate, b: Candidate) => hasType(a.above, b.claim.type) && (!hasType(b.above, a.claim.type) || a.up < b.up);
 
-/** The types a choice made with "Always" is kept for: the picked applet's, and any closer one beneath it that the note is
+/** The types a choice made with "Always" is kept for: the picked applet's, and any beneath it that the note is
  *  claimed by (whose own choice would win over it), never another type the note also has; the vault view's, all of them. */
 export const typesChosen = (cands: readonly Candidate[], picked: Candidate | null): string[] =>
   [...new Set(cands.filter((c) => !picked || c === picked || before(c, picked)).map((c) => c.claim.type))];

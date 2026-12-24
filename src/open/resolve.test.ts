@@ -86,6 +86,20 @@ describe("resolve", () => {
       expect(resolve(both, now)).toMatchObject({ kind: "ask" });
       expect(resolve(candidates({ ...mira, tags: ["contact", "task"] }, [P, T], ok), now)).toMatchObject({ kind: "ask" });
     });
+    it("a contact's choice goes before a person's by what is beneath what, also when both are as close to the note", () => {
+      const ok = st({ P: "ok", C: "ok" }), was = { person: "P", contact: "C" };
+      const notes: { tags: string[]; type_parents: Record<string, string[]> }[] = [
+        { tags: ["vip"], type_parents: { vip: ["contact", "person"], contact: ["person"] } },
+        { tags: ["contact", "person"], type_parents: { contact: ["person"] } },
+        { tags: ["vip", "figure"], type_parents: { vip: ["contact"], contact: ["person"], figure: ["person"] } },
+      ];
+      for (const n of notes) {
+        const cands = candidates({ ...mira, ...n }, [P, C], ok), p = cands.find((c) => c.entry.noteId === "P")!;
+        expect(resolve(cands, was), n.tags.join()).toMatchObject(opens("C", "default"));
+        const always = Object.fromEntries(typesChosen(cands, p).map((t) => [t, "P"]));
+        expect(resolve(cands, { ...was, ...always }), n.tags.join()).toMatchObject(opens("P", "default"));
+      }
+    });
     it("none allowed: the line names the closer one first", () => expect(of({})).toMatchObject({ kind: "vault", line: { candidate: { entry: { noteId: "C" } }, others: [{ entry: { noteId: "P" } }] } }));
   });
   it("no candidates: the vault view, no line", () => expect(resolve([], {})).toEqual({ kind: "vault", line: null }));

@@ -172,7 +172,7 @@ export function bodyIn(b: unknown): unknown {
 }
 
 /** One record, as a note: its own keys renamed, its types among its tags, nothing inside `fields` touched. `type_parents` is
- *  the app's own word (typeParents.ts): never taken from an answer. */
+ *  the app's own word (typeParents.ts): never taken from the door's answer. */
 function noteOut(r: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(r)) if (k !== "type_parents") out[KEYS_OUT[k] ?? k] = v;
