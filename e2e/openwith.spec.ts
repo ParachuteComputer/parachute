@@ -84,7 +84,7 @@ test("a type beneath recipe opens in the applet for recipes too, with the record
       await page.getByRole("button", { name: /^Open Recipe box$/ }).click();
       await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Dashi");
     } finally { await api(st, "DELETE", `notes/${dashi.id}`); }
-  } finally { await defineType("soup", { hidden: false }); await api(st, "DELETE", `notes/${made.id}`); }
+  } finally { await api(st, "DELETE", `notes/${made.id}`); expect((await defineType("soup", { hidden: false })).ok).toBe(true); }
 });
 
 test("a note no applet opens opens in Vault with no card, even with applets allowed", async ({ page }) => {

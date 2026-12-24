@@ -3,7 +3,7 @@
 // `type_parents`: the parents of each of its types, and theirs, by type. An applet that opens `person` then claims a
 // `contact` wherever a note is judged (applet/opens.ts claimOf), also in the frame and from a copy kept of the read.
 // Only this puts it on a record: what the door's answer says of itself is dropped (records.ts
-// noteOut); a hub with no door has no types to have parents, and its answers pass as they are.
+// noteOut); an answer from /api/notes (a hub with no door, or one not known yet) passes as it is.
 //
 // The vault's types (the ones the person hid too) are asked at the first read of a record of a person's own type, which
 // waits a second for them at most (so does any read meanwhile, the same second), and kept for the session: asked again

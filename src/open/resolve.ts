@@ -61,7 +61,7 @@ export const typesChosen = (cands: readonly Candidate[], picked: Candidate | nul
 export function resolve(cands: readonly Candidate[], defaults: Record<string, Choice>): Decision {
   // 1. a default for a type this note is claimed by. Two of its types whose defaults name different places: ask, so
   //    neither type's choice wins by the order the applets happen to be in
-  //    (a choice for a closer type goes before one for a type it is beneath)
+  //    (a choice for a type goes before one for a type it is beneath, however close each is to the note)
   const holds = (d: string | undefined) => d === VAULT || (!!d && cands.some((x) => x.entry.noteId === d && x.status === "ok"));
   const held = cands.filter((c) => holds(defaults[c.claim.type]));
   const chosen = new Set(held.filter((c) => !held.some((x) => before(x, c))).map((c) => defaults[c.claim.type]));

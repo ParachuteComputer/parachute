@@ -48,6 +48,10 @@ describe("one record's read", () => {
     expect(claimOf(OPENS, await read(hub(["recipe"])))).toBeNull();
     expect(claimOf(OPENS, await read(hub(["a"])))).toBeNull();
   });
+  it("a type the person hid, which the hub lists only when asked, still has its parents", async () => {
+    const f = hub(["vip"], () => json(200, TREE.filter((t) => t.name !== "contact" || seen.at(-1)!.includes("include_hidden=true"))));
+    expect(claimOf(OPENS, await read(f))).toEqual(OPENS[0]);
+  });
   it("what an answer says of itself is never taken: only the vault's types decide", async () => {
     for (const types of [["task"], [], ["parachute/applet"]]) {
       const n = await read(hub(types, undefined, { type_parents: { task: ["person"] } }));
