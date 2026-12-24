@@ -334,8 +334,14 @@ fn write_or_remove<T: Serialize>(path: &std::path::Path, all: &BTreeMap<String, 
 }
 fn remove_file(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(()) => {
+            // (to the disk, as `write_synced`: a power cut doesn't bring it back)
+            #[cfg(unix)]
+            let _ = path.parent().and_then(|d| std::fs::File::open(d).ok()).map(|d| d.sync_all());
+            Ok(())
+        }
     }
 }
 
@@ -1099,8 +1105,16 @@ impl TechneOauthState {
         }
         match tokio::time::timeout(KEY_WAIT, self.get(app)).await.unwrap_or_else(|_| Err(no("storage", "The key store didn't answer, so the Techne sign-ins couldn't be removed."))) {
             Ok(t) => t.sign_out_vault(vault, last_on_device, posts).await,
-            // (the lists need no key)
-            Err(e) => forget_posts(dir, posts, last_on_device).and(Err(e)),
+            // without the key no session can be told from another's: they wait for "Clear again". The last vault's file
+            // needs none to go; it is still said, as Techne couldn't be asked to end them. (The lists need none either.)
+            Err(e) => {
+                let lists = forget_posts(dir, posts, last_on_device);
+                if last_on_device {
+                    remove_file(&dir.join(STORE_FILE)).map_err(|_| no("storage", "Its Techne sign-ins couldn't be removed from this device."))?;
+                    return lists.and(Err(no("storage", "The Techne sign-ins are gone from this device, but the key store didn't answer, so Techne couldn't be asked to end them. You can end them on your Techne account page.")));
+                }
+                lists.and(Err(e))
+            }
         }
     }
 }
@@ -1282,6 +1296,23 @@ mod tests {
         assert_eq!(memory::get(app.id(), Which::TechneSeal), None);
     }
 
+    /// A post list that couldn't be written stays noted, so clearing again finds it (its session is gone by then).
+    #[tokio::test]
+    async fn a_post_list_that_couldnt_be_removed_is_found_by_clearing_again() {
+        let app = Mock::new();
+        let t = app.techne().await;
+        t.keep_post("va\0applet", "did:plc:maya", "c/p1", true, 0);
+        t.keep_post("vb\0other", "did:plc:maya", "c/p2", true, 0);
+        // a folder where the write's temporary file goes
+        let blocked = app.dir().join(POSTS_FILE).with_extension(format!("tmp{}", std::process::id()));
+        std::fs::create_dir(&blocked).unwrap();
+        assert_eq!(app.forget("va", false).await.unwrap_err().code, "storage");
+        std::fs::remove_dir(&blocked).unwrap();
+        assert_eq!(posts_in(&app.dir()).len(), 2);
+        app.forget("va", false).await.unwrap();
+        assert_eq!(posts_in(&app.dir()), vec![TechneOauth::posts_key("vb\0other", "did:plc:maya")]);
+    }
+
     /// A first sign-in held up by the key store's prompt, its vault signed out of meanwhile: it never opens the browser.
     /// And a sign-out waits for that prompt only so long.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1334,7 +1365,8 @@ mod tests {
             let app = app.restarted();
             memory::refuse_reads(app.id(), true);
             assert_eq!(app.forget("va", last).await.unwrap_err().code, "storage");
-            assert!(app.dir().join(STORE_FILE).exists() && posts_in(&app.dir()).is_empty(), "the sign-in waits for its key; the list needs none");
+            assert!(posts_in(&app.dir()).is_empty(), "the list needs no key");
+            assert_eq!(app.dir().join(STORE_FILE).exists(), !last, "nor does the last vault's file; another's sign-in may be in it otherwise");
             memory::refuse_reads(app.id(), false);
             app.forget("va", last).await.unwrap();
             assert!(!app.dir().join(STORE_FILE).exists(), "nothing left: no file, so no key store read next time");

@@ -25,9 +25,12 @@ pub struct Tokens {
 
 type Kept = BTreeMap<String, Tokens>;
 
-/// One read-change-write at a time.
+/// One read-change-write at a time (`one`); `writing` is held by those that write, from before they wait their turn.
 #[derive(Default)]
-pub struct VaultTokensState(Mutex<()>);
+pub struct VaultTokensState {
+    one: Mutex<()>,
+    writing: Mutex<()>,
+}
 
 /// What is kept. An entry that will never read again (its Keystore key gone, damaged) holds nothing anyone can use.
 async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Kept, String> {
@@ -51,14 +54,15 @@ async fn write<R: Runtime>(app: &AppHandle<R>, kept: &Kept) -> Result<(), String
 
 #[tauri::command]
 pub async fn vault_tokens_get<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>) -> Result<Kept, String> {
-    let _one = state.0.lock().await;
+    let _one = state.one.lock().await;
     read(&app).await
 }
 
 /// Keep these sign-ins' tokens beside the others kept. Ok only once they read back.
 #[tauri::command]
 pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, tokens: Kept) -> Result<(), String> {
-    let _one = state.0.lock().await;
+    let _writing = state.writing.lock().await;
+    let _one = state.one.lock().await;
     let mut kept = read(&app).await?;
     kept.extend(tokens);
     write(&app, &kept).await
@@ -67,7 +71,8 @@ pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, Va
 /// Forget one sign-in's tokens (signing out of its vault). The entry goes with the last one.
 #[tauri::command]
 pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, slot: String) -> Result<(), String> {
-    let _one = state.0.lock().await;
+    let _writing = state.writing.lock().await;
+    let _one = state.one.lock().await;
     let mut kept = read(&app).await?;
     kept.remove(&slot);
     write(&app, &kept).await
@@ -78,12 +83,12 @@ pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, V
 pub const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The app is quitting (lib.rs's run loop, on the main thread): a write already on its way lands first, or `limit`
-/// passes. The hub has retired the tokens it replaces, so losing it would end the sign-in. True when nothing is left.
+/// passes; a read (a keyring's prompt, maybe) isn't waited for. The hub has retired the tokens it replaces, so losing it would end the sign-in. True when nothing is left.
 #[cfg(desktop)]
 pub fn wait_on_exit<R: Runtime>(app: &AppHandle<R>, limit: std::time::Duration) -> bool {
     use tauri::Manager;
     let state = app.state::<VaultTokensState>();
-    tauri::async_runtime::block_on(async { tokio::time::timeout(limit, state.0.lock()).await.is_ok() })
+    tauri::async_runtime::block_on(async { tokio::time::timeout(limit, state.writing.lock()).await.is_ok() })
 }
 
 #[cfg(test)]
@@ -163,9 +168,18 @@ mod tests {
         assert!(wait_on_exit(&h, std::time::Duration::from_secs(5)));
         assert!(memory::get(memory::id(&h), Which::VaultTokens).is_some_and(|s| s.contains("a1")), "kept before the app is gone");
 
+        // a read waiting on a keyring's prompt has nothing to lose: the quit goes on
+        memory::hold_reads(memory::id(&h), true);
+        let r = h.clone();
+        tauri::async_runtime::spawn(async move { vault_tokens_get(r.clone(), r.state()).await.map(|_| ()) });
+        while h.state::<VaultTokensState>().one.try_lock().is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(wait_on_exit(&h, std::time::Duration::from_millis(200)));
+
         // a store that never answers holds the quit only so long
         let state = h.state::<VaultTokensState>();
-        let _wedged = tauri::async_runtime::block_on(state.0.lock());
+        let _wedged = tauri::async_runtime::block_on(state.writing.lock());
         let at = std::time::Instant::now();
         assert!(!wait_on_exit(&h, std::time::Duration::from_millis(100)));
         assert!(at.elapsed() < std::time::Duration::from_secs(3));
