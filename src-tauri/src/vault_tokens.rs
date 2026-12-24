@@ -73,6 +73,19 @@ pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, V
     write(&app, &kept).await
 }
 
+/// How long a quit waits for the key store.
+#[cfg(desktop)]
+pub const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The app is quitting (lib.rs's run loop, on the main thread): a write already on its way lands first, or `limit`
+/// passes. The hub has retired the tokens it replaces, so losing it would end the sign-in. True when nothing is left.
+#[cfg(desktop)]
+pub fn wait_on_exit<R: Runtime>(app: &AppHandle<R>, limit: std::time::Duration) -> bool {
+    use tauri::Manager;
+    let state = app.state::<VaultTokensState>();
+    tauri::async_runtime::block_on(async { tokio::time::timeout(limit, state.0.lock()).await.is_ok() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +140,35 @@ mod tests {
         memory::lose_writes(memory::id(&h));
         assert!(vault_tokens_put(h.clone(), app.state(), one("https://a.example home", "a2")).await.is_err());
         assert!(get(&app).await["https://a.example home"] == t("a1"));
+    }
+
+    /// Quitting as a renewal is being kept: the hub has retired the token before it, so the write must land first.
+    #[test]
+    fn a_quit_waits_for_a_write_on_its_way_but_never_for_ever() {
+        let app = mock();
+        let h = app.handle().clone();
+        memory::slow_writes(memory::id(&h));
+        let (held, holding) = std::sync::mpsc::channel();
+        let w = h.clone();
+        tauri::async_runtime::spawn(async move {
+            let put = vault_tokens_put(w.clone(), w.state(), one("https://a.example home", "a1"));
+            tokio::pin!(put);
+            // polled once: the write has the store, as when the page's call has reached Rust
+            assert!(tokio::time::timeout(std::time::Duration::ZERO, &mut put).await.is_err());
+            held.send(()).unwrap();
+            put.await.unwrap();
+        });
+        holding.recv().unwrap();
+        // (lib.rs's run loop calls this on the main thread, outside the async runtime, as here)
+        assert!(wait_on_exit(&h, std::time::Duration::from_secs(5)));
+        assert!(memory::get(memory::id(&h), Which::VaultTokens).is_some_and(|s| s.contains("a1")), "kept before the app is gone");
+
+        // a store that never answers holds the quit only so long
+        let state = h.state::<VaultTokensState>();
+        let _wedged = tauri::async_runtime::block_on(state.0.lock());
+        let at = std::time::Instant::now();
+        assert!(!wait_on_exit(&h, std::time::Duration::from_millis(100)));
+        assert!(at.elapsed() < std::time::Duration::from_secs(3));
     }
 
     /// The names the web side reads (src/vault/store.ts).
