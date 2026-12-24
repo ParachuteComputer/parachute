@@ -8,7 +8,8 @@
 // On desktop a link opens the app from cold when the app is installed from its .deb (which registers the scheme; an
 // AppImage registers nothing); a second link while it runs starts a second window (no single-instance plugin in step 1).
 // The return from Techne's own sign-in page (`computer.parachute:/techne/callback`, services/techneOauth.ts) is no note
-// to open: it goes to Rust, which checks it, and the screen stays where the person was.
+// to open: it goes to Rust, which checks it, and the screen stays where the person was. So does the return from an
+// applet's server (`computer.parachute:/oauth/callback`, services/oauth.ts).
 import { useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { inShell } from "../vault/oauth";
@@ -35,29 +36,35 @@ export const openLinkPath = (raw: string) => notifyPath(raw) ?? `/open-link?url=
 
 import { notifyPath } from "../services/notifyLink";
 import { isTechneReturn, takeTechneReturn } from "../services/techneOauth";
+import { followRevokes, isOauthReturn, takeOauthReturn } from "../services/oauth";
 
 type Plugin = { getCurrent(): Promise<string[] | null>; onOpenUrl(cb: (urls: string[]) => void): Promise<() => void> };
 
-/** Wire the shell's links to the app. `plugin`, `store` and `techne` are for tests; the shell's own otherwise. A
- *  Techne sign-in return goes to `techne` (Rust checks it); what it says back, when it went wrong, to `said`. */
+/** What is kept of a link to know it was handled: the link, but a sign-in's return without its code. */
+const markOf = (u: string) => (isTechneReturn(u) || isOauthReturn(u) ? `${u.split("?")[0]}?state=${new URL(u).searchParams.get("state") ?? ""}` : u);
+
+/** Wire the shell's links to the app. `plugin`, `store`, `techne` and `oauth` are for tests; the shell's own otherwise. A
+ *  sign-in's return goes to `techne` or `oauth` (Rust checks it); what it says back, when it went wrong, to `said`. */
 export function listenForLinks(go: (path: string) => void, plugin?: Plugin, store: Pick<Storage, "getItem" | "setItem"> = sessionStorage,
-  techne: (url: string) => Promise<{ ok: boolean; message: string | null }> = takeTechneReturn, said: (message: string) => void = () => {}): () => void {
+  techne: (url: string) => Promise<{ ok: boolean; message: string | null }> = takeTechneReturn, said: (message: string) => void = () => {},
+  oauth: (url: string) => Promise<{ ok: boolean; message: string | null }> = takeOauthReturn): () => void {
   let stop: (() => void) | undefined, gone = false;
   const take = (u: string) => {
-    if (isTechneReturn(u)) { void techne(u).then((r) => { if (!r.ok && r.message) said(r.message); }).catch(() => {}); return; }
+    const back = isTechneReturn(u) ? techne : isOauthReturn(u) ? oauth : null;
+    if (back) { void back(u).then((r) => { if (!r.ok && r.message) said(r.message); }).catch(() => {}); return; }
     go(openLinkPath(u));
   };
   void (async () => {
     const p: Plugin = plugin ?? (await import("@tauri-apps/plugin-deep-link"));
     const start = (await p.getCurrent().catch(() => null))?.[0];
     const startedAt = Date.now();
-    if (start && store.getItem(HANDLED_KEY) !== start) { store.setItem(HANDLED_KEY, start); if (!gone) take(start); }
+    if (start && store.getItem(HANDLED_KEY) !== markOf(start)) { store.setItem(HANDLED_KEY, markOf(start)); if (!gone) take(start); }
     const un = await p.onOpenUrl((urls) => {
       const u = urls[0];
       if (!u || gone) return;
       // some platforms also send the start link as an event: the same link within moments of starting is that, not a tap
       if (u === start && Date.now() - startedAt < 3000) return;
-      store.setItem(HANDLED_KEY, u);
+      store.setItem(HANDLED_KEY, markOf(u));
       take(u);
     });
     if (gone) un(); else stop = un;
@@ -72,6 +79,10 @@ export function LinksIn() {
   // would be lost
   const navRef = useRef(nav);
   navRef.current = nav;
+  // the browser tests' way to bring a sign-in's return back (services/e2eNative.ts); in no other build
+  useEffect(() => { if (import.meta.env.VITE_E2E_SIGNER === "1") (window as unknown as { __parachuteE2EReturn: typeof takeOauthReturn }).__parachuteE2EReturn = takeOauthReturn; }, []);
+  // an applet revoked anywhere is signed out of its servers
+  useEffect(() => { if (inShell()) followRevokes(); }, []);
   useEffect(() => (inShell() ? listenForLinks((path) => navRef.current(path), undefined, sessionStorage, takeTechneReturn, (m) => toast(m, { error: true })) : undefined), []);
   return null;
 }

@@ -5,6 +5,7 @@
 // `read` is granted on the card; each write capability is asked the first time it is used, and the person's yes is a
 // signed approval naming exactly that capability (techneGrants.ts). Every method belongs to one capability in the table
 // below, in the shell: a method that isn't in it is never signed, for any applet. Pure.
+import hosts from "./techne-hosts.json";
 import { normalUrl, type HttpService } from "./services.ts";
 import { hasHidden, hasOnly, plain } from "./contract.ts";
 
@@ -47,7 +48,7 @@ export const CIRCLE_SPACE = "space:pub.techne.draft.space.circle?authority=*";
 export const WHO_AM_I = "com.atproto.server.getSession";
 
 /** Techne's own hosts: never an applet's plain service (it would get every call signed, past the capabilities). */
-export const TECHNE_HOSTS = ["techne.computer", "techne.town", "pds.techne.town", "auth.pds.techne.town", "beacon-staging.gitcoin.co"];
+export const TECHNE_HOSTS: readonly string[] = hosts;
 
 const fail = (error: string) => ({ ok: false as const, error });
 
@@ -81,7 +82,7 @@ export function parseTechne(raw: unknown, isHub: (origin: string) => boolean = (
 }
 
 /** Is `origin` Techne for this applet (its own `at`, or one of Techne's hosts)? A service there is refused. */
-export function isTechneOrigin(origin: string, t: Techne | null): boolean {
+export function isTechneOrigin(origin: string, t: Pick<Techne, "at"> | null): boolean {
   try {
     const u = new URL(origin);
     const host = u.hostname.replace(/\.$/, "");

@@ -3,6 +3,7 @@
 // for the return the person's browser hands back (`computer.parachute:/techne/callback`, src/links/LinksIn.tsx), and
 // asks Rust to make each call. It never sees a token or a DPoP key.
 import type { HttpService } from "../applet/services";
+import { signInWait } from "./signInWait";
 
 export type TechneSigned = { subject: string; sub: string; handle: string | null; scope: string };
 export type TechneAnswer = { status: number; body: unknown };
@@ -29,9 +30,7 @@ const asError = (e: unknown) => {
   return new TechneSignInError(typeof o.code === "string" ? o.code : "failed", typeof o.message === "string" ? o.message : String(e));
 };
 
-/** A sign-in lasts as long as its `state` does in Rust: ten minutes. */
-const TTL_MS = 10 * 60 * 1000;
-const waiting = new Map<string, { resolve: (s: TechneSigned) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+const wait = signInWait<TechneSigned>((code, message) => new TechneSignInError(code, message));
 const programs = (services: readonly HttpService[]) => services.map((s) => s.program);
 
 /** Sign this applet in on Techne's own page, for these services (one session: their scopes together). Resolves when
@@ -39,27 +38,19 @@ const programs = (services: readonly HttpService[]) => services.map((s) => s.pro
 export async function signInOnTechne(subject: string, services: readonly HttpService[]): Promise<TechneSigned> {
   if (!services.length) throw new TechneSignInError("bad_service", "nothing to sign in for");
   const state = await call<string>("techne_oauth_begin", { subject, xrpc: services[0].url, services: programs(services) }).catch((e) => { throw asError(e); });
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { waiting.delete(state); reject(new TechneSignInError("expired", "The sign-in wasn't finished within ten minutes. Start it again.")); }, TTL_MS);
-    waiting.set(state, { resolve, reject, timer });
-  });
+  return wait.until(state);
 }
 
 /** Stop waiting for every sign-in started here (Not now, or the screen closed). Rust's own `state` still ends on time. */
-export function stopWaiting() {
-  for (const [s, w] of waiting) { clearTimeout(w.timer); w.reject(new TechneSignInError("cancelled", "The sign-in was stopped.")); waiting.delete(s); }
-}
+export const stopWaiting = () => wait.stop();
 
 /** The return link, handed to Rust. A return nobody waits for (the app restarted meanwhile, or a replay) is said back
  *  in words, never taken. */
 export async function takeTechneReturn(url: string): Promise<{ ok: boolean; message: string | null }> {
   type Finished = { state: string | null; ok: boolean; code: string | null; message: string | null; signed: TechneSigned | null };
   const f = await call<Finished>("techne_oauth_finish", { url }).catch((e) => { const x = asError(e); return { state: null, ok: false, code: x.code, message: x.message, signed: null }; });
-  const w = f.state ? waiting.get(f.state) : undefined;
-  if (w && f.state) {
-    waiting.delete(f.state); clearTimeout(w.timer);
-    if (f.ok && f.signed) w.resolve(f.signed); else w.reject(new TechneSignInError(f.code ?? "failed", f.message ?? "Techne didn't sign you in."));
-  }
+  const w = wait.take(f.state);
+  if (f.ok && f.signed) w?.resolve(f.signed); else w?.reject(new TechneSignInError(f.code ?? "failed", f.message ?? "Techne didn't sign you in."));
   return { ok: f.ok, message: f.ok ? null : f.message };
 }
 

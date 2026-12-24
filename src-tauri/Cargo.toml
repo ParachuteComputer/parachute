@@ -42,6 +42,7 @@ tokio = { version = "1", features = ["time", "sync", "fs", "io-util", "net"] }
 # the beta channel orders GitHub's pre-releases by version (updates.rs), as Tauri's updater does
 semver = "1"
 url = "2"
+memchr = "2"
 # An upload's body, shared (not copied) between the broker's two tries (services.rs).
 bytes = "1"
 # The hub's key door (two requests). rustls with ring, installed at start (the release build aborts on a panic).

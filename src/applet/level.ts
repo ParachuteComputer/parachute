@@ -6,7 +6,7 @@
 /** This build's level. Raise it by one when the kit gains a part (kits/partLevel.ts PART_LEVEL), a provided import
  *  (code.ts PROVIDED_IMPORTS: YAML_LEVEL), or a record gains a field older builds can't do without, and give that
  *  part or field this number. */
-export const APP_LEVEL = 25;
+export const APP_LEVEL = 26;
 /** The level that runs an applet made of several files (imports.ts, `./name`): an older app can't load them. */
 export const FILES_LEVEL = 13;
 /** The level that gives an applet the `yaml` import (code.ts PROVIDED_IMPORTS, kits/kitFor.ts): an older app has none. */
@@ -20,6 +20,9 @@ export const ROOM_ADMIN_LEVEL = 20;
 /** The level that keeps a setup's groups past the bar (T-777: groups of applets that aren't pinned, more than 8 groups, or
  *  more than 12 in one): an older build would drop those members on its next change to the bar, so such a record says it. */
 export const APPLET_GROUPS_LEVEL = 22;
+/** The level that signs in to an http service with OAuth (`auth: oauth2`, services.ts): an older app refuses that `auth`,
+ *  and with it every service the applet declares. */
+export const OAUTH_LEVEL = 26;
 /** What a record without `needs` is taken to need: the kit and records of 11-20 (level 1). Level 2 reads `needs`. */
 export const FLOOR = 1;
 

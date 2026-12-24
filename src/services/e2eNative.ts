@@ -100,12 +100,26 @@ export function e2eNative(secretHex: string): Native {
   const authHeader = (ev: SignedEvent) => `Nostr ${btoa(JSON.stringify(ev))}`;
   const selfKey = () => nip44.getConversationKey(sk, pubkey);
   const tokenKey = (subject: string, s: Service) => `${subject}\u0000${s.id}\u0000${s.url}`;
+  // an `oauth2` service (oauth2.rs, whose rules have their own tests: src-tauri/tests/oauth2.rs): the stand-in issuer's
+  // token, kept as the tokens are. The test plays the person's browser: it reads __parachuteE2ESignIn, and hands the
+  // return link to __parachuteE2EReturn (src/links/LinksIn.tsx), as the device's links would.
+  const oauthPart = (subject: string) => `oauth\u0000${subject}\u0000`;
+  const oauthKey = (subject: string, s: Service) => `${oauthPart(subject)}${s.kind === "http" ? JSON.stringify([s.id, s.url, s.methods, s.oauth]) : ""}`;
+  const flows = new Map<string, { press: string; subject: string; service: Service }>();
+  const issuerOf = (s: Service) => (s.kind === "http" && s.oauth ? s.oauth.issuer.replace(/\/$/, "") : "");
+  const endOauth = async (key: string, s: Service) => {
+    const held = tokens.get(key); tokens.delete(key); keepTokens();
+    return !held || await fetch(`${issuerOf(s)}/revoke`, { method: "POST", body: new URLSearchParams({ token: nip44.decrypt(held, selfKey()) }) }).then((r) => r.ok, () => false);
+  };
   const answered = new Map<string, { rid: string; decision: "approve" | "deny"; at: number; until: number | null; sent: boolean }[]>();
   const approvers = () => ((window as unknown as { __parachuteE2EApprovers?: { name: string; pubkey: string }[] }).__parachuteE2EApprovers ?? []);
   /** The keys whose cards it answers: the grant's `from` that the device also trusts. */
   const trusted = (session: string, service: string) => { const s = svc(session, service); return s.kind === "nostr-relay" ? (s.approvals?.from ?? []).filter((k) => approvers().some((a) => a.pubkey === k)) : []; };
   return {
-    async open(session, applet, services) { sessions.set(session, { applet, services: new Map(services.map((s) => [s.id, s])) }); return { pubkey }; },
+    async open(session, applet, services) {
+      const keep = services.map((s) => oauthKey(applet.subject, s));
+      if (!services.some((s) => s.kind === "http" && s.auth === "program")) for (const k of [...tokens.keys()]) if (k.startsWith(oauthPart(applet.subject)) && !keep.includes(k)) { tokens.delete(k); keepTokens(); }
+      sessions.set(session, { applet, services: new Map(services.map((s) => [s.id, s])) }); return { pubkey }; },
     async close(session) { sessions.delete(session); for (const k of [...programs.keys()]) if (k.startsWith(`${session}\n`)) programs.delete(k); },
     async relayAuth(session, service, challenge) { const s = svc(session, service); const ev = sign(22242, "", [["relay", s.url], ["challenge", challenge]]); log(session, service, "sign-in", ev.id); return ev; },
     async signEvent(session, service, t) { svc(session, service); const ev = sign(t.kind, t.content, t.tags); log(session, service, `kind ${t.kind}`, ev.id); return ev; },
@@ -151,6 +165,10 @@ export function e2eNative(secretHex: string): Native {
       } else if (s.kind === "http" && s.auth === "token") {
         const sealed = tokens.get(tokenKey(sess(session).applet.subject, s));
         if (sealed) headers.authorization = `Bearer ${nip44.decrypt(sealed, selfKey())}`;
+      } else if (s.kind === "http" && s.auth === "oauth2") {
+        const sealed = tokens.get(oauthKey(sess(session).applet.subject, s));
+        if (!sealed) throw { code: "needs_sign_in", message: `Sign in to ${new URL(issuerOf(s)).host} first.` };
+        headers.authorization = `Bearer ${nip44.decrypt(sealed, selfKey())}`;
       }
       const res = await fetch(url, { method: req.method, headers, body: body as BodyInit | undefined, redirect: "manual", credentials: "omit" });
       const keep: Record<string, string> = {};
@@ -193,6 +211,30 @@ export function e2eNative(secretHex: string): Native {
     },
     async tokenSet(subject, s, token) { if (token === null) tokens.delete(tokenKey(subject, s)); else tokens.set(tokenKey(subject, s), nip44.encrypt(token, selfKey())); keepTokens(); },
     async tokenHas(subject, s) { return tokens.has(tokenKey(subject, s)); },
+    async oauthBegin(press, subject, service) {
+      const state = crypto.randomUUID();
+      flows.set(state, { press, subject, service });
+      const w = window as unknown as { __parachuteE2ESignIn?: { state: string; issuer: string } };
+      w.__parachuteE2ESignIn = { state, issuer: issuerOf(service) };
+      return state;
+    },
+    async oauthFinish(url) {
+      const q = new URL(url).searchParams, state = q.get("state"), f = state ? flows.get(state) : undefined;
+      if (!state || !f) return { state, ok: false, code: "not_ours", message: "This sign-in wasn't started here, or it was used already. Start it again." };
+      flows.delete(state);
+      const r = await fetch(`${issuerOf(f.service)}/token`, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code: q.get("code") ?? "" }) });
+      if (!r.ok) return { state, ok: false, code: "refused", message: `${new URL(issuerOf(f.service)).host} didn't finish the sign-in (${r.status}).` };
+      tokens.set(oauthKey(f.subject, f.service), nip44.encrypt(((await r.json()) as { access_token: string }).access_token, selfKey())); keepTokens();
+      return { state, ok: true, code: null, message: null };
+    },
+    async oauthStop(press) { for (const [k, f] of [...flows]) if (f.press === press) flows.delete(k); },
+    async oauthStatus(subject, s) { return s ? tokens.has(oauthKey(subject, s)) : [...tokens.keys()].some((k) => k.startsWith(oauthPart(subject))); },
+    async oauthRevoke(subject, s) { const key = oauthKey(subject, s), held = tokens.has(key); return { held, remote: await endOauth(key, s), host: new URL(issuerOf(s)).host }; },
+    async oauthForget(subject, keep) {
+      const kept = keep.map((s) => oauthKey(subject, s));
+      for (const k of [...tokens.keys()]) if (k.startsWith(oauthPart(subject)) && !kept.includes(k)) tokens.delete(k);
+      keepTokens(); return [];
+    },
     async log(subject) { return [...(logs.get(subject) ?? [])]; },
     // approvals (docs/design/KEYRING.md): the device's trusted list and the unlock are the test's (window hooks)
     async cardView(session, service, ev) {

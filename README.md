@@ -77,8 +77,8 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
   model, [docs/design/EMBED.md](docs/design/EMBED.md).
 - **Open with.** A note's type is its tag. Tap a note and it opens in the applet that claims its type, or in the plain
   vault view, which opens anything. When two applets claim a type, Parachute asks once. Your choices stay on your device.
-- **Servers, through the app.** An applet can name the servers it talks to (a Nostr relay, an HTTP service, a token-authenticated
-  server); its card says each one and what the app will sign there as you. The app talks to them for it and signs
+- **Servers, through the app.** An applet can name the servers it talks to (a Nostr relay, an HTTP service, one that takes
+  a token or has its own sign-in page); its card says each one and what the app will sign there as you. The app talks to them for it and signs
   with your key, which the applet never holds ([docs/design/SERVICES.md](docs/design/SERVICES.md)). `scripts/install-applets.ts` puts
   applets from `applets/` into a vault and lays out the bar around them.
 - **Techne, one permission at a time.** An applet can act on Techne as you with your key: it reads on its card, and

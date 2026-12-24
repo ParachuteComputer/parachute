@@ -25,6 +25,19 @@ fn refusal(code: &'static str, message: impl Into<String>) -> Refusal {
     Refusal { code, message: message.into() }
 }
 
+/// Every applet a sign-out is about: those the web side names, each also as the services broker was handed it (`\0` shown
+/// as ` | `: its tokens and log are kept under that one), and those noted for the vault on this device.
+pub(crate) fn subjects_of(dir: &Path, vault: Option<&str>, subjects: &[String]) -> Vec<String> {
+    let noted = vault.map(|v| crate::subjects::of_vault(&dir.join(crate::saved::DIR), v)).unwrap_or_default();
+    let mut all: Vec<String> = Vec::new();
+    for s in subjects.iter().cloned().chain(subjects.iter().map(|s| crate::subjects::plain(s))).chain(noted.into_iter().map(|(s, _)| s)) {
+        if !all.contains(&s) {
+            all.push(s);
+        }
+    }
+    all
+}
+
 /// Core per-hub wipe operating on an app data directory `dir` (pure filesystem work, directly testable).
 /// Collects all errors so one failing cleanup never skips the others.
 /// `vault`: the signed-out vault's key: every subject noted for it on this device (subjects.rs) goes too, with its
@@ -42,15 +55,7 @@ pub fn forget_hub_in(
     let mut errors: Vec<String> = Vec::new();
     let saved_dir = dir.join(crate::saved::DIR);
     let noted = vault.map(|v| crate::subjects::of_vault(&saved_dir, v)).unwrap_or_default();
-    // each subject named also as the services broker was handed it (`\0` shown as ` | `): its tokens and log are
-    // kept under that one
-    let mut all: Vec<String> = Vec::new();
-    for s in subjects.iter().cloned().chain(subjects.iter().map(|s| crate::subjects::plain(s))).chain(noted.iter().map(|(s, _)| s.clone())) {
-        if !all.contains(&s) {
-            all.push(s);
-        }
-    }
-    let subjects = all;
+    let subjects = subjects_of(dir, vault, subjects);
     let mut slots: Vec<String> = noted.iter().flat_map(|(_, h)| h.slots.iter().cloned()).collect();
     slots.extend(tokens.iter().map(|t| crate::services::token_slot(&crate::subjects::plain(&t.subject), &t.id, &t.url)));
     let posts: Vec<String> = noted.iter().flat_map(|(_, h)| h.posts.iter().cloned()).collect();
@@ -96,6 +101,7 @@ pub async fn forget_hub<R: Runtime>(
     notify: State<'_, NotifyState>,
     signals: State<'_, SignalState>,
     senders: State<'_, SenderState>,
+    services: State<'_, crate::services::ServicesState>,
     origin: String,
     vault: Option<String>,
     subjects: Option<Vec<String>>,
@@ -113,10 +119,17 @@ pub async fn forget_hub<R: Runtime>(
     let techne_posts = vault.as_deref().map(|v| crate::techne_oauth::noted_posts(&dir, v)).unwrap_or_default();
     let subjects = subjects.unwrap_or_default();
     let tokens = tokens.unwrap_or_default();
-    let wiped = forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub);
+    let last = last_on_device.unwrap_or(false);
+    // OAuth sign-ins first (oauth2.rs): one still in the browser ends too, and their servers are told, without the
+    // sign-out waiting for them. What can't be taken here is still removed below, or said there.
+    if let Ok(b) = services.broker(&app) {
+        let gone = b.oauth_sign_out(if last { None } else { Some(subjects_of(&dir, vault.as_deref(), &subjects)) }.as_deref()).unwrap_or_default();
+        crate::oauth2::end_later(&app, gone);
+    }
+    let wiped = forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last, whole_hub);
     // its applets' sign-ins on Techne's page, last: this may wait for the key store, then for Techne (techne_oauth.rs)
     let techne = match vault.as_deref() {
-        Some(v) => app.state::<crate::techne_oauth::TechneOauthState>().sign_out_vault(&app, &dir, v, last_on_device.unwrap_or(false), &techne_posts).await,
+        Some(v) => app.state::<crate::techne_oauth::TechneOauthState>().sign_out_vault(&app, &dir, v, last, &techne_posts).await,
         None => Ok(()),
     };
     if let (Err(_), Some(v)) = (&techne, vault.as_deref()) {

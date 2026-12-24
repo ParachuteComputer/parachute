@@ -29,6 +29,7 @@ const native = (): Native => ({
   relayAuth: async () => ({ ...ev("auth"), kind: 22242 }), signEvent: async (_s, _v, t) => ({ ...ev("e"), ...t, pubkey: "a".repeat(64) }),
   http: async () => ({ status: 200, headers: {}, body: "" }), upload: async () => ({}), cleanImage: async (b) => b, media: async () => ({ type: "", body: "" }),
   privateOpen: async () => "", privateSave: async () => ev("p"), tokenSet: async () => {}, tokenHas: async () => false, log: async () => [],
+  oauthBegin: async () => "", oauthFinish: async () => ({ state: null, ok: false, code: null, message: null }), oauthStop: async () => {}, oauthStatus: async () => false, oauthRevoke: async () => ({ held: false, remote: true, host: "" }), oauthForget: async () => [],
   cardView: async (_s, _v, e) => ({ kind: null, event_id: e.id, refused: "no", rows: [] }), cardAnswer: async () => ({ wraps: [], graced: false, summary: "" }), cardSent: async () => {},
   cardSummary: async () => ({ title: "Approve a credential", reason: "Uni: x." }), cardQueue: async () => [], cardAnswerAll: async () => { throw new Error("no"); },
   secretView: async () => { throw new Error("no"); }, secretSend: async () => ev("w"), secretForget: async () => ev("w"), cardTrust: async () => {},
@@ -843,6 +844,24 @@ describe("a tap that already paid (T-765)", () => {
       await approveCard(b, 1);
       expect(s.asked[0].queue).toEqual({ of: 2, all: [{ title: "Approve a credential", reason: "Uni: card 1." }, { title: "Approve a credential", reason: "Uni: card 2." }] });
     });
+  });
+});
+
+describe("an http service signed in to with OAuth", () => {
+  it("offers the sign-in when Rust has none that holds, and only then; the applet is told in words", async () => {
+    const chat: Service = { id: "chat", kind: "http", url: "https://matrix.example/", auth: "oauth2", oauth: { issuer: "https://matrix.example", scope: ["read"] } };
+    let code = "needs_sign_in";
+    const asked: string[] = [];
+    const b = createBroker({ native: { ...native(), http: async () => { throw { code, message: "Sign in to matrix.example first." }; } }, session: "s", applet: { name: "Chat", subject: "v\u0000c" }, services: [chat], hubs: [], emit: () => {}, needsSignIn: (s) => asked.push(s.id) });
+    try {
+      await expect(b.fetch({ service: "chat", path: "rooms" })).rejects.toMatchObject({ code, message: "Sign in to matrix.example first." });
+      expect(asked).toEqual(["chat"]);
+      code = "unreachable";
+      await expect(b.fetch({ service: "chat", path: "rooms" })).rejects.toMatchObject({ code });
+      expect(asked).toHaveLength(1);
+      // who the person is on Nostr is none of its business
+      await expect(b.me()).rejects.toMatchObject({ code: "not_granted" });
+    } finally { b.close(); }
   });
 });
 

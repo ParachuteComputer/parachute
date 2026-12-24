@@ -8,7 +8,7 @@ import type { Grant } from "./grant";
 import { grantLines } from "./grant";
 import { sectionFace } from "./settingsSection";
 import { signalLines } from "./signals";
-import { NAMED_KINDS, adminWords, approveWords, hostLine, hostWords, httpWords, npubOf, postsSplit, roomsWords, type LineOptions } from "./services";
+import { NAMED_KINDS, adminWords, approveWords, hostLine, hostWords, httpWords, npubOf, oauthWords, postsSplit, roomsWords, type LineOptions } from "./services";
 import { techneFace } from "./techne";
 import { offlineLines } from "./offline";
 import type { Imported } from "./resolveImports";
@@ -55,6 +55,7 @@ export function faceOf(g: Grant, ownFolder: string | null, opts: LineOptions = {
       // what it may send, said with the host: "only GET requests", and under which path (services.ts httpWords)
       const { requests, under } = httpWords(s);
       lines.push(s.auth === "nip98" ? { lead: `As you on ${at}`, rest: ` (your everyday key): sends ${requests}${under}${under ? "," : ""} signed as you. What it reads can go there.`, risky: true }
+        : s.auth === "oauth2" ? { lead: `Signs in to ${at} as you`, rest: ` on ${oauthWords(s).page}. That sign-in ${oauthWords(s).covers}. ${oauthWords(s).limit}. What it reads can go there.`, risky: true }
         : s.auth === "token" ? { lead: `With a token you give it`, rest: `, sends ${requests} to ${at}${under}. What it reads can go there.`, risky: true }
         : { lead: `Sends ${requests} to ${at}`, rest: `${under}. What it reads can go there.`, risky: true });
       if (s.approve) lines.push({ lead: "High risk, with your key:", rest: ` ${approveWords(s.approve.ops, at, true)}.`, risky: true });

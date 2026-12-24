@@ -91,6 +91,18 @@ const ALLOWLIST: { file: string; word: string; match: RegExp; reason: string }[]
     match: /the hub's transcript marker handled itself/,
     reason: "Kit conformance finding read by applet authors and tests, not shown in the app.",
   },
+  {
+    file: "src/applet/services.ts",
+    word: "scope",
+    match: /^oauth is \{issuer, scope\}: /,
+    reason: "a refused declaration, said to the applet's author: scope is the field's name",
+  },
+  {
+    file: "src/applet/services.ts",
+    word: "scope",
+    match: /^oauth\.scope is a list of 1 to 16 plain words/,
+    reason: "a refused declaration, said to the applet's author: scope is the field's name",
+  },
 ];
 
 export type Hit = { file: string; line: number; word: string; text: string };

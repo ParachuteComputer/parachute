@@ -13,7 +13,7 @@ import type { Asked, Levels, LevelsStatus } from "../shell/levelRules";
 export type HttpRes = { status: number; headers: Record<string, string>; body: string /* base64 */; graced?: boolean };
 /** `at`: unix seconds. Oldest first. */
 export type LogLine = { at: number; applet: string; service: string; what: string; id?: string; count?: number };
-/** How a native call fails: `code` (no_key, no_session, not_granted, out_of_scope, bad_service, bad_event, no_token,
+/** How a native call fails: `code` (no_key, no_session, not_granted, out_of_scope, bad_service, bad_event, no_token, needs_sign_in,
  *  too_large, unreachable, failed, unsendable, storage, refused, hub_known, hub_listed, hub_probe, hub_unsure, hub_path) and words. */
 export type NativeError = { code: string; message: string };
 
@@ -61,6 +61,20 @@ export interface Native {
   /** Keep (or with null, forget) a token for an applet's `token` service. */
   tokenSet(subject: string, service: Service, token: string | null): Promise<void>;
   tokenHas(subject: string, service: Service): Promise<boolean>;
+  /** An `oauth2` service's sign-in (oauth.ts, src-tauri/src/oauth2.rs). Begin opens the server's page in the system
+   *  browser and answers with the sign-in's `state`; `press`: a name for this attempt, to stop it by; `hubs`: this
+   *  device's Parachute hubs, never signed in to. */
+  oauthBegin(press: string, subject: string, service: Service, hubs: string[]): Promise<string>;
+  /** The return link, checked and used once. */
+  oauthFinish(url: string): Promise<{ state: string | null; ok: boolean; code: string | null; message: string | null }>;
+  /** The person stopped this attempt: no page opens, and what comes back is no longer taken. */
+  oauthStop(press: string): Promise<void>;
+  /** Signed in for this service as declared; with null, for any this applet ever declared. */
+  oauthStatus(subject: string, service: Service | null): Promise<boolean>;
+  /** Sign out: deleted here first. `remote`: whether `host` confirmed it ended there too. */
+  oauthRevoke(subject: string, service: Service): Promise<{ held: boolean; remote: boolean; host: string }>;
+  /** Sign an applet out of every server, but for the services in `keep`. Answers with the hosts that didn't confirm. */
+  oauthForget(subject: string, keep: Service[]): Promise<string[]>;
   log(subject: string): Promise<LogLine[]>;
   /** Uni's card in this event, checked (author on the grant's list and the device's, the box opens, digests, replay). */
   cardView(session: string, service: string, event: SignedEvent): Promise<CardView>;

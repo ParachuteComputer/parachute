@@ -36,7 +36,7 @@ services:
   - id: mail
     kind: http
     url: https://mail.example/mail/    # an https origin and a path prefix ending in /
-    auth: nip98                  # http: none | nip98 (each request signed as you) | token (a token the shell keeps)
+    auth: nip98                  # http: none | nip98 (each request signed as you) | token (a token the shell keeps) | oauth2 (sign in on its own page)
   - id: people
     kind: http
     url: https://msg.example/msg/v1/people/
@@ -47,9 +47,15 @@ services:
     url: https://door.example/msg/v1/
     auth: nip98
     notify: { detail: sender }   # http, optional: the door pushes to this phone (below)
+  - id: chat
+    kind: http
+    url: https://matrix.example/_matrix/client/v3/
+    auth: oauth2                 # the person signs in on the server's own page (below, "Signing in with OAuth")
+    methods: [GET, PUT]
+    oauth: { issuer: "https://account.matrix.example/", scope: ["urn:matrix:client:api:*", "urn:matrix:client:device:{device}"] }
 ```
 
-(The shell's own Techne services sign in a fourth way, `program`: Techne's program sign-in, in Rust (`program.rs`,
+(The shell's own Techne services sign in one more way, `program`: Techne's program sign-in, in Rust (`program.rs`,
 [TECHNE.md](TECHNE.md)). An applet can't declare it.)
 
 Rules, strict like the manifest. An unknown key, a hidden character or an over-long value refuses the whole list (the
@@ -149,6 +155,13 @@ applet still opens, and reaches no service; its settings page says why):
   `httpNotifyOf` and `services.rs` `http_notify` read it the same, held to one list of cases
   (`src/applet/http-notify.json`). An app below level 17 refuses the declaration whole, so an applet that declares
   it says `needs: 17`.
+- `oauth` only with `auth: oauth2` on `http`, and required there: `{ issuer, scope }`. `issuer` is the server's own name
+  for its sign-in, written plainly (https, or http to this device; never a hub, never Techne); it is compared letter for
+  letter. `scope` is 1 to 16 plain words, each once; `{device}` in one stands for a random id made at each sign-in.
+  `atproto` and `transition:` words are refused: they sign in to a personal data server, which is Techne's sign-in. Part
+  of the grant's key (issuer, and scope sorted), beside the url and `methods`. `services.ts` `oauthOf` and `oauth2.rs`
+  `parse` read it the same, held to one list of cases (`src/applet/http-oauth.json`). An app below level 26 refuses the
+  declaration whole, so an applet that declares it says `needs: 26`.
 
 **Whose vault.** An applet in someone else's vault gets no services, whatever it declares (as with `app`,
 `discovery.ts`). A component embedded on a page (EMBED.md) gets none in this version. A component an applet imports
@@ -180,12 +193,18 @@ as the person or opens a way out:
   you on msg.example (your everyday key): sends only GET requests, under /msg/v1/people/, signed as you. What it reads
   can go there." Without `methods` the words are as they were before it: a card kept with an approval marks every line
   it didn't have "New" (face.ts `changeOf`), and a service that didn't change shouldn't read as asking for more.
+- http with `oauth2`: **"Sign in to matrix.example as you, on account.matrix.example's page. That sign-in
+  covers your whole account there. Parachute holds this applet to GET and PUT requests to matrix.example, under
+  /_matrix/client/v3/"**. Many servers have no narrower scope (Matrix has one for the whole account), so the card says
+  what the sign-in covers and that the address and methods are the limit. Every other word asked for is named, beside
+  Matrix's whole-account one too. "Its own page" is said only when the issuer is that server.
 - for each service, as with embeds: **"What it reads here could reach mail.example"** (stressed).
 - a host with non-ASCII letters is shown as written and in punycode beside it (look-alike letters); "on this device"
   after a loopback address.
 
 The grant key (`grant.ts grantKey`) gains `services` only when the applet declares some, so every grant made before
-this holds: each service's id, kind, normalised url, auth, publish (sorted), media, private.
+this holds: each service's id, kind, normalised url, auth, publish (sorted), media, private; and, only when declared, `methods`,
+`notify` and `oauth`.
 
 ## The kit (`import { services } from "parachute"`)
 
@@ -276,11 +295,10 @@ a path under `/account/`, `/api/auth/` or `/vault/`. Hosts compare with the trai
 public address is the last line. Tested: a throwaway hub refuses what the broker would sign.
 
 **Tokens for `token` services.** The person gives one to the shell on its own sheet (Settings, the service's line, or
-the card's "Give it a token" when one is missing; for Matrix, the sheet signs in with a name and password and keeps the
-token the homeserver returns). Rust seals it with a key derived, per applet and service, from a random secret this
+the card's "Give it a token" when one is missing). Rust seals it with a key derived, per applet and service, from a random secret this
 device makes for this purpose only and keeps in the platform's secure storage (Android Keystore, the desktop's keyring;
 key.rs `Which::ServiceTokens`), never in the data folder; the shell keeps only the sealed text (`d1:` and NIP-44 v2) on
-this device. A token needs no Nostr key, so an applet whose services are all `none` and `token` opens and works on a
+this device. A token needs no Nostr key, so an applet whose services are all `none`, `token` and `oauth2` opens and works on a
 device signed in by email or passkey; one with a relay, `nip98` or Techne still needs the key, and Rust refuses its
 session (`no_key`) without one (services.rs `needs_key`, as src/key/needsKey.ts). A token kept by an earlier version (before T-1520) was sealed
 with a key derived from the person's key: it opens while the device holds that key, and is sealed again with the
@@ -289,6 +307,51 @@ opens a token only to add the header to a request it is sending for that applet 
 declaring the same server asks for its own token. Signing out of a vault removes its applets' tokens either way (the
 slot is the same). A device-sealed token belongs to this device and vault, not to the key: removing or replacing the
 key leaves it working; signing out of the vault is what removes it.
+
+**Signing in with OAuth (`oauth2` services).** One path for every server, no vendor code (`src-tauri/src/oauth2.rs`):
+the server's metadata (RFC 8414, or OpenID discovery), a client registered for this sign-in (RFC 7591), PKCE S256, a
+pushed request when the server wants one, DPoP when it offers ES256. The applet starts nothing and names no client: its
+request finds no sign-in (`needs_sign_in`), and the shell offers **Sign in** beside it. The press opens the server's own
+page in the system browser; the return link goes to Rust, and the applet starts again.
+
+- **The issuer is for this server.** It has the same origin as the service; or its own metadata lists the address in
+  `protected_resources` (RFC 9728); or the pair is a row this app ships (`SHIPPED`: `https://account.matrix.org/` for
+  `https://matrix-client.matrix.org`). A shared parent domain is not enough, and there is no "allow anyway". Checked
+  before a client is registered or a browser opens.
+- **The return names the issuer** (`iss`, RFC 9207). A server that doesn't say it sends `iss` is refused before the
+  browser opens (`no_iss`); a return without it, or with another, is refused before its code is used.
+  **Matrix Authentication Service doesn't send it (read 2026-12-23), so matrix.org and servers like it are refused
+  today.** `tests/oauth2.rs` asks matrix.org itself (`--ignored`) and fails the day that changes.
+- **`state`** is random, used once, good for ten minutes, for one applet's one service, on the return address it went out
+  with. A sign-in under way is kept in memory only: if the app closes meanwhile, start again. **Stop waiting** ends it:
+  what comes back after is not taken.
+- **The return address** is `computer.parachute:/oauth/callback`. A Linux AppImage registers no scheme, so there the page
+  comes back to `http://127.0.0.1:<port>/oauth/callback`, which takes one GET with that `state` and that Host. A browser
+  tab can't keep a sign-in: it says to open the app.
+- **Kept sealed** in `service-tokens.json` as the tokens above (`o1:`, under the same device secret, a different key),
+  one slot for each applet, service (url and methods too), issuer and scope. Any change shows the card again, and the
+  old sign-in is dropped when the applet next opens.
+- **Renewed one at a time for a slot**, and the new token is written before it is used, only over the one it renews. A
+  refresh token the server refuses (used before, or ended) clears the slot: sign in again. A server in trouble doesn't.
+  A 401 renews a token under a minute old only when it says `invalid_token`, so an applet can't keep it renewing.
+- **Never more than was asked:** a token granted for a word the applet didn't declare is ended and not kept.
+- **Never a hub, never Techne:** the service, the issuer and every address its metadata names, at the sign-in; each
+  request and each renewal again. An address on this device or the local network is taken only on the issuer's own host.
+- **The token never reaches the applet:** Rust adds it, refuses a request to the issuer's own endpoints and under them
+  (there a token buys another token), and refuses an answer with the token in it, as it is or written as JSON, a web
+  address or base64. `Range` isn't sent, and a `location` that carries a code isn't passed on. That last check is best
+  effort: a server that hides the token some other way gives it away itself.
+  Where a server answers 401 to an ended token without saying `invalid_token`, and gave no refresh token, the applet gets
+  the 401 and the person signs out and in again in Settings.
+- **Signing out** (Settings, the service's line; revoking the applet; signing out of its vault) deletes here first, then
+  asks the server to end it (RFC 7009). When the server doesn't confirm, the person is told, and where to end it; the
+  same for a sign-in dropped by a changed declaration or replaced by a new one. While an applet's record differs from
+  what was allowed, Settings offers Sign out for what is kept and no Sign in: the new version's card comes first.
+- **Not stopped:** a hostile issuer the person signs in on can send them through another server's page that sends no
+  `iss`, with a client it registered there itself. It could do that from a page of its own too.
+
+Techne's own page ([TECHNE.md](TECHNE.md)) keeps its own code: its client is published and its scopes are the
+capabilities'. Both share the step, the wait for the return, the DPoP key and the sealed file.
 
 **The frame transport.** Requests stay at 8 KB, but `services.fetch` may carry bytes (an `ArrayBuffer`, at most 25 MB)
 and `services.upload` / `services.cleanImage` may carry media bytes (at most 200 MB, at most 250 MB in flight per frame)
@@ -321,6 +384,9 @@ record), a server an applet talks to, a page an applet shows, other applets.
 | A post the applet publishes is reused as an auth event elsewhere | Auth-shaped tags are refused on applet events; auth kinds are on the deny list. |
 | An applet changes the profile, contacts, relay list, wallet, membership or rooms, or deletes what isn't its own | Those kinds are on the deny list, refused even when declared; deletion only of the person's events of this applet's kinds, read and checked first. |
 | An applet opens something sealed to the person (a private list, a wallet secret) | It can't hand the shell ciphertext: private notes are read by the shell from the relay, and opened only if the person wrote them, of the declared kind, `t` and `d` prefix. Tokens use their own derived key. |
+| An applet declares its own server beside a real issuer, to get a token for the person's account there | The issuer must be for that server: same origin, its own list, or a shipped row. Checked before anything is registered or opened. |
+| Another server's sign-in answers in place of the one asked (mix-up), or a page sends the person a return it made | `iss` must be the issuer asked; `state` is random, used once, ten minutes; PKCE ties the code to this device's sign-in. |
+| An applet uses a wide sign-in to do more than its card says | The prefix and methods hold it. A prefix as wide as Matrix's client API reaches everything there, including paths that make a new login token: declare the narrowest prefix, and GET alone for reading. The card names both. |
 | Code changes after the person allowed it | The code's hash is in the grant: changed code shows the card again before it runs. A changed declaration changes the grant's key. |
 | An applet posts in the person's name things they didn't write | Bounded by the card: only the kinds it declared, each named on the card, and where each goes (its rooms, or anywhere on that relay). The log shows each one. The applet gets each signed event back, so it can send it on through another service it declared: the card's "What it reads here could reach …" covers that, and a signed event says only what the card already allowed. |
 | An applet approves a credential request or answers a sealed card | Gift wraps, seals and the approval desk's kinds are on the deny list; the `t` tag of the approval key's enrollment with Uni (`uni-sealed-enroll`) is refused on any applet event. Answering Uni's cards is its own grant line, with the approval key, keys the device trusts and the device unlock: [KEYRING.md](KEYRING.md). |
@@ -332,7 +398,7 @@ record), a server an applet talks to, a page an applet shows, other applets.
 
 Left, said plainly: an allowed applet can post its granted kinds to any room the person is in on that relay, unless its
 service names `rooms` (KEYRING.md), and a kind that isn't a room's (a note, an article) anywhere on that relay,
-`rooms` or not; it can delete the
+`rooms` or not; an `oauth2` applet can do anything under its prefix with its methods that the person's account can; an applet can delete the
 person's own events there of the kinds it posts, whichever app wrote them; it can read whatever the relay lets the person read there and send it to its
 declared servers. Each is a line on the card. Hermes still takes a plain "/approve" message as the owner's OK for a
 command it flagged; until it takes sealed answers, the shell signs such a message only for an applet with the approvals
@@ -510,7 +576,8 @@ the same sealed blob (wake, room, kind: never words), so Google and Apple see on
 - **Shell (cargo):** `services.rs` against real verifiers: NIP-98 to a real throwaway hub's `/account/mcp` passes when
   signed directly and is refused through the broker (hub probe); kind and tag refusals; 22242 bound to the declared
   relay; private notes open only for the person's own event of the declared kind and `d`; token sealing round trip and
-  per-applet keys; no redirects followed; nonce present.
+  per-applet keys; no redirects followed; nonce present. `tests/oauth2.rs`: an `oauth2` sign-in against a stand-in issuer
+  on this device, one test for each rule above.
 - **End to end (Playwright, web build):** the web build has no key, so it runs with a test signer that exists only in a
   build made with `VITE_E2E_SIGNER=1` (as `VITE_APPLET_TESTHOOKS`): it signs what it is handed and refuses to load in
   the shell. The policy it sits under is the shipping web-side policy. CI checks the bundle Tauri builds from

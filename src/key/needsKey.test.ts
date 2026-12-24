@@ -5,6 +5,7 @@ import type { Service } from "../applet/services";
 const relay: Service = { id: "rooms", kind: "nostr-relay", url: "wss://relay.example", publish: [9], media: false, private: [] };
 const signed: Service = { id: "mail", kind: "http", url: "https://mail.example/", auth: "nip98" };
 const plain: Service = { id: "web", kind: "http", url: "https://web.example/", auth: "none" };
+const oauth: Service = { id: "chat", kind: "http", url: "https://matrix.example/", auth: "oauth2", oauth: { issuer: "https://matrix.example", scope: ["read"] } };
 const token: Service = { id: "api", kind: "http", url: "https://api.example/", auth: "token" };
 
 describe("which applets need the key", () => {
@@ -19,7 +20,7 @@ describe("which applets need the key", () => {
   });
   it("nothing else: an email-only person opens it without meeting a key", () => {
     expect(needsKey({ services: [] })).toBeNull();
-    expect(needsKey({ services: [plain, token] })).toBeNull();
+    expect(needsKey({ services: [plain, token, oauth] })).toBeNull();
   });
   it("says why in plain words", () => {
     expect(needWords({ buzz: true, signed: false })).toBe("It talks on Buzz as you");

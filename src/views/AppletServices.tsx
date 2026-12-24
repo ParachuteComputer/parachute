@@ -1,10 +1,11 @@
 // An allowed applet's servers on its settings line (docs/design/SERVICES.md): why its list was refused, if it was; a
-// token for a `token` service, given here (never to the applet); and what the shell signed for it, as the native side
+// token for a `token` service, given here (never to the applet); signing in to and out of an `oauth2` one; and what the shell signed for it, as the native side
 // wrote it down.
 import { useEffect, useState } from "react";
 import type { AppletEntry } from "../applet/discovery";
-import { hostWords, type Service } from "../applet/services";
+import { hostWords, type HttpService, type Service } from "../applet/services";
 import { nativeNow, type LogLine } from "../services/native";
+import { notConfirmed, OPEN_THE_APP, signInHost, signInTo, stopSignIn } from "../services/oauth";
 
 const when = (s: number) => new Date(s * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -33,7 +34,57 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
   </div>;
 }
 
-export default function AppletServices({ subject, entry }: { subject: string; entry: AppletEntry }) {
+const words = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "it didn't work");
+
+/** An `oauth2` service: is this applet signed in there, and Sign in or Sign out. */
+function SignInFor({ subject, service }: { subject: string; service: HttpService }) {
+  const [has, setHas] = useState<boolean | "no app" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const at = signInHost(service);
+  const read = () => nativeNow().then<boolean | "no app">((n) => (n ? n.oauthStatus(subject, service) : "no app")).then(setHas, (e) => { setHas(false); setSaid(words(e)); });
+  useEffect(() => { void read(); }, [subject, service.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const act = async (f: () => Promise<string | null>) => {
+    setSaid(null); setBusy(true);
+    try { setSaid(await f()); } catch (e) { setSaid(words(e)); } finally { setBusy(false); await read(); }
+  };
+  const signOut = async () => {
+    const n = await nativeNow(); if (!n) throw new Error(OPEN_THE_APP);
+    const r = await n.oauthRevoke(subject, service);
+    return r.remote ? null : notConfirmed([r.host]);
+  };
+  if (has === null) return null;
+  return <div className="service-token">
+    <span role="status">{busy && !has ? `Finish signing in on ${at}'s page in your browser.` : has === true ? `Signed in to ${at}.` : `Not signed in to ${at}.`}</span>{" "}
+    {has === "no app" ? <span className="quiet">{OPEN_THE_APP}</span>
+      : has ? <button type="button" className="quiet-button" disabled={busy} onClick={() => void act(signOut)}>Sign out</button>
+      : busy ? <button type="button" className="quiet-button" onClick={() => stopSignIn(subject, service)}>Stop waiting</button>
+      : <button type="button" className="quiet-button" onClick={() => void act(() => signInTo(subject, service).then(() => null))}>Sign in</button>}
+    {said && <p className="error" role="alert">{said}</p>}
+  </div>;
+}
+
+/** The applet's record changed since it was allowed here: the sign-ins kept are for the version that was, so the new
+ *  one's are not offered before its card; what is kept can go. */
+function SignInsBefore({ subject }: { subject: string }) {
+  const [has, setHas] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => { void nativeNow().then((n) => n?.oauthStatus(subject, null) ?? false).then(setHas, () => setHas(false)); }, [subject]);
+  const out = async () => {
+    setBusy(true); setSaid(null);
+    try { const left = await (await nativeNow())?.oauthForget(subject, []) ?? []; setHas(false); if (left.length) setSaid(notConfirmed(left)); }
+    catch (e) { setSaid(words(e)); } finally { setBusy(false); }
+  };
+  if (!has && !said) return null;
+  return <div className="service-token">
+    {has && <><span role="status">Signed in to its servers, as the version you allowed.</span>{" "}
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => void out()}>Sign out</button></>}
+    {said && <p className="error" role="alert">{said}</p>}
+  </div>;
+}
+
+export default function AppletServices({ subject, entry, allowed }: { subject: string; entry: AppletEntry; /** its record asks what was allowed here, no more and no less */ allowed: boolean }) {
   const [log, setLog] = useState<LogLine[] | null>(null);
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -43,6 +94,7 @@ export default function AppletServices({ subject, entry }: { subject: string; en
   return <div className="applet-services">
     {entry.servicesError && <p className="quiet">It reaches no server: {entry.servicesError}.</p>}
     {entry.services.filter((s) => s.kind === "http" && s.auth === "token").map((s) => <TokenFor key={s.id} subject={subject} service={s} />)}
+    {!allowed ? <SignInsBefore subject={subject} /> : entry.services.map((s) => (s.kind === "http" && s.auth === "oauth2" ? <SignInFor key={s.id} subject={subject} service={s} /> : null))}
     {entry.services.length > 0 && <details onToggle={(e) => setShown((e.target as HTMLDetailsElement).open)}>
       <summary>What the app signed for it</summary>
       {log === null ? <p className="quiet">Reading…</p> : !log.length ? <p className="quiet">Nothing yet.</p> :

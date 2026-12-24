@@ -158,7 +158,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
       <li key={subject} className={a ? "line line-wrap" : "line"}>
         <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">{a?.parent ? `part of ${a.parent.name}, ` : ""}in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
         <button type="button" className="quiet-button" onClick={() => revoke(subject, id, a)}>Revoke</button>
-        {a && (a.services.length > 0 || a.servicesError) && <AppletServices subject={subject} entry={a} />}
+        {a && <AppletServices subject={subject} entry={a} allowed={a.keys.scope === r?.scope} />}
         {a && <AppletKeptFolders rec={rec} subject={subject} entry={a} />}
         {a && asksVaults(a.app) && several && <ReachLine subject={approvalSubject(rec, id, a.manifest.id)} name={a.manifest.name} own={refOf(rec)} href={`/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(id)}`} one={!!a.pickOne} />}
         {a?.techne && <TechneHeld rec={rec} subject={subject} entry={a} />}
