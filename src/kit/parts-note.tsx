@@ -91,13 +91,15 @@ function eachProse(body: string, f: (text: string) => string, skip?: (line: stri
 }
 
 /** Says which lines are in an HTML block (a callout another editor kept as one), up to its blank line: Markdown put there
- *  would show as its marks. One in a list item ends with the item. */
+ *  would show as its marks. One in a list item or a quote ends with it. */
 function htmlBlock(): (line: string) => boolean {
-  let on = false, item = false;
-  return (line) => {
-    if (on && (line.trim() === "" || (item && /^\S|^\s*(?:[-*+]|\d+[.)])\s/.test(line)))) on = false;
-    if (on) return true;
-    item = /^\s*(?:[-*+]|\d+[.)])\s/.test(line);
+  const ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
+  let on = false, item = false, quoted = false;
+  return (raw) => {
+    const quote = /^\s*>/.test(raw), line = raw.replace(/^(?:\s*>)+ ?/, "");
+    if (on && line.trim() !== "" && quote === quoted && !(item && (/^\S/.test(line) || ITEM.test(line)))) return true;
+    quoted = quote;
+    item = ITEM.test(line);
     return (on = /^\s*(?:(?:[-*+]|\d+[.)]|>)\s*)*<div\b/i.test(line));
   };
 }

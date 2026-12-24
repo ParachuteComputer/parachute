@@ -129,11 +129,11 @@ it("a vault's short form in a callout stays as written, not as Markdown", async 
   const short = "garden:01ARZ3NDEKTSV4RRFFQ69G5FAV";
   (globalThis as unknown as { parachute?: unknown }).parachute = { app: { links: async (ls: string[]) => ls.map(() => "note") } };
   try {
-    const { container } = render(<Note body={`<div data-type="callout">\n<p>See ${short}</p>\n</div>\n    \nAlso ${short}\n\n- <div data-type="callout"><p>See ${short}</p></div>\n- Then ${short}`} />);
+    const { container } = render(<Note body={`<div data-type="callout">\n<p>See ${short}</p>\n</div>\n    \nAlso ${short}\n\n- <div data-type="callout"><p>See ${short}</p></div>\n- Then ${short}\n\n> <div data-type="callout"><p>See ${short}</p></div>\n>\n> Then ${short}`} />);
     // the shell has answered: the one in the prose is a link by now
     await waitFor(() => expect(container.querySelector("p > a")?.textContent).toBe(short));
-    expect([...container.querySelectorAll(".sr-callout-body")].map((e) => e.textContent?.trim())).toEqual([`See ${short}`, `See ${short}`]);
-    expect([...container.querySelectorAll("li > a")].map((a) => a.textContent)).toEqual([short]);
+    expect([...container.querySelectorAll(".sr-callout-body")].map((e) => e.textContent?.trim())).toEqual([`See ${short}`, `See ${short}`, `See ${short}`]);
+    expect([...container.querySelectorAll("li > a, blockquote > p > a")].map((a) => a.textContent)).toEqual([short, short]);
   } finally { delete (globalThis as unknown as { parachute?: unknown }).parachute; }
 });
 
