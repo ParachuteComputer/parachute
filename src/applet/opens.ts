@@ -65,18 +65,38 @@ export const hasType = (tags: readonly unknown[] | null | undefined, type: strin
 /** The folder test the vault module uses (contract.ts `inScope`): plain segments, strictly inside `folder`. */
 const inside = (folder: string, path: string | null | undefined) => inScope([folder], path);
 
-/** A note as a claim reads it. `type_ancestors`: what its types are beneath in its vault, by how far up (its read
+/** A type and the ones its name is under: a `contact/work` is a `contact` (hasType), and what a contact is. */
+export const named = (t: string) => t.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
+/** What `types` are beneath, by how far up: never one of `types` itself, each name once (so a cycle ends). */
+export function ancestorsOf(types: readonly string[], parentsOf: (type: string) => readonly string[]): string[][] {
+  const seen = new Set(types), out: string[][] = [];
+  for (let at: readonly string[] = types; ;) {
+    const up = [...new Set(at.flatMap(named).flatMap((t) => parentsOf(t)))].filter((t) => !seen.has(t));
+    if (!up.length) return out;
+    up.forEach((t) => seen.add(t));
+    out.push(up);
+    at = up;
+  }
+}
+
+/** A note as a claim reads it. `type_parents`: the parents of its types in its vault, and theirs, by type (its read
  *  carries them: vault/typeParents.ts; null when they couldn't be read). */
-export type Claimed = { path?: string | null; tags?: readonly unknown[] | null; type_ancestors?: readonly (readonly string[])[] | null };
-/** The entry of `opens` that claims this note, and how far up its type is (0: one of the note's own): its type among the
- *  note's tags, or what they are beneath (a `contact` is a `person`), and its path under the entry's folder. The closest
- *  type wins, then the first listed. */
-export function claimAt(opens: readonly Opens[], note: Claimed): { claim: Opens; up: number } | null {
+export type Claimed = { path?: string | null; tags?: readonly unknown[] | null; type_parents?: Readonly<Record<string, readonly string[]>> | null };
+const parentsIn = (note: Claimed) => (t: string): readonly string[] => {
+  const p = note.type_parents;
+  const up: unknown = plain(p) && Object.hasOwn(p, t) ? p[t] : null;
+  return Array.isArray(up) ? up.filter((x): x is string => typeof x === "string") : [];
+};
+/** The entry of `opens` that claims this note: its type among the note's tags, or what they are beneath (a `contact` is a
+ *  `person`), and its path under the entry's folder. The closest type wins, then the first listed. `up`: how far up its
+ *  type is (0: one of the note's own); `above`: what that type is itself beneath. */
+export function claimAt(opens: readonly Opens[], note: Claimed): { claim: Opens; up: number; above: string[] } | null {
   const here = opens.filter((o) => inside(o.path, note.path));
-  const levels = [note.tags, ...(Array.isArray(note.type_ancestors) ? note.type_ancestors as readonly (readonly string[])[] : [])];
-  for (const [up, types] of levels.entries()) {
+  if (!here.length || !Array.isArray(note.tags)) return null;
+  const own = note.tags.filter((t): t is string => typeof t === "string"), parentsOf = parentsIn(note);
+  for (const [up, types] of [own, ...ancestorsOf(own, parentsOf)].entries()) {
     const claim = here.find((o) => hasType(types, o.type));
-    if (claim) return { claim, up };
+    if (claim) return { claim, up, above: ancestorsOf([claim.type], parentsOf).flat() };
   }
   return null;
 }

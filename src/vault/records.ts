@@ -25,14 +25,14 @@
 //             shape writes reshaped (shape.ts). Any other vault's traffic is as it was.
 //   links     a record's `include_links` comes hydrated before schema 35 and grouped from it (links.ts): each record that
 //             carries links is marked `links_shape: "v35"` on a vault whose engine says 35 or later, on no other.
-//   parents   one record's read carries what its types are beneath, `type_ancestors` (typeParents.ts).
+//   parents   one record's read carries the parents of its types, `type_parents` (typeParents.ts).
 //   untouched everything else under /api (tags, storage, the live query, the vault's info).
 
 import { isBuiltinType } from "./builtins";
 import { answerFrom34, forgetShapes, hiddenTypesOf, holdsBuiltin, knownRecord, linksShapeNow, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
 import type { LinksShape } from "./links";
 import { registerVaultForgetter } from "./forget";
-import { forgetTypeParents, typesChanged, withAncestors } from "./typeParents";
+import { forgetTypeParents, typesChanged, withParents } from "./typeParents";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -171,10 +171,11 @@ export function bodyIn(b: unknown): unknown {
   return out;
 }
 
-/** One record, as a note: its own keys renamed, its types among its tags, nothing inside `fields` touched. */
+/** One record, as a note: its own keys renamed, its types among its tags, nothing inside `fields` touched. `type_parents` is
+ *  the app's own word (typeParents.ts): never taken from an answer. */
 function noteOut(r: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(r)) out[KEYS_OUT[k] ?? k] = v;
+  for (const [k, v] of Object.entries(r)) if (k !== "type_parents") out[KEYS_OUT[k] ?? k] = v;
   if (Array.isArray(r.types)) {
     const tags = Array.isArray(r.tags) ? r.tags : [];
     out.tags = [...new Set([...(r.types as unknown[]), ...tags])];
@@ -391,7 +392,7 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       const why = (await res.clone().json().catch(() => null)) as { error_type?: string } | null;
       if (why?.error_type === "tag_kind") res = await send(true);
     }
-    const one = methodOf(input, init) === "GET" ? (a: unknown) => withAncestors(answerOut(a), vaultApi, auth, base) : answerOut;
+    const one = methodOf(input, init) === "GET" ? (a: unknown) => withParents(answerOut(a), vaultApi, auth, base) : answerOut;
     return answered(res, v34, vaultApi, one, () => shapeAgain(vaultApi, auth, base));
   };
 }

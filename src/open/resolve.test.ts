@@ -55,7 +55,7 @@ describe("resolve", () => {
   });
   describe("a record whose type is beneath another (contact is a person)", () => {
     const P = applet("P", [{ type: "person", path: "People/" }]), C = applet("C", [{ type: "contact", path: "People/" }]);
-    const mira = { id: "m", path: "People/Mira", tags: ["contact"], type_ancestors: [["person"]] };
+    const mira = { id: "m", path: "People/Mira", tags: ["contact"], type_parents: { contact: ["person"] } };
     const of = (s: Record<string, Status>, d: Record<string, string> = {}, order = [P, C]) => resolve(candidates(mira, order, st(s)), d);
     const opens = (noteId: string, by: "only" | "default") => ({ kind: "applet", by, candidate: { entry: { noteId } } });
     it("the applet for the parent opens it when it is the only one", () => expect(of({ P: "ok" }, {}, [P])).toMatchObject(opens("P", "only")));
@@ -75,6 +75,16 @@ describe("resolve", () => {
       expect(after(VAULT, null)).toMatchObject({ kind: "vault", by: "default" });
       // the closer one's says nothing of every other person
       expect(typesChosen(cands, c)).toEqual(["contact"]);
+    });
+    it("Always for the parent's applet leaves the choice for an unrelated type the note also has", () => {
+      const T = applet("T", [{ type: "task", path: "People/" }]), ok = st({ P: "ok", C: "ok", T: "ok" });
+      const both = candidates({ ...mira, tags: ["contact", "task"] }, [P, C, T], ok), p = both.find((c) => c.entry.noteId === "P")!;
+      expect(typesChosen(both, p)).toEqual(["contact", "person"]);
+      const now = { person: "P", contact: "P", task: "T" };
+      expect(resolve(candidates({ ...mira, tags: ["task"], type_parents: undefined }, [P, C, T], ok), now)).toMatchObject(opens("T", "default"));
+      // the note of both: two of its types' choices disagree, so it asks, also when only the parent's applet claims the contact
+      expect(resolve(both, now)).toMatchObject({ kind: "ask" });
+      expect(resolve(candidates({ ...mira, tags: ["contact", "task"] }, [P, T], ok), now)).toMatchObject({ kind: "ask" });
     });
     it("none allowed: the line names the closer one first", () => expect(of({})).toMatchObject({ kind: "vault", line: { candidate: { entry: { noteId: "C" } }, others: [{ entry: { noteId: "P" } }] } }));
   });

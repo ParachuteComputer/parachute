@@ -16,18 +16,19 @@
 //                     3. several as close do → ask
 //                     4. none does → the vault view, with one line when an applet claims it ("updated" first, else "none");
 //                        "off" gives no line.
-import { claimAt, withoutRoles, type Opens } from "../applet/opens";
+import { claimAt, hasType, withoutRoles, type Opens } from "../applet/opens";
 /** A choice: an applet's note id, or VAULT for the plain vault view. */
 export type Choice = string;
 export const VAULT = "vault";
 import { isCodeNote } from "../vault/notes";
 
 export type Status = "ok" | "updated" | "none" | "off";
-export type NoteLike = { id: string; path?: string | null; tags?: readonly string[] | null; extension?: string | null; type_ancestors?: string[][] | null };
+export type NoteLike = { id: string; path?: string | null; tags?: readonly string[] | null; extension?: string | null; type_parents?: Record<string, string[]> | null };
 /** What open-with needs of an applet: its note, what it opens, and how it is named. */
 export type AppletLike = { noteId: string; opens: Opens[]; manifest: { id: string; name: string; glyph: string } };
-/** `up`: how far above the note's own types the claimed one is (opens.ts claimAt; 0 for one of its own). */
-export type Candidate = { entry: AppletLike; claim: Opens; status: Status; up: number };
+/** `up`: how far above the note's own types the claimed one is (0 for one of its own); `above`: what the claimed
+ *  one is itself beneath (opens.ts claimAt). */
+export type Candidate = { entry: AppletLike; claim: Opens; status: Status; up: number; above: string[] };
 export type Decision =
   | { kind: "applet"; candidate: Candidate; by: "default" | "only" }
   | { kind: "ask"; candidates: Candidate[] }
@@ -48,17 +49,21 @@ export function candidates<T extends AppletLike>(note: NoteLike, applets: readon
 /** The ones whose claimed type is closest to the note's own. */
 const closest = (cs: readonly Candidate[]) => cs.filter((c) => c.up === Math.min(...cs.map((x) => x.up)));
 
-/** The types a choice made with "Always" is kept for: the picked applet's, and any closer one the note is claimed by (whose
- *  own choice would win over it); the vault view's, all of them. */
+/** Is `a` claimed by a closer type than `b`, of the same line (a contact, before a person): its choice goes before `b`'s. */
+const before = (a: Candidate, b: Candidate) => a.up < b.up && hasType(a.above, b.claim.type);
+
+/** The types a choice made with "Always" is kept for: the picked applet's, and any closer one beneath it that the note is
+ *  claimed by (whose own choice would win over it), never another type the note also has; the vault view's, all of them. */
 export const typesChosen = (cands: readonly Candidate[], picked: Candidate | null): string[] =>
-  [...new Set(cands.filter((c) => !picked || c === picked || c.up < picked.up).map((c) => c.claim.type))];
+  [...new Set(cands.filter((c) => !picked || c === picked || before(c, picked)).map((c) => c.claim.type))];
 
 export function resolve(cands: readonly Candidate[], defaults: Record<string, Choice>): Decision {
   // 1. a default for a type this note is claimed by. Two of its types whose defaults name different places: ask, so
   //    neither type's choice wins by the order the applets happen to be in
-  //    (a choice for a closer type goes before one for a type above it)
+  //    (a choice for a closer type goes before one for a type it is beneath)
   const holds = (d: string | undefined) => d === VAULT || (!!d && cands.some((x) => x.entry.noteId === d && x.status === "ok"));
-  const chosen = new Set(closest(cands.filter((c) => holds(defaults[c.claim.type]))).map((c) => defaults[c.claim.type]));
+  const held = cands.filter((c) => holds(defaults[c.claim.type]));
+  const chosen = new Set(held.filter((c) => !held.some((x) => before(x, c))).map((c) => defaults[c.claim.type]));
   if (chosen.size > 1) return { kind: "ask", candidates: [...cands] };
   const [d] = chosen;
   if (d === VAULT) return { kind: "vault", line: null, by: "default" };
