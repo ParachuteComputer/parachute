@@ -73,3 +73,11 @@ it("one after another, each as the one before is revoked", async () => {
   expect([...hub.live]).toEqual([]);
   expect(findVault(home.key)).toBeNull();
 });
+
+it("a hub that never answers the revoke doesn't hold the sign-out", async () => {
+  const home = saveVault(rec);
+  let asked = false;
+  await signOutVault(home, { fetch: (() => { asked = true; return new Promise(() => {}); }) as unknown as typeof fetch });
+  expect(asked).toBe(true);
+  expect(findVault(home.key)).toBeNull();
+}, 2000);

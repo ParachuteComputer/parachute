@@ -380,8 +380,9 @@ export const forgetVault = (key: string): Promise<EraseResult> => eraseVaultHere
  *  2. Run every registered local wipe (`eraseVaultHere`), awaiting all and collecting any errors.
  *  3. Remove the vault record (dropping tokens from this device).
  *  4. If any local wipe failed, keep the vault listed as "Signed out, not fully cleared" with a "Clear again" retry.
- *  5. Revoke its newest token at the hub (best effort), once the record is gone: a renewal still on its way then finds no
- *     record to write to, and ends what it was given itself (client.ts `refreshOnce`). */
+ *  5. Revoke its newest token at the hub: best effort, and not waited for, as everything here is done. The record is
+ *     gone first, so a renewal still on its way finds none to write to and ends what it was given itself (client.ts
+ *     `refreshOnce`). */
 export async function signOutVault(
   v: VaultRecord,
   opts?: {
@@ -399,7 +400,7 @@ export async function signOutVault(
   removeVault(v.key);
   keyWasTaken(v.key, scope.origin);
   recordPendingClear(result);
-  await revoke(newest, opts?.fetch);
+  void revoke(newest, opts?.fetch);
   if (inShell()) void syncNotify();
   return result;
 }

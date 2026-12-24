@@ -54,6 +54,8 @@ const MAX_TOKEN: usize = 16 * 1024;
 const REVOKE_WAIT: Duration = Duration::from_secs(5);
 /// How long a sign-out waits for the key store: a locked keyring's prompt may stay open for ever.
 const KEY_WAIT: Duration = Duration::from_secs(5);
+/// The last vault's sign-ins went unread (no key, or the file didn't read).
+const NOT_ASKED: &str = "The Techne sign-ins are gone from this device, but they couldn't be read, so Techne couldn't be asked to end them. You can end them on your Techne account page.";
 /// A token this close to its end is renewed first.
 const MARGIN_SECS: u64 = 60;
 const SMALL: usize = 64 * 1024;
@@ -1008,12 +1010,23 @@ impl TechneOauth {
             });
             if all.len() == had && !odd { Ok(()) } else { write_or_remove(&path, &all) }
         });
-        // (the last vault's file goes even when it can't be read)
-        let sessions = if last_on_device { remove_file(&path) } else { sessions };
+        let stuck = |_| no("storage", "Its Techne sign-ins couldn't be removed from this device.");
+        let sessions = if last_on_device {
+            // the last vault's file goes even when it can't be read; Techne couldn't be asked then, which is said
+            remove_file(&path).map_err(stuck).and(sessions.map_err(|_| no("storage", NOT_ASKED)))
+        } else {
+            sessions.map_err(stuck)
+        };
         let mut lists = posts.to_vec();
         lists.extend(gone.iter().map(|k| Self::posts_key(&k.subject, &k.sub)));
         let lists = forget_posts(&self.dir, &lists, last_on_device);
-        (gone, sessions.map_err(|_| no("storage", "Its Techne sign-ins couldn't be removed from this device.")).and(lists))
+        if lists.is_err() {
+            // (the sessions that name these are gone: noted, for "Clear again" to find)
+            for k in &gone {
+                crate::subjects::note(&self.dir.join(crate::saved::DIR), &k.subject, None, Some(&Self::posts_key(&k.subject, &k.sub)));
+            }
+        }
+        (gone, sessions.and(lists))
     }
 }
 
@@ -1126,7 +1139,7 @@ impl TechneOauthState {
             Err(e) => {
                 if last_on_device {
                     remove_file(&dir.join(STORE_FILE)).map_err(|_| no("storage", "Its Techne sign-ins couldn't be removed from this device."))?;
-                    return lists.and(Err(no("storage", "The Techne sign-ins are gone from this device, but the key store didn't answer, so Techne couldn't be asked to end them. You can end them on your Techne account page.")));
+                    return lists.and(Err(no("storage", NOT_ASKED)));
                 }
                 lists.and(Err(e))
             }
@@ -1366,6 +1379,23 @@ mod tests {
         assert_eq!(posts_in(&app.dir()), [TechneOauth::posts_key("vb\0other", "did:plc:maya")]);
     }
 
+    /// The last vault's sign-ins, gone but never read: Techne wasn't asked to end them, and that is said.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_last_vaults_sign_ins_that_couldnt_be_read_are_said_to_be_live_at_techne() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = Mock::new();
+        two_vaults(&app).await;
+        let store = app.dir().join(STORE_FILE);
+        std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0)).unwrap();
+        if std::fs::read(&store).is_ok() {
+            return; // (root reads it anyway)
+        }
+        assert!(app.forget("va", true).await.unwrap_err().message.contains("account page"));
+        assert!(!store.exists());
+        app.forget("va", true).await.unwrap();
+    }
+
     /// A list file that can't be read is an error and stays noted, so clearing again finds the vault's; one that isn't
     /// JSON any more can't be read by anyone, and goes.
     #[tokio::test]
@@ -1381,6 +1411,18 @@ mod tests {
         std::fs::rename(&aside, &posts).unwrap();
         app.forget("va", false).await.unwrap();
         assert_eq!(posts_in(&app.dir()), [TechneOauth::posts_key("vb\0other", "did:plc:maya")]);
+
+        // a list nobody noted (written before the lists were), known only from the session that goes: noted now
+        let (b, kb) = session("vb\0other", None);
+        assert!(app.techne().await.put(&b, &kb, 0).unwrap());
+        crate::subjects::forget(&app.dir().join(crate::saved::DIR), &["vb\0other".into()]).unwrap();
+        std::fs::rename(&posts, &aside).unwrap();
+        std::fs::create_dir(&posts).unwrap();
+        assert_eq!(app.forget("vb", false).await.unwrap_err().code, "storage");
+        std::fs::remove_dir(&posts).unwrap();
+        std::fs::rename(&aside, &posts).unwrap();
+        app.forget("vb", false).await.unwrap();
+        assert!(!posts.exists());
 
         std::fs::write(&posts, b"{\"cut off").unwrap();
         app.forget("va", false).await.unwrap();
