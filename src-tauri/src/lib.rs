@@ -220,6 +220,10 @@ pub fn run() {
         .build(context())
         .expect("error while running Parachute")
         .run(|_app, _event| {
+            #[cfg(desktop)]
+            if let tauri::RunEvent::Exit = _event {
+                vault_tokens::wait_on_exit(_app, vault_tokens::EXIT_WAIT);
+            }
             #[cfg(target_os = "linux")]
             if let tauri::RunEvent::Exit = _event {
                 updates::restart_into_update(_app);

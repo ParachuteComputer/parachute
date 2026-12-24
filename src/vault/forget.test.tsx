@@ -234,7 +234,7 @@ describe("forgetter registry scope matching (T-751 Step 2)", () => {
     expect(localStorage.getItem(WHOSE_KEY)).toBeNull();
   });
 
-  it("runs push-device unregister while token is valid, then local wipes, then revoke, then removes vault record", async () => {
+  it("runs push-device unregister while token is valid, then local wipes, then removes vault record, then revoke", async () => {
     const rec = makeRec(HUB_A, "kitchen");
     setWhose(rec, "mine");
     keepHubs([{ origin: HUB_A, id: "dev-99", endpoint: "https://ntfy.sh/x", hash: "h", at: 1 }]);
@@ -274,7 +274,7 @@ describe("forgetter registry scope matching (T-751 Step 2)", () => {
         `push:DELETE:/account/push/devices/dev-99:hasToken=true`,
         `shell:push_door:unregister:${HUB_A}/door/push/`,
         `wipe:vaultStillPresent=true`,
-        `revoke:${HUB_A}/oauth/revoke:vaultStillPresent=true`,
+        `revoke:${HUB_A}/oauth/revoke:vaultStillPresent=false`,
       ]);
     } finally {
       unregister();

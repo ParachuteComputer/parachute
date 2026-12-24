@@ -48,6 +48,8 @@ struct Mock {
     refreshes: u32,
     revoked: Vec<String>,
     revoke_fails: bool,
+    /// a renewal answers with no new refresh token: the one used stays good
+    keeps_refresh: bool,
     /// hold the token endpoint's answer this long (a sign-in still finishing)
     token_delay_ms: u64,
     seen: Vec<String>,
@@ -171,6 +173,11 @@ impl Mock {
                     Some("refresh_token") => {
                         self.refreshes += 1;
                         let rt = f.get("refresh_token").cloned().unwrap_or_default();
+                        if let (true, Some((t, false))) = (self.keeps_refresh, self.refresh.get(&rt).cloned()) {
+                            let mut v = self.mint(&t.sub, &t.scope, &jkt);
+                            self.refresh.remove(v["refresh_token"].take().as_str().unwrap());
+                            return if t.live { (200, v, vec![]) } else { (400, json!({ "error": "invalid_grant" }), vec![]) };
+                        }
                         match self.refresh.get_mut(&rt) {
                             Some((t, used)) if !*used && t.live && t.jkt == jkt => {
                                 *used = true;
@@ -339,7 +346,10 @@ impl T {
         ret.to_string()
     }
     async fn sign_in(&self, app: &TechneOauth, caps: &[&[&str]]) -> String {
-        let (_, page) = app.begin("applet-1", &self.want(caps)).await.unwrap();
+        self.sign_in_as(app, "applet-1", caps).await
+    }
+    async fn sign_in_as(&self, app: &TechneOauth, subject: &str, caps: &[&[&str]]) -> String {
+        let (_, page) = app.begin(subject, &self.want(caps)).await.unwrap();
         assert!(page.as_str().starts_with(&format!("{}/oauth/authorize?client_id=", self.origin)), "Techne's own page: {page}");
         let ret = self.approve(&page, ME, Some(&self.origin));
         let (_, done) = app.finish(&ret).await;
@@ -373,7 +383,9 @@ async fn read_only_sign_in_then_restart_refresh_then_a_write_added_then_revoke()
 
     // nothing in the store reads as a token or a key
     let file = std::fs::read_to_string(t.dir.0.join("techne-oauth.json")).unwrap();
-    assert!(!file.contains("at-") && !file.contains("rt-") && !file.contains(ME), "sealed: {file}");
+    // (the tokens themselves: three letters like "at-" turn up in sealed text by chance)
+    let tokens: Vec<String> = { let m = t.m.lock().unwrap(); m.access.keys().chain(m.refresh.keys()).cloned().collect() };
+    assert!(!tokens.is_empty() && !tokens.iter().any(|x| file.contains(x.as_str())) && !file.contains(ME), "sealed: {file}");
 
     // the app restarts: a new instance over the same folder and device secret renews with the DPoP key it sealed
     drop(app);
@@ -561,4 +573,126 @@ async fn a_sign_in_finishing_while_the_person_signs_out_is_not_kept_and_is_ended
     assert_eq!(finishing.await.unwrap().unwrap_err().code, "cancelled");
     assert!(app.status("applet-1", &want).is_none(), "not kept after the sign-out");
     assert!(t.m.lock().unwrap().revoked.iter().any(|x| x.starts_with("rt-")), "and ended at Techne");
+}
+
+/// Signing out of a vault takes its applets' Techne sign-ins (docs/PRIVACY.md), and no other vault's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn signing_out_of_a_vault_ends_its_sign_ins_and_leaves_another_vaults() {
+    let t = T::new().await;
+    let app = t.app();
+    let want = t.want(&[&[READ]]);
+    // (`va@host` is another vault, not one of `va`'s applets)
+    for s in ["va\0applet", "va | shown", "vb\0other", "va@host\0applet"] {
+        t.sign_in_as(&app, s, &[&[READ]]).await;
+    }
+    app.sign_out_vault("va", false, &[]).await.unwrap();
+    for s in ["va\0applet", "va | shown"] {
+        assert!(app.status(s, &want).is_none(), "{s:?}");
+        assert_eq!(app.call(s, &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "needs_sign_in");
+    }
+    let revoked = |kind: &str| t.m.lock().unwrap().revoked.iter().filter(|x| x.starts_with(kind)).count();
+    assert_eq!((revoked("rt-"), revoked("at-")), (2, 2), "both ended at Techne, and only those");
+    // the others go on, also after a restart
+    let app = t.app();
+    for s in ["vb\0other", "va@host\0applet"] {
+        assert_eq!(app.call(s, &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap().status, 200, "{s:?}");
+    }
+    // the last vault on the device: nothing of Techne's stays
+    std::fs::write(t.dir.0.join("techne-oauth-posts.json"), b"{\"left\":[\"c/p\"]}").unwrap();
+    app.sign_out_vault("vb", true, &[]).await.unwrap();
+    assert!(!t.dir.0.join("techne-oauth.json").exists() && !t.dir.0.join("techne-oauth-posts.json").exists());
+    assert_eq!(revoked("rt-"), 4);
+}
+
+/// Sign-ins still in the browser, with nothing on disk yet: the signed-out vault's never comes back, another's does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn signing_out_of_a_vault_drops_its_open_sign_ins_only() {
+    let t = T::new().await;
+    let app = Arc::new(t.app());
+    let want = t.want(&[&[READ]]);
+    let (_, pa) = app.begin("va\0applet", &want).await.unwrap();
+    let (_, pb) = app.begin("vb\0other", &want).await.unwrap();
+    assert!(!t.dir.0.join("techne-oauth.json").exists());
+    app.sign_out_vault("va", false, &[]).await.unwrap();
+    let (ra, rb) = (t.approve(&pa, ME, Some(&t.origin)), t.approve(&pb, ME, Some(&t.origin)));
+    assert_eq!(app.finish(&ra).await.1.unwrap_err().code, "not_ours");
+    assert!(app.finish(&rb).await.1.is_ok());
+    assert!(app.status("va\0applet", &want).is_none() && app.status("vb\0other", &want).is_some());
+
+    // both finishing at that moment: the same
+    let (_, pa) = app.begin("va\0applet", &want).await.unwrap();
+    let (_, pb) = app.begin("vb\0second", &want).await.unwrap();
+    let (ra, rb) = (t.approve(&pa, ME, Some(&t.origin)), t.approve(&pb, ME, Some(&t.origin)));
+    t.m.lock().unwrap().token_delay_ms = 400;
+    let (a, b) = (app.clone(), app.clone());
+    let fa = tokio::spawn(async move { a.finish(&ra).await.1 });
+    let fb = tokio::spawn(async move { b.finish(&rb).await.1 });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    app.sign_out_vault("va", false, &[]).await.unwrap();
+    assert_eq!(fa.await.unwrap().unwrap_err().code, "cancelled");
+    assert!(fb.await.unwrap().is_ok(), "another vault's sign-in isn't cut off");
+    assert!(app.status("va\0applet", &want).is_none() && app.status("vb\0second", &want).is_some());
+    assert_eq!(t.m.lock().unwrap().revoked.iter().filter(|x| x.starts_with("rt-")).count(), 1, "what it got is ended at Techne");
+
+    // signing in to the vault again starts afresh
+    t.m.lock().unwrap().token_delay_ms = 0;
+    t.sign_in_as(&app, "va\0applet", &[&[READ]]).await;
+    assert!(app.status("va\0applet", &want).is_some());
+}
+
+/// A renewal on its way as the vault is signed out of: its new tokens aren't kept, and are ended at Techne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_renewal_that_lands_after_the_vaults_sign_out_is_not_kept() {
+    let t = T::new().await;
+    let app = Arc::new(t.app());
+    t.sign_in_as(&app, "va\0applet", &[&[READ]]).await;
+    t.end_access_tokens();
+    t.m.lock().unwrap().token_delay_ms = 400;
+    let (a, x, d) = (app.clone(), t.xrpc(), t.decl(&[READ]));
+    let calling = tokio::spawn(async move { a.call("va\0applet", &x, &d, "GET", READ, None).await });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    // the refresh is answered whatever was revoked (Techne took it a moment before the sign-out)
+    t.m.lock().unwrap().revoke_fails = true;
+    app.sign_out_vault("va", false, &[]).await.unwrap();
+    t.m.lock().unwrap().revoke_fails = false;
+    assert_eq!(calling.await.unwrap().unwrap_err().code, "needs_sign_in");
+    assert!(app.status("va\0applet", &t.want(&[&[READ]])).is_none());
+    assert!(!t.dir.0.join("techne-oauth.json").exists());
+    let m = t.m.lock().unwrap();
+    assert!(m.refresh.iter().all(|(r, (_, used))| *used || m.revoked.contains(r)), "no live refresh token is left at Techne");
+}
+
+/// Tokens this device can't keep (a full disk, a store that doesn't read) aren't left live at Techne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tokens_that_cant_be_kept_are_ended_at_techne() {
+    let t = T::new().await;
+    let app = t.app();
+    let none_live = || {
+        let m = t.m.lock().unwrap();
+        m.n > 0 && m.refresh.iter().all(|(r, (_, used))| *used || m.revoked.contains(r))
+    };
+    // a sign-in finishing, with a folder where the store is
+    let store = t.dir.0.join("techne-oauth.json");
+    std::fs::create_dir_all(&store).unwrap();
+    let (_, page) = app.begin("va\0applet", &t.want(&[&[READ]])).await.unwrap();
+    let ret = t.approve(&page, ME, Some(&t.origin));
+    assert_eq!(app.finish(&ret).await.1.unwrap_err().code, "storage");
+    assert!(none_live());
+    std::fs::remove_dir(&store).unwrap();
+    // a renewal, with a folder where the write's temporary file goes
+    t.sign_in_as(&app, "va\0applet", &[&[READ]]).await;
+    t.end_access_tokens();
+    std::fs::create_dir(store.with_extension(format!("tmp{}", std::process::id()))).unwrap();
+    assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "storage");
+    assert!(none_live());
+    // but a refresh token Techne didn't replace is still the kept session's: it goes on once the disk does
+    let blocked = store.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::remove_dir(&blocked).unwrap();
+    t.sign_in_as(&app, "va\0applet", &[&[READ]]).await;
+    t.end_access_tokens();
+    t.m.lock().unwrap().keeps_refresh = true;
+    std::fs::create_dir(&blocked).unwrap();
+    assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "storage");
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(app.call("va\0applet", &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap().status, 200);
 }

@@ -25,9 +25,12 @@ pub struct Tokens {
 
 type Kept = BTreeMap<String, Tokens>;
 
-/// One read-change-write at a time.
+/// One read-change-write at a time (`one`); `writing` is held by those that write, from before they wait their turn.
 #[derive(Default)]
-pub struct VaultTokensState(Mutex<()>);
+pub struct VaultTokensState {
+    one: Mutex<()>,
+    writing: Mutex<()>,
+}
 
 /// What is kept. An entry that will never read again (its Keystore key gone, damaged) holds nothing anyone can use.
 async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Kept, String> {
@@ -51,14 +54,15 @@ async fn write<R: Runtime>(app: &AppHandle<R>, kept: &Kept) -> Result<(), String
 
 #[tauri::command]
 pub async fn vault_tokens_get<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>) -> Result<Kept, String> {
-    let _one = state.0.lock().await;
+    let _one = state.one.lock().await;
     read(&app).await
 }
 
 /// Keep these sign-ins' tokens beside the others kept. Ok only once they read back.
 #[tauri::command]
 pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, tokens: Kept) -> Result<(), String> {
-    let _one = state.0.lock().await;
+    let _writing = state.writing.lock().await;
+    let _one = state.one.lock().await;
     let mut kept = read(&app).await?;
     kept.extend(tokens);
     write(&app, &kept).await
@@ -67,10 +71,24 @@ pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, Va
 /// Forget one sign-in's tokens (signing out of its vault). The entry goes with the last one.
 #[tauri::command]
 pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, slot: String) -> Result<(), String> {
-    let _one = state.0.lock().await;
+    let _writing = state.writing.lock().await;
+    let _one = state.one.lock().await;
     let mut kept = read(&app).await?;
     kept.remove(&slot);
     write(&app, &kept).await
+}
+
+/// How long a quit waits for the key store.
+#[cfg(desktop)]
+pub const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The app is quitting (lib.rs's run loop, on the main thread): a write already on its way lands first, or `limit`
+/// passes; a read (a keyring's prompt, maybe) isn't waited for. The hub has retired the tokens it replaces, so losing it would end the sign-in. True when nothing is left.
+#[cfg(desktop)]
+pub fn wait_on_exit<R: Runtime>(app: &AppHandle<R>, limit: std::time::Duration) -> bool {
+    use tauri::Manager;
+    let state = app.state::<VaultTokensState>();
+    tauri::async_runtime::block_on(async { tokio::time::timeout(limit, state.writing.lock()).await.is_ok() })
 }
 
 #[cfg(test)]
@@ -127,6 +145,44 @@ mod tests {
         memory::lose_writes(memory::id(&h));
         assert!(vault_tokens_put(h.clone(), app.state(), one("https://a.example home", "a2")).await.is_err());
         assert!(get(&app).await["https://a.example home"] == t("a1"));
+    }
+
+    /// Quitting as a renewal is being kept: the hub has retired the token before it, so the write must land first.
+    #[test]
+    fn a_quit_waits_for_a_write_on_its_way_but_never_for_ever() {
+        let app = mock();
+        let h = app.handle().clone();
+        memory::slow_writes(memory::id(&h));
+        let (held, holding) = std::sync::mpsc::channel();
+        let w = h.clone();
+        tauri::async_runtime::spawn(async move {
+            let put = vault_tokens_put(w.clone(), w.state(), one("https://a.example home", "a1"));
+            tokio::pin!(put);
+            // polled once: the write has the store, as when the page's call has reached Rust
+            assert!(tokio::time::timeout(std::time::Duration::ZERO, &mut put).await.is_err());
+            held.send(()).unwrap();
+            put.await.unwrap();
+        });
+        holding.recv().unwrap();
+        // (lib.rs's run loop calls this on the main thread, outside the async runtime, as here)
+        assert!(wait_on_exit(&h, std::time::Duration::from_secs(5)));
+        assert!(memory::get(memory::id(&h), Which::VaultTokens).is_some_and(|s| s.contains("a1")), "kept before the app is gone");
+
+        // a read waiting on a keyring's prompt has nothing to lose: the quit goes on
+        memory::hold_reads(memory::id(&h), true);
+        let r = h.clone();
+        tauri::async_runtime::spawn(async move { vault_tokens_get(r.clone(), r.state()).await.map(|_| ()) });
+        while h.state::<VaultTokensState>().one.try_lock().is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(wait_on_exit(&h, std::time::Duration::from_millis(200)));
+
+        // a store that never answers holds the quit only so long
+        let state = h.state::<VaultTokensState>();
+        let _wedged = tauri::async_runtime::block_on(state.writing.lock());
+        let at = std::time::Instant::now();
+        assert!(!wait_on_exit(&h, std::time::Duration::from_millis(100)));
+        assert!(at.elapsed() < std::time::Duration::from_secs(3));
     }
 
     /// The names the web side reads (src/vault/store.ts).

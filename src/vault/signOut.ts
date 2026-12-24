@@ -378,9 +378,11 @@ export const forgetVault = (key: string): Promise<EraseResult> => eraseVaultHere
 /** Sign out of one vault in verified order:
  *  1. Unregister push device / doors while the bearer token is still valid.
  *  2. Run every registered local wipe (`eraseVaultHere`), awaiting all and collecting any errors.
- *  3. Revoke the token at the hub (best effort).
- *  4. Remove the vault record (dropping tokens from this device).
- *  5. If any local wipe failed, keep the vault listed as "Signed out, not fully cleared" with a "Clear again" retry. */
+ *  3. Remove the vault record (dropping tokens from this device).
+ *  4. If any local wipe failed, keep the vault listed as "Signed out, not fully cleared" with a "Clear again" retry.
+ *  5. Revoke its newest token at the hub: best effort, and not waited for, as everything here is done. The record is
+ *     gone first, so a renewal still on its way finds none to write to and ends what it was given itself (client.ts
+ *     `refreshOnce`). */
 export async function signOutVault(
   v: VaultRecord,
   opts?: {
@@ -393,10 +395,12 @@ export async function signOutVault(
   const scope = buildForgetScope(v, opts?.why ?? "sign_out", { removeRecordings: opts?.removeRecordings });
   await unregisterVaultNotifications(v, scope, opts?.notifyOpts).catch(() => {});
   const result = await eraseVaultHere(v.key, scope.why, { rec: v, scope });
-  await revoke(v, opts?.fetch);
+  // the newest: a renewal that landed during the wipe retired the token `v` has, and revoking that ends nothing
+  const newest = findVault(v.key) ?? v;
   removeVault(v.key);
   keyWasTaken(v.key, scope.origin);
   recordPendingClear(result);
+  void revoke(newest, opts?.fetch);
   if (inShell()) void syncNotify();
   return result;
 }

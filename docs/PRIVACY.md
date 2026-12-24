@@ -68,15 +68,20 @@ held (https://parachute.computer/privacy/, "Deleting your data"); or email hello
 When you sign out of a vault, the app unregisters this device's push registration for that Parachute (when it was your
 last vault there), revokes the sign-in token, and clears everything kept on this device for that vault: tokens, cached
 reads, offline-kept folders and files, unsent outbox items, drafts, applet grants and saved state, approved applet
-releases, and per-vault or per-hub preferences and registrations. If any part of that wipe fails, the app does not
-pretend it succeeded: it lists the vault in Settings › Vaults as "Signed out, not fully cleared" with a "Clear again"
-button.
+releases, and per-vault or per-hub preferences and registrations. If the vault's applets were signed in to Techne on
+Techne's own page, those sign-ins are deleted here first, and then Techne is asked to end them too. If Techne can't be
+reached within a few seconds they are still gone from this device, and you can end them on your Techne account page.
+If any part of that wipe fails, the app does not pretend it succeeded: it lists the vault in Settings › Vaults as
+"Signed out, not fully cleared" with a "Clear again" button.
 
-Two things stay on this device after signing out of a vault:
+Three things stay on this device after signing out of a vault:
 - **Long recordings** stay on this device by default so you don't lose them. Whenever recordings are kept for a vault
   you are signing out of, the sign-out sheet tells you and offers a button to remove them too.
 - **Your Nostr signing key** stays in the device's key store (it belongs to you, not to a single vault) until you
   forget it in Settings or uninstall the app.
+- **How this device signs in to Techne**, if you used it: your choice in Settings › Techne (Techne's page or your key),
+  and the name and public ID of the Techne account each way signed in as. It holds no sign-in, belongs to the device
+  rather than a vault, and stays until you remove the app's data.
 
 If a Parachute tells the app that your account or vault was permanently deleted, the app clears what was kept on this
 device for it and shows a plain notice. Uninstalling the app (or, on a Mac or Linux, removing its data folder and key store items
