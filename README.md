@@ -75,9 +75,8 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
   its own card, seeing only what that card allows of their vault and nothing of yours. From a vault you trust, import
   a component into your own code instead. See [docs/OTHER-PARACHUTES.md](docs/OTHER-PARACHUTES.md) and the trust
   model, [docs/design/EMBED.md](docs/design/EMBED.md).
-- **Open with.** A note's type is its tag. Tap a note and it opens in the applet that claims its type, or a
-  type above it (a contact is a person), or in the plain vault view, which opens anything. When two applets claim a type,
-  Parachute asks once. Your choices stay on your device.
+- **Open with.** A note's type is its tag. Tap a note and it opens in the applet that claims its type, or in the plain
+  vault view, which opens anything. When two applets claim a type, Parachute asks once. Your choices stay on your device.
 - **Servers, through the app.** An applet can name the servers it talks to (a Nostr relay, an HTTP service, a token-authenticated
   server); its card says each one and what the app will sign there as you. The app talks to them for it and signs
   with your key, which the applet never holds ([docs/design/SERVICES.md](docs/design/SERVICES.md)). `scripts/install-applets.ts` puts
