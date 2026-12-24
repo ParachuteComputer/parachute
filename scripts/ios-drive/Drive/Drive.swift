@@ -62,11 +62,13 @@ final class Drive: XCTestCase {
         e.tap()
     }
 
-    /// Presses until what it opens shows (a disclosure tapped while the page re-renders can close again).
-    private func press(_ name: String, until shown: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<3 {
+    /// Presses until what it opens shows (a disclosure tapped while the page re-renders can close again; a busy
+    /// simulator can drop a tap: the page gets the touch and no click). drive.log says when it took more than one.
+    private func press(_ name: String, until shown: XCUIElement, _ seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line) {
+        for n in 1...3 {
             press(name, file: file, line: line)
-            if shown.waitForExistence(timeout: 5) { return }
+            if shown.waitForExistence(timeout: seconds) { return }
+            print("pressing \"\(name)\" opened nothing in \(seconds) s (press \(n) of 3)")
         }
         shot("failed")
         XCTFail("pressing \"\(name)\" didn't open it. On screen:\n\(app.debugDescription)", file: file, line: line)
@@ -137,7 +139,7 @@ final class Drive: XCTestCase {
         shot("01-first-screen")
 
         // the first screen offers no key (T-570): the quiet line at its foot, then Use an existing key
-        press("Bring your key")
+        press("Bring your key", until: any("label == %@", "Use an existing key"), 30)
         press("Use an existing key", until: field("Your recovery key"))
         type("Your recovery key", key)
         press("Use this key")
@@ -159,9 +161,8 @@ final class Drive: XCTestCase {
         shot("05a-vault")
         // the bar's link (Vault has an Applets of its own): from Settings, where Vault is hidden; a tap a busy
         // simulator drops is made again
-        press("Settings")
         // (Settings is a list of pages since T-476 coherence: its row Vaults says it is drawn)
-        wait("Vaults", 30)
+        press("Settings", until: any("label CONTAINS %@ OR value CONTAINS %@", "Vaults", "Vaults"), 30)
         let tab = app.links.matching(NSPredicate(format: "label == %@", "Applets")).firstMatch
         XCTAssert(tab.waitForExistence(timeout: 20), "no Applets on the bar")
         let list = any("label CONTAINS %@ OR value CONTAINS %@", "write it down, say it, or record as long as you like", "write it down, say it, or record as long as you like")
