@@ -109,14 +109,17 @@ pub async fn forget_hub<R: Runtime>(
     if whole_hub {
         crate::notify::drop_state_for_hub(&notify, &signals, &senders, &url);
     }
-    // its applets' sign-ins on Techne's page, before the notes that name their post lists go (techne_oauth.rs)
-    let techne = match vault.as_deref() {
-        Some(v) => app.state::<crate::techne_oauth::TechneOauthState>().sign_out_vault(&app, &dir, v, last_on_device.unwrap_or(false)).await,
-        None => Ok(()),
-    };
+    // (read before the notes that name them go)
+    let techne_posts = vault.as_deref().map(|v| crate::techne_oauth::noted_posts(&dir, v)).unwrap_or_default();
     let subjects = subjects.unwrap_or_default();
     let tokens = tokens.unwrap_or_default();
-    forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub).and(techne)
+    let wiped = forget_hub_in(&dir, &url, vault.as_deref(), &subjects, &tokens, last_on_device.unwrap_or(false), whole_hub);
+    // its applets' sign-ins on Techne's page, last: this may wait for the key store, then for Techne (techne_oauth.rs)
+    let techne = match vault.as_deref() {
+        Some(v) => app.state::<crate::techne_oauth::TechneOauthState>().sign_out_vault(&app, &dir, v, last_on_device.unwrap_or(false), &techne_posts).await,
+        None => Ok(()),
+    };
+    wiped.and(techne)
 }
 
 #[cfg(test)]

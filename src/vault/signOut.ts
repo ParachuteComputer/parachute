@@ -394,7 +394,11 @@ export async function signOutVault(
   await unregisterVaultNotifications(v, scope, opts?.notifyOpts).catch(() => {});
   const result = await eraseVaultHere(v.key, scope.why, { rec: v, scope });
   // (the newest: a renewal that landed during the wipe retired the one `v` has, and revoking that ends nothing)
-  await revoke(findVault(v.key) ?? v, opts?.fetch);
+  const newest = findVault(v.key) ?? v;
+  await revoke(newest, opts?.fetch);
+  // (and one that landed while the hub answered; after the record goes, client.ts refreshOnce ends its own)
+  const late = findVault(v.key);
+  if (late && late.refreshToken !== newest.refreshToken) await revoke(late, opts?.fetch);
   removeVault(v.key);
   keyWasTaken(v.key, scope.origin);
   recordPendingClear(result);

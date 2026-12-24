@@ -52,6 +52,8 @@ const MAX_WORDS: usize = 32;
 const MAX_TOKEN: usize = 16 * 1024;
 /// How long Techne is waited for when a session is ended (it is gone from this device by then).
 const REVOKE_WAIT: Duration = Duration::from_secs(5);
+/// How long a sign-out waits for the key store: a locked keyring's prompt may stay open for ever.
+const KEY_WAIT: Duration = Duration::from_secs(5);
 /// A token this close to its end is renewed first.
 const MARGIN_SECS: u64 = 60;
 const SMALL: usize = 64 * 1024;
@@ -351,7 +353,7 @@ fn forget_posts(dir: &std::path::Path, names: &[String], last_on_device: bool) -
     done.map_err(|_| no("storage", "The list of its Techne posts couldn't be removed from this device."))
 }
 /// The lists noted for a vault (subjects.rs), also those whose session ended before.
-fn noted_posts(dir: &std::path::Path, vault: &str) -> Vec<String> {
+pub fn noted_posts(dir: &std::path::Path, vault: &str) -> Vec<String> {
     crate::subjects::of_vault(&dir.join(crate::saved::DIR), vault).into_iter().flat_map(|(_, h)| h.posts).collect()
 }
 
@@ -450,9 +452,39 @@ pub struct TechneOauth {
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     nonces: Mutex<HashMap<String, String>>,
     files: Mutex<()>,
-    signed_out: std::sync::atomic::AtomicU64,
-    /// the sign-outs of each vault (its key), counted apart: one vault's never ends another's sign-in
-    vaults_out: Mutex<BTreeMap<String, u64>>,
+    outs: Arc<Outs>,
+}
+
+/// The sign-outs of this run, counted: one that comes while something is on its way for an applet means that isn't kept.
+#[derive(Default)]
+struct Outs(Mutex<OutCounts>);
+#[derive(Default)]
+struct OutCounts {
+    /// Settings → Techne, *Sign out of Techne here*
+    techne: u64,
+    /// the last vault on the device
+    device: u64,
+    /// each vault (its key), apart: one vault's never ends another's sign-in
+    vaults: BTreeMap<String, u64>,
+}
+impl Outs {
+    fn counts(&self) -> std::sync::MutexGuard<'_, OutCounts> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn vault(&self, vault: &str, last_on_device: bool) {
+        let mut c = self.counts();
+        *c.vaults.entry(vault.to_string()).or_default() += 1;
+        c.device += u64::from(last_on_device);
+    }
+    /// Those that took `subject`'s vault from this device.
+    fn of_vault(&self, subject: &str) -> u64 {
+        let c = self.counts();
+        c.device + c.vaults.iter().filter(|(v, _)| in_vault(subject, v)).map(|(_, n)| n).sum::<u64>()
+    }
+    /// Those that ended `subject`'s sign-in: its vault's, and Techne's own.
+    fn of(&self, subject: &str) -> u64 {
+        self.of_vault(subject) + self.counts().techne
+    }
 }
 
 impl TechneOauth {
@@ -462,17 +494,11 @@ impl TechneOauth {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|_| no("storage", "The connection couldn't be made."))?;
-        Ok(TechneOauth { dir, seal: Seal::new(secret)?, http, pending: Mutex::default(), locks: Mutex::default(), nonces: Mutex::default(), files: Mutex::default(), signed_out: Default::default(), vaults_out: Mutex::default() })
+        Ok(TechneOauth { dir, seal: Seal::new(secret)?, http, pending: Mutex::default(), locks: Mutex::default(), nonces: Mutex::default(), files: Mutex::default(), outs: Default::default() })
     }
 
     fn lock_of(&self, slot: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(slot.to_string()).or_default().clone()
-    }
-
-    /// The sign-outs counted so far that end `subject`'s sign-in: the device's, and its vault's.
-    fn outs_of(&self, subject: &str) -> u64 {
-        let vaults = self.vaults_out.lock().unwrap_or_else(|e| e.into_inner());
-        self.signed_out.load(std::sync::atomic::Ordering::SeqCst) + vaults.iter().filter(|(v, _)| in_vault(subject, v)).map(|(_, n)| n).sum::<u64>()
     }
 
     // ── the sealed store ──
@@ -484,12 +510,12 @@ impl TechneOauth {
         serde_json::from_slice(&plain).ok()
     }
     /// Write whole (a temporary file, then renamed) before the tokens in it are used. False, and nothing is written,
-    /// when a sign-out came since `epoch` was read (`outs_of`): checked with the file held, so a sign-out either sees
+    /// when a sign-out came since `epoch` was read (`Outs::of`): checked with the file held, so a sign-out either sees
     /// this session and takes it, or stops it here.
     fn put(&self, slot: &str, k: &Kept, epoch: u64) -> Result<bool, Refusal> {
         let sealed = self.seal.seal(slot, &Zeroizing::new(serde_json::to_vec(k).map_err(|_| no("storage", "It couldn't be kept."))?))?;
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        if self.outs_of(&k.subject) != epoch {
+        if self.outs.of(&k.subject) != epoch {
             return Ok(false);
         }
         let path = self.dir.join(STORE_FILE);
@@ -519,10 +545,11 @@ impl TechneOauth {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         read_json::<BTreeMap<String, Vec<String>>>(&self.dir.join(POSTS_FILE)).remove(&Self::posts_key(subject, sub)).unwrap_or_default()
     }
-    /// (nothing after a sign-out since `epoch`: a call that was on its way leaves no list behind)
+    /// (nothing once its vault was signed out of since `epoch`, `Outs::of_vault`: a call on its way leaves no list behind.
+    /// Techne's own sign-out keeps the lists, for when the applet signs in again)
     fn keep_post(&self, subject: &str, sub: &str, key: &str, made: bool, epoch: u64) {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        if self.outs_of(subject) != epoch {
+        if self.outs.of_vault(subject) != epoch {
             return;
         }
         let path = self.dir.join(POSTS_FILE);
@@ -627,7 +654,7 @@ impl TechneOauth {
             return Err(no("bad_service", "which applet"));
         }
         // read before anything is awaited: a sign-out while this starts ends it too
-        let epoch = self.outs_of(subject);
+        let epoch = self.outs.of(subject);
         let server = self.discover(&want.pds).await?;
         self.check_client(want).await?;
         let (dpop, pkcs8) = DpopKey::generate()?;
@@ -644,7 +671,7 @@ impl TechneOauth {
         let mut page = server.authorize.clone();
         page.query_pairs_mut().append_pair("client_id", &want.client).append_pair("request_uri", &uri);
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if self.outs_of(subject) != epoch {
+        if self.outs.of(subject) != epoch {
             return Err(no("cancelled", "You signed out while this sign-in was starting."));
         }
         p.retain(|_, x| x.at.elapsed() < STATE_TTL);
@@ -810,7 +837,7 @@ impl TechneOauth {
         let lock = self.lock_of(slot);
         let _g = lock.lock().await;
         // read before the session is: a sign-out from here on is seen when a renewal would be kept
-        let epoch = self.outs_of(subject);
+        let epoch = self.outs.of(subject);
         let k = self.load(slot).ok_or_else(|| no("needs_sign_in", "Sign in to Techne first."))?;
         if stale.is_some_and(|s| s == k.access) || k.expires_at <= now_secs() + if k.lifetime == 0 { MARGIN_SECS } else { MARGIN_SECS.min(k.lifetime / 2) } {
             return self.renew(slot, &k, epoch).await;
@@ -833,7 +860,7 @@ impl TechneOauth {
         let (nsid, platform) = program::method_of(&p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this service is for")))?;
         program::circle_ok(&p, &nsid, method, &url, body.as_deref()).map_err(scope)?;
         let slot = slot_of(subject, &want.pds, &want.client);
-        let epoch = self.outs_of(subject);
+        let epoch = self.outs.of_vault(subject);
         let mut k = self.live(subject, &slot, None).await?;
         if !covers(&k.scope, &p, &nsid) {
             return Err(no("needs_scope", "Sign in to Techne once more to let it do this."));
@@ -903,7 +930,7 @@ impl TechneOauth {
     /// revoke, how many couldn't be removed here). A slot that can't be removed doesn't stop the rest.
     pub async fn sign_out_all(&self) -> Result<(usize, usize, usize), Refusal> {
         // a sign-in still in the browser, or finishing now, doesn't come back after this
-        self.signed_out.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.outs.counts().techne += 1;
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let (mut n, mut failed, mut kept_here) = (0, 0, 0);
         for slot in self.slots() {
@@ -920,17 +947,13 @@ impl TechneOauth {
         Ok((n, failed, kept_here))
     }
 
-    /// Signing out of a vault: its applets' sessions and post lists are deleted here first, then Techne is asked to end
-    /// the sessions (best effort, a few seconds in all). Its sign-ins still in the browser, or finishing now, are never
-    /// kept; another vault's go on. With the last vault on the device both files go, whatever is in them.
-    pub async fn sign_out_vault(&self, vault: &str, last_on_device: bool) -> Result<(), Refusal> {
-        // counted before anything is dropped or deleted (`put`)
-        *self.vaults_out.lock().unwrap_or_else(|e| e.into_inner()).entry(vault.to_string()).or_default() += 1;
-        if last_on_device {
-            self.signed_out.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
+    /// Signing out of a vault: its applets' sessions and post lists (`posts`: those noted for it, `noted_posts`) are
+    /// deleted here first, then Techne is asked to end the sessions (best effort, a few seconds in all). Its sign-ins
+    /// still in the browser, or finishing now, are never kept; another vault's go on. With the last vault on the device
+    /// both files go, whatever is in them.
+    pub async fn sign_out_vault(&self, vault: &str, last_on_device: bool, posts: &[String]) -> Result<(), Refusal> {
+        let (gone, deleted) = self.take(vault, last_on_device, posts);
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, p| !last_on_device && !in_vault(&p.subject, vault));
-        let (gone, deleted) = self.take(vault, last_on_device)?;
         let mut asks: Vec<_> = gone.iter().map(|k| Box::pin(self.revoke_remote(k))).collect();
         // all at once, so one wait covers them
         let all = std::future::poll_fn(|cx| {
@@ -941,40 +964,36 @@ impl TechneOauth {
         deleted
     }
 
-    /// Take a vault's sessions (each names its applet inside its seal, so none needs an index) and post lists off this
-    /// device: the sessions, to end at Techne, and whether all of it could be deleted. Doesn't wait for a renewal on its
-    /// way (`put` stops that one).
-    #[allow(clippy::type_complexity)]
-    fn take(&self, vault: &str, last_on_device: bool) -> Result<(Vec<Kept>, Result<(), Refusal>), Refusal> {
+    /// Count the sign-out and take the vault's sessions (each names its applet inside its seal, so none needs an index)
+    /// and post lists off this device, in one hold of the files: whatever read a session before this can't write it back
+    /// (`put`), and nothing reads one after. Returns the sessions, to end at Techne, and whether all could be deleted. An
+    /// entry that doesn't open is nobody's any more, and goes too.
+    fn take(&self, vault: &str, last_on_device: bool, posts: &[String]) -> (Vec<Kept>, Result<(), Refusal>) {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        self.outs.vault(vault, last_on_device);
         let path = self.dir.join(STORE_FILE);
-        let mut all: BTreeMap<String, String> = match std::fs::read(&path) {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(_) => return Err(no("storage", "Its Techne sign-ins couldn't be read on this device.")),
-        };
         let mut gone: Vec<Kept> = Vec::new();
-        all.retain(|slot, sealed| {
-            let k = self.seal.open(slot, sealed).and_then(|p| serde_json::from_slice::<Kept>(&p).ok());
-            match k {
-                Some(k) if last_on_device || in_vault(&k.subject, vault) => {
-                    gone.push(k);
-                    false
-                }
-                _ => true,
+        let sessions = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+            Ok(b) => {
+                let mut all: BTreeMap<String, String> = serde_json::from_slice(&b).unwrap_or_default();
+                let had = all.len();
+                all.retain(|slot, sealed| {
+                    let Some(k) = self.seal.open(slot, sealed).and_then(|p| serde_json::from_slice::<Kept>(&p).ok()) else { return false };
+                    let stays = !last_on_device && !in_vault(&k.subject, vault);
+                    if !stays {
+                        gone.push(k);
+                    }
+                    stays
+                });
+                if all.len() == had && had > 0 { Ok(()) } else { write_or_remove(&path, &all) }
             }
-        });
-        let sessions = if last_on_device {
-            remove_file(&path)
-        } else if gone.is_empty() {
-            Ok(())
-        } else {
-            write_or_remove(&path, &all)
         };
-        let mut posts = noted_posts(&self.dir, vault);
-        posts.extend(gone.iter().map(|k| Self::posts_key(&k.subject, &k.sub)));
-        let posts = forget_posts(&self.dir, &posts, last_on_device);
-        Ok((gone, sessions.map_err(|_| no("storage", "Its Techne sign-ins couldn't be removed from this device.")).and(posts)))
+        let mut lists = posts.to_vec();
+        lists.extend(gone.iter().map(|k| Self::posts_key(&k.subject, &k.sub)));
+        let lists = forget_posts(&self.dir, &lists, last_on_device);
+        (gone, sessions.map_err(|_| no("storage", "Its Techne sign-ins couldn't be removed from this device.")).and(lists))
     }
 }
 
@@ -1020,13 +1039,17 @@ pub fn return_link_works(appimage: bool) -> Result<(), Refusal> {
 
 /// The sign-in for this app, made on first use (the device's seal secret read or made then).
 #[derive(Default)]
-pub struct TechneOauthState(tokio::sync::OnceCell<TechneOauth>);
+pub struct TechneOauthState {
+    cell: tokio::sync::OnceCell<TechneOauth>,
+    /// the same counts `cell` has, there before it is
+    outs: Arc<Outs>,
+}
 
 impl TechneOauthState {
     async fn get<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) -> Result<&TechneOauth, Refusal> {
         use crate::key::store::{self, Stored, Which};
         use tauri::Manager;
-        self.0
+        self.cell
             .get_or_try_init(|| async {
                 let dir = app.path().app_data_dir().map_err(|_| no("storage", "The app's data folder isn't available."))?;
                 let parse = |s: &str| -> Option<[u8; 32]> {
@@ -1047,27 +1070,38 @@ impl TechneOauthState {
                         b
                     }
                 });
-                TechneOauth::new(dir, &secret)
+                Ok(TechneOauth { outs: self.outs.clone(), ..TechneOauth::new(dir, &secret)? })
             })
             .await
     }
 
-    /// Signing out of a vault (forget.rs). The key store is asked only when a sign-in is kept here (it may put a prompt
-    /// before the person); one that doesn't answer is an error, so the person is offered "Clear again".
-    pub async fn sign_out_vault<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>, dir: &std::path::Path, vault: &str, last_on_device: bool) -> Result<(), Refusal> {
-        let techne = match self.0.get() {
-            Some(t) => t,
-            None if !dir.join(STORE_FILE).exists() => return forget_posts(dir, &noted_posts(dir, vault), last_on_device),
-            None => match self.get(app).await {
-                Ok(t) => t,
-                Err(e) => {
-                    // the lists need no key, and their notes are forgotten with the rest of the vault's (forget.rs)
-                    let _ = forget_posts(dir, &noted_posts(dir, vault), last_on_device);
-                    return Err(e);
-                }
-            },
-        };
-        techne.sign_out_vault(vault, last_on_device).await
+    async fn begin<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>, subject: &str, want: &Want) -> Result<(String, Url), Refusal> {
+        let epoch = self.outs.of(subject);
+        let t = self.get(app).await?;
+        // the key store may have asked the person first, and the vault been signed out of meanwhile
+        if self.outs.of(subject) != epoch {
+            return Err(no("cancelled", "You signed out while this sign-in was starting."));
+        }
+        t.begin(subject, want).await
+    }
+
+    /// Signing out of a vault (forget.rs), with the post lists noted for it. The key store is asked only when a sign-in is
+    /// kept here (it may put a prompt before the person); one that doesn't answer is an error, so the person is offered
+    /// "Clear again".
+    pub async fn sign_out_vault<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>, dir: &std::path::Path, vault: &str, last_on_device: bool, posts: &[String]) -> Result<(), Refusal> {
+        // (counted here too: a first sign-in may be waiting for the key store this moment, `techne_oauth_begin`)
+        self.outs.vault(vault, last_on_device);
+        if let Some(t) = self.cell.get() {
+            return t.sign_out_vault(vault, last_on_device, posts).await;
+        }
+        if !dir.join(STORE_FILE).exists() {
+            return forget_posts(dir, posts, last_on_device);
+        }
+        match tokio::time::timeout(KEY_WAIT, self.get(app)).await.unwrap_or_else(|_| Err(no("storage", "The key store didn't answer, so the Techne sign-ins couldn't be removed."))) {
+            Ok(t) => t.sign_out_vault(vault, last_on_device, posts).await,
+            // (the lists need no key)
+            Err(e) => forget_posts(dir, posts, last_on_device).and(Err(e)),
+        }
     }
 }
 
@@ -1086,7 +1120,7 @@ pub async fn techne_oauth_begin<R: tauri::Runtime>(app: tauri::AppHandle<R>, sta
     use tauri_plugin_opener::OpenerExt;
     return_link_works(cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some())?;
     let want = want_of(&xrpc, &services)?;
-    let (s, page) = state.get(&app).await?.begin(&subject, &want).await?;
+    let (s, page) = state.begin(&app, &subject, &want).await?;
     app.opener().open_url(page.as_str(), None::<&str>).map_err(|_| no("no_browser", "The browser didn't open."))?;
     Ok(s)
 }
@@ -1246,6 +1280,47 @@ mod tests {
         app.forget("va", false).await.unwrap();
         app.forget("va", true).await.unwrap();
         assert_eq!(memory::get(app.id(), Which::TechneSeal), None);
+    }
+
+    /// A first sign-in held up by the key store's prompt, its vault signed out of meanwhile: it never opens the browser.
+    /// And a sign-out waits for that prompt only so long.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_store_that_keeps_the_person_waiting_neither_revives_a_sign_in_nor_holds_the_sign_out() {
+        let app = Mock::new();
+        memory::hold_reads(app.id(), true);
+        // (nothing listens there: were it to go on, it would fail another way)
+        let want = Want { pds: "http://127.0.0.1:9".into(), xrpc: "http://127.0.0.1:9/xrpc/".into(), client: "http://127.0.0.1:9/c.json".into(), proxy: String::new(), scope: "atproto".into() };
+        let state = app.0.state::<TechneOauthState>().inner();
+        let (began, forgot) = tokio::join!(state.begin(app.0.handle(), "va\0applet", &want), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let r = app.forget("va", false).await;
+            memory::hold_reads(app.id(), false);
+            r
+        });
+        forgot.unwrap();
+        assert_eq!(began.unwrap_err().code, "cancelled");
+
+        let (a, k) = session("va\0applet", None);
+        app.techne().await.put(&a, &k, 1).unwrap();
+        let app = app.restarted();
+        memory::hold_reads(app.id(), true);
+        let e = tokio::time::timeout(Duration::from_secs(10), app.forget("va", false)).await.expect("the sign-out goes on");
+        assert_eq!(e.unwrap_err().code, "storage");
+    }
+
+    /// Techne's own sign-out (Settings) keeps the lists of posts, also of a call on its way: the applet may still delete
+    /// what it made once it signs in again. Its vault's sign-out doesn't.
+    #[tokio::test]
+    async fn a_post_made_as_the_person_signs_out_of_techne_is_still_the_applets() {
+        let app = Mock::new();
+        let t = app.techne().await;
+        let epoch = t.outs.of_vault("va\0applet");
+        t.sign_out_all().await.unwrap();
+        t.keep_post("va\0applet", "did:plc:maya", "c/p1", true, epoch);
+        assert_eq!(t.posts_of("va\0applet", "did:plc:maya"), ["c/p1"]);
+        app.forget("va", false).await.unwrap();
+        t.keep_post("va\0applet", "did:plc:maya", "c/p2", true, epoch);
+        assert!(t.posts_of("va\0applet", "did:plc:maya").is_empty());
     }
 
     /// A key store that doesn't answer: said, so "Clear again" is offered, and clearing again finds the sign-in.

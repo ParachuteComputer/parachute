@@ -449,6 +449,20 @@ pub(crate) mod store {
         pub fn refuses(app: &str) -> bool {
             REFUSING.lock().unwrap().iter().any(|a| a == app)
         }
+        static HOLDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        /// From now on this app's reads wait (a prompt before the person); false: they go on.
+        pub fn hold_reads(app: String, on: bool) {
+            let mut g = HOLDING.lock().unwrap();
+            g.retain(|a| *a != app);
+            if on {
+                g.push(app);
+            }
+        }
+        pub async fn held(app: &str) {
+            while HOLDING.lock().unwrap().iter().any(|a| a == app) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
         /// From now on this app's saves take a while (300 ms).
         pub fn slow_writes(app: String) {
             SLOW.lock().unwrap().push(app);
@@ -494,10 +508,13 @@ pub(crate) mod store {
 
     pub async fn load_which<R: Runtime>(_app: &AppHandle<R>, which: Which) -> Result<Stored, String> {
         #[cfg(test)]
-        return if memory::refuses(&memory::id(_app)) {
-            Err("The key store couldn't be read.".into())
-        } else {
-            Ok(memory::get(memory::id(_app), which).map_or(Stored::Nothing, |s| Stored::Secret(Zeroizing::new(s))))
+        return {
+            memory::held(&memory::id(_app)).await;
+            if memory::refuses(&memory::id(_app)) {
+                Err("The key store couldn't be read.".into())
+            } else {
+                Ok(memory::get(memory::id(_app), which).map_or(Stored::Nothing, |s| Stored::Secret(Zeroizing::new(s))))
+            }
         };
         #[cfg(all(not(test), target_os = "android"))]
         {

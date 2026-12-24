@@ -576,7 +576,7 @@ async fn signing_out_of_a_vault_ends_its_sign_ins_and_leaves_another_vaults() {
     for s in ["va\0applet", "va | shown", "vb\0other", "va@host\0applet"] {
         t.sign_in_as(&app, s, &[&[READ]]).await;
     }
-    app.sign_out_vault("va", false).await.unwrap();
+    app.sign_out_vault("va", false, &[]).await.unwrap();
     for s in ["va\0applet", "va | shown"] {
         assert!(app.status(s, &want).is_none(), "{s:?}");
         assert_eq!(app.call(s, &t.xrpc(), &t.decl(&[READ]), "GET", READ, None).await.unwrap_err().code, "needs_sign_in");
@@ -590,7 +590,7 @@ async fn signing_out_of_a_vault_ends_its_sign_ins_and_leaves_another_vaults() {
     }
     // the last vault on the device: nothing of Techne's stays
     std::fs::write(t.dir.0.join("techne-oauth-posts.json"), b"{\"left\":[\"c/p\"]}").unwrap();
-    app.sign_out_vault("vb", true).await.unwrap();
+    app.sign_out_vault("vb", true, &[]).await.unwrap();
     assert!(!t.dir.0.join("techne-oauth.json").exists() && !t.dir.0.join("techne-oauth-posts.json").exists());
     assert_eq!(revoked("rt-"), 4);
 }
@@ -604,7 +604,7 @@ async fn signing_out_of_a_vault_drops_its_open_sign_ins_only() {
     let (_, pa) = app.begin("va\0applet", &want).await.unwrap();
     let (_, pb) = app.begin("vb\0other", &want).await.unwrap();
     assert!(!t.dir.0.join("techne-oauth.json").exists());
-    app.sign_out_vault("va", false).await.unwrap();
+    app.sign_out_vault("va", false, &[]).await.unwrap();
     let (ra, rb) = (t.approve(&pa, ME, Some(&t.origin)), t.approve(&pb, ME, Some(&t.origin)));
     assert_eq!(app.finish(&ra).await.1.unwrap_err().code, "not_ours");
     assert!(app.finish(&rb).await.1.is_ok());
@@ -619,7 +619,7 @@ async fn signing_out_of_a_vault_drops_its_open_sign_ins_only() {
     let fa = tokio::spawn(async move { a.finish(&ra).await.1 });
     let fb = tokio::spawn(async move { b.finish(&rb).await.1 });
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    app.sign_out_vault("va", false).await.unwrap();
+    app.sign_out_vault("va", false, &[]).await.unwrap();
     assert_eq!(fa.await.unwrap().unwrap_err().code, "cancelled");
     assert!(fb.await.unwrap().is_ok(), "another vault's sign-in isn't cut off");
     assert!(app.status("va\0applet", &want).is_none() && app.status("vb\0second", &want).is_some());
@@ -644,7 +644,7 @@ async fn a_renewal_that_lands_after_the_vaults_sign_out_is_not_kept() {
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     // the refresh is answered whatever was revoked (Techne took it a moment before the sign-out)
     t.m.lock().unwrap().revoke_fails = true;
-    app.sign_out_vault("va", false).await.unwrap();
+    app.sign_out_vault("va", false, &[]).await.unwrap();
     t.m.lock().unwrap().revoke_fails = false;
     assert_eq!(calling.await.unwrap().unwrap_err().code, "needs_sign_in");
     assert!(app.status("va\0applet", &t.want(&[&[READ]])).is_none());
