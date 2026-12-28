@@ -180,7 +180,7 @@ describe("a client held past a change of its vault's address", () => {
     } finally { globalThis.WebSocket = real; }
   });
 
-  it("a live query stops at sign-out and goes on after signing in again", async () => {
+  it("a live query ends at sign-out, and never goes on under the next sign-in", async () => {
     const opened: { closed: boolean }[] = [], real = globalThis.WebSocket;
     globalThis.WebSocket = class { me; constructor() { opened.push(this.me = { closed: false }); } addEventListener() {} removeEventListener() {} send() {} close() { this.me.closed = true; } } as unknown as typeof WebSocket;
     try {
@@ -191,12 +191,10 @@ describe("a client held past a change of its vault's address", () => {
       removeVault(rec.key);
       await vi.waitFor(() => expect(opened).toEqual([{ closed: true }]));
       saveVault({ ...r, accessToken: "next" });
-      await vi.waitFor(() => expect(opened).toEqual([{ closed: true }, { closed: false }]));
-      stop();
-      expect(opened[1].closed).toBe(true);
       updateVault(rec.key, { url: "https://notes.me.example/vault/again" });
       await new Promise((r) => setTimeout(r, 20));
-      expect(opened).toHaveLength(2);
+      expect(opened).toHaveLength(1);
+      stop();
     } finally { globalThis.WebSocket = real; }
   });
 

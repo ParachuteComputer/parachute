@@ -200,23 +200,22 @@ function followsMove(rec: VaultRecord, c: VaultClient): VaultClient {
     await (c as unknown as { resolveToken(): Promise<string> }).resolveToken();
     return upload(...asked);
   }) as VaultClient["uploadStorageFile"];
-  // it stops while the vault is signed out of, and goes on when it is signed in to again
+  // it ends for good at sign-out: an applet's access to the vault went with it, and the next sign-in may be another's
   c.subscribe = ((...asked) => {
-    let stop = () => {}, on = false, unhear = () => {};
-    const follow = () => {
-      const there = moved(), held = !!savedNow(rec);
-      if (!there && held === on) return;
+    if (!savedNow(rec)) return () => {};
+    const there = moved();
+    if (there) return there.subscribe(...asked);
+    let stop = live(...asked), left = false;
+    const unhear = subscribeVaults(() => {
+      const now = moved();
+      if (!now && savedNow(rec)) return;
+      unhear();
       stop();
       stop = () => {};
-      on = held;
-      // (at another address its client there follows it from then on)
-      if (there) unhear();
-      if (held) stop = there ? there.subscribe(...asked) : live(...asked);
-    };
-    // (the store is telling everyone: one query that can't start again stops no one else)
-    unhear = subscribeVaults(() => { try { follow(); } catch { /* none, then */ } });
-    try { follow(); } catch (e) { unhear(); throw e; }
-    return () => { unhear(); stop(); };
+      // (the store is telling everyone: one query that can't start again stops no one else)
+      if (now && !left) try { stop = now.subscribe(...asked); } catch { /* none, then */ }
+    });
+    return () => { left = true; unhear(); stop(); };
   }) as VaultClient["subscribe"];
   return c;
 }
