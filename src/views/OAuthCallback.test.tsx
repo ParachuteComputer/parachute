@@ -141,4 +141,22 @@ describe("the sign-in's return page", () => {
     expect(alert.textContent).toContain("Parachute Cloud's website");
     expect(screen.getByRole("button", { name: "Open Parachute Cloud" })).toBeTruthy();
   });
+
+  it.each(["cloud", "personal"])("the owner of a door on their own Cloudflare (door: %s) with no vault yet gets a button to that door's page, never Parachute Cloud's", async (door) => {
+    const opened: unknown[] = [];
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke: async (cmd: string, args: unknown) => { opened.push([cmd, args]); } };
+    const at = "https://id.example";
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: at, issuer: at, accountMcp: `${at}/account/mcp`, vaultTemplate: `${at}/vault/{name}`, door },
+      step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
+      clientId: "c", codeVerifier: "v", state: "s-own", redirectUri: "http://127.0.0.1:47219/oauth/callback", startedAt: Date.now(),
+    }));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/oauth/token") ? Response.json({ access_token: "tok", token_type: "Bearer", scope: "account:u1:vaults:*:read" })
+      : String(input).endsWith("/account/mcp") ? Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ vaults: [] }) }] } }) : new Response(null, { status: 404 }));
+    app("/oauth/callback?code=c1&state=s-own");
+    expect((await screen.findByRole("alert")).textContent).toContain("Make one on your Parachute's own page");
+    expect(screen.queryByRole("button", { name: "Open Parachute Cloud" })).toBeNull();
+    screen.getByRole("button", { name: "Open your Parachute" }).click();
+    await waitFor(() => expect(JSON.stringify(opened)).toContain(at));
+  });
 });

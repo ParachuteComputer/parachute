@@ -6,7 +6,7 @@
 // Parachute, the sign-in's return, the launcher's Open, an applet's Allow, a change that needs write) call these.
 import { beginSignIn, completeSignIn, dropPending, inShell, revoke, type AllowAfter, type Pending, type Why } from "./oauth";
 import { endUnheld, holdManage } from "./manage";
-import { canCreate, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
+import { canCreate, CLOUD, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
 import { findVault, keyFor, listVaults, originOf, parseDoor, runsCloudWorkers, saveVault, updateVault, vaultUrlOf, type VaultRecord } from "./store";
@@ -444,9 +444,10 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: pending.why === "signin", why: pending.why };
 }
 
-/** For the owner of a door on their own Cloudflare (it says "cloud" or "personal", and isn't Parachute Cloud) with no
- *  vault yet: where to make one. Null for anyone else. */
-const ownWithNone = (p: Parachute, whose: "mine" | "theirs" | undefined) => (whose === "mine" && runsCloudWorkers(p.door) && !onCloud(p)
+/** For the owner of a door on their own Cloudflare (it says "cloud" or "personal", at an address that
+ *  isn't Parachute Cloud's, also when it serves this page) with no vault yet: where to make one (OAuthCallback offers
+ *  the page by these words). Null for anyone else. */
+const ownWithNone = (p: Parachute, whose: "mine" | "theirs" | undefined) => (whose === "mine" && runsCloudWorkers(p.door) && p.issuer !== CLOUD
   ? "You're signed in, but you have no vault there yet. Make one on your Parachute's own page, then sign in again." : null);
 
 /** What a refusal calls the Parachute: Parachute Cloud by its name, any other (a personal door, a box) as theirs. */

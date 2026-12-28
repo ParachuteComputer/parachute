@@ -28,8 +28,9 @@
 - `e2e/sharing.spec.ts` now runs here, on core 0.9.1 and on #362's code: passes.
 - A fresh Claude `/code-review high` on the merged diff found 1 regression and 9 smaller points. Fixed: the frame took
   someone else's vault on a personal door as one you can change; a personal door's owner with no vault was told to ask
-  the owner; a note link on the public name wasn't known as a vault held here; stale lines in this record. (The note-link change came out again after a second review: a vault's
-  own address on the public name already matches.) Left, on
+  the owner; a note link on the public name wasn't known as a vault held here; stale lines in this record. (The note-link change came out again after a second review, since
+  it could open the wrong vault. So a link on the public name opens a vault here only when the vault's own address is on
+  that name, which a vault first signed in to by the issuer's address may not have.) Left, on
   `next` already or open below: a retry after a failed sign-in uses the invite's vault and level, not the accept's; a
   guest whose accept timed out is told the code is wrong; a public name isn't learned from the issuer's address; a
   vault new here on a hub whose descriptor answers 404; and shared vaults on a personal door in the installed app.
