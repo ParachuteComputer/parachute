@@ -349,8 +349,7 @@ describe("an invite says only what is so of where it comes from and what it give
     expect(accepts).toBe(1);
     // held here as its owner's by then: a guest's sign-in never takes that one's place
     await waitFor(() => expect(screen.getByRole("button", { name: "Open team-2" })).toBeTruthy());
-    // (a personal door's: the invite came by its public name)
-    setWhose(saveVault({ issuer: "https://id.example", publicOrigin: hub, door: "personal", vault: "team-2", tokenEndpoint: `${hub}/t`, clientId: "c", accessToken: "t", scope: "", addedAt: "" }), "mine");
+    setWhose(saveVault({ issuer: hub, vault: "team-2", tokenEndpoint: `${hub}/t`, clientId: "c", accessToken: "t", scope: "", addedAt: "" }), "mine");
     fireEvent.click(screen.getByRole("button", { name: "Open team-2" }));
     await screen.findByText(/signed in as team-2's owner/);
     expect(signIn).toHaveBeenCalledTimes(2);

@@ -94,7 +94,7 @@ const onHubOrDomain = (raw: string, hub: string, publicOrigin?: string) => {
  *  vault's name would choose where its token goes, past any check of the origin. */
 const fixedHost = (template: string) => /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/\\?#{}]+\/[^\s\\?#{}]*\{name\}[^\s\\?#{}]*$/.test(template);
 /** The template with its host as a browser writes it (lower case, no default port): vault addresses are compared as text. */
-const plainHost = (template: string) => template.replace(/^[^/]+\/\/[^/]+/, new URL(template.replace("{name}", "x")).origin);
+const plainHost = (template: string) => template.replace(/^[^/]+\/\/[^/]+/, () => new URL(template.replace("{name}", "x")).origin);
 
 /** An answer that came by a redirect, or is one: never followed, never a hub's word on itself. */
 const isRedirect = (res: Response) => res.redirected || res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);

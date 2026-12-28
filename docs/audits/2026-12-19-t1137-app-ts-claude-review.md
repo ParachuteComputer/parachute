@@ -54,7 +54,8 @@ Two fresh Claude reviews of these fixes, one of them reading the five files Code
 a tab or line break let `{name}` back into the host; `{NAME}` was taken as a placeholder; the redirect message was wrong
 for a redirect on one host; and a second try after an accept skipped the owner check, so a guest's
 sign-in could replace the owner's. For a mailed code the accepted vault is
-now checked on every try, by a door's public name too. The key's accept has no such check, as on `next`. Kept as asked: a
+now checked on every try. Not covered: the key's accept, as on `next`, and an invite by a personal door's public name
+(such a door mails no codes). Kept as asked: a
 redirect is refused even within one host, and a door that puts each vault on its own host falls back to
 `<issuer>/vault/{name}`.
 

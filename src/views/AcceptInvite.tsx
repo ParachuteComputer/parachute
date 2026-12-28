@@ -47,7 +47,7 @@ function ownsInviteVault(inviteHub: string, vault: string, hostedHub: string | n
   return listVaults().some((v) => {
     if (v.vault !== vault || !isMine(v)) return false;
     const vOrigin = originOf(v.issuer);
-    return vOrigin === hub || vOrigin === inviteOrigin || v.publicOrigin === inviteOrigin || (inviteOrigin === "https://my.parachute.computer" && vOrigin === CLOUD);
+    return vOrigin === hub || vOrigin === inviteOrigin || (inviteOrigin === "https://my.parachute.computer" && vOrigin === CLOUD);
   });
 }
 type Held = InviteView & { hub: string; code: string };

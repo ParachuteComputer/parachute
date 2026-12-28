@@ -97,6 +97,9 @@ group("describe", () => {
       }
       // its own address, however it writes the host, is taken in its plain form
       for (const t of [`${X}/v/{name}`, "https://X.example:443/v/{name}"]) expect((await describe(X, front(t))).vaultTemplate, t).toBe(`${X}/v/{name}`);
+      // (a host may hold `$&`, which a plain replace would read as the match)
+      const odd = "https://a$&b.example";
+      expect((await describe(odd, (async () => Response.json({ issuer: odd, vault_url_template: `${odd}/v/{name}` })) as unknown as typeof fetch)).vaultTemplate).toBe(`${odd}/v/{name}`);
     });
     it("a descriptor that came by a redirect is refused on every read, a saved public name's too (Codex N2)", async () => {
       saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC });
