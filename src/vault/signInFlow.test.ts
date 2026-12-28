@@ -749,11 +749,12 @@ describe("a personal door reached by its public name (T-1137)", () => {
   it("a guest's sign-in never takes the place of the owner's, whichever vault it would open (Codex r2 N1)", async () => {
     vi.stubGlobal("fetch", door([]));
     keyDoor([]);
-    const own = (vault: string) => setWhose(saveVault({ issuer: ISSUER, vault, tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "owner", refreshToken: "owner-r", scope: "", addedAt: "" }), "mine");
+    const own = (vault: string, accessToken = "owner") => setWhose(saveVault({ issuer: ISSUER, vault, tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken, refreshToken: "owner-r", scope: "", addedAt: "" }), "mine");
     const kept = () => (JSON.parse(localStorage.getItem("parachute.vaults.v1")!) as { vault: string; accessToken: string }[]).map((v) => [v.vault, v.accessToken]);
     own("home");
     // the invited vault isn't listed (the invite was taken back): the one listed is the owner's
-    await expect(startSignIn(PUBLIC, "theirs", true, "team")).rejects.toBeInstanceOf(OwnedHere);
+    await expect(startSignIn(PUBLIC, "theirs", true, "team")).rejects.toThrow(/doesn't reach team/);
+    expect(kept()).toEqual([["home", "owner"]]);
     // nor another vault in the place of the one asked for, when that one is the owner's
     keyDoor([], ["home", "recipes"]);
     own("home");
@@ -775,19 +776,27 @@ describe("a personal door reached by its public name (T-1137)", () => {
     await startSignIn(PUBLIC, "theirs", false, "home");
     own("home");
     await expect(finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state)).rejects.toThrow(/home's owner/);
-    // with none asked for, one shared with them opens beside the owner's own there
-    listedNow = ["home"];
-    await startSignIn(PUBLIC, "theirs", false);
-    await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
-    expect(JSON.parse(localStorage.getItem(PENDING)!)).toMatchObject({ step: "open", vault: "recipes", whose: "theirs" });
     keyDoor([]);
-    // and one that became the owner's here while the guest was on the hub's pages
-    localStorage.clear(); forgetWhoseCache();
-    await startSignIn(PUBLIC, "theirs", true, "home");
-    own("home");
-    granted = "vault:home:read";
-    await expect(finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state)).rejects.toBeInstanceOf(OwnedHere);
-    expect(kept()).toEqual([["home", "owner"]]);
+    // and one that became the owner's here while the guest was on the hub's pages, or a vault added with no invite
+    // (made-up tokens naming who signed in)
+    const as = (sub: string) => `x.${btoa(JSON.stringify({ sub }))}.x`;
+    const hub = vi.fn(door([]));
+    let who = "guest";
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === `${ISSUER}/oauth/token` ? Response.json({ access_token: as(who), refresh_token: "r", scope: "vault:home:read", token_type: "Bearer" }) : hub(input)));
+    for (const invited of ["home", undefined]) {
+      localStorage.clear(); forgetWhoseCache();
+      await startSignIn(PUBLIC, "theirs", true, invited);
+      own("home", as("owner"));
+      await expect(finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state)).rejects.toBeInstanceOf(OwnedHere);
+      expect(kept()).toEqual([["home", as("owner")]]);
+    }
+    // the owner's own sign-in, answering "someone else's", is taken, and the vault stays theirs (e2e/parachutes.spec.ts)
+    who = "owner";
+    await startSignIn(PUBLIC, "theirs", true);
+    const same = await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
+    expect("done" in same).toBe(true);
+    expect(whoseOf({ issuer: ISSUER, vault: "home" })).toBe("mine");
+    vi.stubGlobal("fetch", door([]));
     // their own sign-in there again is as before
     granted = "vault:home:read vault:home:write";
     const again = await startSignIn(ISSUER, "mine", true);

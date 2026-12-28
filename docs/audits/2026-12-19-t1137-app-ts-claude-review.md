@@ -64,8 +64,9 @@ redirect is refused even within one host, and a door that puts each vault on its
    answers "which saved door is this?": `store.ts savedOn`, by the issuer and every confirmed public name. The invite
    page, `startShared`, the key's sign-in to an invited vault, `keep` and the rest of `signInFlow.ts` match through it.
    Before an invite is accepted the door is asked for its issuer (`ownedAt`), so an owner who signed in by the issuer
-   alone is found too. The key's accept is now covered. A guest's sign-in never picks a vault held here as its owner's,
-   and `finishStep` refuses once more before anything is saved (`OwnedHere`), whatever led there: a fresh Claude review
+   alone is found too. The key's accept is now covered. An invite's sign-in never opens a vault held here as its owner's,
+   and `finishStep` refuses another account's token over the owner's before anything is saved (`OwnedHere`), whatever led
+   there. The owner signing in again as "someone else's" still works, and the vault stays theirs: a fresh Claude review
    found that an invited vault missing from the listing let another one, the owner's, open in its place.
 2. **A withdrawn public name could keep getting tokens** on the page its own door serves. One rule now says where tokens
    go (`parachute.ts mayHold`): the issuer, or an origin in `bound_origins` now. Every read of a descriptor drops what

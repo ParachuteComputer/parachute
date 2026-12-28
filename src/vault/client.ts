@@ -195,7 +195,8 @@ function followsMove(rec: VaultRecord, c: VaultClient): VaultClient {
       if (!now) return;
       unhear();
       stop();
-      stop = now.subscribe(...asked);
+      // (the store is telling everyone: one query that can't start again stops no one else)
+      try { stop = now.subscribe(...asked); } catch { stop = () => {}; }
     });
     return () => { unhear(); stop(); };
   }) as VaultClient["subscribe"];

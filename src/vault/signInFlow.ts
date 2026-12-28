@@ -24,6 +24,7 @@ import { grantExpiry } from "../applet/grant";
 import { chooseStart } from "../shell/start";
 import type { TokenResponse } from "@openparachute/surface-client";
 import { nativeNow } from "../services/native";
+import { accountOf } from "./outbox/hub";
 import { sayLine } from "./words";
 
 /** Before the hub's consent, what only the person can say: on a hub they run (it lists every vault on it), which vaults
@@ -96,10 +97,10 @@ function readFirst(
   targetVault?: string,
 ): { go: Promise<string> } | { pick: VaultPick } {
   noteListed(parachute.hub, listed.vaults, sharedOf(parachute, listed));
-  // as a guest, never a vault held here as its owner: that sign-in stays
-  if (whose === "theirs") {
+  // an invite's sign-in never opens a vault held here as its owner in the place of the one asked for
+  if (whose === "theirs" && targetVault) {
     const free = listed.vaults.filter((v) => !ownsHere(parachute.issuer, v));
-    if (!free.length) throw new OwnedHere(listed.vaults[0]);
+    if (!free.length) throw new Error(`This sign-in doesn't reach ${targetVault}. Ask for a new invite.`);
     listed = { ...listed, vaults: free };
   }
   // a new sign-in offers again the vaults waved away on this device
@@ -404,16 +405,14 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // one of those: it (else the first of those) opens, as someone else's, at the level they were given
     // (in the shell on Parachute Cloud a shared vault can't open here yet: someone with vaults of their own still signs in
     // to those, below)
-    // (as a guest, a vault held here as its owner isn't one to open: readFirst)
-    const none = pending.whose === "theirs" ? listed.vaults.every((v) => ownsHere(p.issuer, v)) : !listed.vaults.length;
-    if (listed.shared?.length && (none || (sharedTarget && !(inShell() && p.door === "cloud")))) {
+    if (listed.shared?.length && (!listed.vaults.length || (sharedTarget && !(inShell() && p.door === "cloud")))) {
       noteListed(p.hub, listed.vaults, sharedOf(p, listed));
       undismissOn(p.hub);
       if (inShell() && p.door === "cloud") {
         throw new Error("You have vaults shared with you on Parachute Cloud. Open Parachute Cloud in your browser to read them for now.");
       }
-      const s0 = sharedTarget ?? listed.shared.find((s) => !ownsHere(p.issuer, s.name)) ?? listed.shared[0]!;
-      if (ownsHere(p.issuer, s0.name)) throw new OwnedHere(s0.name);
+      const s0 = sharedTarget ?? listed.shared[0]!;
+      if (targetVault && ownsHere(p.issuer, s0.name)) throw new OwnedHere(s0.name);
       return { go: await beginSignIn({ parachute: p, step: "open", vault: s0.name, level: s0.level, why: "signin", whose: "theirs", how: pending.how,
         back: vaultAt(p.issuer, s0.name), marks: { listed: [s0.name], whose: "theirs", mine: null } }, f) };
     }
@@ -441,8 +440,12 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: false, why: "manage" };
   }
 
-  // the last word on it, whatever led here: a guest's sign-in never takes the place of the owner's
-  if (pending.whose === "theirs" && ownsHere(p.issuer, vault!)) { endUnheld(pending, token); throw new OwnedHere(vault!); }
+  // the last word on it, whatever led here: another person's sign-in never takes the place of the owner's (the owner's
+  // own does, whatever they answered to "whose is it"; a token that names no one is let through, an invite having asked before)
+  if (pending.whose === "theirs" && ownsHere(p.issuer, vault!)) {
+    const [owner, now] = [savedVault(p.issuer, vault!), { accessToken: token.access_token }].map((r) => r && accountOf(r));
+    if (owner && now && owner !== now) { endUnheld(pending, token); throw new OwnedHere(vault!); }
+  }
   // a sign-in's first vault: the device's home stays where it is until this sign-in says otherwise (a new record of a
   // vault it held would otherwise count as newer)
   if (pending.why === "signin") holdHome();
