@@ -14,7 +14,7 @@
 import type { TokenResponse } from "@openparachute/surface-client";
 import type { Pending } from "./oauth";
 import { onOrigin } from "./oauth";
-import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, originOf, vaultUrlNow, type VaultRecord } from "./store";
 import { refreshOnce, withCurrentToken } from "./client";
 import { titleOf } from "./notes";
 import { rulesTypeOf, shapeSure } from "./shape";
@@ -214,7 +214,7 @@ export class WorkingRuleRefusalError extends Error {
  */
 export async function readWorkingRules(rec: VaultRecord, fetchImpl: typeof fetch = fetch): Promise<WorkingRulesRead | null> {
   const f = withCurrentToken(rec.key, fetchImpl);
-  const ask = (token: string | undefined) => f(`${vaultUrlOf(rec)}/api/skills`, {
+  const ask = (token: string | undefined) => f(`${vaultUrlNow(rec)}/api/skills`, {
     method: "GET",
     cache: "no-store",
     headers: { Authorization: `Bearer ${token ?? ""}` },
@@ -263,7 +263,7 @@ export async function promoteWorkingRule(
   if (!h) throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this vault has ended.", 401);
   // the vault's own word for working rules: `parachute/skill` on schema 34, plain `skill` before (shape.ts rulesTypeOf)
   // (no answer is no write: on 34 a plain `skill` is a type the person may have made, and adding it makes no working rules)
-  const shape = await shapeSure(`${vaultUrlOf(rec)}/api`, `Bearer ${h.access}`, fetchImpl);
+  const shape = await shapeSure(`${vaultUrlNow(rec)}/api`, `Bearer ${h.access}`, fetchImpl);
   if (!shape) throw new WorkingRuleRefusalError("failed", "Your vault didn't say which version it runs. Try again in a moment.", 503);
   const rules = rulesTypeOf(shape);
   const payload = door === "records"
@@ -281,7 +281,7 @@ export async function promoteWorkingRule(
         if_updated_at: opts.ifUpdatedAt,
         if_skills_rev: opts.ifSkillsRev,
       };
-  const res = await fetchImpl(`${vaultUrlOf(rec)}/api/${door}/${encodeURIComponent(opts.id)}`, {
+  const res = await fetchImpl(`${vaultUrlNow(rec)}/api/${door}/${encodeURIComponent(opts.id)}`, {
     method: "PATCH",
     cache: "no-store",
     headers: { authorization: `Bearer ${h.access}`, "content-type": "application/json" },

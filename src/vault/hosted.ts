@@ -2,8 +2,8 @@
 // Parachute itself: Parachute Cloud at my.parachute.computer, its staging door, a door on someone's own Cloudflare, a
 // hub's front page. Such a host answers /.well-known/parachute-account on the page's own origin, and says there which
 // hub people sign in to (its `issuer`: Cloud's is cloud.parachute.computer while the page is on my.). The app then
-// starts at that Parachute instead of asking for an address, and takes its word for where its vaults live: the page
-// already runs the code that host sent, so trusting what it says of itself gives it nothing new. Nothing here applies
+// starts at that Parachute instead of asking for an address. Where its vaults' tokens may go is the same rule as for any
+// other hub (parachute.ts mayHold): serving the page adds nothing to it. Nothing here applies
 // in the app on a phone or a computer (the shell), or on a host that doesn't answer (the tests' own server, any plain
 // file host): there the person names their Parachute, as before.
 import { isLoopback } from "./address";
@@ -69,8 +69,7 @@ export function readHosted(fetchImpl: typeof fetch = fetch.bind(globalThis)): Pr
   return reading;
 }
 
-/** Is this page served by the Parachute whose hub is `hub`? Then what that hub says of itself (where its vaults and
- *  account live, on another host of its own) is taken, and its pages are its own (oauth.ts: the name "Parachute"). */
+/** Is this page served by the Parachute whose hub is `hub`? Then its pages are its own (oauth.ts: the name "Parachute"). */
 export const servedBy = (hub: string): boolean => hostedNow()?.hub === hub;
 
 /** TEST ONLY: forget what was read. */

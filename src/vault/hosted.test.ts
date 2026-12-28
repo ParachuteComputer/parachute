@@ -69,18 +69,20 @@ group("readHosted", () => {
 });
 
 group("what a hub says of itself, on the page it serves", () => {
-  const stage = "https://identity.stage.example";
-  const d = { issuer: stage, door: "cloud", account_mcp_endpoint: `${stage}/account/mcp`, vault_url_template: "https://vaults.stage.example/vault/{name}" };
-  it("the Parachute serving this page may keep its vaults on another host; no other hub may", async () => {
-    // not served by it (the app on a phone, or any other page): its vaults are read as on the hub itself
-    expect((await describe(stage, answering(d))).vaultTemplate).toBe(`${stage}/vault/{name}`);
-    await readHosted(json({ issuer: stage, door: "cloud" }));
-    expect((await describe(stage, answering(d))).vaultTemplate).toBe("https://vaults.stage.example/vault/{name}");
-    // another hub naming the same host still keeps its tokens at home
-    const other = "https://hub.example";
-    expect((await describe(other, answering({ ...d, issuer: other }))).vaultTemplate).toBe(`${other}/vault/{name}`);
+  const hub = "https://identity.hub.example", vaults = "https://vaults.hub.example/vault/{name}";
+  const d = { issuer: hub, door: "cloud", account_mcp_endpoint: `${hub}/account/mcp`, vault_url_template: vaults };
+  it("serving this page moves no token: its vaults are on another host only when it lists that host", async () => {
+    await readHosted(json({ issuer: hub, door: "cloud" }));
+    expect((await describe(hub, answering(d))).vaultTemplate).toBe(`${hub}/vault/{name}`);
+    expect((await describe(hub, answering({ ...d, bound_origins: [hub, "https://vaults.hub.example"] }))).vaultTemplate).toBe(vaults);
     // and never in the clear
-    expect((await describe(stage, answering({ ...d, vault_url_template: "http://vaults.stage.example/vault/{name}" }))).vaultTemplate).toBe(`${stage}/vault/{name}`);
+    expect((await describe(hub, answering({ ...d, bound_origins: [hub, "http://vaults.hub.example"], vault_url_template: "http://vaults.hub.example/vault/{name}" }))).vaultTemplate).toBe(`${hub}/vault/{name}`);
+  });
+  it("Parachute Cloud's staging, which lists none, keeps its vaults on its own second host and no other", async () => {
+    const at = (x: string) => `https://parachute-${x}-staging.parachute-staging.workers.dev`;
+    const says = (t: string) => describe(at("identity"), answering({ issuer: at("identity"), door: "cloud", vault_url_template: t }));
+    expect((await says(`${at("vault-do")}/vault/{name}`)).vaultTemplate).toBe(`${at("vault-do")}/vault/{name}`);
+    expect((await says(`${at("other")}/vault/{name}`)).vaultTemplate).toBe(`${at("identity")}/vault/{name}`);
   });
 });
 

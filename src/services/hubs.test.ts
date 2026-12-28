@@ -13,4 +13,7 @@ it("lists a personal door by its issuer and its public name, once each", () => {
   const known = hubCheck();
   expect(known("https://PARACHUTE.me.example")).toBe(true);
   expect(known("https://other.example")).toBe(false);
+  // where a vault's token goes is the hub's too, confirmed as its public name here or not
+  saveVault({ issuer: "https://id.next.example", vault: "team", tokenEndpoint: "https://id.next.example/t", clientId: "c", accessToken: "t", scope: "", addedAt: "", url: "https://notes.next.example/vault/team" });
+  expect(hubCheck()("https://notes.next.example")).toBe(true);
 });

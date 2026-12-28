@@ -1031,7 +1031,7 @@ export default function AppletScreen() {
   // the frame's reads, from the kept copies while its page redraws on fresh data: noted, so it is told only of those
   // (a read answered from a copy may change how old what the frame shows is: told, below)
   const keptRead = useRef<() => void>(() => {});
-  const reader = useMemo(() => (rec ? keptReaderFor(rec, () => keptRead.current()) : null), [rec?.key, rec?.issuer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reader = useMemo(() => (rec ? keptReaderFor(rec, () => keptRead.current()) : null), [rec?.key, rec?.issuer, rec?.url]); // eslint-disable-line react-hooks/exhaustive-deps
   // its folders' live watches (vault.watch) and audio state subscription end with the router
   const vaultModRef = useRef<ReturnType<typeof createVaultModule> | null>(null);
   const audioModRef = useRef<ReturnType<typeof createAudioModule> | null>(null);

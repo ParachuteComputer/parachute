@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { refreshOnce, withCurrentToken } from "./client";
-import { findVault, saveVault } from "./store";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clientFor, hubFetchFor, refreshOnce, withCurrentToken } from "./client";
+import { findVault, removeVault, saveVault, updateVault, vaultUrlNow } from "./store";
+import { copyOf } from "./sharing";
 
 beforeEach(() => localStorage.clear());
 
@@ -97,5 +98,64 @@ describe("refreshOnce", () => {
     expect((await read).status).toBe(200);
     expect(await refreshed).toBe("fresh");
     expect(seen).toEqual(["Bearer old", "Bearer fresh"]);
+  });
+});
+
+describe("a client held past a change of its vault's address", () => {
+  it("sends no token to the old one (Codex r2 N2)", async () => {
+    const sent: string[] = [], real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => { sent.push(String(input instanceof Request ? input.url : input)); return Response.json([]); }) as typeof fetch;
+    try {
+      const old = "https://notes.me.example/vault/home";
+      const rec = saveVault({ issuer: "https://id.me.example", vault: "home", tokenEndpoint: "https://id.me.example/t", clientId: "c", accessToken: "owner", scope: "", addedAt: "", url: old });
+      const held = clientFor(rec), f = hubFetchFor(rec);
+      await held.queryNotes({}).catch(() => {});
+      expect(sent.some((u) => u.startsWith(old))).toBe(true);
+      sent.length = 0;
+      updateVault(rec.key, { url: undefined });
+      await expect(held.queryNotes({})).rejects.toThrow(/address changed/);
+      await expect(f(`${old}/api/notes`, { headers: { Authorization: "Bearer owner" } })).rejects.toThrow(/address changed/);
+      expect(sent).toEqual([]);
+      // a screen that still holds the record as it was asks where the vault is now
+      await copyOf(rec);
+      expect(sent).toEqual(["https://id.me.example/vault/home/api/export"]);
+      await clientFor(findVault(rec.key)!).queryNotes({}).catch(() => {});
+      expect(sent.every((u) => u.startsWith("https://id.me.example/vault/home"))).toBe(true);
+      expect(sent.length).toBeGreaterThan(0);
+    } finally { globalThis.fetch = real; }
+  });
+
+  it("goes on hearing live changes at the new one", async () => {
+    const opened: { url: string; closed: boolean }[] = [], real = globalThis.WebSocket;
+    globalThis.WebSocket = class { me; constructor(url: string) { opened.push(this.me = { url: String(url), closed: false }); } addEventListener() {} removeEventListener() {} send() {} close() { this.me.closed = true; } } as unknown as typeof WebSocket;
+    try {
+      const rec = saveVault({ issuer: "https://id.me.example", vault: "live", tokenEndpoint: "https://id.me.example/t", clientId: "c", accessToken: "owner", scope: "", addedAt: "", url: "https://notes.me.example/vault/live" });
+      const stop = clientFor(rec).subscribe({ tag: "x" }, { onSnapshot: () => {}, onUpsert: () => {}, onRemove: () => {} });
+      updateVault(rec.key, { expiresAt: 5 });
+      await vi.waitFor(() => expect(opened.map((o) => new URL(o.url).host)).toEqual(["notes.me.example"]));
+      updateVault(rec.key, { url: undefined });
+      await vi.waitFor(() => expect(opened).toHaveLength(2));
+      expect(opened.map((o) => [new URL(o.url).host, o.closed])).toEqual([["notes.me.example", true], ["id.me.example", false]]);
+      stop();
+      expect(opened[1].closed).toBe(true);
+      // begun, or uploaded, by a caller still holding the old record
+      const old = clientFor(rec);
+      updateVault(rec.key, { expiresAt: 6 });
+      old.subscribe({ tag: "x" }, { onSnapshot: () => {}, onUpsert: () => {}, onRemove: () => {} });
+      await vi.waitFor(() => expect(opened).toHaveLength(3));
+      expect(new URL(opened[2].url).host).toBe("id.me.example");
+      // signed out of, and another hub's vault of that name signed in to: never followed there
+      removeVault(rec.key);
+      expect(saveVault({ issuer: "https://box.example", vault: "live", tokenEndpoint: "https://box.example/t", clientId: "c", accessToken: "box", scope: "", addedAt: "" }).key).toBe(rec.key);
+      expect(vaultUrlNow(rec)).toBe("https://notes.me.example/vault/live");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(opened).toHaveLength(3);
+      const sent: string[] = [], realX = globalThis.XMLHttpRequest;
+      globalThis.XMLHttpRequest = class { upload = {}; open(_: string, url: string) { sent.push(new URL(url).host); } setRequestHeader() {} send() {} addEventListener() {} abort() {} } as unknown as typeof XMLHttpRequest;
+      try {
+        await expect(old.uploadStorageFile(new File(["x"], "x.txt"))).rejects.toThrow(/address changed/);
+        expect(sent).toEqual([]);
+      } finally { globalThis.XMLHttpRequest = realX; }
+    } finally { globalThis.WebSocket = real; }
   });
 });

@@ -3,7 +3,7 @@ import { toNotesSearchParams, VaultClient } from "@openparachute/surface-client"
 import { refresh, revoke } from "./oauth";
 import { bodyRevFetch } from "./bodyRev";
 import { recordsFetch } from "./records";
-import { findVault, originOf, updateVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, originOf, subscribeVaults, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
@@ -147,9 +147,17 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
   // a read answered while it was on its way isn't trusted once it has landed; one that reached no one changes nothing
   return writeThrough(key, () => f(input, init), input, method);
 };
+/** Is the vault still where this client was made for? A client held past a change of its address (a public name its door
+ *  withdrew: parachute.ts dropWithdrawn) sends no token to the old one. */
+const stillThere = (rec: VaultRecord) => { const now = findVault(rec.key); return !now || vaultUrlOf(now) === vaultUrlOf(rec); };
+const movedError = (rec: VaultRecord) => new Error(`${rec.vault}'s address changed. Open it again.`);
+const whereItIs = (rec: VaultRecord, f: typeof fetch): typeof fetch => async (input, init) => {
+  if (!stillThere(rec)) throw movedError(rec);
+  return f(input, init);
+};
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
-const chainFor = (rec: VaultRecord): typeof fetch => marksUnreadable(rec.key, tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec))))))));
+const chainFor = (rec: VaultRecord): typeof fetch => marksUnreadable(rec.key, tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, whereItIs(rec, fetchFor(rec)))))))));
 
 /** Who hears that a vault's hub answered (the outbox's sender, vault/outbox: a vault reached again sends what waits). */
 const answeredListeners = new Set<(key: string) => void>();
@@ -162,12 +170,37 @@ const tellsAnswered = (key: string, f: typeof fetch): typeof fetch => async (inp
 /** The fetch every client of this vault sends on (the record door, a body's revision, the current token, the read
  *  copies told of a write): for a caller that reads the hub's answers itself (vault/outbox/hub.ts). */
 export const hubFetchFor = (rec: VaultRecord): typeof fetch => chainFor(rec);
-const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => shapedLive(new VaultClient({
+const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => followsMove(rec, shapedLive(new VaultClient({
   vaultUrl: vaultUrlOf(rec),
-  tokenProvider: () => findVault(rec.key)?.accessToken ?? rec.accessToken,
-  onAuthError: () => refreshOnce(rec.key),
+  tokenProvider: () => (stillThere(rec) ? findVault(rec.key)?.accessToken ?? rec.accessToken : ""),
+  onAuthError: async () => (stillThere(rec) ? refreshOnce(rec.key) : null),
   fetchImpl,
-}), vaultUrlOf(rec));
+}), vaultUrlOf(rec)));
+
+/** What a client sends past its fetch keeps to the same rule: an upload (an XMLHttpRequest) isn't sent to an old address,
+ *  and a live query (a WebSocket) goes on at the vault's new one (that same vault: a key may name another by then). */
+function followsMove(rec: VaultRecord, c: VaultClient): VaultClient {
+  const live = c.subscribe.bind(c), upload = c.uploadStorageFile.bind(c);
+  c.uploadStorageFile = (async (...asked) => { if (!stillThere(rec)) throw movedError(rec); return upload(...asked); }) as VaultClient["uploadStorageFile"];
+  const moved = () => {
+    const now = findVault(rec.key);
+    return now && !stillThere(rec) && now.issuer === rec.issuer && now.vault === rec.vault ? clientFor(now) : null;
+  };
+  c.subscribe = ((...asked) => {
+    const there = moved();
+    if (there) return there.subscribe(...asked);
+    let stop = live(...asked);
+    const unhear = subscribeVaults(() => {
+      const now = moved();
+      if (!now) return;
+      unhear();
+      stop();
+      stop = now.subscribe(...asked);
+    });
+    return () => { unhear(); stop(); };
+  }) as VaultClient["subscribe"];
+  return c;
+}
 
 /** A live query (`subscribe`, a WebSocket the record door's fetch never sees) on a schema-34 vault: asked and answered
  *  as records.ts asks and answers a notes call there (shape.ts), so a watched theme or applet reads the same. Any other

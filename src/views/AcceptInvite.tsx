@@ -3,16 +3,14 @@ import { Link } from "react-router";
 import { Bar } from "../ui/Bar";
 import { useKey } from "../key/key";
 import { acceptWithCode, acceptWithKey, inviteLevel, joinInvite, lookInvite, parseInviteLink, signInHubFor } from "../vault/sharing";
-import { startShared, startSignIn, signInWords } from "../vault/signInFlow";
+import { ownedAt, OwnedHere, startShared, startSignIn, signInWords } from "../vault/signInFlow";
 import { inShell } from "../vault/oauth";
 import { hostedNow, readHosted } from "../vault/hosted";
 import { onCloud } from "../vault/onCloud";
 import type { InviteView } from "../services/native";
 import { goTo } from "../vault/hubPage";
 import { openLinkOut } from "../shell/device";
-import { listVaults, originOf } from "../vault/store";
-import { isMine } from "../vault/whose";
-import { CLOUD } from "../vault/parachute";
+import { originOf } from "../vault/store";
 import { registerVaultForgetter } from "../vault/forget";
 import { isVaultName } from "../vault/address";
 
@@ -40,17 +38,16 @@ function writeMailed(code: string, email: string | null) {
 registerVaultForgetter("invite-mailed", (scope) => {
   if (scope.isLastVaultOnDevice && typeof sessionStorage !== "undefined") sessionStorage.removeItem(MAILED_KEY);
 });
-/** Does this browser already hold the invited vault as the person's own? */
-function ownsInviteVault(inviteHub: string, vault: string, hostedHub: string | null, pageOrigin: string): boolean {
-  const hub = signInHubFor(inviteHub, hostedHub, pageOrigin);
-  const inviteOrigin = originOf(inviteHub);
-  return listVaults().some((v) => {
-    if (v.vault !== vault || !isMine(v)) return false;
-    const vOrigin = originOf(v.issuer);
-    return vOrigin === hub || vOrigin === inviteOrigin || (inviteOrigin === "https://my.parachute.computer" && vOrigin === CLOUD);
-  });
+/** Why an invite isn't opened where its vault is held as the owner's: a guest's sign-in would take that one's place. */
+function ownerWords(vault: string, invite: InviteView, accepted: boolean): string {
+  const who = invite.email || invite.name || "someone else", shell = inShell(), here = shell ? "device" : "browser";
+  if (accepted) return `The invite is accepted, but this ${here} is signed in as ${vault}'s owner, and opening it here would replace that. Sign in as ${who} ${shell ? "on another device" : "in another browser"}.`;
+  return `This ${here} is signed in as ${vault}'s owner. ${shell ? `Accept the invite as ${who} on another device` : `Open the invite in a private window or another browser to try it as ${who}`}.`;
 }
 type Held = InviteView & { hub: string; code: string };
+
+/** The Parachute an invite's vault is opened through (sharing.ts signInHubFor), once this page's own is read. */
+const hubOf = async (invite: Held) => signInHubFor(invite.hub, (await readHosted().catch(() => null))?.hub ?? null, window.location.origin);
 
 /** The invite in this page's own address (`/invite#<code>`, the link Parachute Cloud mails), else null. */
 function fromAddress(): { hub: string; code: string } | null {
@@ -106,11 +103,7 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
-      const hostedHub = (await readHosted().catch(() => null))?.hub ?? null;
-      if (ownsInviteVault(invite.hub, invite.vault, hostedHub, window.location.origin)) {
-        setError(`This browser is signed in as ${invite.vault}'s owner. Open the invite in a private window or another browser to try it as ${invite.email ?? invite.name}.`);
-        return;
-      }
+      if (await ownedAt(await hubOf(invite), invite.vault)) { setError(ownerWords(invite.vault, invite, false)); return; }
       const { email } = await joinInvite(invite.hub, invite.code);
       setMailed(email);
       writeMailed(invite.code, email);
@@ -122,16 +115,11 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
-      const hostedHub = (await readHosted().catch(() => null))?.hub ?? null;
-      if (!accepted && ownsInviteVault(invite.hub, invite.vault, hostedHub, window.location.origin)) {
-        setBusy(false);
-        setError(`This browser is signed in as ${invite.vault}'s owner. Open the invite in a private window or another browser to try it as ${invite.email ?? invite.name}.`);
-        return;
-      }
+      const hub = await hubOf(invite);
+      if (!accepted && await ownedAt(hub, invite.vault)) { setBusy(false); setError(ownerWords(invite.vault, invite, false)); return; }
       // accepted on the invite's own origin, where Cloud keeps a person's sign-in (my., or staging's one origin); the
       // vault is then opened through the Parachute that origin names (cloud.'s descriptor), whose sign-in finds them
       const r = accepted ? null : await acceptWithCode(invite.hub, invite.code, signin.replace(/\s+/g, ""));
-      const hub = signInHubFor(invite.hub, hostedHub, window.location.origin);
       // (what the accept gave is the invite from here on: a sign-in that fails is tried again for that vault and level)
       const got: Held = r ? { ...invite, vault: r.vault ?? invite.vault, can: r.can ?? invite.can } : invite;
       if (r) { setAccepted(true); setInvite(got); writeMailed(invite.code, null); }
@@ -139,17 +127,12 @@ export default function AcceptInvite() {
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
       // (the name becomes the sign-in's scope: only a vault's name goes there)
       if (!isVaultName(got.vault)) throw new Error("That invite names its vault in a way Parachute can't open. Ask for a new one.");
-      // the vault the accept named, on every try: a guest's sign-in would take the place of the owner's here
-      if (ownsInviteVault(invite.hub, got.vault, hostedHub, window.location.origin)) {
-        setBusy(false);
-        setError(`The invite is accepted, but this browser is signed in as ${got.vault}'s owner, and opening it here would replace that. Sign in as ${invite.email ?? invite.name} in another browser.`);
-        return;
-      }
       const next = await startShared(hub, got.vault, inviteLevel(got.can));
       await goTo(next.go);
     } catch (x) {
       setBusy(false);
       const r = x as { code?: string; message?: string };
+      if (x instanceof OwnedHere) { setError(ownerWords(x.vault, invite, true)); return; }
       setError(r?.code === "bad_code" ? "That code didn't work. Check the newest mail, or ask for a new code." : signInWords(x));
     }
   }
@@ -160,6 +143,7 @@ export default function AcceptInvite() {
     try {
       let targetVault = invite.vault;
       if (!accepted) {
+        if (await ownedAt(invite.hub, invite.vault)) { setBusy(false); setError(ownerWords(invite.vault, invite, false)); return; }
         const done = await acceptWithKey(invite.hub, invite.code);
         if (!done) { setBusy(false); setError("Accepting is signed with your key: open Parachute on your phone or Mac and accept it there."); return; }
         targetVault = isVaultName(done.vault) ? done.vault : invite.vault;
@@ -174,6 +158,7 @@ export default function AcceptInvite() {
     } catch (x) {
       setBusy(false);
       const r = x as { code?: string; message?: string };
+      if (x instanceof OwnedHere) { setError(ownerWords(x.vault, invite, true)); return; }
       if (!accepted && r?.code === "no_invite" && unsure) {
         // most likely the first try went through and only its answer was lost: go on to the sign-in, which will tell
         setAccepted(true);

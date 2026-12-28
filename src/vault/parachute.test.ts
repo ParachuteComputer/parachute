@@ -1,5 +1,6 @@
 import { describe as group, expect, it } from "vitest";
-import { saveVault } from "./store";
+import { forgetHosted, readHosted, servedBy } from "./hosted";
+import { listVaults, savedOn, saveVault } from "./store";
 import { limitedFetch } from "./limited";
 import { canCreate, canList, CLOUD, createWithToken, describe, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
 import { MAX_VAULTS } from "./address";
@@ -120,8 +121,8 @@ group("describe", () => {
       const seen: string[] = [];
       const issuerSays = (bound: string[]) => (async (input: RequestInfo | URL) => { seen.push(String(input));
         return new Response(JSON.stringify(desc({ bound_origins: bound, account_mcp_endpoint: `${PUBLIC}/account/mcp`, vault_url_template: `${PUBLIC}/vault/{name}` })), { status: 200 }); }) as unknown as typeof fetch;
-      // nothing confirmed on this device: the issuer's word alone names no public name, and its addresses there aren't taken
-      expect(await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).toMatchObject({ hub: ISSUER, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}` });
+      // nothing confirmed on this device: the issuer's word alone names no public name, but its own vaults may be there
+      expect(await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).toMatchObject({ hub: ISSUER, accountMcp: `${PUBLIC}/account/mcp`, vaultTemplate: `${PUBLIC}/vault/{name}` });
       expect((await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).publicOrigin).toBeUndefined();
       saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC });
       try {
@@ -132,6 +133,48 @@ group("describe", () => {
         // the issuer no longer lists it: gone
         expect((await describe(ISSUER, issuerSays([ISSUER]))).publicOrigin).toBeUndefined();
       } finally { localStorage.clear(); }
+    });
+    it("a door's tokens go to its issuer or an origin it lists now, whoever serves this page; a name it no longer lists is dropped from every vault kept there (Codex r2 N2)", async () => {
+      const says = (bound: unknown, at = PUBLIC) => (async () => Response.json(desc({ bound_origins: bound, account_mcp_endpoint: `${at}/account/mcp`, mcp_endpoint: `${at}/mcp`, vault_url_template: `${at}/vault/{name}` }))) as unknown as typeof fetch;
+      const at = (v: string, url: string, issuer = ISSUER) => saveVault({ issuer, vault: v, tokenEndpoint: `${issuer}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC, url });
+      const kept = () => Object.fromEntries(listVaults().map((v) => [v.vault, [v.publicOrigin, v.url]]));
+      await readHosted((async () => Response.json({ issuer: ISSUER, door: "personal" }, { headers: { "content-type": "application/json" } })) as unknown as typeof fetch);
+      expect(servedBy(ISSUER)).toBe(true);
+      try {
+        at("home", `${PUBLIC}/vault/home`); at("work", "https://older.example/vault/work");
+        // still listed: taken, and what is kept on it stays; an address on no listed origin goes
+        expect(await describe(ISSUER, says([ISSUER, PUBLIC]))).toMatchObject({ publicOrigin: PUBLIC, accountMcp: `${PUBLIC}/account/mcp`, mcp: `${PUBLIC}/mcp`, vaultTemplate: `${PUBLIC}/vault/{name}` });
+        expect(kept()).toEqual({ home: [PUBLIC, `${PUBLIC}/vault/home`], work: [PUBLIC, `${PUBLIC}/vault/work`] });
+        // withdrawn, though the descriptor still advertises it: nothing goes there again
+        for (const bound of [[ISSUER], undefined, "x", [ISSUER, `${PUBLIC}/`], [ISSUER, "http://notes.me.example"]]) {
+          at("home", `${PUBLIC}/vault/home`); at("work", `${PUBLIC}/vault/work`);
+          const p = await describe(ISSUER, says(bound));
+          expect(p).toMatchObject({ accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}` });
+          expect([p.publicOrigin, p.mcp]).toEqual([undefined, undefined]);
+          expect(kept()).toEqual({ home: [undefined, undefined], work: [undefined, undefined] });
+        }
+        // a moment with no descriptor: the vaults are asked on the issuer, and are back where the door says after it
+        await describe(ISSUER, says([ISSUER, PUBLIC]));
+        expect(kept().home).toEqual([undefined, `${PUBLIC}/vault/home`]);
+        const none = (async () => new Response("no", { status: 404 })) as unknown as typeof fetch;
+        // (its second host, asked as a hub of its own, says nothing of this door's vaults)
+        await describe(PUBLIC, none);
+        expect(kept().home).toEqual([undefined, `${PUBLIC}/vault/home`]);
+        await describe(ISSUER, none);
+        expect(kept().home).toEqual([undefined, undefined]);
+        await describe(ISSUER, says([ISSUER, PUBLIC]));
+        expect(kept().home).toEqual([undefined, `${PUBLIC}/vault/home`]);
+        // the name is another door's now: the first one's vaults leave it, and it names the second alone
+        const NEXT = "https://id.next.example", next = (async () => Response.json(desc({ issuer: NEXT, bound_origins: [NEXT, PUBLIC] }))) as unknown as typeof fetch;
+        at("home", `${PUBLIC}/vault/home`); at("team", `${PUBLIC}/vault/team`, NEXT);
+        expect(savedOn(PUBLIC).map((v) => v.vault).sort()).toEqual(["home", "team", "work"]);
+        expect((await describe(PUBLIC, next)).issuer).toBe(NEXT);
+        expect(kept()).toMatchObject({ home: [undefined, undefined], team: [PUBLIC, `${PUBLIC}/vault/team`] });
+        expect(savedOn(PUBLIC).map((v) => v.vault)).toEqual(["team"]);
+        // and an older hub with no descriptor there now is its own, never another door's name
+        expect((await describe(PUBLIC, none)).undescribed).toBe(true);
+        expect(savedOn(PUBLIC)).toEqual([]);
+      } finally { localStorage.clear(); forgetHosted(); }
     });
     it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {
       const notListed = [

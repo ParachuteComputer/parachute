@@ -9,7 +9,7 @@
 // Vaults this device held before this existed: the one that was its home (the person's choice, else the first added)
 // is mine; the others are someone else's until the person answers Settings' "Are these yours?".
 import { useSyncExternalStore } from "react";
-import { originOf, listVaults, subscribeVaults, touchVaults, type VaultRecord } from "./store";
+import { originOf, listVaults, savedOn, subscribeVaults, touchVaults, type VaultRecord } from "./store";
 import { registerVaultForgetter } from "./forget";
 
 export type Whose = "mine" | "theirs" | "trusted";
@@ -72,6 +72,8 @@ function write(stored: Stored, s: StorageLike | null = storage()) {
 /** Whose this vault is. A vault no one said anything about is someone else's. */
 export const whoseOf = (r: Pick<VaultRecord, "issuer" | "vault">): Whose => read().whose[whoseKey(r)] ?? "theirs";
 export const isMine = (r: Pick<VaultRecord, "issuer" | "vault">) => whoseOf(r) === "mine";
+/** Is a vault of this name kept here as the person's own, on the door that goes by `address` (store.ts savedOn)? */
+export const ownsHere = (address: string, vault: string): boolean => savedOn(address).some((v) => v.vault === vault && isMine(v));
 /** What the person said about this vault, if anything (a vault never answered for counts as someone else's). */
 export const whoseSaid = (r: Pick<VaultRecord, "issuer" | "vault">): Whose | null => {
   const s = read(), k = whoseKey(r);

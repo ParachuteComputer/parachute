@@ -259,6 +259,9 @@ export function removeVault(key: string) {
 
 /** A vault's API root. */
 export const vaultUrlOf = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => r.url ?? `${r.issuer}/vault/${encodeURIComponent(r.vault)}`;
+/** The same, as kept now: for a request with a token, by a caller that may hold an older record (its door may have
+ *  withdrawn that address since: parachute.ts dropWithdrawn). */
+export const vaultUrlNow = (r: VaultRecord) => vaultUrlOf(listVaults().find((v) => v.key === r.key && v.issuer === r.issuer && v.vault === r.vault) ?? r);
 /** A vault's own connector address (`<vault>/mcp`): an AI connected here reaches this vault only. The address an AI
  *  gets first is the hub's one address, `<hub>/mcp` (parachute.ts `oneAddress`, T-476); this is the narrow choice. */
 export const connectorAddress = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => `${vaultUrlOf(r).replace(/\/$/, "")}/mcp`;
@@ -277,6 +280,22 @@ export function subscribeVaults(cb: () => void): () => void {
 
 /** A hub's origin, from its issuer (or any address on it); the text itself when it can't be read. */
 export const originOf = (issuer: string) => { try { return new URL(issuer).origin; } catch { return issuer; } };
+
+/** Parachute Cloud: the hub people sign in to, and the other name it serves its app, its invites and its vaults on. */
+export const CLOUD = "https://cloud.parachute.computer";
+const CLOUD_FRONT = "https://my.parachute.computer";
+
+/** Which saved door is this? Every vault kept here on the door that goes by `address`: its issuer, or a public name a
+ *  sign-in confirmed as its own (`publicOrigin`; Cloud's is known). The one match for whose or which sign-in a vault's
+ *  is. Records say only what a sign-in here learned, so an address a hub or an invite gives is described first
+ *  (parachute.ts describe), and its issuer asked for. */
+export function savedOn(address: string): VaultRecord[] {
+  const at = originOf(address), list = listVaults();
+  const doors = new Set(list.filter((v) => v.publicOrigin === at).map((v) => originOf(v.issuer)).concat(at === CLOUD_FRONT ? [at, CLOUD] : [at]));
+  return list.filter((v) => doors.has(originOf(v.issuer)));
+}
+/** The vault of that name kept here on that door, if any. */
+export const savedVault = (address: string, vault: string): VaultRecord | undefined => savedOn(address).find((v) => v.vault === vault);
 
 /** The host of a hub's address, for showing; the address itself when it can't be read. */
 export function hostOf(issuer: string): string { try { return new URL(issuer).host; } catch { return issuer; } }

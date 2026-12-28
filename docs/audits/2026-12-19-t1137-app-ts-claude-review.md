@@ -54,10 +54,32 @@ Two fresh Claude reviews of these fixes, one of them reading the five files Code
 a tab or line break let `{name}` back into the host; `{NAME}` was taken as a placeholder; the redirect message was wrong
 for a redirect on one host; and a second try after an accept skipped the owner check, so a guest's
 sign-in could replace the owner's. For a mailed code the accepted vault is
-now checked on every try. Not covered: the key's accept, as on `next`, and an invite by a personal door's public name
-(such a door mails no codes). Kept as asked: a
+now checked on every try. Kept as asked: a
 redirect is refused even within one host, and a door that puts each vault on its own host falls back to
 `<issuer>/vault/{name}`.
+
+### Codex's second round (2026-12-28), two findings, fixed as classes
+
+1. **The owner check missed a door's public name**, so a guest's sign-in could replace the owner's. One function now
+   answers "which saved door is this?": `store.ts savedOn`, by the issuer and every confirmed public name. The invite
+   page, `startShared`, the key's sign-in to an invited vault, `keep` and the rest of `signInFlow.ts` match through it.
+   Before an invite is accepted the door is asked for its issuer (`ownedAt`), so an owner who signed in by the issuer
+   alone is found too. The key's accept is now covered. A guest's sign-in never picks a vault held here as its owner's,
+   and `finishStep` refuses once more before anything is saved (`OwnedHere`), whatever led there: a fresh Claude review
+   found that an invited vault missing from the listing let another one, the owner's, open in its place.
+2. **A withdrawn public name could keep getting tokens** on the page its own door serves. One rule now says where tokens
+   go (`parachute.ts mayHold`): the issuer, or an origin in `bound_origins` now. Every read of a descriptor drops what
+   it no longer lists from the vaults kept here (`dropWithdrawn`); the copy of that cleanup in `keep` is gone. A door that
+   answers none (404) lists nothing; until this round a 404 changed nothing. Its vaults are asked on the issuer until it
+   answers again, and then go back where it says. A name that moves to another door leaves the
+   first one's vaults. The same review found two more ways back, both closed: a sign-in begun before the name was
+   withdrawn (the descriptor is read again as it ends), and an open applet's client made for the old address
+   (`client.ts` sends nothing from it, live queries and uploads go to the new one, and `store.ts vaultUrlNow` is where a download or a rules change asks). Between reads of the descriptor, an address stays as last read.
+
+What follows from the rule: an origin the issuer lists is taken for its vaults without a sign-in by that name (it is the
+issuer's own token). `services/hubs.ts` counts it as the hub's, so no applet reaches it as a service. Hosted Cloud and its
+staging send no `bound_origins`; their hosts are written in the app. Staging needs that because its sign-in host answers
+503 for vaults (read in Cloud's code and staging's live descriptor, 2026-12-28).
 
 ## The contract, item by item
 
@@ -155,7 +177,7 @@ personal-door tests (the host expectation changed per item 8).
    read, counted a 404 as an outage, and tried only one candidate (all removed by the stored-name design in item 4);
    sibling records kept a stale name; a missing invite `name` refused the invite; PickVaults used another host than
    the lists; the link-invite line duplicated the `can` wording. Fixed in the next commit. Not changed:
-   `ownsInviteVault` doesn't match `publicOrigin`, because it guards only Cloud's mailed-invite path and personal
+   (superseded by Codex's second round, above) `ownsInviteVault` doesn't match `publicOrigin`, because it guards only Cloud's mailed-invite path and personal
    doors send no mail.
 4. A fresh Claude `/code-review high` on `701935c0...e09cae1b` found 5. Fixed in the last commit: a sign-in now also
    writes the door's kind onto every vault kept there, so 0.9.1 records saying "cloud" heal together; and an issuer
@@ -163,7 +185,7 @@ personal-door tests (the host expectation changed per item 8).
    outage). Left, with reasons: (a) a personal door serving the web build gets the usual first screen with its
    address filled in, not Cloud's one-button start or `/?add=` links (HOSTING.md's rule for any non-Cloud door; under
    0.9.1 it said "cloud" and got Cloud's): a product decision, under open; (b) a public name the issuer stops listing
-   stays in `knownHubs()` until the next sign-in to that door, which errs toward blocking applets; (c) records on one
+   stays in `knownHubs()` until its descriptor is next read, which errs toward blocking applets; (c) records on one
    issuer with different public names are read in storage order. Every sign-in makes them one, so only a build
    older than this one could leave them different.
 5. Before reporting: the split path compared the issuer after `new URL(...).origin` had cut it, so an `issuer` with a
@@ -234,8 +256,8 @@ personal-door tests (the host expectation changed per item 8).
 ## Backwards compatibility
 
 - **Hosted Cloud** (`cloud.parachute.computer`, `my.parachute.computer`): it sends no `bound_origins`, so `describe`
-  behaves as before, with no extra request. A personal door read by its issuer makes no extra request either; only a
-  sign-in typed by the public name asks the issuer a second time. Typing `my.` still gets the same refusal after one
+  behaves as before, but a redirected descriptor is refused, and each sign-in step reads the descriptor once more as it
+  ends (Codex's second round, above). Only a sign-in typed by the public name asks the issuer as well. Typing `my.` still gets the same refusal after one
   fetch (tested). Everything hosted-only still asks `door === "cloud"`.
 - **Boxes** (`door` absent or unknown, e.g. `"hub"`): `parseDoor` gives `undefined` and they read as before.
 - **0.9.1 records from a personal door** say `door: "cloud"`. They act as Cloud (as in 0.9.1) until a sign-in
@@ -245,8 +267,8 @@ personal-door tests (the host expectation changed per item 8).
   cleared and the invite's own vault and level are used), and an answer with no level takes the invite's (one the
   app doesn't know is read). Nobody checked what Cloud's `/account/invites/accept` answers on success; if it always names the vault,
   nothing changes there (open question below).
-- **A hub that answers no descriptor (404)** keeps what this device already kept of its door and public name, and a
-  vault new here takes them only when every vault kept there agrees (`signInFlow.ts keep`). This is the App's own
+- **A hub that answers no descriptor (404)** keeps what this device already kept of its door, and a vault new here takes
+  that only when the vaults kept there agree (`signInFlow.ts keep`). Its public name goes. This is the App's own
   rule, not the contract's: the contract says nothing about a door that stops describing itself.
 - **0.9.1 shells** (no Rust change): TS only ever passes the canonical issuer to `key_sign_in`, `hub_vaults`,
   `hub_home_records` and `hub_sharing_tool`, so `signed-in-hubs.json` and `forget_hub` stay consistent. The one
@@ -275,8 +297,8 @@ personal-door tests (the host expectation changed per item 8).
 - `npx vitest run`: totals in the run report.
 - A real run over HTTP: two loopback servers standing in for a public name and an issuer, with the real `describe()`
   and Node's `fetch`. The public name resolves to the issuer, and the issuer read alone makes one request. Refused: a
-  redirect to the public name, an unlisted name, and an issuer that answers 404. A public name that never answers
-  holds a sign-in typed by it for 4 s at most.
+  redirect to the public name, an unlisted name, and an issuer that answers 404. An issuer that never answers
+  holds a sign-in typed by the public name for 4 s at most.
 - `cargo test --lib --offline -- door:: forget::`: 16 passed (Rust untouched), run before the TS-only commits of
   rounds 9–13 and not rerun (no Rust changed since).
 - Red-proof: each fix above was reverted once, its test went red, and the fix was restored. Exceptions, with no
@@ -294,7 +316,7 @@ personal-door tests (the host expectation changed per item 8).
 
 - **Decision:** when a personal door serves the web build on its own domain, should it get Cloud's one-button start
   and `/?add=` links (gate `App.tsx FirstRun`/`HostedLinks` on `runsCloudWorkers`), or the usual first screen with its
-  address filled in (now, per HOSTING.md)?
+  address filled in (per HOSTING.md, once it says `"personal"`; while doors say `"cloud"` they get Cloud's start)?
 - Do a personal door's workers reserve the client name "Parachute" as Cloud's do? The App assumes yes, which is
   harmless if not.
 - Does a personal door answer `/account/vaults/<v>/listing` and the token-carrying `create-vault`? On 404 the App
@@ -305,7 +327,6 @@ personal-door tests (the host expectation changed per item 8).
   uses the invite's own vault and level when the answer names none (it can't tell a cut-off yes from a no, and the
   code is spent on a yes).
 - Where does a personal door put `vault_url_template` and `account_mcp_endpoint`? The App takes them on the issuer or
-  on a confirmed public name only. A third host (a separate vault worker) falls back to `<issuer>/vault/{name}`,
-  except when that door serves the page.
+  on an origin in `bound_origins`. A third host (a separate vault worker) falls back to `<issuer>/vault/{name}`.
 - Signing in by the issuer's address never learns the public name (no second request by design). Its endpoints on
-  that name then fall back to the issuer's, and `knownHubs()` doesn't list the name until a sign-in by it.
+  that name are taken all the same, as the issuer lists it, and `knownHubs()` then holds the vault's own address.

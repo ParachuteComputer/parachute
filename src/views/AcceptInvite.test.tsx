@@ -350,9 +350,9 @@ describe("an invite says only what is so of where it comes from and what it give
     // held here as its owner's by then: a guest's sign-in never takes that one's place
     await waitFor(() => expect(screen.getByRole("button", { name: "Open team-2" })).toBeTruthy());
     setWhose(saveVault({ issuer: hub, vault: "team-2", tokenEndpoint: `${hub}/t`, clientId: "c", accessToken: "t", scope: "", addedAt: "" }), "mine");
+    signIn.mockRestore();
     fireEvent.click(screen.getByRole("button", { name: "Open team-2" }));
-    await screen.findByText(/signed in as team-2's owner/);
-    expect(signIn).toHaveBeenCalledTimes(2);
+    await screen.findByText(/accepted, but this browser is signed in as team-2's owner/);
   });
 
   it("the same with the key: the second try signs in to the vault the accept named", async () => {
@@ -365,5 +365,82 @@ describe("an invite says only what is so of where it comes from and what it give
     await waitFor(() => expect(signIn).toHaveBeenCalledTimes(2));
     expect(signIn.mock.calls.map((c) => c[3])).toEqual(["team-2", "team-2"]);
     expect(accept).toHaveBeenCalledTimes(1);
+  });
+
+  describe("an owner's sign-in is never replaced by a guest's, whichever of the door's names the invite has (Codex r2 N1)", () => {
+    const ISSUER = "https://id.me.example", PUBLIC = "https://notes.me.example";
+    const own = (vault: string, over: Record<string, unknown> = {}) => setWhose(saveVault({ issuer: ISSUER, vault, tokenEndpoint: `${ISSUER}/t`, clientId: "c", accessToken: "owner", scope: "", addedAt: "", ...over }), "mine");
+    /** Both names answer the door's descriptor; what is asked of the invite is noted. */
+    function door(asked: string[], accepts = "team") {
+      const look = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === `${PUBLIC}/.well-known/parachute-account` || url === `${ISSUER}/.well-known/parachute-account`) return Response.json({ issuer: ISSUER, door: "cloud", bound_origins: [ISSUER, PUBLIC] });
+        if (/\/invites\/(join|accept)$/.test(url)) { asked.push(url); return Response.json(url.endsWith("join") ? { email: "bob@example.com" } : { vault: accepts, can: "write", signed_in: true }); }
+        return look(input, init);
+      }));
+    }
+    const says = async (words: RegExp) => { await screen.findByText(words); expect(JSON.parse(localStorage.getItem("parachute.vaults.v1")!).map((v: { accessToken: string }) => v.accessToken)).toEqual(["owner"]); };
+
+    it("by email: before Join, whether or not a sign-in here confirmed the public name", async () => {
+      for (const over of [{ publicOrigin: PUBLIC }, {}]) {
+        const asked: string[] = [];
+        own("team", over);
+        await paste(PUBLIC, { join: "email", email: "bob@example.com" });
+        door(asked);
+        fireEvent.click(screen.getByRole("button", { name: "Join as bob@example.com" }));
+        await says(/signed in as team's owner/);
+        expect(asked).toEqual([]);
+        cleanup(); localStorage.clear(); sessionStorage.clear(); forgetWhoseCache();
+      }
+    });
+
+    it("by email: the vault the accept named, on the first try and the next", async () => {
+      own("team-2");
+      const goTo = vi.spyOn(hubPage, "goTo").mockResolvedValue();
+      await paste(PUBLIC, { join: "email", email: "bob@example.com" });
+      const asked: string[] = [];
+      door(asked, "team-2");
+      fireEvent.click(screen.getByRole("button", { name: "Join as bob@example.com" }));
+      fireEvent.change(await screen.findByLabelText(/The code .* mailed to/), { target: { value: "123456" } });
+      fireEvent.click(screen.getByRole("button", { name: "Open team" }));
+      await says(/accepted, but this browser is signed in as team-2's owner/);
+      fireEvent.click(screen.getByRole("button", { name: "Open team-2" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Open team-2" })).toHaveProperty("disabled", false));
+      await says(/accepted, but this browser is signed in as team-2's owner/);
+      expect(asked.filter((u) => u.endsWith("accept"))).toHaveLength(1);
+      expect(goTo).not.toHaveBeenCalled();
+    });
+
+    it("with the key: before the accept, and after one that names another vault", async () => {
+      own("team");
+      const accept = vi.spyOn(sharing, "acceptWithKey").mockResolvedValue({ vault: "team", from: "Alice", name: "Bob", can: "read only", expires_at: "" });
+      const goTo = vi.spyOn(hubPage, "goTo").mockResolvedValue();
+      await paste(PUBLIC, { can: "read" });
+      door([]);
+      fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+      await says(/signed in as team's owner/);
+      expect(accept).not.toHaveBeenCalled();
+      cleanup();
+      await paste(PUBLIC, { can: "read", vault: "other" });
+      door([]);
+      fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+      await says(/accepted, but .* signed in as team's owner/);
+      expect(accept).toHaveBeenCalledTimes(1);
+      expect(goTo).not.toHaveBeenCalled();
+    });
+
+    it("someone who holds that vault as a guest, or owns one of its name elsewhere, still joins", async () => {
+      saveVault({ issuer: ISSUER, vault: "team", tokenEndpoint: `${ISSUER}/t`, clientId: "c", accessToken: "guest", scope: "", addedAt: "", publicOrigin: PUBLIC });
+      // (its public name here is an old one: the door that answers there now is another)
+      own("team", { issuer: "https://box.example", publicOrigin: PUBLIC });
+      setWhose({ issuer: ISSUER, vault: "team" }, "theirs");
+      const asked: string[] = [];
+      await paste(PUBLIC, { join: "email", email: "bob@example.com" });
+      door(asked);
+      fireEvent.click(screen.getByRole("button", { name: "Join as bob@example.com" }));
+      await screen.findByLabelText(/The code .* mailed to/);
+      expect(asked).toHaveLength(1);
+    });
   });
 });

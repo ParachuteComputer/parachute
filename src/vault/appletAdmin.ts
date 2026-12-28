@@ -2,7 +2,7 @@
 // (shell/makeMine.ts) and Add to home (applet/addToHome.ts).
 import { VaultClient } from "@openparachute/surface-client";
 import { recordsFetch } from "./records";
-import { vaultUrlOf, type VaultRecord } from "./store";
+import { vaultUrlNow, type VaultRecord } from "./store";
 
 /** Does this vault error say an applet takes admin (`applet_needs_admin`, core #317)? The client carries the hub's
  *  error_type, and names it in its message too. */
@@ -14,4 +14,4 @@ export function isAppletNeedsAdmin(err: unknown): boolean {
 
 /** One-shot client using a held temporary managing token (never refreshes or overwrites the vault's everyday token). */
 export const adminClientFor = (rec: VaultRecord, accessToken: string) =>
-  new VaultClient({ vaultUrl: vaultUrlOf(rec), accessToken, fetchImpl: recordsFetch() });
+  new VaultClient({ vaultUrl: vaultUrlNow(rec), accessToken, fetchImpl: recordsFetch() });

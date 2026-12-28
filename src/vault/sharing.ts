@@ -8,7 +8,7 @@ import { nativeNow, type InviteView } from "../services/native";
 import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
 import { endedSaying } from "./failure";
 import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
-import { findVault, originOf, runsCloudWorkers, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, originOf, runsCloudWorkers, vaultUrlNow, type VaultRecord } from "./store";
 import { isVaultName } from "./address";
 import { onCloud } from "./onCloud";
 import { inShell } from "./oauth";
@@ -282,7 +282,7 @@ export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy
   const f = withCurrentToken(rec.key, fetch);
   // (no time limit on the export itself: Cloud builds the whole file before it answers, so a large vault takes long
   // to begin. A fetch that throws is the network's or the engine's own words: said plainly here.)
-  const ask = (token: string) => f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
+  const ask = (token: string) => f(`${vaultUrlNow(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
     .catch(() => { throw new Error(`Couldn't reach ${rec.vault}. Check your connection and try again.`); });
   const res = await exported(rec, what, ask, (r) => { void r.body?.cancel().catch(() => {}); });
   return res.blob();
@@ -296,8 +296,7 @@ export const exportName = (vault: string, now = new Date()) => `${vault}-export-
  *  how far it is; nothing of it is held here. In a browser, the browser reads it and saves it. */
 export async function downloadVault(rec: VaultRecord, what: "copy" | "download", name: string, onProgress?: (p: Progress) => void): Promise<string> {
   if (!inShell()) return saveBlobOut(name, await copyOf(rec, what));
-  const url = `${vaultUrlOf(rec)}/api/export`;
-  const ask = (token: string) => downloadOut(url, token, name, onProgress)
+  const ask = (token: string) => downloadOut(`${vaultUrlNow(rec)}/api/export`, token, name, onProgress)
     .then((r) => ("saved" in r ? { status: 200, saved: r.saved } : { status: r.status, saved: "" }))
     // the app's own side says what went wrong in words (its file can't be written, the connection broke off)
     .catch((e: unknown) => { throw e instanceof Error ? e : new Error(typeof e === "string" && e ? e : `${name} couldn't be saved.`); });
