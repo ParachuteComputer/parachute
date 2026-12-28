@@ -13,7 +13,7 @@ import { CLOUD, describe, everyVault, listedFrom } from "./parachute";
 import { readHosted } from "./hosted";
 import { isVaultName, MAX_VAULTS } from "./address";
 import type { ElsewhereRow, SharedRow } from "./parachute";
-import { findVault, listVaults, originOf } from "./store";
+import { findVault, listVaults, originOf, runsCloudWorkers } from "./store";
 import { withCurrentToken } from "./client";
 import { isMine, whoseSaid } from "./whose";
 import { keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
@@ -175,7 +175,7 @@ const KEY_GONE: readonly Refusal["code"][] = ["no_key", "unknown_key"];
  *  hub isn't Cloud, no vault there is held, or the door has no such listing (an older one: 404/405). */
 async function listedOnCloud(hub: string): Promise<string[] | null> {
   const h = originOf(hub);
-  const here = listVaults().filter((v) => originOf(v.issuer) === h && v.door === "cloud");
+  const here = listVaults().filter((v) => originOf(v.issuer) === h && runsCloudWorkers(v.door));
   const rec = here.find((v) => isMine(v)) ?? here[0];
   if (!rec) return null;
   const f = withCurrentToken(rec.key, fetch);

@@ -18,6 +18,7 @@ import { isLoopback } from "./address";
 import { canList, levelIn, LIST_SCOPE, scopeFor, type Level, type Parachute } from "./parachute";
 import { servedBy } from "./hosted";
 import { registerVaultForgetter } from "./forget";
+import { runsCloudWorkers } from "./store";
 
 export const CLIENT_NAME = "Parachute";
 /** Parachute Cloud refuses a name like "Parachute" from an app whose return address isn't one of Cloud's own (its guard
@@ -223,8 +224,10 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   const reserved = !!parachute.appClientId && redirect === SHELL_RETURN && iss && !reservedRefused(parachute.issuer);
   // on Parachute Cloud the app registers under another name (cloudClientName), except where Cloud itself serves this
   // page (vault/hosted.ts): the return address is then one of Cloud's own, which may keep the name Parachute
-  const own = parachute.door === "cloud" && !inShell() && servedBy(parachute.issuer);
-  let as = parachute.door === "cloud" ? (own ? cloudOwnName() : cloudClientName()) : undefined;
+  // (a personal door runs Cloud's workers, which keep the name the same way: store.ts runsCloudWorkers)
+  const cloudy = runsCloudWorkers(parachute.door);
+  const own = cloudy && !inShell() && servedBy(parachute.issuer);
+  let as = cloudy ? (own ? cloudOwnName() : cloudClientName()) : undefined;
   // (a registration kept under the other name, from a Cloud that refused this one, is used as it is)
   let clientId = reserved ? parachute.appClientId! : cachedClient(parachute.issuer, redirect, as) ?? (own ? cachedClient(parachute.issuer, redirect, cloudClientName()) : null);
   if (!clientId) {

@@ -11,7 +11,20 @@
 //              them in the record, tried again at the next start: nobody is signed out for it
 //   gone       a record whose tokens the key store no longer has keeps its place with an empty `accessToken`: only
 //              signing in again helps
+import { exactOrigin } from "./address";
 import { registerVaultForgetter } from "./forget";
+
+/** What a hub's descriptor says it is (its `door`): "cloud", hosted Parachute Cloud (cloud.parachute.computer and its
+ *  staging); "personal", someone's own Parachute on their own Cloudflare (parachute-cloud deploy/personal, which runs
+ *  Cloud's workers for one person, T-1137); anything else, or none, a box (core). */
+export type DoorKind = "cloud" | "personal";
+export const parseDoor = (raw: unknown): DoorKind | undefined =>
+  raw === "cloud" || raw === "personal" ? raw : undefined;
+/** The door runs Parachute Cloud's workers (hosted Cloud, or a personal door): their client-name rule, account listing,
+ *  vault making and published pages hold there. What is hosted Cloud's alone (mail invites, the console, many people on
+ *  one origin, its name) asks `door === "cloud"`. A personal door still says "cloud" (parachute-cloud #560) until the released
+ *  apps know its own word, and reads as Cloud here until then, as in 0.9.1. */
+export const runsCloudWorkers = (door: DoorKind | undefined): boolean => door === "cloud" || door === "personal";
 
 export type VaultRecord = {
   key: string;
@@ -28,9 +41,12 @@ export type VaultRecord = {
   addedAt: string;
   /** the vault's API root, when it isn't `<issuer>/vault/<name>` (Parachute Cloud's vaults live on another host) */
   url?: string;
-  /** "cloud": the hub is a Parachute Cloud door (its descriptor's `door`): Cloud itself, or your own Parachute on your
-   *  own Cloudflare (parachute-cloud deploy/personal), which runs the same workers */
-  door?: "cloud";
+  /** what the hub's descriptor says it is (DoorKind); none: a box. A personal door's record says "cloud"
+   *  until a sign-in there finds it saying "personal" */
+  door?: DoorKind;
+  /** a personal door's public name (its `PUBLIC_DOMAIN`) when both names listed each other at the sign-in (parachute.ts
+   *  describe): no applet reaches it as a service (services/hubs.ts). The record stays keyed and named by `issuer`. */
+  publicOrigin?: string;
   /** the device's key store holds tokens for this record (maybe older ones, when the record has its own too) */
   inKeyStore?: boolean;
 };
@@ -48,6 +64,23 @@ function valid(r: unknown): r is VaultRecord {
   const v = r as Record<string, unknown>;
   return ["key", "issuer", "vault", "tokenEndpoint", "clientId"].every((k) => typeof v[k] === "string" && v[k]) && typeof v.scope === "string"
     && (v.accessToken ? typeof v.accessToken === "string" : onDevice());
+}
+
+/** A record as kept, with a `door` this build doesn't know dropped (read as a box) and a public name kept only when it
+ *  is an exact origin other than the record's own issuer. */
+function normalizeRecord(r: unknown): VaultRecord | null {
+  if (!valid(r)) return null;
+  const raw = r as VaultRecord & { door?: unknown; publicOrigin?: unknown };
+  const door = parseDoor(raw.door);
+  const publicOrigin = exactOrigin(raw.publicOrigin);
+  const publicOk = !!publicOrigin && publicOrigin !== originOf(raw.issuer);
+  if ((raw.door !== undefined && door === undefined) || (raw.publicOrigin !== undefined && !publicOk)) {
+    const next: VaultRecord = { ...r };
+    if (!door) delete next.door;
+    if (!publicOk) delete next.publicOrigin;
+    return next;
+  }
+  return r;
 }
 
 // ── The tokens in the device's key store (the app on a device only) ──
@@ -169,7 +202,7 @@ export function listVaults(s: StorageLike | null = storage()): VaultRecord[] {
   try { raw = s?.getItem(VAULTS_KEY) ?? null; } catch { raw = null; }
   if (cache && cache.raw === raw) return cache.list;
   let list: VaultRecord[] = [];
-  try { const v: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) list = v.filter(valid); } catch { list = []; }
+  try { const v: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) list = v.flatMap((x) => { const r = normalizeRecord(x); return r ? [r] : []; }); } catch { list = []; }
   if (onDevice()) list = list.map((r) => {
     if (!r.accessToken) return { ...r, accessToken: "", ...held.get(slotOf(r)) };
     plain.add(slotOf(r));
@@ -226,6 +259,24 @@ export function removeVault(key: string) {
 
 /** A vault's API root. */
 export const vaultUrlOf = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => r.url ?? `${r.issuer}/vault/${encodeURIComponent(r.vault)}`;
+/** That same vault as kept now (never another that took its key since), if it still is. */
+export const savedNow = (r: Pick<VaultRecord, "key" | "issuer" | "vault">): VaultRecord | undefined => listVaults().find((v) => v.key === r.key && v.issuer === r.issuer && v.vault === r.vault);
+/** Its API root as kept now: for a request with a token, by a caller that may hold an older record (its door may have
+ *  withdrawn that address since: parachute.ts dropWithdrawn). One signed out of has none: no token goes anywhere. */
+export function vaultUrlNow(r: VaultRecord): string {
+  const now = savedNow(r);
+  if (!now) throw new Error(`${r.vault} isn't on this device any more.`);
+  return vaultUrlOf(now);
+}
+/** Where a request with this vault's token goes, worked out as it is sent: `url`, an address of the vault as `was` had it,
+ *  at the address kept for it now; one of its hub's own (the issuer's) as it is; null anywhere else, where no token goes. */
+export function sendTo(was: VaultRecord, url: string): string | null {
+  const now = savedNow(was);
+  if (!now) return null;
+  const [from, to] = [vaultUrlOf(was), vaultUrlOf(now)].map((u) => u.replace(/\/+$/, ""));
+  if (url === from || /^[/?]/.test(url.startsWith(from) ? url.slice(from.length) : "")) return to + url.slice(from.length);
+  return [originOf(now.issuer), originOf(to)].includes(originOf(url)) ? url : null;
+}
 /** A vault's own connector address (`<vault>/mcp`): an AI connected here reaches this vault only. The address an AI
  *  gets first is the hub's one address, `<hub>/mcp` (parachute.ts `oneAddress`, T-476); this is the narrow choice. */
 export const connectorAddress = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => `${vaultUrlOf(r).replace(/\/$/, "")}/mcp`;
@@ -244,6 +295,22 @@ export function subscribeVaults(cb: () => void): () => void {
 
 /** A hub's origin, from its issuer (or any address on it); the text itself when it can't be read. */
 export const originOf = (issuer: string) => { try { return new URL(issuer).origin; } catch { return issuer; } };
+
+/** Parachute Cloud: the hub people sign in to, and the other name it serves its app, its invites and its vaults on. */
+export const CLOUD = "https://cloud.parachute.computer";
+const CLOUD_FRONT = "https://my.parachute.computer";
+
+/** Which saved door is this? Every vault kept here on the door that goes by `address`: its issuer, or a public name a
+ *  sign-in confirmed as its own (`publicOrigin`; Cloud's is known). The one match for whose or which sign-in a vault's
+ *  is. Records say only what a sign-in here learned, so an address a hub or an invite gives is described first
+ *  (parachute.ts describe), and its issuer asked for. */
+export function savedOn(address: string): VaultRecord[] {
+  const at = originOf(address), list = listVaults();
+  const doors = new Set(list.filter((v) => v.publicOrigin === at).map((v) => originOf(v.issuer)).concat(at === CLOUD_FRONT ? [at, CLOUD] : [at]));
+  return list.filter((v) => doors.has(originOf(v.issuer)));
+}
+/** The vault of that name kept here on that door, if any. */
+export const savedVault = (address: string, vault: string): VaultRecord | undefined => savedOn(address).find((v) => v.vault === vault);
 
 /** The host of a hub's address, for showing; the address itself when it can't be read. */
 export function hostOf(issuer: string): string { try { return new URL(issuer).host; } catch { return issuer; } }

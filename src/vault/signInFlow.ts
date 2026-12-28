@@ -6,14 +6,14 @@
 // Parachute, the sign-in's return, the launcher's Open, an applet's Allow, a change that needs write) call these.
 import { beginSignIn, completeSignIn, dropPending, inShell, revoke, type AllowAfter, type Pending, type Why } from "./oauth";
 import { endUnheld, holdManage } from "./manage";
-import { canCreate, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
+import { canCreate, CLOUD, createWithToken, describe, describeAgain, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, onIssuer, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
-import { findVault, keyFor, listVaults, originOf, saveVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, keyFor, listVaults, originOf, parseDoor, runsCloudWorkers, savedOn, savedVault, saveVault, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { doorOf, moveFolder, shellReq } from "./move";
 import { readHosted } from "./hosted";
 import { carriedOf } from "../applet/carried";
-import { setWhose, whoseOf, whoseSaid } from "./whose";
+import { isMine, ownsHere, setWhose, whoseOf, whoseSaid } from "./whose";
 import { homeRecordsWithKey, keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
 import { noteAdmin, noteEvery, noteListed, noteRan, undismissOn } from "./newVaults";
 import { onCloud } from "./onCloud";
@@ -24,6 +24,7 @@ import { grantExpiry } from "../applet/grant";
 import { chooseStart } from "../shell/start";
 import type { TokenResponse } from "@openparachute/surface-client";
 import { nativeNow } from "../services/native";
+import { accountOf } from "./outbox/hub";
 import { sayLine } from "./words";
 
 /** Before the hub's consent, what only the person can say: on a hub they run (it lists every vault on it), which vaults
@@ -68,7 +69,7 @@ function sayWhose(issuer: string, m: Marks) {
  *  write there, docs/design/PARACHUTE-SOURCE.md): read, or write when this device already holds write there (signing in
  *  again never takes away what something allowed needs). */
 function levelAt(parachute: Parachute, vault: string): Level {
-  const held = listVaults().find((v) => originOf(v.issuer) === originOf(parachute.issuer) && v.vault === vault);
+  const held = savedVault(parachute.issuer, vault);
   return held && levelIn(held.scope, held.vault) === "write" ? "write" : "read";
 }
 
@@ -83,7 +84,7 @@ const hubMain = (p: Parachute, whose: "mine" | "theirs", listed: Listed) =>
 const asksHome = (p: Parachute, whose: "mine" | "theirs", listed: Listed) => whose === "mine" && listed.vaults.length > 1 && !homeVault() && !hubMain(p, whose, listed);
 
 /** What a sign-in's listing said was shared with the person, to keep (vault/newVaults.ts); none from a hub that lists none. */
-const sharedOf = (p: Parachute, l: Listed) => (l.shared || l.elsewhere || p.door === "cloud"
+const sharedOf = (p: Parachute, l: Listed) => (l.shared || l.elsewhere || runsCloudWorkers(p.door)
   ? { shared: l.shared ?? [], elsewhere: l.elsewhere ?? [], front: new URL(p.accountMcp).origin } : undefined);
 
 /** After the listing: keep what it found, then the vault to read first (the home on a Parachute of the person's own,
@@ -96,6 +97,12 @@ function readFirst(
   targetVault?: string,
 ): { go: Promise<string> } | { pick: VaultPick } {
   noteListed(parachute.hub, listed.vaults, sharedOf(parachute, listed));
+  // an invite's sign-in never opens a vault held here as its owner in the place of the one asked for
+  if (whose === "theirs" && targetVault) {
+    const free = listed.vaults.filter((v) => !ownsHere(parachute.issuer, v));
+    if (!free.length) throw new Error(`This sign-in doesn't reach ${targetVault}. Ask for a new invite.`);
+    listed = { ...listed, vaults: free };
+  }
   // a new sign-in offers again the vaults waved away on this device
   undismissOn(parachute.hub);
   const at = (vault: string) => ({ issuer: parachute.issuer, vault });
@@ -123,14 +130,31 @@ function readFirst(
     go: (m, f) => open(f, home && (!askMine || m.includes(f)), marks(askMine ? m : null)) } };
 }
 
+/** A guest's sign-in was asked for a vault this device holds as its owner: it would take the place of the owner's. */
+export class OwnedHere extends Error {
+  /** `unsure`: one of the two sign-ins doesn't say whose it is */
+  constructor(readonly vault: string, unsure = false) { super(unsure ? `Parachute couldn't tell whether this is the same person who is signed in here as ${vault}'s owner, so nothing changed. If it's you, sign in again as yours. To use another sign-in here, sign out of ${vault} first.` : `This device is signed in as ${vault}'s owner, so nothing changed. To use another sign-in here, sign out of ${vault} first.`); }
+}
+/** Would a guest's sign-in to `vault` at `hub` take the place of its owner's here? Asked before an invite is accepted.
+ *  The hub is asked which door it is only when a vault of that name is the person's own on some door; when it doesn't
+ *  say, what is kept here answers, and the sign-in asks again and refuses (OwnedHere). */
+export async function ownedAt(hub: string, vault: string): Promise<boolean> {
+  if (!listVaults().some((v) => v.vault === vault && isMine(v))) return false;
+  // (read first: a door that describes itself no more drops the names kept of it)
+  const known = ownsHere(hub, vault);
+  const door = await describe(hub, fetchFor("theirs")).catch(() => null);
+  return !door || door.undescribed ? known : ownsHere(door.issuer, vault);
+}
+
 /** Start: read the hub, and with the key learn the person's vaults at once and open the hub's key door. When
  *  `targetVault` is given (e.g. after accepting an invite), open that vault directly instead of prompting or opening
  *  whichever vault sorts first. Throws a Refusal (key) or an Error (words for the person). */
 export async function startSignIn(hub: string, whose: "mine" | "theirs", withKey: boolean, targetVault?: string): Promise<{ go: string } | { pick: VaultPick }> {
   const f = fetchFor(whose);
-  // the Parachute serving this page, if one does, is read first: its word for where its vaults live is taken (hosted.ts)
+  // the Parachute serving this page, if one does, is read first: its sign-in is on its own pages (hosted.ts)
   await readHosted();
   const parachute = await describe(hub, f);
+  if (whose === "theirs" && targetVault && ownsHere(parachute.issuer, targetVault)) throw new OwnedHere(targetVault);
   // carried across a `list` OAuth round-trip in `pending.marks` (unused on `step: "list"`) so finishStep targets it
   const targetMarks: Marks | undefined = targetVault ? { listed: [targetVault], whose, mine: null } : undefined;
   if (!withKey) return { go: await beginSignIn({ parachute, step: "list", whose, how: "page", fresh: true, ...(targetMarks ? { marks: targetMarks } : {}) }, f) };
@@ -139,12 +163,15 @@ export async function startSignIn(hub: string, whose: "mine" | "theirs", withKey
   // the shell signs one `list-vaults` request with the key, to the hub's own account MCP; a hub that can't answer it
   // (an older one, or one whose account MCP is elsewhere) gets the listing sign-in instead, through the same key door
   const listed: Listed | null = await listWithKey(parachute);
-  if (listed) { noteEvery(hub, listed.all); noteAdmin(hub, listed.all); }
-  if (listed && !listed.vaults.length) throw { code: "no_vaults", message: "Your key is known there, but no vault is yours yet. Ask the owner to give you one." } satisfies Refusal;
+  // from here on the hub is the one the descriptor names: a personal door's public name (T-1137) is only how the person
+  // reached it, and the key door signs only for the origin the sign-in is on (door.rs next_path)
+  const at = parachute.hub;
+  if (listed) { noteEvery(at, listed.all); noteAdmin(at, listed.all); }
+  if (listed && !listed.vaults.length) throw { code: "no_vaults", message: ownWithNone(parachute, whose) ?? "Your key is known there, but no vault is yours yet. Ask the owner to give you one." } satisfies Refusal;
   const door = async (b: Parameters<typeof beginSignIn>[0]) => {
     const authorize = await beginSignIn(b, f);
     try {
-      return await keySignIn(hub, authorize);
+      return await keySignIn(at, authorize);
     } catch (r) {
       dropPending();
       throw r;
@@ -184,7 +211,7 @@ export async function startAdded(hub: string, address: string, then: "new" | "ta
   const parachute = await describe(hub, f);
   const vault = vaultNamed(parachute.vaultTemplate, address);
   if (!vault) return null;
-  const held = listVaults().find((v) => originOf(v.issuer) === originOf(parachute.issuer) && v.vault === vault);
+  const held = savedVault(parachute.issuer, vault);
   const at = (key: string) => `/vault?${new URLSearchParams({ vault: key, ...(then ? { show: then } : {}) })}`;
   if (held) return { open: at(held.key) };
   // the person came from that Parachute's own page for this vault: it is theirs, and the home when this device has none
@@ -200,6 +227,7 @@ export async function startShared(hub: string, vault: string, level: Level): Pro
   const f = fetchFor("theirs");
   await readHosted();
   const parachute = await describe(hub, f);
+  if (ownsHere(parachute.issuer, vault)) throw new OwnedHere(vault);
   return { go: await beginSignIn({ parachute, step: "open", vault, level, why: "signin", whose: "theirs", how: "page", fresh: true,
     back: vaultAt(parachute.issuer, vault), marks: { listed: [vault], whose: "theirs", mine: null } }, f) };
 }
@@ -264,7 +292,7 @@ export async function startNewVault(hub: string, name: string, line: string | nu
     if (made !== null) throw new Error(`Your Parachute's answer named another vault. Nothing was opened: if ${name} was made, it shows in Vault.`);
   }
   // a box's sign-in can list vaults, never make one: its own page does (and the vault shows here when the person is back)
-  if (parachute.door !== "cloud") throw new HubRefused("Make it on your Parachute's own page. It shows here when you're back.");
+  if (!runsCloudWorkers(parachute.door)) throw new HubRefused("Make it on your Parachute's own page. It shows here when you're back.");
   return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: opts?.back ?? "/vaults/new", make: { name, ...(line ? { line } : {}), ...(move ? { move } : {}), ...(opts?.share ? { share: true } : {}) } }, f);
 }
 
@@ -293,6 +321,8 @@ function firstVault(p: Parachute, how: Pending["how"], accessToken: string, end:
     make: async (name) => {
       if (ended) throw new SignInEnded("This sign-in has ended. Sign in again.");
       let made: string;
+      // (naming it took the person a while)
+      p = await describeAgain(p, f);
       try { made = await createWithToken(p.accountMcp, accessToken, name, f); } catch (e) {
         // the hub said no in its words (a name taken): the person answers and tries again with the same sign-in
         if (e instanceof HubRefused) throw e;
@@ -311,7 +341,8 @@ function firstVault(p: Parachute, how: Pending["how"], accessToken: string, end:
 export async function finishStep(code: string, state: string, iss?: string | null): Promise<Next> {
   const { pending, token, vault, level } = await completeSignIn(code, state, undefined, iss);
   const f = fetchFor(pending.whose ?? "theirs");
-  const p = pending.parachute;
+  // read again: the token goes only where the door says now, or to its issuer
+  const p = pending.parachute = await describeAgain(pending.parachute, f);
 
   if (pending.step === "list" && pending.make) {
     // New vault: this token's one job is to make it; ended whatever comes of that
@@ -319,14 +350,14 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     let made: string;
     try {
       // the page let this sign-in see the vaults only (Create new vaults unticked): nothing to try
-      if (!canCreate(token.scope)) throw new HubRefused("Parachute Cloud's page didn't let Parachute make vaults (Create new vaults was unticked). Nothing was made.");
+      if (!canCreate(token.scope)) throw new HubRefused(`${placeOf(p)}'s page didn't let Parachute make vaults (Create new vaults was unticked). Nothing was made.`);
       made = await createWithToken(p.accountMcp, token.access_token, pending.make.name, f);
     } catch (e) {
       if (e instanceof HubRefused) throw e;
       throw new Error(`Parachute couldn't tell whether ${pending.make.name} was made. If it was, it shows in Vault in a moment.`);
     } finally { await end(); }
     // only the vault asked for opens as theirs (never another name the hub answers with)
-    if (made !== pending.make.name) throw new Error(`Parachute Cloud's answer named another vault. Nothing was opened: if ${pending.make.name} was made, it shows in Vault.`);
+    if (made !== pending.make.name) throw new Error(`${placeOf(p)}'s answer named another vault. Nothing was opened: if ${pending.make.name} was made, it shows in Vault.`);
     return { go: await openMade(p, made, pending.make.line ?? null, f, pending.make.move, pending.make.share) };
   }
   if (pending.step === "list") {
@@ -366,6 +397,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       else if (listed.vaults.length > 1) noteRan(p.hub, false);
     }
     const targetVault = pending.marks?.listed.length === 1 ? pending.marks.listed[0] : undefined;
+    if (pending.whose === "theirs" && targetVault && ownsHere(p.issuer, targetVault)) throw new OwnedHere(targetVault);
     // an invited vault the hub lists as shared with the person (Parachute Cloud), beside vaults of their own
     const sharedTarget = targetVault && !listed.vaults.includes(targetVault) ? listed.shared?.find((s) => s.name === targetVault) : undefined;
     // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476), or the invited vault is
@@ -379,12 +411,13 @@ export async function finishStep(code: string, state: string, iss?: string | nul
         throw new Error("You have vaults shared with you on Parachute Cloud. Open Parachute Cloud in your browser to read them for now.");
       }
       const s0 = sharedTarget ?? listed.shared[0]!;
+      if (targetVault && ownsHere(p.issuer, s0.name)) throw new OwnedHere(s0.name);
       return { go: await beginSignIn({ parachute: p, step: "open", vault: s0.name, level: s0.level, why: "signin", whose: "theirs", how: pending.how,
         back: vaultAt(p.issuer, s0.name), marks: { listed: [s0.name], whose: "theirs", mine: null } }, f) };
     }
-    if (!listed.vaults.length) throw new Error(p.door === "cloud"
+    if (!listed.vaults.length) throw new Error(ownWithNone(p, pending.whose) ?? (p.door === "cloud"
       ? "You're signed in, but you have no vault there yet. Make one on Parachute Cloud's website, then sign in again."
-      : "You're signed in there, but no vault is yours yet. Ask the owner to give you one.");
+      : "You're signed in there, but no vault is yours yet. Ask the owner to give you one."));
     // the hub's session is still in place: its consent for the one vault comes next
     const whose = pending.whose ?? "theirs";
     const next = readFirst(p, listed, whose, (first, home, marks) => beginSignIn({
@@ -396,7 +429,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
 
   // managing who reaches a vault: its admin is held for this visit only, never as the vault's own token
   if (pending.step === "manage") {
-    const rec = listVaults().find((v) => v.issuer === pending.issuer && v.vault === vault);
+    const rec = vault ? savedVault(pending.issuer, vault) : undefined;
     if (!rec) {
       // ended at the hub, its access token too: the app holds no admin it isn't managing with
       endUnheld(pending, token);
@@ -406,6 +439,13 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: false, why: "manage" };
   }
 
+  // the last word on it, whatever led here: another person's sign-in never takes the place of the owner's. The owner's own
+  // does, whatever they answered to "whose is it", when both tokens name the same account; one that names no one can't be
+  // told from another person's
+  if (pending.whose !== "mine" && ownsHere(p.issuer, vault!)) {
+    const owner = accountOf(savedVault(p.issuer, vault!)!), now = accountOf({ accessToken: token.access_token });
+    if (!owner || owner !== now) { endUnheld(pending, token); throw new OwnedHere(vault!, !owner || !now); }
+  }
   // a sign-in's first vault: the device's home stays where it is until this sign-in says otherwise (a new record of a
   // vault it held would otherwise count as newer)
   if (pending.why === "signin") holdHome();
@@ -441,16 +481,37 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: pending.why === "signin", why: pending.why };
 }
 
+/** For the owner of a door on their own Cloudflare (it says "cloud" or "personal", at an address that
+ *  isn't Parachute Cloud's, also when it serves this page) with no vault yet: where to make one (OAuthCallback offers
+ *  the page by these words). Null for anyone else. */
+const ownWithNone = (p: Parachute, whose: "mine" | "theirs" | undefined) => (whose === "mine" && runsCloudWorkers(p.door) && p.issuer !== CLOUD
+  ? "You're signed in, but you have no vault there yet. Make one on your Parachute's own page, then sign in again." : null);
+
+/** What a refusal calls the Parachute: Parachute Cloud by its name, any other (a personal door, a box) as theirs. */
+const placeOf = (p: Parachute) => (p.door !== "personal" && (p.door === "cloud" || onCloud(p)) ? "Parachute Cloud" : "Your Parachute");
+
 /** Keep one vault, with its own token; an older sign-in of the same vault here is ended. */
 function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecord {
   const p = pending.parachute;
   const url = vaultUrlFrom(p.vaultTemplate, vault);
-  const before = listVaults().find((v) => v.issuer === p.issuer && v.vault === vault);
+  const before = savedVault(p.issuer, vault);
   // what the person already said of this vault: read before the record is kept
   const said = whoseSaid({ issuer: p.issuer, vault });
+  // what the door is and its public name, as this sign-in read them in its descriptor (parachute.ts describe), on every
+  // vault kept there: one door reads one way (a personal door says "cloud" until it moves to its own word). A hub that
+  // answered none (404) says nothing of its door: this vault keeps its own (one new here takes the one the vaults kept
+  // there all have), and no other vault's changes.
+  const there = savedOn(p.issuer);
+  // (a personal door's earlier records say "cloud": one that says "personal" beside it says what the door is)
+  const doorThere = there.length && there.every((v) => v.door === there[0].door) ? there[0].door
+    : there.length && there.every((v) => runsCloudWorkers(v.door)) ? "personal" : undefined;
+  const door = p.undescribed ? (before ? before.door : doorThere) : parseDoor(p.door);
+  // (a door that couldn't be asked just now: the name kept of this vault stays, and its token goes to the issuer)
+  const publicOrigin = p.unanswered ? before?.publicOrigin : p.publicOrigin;
+  if (!p.undescribed && !p.unanswered) for (const v of there) if (v.vault !== vault && (v.door !== door || v.publicOrigin !== publicOrigin)) updateVault(v.key, { door, publicOrigin });
   const rec = saveVault({ issuer: p.issuer, vault, tokenEndpoint: pending.tokenEndpoint, ...(pending.revocationEndpoint ? { revocationEndpoint: pending.revocationEndpoint } : {}), clientId: pending.clientId,
     accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined, scope: token.scope ?? "",
-    addedAt: before?.addedAt ?? new Date().toISOString(), ...(url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(p.door === "cloud" ? { door: "cloud" as const } : {}) });
+    addedAt: before?.addedAt ?? new Date().toISOString(), ...(p.undescribed && before?.url && onIssuer(before.url, p.issuer) ? { url: before.url } : url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(door ? { door } : {}), ...(publicOrigin ? { publicOrigin } : {}) });
   if (before?.refreshToken && before.refreshToken !== token.refresh_token) void revoke(before);
   // whose it is (the sign-in said it of every vault it listed, before the consent): their answer on Add a Parachute,
   // for a vault this device still hasn't been told about. Signing in again never changes what they already said of a vault

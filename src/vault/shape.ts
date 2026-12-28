@@ -323,6 +323,14 @@ export const mayCarryBlob = (b: unknown): boolean => plain(b) && plain(b.fields)
 /** The shape this session knows a vault keeps, without asking: found already, or remembered on 34; else the old one. */
 /** What this device knows of the vault's shape without asking: null when it hasn't been told. */
 export const shapeKnown = (vaultApi: string): Shape | null => shapes.get(vaultApi) ?? (rememberedAt(vaultApi) !== null ? "v34" : null);
+/** The same vault at another address now (its door moved it): found on 34, it is remembered so there, for a
+ *  live query, which asks before anything is read (client.ts followsMove); the first read there still asks the engine. */
+export function shapeMoved(from: string, to: string) {
+  if (shapeKnown(from) !== "v34" || shapeKnown(to)) return;
+  const h = hiddenTypes.get(from);
+  remember(to, "v34", versions.get(from) ?? rememberedAt(from));
+  if (h) hiddenTypes.set(to, h);
+}
 /** The shape `include_links` answers in on this vault (T-655 Phase 1, links.ts): grouped from schema 35, as the engine
  *  last said (asked with the vault's shape, `shapeOf`), else as this device remembers it; never read off the links. */
 export const linksShapeNow = (vaultApi: string): LinksShape => linksShapeOfVersion(versions.get(vaultApi) ?? rememberedAt(vaultApi));

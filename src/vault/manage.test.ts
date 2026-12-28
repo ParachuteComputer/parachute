@@ -2,7 +2,7 @@
 // visit, never past its time, and ended at the hub (its access and refresh tokens) every way it is let go.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endAllManage, endManageFor, holdManage, listReach, manageHeld, ManageEndedError, promoteWorkingRule, readWorkingRules, WorkingRuleRefusalError } from "./manage";
-import type { VaultRecord } from "./store";
+import { saveVault, type VaultRecord } from "./store";
 import { forgetShapes } from "./shape";
 
 const rec = { issuer: "https://hub.example", vault: "recipes" };
@@ -81,17 +81,19 @@ describe("whether a hub lists who reaches a vault", () => {
 });
 
 describe("working rules helpers (T-641 A2)", () => {
-  const vaultRec: VaultRecord = {
-    key: "https://hub.example novel",
-    issuer: "https://hub.example",
-    vault: "novel",
-    url: "https://vault.example/vault/novel",
-    tokenEndpoint: "https://hub.example/oauth/token",
-    clientId: "c1",
-    accessToken: "everyday-tok",
-    scope: "vault:novel:read vault:novel:write",
-    addedAt: "2026-12-09T00:00:00Z",
-  };
+  let vaultRec: VaultRecord;
+  beforeEach(() => {
+    vaultRec = saveVault({
+      issuer: "https://hub.example",
+      vault: "novel",
+      url: "https://vault.example/vault/novel",
+      tokenEndpoint: "https://hub.example/oauth/token",
+      clientId: "c1",
+      accessToken: "everyday-tok",
+      scope: "vault:novel:read vault:novel:write",
+      addedAt: "2026-12-09T00:00:00Z",
+    });
+  });
   const managePending = { issuer: "https://hub.example", clientId: "c1", revocationEndpoint: "https://hub.example/oauth/revoke", applet: "home:vault" };
 
   it("readWorkingRules reads GET /api/skills using vault URL and degrades cleanly to null on 404", async () => {

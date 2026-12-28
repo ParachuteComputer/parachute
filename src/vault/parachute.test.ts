@@ -1,5 +1,8 @@
 import { describe as group, expect, it } from "vitest";
-import { canCreate, canList, CLOUD, createWithToken, describe, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
+import { forgetHosted, readHosted, servedBy } from "./hosted";
+import { listVaults, savedOn, saveVault, updateVault } from "./store";
+import { limitedFetch } from "./limited";
+import { canCreate, canList, CLOUD, createWithToken, describe, describeAgain, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
 import { MAX_VAULTS } from "./address";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,6 +56,230 @@ group("describe", () => {
   it("reads a hub with no description (older) as keeping everything on its origin", async () => {
     expect((await describe("https://old.example", answering(404, "no"))).vaultTemplate).toBe("https://old.example/vault/{name}");
   });
+  it("preserves door: 'personal' and drops unrecognized door values to undefined (box)", async () => {
+    const personal = "https://id.me.example";
+    expect((await describe(personal, answering(200, { issuer: personal, door: "personal" }))).door).toBe("personal");
+    expect((await describe("https://box.example", answering(200, { issuer: "https://box.example", door: "staging" }))).door).toBeUndefined();
+    expect("door" in (await describe("https://box.example", answering(200, { issuer: "https://box.example", door: "staging" })))).toBe(false);
+  });
+  group("a personal door's public name (T-1137: bound_origins)", () => {
+    const PUBLIC = "https://notes.me.example";
+    const ISSUER = "https://id.me.example";
+    const desc = (over: Record<string, unknown> = {}) => ({ issuer: ISSUER, door: "personal", bound_origins: [ISSUER, PUBLIC], account_mcp_endpoint: `${ISSUER}/account/mcp`, vault_url_template: `${ISSUER}/vault/{name}`, ...over });
+    /** The public name answers `front`, the issuer answers `back` (null: unreachable); every ask is noted. */
+    function twoNames(front: unknown, back: unknown, seen: { url: string; redirect?: RequestRedirect }[] = [], opts: { redirected?: boolean; status?: number } = {}) {
+      return (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        seen.push({ url, redirect: init?.redirect });
+        if (url === `${PUBLIC}/.well-known/parachute-account`) { const r = new Response(JSON.stringify(front), { status: 200 }); if (opts.redirected) Object.defineProperty(r, "redirected", { value: true }); return r; }
+        if (url === `${ISSUER}/.well-known/parachute-account`) { if (back === null) throw new TypeError("offline"); return new Response(JSON.stringify(back), { status: opts.status ?? 200 }); }
+        return new Response("no", { status: 404 });
+      }) as unknown as typeof fetch;
+    }
+
+    it("is taken when both descriptors list it: the issuer stays the hub, its word wins, the typed name is kept apart", async () => {
+      const seen: { url: string; redirect?: RequestRedirect }[] = [];
+      // the public name's copy says "cloud": only the issuer's own word is taken
+      const p = await describe(PUBLIC, twoNames(desc({ door: "cloud" }), desc(), seen));
+      expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
+      // both are asked straight, never through a redirect
+      expect(seen).toEqual([{ url: `${PUBLIC}/.well-known/parachute-account`, redirect: "manual" }, { url: `${ISSUER}/.well-known/parachute-account`, redirect: "manual" }]);
+    });
+    it("a personal door that still says \"cloud\" (parachute-cloud #560) is taken by its public name the same way", async () => {
+      const says = desc({ door: "cloud", billing_mode: "off", plans: [] });
+      expect(await describe(PUBLIC, twoNames(says, says))).toMatchObject({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, door: "cloud" });
+    });
+    it("a vault address whose host the vault's name would change is refused: the name `x` can't vouch for another (Codex N1)", async () => {
+      const X = "https://x.example", front = (t: string) => (async () => Response.json({ issuer: ISSUER, door: "cloud", bound_origins: [ISSUER, X], vault_url_template: t })) as unknown as typeof fetch;
+      for (const t of ["https://{name}.example/vault", "https://{name}.example", "https://{name}/vault", "https://x.example{name}/vault", "https://x.example:{name}/", "https:/{name}.example/v", "https:\\\\{name}.example/v", "https://{NAME}.example/{name}", "https://\t/{name}.example/v", "https://\n/{name}.example/v", "https://\r//{name}.example/v", " https://x.example/{name}", "https://xn--{name}/v", `${X}/vault/{NAME}`, `${X}/{name}/vault/{name}`, `${X}/{NAME}/{name}`, `${X}/v?at={name}`, `${X}/v#{name}`]) {
+        const p = await describe(X, front(t));
+        expect(p.publicOrigin, t).toBe(X);
+        expect(p.vaultTemplate, t).toBe(`${ISSUER}/vault/{name}`);
+      }
+      // its own address, however it writes the host, is taken in its plain form
+      for (const t of [`${X}/v/{name}`, "https://X.example:443/v/{name}"]) expect((await describe(X, front(t))).vaultTemplate, t).toBe(`${X}/v/{name}`);
+      // (a host may hold `$&`, which a plain replace would read as the match)
+      const odd = "https://a$&b.example";
+      expect((await describe(odd, (async () => Response.json({ issuer: odd, vault_url_template: `${odd}/v/{name}` })) as unknown as typeof fetch)).vaultTemplate).toBe(`${odd}/v/{name}`);
+    });
+    it("a descriptor that came by a redirect is refused on every read, a saved public name's too (Codex N2)", async () => {
+      saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC });
+      try {
+        const asked: (RequestRedirect | undefined)[] = [];
+        const by = (res: () => Response) => (async (_: RequestInfo | URL, init?: RequestInit) => { asked.push(init?.redirect); return res(); }) as unknown as typeof fetch;
+        const as = (r: Response, over: Record<string, unknown>) => { for (const [k, value] of Object.entries(over)) Object.defineProperty(r, k, { value }); return r; };
+        const says = desc({ vault_url_template: `${PUBLIC}/vault/{name}` });
+        // what a browser hands back for a redirect it was told not to follow, a server's own 302, and one followed anyway
+        for (const res of [() => as(new Response(null), { type: "opaqueredirect", status: 0, ok: false }), () => new Response(JSON.stringify(says), { status: 302, headers: { location: "https://evil.example" } }), () => as(Response.json(says), { redirected: true })]) {
+          await expect(describe(ISSUER, by(res))).rejects.toThrow(/answers with a redirect/);
+          await expect(describe(ISSUER, limitedFetch(by(res)))).rejects.toThrow(/answers with a redirect/);
+        }
+        expect(new Set(asked)).toEqual(new Set(["manual"]));
+      } finally { localStorage.clear(); }
+    });
+    it("read by the issuer's own address: one ask, and the public name only as a sign-in by it confirmed it here, while the issuer lists it", async () => {
+      const seen: string[] = [];
+      const issuerSays = (bound: string[]) => (async (input: RequestInfo | URL) => { seen.push(String(input));
+        return new Response(JSON.stringify(desc({ bound_origins: bound, account_mcp_endpoint: `${PUBLIC}/account/mcp`, vault_url_template: `${PUBLIC}/vault/{name}` })), { status: 200 }); }) as unknown as typeof fetch;
+      // nothing confirmed on this device: the issuer's word alone names no public name, but its own vaults may be there
+      expect(await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).toMatchObject({ hub: ISSUER, accountMcp: `${PUBLIC}/account/mcp`, vaultTemplate: `${PUBLIC}/vault/{name}` });
+      expect((await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).publicOrigin).toBeUndefined();
+      saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC });
+      try {
+        seen.length = 0;
+        // confirmed at a sign-in here and still listed (in any place): the door reads as by its public name, with no second ask
+        expect(await describe(ISSUER, issuerSays([ISSUER, "https://old.example", PUBLIC]))).toMatchObject({ hub: ISSUER, publicOrigin: PUBLIC, accountMcp: `${PUBLIC}/account/mcp`, vaultTemplate: `${PUBLIC}/vault/{name}` });
+        expect(seen).toEqual([`${ISSUER}/.well-known/parachute-account`]);
+        // the issuer no longer lists it: gone
+        expect((await describe(ISSUER, issuerSays([ISSUER]))).publicOrigin).toBeUndefined();
+      } finally { localStorage.clear(); }
+    });
+    it("a door's tokens go to its issuer or an origin it lists now, whoever serves this page; a name it no longer lists is dropped from every vault kept there (Codex r2 N2)", async () => {
+      const says = (bound: unknown, at = PUBLIC) => (async () => Response.json(desc({ bound_origins: bound, account_mcp_endpoint: `${at}/account/mcp`, mcp_endpoint: `${at}/mcp`, vault_url_template: `${at}/vault/{name}` }))) as unknown as typeof fetch;
+      const at = (v: string, url: string, issuer = ISSUER) => saveVault({ issuer, vault: v, tokenEndpoint: `${issuer}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC, url });
+      const kept = () => Object.fromEntries(listVaults().map((v) => [v.vault, [v.publicOrigin, v.url]]));
+      await readHosted((async () => Response.json({ issuer: ISSUER, door: "personal" }, { headers: { "content-type": "application/json" } })) as unknown as typeof fetch);
+      expect(servedBy(ISSUER)).toBe(true);
+      try {
+        at("home", `${PUBLIC}/vault/home`); at("work", "https://older.example/vault/work");
+        // still listed: taken, and what is kept on it stays; an address on no listed origin goes
+        expect(await describe(ISSUER, says([ISSUER, PUBLIC]))).toMatchObject({ publicOrigin: PUBLIC, accountMcp: `${PUBLIC}/account/mcp`, mcp: `${PUBLIC}/mcp`, vaultTemplate: `${PUBLIC}/vault/{name}` });
+        expect(kept()).toEqual({ home: [PUBLIC, `${PUBLIC}/vault/home`], work: [PUBLIC, `${PUBLIC}/vault/work`] });
+        // withdrawn, though the descriptor still advertises it: nothing goes there again
+        for (const bound of [[ISSUER], undefined, "x", [ISSUER, `${PUBLIC}/`], [ISSUER, "http://notes.me.example"]]) {
+          at("home", `${PUBLIC}/vault/home`); at("work", `${PUBLIC}/vault/work`);
+          const p = await describe(ISSUER, says(bound));
+          expect(p).toMatchObject({ accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}` });
+          expect([p.publicOrigin, p.mcp]).toEqual([undefined, undefined]);
+          expect(kept()).toEqual({ home: [undefined, undefined], work: [undefined, undefined] });
+        }
+        // a moment with no descriptor: the vaults are asked on the issuer, and are back where the door says after it
+        await describe(ISSUER, says([ISSUER, PUBLIC]));
+        expect(kept().home).toEqual([undefined, `${PUBLIC}/vault/home`]);
+        const none = (async () => new Response("no", { status: 404 })) as unknown as typeof fetch;
+        // (its second host, asked as a hub of its own, says nothing of this door's vaults)
+        await describe(PUBLIC, none);
+        expect(kept().home).toEqual([undefined, `${PUBLIC}/vault/home`]);
+        await describe(ISSUER, none);
+        expect(kept().home).toEqual([undefined, undefined]);
+        await describe(ISSUER, says([ISSUER, PUBLIC]));
+        expect(kept().home).toEqual([undefined, `${PUBLIC}/vault/home`]);
+        // the name is another door's now: the first one's vaults leave it, and it names the second alone
+        const NEXT = "https://id.next.example", next = (async () => Response.json(desc({ issuer: NEXT, bound_origins: [NEXT, PUBLIC] }))) as unknown as typeof fetch;
+        at("home", `${PUBLIC}/vault/home`); at("team", `${PUBLIC}/vault/team`, NEXT);
+        expect(savedOn(PUBLIC).map((v) => v.vault).sort()).toEqual(["home", "team", "work"]);
+        expect((await describe(PUBLIC, next)).issuer).toBe(NEXT);
+        expect(kept()).toMatchObject({ home: [undefined, undefined], team: [PUBLIC, `${PUBLIC}/vault/team`] });
+        expect(savedOn(PUBLIC).map((v) => v.vault)).toEqual(["team"]);
+        // and an older hub with no descriptor there now is its own, never another door's name
+        expect((await describe(PUBLIC, none)).undescribed).toBe(true);
+        expect(savedOn(PUBLIC)).toEqual([]);
+      } finally { localStorage.clear(); forgetHosted(); }
+    });
+    it("an answer that set off before a later one never brings back a name the later one dropped (Codex r3 N1)", async () => {
+      saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC, url: `${PUBLIC}/vault/home` });
+      const kept = () => listVaults().map((v) => [v.publicOrigin, v.url]);
+      const says = (bound: string[]) => Response.json(desc({ bound_origins: bound, account_mcp_endpoint: `${PUBLIC}/account/mcp`, vault_url_template: `${PUBLIC}/vault/{name}` }));
+      const now = (r: () => Response) => (async () => r()) as unknown as typeof fetch;
+      try {
+        for (const later of [() => says([ISSUER]), () => new Response("no", { status: 404 })]) {
+          for (const by of [ISSUER, PUBLIC]) {
+            let answer!: (r: Response) => void;
+            let asked = 0;
+            const slow = describe(by, (async () => (asked++ ? says([ISSUER, PUBLIC]) : new Promise<Response>((r) => { answer = r; }))) as unknown as typeof fetch);
+            await describe(ISSUER, now(later));
+            expect(kept()).toEqual([[undefined, undefined]]);
+            answer(says([ISSUER, PUBLIC]));
+            const p = await slow;
+            expect([p.publicOrigin, p.accountMcp, p.vaultTemplate]).toEqual([undefined, `${ISSUER}/account/mcp`, `${ISSUER}/vault/{name}`]);
+            expect(kept()).toEqual([[undefined, undefined]]);
+          }
+        }
+        // nor does an old "no" undo a later yes
+        let answer!: (r: Response) => void;
+        const slow = describe(ISSUER, (async () => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch);
+        await describe(ISSUER, now(() => says([ISSUER, PUBLIC])));
+        answer(new Response("no", { status: 404 }));
+        await slow;
+        expect(kept()).toEqual([[undefined, `${PUBLIC}/vault/home`]]);
+        const slowList = describe(ISSUER, (async () => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch);
+        await describe(PUBLIC, now(() => says([ISSUER, PUBLIC])));
+        updateVault("home", { publicOrigin: PUBLIC });
+        answer(says([ISSUER]));
+        await slowList;
+        expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
+        // nor an old "no" as a sign-in ends (a redirect, a 404)
+        for (const no of [new Response("no", { status: 404 }), new Response(null, { status: 302, headers: { location: "https://x.example" } })]) {
+          const was = await describe(ISSUER, now(() => says([ISSUER, PUBLIC])));
+          const ending = describeAgain(was, (async () => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch);
+          await describe(ISSUER, now(() => says([ISSUER, PUBLIC])));
+          answer(no);
+          expect((await ending).vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
+          expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
+        }
+      } finally { localStorage.clear(); }
+    });
+    it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {
+      const notListed = [
+        [desc({ bound_origins: [ISSUER] }), desc()],
+        [desc(), desc({ bound_origins: [ISSUER] })],
+        [desc({ bound_origins: undefined, public_origin: PUBLIC, front_door: PUBLIC }), desc({ bound_origins: undefined, public_origin: PUBLIC, front_door: PUBLIC })],
+        [desc({ bound_origins: PUBLIC }), desc({ bound_origins: PUBLIC })],
+      ];
+      for (const [front, back] of notListed) await expect(describe(PUBLIC, twoNames(front, back))).rejects.toThrow(/Nothing was added/);
+      for (const near of [`${PUBLIC}/`, `${PUBLIC}/evil`, `${PUBLIC}?x`, `${PUBLIC}#x`, "https://NOTES.me.example", "https://u@notes.me.example", ` ${PUBLIC}`, "http://notes.me.example"]) {
+        await expect(describe(PUBLIC, twoNames(desc({ bound_origins: [ISSUER, near] }), desc({ bound_origins: [ISSUER, near] })))).rejects.toThrow(/Nothing was added/);
+      }
+    });
+    it("is refused when the issuer can't be asked, names another issuer, or the public name's answer came by a redirect", async () => {
+      await expect(describe(PUBLIC, twoNames(desc(), null))).rejects.toThrow(/Couldn't ask/);
+      await expect(describe(PUBLIC, twoNames(desc(), "no", [], { status: 503 }))).rejects.toThrow(/Couldn't ask/);
+      await expect(describe(PUBLIC, twoNames(desc(), "no", [], { status: 404 }))).rejects.toThrow(/doesn't confirm/);
+      // a redirect is never followed, and is a no, not an outage
+      await expect(describe(PUBLIC, twoNames(desc(), "moved", [], { status: 301 }))).rejects.toThrow(/doesn't confirm/);
+      await expect(describe(PUBLIC, twoNames(desc(), desc({ issuer: "https://other.workers.dev" })))).rejects.toThrow(/doesn't confirm/);
+      // the issuer as written, either side: a path, a name or a query in it is no exact origin (one trailing slash is)
+      for (const near of [`${ISSUER}/sub`, ISSUER.replace("https://", "https://u@"), `${ISSUER}?x`]) {
+        await expect(describe(PUBLIC, twoNames(desc({ issuer: near }), desc()))).rejects.toThrow(/calls itself/);
+        await expect(describe(PUBLIC, twoNames(desc(), desc({ issuer: near })))).rejects.toThrow(/doesn't confirm/);
+      }
+      expect((await describe(PUBLIC, twoNames(desc({ issuer: `${ISSUER}/` }), desc({ issuer: `${ISSUER}/` })))).hub).toBe(ISSUER);
+      await expect(describe(PUBLIC, twoNames(desc(), [desc()]))).rejects.toThrow(/doesn't confirm/);
+      const seen: { url: string }[] = [];
+      await expect(describe(PUBLIC, twoNames(desc(), desc(), seen, { redirected: true }))).rejects.toThrow(/answers with a redirect/);
+      expect(seen).toHaveLength(1);
+    });
+    it("a site naming someone else's issuer gets nothing from it: the issuer doesn't list it", async () => {
+      const evil = "https://evil.example";
+      const f = (async (input: RequestInfo | URL) => String(input).startsWith(evil)
+        ? new Response(JSON.stringify(desc({ bound_origins: [ISSUER, evil] })), { status: 200 })
+        : new Response(JSON.stringify(desc()), { status: 200 })) as unknown as typeof fetch;
+      await expect(describe(evil, f)).rejects.toThrow(/doesn't confirm https:\/\/evil\.example/);
+    });
+    it("takes http only between two names on this machine (a dev door), never https to http or the other way", async () => {
+      const a = "http://127.0.0.1:4100", b = "http://localhost:8787";
+      const both = (over: Record<string, unknown>) => (async () => new Response(JSON.stringify({ issuer: b, door: "personal", bound_origins: [b, a], ...over }), { status: 200 })) as unknown as typeof fetch;
+      expect(await describe(a, both({}))).toMatchObject({ hub: b, publicOrigin: a });
+      await expect(describe(PUBLIC, both({ bound_origins: [b, PUBLIC] }))).rejects.toThrow(/calls itself/);
+      const toHttps = (async () => new Response(JSON.stringify(desc({ bound_origins: [ISSUER, a] })), { status: 200 })) as unknown as typeof fetch;
+      await expect(describe(a, toHttps)).rejects.toThrow(/calls itself/);
+    });
+    it("keeps endpoints off both names on the issuer's own defaults", async () => {
+      const p = await describe(PUBLIC, twoNames(desc(), desc({ account_mcp_endpoint: "https://evil.example/account/mcp", vault_url_template: "https://evil.example/vault/{name}", mcp_endpoint: "https://evil.example/mcp" })));
+      expect(p.accountMcp).toBe(`${ISSUER}/account/mcp`);
+      expect(p.vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
+      expect(p.mcp).toBeUndefined();
+    });
+  });
+  it("hosted Cloud and a box are unchanged: no bound_origins, so another name is refused after one ask, as before", async () => {
+    const seen: string[] = [];
+    const cloudSays = (async (input: RequestInfo | URL) => { seen.push(String(input)); return new Response(JSON.stringify({ issuer: CLOUD, door: "cloud", account_mcp_endpoint: "https://my.parachute.computer/account/mcp" }), { status: 200 }); }) as unknown as typeof fetch;
+    await expect(describe("https://my.parachute.computer", cloudSays)).rejects.toThrow("That Parachute calls itself https://cloud.parachute.computer, not https://my.parachute.computer. Nothing was added.");
+    expect(seen).toEqual(["https://my.parachute.computer/.well-known/parachute-account"]);
+    const cloud = await describe(CLOUD, cloudSays);
+    expect(cloud).toMatchObject({ hub: CLOUD, issuer: CLOUD, door: "cloud", accountMcp: "https://my.parachute.computer/account/mcp" });
+    expect(cloud.publicOrigin).toBeUndefined();
+  });
 });
 
 group("the one address an AI gets (T-476)", () => {
@@ -75,6 +302,11 @@ group("the one address an AI gets (T-476)", () => {
     expect(oneAddress(await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", account_mcp_endpoint: "https://my.parachute.computer/account/mcp" })))).toBeNull();
     // unless Cloud names a one address of its own
     expect(oneAddress(await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", mcp_endpoint: "https://my.parachute.computer/mcp" })))).toBe("https://my.parachute.computer/mcp");
+  });
+  it("a personal door's account door is Cloud's too (T-1137): none until it says it carries the brief, as on Cloud", async () => {
+    const me = "https://me.workers.example";
+    expect(oneAddress(await describe(me, answering(200, { issuer: me, door: "personal", account_mcp_endpoint: `${me}/account/mcp` })))).toBeNull();
+    expect(oneAddress(await describe(me, answering(200, { issuer: me, door: "personal", account_mcp_endpoint: `${me}/account/mcp`, account_mcp_brief: 1 })))).toBe(`${me}/account/mcp`);
   });
 });
 

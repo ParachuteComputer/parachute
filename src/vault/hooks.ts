@@ -53,7 +53,7 @@ export function useVaultQuery<T>(rec: VaultRecord | null, fn: (c: ReturnType<typ
     fn(clientFor(rec)).then((data) => live && setLoad({ state: "ok", data }), (e: unknown) => live && setLoad({ state: "error", error: messageOf(e) }));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rec?.key, rec?.issuer, ...deps]);
+  }, [rec?.key, rec?.issuer, rec?.url, ...deps]);
   return load;
 }
 

@@ -35,6 +35,8 @@ export default function OAuthCallback() {
   const nav = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [cloudBrowser, setCloudBrowser] = useState<string | null>(null);
+  // the page of a door on the person's own Cloudflare, where they make their first vault
+  const [ownPage, setOwnPage] = useState<string | null>(null);
   const [approve, setApprove] = useState<string | null>(null);
   const [saying, setSaying] = useState("Finishing the sign-in…");
   const [back, setBack] = useState<string | null>(null);
@@ -98,6 +100,8 @@ export default function OAuthCallback() {
       else {
         const msg = e instanceof Error ? e.message : "The sign-in didn't finish.";
         if (cloud && inShell() && /in your browser|Parachute Cloud's website/i.test(msg)) setCloudBrowser(cloudUrl);
+        // (its /console, where its account is served, as AccountSettings finds Cloud's: vaults are made there)
+        else if (/on your Parachute's own page/.test(msg) && pending?.parachute.accountMcp.startsWith("https://")) setOwnPage(`${new URL(pending.parachute.accountMcp).origin}/console`);
         setError(msg);
       }
     });
@@ -112,6 +116,7 @@ export default function OAuthCallback() {
         </> : error ? <>
           <p className="error" role="alert">{error}</p>
           {cloudBrowser && <p><button type="button" className="primary" onClick={() => void openLinkOut(cloudBrowser).catch(() => undefined)}>Open {CLOUD_NAME}</button></p>}
+          {ownPage && <p><button type="button" className="primary" onClick={() => void openLinkOut(ownPage).catch(() => undefined)}>Open your Parachute</button></p>}
           {/* in this page's place: the screen they go to has no spent sign-in page behind its Back */}
           {back ? <Link to={back} state={error ? { error } : undefined} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
         </> : <p>{saying}</p>}

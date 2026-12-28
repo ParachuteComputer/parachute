@@ -21,7 +21,7 @@ import { addToHome, AddToHomeNeedsAdminError, endAddToHomeManage, hasAddToHomeMa
 import { bringIn, readPointers } from "../applet/pointers";
 import { isMine, whoseOf } from "../vault/whose";
 import type { FrameComponents, FramePointer } from "../bridge/protocol";
-import { originOf, listVaults, hostOf, type VaultRecord } from "../vault/store";
+import { originOf, listVaults, hostOf, runsCloudWorkers, type VaultRecord } from "../vault/store";
 import { dismissVault, mayIn, newVaultsOn, opensAs, startAddVault } from "../vault/newVaults";
 import { heldLevel } from "../vault/reach";
 import { onCloud } from "../vault/onCloud";
@@ -353,7 +353,8 @@ export function shellDeps(go: (to: string, replace: boolean) => void, frame: () 
     homeKey: () => homeVault()?.key ?? null,
     level: heldLevel,
     may: (r) => (isMine(r) ? null : mayIn(originOf(r.issuer), r.vault)),
-    cloud: (r) => onCloud(r) || r.door === "cloud",
+    // (a personal door too: it runs Cloud's workers, and a vault shared there reads only until its door says otherwise)
+    cloud: (r) => onCloud(r) || runsCloudWorkers(r.door),
     go,
     here: () => location.pathname,
     // one step back, or the launcher on the first entry (a start, a link from outside): never out of the app from a screen's Back

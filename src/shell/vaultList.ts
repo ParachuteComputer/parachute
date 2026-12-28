@@ -10,7 +10,7 @@ import { inShell } from "../vault/oauth";
 import { CLOUD } from "../vault/parachute";
 import { onCloud } from "../vault/onCloud";
 import { askVault } from "../vault/signInFlow";
-import { hostOf, listVaults, originOf } from "../vault/store";
+import { hostOf, listVaults, originOf, runsCloudWorkers } from "../vault/store";
 
 type Other = OtherVault & { open: ((back: string) => Promise<string>) | null };
 
@@ -42,7 +42,9 @@ function others(hidden: ReadonlySet<string>): Other[] {
       if (shell && cloudHub(hub)) {
         add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: cloudFrontFor(hub), browserOnly: true, open: null });
       } else {
-        add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: front ? aiPageFor(front, s.name) : null,
+        // (on Cloud's workers, a personal door too, the page is on its front, as for a held vault: vaultsDeps heldVaults)
+        const at = front ?? (listVaults().some((v) => originOf(v.issuer) === hub && (onCloud(v) || runsCloudWorkers(v.door))) ? cloudFrontFor(hub) : null);
+        add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: at ? aiPageFor(at, s.name) : null,
           open: (back) => askVault({ issuer: hub, vault: s.name }, "read", "open", back) });
       }
     }
