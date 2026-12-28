@@ -24,7 +24,7 @@
 - **A personal door says `door: "cloud"` for now** (parachute-cloud #560), because 0.9.1 reads any other word as a box.
   Contract row 1 is the later step. With `"cloud"`, the public name works (it is taken by `bound_origins`, not by
   `door`), and the rest reads as Cloud, as in 0.9.1: rows 3 and 4 and the personal-door wording apply only once a door
-  says `"personal"`. The app reads no billing field either way.
+  says `"personal"`, except that its owner with no vault yet is sent to their own door's `/console` either way. The app reads no billing field either way.
 - `e2e/sharing.spec.ts` now runs here, on core 0.9.1 and on #362's code: passes.
 - A fresh Claude `/code-review high` on the merged diff found 1 regression and 9 smaller points. Fixed: the frame took
   someone else's vault on a personal door as one you can change; a personal door's owner with no vault was told to ask

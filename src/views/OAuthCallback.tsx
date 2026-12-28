@@ -100,7 +100,8 @@ export default function OAuthCallback() {
       else {
         const msg = e instanceof Error ? e.message : "The sign-in didn't finish.";
         if (cloud && inShell() && /in your browser|Parachute Cloud's website/i.test(msg)) setCloudBrowser(cloudUrl);
-        else if (inShell() && /on your Parachute's own page/.test(msg) && pending?.parachute.hub.startsWith("https://")) setOwnPage(pending.parachute.hub);
+        // (its /console, where its account is served, as AccountSettings finds Cloud's: vaults are made there)
+        else if (/on your Parachute's own page/.test(msg) && pending?.parachute.accountMcp.startsWith("https://")) setOwnPage(`${new URL(pending.parachute.accountMcp).origin}/console`);
         setError(msg);
       }
     });

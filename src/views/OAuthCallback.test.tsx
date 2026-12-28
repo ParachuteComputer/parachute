@@ -4,6 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import OAuthCallback from "./OAuthCallback";
+import { readHosted } from "../vault/hosted";
 import { saveVault } from "../vault/store";
 
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; vi.unstubAllGlobals(); });
@@ -147,7 +148,7 @@ describe("the sign-in's return page", () => {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke: async (cmd: string, args: unknown) => { opened.push([cmd, args]); } };
     const at = "https://id.example";
     localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
-      parachute: { hub: at, issuer: at, accountMcp: `${at}/account/mcp`, vaultTemplate: `${at}/vault/{name}`, door },
+      parachute: { hub: at, issuer: at, accountMcp: "https://notes.example/account/mcp", vaultTemplate: `${at}/vault/{name}`, door },
       step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
       clientId: "c", codeVerifier: "v", state: "s-own", redirectUri: "http://127.0.0.1:47219/oauth/callback", startedAt: Date.now(),
     }));
@@ -157,6 +158,22 @@ describe("the sign-in's return page", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Make one on your Parachute's own page");
     expect(screen.queryByRole("button", { name: "Open Parachute Cloud" })).toBeNull();
     screen.getByRole("button", { name: "Open your Parachute" }).click();
-    await waitFor(() => expect(JSON.stringify(opened)).toContain(at));
+    await waitFor(() => expect(opened).toContainEqual(["open_link", { url: "https://notes.example/console" }]));
+  });
+
+  it("in the browser, on the web app that door serves itself: the same words and button, not Parachute Cloud's", async () => {
+    const at = window.location.origin, json = (b: unknown) => Response.json(b);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/.well-known/parachute-account") ? json({ issuer: at, door: "cloud" })
+      : String(input).endsWith("/oauth/token") ? json({ access_token: "tok", token_type: "Bearer", scope: "account:u1:vaults:*:read" })
+      : String(input).endsWith("/account/mcp") ? json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ vaults: [] }) }] } }) : new Response(null, { status: 404 }));
+    expect((await readHosted())?.cloud).toBe(true);
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: at, issuer: at, accountMcp: "https://notes.example/account/mcp", vaultTemplate: `${at}/vault/{name}`, door: "cloud" },
+      step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
+      clientId: "c", codeVerifier: "v", state: "s-web", redirectUri: `${at}/oauth/callback`, startedAt: Date.now(),
+    }));
+    app("/oauth/callback?code=c1&state=s-web");
+    expect((await screen.findByRole("alert")).textContent).toContain("Make one on your Parachute's own page");
+    expect(screen.getByRole("button", { name: "Open your Parachute" })).toBeTruthy();
   });
 });
