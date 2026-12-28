@@ -327,4 +327,44 @@ describe("an invite says only what is so of where it comes from and what it give
       cleanup(); sessionStorage.clear(); signIn.mockClear();
     }
   });
+
+  it("a sign-in that fails after the accept is tried again with the vault and level the accept gave, not the invite's (Codex N3)", async () => {
+    const hub = "https://alice.example", signIn = vi.spyOn(signInFlow, "startShared").mockRejectedValue(new Error("offline"));
+    vi.spyOn(hubPage, "goTo").mockResolvedValue();
+    await paste(hub, { join: "email", email: "bob@example.com", can: "write" });
+    const look = globalThis.fetch;
+    let accepts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("/invites/join") ? Response.json({ email: "bob@example.com" })
+      : String(input).endsWith("/invites/accept") ? (accepts++, Response.json({ vault: "team-2", can: "read", signed_in: true })) : look(input, init)));
+    fireEvent.click(screen.getByRole("button", { name: "Join as bob@example.com" }));
+    fireEvent.change(await screen.findByLabelText(/The code alice\.example mailed to/), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open team" }));
+    await screen.findByRole("alert");
+    // the code is used: nothing to type, no new one to send
+    expect(screen.queryByLabelText(/The code/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send a new code" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open team/ }));
+    await waitFor(() => expect(signIn).toHaveBeenCalledTimes(2));
+    expect(signIn.mock.calls).toEqual([[hub, "team-2", "read"], [hub, "team-2", "read"]]);
+    expect(accepts).toBe(1);
+    // held here as its owner's by then: a guest's sign-in never takes that one's place
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open team-2" })).toBeTruthy());
+    // (a personal door's: the invite came by its public name)
+    setWhose(saveVault({ issuer: "https://id.example", publicOrigin: hub, door: "personal", vault: "team-2", tokenEndpoint: `${hub}/t`, clientId: "c", accessToken: "t", scope: "", addedAt: "" }), "mine");
+    fireEvent.click(screen.getByRole("button", { name: "Open team-2" }));
+    await screen.findByText(/signed in as team-2's owner/);
+    expect(signIn).toHaveBeenCalledTimes(2);
+  });
+
+  it("the same with the key: the second try signs in to the vault the accept named", async () => {
+    const hub = "https://alice.example", accept = vi.spyOn(sharing, "acceptWithKey").mockResolvedValue({ vault: "team-2", from: "Alice", name: "Bob", can: "read only", expires_at: "" });
+    const signIn = vi.spyOn(signInFlow, "startSignIn").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ go: "https://alice.example/go" });
+    vi.spyOn(hubPage, "goTo").mockResolvedValue();
+    await paste(hub, { can: "read and write" });
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in to alice.example" }));
+    await waitFor(() => expect(signIn).toHaveBeenCalledTimes(2));
+    expect(signIn.mock.calls.map((c) => c[3])).toEqual(["team-2", "team-2"]);
+    expect(accept).toHaveBeenCalledTimes(1);
+  });
 });

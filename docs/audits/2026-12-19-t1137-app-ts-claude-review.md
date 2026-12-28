@@ -31,9 +31,32 @@
   the owner; a note link on the public name wasn't known as a vault held here; stale lines in this record. (The note-link change came out again after a second review, since
   it could open the wrong vault. So a link on the public name opens a vault here only when the vault's own address is on
   that name, which a vault first signed in to by the issuer's address may not have.) Left, on
-  `next` already or open below: a retry after a failed sign-in uses the invite's vault and level, not the accept's; a
+  `next` already or open below: a
   guest whose accept timed out is told the code is wrong; a public name isn't learned from the issuer's address; a
   vault new here on a hub whose descriptor answers 404; and shared vaults on a personal door in the installed app.
+
+### Codex's review (2026-12-28), three findings, all fixed
+
+1. **A vault address template with `{name}` in its host** passed, because it was checked with the name `x`: on a door
+   confirmed at `https://x.example`, `https://{name}.example/vault` sent the vault `notes`'s token to
+   `https://notes.example`. `{name}` is now taken
+   once, in the path, with no whitespace or backslash in the template; any other falls back to
+   `<issuer>/vault/{name}`. Cloud's code writes the host form only when no public or vault origin is set; hosted Cloud
+   and `deploy/personal` always set one.
+2. **A redirected descriptor** was taken when it named the hub asked, so another host could keep a saved public name
+   alive. `describe` now follows no redirect on any read, and refuses one. (Cloud's two names answered 200 with no
+   redirect on 2026-12-28.)
+3. **A retry after an accepted invite** used the invite's first vault and level. What the accept gave now replaces them
+   on the page.
+
+Two fresh Claude reviews of these fixes, one of them reading the five files Codex wasn't shown (`address.ts`, whose
+`exactOrigin` held against about 45 hostile inputs, and four documents), found more in the fixes themselves, all fixed:
+a tab or line break let `{name}` back into the host; `{NAME}` was taken as a placeholder; the redirect message was wrong
+for a redirect on one host; and a second try after an accept skipped the owner check, so a guest's
+sign-in could replace the owner's. For a mailed code the accepted vault is
+now checked on every try, by a door's public name too. The key's accept has no such check, as on `next`. Kept as asked: a
+redirect is refused even within one host, and a door that puts each vault on its own host falls back to
+`<issuer>/vault/{name}`.
 
 ## The contract, item by item
 
@@ -41,7 +64,7 @@
 |---|---|---|
 | 1 | `door: "personal"` on a personal door | `store.ts parseDoor` reads it. `runsCloudWorkers(door)` is the one test for what Cloud's workers do on both kinds. `door === "cloud"` still guards hosted Cloud's own features. Table below. |
 | 2 | `bound_origins`: `[issuer, PUBLIC_DOMAIN]`, exact origins; another name is taken only when it is listed | `parachute.ts describe` takes a typed name whose descriptor names another issuer only when: both names are exact origins as written (`address.ts exactOrigin`: no userinfo, path, query, fragment, trailing slash, upper case or spaces; the `issuer` field may end in one slash); both use the same scheme (https, or http only between two loopback names); the typed name's descriptor lists it; that answer didn't come through a redirect; and the issuer's own descriptor, read with no redirect followed (a redirect is a no), names the same issuer and lists the name too. The issuer's descriptor is the one used. Hosted Cloud and boxes send no `bound_origins`, so they get the same one-fetch refusal as before (tested with `my.parachute.computer`). |
-| 3 | `billing_mode: "off"` must not read as paid | Nothing in `src/`, `applets/`, `packages/`, `services/` or `e2e/` reads `billing_mode`, `plans`, `signup_path`, `auth.methods` or `magic_link` (grep, no hits). `/account/summary` is read only for `display_name`, on Cloud's workers (`sharing.ts accountName`, hosted Cloud or a personal door, as in 0.9.1). The console link and Cloud's account screen show only where `onCloud()` holds, which needs `hosted.cloud`, which needs `door: "cloud"`. A door that says `"personal"` can't reach a paid or billing branch. One that says `"cloud"` (all, for now) shows those two on the web build it serves, as in 0.9.1; the app reads no billing field there. |
+| 3 | `billing_mode: "off"` must not read as paid | No code but one test in `src/`, `applets/`, `packages/`, `services/` or `e2e/` reads `billing_mode`, `plans`, `signup_path`, `auth.methods` or `magic_link` (grep). `/account/summary` is read only for `display_name`, on Cloud's workers (`sharing.ts accountName`, hosted Cloud or a personal door, as in 0.9.1). The console link in Settings and Cloud's account screen show only where `onCloud()` holds, which needs `hosted.cloud`, which needs `door: "cloud"`. A door that says `"personal"` can't reach a paid or billing branch. One that says `"cloud"` (all, for now) shows those two on the web build it serves, as in 0.9.1; the app reads no billing field there. |
 | 4 | Pick the personal-door UI from `door: "personal"`, not `auth.methods` or `signup_path` | Neither field is read anywhere (same grep). Key sign-in is chosen by whether the device has a key (`AddParachute`, `startSignIn(withKey)`). The shell's key door (`door.rs owner_door`) is tried first, so a personal door gets the key sign-in on any device that has a key. |
 | 5 | NIP-98 signs the exact URL put on the wire; no redirects | No TS code signs kind 27235 outside the e2e stand-in (grep `27235` in `src/`, `applets/`, `packages/`, `services/`, `e2e/`: `programSignIn.ts` names it only to say it signs 27237, and `services/push-gateway/src/nip98.ts` verifies, it doesn't sign). `door.rs` signs `u = {origin}{path}` and posts to that same URL with `redirect::Policy::none()`. Every key request from TS now gets the canonical issuer (fix 1 below). |
 | 6 | Session link: `next` relative, URL on the asked origin | No TS caller (grep `auth/verify`, `session_link`, `sessionLink`, `session-link` in `src/`, `applets/`, `packages/`, `services/`: no hits). `door.rs owner_door` sends `next_path()`, a path plus query, never an absolute URL (`next_stays_on_the_hub` test). It follows the link only if it is on the same origin at `/auth/verify`. |
@@ -76,7 +99,7 @@ Severity: **H** breaks a real path or weakens a check; **M** wrong behaviour on 
    | `NewVault` name rule (`CLOUD_VAULT_NAME`, `_` to `-`) | workers | as Cloud (the "names are shared across Parachute Cloud" line stays hosted only) |
    | `sharing.ts sharesByEmail` (Cloud's sharing door with the vault's sign-in; the personal door refuses it until its gate, in its own words) | workers | as Cloud, as in 0.9.1 |
    | `vaultsDeps heldVaults` `may` (read-only by default), AI page, front | workers | as Cloud, as in 0.9.1 |
-   | `AccountSettings` console, `vaultsDeps browserInvite` and `vaultList cloudHub` (open shared vaults in the browser), `frameDeps cloud` (shared access, Leave), `OAuthCallback` "opens in the browser", `signInFlow` shared-in-shell and no-vault copy, `hosted.cloud` first screen | hosted | not Cloud (no console, no Cloud copy, no Cloud browser hand-off) |
+   | `AccountSettings` console, `vaultsDeps browserInvite` and `vaultList cloudHub` (open shared vaults in the browser), `OAuthCallback` "opens in the browser", `signInFlow` shared-in-shell copy, `hosted.cloud` first screen | hosted | not Cloud (no console, no Cloud copy, no Cloud browser hand-off) |
    | `signInFlow.ts noteRan` ("never on Cloud: one origin, many people") | hosted | runs the hub, like a box |
 
    Tests: `oauth.test.ts` (personal registers as "Vault app on Linux"), `parachute.test.ts` (personal `oneAddress`),
@@ -193,7 +216,7 @@ personal-door tests (the host expectation changed per item 8).
 13. A fresh Claude `/code-review high` on `0b8075a6...0fe1b5b9` found no blocker: 3 nits and 1 pre-existing. Fixed:
     round 12 had made a CDN's HTML 429/5xx page in front of the door read as "not the door"; now only a 2xx, 404 or
     405 page is, and a 524 keeps its status (tested, red-proofed). Left: (a) other is-it-Cloud checks
-    (`NewVault.tsx` ShareFolder, `shell/frameDeps.ts` `cloud()`, `shell/vaultList.ts` `cloudHub`) still take a
+    (`NewVault.tsx` ShareFolder, `shell/vaultList.ts` `cloudHub`) still take a
     `door: "personal"` vault for Cloud in a tab whose cached hosted descriptor says Cloud (a stale-tab case, one
     `isHostedCloud` helper in `onCloud.ts` would end it); (b) `acceptWithCode`/`joinInvite` fall back to "Parachute
     Cloud didn't answer (N)" for any invite hub, and `cloudCall`/`joinInvite` pass a non-text `message`/`error`
@@ -218,8 +241,8 @@ personal-door tests (the host expectation changed per item 8).
   there finds it saying `"personal"`, which writes the door's kind onto every vault kept there (`keep()`).
 - **Hosted Cloud's mailed-invite accept changed** (`sharing.ts acceptWithCode`, rounds 8–13). At `701935c0` a 2xx
   whose body named no `vault` string was an error; now any 2xx that isn't an HTML page is a yes (the mailed code is
-  cleared and the invite's own vault and level are used), and a level other than `"read"`/`"write"` falls back to the
-  invite's. Nobody checked what Cloud's `/account/invites/accept` answers on success; if it always names the vault,
+  cleared and the invite's own vault and level are used), and an answer with no level takes the invite's (one the
+  app doesn't know is read). Nobody checked what Cloud's `/account/invites/accept` answers on success; if it always names the vault,
   nothing changes there (open question below).
 - **A hub that answers no descriptor (404)** keeps what this device already kept of its door and public name, and a
   vault new here takes them only when every vault kept there agrees (`signInFlow.ts keep`). This is the App's own

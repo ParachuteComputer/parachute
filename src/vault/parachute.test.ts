@@ -1,5 +1,6 @@
 import { describe as group, expect, it } from "vitest";
 import { saveVault } from "./store";
+import { limitedFetch } from "./limited";
 import { canCreate, canList, CLOUD, createWithToken, describe, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
 import { MAX_VAULTS } from "./address";
 import { readFileSync } from "node:fs";
@@ -80,12 +81,37 @@ group("describe", () => {
       // the public name's copy says "cloud": only the issuer's own word is taken
       const p = await describe(PUBLIC, twoNames(desc({ door: "cloud" }), desc(), seen));
       expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
-      // the issuer is asked straight, never through a redirect
-      expect(seen).toEqual([{ url: `${PUBLIC}/.well-known/parachute-account`, redirect: undefined }, { url: `${ISSUER}/.well-known/parachute-account`, redirect: "manual" }]);
+      // both are asked straight, never through a redirect
+      expect(seen).toEqual([{ url: `${PUBLIC}/.well-known/parachute-account`, redirect: "manual" }, { url: `${ISSUER}/.well-known/parachute-account`, redirect: "manual" }]);
     });
     it("a personal door that still says \"cloud\" (parachute-cloud #560) is taken by its public name the same way", async () => {
       const says = desc({ door: "cloud", billing_mode: "off", plans: [] });
       expect(await describe(PUBLIC, twoNames(says, says))).toMatchObject({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, door: "cloud" });
+    });
+    it("a vault address whose host the vault's name would change is refused: the name `x` can't vouch for another (Codex N1)", async () => {
+      const X = "https://x.example", front = (t: string) => (async () => Response.json({ issuer: ISSUER, door: "cloud", bound_origins: [ISSUER, X], vault_url_template: t })) as unknown as typeof fetch;
+      for (const t of ["https://{name}.example/vault", "https://{name}.example", "https://{name}/vault", "https://x.example{name}/vault", "https://x.example:{name}/", "https:/{name}.example/v", "https:\\\\{name}.example/v", "https://{NAME}.example/{name}", "https://\t/{name}.example/v", "https://\n/{name}.example/v", "https://\r//{name}.example/v", " https://x.example/{name}", "https://xn--{name}/v", `${X}/vault/{NAME}`, `${X}/{name}/vault/{name}`, `${X}/{NAME}/{name}`, `${X}/v?at={name}`, `${X}/v#{name}`]) {
+        const p = await describe(X, front(t));
+        expect(p.publicOrigin, t).toBe(X);
+        expect(p.vaultTemplate, t).toBe(`${ISSUER}/vault/{name}`);
+      }
+      // its own address, however it writes the host, is taken in its plain form
+      for (const t of [`${X}/v/{name}`, "https://X.example:443/v/{name}"]) expect((await describe(X, front(t))).vaultTemplate, t).toBe(`${X}/v/{name}`);
+    });
+    it("a descriptor that came by a redirect is refused on every read, a saved public name's too (Codex N2)", async () => {
+      saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC });
+      try {
+        const asked: (RequestRedirect | undefined)[] = [];
+        const by = (res: () => Response) => (async (_: RequestInfo | URL, init?: RequestInit) => { asked.push(init?.redirect); return res(); }) as unknown as typeof fetch;
+        const as = (r: Response, over: Record<string, unknown>) => { for (const [k, value] of Object.entries(over)) Object.defineProperty(r, k, { value }); return r; };
+        const says = desc({ vault_url_template: `${PUBLIC}/vault/{name}` });
+        // what a browser hands back for a redirect it was told not to follow, a server's own 302, and one followed anyway
+        for (const res of [() => as(new Response(null), { type: "opaqueredirect", status: 0, ok: false }), () => new Response(JSON.stringify(says), { status: 302, headers: { location: "https://evil.example" } }), () => as(Response.json(says), { redirected: true })]) {
+          await expect(describe(ISSUER, by(res))).rejects.toThrow(/answers with a redirect/);
+          await expect(describe(ISSUER, limitedFetch(by(res)))).rejects.toThrow(/answers with a redirect/);
+        }
+        expect(new Set(asked)).toEqual(new Set(["manual"]));
+      } finally { localStorage.clear(); }
     });
     it("read by the issuer's own address: one ask, and the public name only as a sign-in by it confirmed it here, while the issuer lists it", async () => {
       const seen: string[] = [];
@@ -131,7 +157,7 @@ group("describe", () => {
       expect((await describe(PUBLIC, twoNames(desc({ issuer: `${ISSUER}/` }), desc({ issuer: `${ISSUER}/` })))).hub).toBe(ISSUER);
       await expect(describe(PUBLIC, twoNames(desc(), [desc()]))).rejects.toThrow(/doesn't confirm/);
       const seen: { url: string }[] = [];
-      await expect(describe(PUBLIC, twoNames(desc(), desc(), seen, { redirected: true }))).rejects.toThrow(/calls itself/);
+      await expect(describe(PUBLIC, twoNames(desc(), desc(), seen, { redirected: true }))).rejects.toThrow(/answers with a redirect/);
       expect(seen).toHaveLength(1);
     });
     it("a site naming someone else's issuer gets nothing from it: the issuer doesn't list it", async () => {

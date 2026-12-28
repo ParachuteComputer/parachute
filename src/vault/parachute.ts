@@ -89,6 +89,16 @@ const onHubOrDomain = (raw: string, hub: string, publicOrigin?: string) => {
   return (hub === CLOUD && u.hostname.endsWith(".parachute.computer")) || servedBy(hub);
 };
 
+/** Does a vault address template keep its host whatever the vault is called? One `{name}`, in the path.
+ *  In the host, or behind what a URL parser drops or rewrites (a tab, a line break, an extra slash, a backslash), a
+ *  vault's name would choose where its token goes, past any check of the origin. */
+const fixedHost = (template: string) => /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/\\?#{}]+\/[^\s\\?#{}]*\{name\}[^\s\\?#{}]*$/.test(template);
+/** The template with its host as a browser writes it (lower case, no default port): vault addresses are compared as text. */
+const plainHost = (template: string) => template.replace(/^[^/]+\/\/[^/]+/, new URL(template.replace("{name}", "x")).origin);
+
+/** An answer that came by a redirect, or is one: never followed, never a hub's word on itself. */
+const isRedirect = (res: Response) => res.redirected || res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
+
 /** How long the issuer is waited for when a personal door is typed by its public name (it holds up the sign-in). */
 const CONFIRM_MS = 4_000;
 /** `at`'s own descriptor, read with no redirect followed, when it names `issuer` as its issuer and lists `name` in its
@@ -97,6 +107,7 @@ async function confirmed(at: string, issuer: string, name: string, fetchImpl: ty
   let res: Response;
   try { res = await fetchImpl(`${at}/.well-known/parachute-account`, { headers: { Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(CONFIRM_MS) }); } catch { return "unreachable"; }
   // (a busy or failing server can't be asked just now; any other answer is a no, a redirect too: it is never followed)
+  if (isRedirect(res)) return "unconfirmed";
   if (!res.ok) return res.status === 429 || res.status >= 500 ? "unreachable" : "unconfirmed";
   let d: unknown;
   try { d = await res.json(); } catch { return "unconfirmed"; }
@@ -119,10 +130,12 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   const plainHub: Parachute = { hub, issuer: hub, accountMcp: `${hub}/account/mcp`, vaultTemplate: `${hub}/vault/{name}` };
   let res: Response;
   try {
-    res = await fetchImpl(`${hub}/.well-known/parachute-account`, { headers: { Accept: "application/json" } });
+    res = await fetchImpl(`${hub}/.well-known/parachute-account`, { headers: { Accept: "application/json" }, redirect: "manual" });
   } catch {
     throw new Error("Your Parachute didn't answer at that address.");
   }
+  // the hub at this address speaks for itself: another host, reached by a redirect, could claim its issuer and names
+  if (isRedirect(res)) throw new Error(`${hub} answers with a redirect, which Parachute doesn't follow here. If your Parachute has another address, use that one. Nothing was added.`);
   if (res.status === 404) return { ...plainHub, undescribed: true };
   if (!res.ok) throw new Error(`That Parachute didn't answer as expected (${res.status}).`);
   let d: unknown;
@@ -138,7 +151,7 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
     // a description that sends the sign-in elsewhere is refused, unless it is a personal door's public name
     // (the issuer as written, not as a URL parser would cut it: a path, name or query in it refuses the name)
     const typed = exactOrigin(hub), named = issuerAsWritten(d.issuer);
-    if (!typed || !named || res.redirected || !sameScheme(typed, named) || !boundOrigins(d).includes(typed)) throw refused();
+    if (!typed || !named || !sameScheme(typed, named) || !boundOrigins(d).includes(typed)) throw refused();
     const id = await confirmed(named, named, typed, fetchImpl);
     if (id === "unreachable") throw new Error(`Couldn't ask ${named} whether ${typed} is its own. Nothing was added.`);
     if (id === "unconfirmed") throw new Error(`${named} doesn't confirm ${typed} as its own. Nothing was added.`);
@@ -153,7 +166,7 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
     publicOrigin = listVaults().find((v) => originOf(v.issuer) === issuer && !!v.publicOrigin && v.publicOrigin !== issuer && listed.includes(v.publicOrigin))?.publicOrigin;
   }
   const accountMcp = safe(meta.account_mcp_endpoint) && onHubOrDomain(meta.account_mcp_endpoint, issuer, publicOrigin) ? meta.account_mcp_endpoint : `${issuer}/account/mcp`;
-  const vaultTemplate = safe(meta.vault_url_template) && (meta.vault_url_template as string).includes("{name}") && onHubOrDomain(meta.vault_url_template.replace("{name}", "x"), issuer, publicOrigin) ? meta.vault_url_template as string : `${issuer}/vault/{name}`;
+  const vaultTemplate = safe(meta.vault_url_template) && fixedHost(meta.vault_url_template) && onHubOrDomain(meta.vault_url_template.replace("{name}", "x"), issuer, publicOrigin) ? plainHost(meta.vault_url_template as string) : `${issuer}/vault/{name}`;
   const appClientId = typeof meta.app_client_id === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(meta.app_client_id) ? meta.app_client_id : null;
   // an address a person copies into their AI is taken only as the hub wrote it in its plain form: no spaces, line
   // breaks or other text after it (what a URL parser would quietly drop or rewrite)

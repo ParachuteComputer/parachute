@@ -47,7 +47,7 @@ function ownsInviteVault(inviteHub: string, vault: string, hostedHub: string | n
   return listVaults().some((v) => {
     if (v.vault !== vault || !isMine(v)) return false;
     const vOrigin = originOf(v.issuer);
-    return vOrigin === hub || vOrigin === inviteOrigin || (inviteOrigin === "https://my.parachute.computer" && vOrigin === CLOUD);
+    return vOrigin === hub || vOrigin === inviteOrigin || v.publicOrigin === inviteOrigin || (inviteOrigin === "https://my.parachute.computer" && vOrigin === CLOUD);
   });
 }
 type Held = InviteView & { hub: string; code: string };
@@ -123,7 +123,7 @@ export default function AcceptInvite() {
     setBusy(true); setError(null);
     try {
       const hostedHub = (await readHosted().catch(() => null))?.hub ?? null;
-      if (ownsInviteVault(invite.hub, invite.vault, hostedHub, window.location.origin)) {
+      if (!accepted && ownsInviteVault(invite.hub, invite.vault, hostedHub, window.location.origin)) {
         setBusy(false);
         setError(`This browser is signed in as ${invite.vault}'s owner. Open the invite in a private window or another browser to try it as ${invite.email ?? invite.name}.`);
         return;
@@ -132,13 +132,20 @@ export default function AcceptInvite() {
       // vault is then opened through the Parachute that origin names (cloud.'s descriptor), whose sign-in finds them
       const r = accepted ? null : await acceptWithCode(invite.hub, invite.code, signin.replace(/\s+/g, ""));
       const hub = signInHubFor(invite.hub, hostedHub, window.location.origin);
-      if (r) { setAccepted(true); writeMailed(invite.code, null); }
+      // (what the accept gave is the invite from here on: a sign-in that fails is tried again for that vault and level)
+      const got: Held = r ? { ...invite, vault: r.vault ?? invite.vault, can: r.can ?? invite.can } : invite;
+      if (r) { setAccepted(true); setInvite(got); writeMailed(invite.code, null); }
       // in: the vault opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
       // (the name becomes the sign-in's scope: only a vault's name goes there)
-      const vault = r?.vault ?? invite.vault;
-      if (!isVaultName(vault)) throw new Error("That invite names its vault in a way Parachute can't open. Ask for a new one.");
-      const next = await startShared(hub, vault, r?.can ?? inviteLevel(invite.can));
+      if (!isVaultName(got.vault)) throw new Error("That invite names its vault in a way Parachute can't open. Ask for a new one.");
+      // the vault the accept named, on every try: a guest's sign-in would take the place of the owner's here
+      if (ownsInviteVault(invite.hub, got.vault, hostedHub, window.location.origin)) {
+        setBusy(false);
+        setError(`The invite is accepted, but this browser is signed in as ${got.vault}'s owner, and opening it here would replace that. Sign in as ${invite.email ?? invite.name} in another browser.`);
+        return;
+      }
+      const next = await startShared(hub, got.vault, inviteLevel(got.can));
       await goTo(next.go);
     } catch (x) {
       setBusy(false);
@@ -157,6 +164,7 @@ export default function AcceptInvite() {
         if (!done) { setBusy(false); setError("Accepting is signed with your key: open Parachute on your phone or Mac and accept it there."); return; }
         targetVault = isVaultName(done.vault) ? done.vault : invite.vault;
         setAccepted(true);
+        setInvite({ ...invite, vault: targetVault, can: done.can || invite.can });
       }
       // in: now the usual sign-in to their Parachute, as someone else's, with the key when this device has one,
       // targeting the invited vault directly so multi-vault hubs open it instead of whichever vault sorts first
@@ -211,14 +219,15 @@ export default function AcceptInvite() {
             <p className="small">{isCloud(invite.hub) ? `We mail a code to ${invite.email}. No password, no app, and it's free.`
               : `${hostOf(invite.hub)} mails a code to ${invite.email}.`}</p>
           </> : <form className="stack" onSubmit={openWithCode}>
-            <label className="field">
+            {/* (once accepted the code is used: only the sign-in is left) */}
+            {!accepted && <label className="field">
               <span>The code {isCloud(invite.hub) ? "we" : hostOf(invite.hub)} mailed to {mailed}</span>
               <input inputMode="numeric" autoComplete="one-time-code" placeholder="123 456" value={signin} onChange={(e) => setSignin(e.target.value)}
                 aria-invalid={!!error} aria-describedby={error ? "code-error" : undefined} />
-            </label>
+            </label>}
             {error && <p className="error" id="code-error" role="alert">{error}</p>}
-            <button className="primary" type="submit" disabled={busy || signin.replace(/\s+/g, "").length !== 6}>{busy ? "Opening…" : `Open ${invite.vault}`}</button>
-            <button className="secondary" type="button" disabled={busy} onClick={() => void join()}>Send a new code</button>
+            <button className="primary" type="submit" disabled={busy || (!accepted && signin.replace(/\s+/g, "").length !== 6)}>{busy ? "Opening…" : `Open ${invite.vault}`}</button>
+            {!accepted && <button className="secondary" type="button" disabled={busy} onClick={() => void join()}>Send a new code</button>}
           </form>}
       </section> : <section className="card stack" aria-label="The invite">
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub)}.</p>
