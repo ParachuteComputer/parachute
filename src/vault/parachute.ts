@@ -4,8 +4,9 @@
 //   "box.example", "https://box.example", "https://box.example/vault/notes"  → the hub at https://box.example
 // The hub describes itself at /.well-known/parachute-account (core 0.8, 0.9 and Cloud): its OAuth issuer, its account
 // MCP (where `list-vaults` answers which vaults the person may reach) and where its vaults live.
-import { cleanVaultNames, isLoopback, isVaultName, MAX_VAULTS } from "./address";
+import { cleanVaultNames, exactOrigin, isLoopback, isVaultName, MAX_VAULTS } from "./address";
 import { servedBy } from "./hosted";
+import { listVaults, originOf, parseDoor, runsCloudWorkers, type DoorKind } from "./store";
 
 export const CLOUD = "https://cloud.parachute.computer";
 export const CLOUD_NAME = "Parachute Cloud";
@@ -36,9 +37,16 @@ export function parseHub(input: string): HubParse {
  *  account on another host of its own domain (cloud.parachute.computer → my.parachute.computer), and so may the
  *  Parachute that serves this page (vault/hosted.ts). */
 export type Parachute = { hub: string; issuer: string; accountMcp: string; vaultTemplate: string;
-  /** "cloud": the hub says it is Parachute Cloud (its descriptor's `door`), which keeps the name "Parachute" for its own
-   *  pages: the app registers there under another (oauth.ts cloudClientName: "Vault app on Android", "on a Mac"…) */
-  door?: "cloud";
+  /** A personal door's public name (`PUBLIC_DOMAIN`, T-1137) when it isn't the issuer's own origin, taken only when the
+   *  descriptor there and the issuer's own both list it in `bound_origins`. Its account and vaults may be there; every
+   *  sign-in, token, key request and record stays on `issuer` (= `hub`), and every list names the hub by the issuer. */
+  publicOrigin?: string;
+  /** What the hub's descriptor says it is (store.ts DoorKind): "cloud" keeps the name "Parachute" for its own pages (the
+   *  app registers there as oauth.ts cloudClientName), and so do a personal door's workers (store.ts runsCloudWorkers). */
+  door?: DoorKind;
+  /** The hub answered no descriptor (404): it said nothing of its door or public name, so what a device kept of them
+   *  stands (signInFlow.ts keep). */
+  undescribed?: true;
   /** The id the hub reserves for the Parachute app (its descriptor's `app_client_id`, Parachute Cloud's `parachute-app`):
    *  the app on a device signs in under it, named Parachute, instead of registering itself (oauth.ts). */
   appClientId?: string;
@@ -56,7 +64,7 @@ export type Parachute = { hub: string; issuer: string; accountMcp: string; vault
  *  and on Parachute Cloud once its descriptor says the account door carries the brief and the record tools
  *  (`account_mcp_brief`, T-476; a Cloud without it gave the AI a line about the tools and nothing else); else none, and
  *  each vault's own `<vault>/mcp` is the address (docs/design/VERSIONS.md: older hubs). */
-export const oneAddress = (p: Parachute): string | null => p.mcp ?? ((p.door !== "cloud" || p.accountMcpBrief) && p.accountMcpListed ? p.accountMcp : null);
+export const oneAddress = (p: Parachute): string | null => p.mcp ?? ((!runsCloudWorkers(p.door) || p.accountMcpBrief) && p.accountMcpListed ? p.accountMcp : null);
 
 /** https, or http on this machine. */
 const safe = (raw: unknown): raw is string => {
@@ -64,9 +72,16 @@ const safe = (raw: unknown): raw is string => {
   try { const u = new URL(raw); return !u.username && !u.password && (u.protocol === "https:" || (u.protocol === "http:" && isLoopback(u.hostname))); } catch { return false; }
 };
 
-const onHubOrDomain = (raw: string, hub: string) => {
+/** A personal door's `bound_origins` (parachute-cloud T-1137): `[issuer, PUBLIC_DOMAIN]`, each an exact origin. Entries
+ *  that aren't are skipped; a list that isn't one is empty. */
+const boundOrigins = (d: Record<string, unknown>): string[] =>
+  Array.isArray(d.bound_origins) ? d.bound_origins.slice(0, 20).flatMap((o) => { const x = exactOrigin(o); return x ? [x] : []; }) : [];
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+const onHubOrDomain = (raw: string, hub: string, publicOrigin?: string) => {
   const u = new URL(raw);
-  if (u.origin === hub) return true;
+  if (u.origin === hub || (publicOrigin !== undefined && u.origin === publicOrigin)) return true;
   if (u.protocol !== "https:") return false;
   // Parachute Cloud keeps its vaults and account on another host of its own domain; and the Parachute that serves this
   // very page (vault/hosted.ts: Cloud's staging door, a door on someone's own Cloudflare) may keep its on another host
@@ -74,7 +89,32 @@ const onHubOrDomain = (raw: string, hub: string) => {
   return (hub === CLOUD && u.hostname.endsWith(".parachute.computer")) || servedBy(hub);
 };
 
-/** Read the hub's own description; a hub with none (older than 0.8) is read as one that keeps everything on its origin. */
+/** How long the issuer is waited for when a personal door is typed by its public name (it holds up the sign-in). */
+const CONFIRM_MS = 4_000;
+/** `at`'s own descriptor, read with no redirect followed, when it names `issuer` as its issuer and lists `name` in its
+ *  `bound_origins`; else why not. */
+async function confirmed(at: string, issuer: string, name: string, fetchImpl: typeof fetch): Promise<Record<string, unknown> | "unreachable" | "unconfirmed"> {
+  let res: Response;
+  try { res = await fetchImpl(`${at}/.well-known/parachute-account`, { headers: { Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(CONFIRM_MS) }); } catch { return "unreachable"; }
+  // (a busy or failing server can't be asked just now; any other answer is a no, a redirect too: it is never followed)
+  if (!res.ok) return res.status === 429 || res.status >= 500 ? "unreachable" : "unconfirmed";
+  let d: unknown;
+  try { d = await res.json(); } catch { return "unconfirmed"; }
+  return isRecord(d) && issuerAsWritten(d.issuer) === issuer && boundOrigins(d).includes(name) ? d : "unconfirmed";
+}
+
+/** A descriptor's `issuer` when it is an exact origin as written (one trailing slash allowed, as issuers are often
+ *  written), else null. */
+const issuerAsWritten = (raw: unknown): string | null => (typeof raw === "string" ? exactOrigin(raw.endsWith("/") ? raw.slice(0, -1) : raw) : null);
+
+/** Read the hub's own description; a hub with none (older than 0.8) is read as one that keeps everything on its origin.
+ *  The hub must name itself as the address typed, with one exception (T-1137): a personal door's public name
+ *  (`PUBLIC_DOMAIN`), whose descriptor names another origin as issuer. That is taken only when the name typed is in the
+ *  `bound_origins` of both descriptors, the second read straight from the issuer (no redirect followed on either), both
+ *  names https (or both http on this machine). The answer is then the issuer's: `hub` and `issuer` are the issuer, and
+ *  the typed name is kept as `publicOrigin`. Read by the issuer's own address, a public name confirmed so at a
+ *  sign-in here is kept while the issuer still lists it. Hosted Cloud and a box send no `bound_origins`: nothing
+ *  changes for them. */
 export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind(globalThis)): Promise<Parachute> {
   const plainHub: Parachute = { hub, issuer: hub, accountMcp: `${hub}/account/mcp`, vaultTemplate: `${hub}/vault/{name}` };
   let res: Response;
@@ -83,25 +123,47 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   } catch {
     throw new Error("Your Parachute didn't answer at that address.");
   }
-  if (res.status === 404) return plainHub;
+  if (res.status === 404) return { ...plainHub, undescribed: true };
   if (!res.ok) throw new Error(`That Parachute didn't answer as expected (${res.status}).`);
-  let d: Record<string, unknown>;
-  try { d = await res.json() as Record<string, unknown>; } catch { throw new Error("That Parachute's answer about itself couldn't be read."); }
-  // the hub must name itself as the address typed: a description that sends the sign-in elsewhere is refused
+  let d: unknown;
+  try { d = await res.json(); } catch { throw new Error("That Parachute's answer about itself couldn't be read."); }
+  if (!isRecord(d)) throw new Error("That Parachute's answer about itself couldn't be read.");
   let issuer = "";
   try { issuer = new URL(String(d.issuer)).origin; } catch { /* refused below */ }
-  if (issuer !== hub) throw new Error(`That Parachute calls itself ${String(d.issuer).slice(0, 80)}, not ${hub}. Nothing was added.`);
-  const accountMcp = safe(d.account_mcp_endpoint) && onHubOrDomain(d.account_mcp_endpoint, hub) ? d.account_mcp_endpoint : plainHub.accountMcp;
-  const vaultTemplate = safe(d.vault_url_template) && (d.vault_url_template as string).includes("{name}") && onHubOrDomain(d.vault_url_template.replace("{name}", "x"), hub) ? d.vault_url_template as string : plainHub.vaultTemplate;
-  const appClientId = typeof d.app_client_id === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(d.app_client_id) ? d.app_client_id : null;
+  const refused = () => new Error(`That Parachute calls itself ${String(d.issuer).slice(0, 80)}, not ${hub}. Nothing was added.`);
+  let meta = d;
+  let publicOrigin: string | undefined;
+  const sameScheme = (x: string, y: string) => new URL(x).protocol === new URL(y).protocol;
+  if (issuer !== hub) {
+    // a description that sends the sign-in elsewhere is refused, unless it is a personal door's public name
+    // (the issuer as written, not as a URL parser would cut it: a path, name or query in it refuses the name)
+    const typed = exactOrigin(hub), named = issuerAsWritten(d.issuer);
+    if (!typed || !named || res.redirected || !sameScheme(typed, named) || !boundOrigins(d).includes(typed)) throw refused();
+    const id = await confirmed(named, named, typed, fetchImpl);
+    if (id === "unreachable") throw new Error(`Couldn't ask ${named} whether ${typed} is its own. Nothing was added.`);
+    if (id === "unconfirmed") throw new Error(`${named} doesn't confirm ${typed} as its own. Nothing was added.`);
+    // the issuer's own word is the one taken, for its door, its client id and where its account and vaults are
+    meta = id;
+    issuer = named;
+    publicOrigin = typed;
+  } else {
+    // read by the issuer itself (a later ask for a vault): a public name a sign-in by that name confirmed both ways on
+    // this device is kept while the issuer still lists it, so the door reads the same by either name; never asked again
+    const listed = boundOrigins(d);
+    publicOrigin = listVaults().find((v) => originOf(v.issuer) === issuer && !!v.publicOrigin && v.publicOrigin !== issuer && listed.includes(v.publicOrigin))?.publicOrigin;
+  }
+  const accountMcp = safe(meta.account_mcp_endpoint) && onHubOrDomain(meta.account_mcp_endpoint, issuer, publicOrigin) ? meta.account_mcp_endpoint : `${issuer}/account/mcp`;
+  const vaultTemplate = safe(meta.vault_url_template) && (meta.vault_url_template as string).includes("{name}") && onHubOrDomain(meta.vault_url_template.replace("{name}", "x"), issuer, publicOrigin) ? meta.vault_url_template as string : `${issuer}/vault/{name}`;
+  const appClientId = typeof meta.app_client_id === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(meta.app_client_id) ? meta.app_client_id : null;
   // an address a person copies into their AI is taken only as the hub wrote it in its plain form: no spaces, line
   // breaks or other text after it (what a URL parser would quietly drop or rewrite)
   const plainUrl = (raw: string) => { try { return new URL(raw).href === raw; } catch { return false; } };
-  const accountMcpListed = accountMcp === d.account_mcp_endpoint && plainUrl(accountMcp);
-  const mcp = safe(d.mcp_endpoint) && onHubOrDomain(d.mcp_endpoint, hub) && plainUrl(d.mcp_endpoint) ? d.mcp_endpoint : null;
-  return { hub, issuer, accountMcp, vaultTemplate, ...(d.door === "cloud" ? { door: "cloud" as const } : {}), ...(appClientId ? { appClientId } : {}),
+  const accountMcpListed = accountMcp === meta.account_mcp_endpoint && plainUrl(accountMcp);
+  const mcp = safe(meta.mcp_endpoint) && onHubOrDomain(meta.mcp_endpoint, issuer, publicOrigin) && plainUrl(meta.mcp_endpoint) ? meta.mcp_endpoint : null;
+  const door = parseDoor(meta.door);
+  return { hub: issuer, issuer, ...(publicOrigin ? { publicOrigin } : {}), accountMcp, vaultTemplate, ...(door ? { door } : {}), ...(appClientId ? { appClientId } : {}),
     ...(mcp ? { mcp } : {}), ...(accountMcpListed ? { accountMcpListed } : {}),
-    ...(typeof d.account_mcp_brief === "number" && d.account_mcp_brief > 0 ? { accountMcpBrief: true } : {}) };
+    ...(typeof meta.account_mcp_brief === "number" && meta.account_mcp_brief > 0 ? { accountMcpBrief: true } : {}) };
 }
 
 /** A vault's API root, from where the Parachute says its vaults live. */

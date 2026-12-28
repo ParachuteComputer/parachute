@@ -210,6 +210,67 @@ describe("AcceptInvite multi-vault hub target (NEW-4)", () => {
   });
 });
 
+describe("AcceptInvite: a link invite with parts missing or odd", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    forgetWhoseCache();
+    vi.unstubAllGlobals();
+    window.history.pushState({}, "", "/");
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  });
+
+  async function openLinkInvite(payload: Record<string, unknown>, hub = "https://alice.example") {
+    const inviteCode = "C".repeat(43);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === `${hub}/account/invites/look`) return Response.json(payload);
+      return new Response(null, { status: 404 });
+    }));
+    render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText(/The invite link/i), { target: { value: `${hub}/invite#${inviteCode}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the invite" }));
+  }
+
+  it("an invite with an empty sender, or no name to appear as, still opens", async () => {
+    await openLinkInvite({ vault: "studio", from: "", name: "Bob", can: "write" });
+    expect((await screen.findByText(/invites you to/)).textContent).toMatch(/^Someone invites you to studio/);
+    // and one that names no one to appear as still opens, without that line
+    cleanup();
+    await openLinkInvite({ vault: "studio", from: "Alice", name: null, can: "write" });
+    await screen.findByText(/Alice invites you to/);
+    expect(screen.queryByText(/You'll appear as/)).toBeNull();
+  });
+
+  it("a preview not in an invite's shape is refused, not drawn", async () => {
+    await openLinkInvite({ vault: { html: "<b>x</b>" }, from: "Alice", name: "Bob", can: "write" });
+    expect(await screen.findByText("That Parachute's answer about the invite couldn't be read.")).toBeTruthy();
+    expect(screen.queryByText(/invites you to/)).toBeNull();
+  });
+});
+
+describe("AcceptInvite: the vault name an invite opens becomes a sign-in's scope", () => {
+  afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.pushState({}, "", "/"); });
+  it("a code accepted for something that isn't a vault's name opens nothing", async () => {
+    const odd = "a vault:b:write";
+    const code = "E".repeat(43);
+    window.history.pushState({}, "", `/invite#${code}`);
+    sessionStorage.setItem("parachute.invite.mailed.v1", JSON.stringify({ code, email: "bo@example.com" }));
+    const shared = vi.spyOn(signInFlow, "startShared");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/account/invites/look")) return Response.json({ vault: odd, from: "Mara", name: "Bo", can: "read", join: "email", email: "bo@example.com" });
+      if (url.endsWith("/account/invites/accept")) return Response.json({ vault: odd, can: "read", signed_in: true });
+      return new Response(null, { status: 404 });
+    }));
+    render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText(/The code .* mailed to bo@example\.com/), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: `Open ${odd}` }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(shared).not.toHaveBeenCalled();
+  });
+});
+
 describe("an invite says only what is so of where it comes from and what it gives", () => {
   const pasted = "C".repeat(43);
   afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

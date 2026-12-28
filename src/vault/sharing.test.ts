@@ -1,7 +1,7 @@
 // An invite link, as the hub makes it (core share-invites.ts): `<hub>/invite#<code>`. The app takes the hub and the code
 // from it and nothing else; anything else isn't an invite.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accountName, copyOf, downloadVault, endAccess, inviteTo, leaveVault, nameProblem, parseInviteLink, saveAccountName, signInHubFor, takeBackInvite, vaultPeople } from "./sharing";
+import { acceptWithCode, accountName, copyOf, downloadVault, endAccess, inviteFrom, inviteLevel, inviteTo, leaveVault, nameProblem, parseInviteLink, saveAccountName, sharesByEmail, signInHubFor, takeBackInvite, vaultPeople } from "./sharing";
 import { setWhose } from "./whose";
 import { findVault, saveVault } from "./store";
 import { progressWords } from "../shell/device";
@@ -169,6 +169,17 @@ describe("an invite by email, as Cloud answers it", () => {
       answer(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })); // the renewal ends, for the next test
     }
   });
+  it("a personal door's refusal names the person's own Parachute, not Parachute Cloud", async () => {
+    saveVault({ ...rec, door: "personal" });
+    cloud({ invites: () => new Response(null, { status: 403 }) });
+    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Your Parachute answered 403.");
+  });
+  it("a personal door is the person's own even where a tab still takes it for Cloud", async () => {
+    localStorage.clear();
+    saveVault({ ...rec, issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token", door: "personal" });
+    cloud({ invites: () => new Response(null, { status: 403 }) });
+    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Your Parachute answered 403.");
+  });
   it("someone already in the vault: by the name you gave them", async () => {
     cloud({ invites: () => new Response(JSON.stringify({ error: "already_member", message: "priya@example.com is on shared already." }), { status: 409 }) });
     await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Priya is in shared already.");
@@ -333,5 +344,74 @@ describe("your display name (T-641)", () => {
     expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: "Aaron" });
     expect(await saveAccountName(findVault("shared")!, "Aaron")).toBeNull();
     expect(seen).toEqual([]);
+  });
+
+});
+
+describe("an invite preview as the hub reads it (inviteFrom)", () => {
+  it("needs a vault named as text; the rest defaults (a level it doesn't say stays unsaid, which reads as read)", () => {
+    for (const vault of ["", 7, null, { x: 1 }]) expect(inviteFrom({ vault, name: "Ann" }), String(vault)).toBeNull();
+    expect(inviteFrom({ vault: "recipes", name: "Ann" })).toMatchObject({ vault: "recipes", can: "", from: null });
+    expect(inviteLevel(inviteFrom({ vault: "recipes", name: "Ann" })!.can)).toBe("read");
+  });
+  it("a personal door shares through Cloud's sharing door, as it did when it said \"cloud\" (T-1137); a box doesn't", () => {
+    const at = (door?: "cloud" | "personal") => ({ key: "k", issuer: "https://me.example", vault: "v", tokenEndpoint: "", clientId: "", accessToken: "", scope: "", addedAt: "", ...(door ? { door } : {}) });
+    expect([sharesByEmail(at("cloud")), sharesByEmail(at("personal")), sharesByEmail(at())]).toEqual([true, true, false]);
+  });
+  it("each level core 0.9.2 says of an invite's role (read, member, write) reads as what it lets you do", () => {
+    expect(["read only", "read and write", "read, write and manage"].map((can) => inviteLevel(inviteFrom({ vault: "v", name: "Ann", can })!.can))).toEqual(["read", "write", "write"]);
+  });
+  it("is Cloud's mailed invite only with the address it mails to", () => {
+    expect(inviteFrom({ vault: "v", name: "Ann", join: "email", email: "ann@example.com" })).toMatchObject({ join: "email", email: "ann@example.com" });
+    for (const email of [undefined, "", 7]) expect(inviteFrom({ vault: "v", name: "Ann", join: "email", email })).not.toHaveProperty("join");
+  });
+});
+
+describe("acceptWithCode: a code the door took is accepted, whatever it names", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answering = (body: unknown, status = 200) => vi.stubGlobal("fetch", (async () => new Response(body === null ? null : JSON.stringify(body), { status })) as typeof fetch);
+  it("an answer with no vault in it is still a yes (the code is spent): the invite's own vault opens", async () => {
+    answering({ can: "write", signed_in: true });
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).resolves.toEqual({ can: "write", signed_in: true });
+  });
+  it("a vault named in a way that isn't a vault's name is left out", async () => {
+    answering({ vault: "a vault:b:write", can: "read", signed_in: false });
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).resolves.toEqual({ can: "read", signed_in: false });
+  });
+  it("a level it says is read as an invite's is (a box's \"read and write\"; one it doesn't know is read), and one it doesn't say is left to the invite's", async () => {
+    answering({ vault: "shared", can: "admin", signed_in: true });
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).resolves.toEqual({ vault: "shared", can: "read", signed_in: true });
+    answering({ vault: "shared", can: "read and write", signed_in: true });
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).resolves.toEqual({ vault: "shared", can: "write", signed_in: true });
+    answering({ vault: "shared", signed_in: true });
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).resolves.toEqual({ vault: "shared", signed_in: true });
+  });
+  it("a page some host answers in its place (not the door's JSON) is no answer: the code isn't taken as spent", async () => {
+    vi.stubGlobal("fetch", (async () => new Response("<!doctype html><p>app</p>", { status: 200, headers: { "content-type": "text/html" } })) as typeof fetch);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).rejects.toThrow("That Parachute's answer about the invite couldn't be read.");
+  });
+  it("a host's own error page is no answer either, in the same words", async () => {
+    vi.stubGlobal("fetch", (async () => new Response("<!doctype html><p>405</p>", { status: 405, headers: { "content-type": "text/html" } })) as typeof fetch);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).rejects.toThrow("That Parachute's answer about the invite couldn't be read.");
+  });
+  it.each([400, 403, 404])("an HTML %i (a host's page or a firewall's) is no answer: the door answers JSON", async (status) => {
+    vi.stubGlobal("fetch", (async () => new Response("<!doctype html>", { status, headers: { "content-type": "text/html" } })) as typeof fetch);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).rejects.toMatchObject({ code: "not_the_door" });
+  });
+  it.each([429, 500])("a CDN's HTML %i keeps its status", async (status) => {
+    vi.stubGlobal("fetch", (async () => new Response("<!doctype html>", { status, headers: { "content-type": "text/html" } })) as typeof fetch);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).rejects.toMatchObject({ code: String(status) });
+  });
+  it("a CDN's error page in front of the door keeps its status (the code may have gone through)", async () => {
+    vi.stubGlobal("fetch", (async () => new Response("<!doctype html><p>timeout</p>", { status: 524, headers: { "content-type": "text/html" } })) as typeof fetch);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).rejects.toMatchObject({ message: "That Parachute didn't answer (524).", code: "524" });
+  });
+  it("a yes with no body it could read (empty, cut off) is still a yes", async () => {
+    answering(null, 204);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).resolves.toEqual({ signed_in: false });
+  });
+  it("a refusal is a no, with the door's own code", async () => {
+    answering({ error: "bad_code", message: "That code didn't work." }, 400);
+    await expect(acceptWithCode("https://cloud.example", "C".repeat(43), "123456")).rejects.toMatchObject({ message: "That code didn't work.", code: "bad_code" });
   });
 });

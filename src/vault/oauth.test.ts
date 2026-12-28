@@ -204,6 +204,14 @@ describe("beginSignIn", () => {
     await beginSignIn(begin({ step: "list" }), cloudLike(META, names)).catch(() => null);
     expect(names.at(-1)).toBe("Parachute");
   });
+  it("on a personal door (door: \"personal\", T-1137), registers under the same name as on Cloud: it runs Cloud's workers, which keep \"Parachute\"", async () => {
+    const names: string[] = [];
+    const personal = { ...P, hub: "https://me.workers.example", issuer: "https://me.workers.example", door: "personal" as const };
+    const meta = { ...META, issuer: "https://me.workers.example", authorization_endpoint: "https://me.workers.example/oauth/authorize", token_endpoint: "https://me.workers.example/oauth/token", registration_endpoint: "https://me.workers.example/oauth/register" };
+    const url = new URL(await beginSignIn({ parachute: personal, step: "list", how: "page" }, cloudLike(meta, names)));
+    expect(url.searchParams.get("client_id")).toBe("client-1");
+    expect(names).toEqual(["Vault app on Linux"]);
+  });
   it("on a device, signs in under the id the hub reserves for the app (Cloud's parachute-app) where the hub says who sent each return: no registration, so its page names Parachute", async () => {
     const names: string[] = [];
     const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const, appClientId: "parachute-app" };

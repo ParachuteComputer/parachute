@@ -14,7 +14,7 @@ import { cleanFolder } from "../vault/folder";
 import { CLOUD, HubRefused } from "../vault/parachute";
 import { onCloud } from "../vault/onCloud";
 import { homeVault } from "../shell/frameSource";
-import { originOf, hostOf } from "../vault/store";
+import { originOf, hostOf, runsCloudWorkers } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { signInWords, startNewVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
@@ -60,10 +60,12 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
   const loc = useLocation();
   const rec = vaults.find((v) => v.key === from) ?? null;
   const cloud = !!rec && (rec.door === "cloud" || onCloud(rec));
+  // Cloud's workers' name rule holds on a personal door too (T-1137); the line about names shared across Cloud doesn't
+  const workers = cloud || (!!rec && runsCloudWorkers(rec.door));
   const [notes, setNotes] = useState<{ id: string; path: string }[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [withFiles, setWithFiles] = useState<string[]>([]);
-  const [typed, setTyped] = useState(() => params.get("name") ?? nameFrom(folder, cloud));
+  const [typed, setTyped] = useState(() => params.get("name") ?? nameFrom(folder, workers));
   const [line, setLine] = useState(() => params.get("line") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => stateError(loc.state));
@@ -82,8 +84,8 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
   }, [from, folder, ok]);
   const bar = <Bar title="Share this folder" back={true} onBack={backOrLauncher} />;
   if (!rec || !ok) return <main className="screen">{bar}<section className="card"><p>Only a folder in a vault of your own that this device may change can be shared from here.</p></section></main>;
-  const name = nameFrom(typed, cloud);
-  const validName = cloud ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
+  const name = nameFrom(typed, workers);
+  const validName = workers ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
   async function go(e: FormEvent) {
     e.preventDefault();
     if (busy || !rec || !notes?.length) return;
@@ -138,8 +140,9 @@ function MakeVault() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => stateError(loc.state));
   const cloud = vaults.some((v) => originOf(v.issuer) === hub && (v.door === "cloud" || onCloud(v))) || hub === originOf(CLOUD);
-  const name = nameFrom(typed, cloud);
-  const validName = cloud ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
+  const workers = cloud || vaults.some((v) => originOf(v.issuer) === hub && runsCloudWorkers(v.door));
+  const name = nameFrom(typed, workers);
+  const validName = workers ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
   const choices: { id: Audience; label: string; hint: string }[] = [
     { id: "vault", label: "A separate space (for people, clients, or an AI)", hint: "Anyone or any AI you give access to sees only this vault, never your other vaults." },
     { id: "topic", label: "Just me, for a topic", hint: `a folder in ${main ? main.vault : "your main vault"}, with your other notes` },

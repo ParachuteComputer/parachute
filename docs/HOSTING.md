@@ -27,8 +27,8 @@ link), and the sign-in is kept in the browser's storage for that address.
    frame from being sent anywhere. A host should refuse a build whose policy it hasn't read (Cloud's build does).
 4. **Say which Parachute it is**, on the same origin: `/.well-known/parachute-account`, as a hub answers it (JSON with
    its `issuer`). The app reads it once a tab (`src/vault/hosted.ts`) and then:
-   - starts at that Parachute: on Cloud (`door: "cloud"`) a first screen with one button, **Sign in**; on any other, its
-     address filled in on the usual first screen;
+   - starts at that Parachute: on Cloud (`door: "cloud"`, which a door on your own Cloudflare says too for now) a first screen with one button, **Sign in**; on any other (a
+     door that says `"personal"` too), its address filled in on the usual first screen;
    - takes its word for where its vaults and account live, on another host of its own if it says so (a hub the page
      isn't served by must keep them on its own origin, as before; Cloud's production pair is known to every build);
    - on Cloud, signs in under the name **Parachute**, which Cloud keeps for return addresses of its own.
@@ -81,3 +81,6 @@ shows (its consent page naming Parachute, vaults on a host apart from the sign-i
   can't fetch this build as a package. Three things in parachute-core, none started here.
 - **A door on your own Cloudflare** sends no mail and a browser has no key, so the web build signs in there only after
   a session link opened by hand (`deploy/personal/README.md` in parachute-cloud).
+- **A door on your own Cloudflare under its own name** (`PUBLIC_DOMAIN`, its issuer on another origin): the app takes
+  that name only when the descriptor there and the issuer's own both list it in `bound_origins`; it signs in on the
+  issuer and keeps the name beside it (`src/vault/parachute.ts describe`, T-1137).

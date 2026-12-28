@@ -10,7 +10,8 @@ export function plainOrigin(origin: string): string {
 }
 
 export function knownHubs(): string[] {
-  const hubs = [...listVaults().map((v) => originOf(v.issuer)), ...settingsNow().hubs.map((h) => h.hub)];
+  // a personal door's public name (T-1137) is the same hub as its issuer: no applet reaches it as a service either
+  const hubs = [...listVaults().flatMap((v) => [originOf(v.issuer), ...(v.publicOrigin ? [v.publicOrigin] : [])]), ...settingsNow().hubs.map((h) => h.hub)];
   return [...new Set(hubs.filter(Boolean).map(plainOrigin))];
 }
 

@@ -1,13 +1,13 @@
 // A published record's link, and who can open it (T-476 stranger walk: "anyone with its link can read it", with no
 // link; and a link sent from a laptop hub that nobody else could open).
 import { CLOUD } from "./parachute";
-import { vaultUrlOf, type VaultRecord } from "./store";
+import { runsCloudWorkers, vaultUrlOf, type VaultRecord } from "./store";
 
 /** Where anyone with the link reads a vault's published records: the hub's page for one, `<vault>/view/<id>` (core
- *  serves it to a reader with no sign-in). A Parachute Cloud door has no such page yet (Cloud, and your own Parachute
- *  on your own Cloudflare, which runs Cloud's workers: T-476 walk, the link was a 404): null, and the app says so. */
+ *  serves it to a reader with no sign-in). Parachute Cloud and personal Cloudflare doors run Cloud's workers and have no
+ *  such page yet (T-476 walk, the link was a 404): null, and the app says so. */
 export function viewBase(r: Pick<VaultRecord, "issuer" | "vault" | "url" | "door">): string | null {
-  if (r.issuer === CLOUD || r.door === "cloud") return null;
+  if (r.issuer === CLOUD || runsCloudWorkers(r.door)) return null;
   return `${vaultUrlOf(r).replace(/\/$/, "")}/view/`;
 }
 

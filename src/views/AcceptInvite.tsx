@@ -14,6 +14,7 @@ import { listVaults, originOf } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { CLOUD } from "../vault/parachute";
 import { registerVaultForgetter } from "../vault/forget";
+import { isVaultName } from "../vault/address";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
 /** Is the invite's Parachute really Parachute Cloud? By its address (or the Cloud serving this page), never by what the
@@ -134,7 +135,10 @@ export default function AcceptInvite() {
       if (r) { setAccepted(true); writeMailed(invite.code, null); }
       // in: the vault opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
-      const next = await startShared(hub, r?.vault ?? invite.vault, r?.can ?? inviteLevel(invite.can));
+      // (the name becomes the sign-in's scope: only a vault's name goes there)
+      const vault = r?.vault ?? invite.vault;
+      if (!isVaultName(vault)) throw new Error("That invite names its vault in a way Parachute can't open. Ask for a new one.");
+      const next = await startShared(hub, vault, r?.can ?? inviteLevel(invite.can));
       await goTo(next.go);
     } catch (x) {
       setBusy(false);
@@ -151,7 +155,7 @@ export default function AcceptInvite() {
       if (!accepted) {
         const done = await acceptWithKey(invite.hub, invite.code);
         if (!done) { setBusy(false); setError("Accepting is signed with your key: open Parachute on your phone or Mac and accept it there."); return; }
-        targetVault = done.vault || invite.vault;
+        targetVault = isVaultName(done.vault) ? done.vault : invite.vault;
         setAccepted(true);
       }
       // in: now the usual sign-in to their Parachute, as someone else's, with the key when this device has one,
@@ -196,7 +200,7 @@ export default function AcceptInvite() {
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub)}.</p>
         <p>{changes ? `${gives}. ${invite.from ?? "Its owner"} can end your access any time.`
           : `${gives}, and ${invite.from ?? "its owner"} can end your access any time.`}</p>
-        {changes && <p>You'll appear as {invite.name} here.</p>}
+        {changes && invite.name && <p>You'll appear as {invite.name} here.</p>}
         {inShell() ? <>
           <p>Open this invite in your browser for now: {isCloud(invite.hub) ? "on Parachute Cloud, " : ""}a vault shared with you opens there.</p>
           <button className="primary" type="button" onClick={() => void openLinkOut(`${invite.hub}/invite#${invite.code}`).catch(() => undefined)}>Open in browser</button>
@@ -219,7 +223,7 @@ export default function AcceptInvite() {
       </section> : <section className="card stack" aria-label="The invite">
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub)}.</p>
         <p>{gives}{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
-        {changes && <p>You'll appear as {invite.name} here.</p>}
+        {changes && invite.name && <p>You'll appear as {invite.name} here.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {accepted
           ? <button className="primary" type="button" disabled={busy} onClick={() => void accept()}>{busy ? "Signing in…" : `Sign in to ${hostOf(invite.hub)}`}</button>

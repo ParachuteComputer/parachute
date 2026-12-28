@@ -16,7 +16,9 @@ import { answerLinkOut, LINK_OUT_REST_MS, useFrameSource } from "./frameSource";
 import { START_KEY } from "./start";
 import { checkSheet } from "../theme/sheet";
 import { SHEET_KEY, _resetThemeStoreForTest, _takeThemeRowsForTest, sheetRunsNow } from "../theme/store";
+import { canWriteVault } from "../frame/vaultAccess";
 import { saveVault } from "../vault/store";
+import { frameVault } from "./frameBridge";
 
 const CSS = ".pa-card { border-radius: 4px; }";
 let now = 1_000_000;
@@ -98,5 +100,16 @@ describe("home.start from a frame (P1-4)", () => {
     await yes.result;
     expect(writes.startApplet).toHaveBeenCalledWith("home", "a1");
     expect(chosenStart()).toBeNull();
+  });
+});
+
+describe("what a frame hears of someone else's vault", () => {
+  it("one on a personal door, held for reading, isn't offered as one to change (T-1137), as on Cloud; a box's says nothing", () => {
+    const deps = depsFor("built-in");
+    const said = (door?: "cloud" | "personal") => {
+      const r = saveVault({ issuer: `https://${door ?? "box"}.example`, vault: "recipes", tokenEndpoint: "https://x.example/t", clientId: "c", accessToken: "tok", scope: "vault:recipes:read", addedAt: "2026-12-01T00:00:00Z", ...(door ? { door } : {}) });
+      return canWriteVault(frameVault(r, "theirs", false, "read", deps.may?.(r), deps.cloud?.(r)));
+    };
+    expect([said("personal"), said("cloud"), said()]).toEqual([false, false, true]);
   });
 });

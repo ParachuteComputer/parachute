@@ -61,6 +61,16 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     expect(screen.getByText(/letters.*numbers/i)).toBeTruthy();
   });
 
+  it("on a personal door (T-1137) keeps Cloud's workers' name rule, without the line about names shared across Cloud", () => {
+    const me = "https://me.workers.example";
+    const rec = saveVault({ issuer: me, vault: "home", tokenEndpoint: `${me}/oauth/token`, clientId: "c1", accessToken: "t1", scope: "vault:home:read vault:home:write", addedAt: "2026-12-07T00:00:00Z", door: "personal" });
+    setWhose(rec, "mine");
+    render(<MemoryRouter initialEntries={["/vaults/new"]}><Routes><Route path="/vaults/new" element={<NewVault />} /></Routes></MemoryRouter>);
+    expect(screen.queryByText(/Names are shared across Parachute Cloud/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Its name"), { target: { value: "my_notes" } });
+    expect(screen.getByText("my-notes")).toBeTruthy();
+  });
+
   it("maps legacy ?who=people and ?who=apart URLs cleanly to the separate vault choice", () => {
     seedCloudHome();
     for (const legacy of ["people", "apart"]) {

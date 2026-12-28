@@ -8,7 +8,9 @@ import { nativeNow, type InviteView } from "../services/native";
 import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
 import { endedSaying } from "./failure";
 import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
-import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, originOf, runsCloudWorkers, vaultUrlOf, type VaultRecord } from "./store";
+import { isVaultName } from "./address";
+import { onCloud } from "./onCloud";
 import { inShell } from "./oauth";
 import type { Level } from "./parachute";
 import { downloadOut, saveBlobOut, type Progress } from "../shell/device";
@@ -17,15 +19,20 @@ import { registerVaultForgetter } from "./forget";
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
 export const sharingHub = (rec: VaultRecord): string | null => (rec.url ? null : originOf(rec.issuer));
 
-/** Parachute Cloud shares by email (T-476): its account door, called with the vault's own sign-in, no key. */
-export const sharesByEmail = (rec: VaultRecord): boolean => rec.door === "cloud";
+/** Parachute Cloud shares by email (T-476): its account door, called with the vault's own sign-in, no key. A personal
+ *  door runs the same door (it may still say "cloud"); it sends no mail, and refuses sharing until its gate, in its
+ *  own words. */
+export const sharesByEmail = (rec: VaultRecord): boolean => runsCloudWorkers(rec.door);
+/** Where that door is, in the words of its errors: Parachute Cloud by its name, any other (a personal door, a box) as
+ *  the person's own. The same rule as signInFlow.ts placeOf. */
+const placeOf = (rec: VaultRecord) => (rec.door !== "personal" && (rec.door === "cloud" || onCloud(rec)) ? "Parachute Cloud" : "Your Parachute");
 
 const CLOUD_MS = 20_000;
 /** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). `under`:
  *  where on Cloud's account door (the vault's own place, or `/account` for account endpoints like `/summary` and `/display-name`, T-641). */
 async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown, under = `/account/vaults/${encodeURIComponent(rec.vault)}`): Promise<T> {
   const f = withCurrentToken(rec.key, fetch);
-  const late = () => new Error("Parachute Cloud didn't answer in time. Try again.");
+  const late = () => new Error(`${placeOf(rec)} didn't answer in time. Try again.`);
   // its own time: a call the person waited on a sheet for (the kit waits as long as the sheet is up) never hangs after it
   const send = (token: string) => f(`${originOf(rec.issuer)}${under}${path}`, {
     method, cache: "no-store", signal: AbortSignal.timeout(CLOUD_MS),
@@ -44,7 +51,7 @@ async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body
     else if (lastRefreshFailure(rec.key) === "refused") throw Object.assign(new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`), { code: "signed_out", status: 401 });
   }
   const json = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  if (!res.ok) throw Object.assign(new Error(json?.message ?? `Parachute Cloud answered ${res.status}.`), { code: json?.error ?? String(res.status), status: res.status });
+  if (!res.ok) throw Object.assign(new Error(json?.message ?? `${placeOf(rec)} answered ${res.status}.`), { code: json?.error ?? String(res.status), status: res.status });
   return json as T;
 }
 
@@ -187,7 +194,7 @@ export async function saveAccountName(rec: VaultRecord, name: string): Promise<s
   } catch (e) {
     // a door whose summary already said it keeps a name isn't written off over one refused save: that's a failure to say
     if (!noName(e)) throw e;
-    if (accountNames.has(originOf(rec.issuer))) throw new Error("Parachute Cloud didn't take your name just now. Try again later.");
+    if (accountNames.has(originOf(rec.issuer))) throw new Error(`${placeOf(rec)} didn't take your name just now. Try again later.`);
     nameless.add(originOf(rec.issuer));
     return null;
   }
@@ -202,7 +209,7 @@ async function tool(rec: VaultRecord, name: "invite-to-vault" | "take-back-invit
 
 export async function inviteTo(rec: VaultRecord, name: string, from: string | null, by?: { email: string; can: "read" | "write" }): Promise<{ id: string; url: string; expires_at: string; email?: string }> {
   if (sharesByEmail(rec)) {
-    if (!by) throw new Error("Parachute Cloud invites by email: give their address.");
+    if (!by) throw new Error(`${placeOf(rec)} invites by email: give their address.`);
     const r = await cloudCall<CloudInvite & { sent: boolean }>(rec, "POST", "/invites", { email: by.email, name, can: by.can, ...(from ? { from } : {}) }).catch((e: unknown) => {
       // someone already in: by the name the person gave them (Cloud's words name their address)
       throw (e as { code?: string })?.code === "already_member" ? Object.assign(new Error(`${name} is in ${rec.vault} already.`), { code: "already_member" }) : e;
@@ -343,16 +350,33 @@ export function parseInviteLink(link: string): { hub: string; code: string } | n
   return { hub: u.origin, code };
 }
 
-/** What an invite's `can` gives. A box says "read and write" (core share-invites.ts), Cloud "write" or "read"; anything
- *  else, or nothing, is read: the app never says, or asks for, more than the invite gave. */
-export const inviteLevel = (can: unknown): Level => (can === "write" || can === "read and write" ? "write" : "read");
+/** What an invite's `can` gives. A box says "read and write", or "read, write and manage" for one who runs the vault too
+ *  (core share-invites.ts shareCanLabel; the app asks for no more than write), Cloud "write" or "read"; anything else, or
+ *  nothing, is read: the app never says, or asks for, more than the invite gave. */
+export const inviteLevel = (can: unknown): Level => (can === "write" || can === "read and write" || can === "read, write and manage" ? "write" : "read");
 
 /** What an invite lets you into, read with its code alone; null when it isn't open. */
 export async function lookInvite(hub: string, code: string): Promise<InviteView | null> {
   const res = await fetch(`${hub}/account/invites/look`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), credentials: "omit" });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(res.status === 429 ? "That Parachute asks to wait a moment before trying again." : `That Parachute didn't answer (${res.status}).`);
-  return (await res.json()) as InviteView;
+  const v = inviteFrom(await res.json().catch(() => null));
+  if (!v) throw new Error("That Parachute's answer about the invite couldn't be read.");
+  return v;
+}
+
+/** An invite as the hub reads it (SHARING.md: `{vault, from, name, can, expires_at}`, Cloud's with `join` and `email`),
+ *  taken only in that shape: what it says is drawn on the page. Null for anything else. Pure. */
+export function inviteFrom(body: unknown): InviteView | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  const text = (x: unknown, max: number): x is string => typeof x === "string" && x.length > 0 && x.length <= max;
+  if (!text(b.vault, 200)) return null;
+  // `can`: as the hub says it, empty when it says none (inviteLevel reads that as read)
+  // (any other field the page draws is taken only as text, else as missing)
+  return { vault: b.vault, from: text(b.from, 1000) ? b.from : null, name: text(b.name, 1000) ? b.name : "", can: text(b.can, 40) ? b.can : "", expires_at: text(b.expires_at, 40) ? b.expires_at : "",
+    // Cloud's mailed invite only with the address it mails to (Join names it)
+    ...(b.join === "email" && text(b.email, 320) ? { join: "email" as const, email: b.email } : {}) };
 }
 
 /** The Parachute an invite's vault is opened through: the one that serves this page when the invite is on this
@@ -376,13 +400,22 @@ export async function joinInvite(hub: string, code: string): Promise<{ email: st
  *  sign-in, its `authorizeHomeRedirect`; staging: its one origin). From a page on that origin the browser is signed in
  *  there too. From another page nothing is set (the installed app doesn't get here: its invite page says to open the
  *  invite in the browser; a web build served elsewhere accepts, then can't open the vault through my.). */
-export async function acceptWithCode(inviteHub: string, code: string, signinCode: string): Promise<{ vault: string; can: Level; signed_in: boolean }> {
+export async function acceptWithCode(inviteHub: string, code: string, signinCode: string): Promise<{ vault?: string; can?: Level; signed_in: boolean }> {
   const at = originOf(inviteHub);
   const res = await fetch(`${at}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
     credentials: at === window.location.origin ? "include" : "omit" });
-  const j = (await res.json().catch(() => null)) as { vault?: string; can?: string; signed_in?: boolean; error?: string; message?: string } | null;
-  if (!res.ok || typeof j?.vault !== "string") throw Object.assign(new Error(j?.message ?? `That Parachute didn't answer (${res.status}).`), { code: j?.error ?? String(res.status) });
-  return { vault: j.vault, can: inviteLevel(j.can), signed_in: j.signed_in === true };
+  // a page some host serves in the door's place (an app's index.html, its 404 or 405, a firewall's 403) is no answer:
+  // the code wasn't taken. (Any other 2xx is the door's yes: a yes whose body is empty or cut off still spent the code.
+  // A 429 or 5xx page, a CDN's in front of the door, keeps its status below: the code may have gone through.)
+  if (!(res.status === 429 || res.status >= 500) && /text\/html/i.test(res.headers.get("content-type") ?? "")) throw Object.assign(new Error("That Parachute's answer about the invite couldn't be read."), { code: "not_the_door" });
+  const read = (await res.json().catch(() => null)) as unknown;
+  const j = (read && typeof read === "object" && !Array.isArray(read) ? read : {}) as { vault?: unknown; can?: unknown; signed_in?: unknown; error?: unknown; message?: unknown };
+  if (!res.ok) throw Object.assign(new Error(typeof j.message === "string" ? j.message : `That Parachute didn't answer (${res.status}).`), { code: typeof j.error === "string" ? j.error : String(res.status) });
+  // accepted (the code is spent: a yes that names no vault, not as a vault's name, or with no body it could read, is
+  // still a yes): the vault it names is taken only as a vault's name (it becomes a sign-in's scope), else the invite's;
+  // a level it says is read as inviteLevel reads it, and one it doesn't say is the invite's
+  const vault = j.vault;
+  return { ...(isVaultName(vault) ? { vault } : {}), ...(j.can == null ? {} : { can: inviteLevel(j.can) }), signed_in: j.signed_in === true };
 }
 
 /** Accept it with the key: null when this device has none (the web), else what it let you into. */

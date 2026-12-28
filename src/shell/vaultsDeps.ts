@@ -12,7 +12,7 @@ import { markWritten, reachedNoOne } from "../vault/readCache";
 import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
-import { connectorAddress, findVault, hostOf, listVaults, originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
+import { connectorAddress, findVault, hostOf, listVaults, originOf, runsCloudWorkers, vaultUrlOf, type VaultRecord } from "../vault/store";
 import { signOutVault } from "../vault/signOut";
 import { draftsFor, leaveRefusal } from "../vault/drafts";
 import { isMine } from "../vault/whose";
@@ -68,11 +68,13 @@ export function heldVaults(given?: (key: string) => boolean, hidden?: ReadonlySe
     const hub = originOf(v.issuer), ref = refKey({ hub, vault: v.vault }), mine = isMine(v), cloud = onCloud(v), level = heldLevel(v);
     // someone else's: what the person may do there, as its door said (Cloud's `shared` rows; read-only by default on
     // Cloud while held for reading before the listing loads), and where they say what their AI may do there
-    const may = mine ? null : mayIn(hub, v.vault) ?? ((cloud || v.door === "cloud") && level === "read" ? "read" : null);
-    const front = !mine && hidden ? (frontOf(hub) ?? (cloud || v.door === "cloud" ? cloudFrontFor(hub) : null)) : null;
+    // (Cloud's workers: hosted Cloud, or a personal door, which may still say "cloud"; opening in the browser is Cloud's)
+    const workers = cloud || runsCloudWorkers(v.door);
+    const may = mine ? null : mayIn(hub, v.vault) ?? (workers && level === "read" ? "read" : null);
+    const front = !mine && hidden ? (frontOf(hub) ?? (workers ? cloudFrontFor(hub) : null)) : null;
     const browserInvite = shell && (cloud || v.door === "cloud") ? cloudFrontFor(hub) : undefined;
     return { key: v.key, name: v.vault, host: hostOf(v.issuer), mine, home: home?.key === v.key, level, connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud,
-      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref), several } : {}), ...(front && (cloud || v.door === "cloud" || toWriteIn(hub, v.vault)) ? { aiPage: aiPageFor(front, v.vault) } : {}), ...(browserInvite ? { browserInvite } : {}) };
+      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref), several } : {}), ...(front && (workers || toWriteIn(hub, v.vault)) ? { aiPage: aiPageFor(front, v.vault) } : {}), ...(browserInvite ? { browserInvite } : {}) };
   });
 }
 

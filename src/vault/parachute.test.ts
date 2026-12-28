@@ -1,4 +1,5 @@
 import { describe as group, expect, it } from "vitest";
+import { saveVault } from "./store";
 import { canCreate, canList, CLOUD, createWithToken, describe, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
 import { MAX_VAULTS } from "./address";
 import { readFileSync } from "node:fs";
@@ -53,6 +54,117 @@ group("describe", () => {
   it("reads a hub with no description (older) as keeping everything on its origin", async () => {
     expect((await describe("https://old.example", answering(404, "no"))).vaultTemplate).toBe("https://old.example/vault/{name}");
   });
+  it("preserves door: 'personal' and drops unrecognized door values to undefined (box)", async () => {
+    const personal = "https://id.me.example";
+    expect((await describe(personal, answering(200, { issuer: personal, door: "personal" }))).door).toBe("personal");
+    expect((await describe("https://box.example", answering(200, { issuer: "https://box.example", door: "staging" }))).door).toBeUndefined();
+    expect("door" in (await describe("https://box.example", answering(200, { issuer: "https://box.example", door: "staging" })))).toBe(false);
+  });
+  group("a personal door's public name (T-1137: bound_origins)", () => {
+    const PUBLIC = "https://notes.me.example";
+    const ISSUER = "https://id.me.example";
+    const desc = (over: Record<string, unknown> = {}) => ({ issuer: ISSUER, door: "personal", bound_origins: [ISSUER, PUBLIC], account_mcp_endpoint: `${ISSUER}/account/mcp`, vault_url_template: `${ISSUER}/vault/{name}`, ...over });
+    /** The public name answers `front`, the issuer answers `back` (null: unreachable); every ask is noted. */
+    function twoNames(front: unknown, back: unknown, seen: { url: string; redirect?: RequestRedirect }[] = [], opts: { redirected?: boolean; status?: number } = {}) {
+      return (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        seen.push({ url, redirect: init?.redirect });
+        if (url === `${PUBLIC}/.well-known/parachute-account`) { const r = new Response(JSON.stringify(front), { status: 200 }); if (opts.redirected) Object.defineProperty(r, "redirected", { value: true }); return r; }
+        if (url === `${ISSUER}/.well-known/parachute-account`) { if (back === null) throw new TypeError("offline"); return new Response(JSON.stringify(back), { status: opts.status ?? 200 }); }
+        return new Response("no", { status: 404 });
+      }) as unknown as typeof fetch;
+    }
+
+    it("is taken when both descriptors list it: the issuer stays the hub, its word wins, the typed name is kept apart", async () => {
+      const seen: { url: string; redirect?: RequestRedirect }[] = [];
+      // the public name's copy says "cloud": only the issuer's own word is taken
+      const p = await describe(PUBLIC, twoNames(desc({ door: "cloud" }), desc(), seen));
+      expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
+      // the issuer is asked straight, never through a redirect
+      expect(seen).toEqual([{ url: `${PUBLIC}/.well-known/parachute-account`, redirect: undefined }, { url: `${ISSUER}/.well-known/parachute-account`, redirect: "manual" }]);
+    });
+    it("a personal door that still says \"cloud\" (parachute-cloud #560) is taken by its public name the same way", async () => {
+      const says = desc({ door: "cloud", billing_mode: "off", plans: [] });
+      expect(await describe(PUBLIC, twoNames(says, says))).toMatchObject({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, door: "cloud" });
+    });
+    it("read by the issuer's own address: one ask, and the public name only as a sign-in by it confirmed it here, while the issuer lists it", async () => {
+      const seen: string[] = [];
+      const issuerSays = (bound: string[]) => (async (input: RequestInfo | URL) => { seen.push(String(input));
+        return new Response(JSON.stringify(desc({ bound_origins: bound, account_mcp_endpoint: `${PUBLIC}/account/mcp`, vault_url_template: `${PUBLIC}/vault/{name}` })), { status: 200 }); }) as unknown as typeof fetch;
+      // nothing confirmed on this device: the issuer's word alone names no public name, and its addresses there aren't taken
+      expect(await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).toMatchObject({ hub: ISSUER, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}` });
+      expect((await describe(ISSUER, issuerSays([ISSUER, PUBLIC]))).publicOrigin).toBeUndefined();
+      saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC });
+      try {
+        seen.length = 0;
+        // confirmed at a sign-in here and still listed (in any place): the door reads as by its public name, with no second ask
+        expect(await describe(ISSUER, issuerSays([ISSUER, "https://old.example", PUBLIC]))).toMatchObject({ hub: ISSUER, publicOrigin: PUBLIC, accountMcp: `${PUBLIC}/account/mcp`, vaultTemplate: `${PUBLIC}/vault/{name}` });
+        expect(seen).toEqual([`${ISSUER}/.well-known/parachute-account`]);
+        // the issuer no longer lists it: gone
+        expect((await describe(ISSUER, issuerSays([ISSUER]))).publicOrigin).toBeUndefined();
+      } finally { localStorage.clear(); }
+    });
+    it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {
+      const notListed = [
+        [desc({ bound_origins: [ISSUER] }), desc()],
+        [desc(), desc({ bound_origins: [ISSUER] })],
+        [desc({ bound_origins: undefined, public_origin: PUBLIC, front_door: PUBLIC }), desc({ bound_origins: undefined, public_origin: PUBLIC, front_door: PUBLIC })],
+        [desc({ bound_origins: PUBLIC }), desc({ bound_origins: PUBLIC })],
+      ];
+      for (const [front, back] of notListed) await expect(describe(PUBLIC, twoNames(front, back))).rejects.toThrow(/Nothing was added/);
+      for (const near of [`${PUBLIC}/`, `${PUBLIC}/evil`, `${PUBLIC}?x`, `${PUBLIC}#x`, "https://NOTES.me.example", "https://u@notes.me.example", ` ${PUBLIC}`, "http://notes.me.example"]) {
+        await expect(describe(PUBLIC, twoNames(desc({ bound_origins: [ISSUER, near] }), desc({ bound_origins: [ISSUER, near] })))).rejects.toThrow(/Nothing was added/);
+      }
+    });
+    it("is refused when the issuer can't be asked, names another issuer, or the public name's answer came by a redirect", async () => {
+      await expect(describe(PUBLIC, twoNames(desc(), null))).rejects.toThrow(/Couldn't ask/);
+      await expect(describe(PUBLIC, twoNames(desc(), "no", [], { status: 503 }))).rejects.toThrow(/Couldn't ask/);
+      await expect(describe(PUBLIC, twoNames(desc(), "no", [], { status: 404 }))).rejects.toThrow(/doesn't confirm/);
+      // a redirect is never followed, and is a no, not an outage
+      await expect(describe(PUBLIC, twoNames(desc(), "moved", [], { status: 301 }))).rejects.toThrow(/doesn't confirm/);
+      await expect(describe(PUBLIC, twoNames(desc(), desc({ issuer: "https://other.workers.dev" })))).rejects.toThrow(/doesn't confirm/);
+      // the issuer as written, either side: a path, a name or a query in it is no exact origin (one trailing slash is)
+      for (const near of [`${ISSUER}/sub`, ISSUER.replace("https://", "https://u@"), `${ISSUER}?x`]) {
+        await expect(describe(PUBLIC, twoNames(desc({ issuer: near }), desc()))).rejects.toThrow(/calls itself/);
+        await expect(describe(PUBLIC, twoNames(desc(), desc({ issuer: near })))).rejects.toThrow(/doesn't confirm/);
+      }
+      expect((await describe(PUBLIC, twoNames(desc({ issuer: `${ISSUER}/` }), desc({ issuer: `${ISSUER}/` })))).hub).toBe(ISSUER);
+      await expect(describe(PUBLIC, twoNames(desc(), [desc()]))).rejects.toThrow(/doesn't confirm/);
+      const seen: { url: string }[] = [];
+      await expect(describe(PUBLIC, twoNames(desc(), desc(), seen, { redirected: true }))).rejects.toThrow(/calls itself/);
+      expect(seen).toHaveLength(1);
+    });
+    it("a site naming someone else's issuer gets nothing from it: the issuer doesn't list it", async () => {
+      const evil = "https://evil.example";
+      const f = (async (input: RequestInfo | URL) => String(input).startsWith(evil)
+        ? new Response(JSON.stringify(desc({ bound_origins: [ISSUER, evil] })), { status: 200 })
+        : new Response(JSON.stringify(desc()), { status: 200 })) as unknown as typeof fetch;
+      await expect(describe(evil, f)).rejects.toThrow(/doesn't confirm https:\/\/evil\.example/);
+    });
+    it("takes http only between two names on this machine (a dev door), never https to http or the other way", async () => {
+      const a = "http://127.0.0.1:4100", b = "http://localhost:8787";
+      const both = (over: Record<string, unknown>) => (async () => new Response(JSON.stringify({ issuer: b, door: "personal", bound_origins: [b, a], ...over }), { status: 200 })) as unknown as typeof fetch;
+      expect(await describe(a, both({}))).toMatchObject({ hub: b, publicOrigin: a });
+      await expect(describe(PUBLIC, both({ bound_origins: [b, PUBLIC] }))).rejects.toThrow(/calls itself/);
+      const toHttps = (async () => new Response(JSON.stringify(desc({ bound_origins: [ISSUER, a] })), { status: 200 })) as unknown as typeof fetch;
+      await expect(describe(a, toHttps)).rejects.toThrow(/calls itself/);
+    });
+    it("keeps endpoints off both names on the issuer's own defaults", async () => {
+      const p = await describe(PUBLIC, twoNames(desc(), desc({ account_mcp_endpoint: "https://evil.example/account/mcp", vault_url_template: "https://evil.example/vault/{name}", mcp_endpoint: "https://evil.example/mcp" })));
+      expect(p.accountMcp).toBe(`${ISSUER}/account/mcp`);
+      expect(p.vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
+      expect(p.mcp).toBeUndefined();
+    });
+  });
+  it("hosted Cloud and a box are unchanged: no bound_origins, so another name is refused after one ask, as before", async () => {
+    const seen: string[] = [];
+    const cloudSays = (async (input: RequestInfo | URL) => { seen.push(String(input)); return new Response(JSON.stringify({ issuer: CLOUD, door: "cloud", account_mcp_endpoint: "https://my.parachute.computer/account/mcp" }), { status: 200 }); }) as unknown as typeof fetch;
+    await expect(describe("https://my.parachute.computer", cloudSays)).rejects.toThrow("That Parachute calls itself https://cloud.parachute.computer, not https://my.parachute.computer. Nothing was added.");
+    expect(seen).toEqual(["https://my.parachute.computer/.well-known/parachute-account"]);
+    const cloud = await describe(CLOUD, cloudSays);
+    expect(cloud).toMatchObject({ hub: CLOUD, issuer: CLOUD, door: "cloud", accountMcp: "https://my.parachute.computer/account/mcp" });
+    expect(cloud.publicOrigin).toBeUndefined();
+  });
 });
 
 group("the one address an AI gets (T-476)", () => {
@@ -75,6 +187,11 @@ group("the one address an AI gets (T-476)", () => {
     expect(oneAddress(await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", account_mcp_endpoint: "https://my.parachute.computer/account/mcp" })))).toBeNull();
     // unless Cloud names a one address of its own
     expect(oneAddress(await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", mcp_endpoint: "https://my.parachute.computer/mcp" })))).toBe("https://my.parachute.computer/mcp");
+  });
+  it("a personal door's account door is Cloud's too (T-1137): none until it says it carries the brief, as on Cloud", async () => {
+    const me = "https://me.workers.example";
+    expect(oneAddress(await describe(me, answering(200, { issuer: me, door: "personal", account_mcp_endpoint: `${me}/account/mcp` })))).toBeNull();
+    expect(oneAddress(await describe(me, answering(200, { issuer: me, door: "personal", account_mcp_endpoint: `${me}/account/mcp`, account_mcp_brief: 1 })))).toBe(`${me}/account/mcp`);
   });
 });
 

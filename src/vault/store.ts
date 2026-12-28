@@ -11,7 +11,20 @@
 //              them in the record, tried again at the next start: nobody is signed out for it
 //   gone       a record whose tokens the key store no longer has keeps its place with an empty `accessToken`: only
 //              signing in again helps
+import { exactOrigin } from "./address";
 import { registerVaultForgetter } from "./forget";
+
+/** What a hub's descriptor says it is (its `door`): "cloud", hosted Parachute Cloud (cloud.parachute.computer and its
+ *  staging); "personal", someone's own Parachute on their own Cloudflare (parachute-cloud deploy/personal, which runs
+ *  Cloud's workers for one person, T-1137); anything else, or none, a box (core). */
+export type DoorKind = "cloud" | "personal";
+export const parseDoor = (raw: unknown): DoorKind | undefined =>
+  raw === "cloud" || raw === "personal" ? raw : undefined;
+/** The door runs Parachute Cloud's workers (hosted Cloud, or a personal door): their client-name rule, account listing,
+ *  vault making and published pages hold there. What is hosted Cloud's alone (mail invites, the console, many people on
+ *  one origin, its name) asks `door === "cloud"`. A personal door still says "cloud" (parachute-cloud #560) until the released
+ *  apps know its own word, and reads as Cloud here until then, as in 0.9.1. */
+export const runsCloudWorkers = (door: DoorKind | undefined): boolean => door === "cloud" || door === "personal";
 
 export type VaultRecord = {
   key: string;
@@ -28,9 +41,12 @@ export type VaultRecord = {
   addedAt: string;
   /** the vault's API root, when it isn't `<issuer>/vault/<name>` (Parachute Cloud's vaults live on another host) */
   url?: string;
-  /** "cloud": the hub is a Parachute Cloud door (its descriptor's `door`): Cloud itself, or your own Parachute on your
-   *  own Cloudflare (parachute-cloud deploy/personal), which runs the same workers */
-  door?: "cloud";
+  /** what the hub's descriptor says it is (DoorKind); none: a box. A personal door's record says "cloud"
+   *  until a sign-in there finds it saying "personal" */
+  door?: DoorKind;
+  /** a personal door's public name (its `PUBLIC_DOMAIN`) when both names listed each other at the sign-in (parachute.ts
+   *  describe): no applet reaches it as a service (services/hubs.ts). The record stays keyed and named by `issuer`. */
+  publicOrigin?: string;
   /** the device's key store holds tokens for this record (maybe older ones, when the record has its own too) */
   inKeyStore?: boolean;
 };
@@ -48,6 +64,23 @@ function valid(r: unknown): r is VaultRecord {
   const v = r as Record<string, unknown>;
   return ["key", "issuer", "vault", "tokenEndpoint", "clientId"].every((k) => typeof v[k] === "string" && v[k]) && typeof v.scope === "string"
     && (v.accessToken ? typeof v.accessToken === "string" : onDevice());
+}
+
+/** A record as kept, with a `door` this build doesn't know dropped (read as a box) and a public name kept only when it
+ *  is an exact origin other than the record's own issuer. */
+function normalizeRecord(r: unknown): VaultRecord | null {
+  if (!valid(r)) return null;
+  const raw = r as VaultRecord & { door?: unknown; publicOrigin?: unknown };
+  const door = parseDoor(raw.door);
+  const publicOrigin = exactOrigin(raw.publicOrigin);
+  const publicOk = !!publicOrigin && publicOrigin !== originOf(raw.issuer);
+  if ((raw.door !== undefined && door === undefined) || (raw.publicOrigin !== undefined && !publicOk)) {
+    const next: VaultRecord = { ...r };
+    if (!door) delete next.door;
+    if (!publicOk) delete next.publicOrigin;
+    return next;
+  }
+  return r;
 }
 
 // ── The tokens in the device's key store (the app on a device only) ──
@@ -169,7 +202,7 @@ export function listVaults(s: StorageLike | null = storage()): VaultRecord[] {
   try { raw = s?.getItem(VAULTS_KEY) ?? null; } catch { raw = null; }
   if (cache && cache.raw === raw) return cache.list;
   let list: VaultRecord[] = [];
-  try { const v: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) list = v.filter(valid); } catch { list = []; }
+  try { const v: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) list = v.flatMap((x) => { const r = normalizeRecord(x); return r ? [r] : []; }); } catch { list = []; }
   if (onDevice()) list = list.map((r) => {
     if (!r.accessToken) return { ...r, accessToken: "", ...held.get(slotOf(r)) };
     plain.add(slotOf(r));

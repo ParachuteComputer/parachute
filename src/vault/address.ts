@@ -12,3 +12,15 @@ export const cleanVaultNames = (names: readonly unknown[]): string[] => [...new 
 
 /** This machine itself: plain http is allowed only here (a hub run for development or tests). */
 export const isLoopback = (host: string) => host === "localhost" || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+
+/** A door's origin exactly as the URL standard writes it (`https://host[:port]`, or `http:` on this machine only): no
+ *  name or password, path, query, fragment, trailing slash, upper case or spaces. What a personal door's
+ *  `bound_origins` lists (parachute-cloud T-1137) and what a record keeps as its public name; null for anything else. */
+export function exactOrigin(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 500) return null;
+  try {
+    const u = new URL(raw);
+    if (u.origin !== raw) return null;
+    return u.protocol === "https:" || (u.protocol === "http:" && isLoopback(u.hostname)) ? raw : null;
+  } catch { return null; }
+}

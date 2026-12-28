@@ -1,6 +1,7 @@
 // The Parachute that serves this page (vault/hosted.ts): read from the page's own origin, believed only about itself.
 import { afterEach, describe as group, expect, it } from "vitest";
 import { forgetHosted, hostedFrom, hostedNow, readHosted, servedBy } from "./hosted";
+import { onCloud } from "./onCloud";
 import { describe } from "./parachute";
 import { vaultNamed } from "./signInFlow";
 
@@ -9,8 +10,11 @@ const answering = (body: unknown) => (async () => new Response(JSON.stringify(bo
 afterEach(forgetHosted);
 
 group("hostedFrom", () => {
-  it("takes the hub a descriptor names, and whether it is Parachute Cloud", () => {
+  it("takes the hub a descriptor names, and whether it is Parachute Cloud or personal", () => {
     expect(hostedFrom({ issuer: "https://cloud.parachute.computer", door: "cloud" })).toEqual({ hub: "https://cloud.parachute.computer", cloud: true });
+    // a personal door (T-1137) is no hosted Cloud: no Cloud first screen, no Cloud naming
+    expect(hostedFrom({ issuer: "https://id.me.example", door: "personal" })).toEqual({ hub: "https://id.me.example", cloud: false });
+    expect(hostedFrom({ issuer: "https://hub.example/", door: "unknown" })).toEqual({ hub: "https://hub.example", cloud: false });
     expect(hostedFrom({ issuer: "https://hub.example/" })).toEqual({ hub: "https://hub.example", cloud: false });
     expect(hostedFrom({ issuer: "http://127.0.0.1:1939" })).toEqual({ hub: "http://127.0.0.1:1939", cloud: false });
   });
@@ -48,6 +52,12 @@ group("readHosted", () => {
     expect(asked).toBe(1);
     expect(servedBy("https://stage.example")).toBe(true);
     expect(servedBy("https://other.example")).toBe(false);
+  });
+  it("keeps door: 'personal' out of onCloud even when the personal hub serves the page", async () => {
+    const personal = "https://id.me.example";
+    expect(await readHosted(json({ issuer: personal, door: "personal" }))).toEqual({ hub: personal, cloud: false });
+    expect(onCloud({ issuer: personal, door: "personal" })).toBe(false);
+    expect(servedBy(personal)).toBe(true);
   });
   it("a plain file host answers its own page to any address: that is no Parachute", async () => {
     expect(await readHosted(json("<!doctype html><div id=root></div>", "text/html"))).toBeNull();

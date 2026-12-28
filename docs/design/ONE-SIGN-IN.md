@@ -53,7 +53,7 @@ vaults; the per-vault steps after it came back with no page, as the source said.
 - **It keeps the name "Parachute"** for apps whose return address is one of its own: any other registration named
   like it is refused (`400 client_name is reserved`). (Its source also lets two exact names of self-hosted Parachute
   software through: "Parachute Notes", "Parachute Hub (agent connector)".) The app registers there as **Vault app on Android**, **on a Mac** and so on (`cloudClientName`,
-  chosen by the descriptor's `door: "cloud"`; since 2026-11-23, because under one name Cloud took a second device's
+  chosen by the descriptor's `door: "cloud"`, or `"personal"`: a personal door runs Cloud's workers, T-1137; since 2026-11-23, because under one name Cloud took a second device's
   sign-in for the same app reconnecting and disconnected the first); core hubs still see "Parachute". Its consent pages say *Unverified app* above
   the ask, as for any app that registered itself.
 - **On Android** the Cloud page opens inside the app's sign-in; the 6-digit code from the mail works there as well as
@@ -196,7 +196,7 @@ note there (the list of Parachutes), a second device finds the same home.
 | | Threat | Answer |
 |---|---|---|
 | 1 | An agent (or anyone who can write the home vault) lists a hostile hub | It is a line with **Sign in**; nothing is fetched or opened until the person taps it, and Add a Parachute asks whose it is. |
-| 2 | A hub's descriptor sends tokens elsewhere | The issuer must be the address typed; the token and authorize endpoints must be on the issuer; the vault and account addresses must be on the hub's own origin (only Parachute Cloud may use another host of its own domain, `*.parachute.computer`), else the hub's own are used. |
+| 2 | A hub's descriptor sends tokens elsewhere | The issuer must be the address typed, except a personal door's public name that its descriptor and the issuer's own both list in `bound_origins` as an exact origin (T-1137: the sign-in, records and key requests then use the issuer); the token and authorize endpoints must be on the issuer; the vault and account addresses must be on the hub's own origin (only Parachute Cloud may use another host of its own domain, `*.parachute.computer`), else the hub's own are used. |
 | 3 | The key signs something it shouldn't | `hub_vaults` and `hub_home_records` each sign one fixed body for one URL on the hub's origin; NIP-98 binds the URL, method, body hash and a 60 s window; the hub refuses a replay. |
 | 4 | A stray or replayed code lands on the app's return page | Each step's `state` and PKCE verifier are kept for that one step and used once (`oauth.ts`), as before; a token for a vault not asked for at that step is refused, not kept. |
 | 5 | Someone else's vault becomes home | The home is only ever one of the person's own vaults (whose stays device-held). On a hub the person runs, they tick which vaults are theirs before anything is kept, so a member's vault (and its settings note) isn't taken for theirs. |

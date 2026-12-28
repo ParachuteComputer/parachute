@@ -103,4 +103,42 @@ describe("vaultList in native shell (P0-2)", () => {
     const list = heldVaults(undefined, new Set());
     expect(list[0]?.aiPage).toBe(`${FRONT}/account/shared-vault?vault=novel`);
   });
+
+  it("keeps door: 'personal' out of browserOnly / browserInvite and names the hub by its issuer, as every other list does", () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const personalIssuer = "https://id.me.example";
+    const personalPublic = "https://notes.me.example";
+    const mine = saveVault({
+      issuer: personalIssuer,
+      publicOrigin: personalPublic,
+      vault: "home",
+      tokenEndpoint: `${personalIssuer}/oauth/token`,
+      clientId: "c1",
+      accessToken: "t1",
+      scope: "vault:home:read vault:home:write",
+      addedAt: "2026-12-07T00:00:00Z",
+      door: "personal",
+    });
+    setWhose(mine, "mine");
+    noteListed(personalIssuer, ["home"], {
+      shared: [{ name: "recipes", level: "read", may: "read" }],
+      elsewhere: [],
+      front: personalPublic,
+    });
+
+    const held = heldVaults(undefined, new Set());
+    expect(held[0]).toMatchObject({
+      name: "home",
+      // one host per hub, as hubs() and otherVaults name it: the issuer's
+      host: "id.me.example",
+      ref: `${personalIssuer} home`,
+      cloud: false,
+    });
+    expect(held[0]?.browserInvite).toBeUndefined();
+
+    const others = otherVaults(new Set());
+    expect(others).toHaveLength(1);
+    expect(others[0]).toMatchObject({ name: "recipes", mine: false, may: "read" });
+    expect(others[0]?.browserOnly).toBeFalsy();
+  });
 });
