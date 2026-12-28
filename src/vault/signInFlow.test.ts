@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { removeVault, saveVault } from "./store";
 import { finishStep, OwnedHere, SignInEnded, startShared, startSignIn, type FirstVault } from "./signInFlow";
-import { HubRefused, type Parachute } from "./parachute";
+import { describe as describeDoor, HubRefused, type Parachute } from "./parachute";
 import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
 import { noteRan, opensAs, resetNewVaults, runsHub } from "./newVaults";
 
@@ -720,16 +720,16 @@ describe("a personal door reached by its public name (T-1137)", () => {
       ? missing ? new Response("no", { status: 404 }) : says ? says() : Response.json({ issuer: ISSUER, door: "personal", bound_origins: listed, vault_url_template: `${PUBLIC}/vault/{name}` }) : fetched(input)));
     keyDoor([]);
     let says: (() => Response) | null = null;
-    const signIn = async (meanwhile: () => void) => {
+    const signIn = async (meanwhile: () => void | Promise<unknown>, together = true) => {
       localStorage.clear(); says = null; listed = [ISSUER, PUBLIC]; missing = false;
       await startSignIn(PUBLIC, "mine", true);
       saveVault({ issuer: ISSUER, vault: "work", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC, url: `${PUBLIC}/vault/work` });
-      meanwhile();
+      await meanwhile();
       const done = await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
       if (!("done" in done)) throw new Error("expected the vault");
       // every vault kept on that door goes the same way
       const work = (JSON.parse(localStorage.getItem("parachute.vaults.v1")!) as { vault: string; url?: string; publicOrigin?: string }[]).find((v) => v.vault === "work")!;
-      expect([work.publicOrigin, work.url]).toEqual([done.done.publicOrigin, done.done.url?.replace("home", "work")]);
+      if (together) expect([work.publicOrigin, work.url]).toEqual([done.done.publicOrigin, done.done.url?.replace("home", "work")]);
       return [done.done.publicOrigin, done.done.url, done.done.door];
     };
     expect(await signIn(() => {})).toEqual([PUBLIC, `${PUBLIC}/vault/home`, "personal"]);
@@ -742,8 +742,42 @@ describe("a personal door reached by its public name (T-1137)", () => {
     expect(await signIn(() => { says = () => Response.json({ issuer: NEXT, door: "personal", bound_origins: [NEXT, ISSUER] }); })).toEqual([undefined, undefined, "personal"]);
     expect((JSON.parse(localStorage.getItem("parachute.vaults.v1")!) as { issuer: string }[]).map((v) => v.issuer)).toEqual([ISSUER, ISSUER]);
     const cut = () => new Response(new ReadableStream({ start(c) { c.error(new DOMException("late", "TimeoutError")); } }), { headers: { "content-type": "application/json" } });
-    expect(await signIn(() => { says = cut; })).toEqual([PUBLIC, `${PUBLIC}/vault/home`, "personal"]);
-    expect(await signIn(() => { says = () => new Response("busy", { status: 503 }); })).toEqual([PUBLIC, `${PUBLIC}/vault/home`, "personal"]);
+    // one that couldn't answer didn't say no, but nothing says yes either: this sign-in goes by the issuer only (Codex r3
+    // N1), and what is kept of the door's other vaults stays
+    const read = (v: string) => (JSON.parse(localStorage.getItem("parachute.vaults.v1")!) as { vault: string; url?: string; publicOrigin?: string }[]).find((x) => x.vault === v)!;
+    for (const silent of [cut, () => new Response("busy", { status: 503 })]) {
+      // withdrawn by another read while the person was away, then no answer at the end
+      expect(await signIn(async () => { listed = [ISSUER]; await describeDoor(ISSUER); says = silent; })).toEqual([undefined, undefined, "personal"]);
+      // never withdrawn: the other vault is left as it was
+      expect(await signIn(() => { says = silent; }, false)).toEqual([undefined, undefined, "personal"]);
+      expect([read("work").publicOrigin, read("work").url]).toEqual([PUBLIC, `${PUBLIC}/vault/work`]);
+      // signed in to again: the name kept of it stays its name, and its token goes to the issuer until the door is read again
+      expect(await signIn(() => { saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC, url: `${PUBLIC}/vault/home` }); says = silent; }, false)).toEqual([PUBLIC, undefined, "personal"]);
+      says = null;
+      await describeDoor(ISSUER);
+      expect(read("home").url).toBe(`${PUBLIC}/vault/home`);
+    }
+  });
+
+  it("the first vault is made where the door says when its name is typed, not where it said when the sign-in ended (Codex r3 N1)", async () => {
+    const hub = door([]), made: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/.well-known/parachute-account")) return Response.json({ issuer: ISSUER, door: "personal", bound_origins: listed, account_mcp_endpoint: `${PUBLIC}/account/mcp`, vault_url_template: `${PUBLIC}/vault/{name}` });
+      if (url.endsWith("/account/mcp")) {
+        const tool = (JSON.parse(String(init?.body)) as { params: { name: string } }).params.name;
+        if (tool === "create-vault") made.push(url);
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(tool === "create-vault" ? { name: "first" } : { vaults: [] }) }] } });
+      }
+      return hub(input);
+    }));
+    granted = "account:u1:vaults:*:read account:u1:vault-create";
+    await startSignIn(PUBLIC, "mine", false);
+    const step = await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
+    if (!("first" in step)) throw new Error("expected the first vault");
+    listed = [ISSUER];
+    await step.first.make("first");
+    expect(made).toEqual([`${ISSUER}/account/mcp`]);
   });
 
   it("a guest's sign-in never takes the place of the owner's, whichever vault it would open (Codex r2 N1)", async () => {
@@ -781,8 +815,15 @@ describe("a personal door reached by its public name (T-1137)", () => {
     // (made-up tokens naming who signed in)
     const as = (sub: string) => `x.${btoa(JSON.stringify({ sub }))}.x`;
     const hub = vi.fn(door([]));
-    let who = "guest";
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input) === `${ISSUER}/oauth/token` ? Response.json({ access_token: as(who), refresh_token: "r", scope: "vault:home:read", token_type: "Bearer" }) : hub(input)));
+    let who = "guest", token: string | null = null;
+    const revoked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `${ISSUER}/oauth/token`) return Response.json({ access_token: token ?? as(who), refresh_token: "guest-r", scope: "vault:home:read", token_type: "Bearer" });
+      if (url === `${ISSUER}/oauth/revoke`) { revoked.push(new URLSearchParams(String(init?.body)).get("token") ?? ""); return new Response("{}"); }
+      if (url === `${ISSUER}/.well-known/oauth-authorization-server`) return Response.json({ ...await (await hub(input)).json() as object, revocation_endpoint: `${ISSUER}/oauth/revoke` });
+      return hub(input);
+    }));
     for (const invited of ["home", undefined]) {
       localStorage.clear(); forgetWhoseCache();
       await startSignIn(PUBLIC, "theirs", true, invited);
@@ -790,6 +831,23 @@ describe("a personal door reached by its public name (T-1137)", () => {
       await expect(finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state)).rejects.toBeInstanceOf(OwnedHere);
       expect(kept()).toEqual([["home", as("owner")]]);
     }
+    // a token that names no one, the owner's or the guest's, can't be told from another person's: refused, and said (Codex r3 N2)
+    for (const [mine, theirs] of [["owner", as("guest")], [as("owner"), "guest"], ["owner", "guest"], ["", as("owner")], [`x.${btoa("{}")}.x`, as("owner")]]) {
+      localStorage.clear(); forgetWhoseCache();
+      token = theirs;
+      await startSignIn(PUBLIC, "theirs", true);
+      own("home", mine);
+      const before = localStorage.getItem("parachute.vaults.v1");
+      revoked.length = 0;
+      await expect(finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state)).rejects.toThrow(/couldn't tell whether.*sign in again as yours/i);
+      expect(localStorage.getItem("parachute.vaults.v1")).toBe(before);
+      // the refused one is ended at the hub, never the owner's
+      await vi.waitFor(() => expect(revoked).toContain("guest-r"));
+      expect(revoked).not.toContain("owner-r");
+    }
+    token = null;
+    localStorage.clear(); forgetWhoseCache();
+    own("home", as("owner"));
     // the owner's own sign-in, answering "someone else's", is taken, and the vault stays theirs (e2e/parachutes.spec.ts)
     who = "owner";
     await startSignIn(PUBLIC, "theirs", true);

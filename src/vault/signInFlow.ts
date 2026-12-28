@@ -6,7 +6,7 @@
 // Parachute, the sign-in's return, the launcher's Open, an applet's Allow, a change that needs write) call these.
 import { beginSignIn, completeSignIn, dropPending, inShell, revoke, type AllowAfter, type Pending, type Why } from "./oauth";
 import { endUnheld, holdManage } from "./manage";
-import { canCreate, CLOUD, CONFIRM_MS, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, NoAnswer, reachesEvery, unlisted, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
+import { canCreate, CLOUD, createWithToken, describe, describeAgain, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, onIssuer, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
 import { findVault, keyFor, listVaults, originOf, parseDoor, runsCloudWorkers, savedOn, savedVault, saveVault, updateVault, vaultUrlOf, type VaultRecord } from "./store";
@@ -132,7 +132,8 @@ function readFirst(
 
 /** A guest's sign-in was asked for a vault this device holds as its owner: it would take the place of the owner's. */
 export class OwnedHere extends Error {
-  constructor(readonly vault: string) { super(`This device is signed in as ${vault}'s owner, so nothing changed. To use another sign-in here, sign out of ${vault} first.`); }
+  /** `unsure`: one of the two sign-ins doesn't say whose it is */
+  constructor(readonly vault: string, unsure = false) { super(unsure ? `Parachute couldn't tell whether this is the same person who is signed in here as ${vault}'s owner, so nothing changed. If it's you, sign in again as yours. To use another sign-in here, sign out of ${vault} first.` : `This device is signed in as ${vault}'s owner, so nothing changed. To use another sign-in here, sign out of ${vault} first.`); }
 }
 /** Would a guest's sign-in to `vault` at `hub` take the place of its owner's here? Asked before an invite is accepted.
  *  The hub is asked which door it is only when a vault of that name is the person's own on some door; when it doesn't
@@ -320,6 +321,8 @@ function firstVault(p: Parachute, how: Pending["how"], accessToken: string, end:
     make: async (name) => {
       if (ended) throw new SignInEnded("This sign-in has ended. Sign in again.");
       let made: string;
+      // (naming it took the person a while)
+      p = await describeAgain(p, f);
       try { made = await createWithToken(p.accountMcp, accessToken, name, f); } catch (e) {
         // the hub said no in its words (a name taken): the person answers and tries again with the same sign-in
         if (e instanceof HubRefused) throw e;
@@ -338,12 +341,8 @@ function firstVault(p: Parachute, how: Pending["how"], accessToken: string, end:
 export async function finishStep(code: string, state: string, iss?: string | null): Promise<Next> {
   const { pending, token, vault, level } = await completeSignIn(code, state, undefined, iss);
   const f = fetchFor(pending.whose ?? "theirs");
-  // read again, since the person may have been a while on the hub's pages: the token goes only where the door says now
-  const was = pending.parachute;
-  // (the code is spent by now: a door that can't be asked in time is taken as it was)
-  const soon: typeof fetch = (input, init) => f(input, { ...init, signal: AbortSignal.timeout(CONFIRM_MS) });
-  const p = pending.parachute = await describe(was.issuer, soon, was.publicOrigin)
-    .then((now) => (now.undescribed || now.issuer !== was.issuer ? unlisted(was) : now), (e) => (e instanceof NoAnswer ? was : unlisted(was)));
+  // read again: the token goes only where the door says now, or to its issuer
+  const p = pending.parachute = await describeAgain(pending.parachute, f);
 
   if (pending.step === "list" && pending.make) {
     // New vault: this token's one job is to make it; ended whatever comes of that
@@ -440,11 +439,12 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: false, why: "manage" };
   }
 
-  // the last word on it, whatever led here: another person's sign-in never takes the place of the owner's (the owner's
-  // own does, whatever they answered to "whose is it"; a token that names no one is let through, an invite having asked before)
-  if (pending.whose === "theirs" && ownsHere(p.issuer, vault!)) {
-    const [owner, now] = [savedVault(p.issuer, vault!), { accessToken: token.access_token }].map((r) => r && accountOf(r));
-    if (owner && now && owner !== now) { endUnheld(pending, token); throw new OwnedHere(vault!); }
+  // the last word on it, whatever led here: another person's sign-in never takes the place of the owner's. The owner's own
+  // does, whatever they answered to "whose is it", when both tokens name the same account; one that names no one can't be
+  // told from another person's
+  if (pending.whose !== "mine" && ownsHere(p.issuer, vault!)) {
+    const owner = accountOf(savedVault(p.issuer, vault!)!), now = accountOf({ accessToken: token.access_token });
+    if (!owner || owner !== now) { endUnheld(pending, token); throw new OwnedHere(vault!, !owner || !now); }
   }
   // a sign-in's first vault: the device's home stays where it is until this sign-in says otherwise (a new record of a
   // vault it held would otherwise count as newer)
@@ -506,11 +506,12 @@ function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecor
   const doorThere = there.length && there.every((v) => v.door === there[0].door) ? there[0].door
     : there.length && there.every((v) => runsCloudWorkers(v.door)) ? "personal" : undefined;
   const door = p.undescribed ? (before ? before.door : doorThere) : parseDoor(p.door);
-  const publicOrigin = p.publicOrigin;
-  if (!p.undescribed) for (const v of there) if (v.vault !== vault && (v.door !== door || v.publicOrigin !== publicOrigin)) updateVault(v.key, { door, publicOrigin });
+  // (a door that couldn't be asked just now: the name kept of this vault stays, and its token goes to the issuer)
+  const publicOrigin = p.unanswered ? before?.publicOrigin : p.publicOrigin;
+  if (!p.undescribed && !p.unanswered) for (const v of there) if (v.vault !== vault && (v.door !== door || v.publicOrigin !== publicOrigin)) updateVault(v.key, { door, publicOrigin });
   const rec = saveVault({ issuer: p.issuer, vault, tokenEndpoint: pending.tokenEndpoint, ...(pending.revocationEndpoint ? { revocationEndpoint: pending.revocationEndpoint } : {}), clientId: pending.clientId,
     accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined, scope: token.scope ?? "",
-    addedAt: before?.addedAt ?? new Date().toISOString(), ...(p.undescribed && before?.url ? { url: before.url } : url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(door ? { door } : {}), ...(publicOrigin ? { publicOrigin } : {}) });
+    addedAt: before?.addedAt ?? new Date().toISOString(), ...(p.undescribed && before?.url && onIssuer(before.url, p.issuer) ? { url: before.url } : url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(door ? { door } : {}), ...(publicOrigin ? { publicOrigin } : {}) });
   if (before?.refreshToken && before.refreshToken !== token.refresh_token) void revoke(before);
   // whose it is (the sign-in said it of every vault it listed, before the consent): their answer on Add a Parachute,
   // for a vault this device still hasn't been told about. Signing in again never changes what they already said of a vault

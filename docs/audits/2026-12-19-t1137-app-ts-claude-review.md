@@ -82,6 +82,31 @@ issuer's own token). `services/hubs.ts` counts it as the hub's, so no applet rea
 staging send no `bound_origins`; their hosts are written in the app. Staging needs that because its sign-in host answers
 503 for vaults (read in Cloud's code and staging's live descriptor, 2026-12-28).
 
+### Codex's third round (2026-12-28), three findings
+
+One rule for the first and last: a token's address is worked out as it is sent, from the door as saved now.
+
+1. **A sign-in could bring a withdrawn name back** when the door didn't answer at its end. It is then kept on the issuer
+   only (`parachute.ts describeAgain`); the door's other vaults stay as they are, and the next read of the descriptor puts
+   its address back. The first vault made at a sign-in asks again too, as naming it takes a while. Answers that land out
+   of order bring nothing back either (`heed`, within one tab).
+2. **A guest's sign-in could replace the owner's** when a token named no account. Unless both tokens name the same one, it
+   is refused, said, and ended at the hub. This holds for a sign-in as someone else's; the owner's own ("Mine") goes on,
+   or a sign-in the key store lost could never be renewed.
+3. **A request sent again after a 401 or 403 kept its old address.** `client.ts withCurrentToken` now asks `store.ts sendTo`
+   before each send: the vault's address now, its issuer, or nowhere. It also stops a token going to another hub when
+   that hub's vault has taken the key. The admin held for a moment (`appletAdmin.ts`) follows the same rule.
+
+The Claude reviews of this round found more, fixed with a test each:
+
+- an answer that lands late took away an address a later one had just listed; it now changes nothing kept here;
+- a screen still holding a vault signed out of could send its old token to its old address (its client, Download, a
+  working-rules change); each now refuses (`client.ts whereItIs`, `store.ts vaultUrlNow`);
+- a live query on a schema-34 vault asked in the old shape at the vault's new address; what is known of the shape goes with it
+  (`shape.ts shapeMoved`);
+- a client held as its vault's address changed refused every call, so a running applet or Settings section had to be made
+  anew, and its session or a draft was lost. It now goes on at the new address (reads, saves, uploads and live queries).
+
 ## The contract, item by item
 
 | # | Contract (Cloud `04bl7sfp`) | App at the end of this branch |

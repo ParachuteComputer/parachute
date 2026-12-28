@@ -1,8 +1,8 @@
 import { describe as group, expect, it } from "vitest";
 import { forgetHosted, readHosted, servedBy } from "./hosted";
-import { listVaults, savedOn, saveVault } from "./store";
+import { listVaults, savedOn, saveVault, updateVault } from "./store";
 import { limitedFetch } from "./limited";
-import { canCreate, canList, CLOUD, createWithToken, describe, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
+import { canCreate, canList, CLOUD, createWithToken, describe, describeAgain, HOME_RECORDS_BODY, homeFrom, listFrom, oneAddress, parseHub, reachesEvery, rpcAnswer, covers, levelIn, scopeFor, vaultUrlFrom } from "./parachute";
 import { MAX_VAULTS } from "./address";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -175,6 +175,49 @@ group("describe", () => {
         expect((await describe(PUBLIC, none)).undescribed).toBe(true);
         expect(savedOn(PUBLIC)).toEqual([]);
       } finally { localStorage.clear(); forgetHosted(); }
+    });
+    it("an answer that set off before a later one never brings back a name the later one dropped (Codex r3 N1)", async () => {
+      saveVault({ issuer: ISSUER, vault: "home", tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken: "t", scope: "", addedAt: "", door: "personal", publicOrigin: PUBLIC, url: `${PUBLIC}/vault/home` });
+      const kept = () => listVaults().map((v) => [v.publicOrigin, v.url]);
+      const says = (bound: string[]) => Response.json(desc({ bound_origins: bound, account_mcp_endpoint: `${PUBLIC}/account/mcp`, vault_url_template: `${PUBLIC}/vault/{name}` }));
+      const now = (r: () => Response) => (async () => r()) as unknown as typeof fetch;
+      try {
+        for (const later of [() => says([ISSUER]), () => new Response("no", { status: 404 })]) {
+          for (const by of [ISSUER, PUBLIC]) {
+            let answer!: (r: Response) => void;
+            let asked = 0;
+            const slow = describe(by, (async () => (asked++ ? says([ISSUER, PUBLIC]) : new Promise<Response>((r) => { answer = r; }))) as unknown as typeof fetch);
+            await describe(ISSUER, now(later));
+            expect(kept()).toEqual([[undefined, undefined]]);
+            answer(says([ISSUER, PUBLIC]));
+            const p = await slow;
+            expect([p.publicOrigin, p.accountMcp, p.vaultTemplate]).toEqual([undefined, `${ISSUER}/account/mcp`, `${ISSUER}/vault/{name}`]);
+            expect(kept()).toEqual([[undefined, undefined]]);
+          }
+        }
+        // nor does an old "no" undo a later yes
+        let answer!: (r: Response) => void;
+        const slow = describe(ISSUER, (async () => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch);
+        await describe(ISSUER, now(() => says([ISSUER, PUBLIC])));
+        answer(new Response("no", { status: 404 }));
+        await slow;
+        expect(kept()).toEqual([[undefined, `${PUBLIC}/vault/home`]]);
+        const slowList = describe(ISSUER, (async () => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch);
+        await describe(PUBLIC, now(() => says([ISSUER, PUBLIC])));
+        updateVault("home", { publicOrigin: PUBLIC });
+        answer(says([ISSUER]));
+        await slowList;
+        expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
+        // nor an old "no" as a sign-in ends (a redirect, a 404)
+        for (const no of [new Response("no", { status: 404 }), new Response(null, { status: 302, headers: { location: "https://x.example" } })]) {
+          const was = await describe(ISSUER, now(() => says([ISSUER, PUBLIC])));
+          const ending = describeAgain(was, (async () => new Promise<Response>((r) => { answer = r; })) as unknown as typeof fetch);
+          await describe(ISSUER, now(() => says([ISSUER, PUBLIC])));
+          answer(no);
+          expect((await ending).vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
+          expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
+        }
+      } finally { localStorage.clear(); }
     });
     it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {
       const notListed = [

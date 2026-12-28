@@ -259,9 +259,24 @@ export function removeVault(key: string) {
 
 /** A vault's API root. */
 export const vaultUrlOf = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => r.url ?? `${r.issuer}/vault/${encodeURIComponent(r.vault)}`;
-/** The same, as kept now: for a request with a token, by a caller that may hold an older record (its door may have
- *  withdrawn that address since: parachute.ts dropWithdrawn). */
-export const vaultUrlNow = (r: VaultRecord) => vaultUrlOf(listVaults().find((v) => v.key === r.key && v.issuer === r.issuer && v.vault === r.vault) ?? r);
+/** That same vault as kept now (never another that took its key since), if it still is. */
+export const savedNow = (r: Pick<VaultRecord, "key" | "issuer" | "vault">): VaultRecord | undefined => listVaults().find((v) => v.key === r.key && v.issuer === r.issuer && v.vault === r.vault);
+/** Its API root as kept now: for a request with a token, by a caller that may hold an older record (its door may have
+ *  withdrawn that address since: parachute.ts dropWithdrawn). One signed out of has none: no token goes anywhere. */
+export function vaultUrlNow(r: VaultRecord): string {
+  const now = savedNow(r);
+  if (!now) throw new Error(`${r.vault} isn't on this device any more.`);
+  return vaultUrlOf(now);
+}
+/** Where a request with this vault's token goes, worked out as it is sent: `url`, an address of the vault as `was` had it,
+ *  at the address kept for it now; one of its hub's own (the issuer's) as it is; null anywhere else, where no token goes. */
+export function sendTo(was: VaultRecord, url: string): string | null {
+  const now = savedNow(was);
+  if (!now) return null;
+  const [from, to] = [vaultUrlOf(was), vaultUrlOf(now)].map((u) => u.replace(/\/+$/, ""));
+  if (url === from || /^[/?]/.test(url.startsWith(from) ? url.slice(from.length) : "")) return to + url.slice(from.length);
+  return [originOf(now.issuer), originOf(to)].includes(originOf(url)) ? url : null;
+}
 /** A vault's own connector address (`<vault>/mcp`): an AI connected here reaches this vault only. The address an AI
  *  gets first is the hub's one address, `<hub>/mcp` (parachute.ts `oneAddress`, T-476); this is the narrow choice. */
 export const connectorAddress = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => `${vaultUrlOf(r).replace(/\/$/, "")}/mcp`;

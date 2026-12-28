@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acceptWithCode, accountName, copyOf, downloadVault, endAccess, inviteFrom, inviteLevel, inviteTo, leaveVault, nameProblem, parseInviteLink, saveAccountName, sharesByEmail, signInHubFor, takeBackInvite, vaultPeople } from "./sharing";
 import { setWhose } from "./whose";
-import { findVault, saveVault } from "./store";
+import { findVault, removeVault, saveVault } from "./store";
 import { progressWords } from "../shell/device";
 
 const code = "A".repeat(43);
@@ -139,6 +139,13 @@ describe("an invite by email, as Cloud answers it", () => {
       await expect(downloadVault(findVault("shared")!, "copy", "shared.tar")).rejects.toThrow("This vault doesn't let you take a copy.");
       answer = () => ({ kind: "answered", status: 500 });
       await expect(downloadVault(findVault("shared")!, "download", "shared.tar")).rejects.toThrow("The download couldn't be made (500).");
+    });
+    it("a vault signed out of meanwhile: a screen still holding it sends its token nowhere", async () => {
+      const held = findVault("shared")!;
+      removeVault(held.key);
+      calls.length = 0;
+      await expect(downloadVault(held, "download", "shared.tar")).rejects.toThrow("shared isn't on this device any more.");
+      expect(calls.filter((c) => c.cmd === "download_export")).toEqual([]);
     });
     it("what the app's own side refuses (a full disk, a broken connection) is said in its words", async () => {
       answer = () => { throw "The download broke off. Try again."; };

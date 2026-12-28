@@ -44,6 +44,8 @@ export type Parachute = { hub: string; issuer: string; accountMcp: string; vault
   /** The hub answered no descriptor (404): it said nothing of its door, so what a device kept of that stands
    *  (signInFlow.ts keep). It lists no public name either, so one kept here goes. */
   undescribed?: true;
+  /** The hub couldn't be asked as a sign-in ended (describeAgain): what is kept of its other vaults stands. */
+  unanswered?: true;
   /** The id the hub reserves for the Parachute app (its descriptor's `app_client_id`, Parachute Cloud's `parachute-app`):
    *  the app on a device signs in under it, named Parachute, instead of registering itself (oauth.ts). */
   appClientId?: string;
@@ -126,7 +128,7 @@ const cutOff = (e: unknown) => e instanceof TypeError || ["AbortError", "Timeout
 const noAnswer = (status: number) => status === 408 || status === 429 || status >= 500;
 
 /** How long the issuer is waited for when a personal door is typed by its public name (it holds up the sign-in). */
-export const CONFIRM_MS = 4_000;
+const CONFIRM_MS = 4_000;
 /** `at`'s own descriptor, read with no redirect followed, when it names `issuer` as its issuer and lists `name` in its
  *  `bound_origins`; else why not. */
 async function confirmed(at: string, issuer: string, name: string, fetchImpl: typeof fetch): Promise<Record<string, unknown> | "unreachable" | "unconfirmed"> {
@@ -144,6 +146,18 @@ async function confirmed(at: string, issuer: string, name: string, fetchImpl: ty
  *  written), else null. */
 const issuerAsWritten = (raw: unknown): string | null => (typeof raw === "string" ? exactOrigin(raw.endsWith("/") ? raw.slice(0, -1) : raw) : null);
 
+/** The latest answer taken of each door: when it was asked for, and the origins it listed. Answers may land out of order. */
+const heard = new Map<string, { asked: number; listed: readonly string[] }>();
+let asks = 0;
+/** What an answer asked for at `asked` lists, less what one asked for later doesn't. An old answer brings
+ *  no origin back. */
+function heed(issuer: string, asked: number, listed: readonly string[]): { listed: string[]; late: boolean } {
+  const last = heard.get(issuer);
+  if (last && last.asked > asked) return { listed: listed.filter((o) => last.listed.includes(o)), late: true };
+  heard.set(issuer, { asked, listed });
+  return { listed: [...listed], late: false };
+}
+
 /** The hub couldn't be asked just now (no answer, or its own trouble): it said nothing, not no. */
 export class NoAnswer extends Error {}
 
@@ -158,6 +172,7 @@ export class NoAnswer extends Error {}
  *  a hub that answers none (404) lists nothing. `confirmedAs`: the public name the sign-in now finishing confirmed. */
 export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind(globalThis), confirmedAs?: string): Promise<Parachute> {
   const plainHub: Parachute = { hub, issuer: hub, accountMcp: `${hub}/account/mcp`, vaultTemplate: `${hub}/vault/{name}` };
+  const asked = ++asks;
   let res: Response;
   try {
     res = await fetchImpl(`${hub}/.well-known/parachute-account`, { headers: { Accept: "application/json" }, cache: "no-store", redirect: "manual" });
@@ -167,7 +182,7 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   // the hub at this address speaks for itself: another host, reached by a redirect, could claim its issuer and names
   if (isRedirect(res)) throw new Error(`${hub} answers with a redirect, which Parachute doesn't follow here. If your Parachute has another address, use that one. Nothing was added.`);
   if (res.status === 404) {
-    dropWithdrawn(hub, [hub], [], plainHub.vaultTemplate);
+    if (!heed(hub, asked, []).late) dropWithdrawn(hub, [hub], [], plainHub.vaultTemplate);
     return { ...plainHub, undescribed: true };
   }
   if (!res.ok) throw new (noAnswer(res.status) ? NoAnswer : Error)(`That Parachute didn't answer as expected (${res.status}).`);
@@ -179,7 +194,7 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   const refused = () => new Error(`That Parachute calls itself ${String(d.issuer).slice(0, 80)}, not ${hub}. Nothing was added.`);
   let meta = d;
   let publicOrigin: string | undefined;
-  let listed = boundOrigins(d);
+  let listed = boundOrigins(d), late: boolean;
   const sameScheme = (x: string, y: string) => new URL(x).protocol === new URL(y).protocol;
   if (issuer !== hub) {
     // a description that sends the sign-in elsewhere is refused, unless it is a personal door's public name
@@ -193,8 +208,10 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
     meta = id;
     listed = boundOrigins(id);
     issuer = named;
-    publicOrigin = typed;
+    ({ listed, late } = heed(issuer, asked, listed));
+    if (listed.includes(typed)) publicOrigin = typed;
   } else {
+    ({ listed, late } = heed(issuer, asked, listed));
     // read by the issuer itself (a later ask for a vault): a public name a sign-in by that name confirmed both ways on
     // this device is kept while the issuer still lists it, so the door reads the same by either name; never asked again
     publicOrigin = [confirmedAs, ...listVaults().filter((v) => originOf(v.issuer) === issuer).map((v) => v.publicOrigin)].find((o) => !!o && o !== issuer && listed.includes(o));
@@ -208,19 +225,36 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   const accountMcpListed = accountMcp === meta.account_mcp_endpoint && plainUrl(accountMcp);
   const mcp = safe(meta.mcp_endpoint) && mayHold(meta.mcp_endpoint, issuer, listed) && plainUrl(meta.mcp_endpoint) ? meta.mcp_endpoint : null;
   const door = parseDoor(meta.door);
-  dropWithdrawn(issuer, publicOrigin ? [issuer, publicOrigin] : [issuer], listed, vaultTemplate);
+  // (a later answer has been taken already: what is kept follows that one)
+  if (!late) dropWithdrawn(issuer, publicOrigin ? [issuer, publicOrigin] : [issuer], listed, vaultTemplate);
   return { hub: issuer, issuer, ...(publicOrigin ? { publicOrigin } : {}), accountMcp, vaultTemplate, ...(door ? { door } : {}), ...(appClientId ? { appClientId } : {}),
     ...(mcp ? { mcp } : {}), ...(accountMcpListed ? { accountMcpListed } : {}),
     ...(typeof meta.account_mcp_brief === "number" && meta.account_mcp_brief > 0 ? { accountMcpBrief: true } : {}) };
 }
 
-/** What a sign-in began with, once the door no longer gives a description of itself at its end (a 404, a redirect): what
- *  it said of itself stands, but it lists no other origin, so its tokens go to the issuer, those of every vault kept on it too. */
-export function unlisted({ publicOrigin: _, mcp: __, ...p }: Parachute): Parachute {
-  const accountMcp = mayHold(p.accountMcp, p.issuer, []) ? p.accountMcp : `${p.issuer}/account/mcp`;
-  const vaultTemplate = mayHold(p.vaultTemplate.replace("{name}", "x"), p.issuer, []) ? p.vaultTemplate : `${p.issuer}/vault/{name}`;
-  dropWithdrawn(p.issuer, [], [], vaultTemplate);
-  return { ...p, accountMcp, vaultTemplate };
+/** May a door's token go to `address` with no word from it now? Its issuer (and hosted Cloud's own hosts) only. */
+export const onIssuer = (address: string, issuer: string) => mayHold(address, issuer, []);
+/** A door as a sign-in read it earlier, with its tokens' addresses on the issuer only. */
+function issuerOnly({ publicOrigin: _, mcp: __, ...p }: Parachute): Parachute {
+  return { ...p, accountMcp: onIssuer(p.accountMcp, p.issuer) ? p.accountMcp : `${p.issuer}/account/mcp`,
+    vaultTemplate: onIssuer(p.vaultTemplate.replace("{name}", "x"), p.issuer) ? p.vaultTemplate : `${p.issuer}/vault/{name}` };
+}
+/** The door a sign-in began with, read again before its token is sent: the person may have been a while on its pages, and
+ *  what it said then never brings an origin back. One that doesn't answer in time is taken on its issuer only, and
+ *  changes no other vault kept there (`unanswered`); one that no longer describes itself (a 404, a redirect, another
+ *  issuer) lists no other origin, for every vault kept there. */
+export async function describeAgain(was: Parachute, fetchImpl: typeof fetch): Promise<Parachute> {
+  const soon: typeof fetch = (input, init) => fetchImpl(input, { ...init, signal: AbortSignal.timeout(CONFIRM_MS) });
+  const asked = asks + 1; // the number this ask takes (describe)
+  try {
+    const now = await describe(was.issuer, soon, was.publicOrigin);
+    if (!now.undescribed && now.issuer === was.issuer) return now;
+  } catch (e) {
+    if (e instanceof NoAnswer) return { ...issuerOnly(was), unanswered: true };
+  }
+  const p = issuerOnly(was);
+  if (!heed(p.issuer, asked, []).late) dropWithdrawn(p.issuer, [], [], p.vaultTemplate);
+  return p;
 }
 
 /** A vault's API root, from where the Parachute says its vaults live. */

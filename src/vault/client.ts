@@ -3,14 +3,14 @@ import { toNotesSearchParams, VaultClient } from "@openparachute/surface-client"
 import { refresh, revoke } from "./oauth";
 import { bodyRevFetch } from "./bodyRev";
 import { recordsFetch } from "./records";
-import { findVault, originOf, subscribeVaults, updateVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, savedNow, sendTo, originOf, subscribeVaults, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
 import { dropKept, keptFetch, writeThrough } from "./readCache";
 import { handleVaultAuthRefused } from "./kept/lifecycle";
 import { forgetWriters } from "./writersKept";
-import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
+import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeMoved, shapeNow } from "./shape";
 import { marksUnreadable } from "./unreadable";
 
 /** The fetch for a vault's hub: someone else's is read up to a limit (limited.ts), the person's own as before. Judged per
@@ -100,18 +100,22 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
  *  browser can't read (0.9 sends a refused token no CORS headers) counts the same. */
 export function withCurrentToken(key: string, f: typeof fetch): typeof fetch {
   return async (input, init) => {
+    const was = findVault(key), url = input instanceof Request ? input.url : String(input);
+    // (a caller may hold the record of a vault signed out of since, whose key another hub's vault has now)
+    if (was && sendTo(was, url) === null) throw new Error(`${was.vault}'s address changed. Try again.`);
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     new Headers(init?.headers).forEach((v, k) => headers.set(k, v));
     const sent = /^Bearer (.+)$/i.exec(headers.get("Authorization") ?? "")?.[1];
     // a body that can be sent only once (a stream) isn't sent again
     const resendable = !(init?.body instanceof ReadableStream) && !(input instanceof Request && input.bodyUsed);
-    /** The same request with the current token, if a newer one is stored (waiting for a refresh already on its way). */
+    /** The same request with the current token, if a newer one is stored (waiting for a refresh already on its way), sent
+     *  where the vault is now: its door may have withdrawn the address the first one went to. */
     const again = async (): Promise<Response | null> => {
       await refreshing.get(key)?.catch(() => null);
-      const now = findVault(key)?.accessToken;
-      if (!sent || !now || now === sent || !resendable) return null;
+      const now = was && savedNow(was)?.accessToken, at = was && sendTo(was, url);
+      if (!sent || !now || !at || now === sent || !resendable) return null;
       headers.set("Authorization", `Bearer ${now}`);
-      try { return await f(input instanceof Request ? new Request(input, { headers }) : input, { ...init, headers }); } catch { return null; }
+      try { return await f(input instanceof Request ? new Request(new Request(at, input), { headers }) : at, { ...init, headers }); } catch { return null; }
     };
     // a fetch that threw may have reached the hub (a write saved, then the line dropped): only a read goes again then;
     // and a request the caller stopped stays stopped
@@ -147,17 +151,18 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
   // a read answered while it was on its way isn't trusted once it has landed; one that reached no one changes nothing
   return writeThrough(key, () => f(input, init), input, method);
 };
-/** Is the vault still where this client was made for? A client held past a change of its address (a public name its door
- *  withdrew: parachute.ts dropWithdrawn) sends no token to the old one. */
-const stillThere = (rec: VaultRecord) => { const now = findVault(rec.key); return !now || vaultUrlOf(now) === vaultUrlOf(rec); };
-const movedError = (rec: VaultRecord) => new Error(`${rec.vault}'s address changed. Open it again.`);
+const goneError = (rec: Pick<VaultRecord, "vault">) => new Error(`${rec.vault} isn't on this device any more.`);
+/** A client held past a change of its vault's address (a public name its door withdrew: parachute.ts dropWithdrawn) goes
+ *  on where the vault is now, worked out as each request is sent (store.ts sendTo); one whose vault was signed out of
+ *  sends nothing. */
 const whereItIs = (rec: VaultRecord, f: typeof fetch): typeof fetch => async (input, init) => {
-  if (!stillThere(rec)) throw movedError(rec);
-  return f(input, init);
+  const url = input instanceof Request ? input.url : String(input), at = sendTo(rec, url);
+  if (at === null) throw goneError(rec);
+  return f(at === url ? input : input instanceof Request ? new Request(at, input) : at, init);
 };
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
-const chainFor = (rec: VaultRecord): typeof fetch => marksUnreadable(rec.key, tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, whereItIs(rec, fetchFor(rec)))))))));
+const chainFor = (rec: VaultRecord): typeof fetch => marksUnreadable(rec.key, tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(whereItIs(rec, withCurrentToken(rec.key, fetchFor(rec)))))))));
 
 /** Who hears that a vault's hub answered (the outbox's sender, vault/outbox: a vault reached again sends what waits). */
 const answeredListeners = new Set<(key: string) => void>();
@@ -172,32 +177,45 @@ const tellsAnswered = (key: string, f: typeof fetch): typeof fetch => async (inp
 export const hubFetchFor = (rec: VaultRecord): typeof fetch => chainFor(rec);
 const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => followsMove(rec, shapedLive(new VaultClient({
   vaultUrl: vaultUrlOf(rec),
-  tokenProvider: () => (stillThere(rec) ? findVault(rec.key)?.accessToken ?? rec.accessToken : ""),
-  onAuthError: async () => (stillThere(rec) ? refreshOnce(rec.key) : null),
+  tokenProvider: () => savedNow(rec)?.accessToken ?? "",
+  onAuthError: async () => (savedNow(rec) ? refreshOnce(rec.key) : null),
   fetchImpl,
 }), vaultUrlOf(rec)));
 
-/** What a client sends past its fetch keeps to the same rule: an upload (an XMLHttpRequest) isn't sent to an old address,
- *  and a live query (a WebSocket) goes on at the vault's new one (that same vault: a key may name another by then). */
+/** What a client sends past its fetch keeps to the same rule: an upload (an XMLHttpRequest) and a live query (a WebSocket)
+ *  go where the vault is now (that same vault: a key may name another by then). */
 function followsMove(rec: VaultRecord, c: VaultClient): VaultClient {
   const live = c.subscribe.bind(c), upload = c.uploadStorageFile.bind(c);
-  c.uploadStorageFile = (async (...asked) => { if (!stillThere(rec)) throw movedError(rec); return upload(...asked); }) as VaultClient["uploadStorageFile"];
   const moved = () => {
-    const now = findVault(rec.key);
-    return now && !stillThere(rec) && now.issuer === rec.issuer && now.vault === rec.vault ? clientFor(now) : null;
+    const now = savedNow(rec);
+    if (!now || vaultUrlOf(now) === vaultUrlOf(rec)) return null;
+    shapeMoved(`${vaultUrlOf(rec)}/api`, `${vaultUrlOf(now)}/api`);
+    return clientFor(now);
   };
-  c.subscribe = ((...asked) => {
+  c.uploadStorageFile = (async (...asked) => {
+    if (!savedNow(rec)) throw goneError(rec);
     const there = moved();
-    if (there) return there.subscribe(...asked);
-    let stop = live(...asked);
-    const unhear = subscribeVaults(() => {
-      const now = moved();
-      if (!now) return;
-      unhear();
+    if (there) return there.uploadStorageFile(...asked);
+    // (an upload goes with the token the client last read, which a new client hasn't yet)
+    await (c as unknown as { resolveToken(): Promise<string> }).resolveToken();
+    return upload(...asked);
+  }) as VaultClient["uploadStorageFile"];
+  // it stops while the vault is signed out of, and goes on when it is signed in to again
+  c.subscribe = ((...asked) => {
+    let stop = () => {}, on = false, unhear = () => {};
+    const follow = () => {
+      const there = moved(), held = !!savedNow(rec);
+      if (!there && held === on) return;
       stop();
-      // (the store is telling everyone: one query that can't start again stops no one else)
-      try { stop = now.subscribe(...asked); } catch { stop = () => {}; }
-    });
+      stop = () => {};
+      on = held;
+      // (at another address its client there follows it from then on)
+      if (there) unhear();
+      if (held) stop = there ? there.subscribe(...asked) : live(...asked);
+    };
+    // (the store is telling everyone: one query that can't start again stops no one else)
+    unhear = subscribeVaults(() => { try { follow(); } catch { /* none, then */ } });
+    try { follow(); } catch (e) { unhear(); throw e; }
     return () => { unhear(); stop(); };
   }) as VaultClient["subscribe"];
   return c;

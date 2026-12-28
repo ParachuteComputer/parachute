@@ -8,7 +8,7 @@ import { nativeNow, type InviteView } from "../services/native";
 import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
 import { endedSaying } from "./failure";
 import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
-import { findVault, originOf, runsCloudWorkers, vaultUrlNow, type VaultRecord } from "./store";
+import { findVault, originOf, runsCloudWorkers, savedNow, vaultUrlNow, type VaultRecord } from "./store";
 import { isVaultName } from "./address";
 import { onCloud } from "./onCloud";
 import { inShell } from "./oauth";
@@ -258,11 +258,11 @@ export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: 
  *  copy (a person leaving a vault shared with them) or a download (Settings › Vaults, on a vault of their own). */
 async function exported<T extends { status: number }>(rec: VaultRecord, what: "copy" | "download", ask: (token: string) => Promise<T>, letGo: (answer: T) => void = () => {}): Promise<T> {
   const late = () => new Error(`Parachute's sign-in to ${rec.vault} wasn't renewed in time. Try again.`);
-  let got = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
+  let got = await ask(savedNow(rec)?.accessToken ?? rec.accessToken);
   if (got.status === 401) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const fresh = await Promise.race([refreshOnce(rec.key), new Promise<never>((_, no) => { timer = setTimeout(() => no(late()), CLOUD_MS); })]).finally(() => clearTimeout(timer));
-    if (fresh) { letGo(got); got = await ask(fresh); }
+    if (fresh && savedNow(rec)) { letGo(got); got = await ask(fresh); }
     // only a renewal the hub refused is an ended sign-in; one it couldn't be asked for is "try again"
     else if (lastRefreshFailure(rec.key) === "refused") throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
     else throw new Error(`Parachute couldn't renew its sign-in to ${rec.vault} just now. Try again.`);
