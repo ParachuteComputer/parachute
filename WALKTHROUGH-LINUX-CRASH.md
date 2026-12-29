@@ -2,7 +2,7 @@
 
 Run it: `npm run build && npx vite preview --port 1420 --strictPort --host localhost`, then
 `cargo build --manifest-path src-tauri/Cargo.toml` and `src-tauri/target/debug/parachute` on a Linux desktop. To crash
-the page: `pkill -SEGV -P <the app's pid> WebKitWebProces`, twice (WebKit swallows the first).
+the page: `pkill -KILL -P <the app's pid> WebKitWebProces`.
 
 What is judged: the window comes back by itself, and the words it uses.
 

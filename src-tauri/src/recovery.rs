@@ -57,6 +57,8 @@ pub struct ReloadGuard {
     fallback_coming: bool,
     /// A page has committed: before that there is nothing for WebKit to reload.
     committed: bool,
+    /// Loads started so far: one that starts between a crash and its reload (the app going on) takes the reload's place.
+    loads: u32,
 }
 
 impl ReloadGuard {
@@ -80,6 +82,14 @@ impl ReloadGuard {
         }
         self.stopped = true;
         Action::Stop
+    }
+
+    pub fn load_started(&mut self) {
+        self.loads = self.loads.wrapping_add(1);
+    }
+
+    pub fn loads(&self) -> u32 {
+        self.loads
     }
 
     /// The fallback page is about to be loaded.
@@ -212,14 +222,20 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
 
         let on_load = guard.clone();
         view.connect_load_changed(move |_, event| {
-            if event == LoadEvent::Committed {
-                on_load.lock().unwrap_or_else(|e| e.into_inner()).page_committed();
+            let mut guard = on_load.lock().unwrap_or_else(|e| e.into_inner());
+            match event {
+                LoadEvent::Started => guard.load_started(),
+                LoadEvent::Committed => guard.page_committed(),
+                _ => {}
             }
         });
 
         view.connect_web_process_terminated(move |v, reason| {
             let kind = termination_kind(reason);
-            let action = guard.lock().unwrap_or_else(|e| e.into_inner()).record_termination(Instant::now(), kind);
+            let (action, loads) = {
+                let mut g = guard.lock().unwrap_or_else(|e| e.into_inner());
+                (g.record_termination(Instant::now(), kind), g.loads())
+            };
             let weak = v.downgrade();
             match action {
                 Action::Ignore => {}
@@ -237,7 +253,14 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
                     webkit2gtk::glib::timeout_add_local_once(RELOAD_DELAY, move || {
                         let Some(view) = weak.upgrade() else { return };
                         // WebKit reloads what the history holds: a page that crashed before its first commit isn't in it
-                        if guard.lock().unwrap_or_else(|e| e.into_inner()).has_committed() {
+                        let (moved_on, committed) = {
+                            let g = guard.lock().unwrap_or_else(|e| e.into_inner());
+                            (g.loads() != loads, g.has_committed())
+                        };
+                        if moved_on {
+                            return;
+                        }
+                        if committed {
                             view.reload();
                         } else {
                             view.load_uri(&start);
@@ -256,7 +279,13 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
                     let guard = guard.clone();
                     webkit2gtk::glib::timeout_add_local_once(RELOAD_DELAY, move || {
                         let Some(view) = weak.upgrade() else { return };
-                        guard.lock().unwrap_or_else(|e| e.into_inner()).fallback_loading();
+                        {
+                            let mut g = guard.lock().unwrap_or_else(|e| e.into_inner());
+                            if g.loads() != loads {
+                                return;
+                            }
+                            g.fallback_loading();
+                        }
                         // the app's address under it, for its Reload link
                         view.load_html(fallback_html(is_main), is_main.then(crate::app_base));
                     });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Does the Linux app come back when WebKit's web process crashes? (src-tauri/src/recovery.rs)
 // Runs the real shell (a debug build, which loads the app from http://localhost:1420) against a throwaway page there, and
-// kills its WebKitWebProcess with SIGSEGV, as a crash does. The first time is before any page has come, the next two after:
+// kills its WebKitWebProcess, which WebKit reports as a crash. The first time is before any page has come, the next two after:
 // the page must load again at the address it was on, with one notice to show. The next crash must not reload it, and the
 // app itself stays up.
 //   node scripts/desktop-recovery.mjs <path to the debug binary>
@@ -69,10 +69,8 @@ async function crash() {
   for (let i = 0; i < 50; i++, await sleep(100)) {
     const pid = webProcess();
     if (!pid) continue;
-    // JavaScriptCore's own SIGSEGV handler takes the first one a kill sends and restores the default; the next one ends it
-    process.kill(pid, "SIGSEGV");
-    await sleep(300);
-    try { process.kill(pid, "SIGSEGV"); } catch { /* the first was enough */ }
+    // not SIGSEGV: JavaScriptCore has a handler of its own for it, which takes one that a kill sends and carries on
+    process.kill(pid, "SIGKILL");
     return pid;
   }
   throw new Error("no WebKitWebProcess under the app");
@@ -90,8 +88,7 @@ try {
       `crash ${n}: the page ${n === 1 ? "comes after all" : "is back where it was"}, with one notice (${JSON.stringify(back)})`);
   }
   const last = await crash();
-  // (its core dump can take seconds, and only then does WebKit see it gone)
-  for (let i = 0; i < 200 && [undefined, last].includes(webProcess()); i++) await sleep(100);
+  for (let i = 0; i < 100 && [undefined, last].includes(webProcess()); i++) await sleep(100);
   await load(RELOADS + 1, 4000);
   check(loads.length === RELOADS, `crash ${RELOADS + 1}: not reloaded again`);
   const now = webProcess();
