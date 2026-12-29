@@ -56,7 +56,13 @@
     "publisher": "Parachute",
     "linux": {
       "deb": {
-        "desktopTemplate": "linux/parachute.desktop"
+        "desktopTemplate": "linux/parachute.desktop",
+        "depends": [
+          "gstreamer1.0-plugins-good"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
       }
     },
     "android": {

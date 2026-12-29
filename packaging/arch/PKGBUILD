@@ -13,11 +13,11 @@ arch=('x86_64')
 url='https://parachute.computer'
 license=('AGPL-3.0-only')
 # what the program links (namcap checks it in linux.yml), and Tauri's Linux prerequisites: librsvg for the SVG images GTK
-# loads, libayatana-appindicator for a tray icon
+# loads, libayatana-appindicator for a tray icon. gst-plugins-good has GStreamer's autoaudiosink: without it WebKit's web
+# process aborts as soon as a page loads a sound
 depends=('webkit2gtk-4.1' 'gtk3' 'librsvg' 'libayatana-appindicator' 'libsoup3' 'hicolor-icon-theme' 'dbus' 'glib2'
-         'gdk-pixbuf2' 'cairo' 'libgcc' 'glibc')
+         'gdk-pixbuf2' 'cairo' 'libgcc' 'glibc' 'gst-plugins-good')
 optdepends=('gnome-keyring: keeps your key (any Secret Service does, KeePassXC too)'
-            'gst-plugins-good: voice recording'
             'gst-plugin-pipewire: voice recording through PipeWire'
             'xdg-utils: opens links in your browser')
 # the program is parachute-app (`parachute` is the hub's command line, which may be installed beside it)

@@ -52,7 +52,7 @@ cat "$work/deb/control/control" | tee "$out/deb-control.txt"
 field() { sed -n "s/^$1: //p" "$work/deb/control/control"; }
 [ "$(field Package)" = parachute ] || fail "the package isn't called parachute"
 [ "$(field Architecture)" = amd64 ] || [ -n "${PARACHUTE_SMOKE_ANY_ARCH:-}" ] || fail "the .deb is for $(field Architecture), not amd64"
-for d in libwebkit2gtk-4.1-0 libgtk-3-0; do field Depends | tr ',' '\n' | sed 's/^ *//' | grep -q "^$d" || fail "the .deb doesn't depend on $d"; done
+for d in libwebkit2gtk-4.1-0 libgtk-3-0 gstreamer1.0-plugins-good; do field Depends | tr ',' '\n' | sed 's/^ *//' | grep -q "^$d" || fail "the .deb doesn't depend on $d"; done
 [ -x "$work/deb/data/usr/bin/parachute-app" ] || fail "no /usr/bin/parachute-app in the .deb"
 check_entry "$work/deb/data/usr/share/applications/Parachute.desktop" "deb"
 ls "$work"/deb/data/usr/share/icons/hicolor/*/apps/parachute-app.png > /dev/null 2>&1 || fail "no icon in the .deb"
@@ -70,6 +70,11 @@ check_entry "$root/Parachute.desktop" "appimage"
 missing=$(LD_LIBRARY_PATH="$root/usr/lib" ldd "$root/usr/bin/parachute-app" | grep 'not found' || true)
 [ -z "$missing" ] || fail "libraries the program can't find: $missing"
 echo "ok: $(du -h "$appimage" | cut -f1), its entry, icon and libraries in place"
+# WebKit's web process aborts on a sound without autoaudiosink, and is silent without pulsesink: both must load from the
+# AppImage's own plugins, with its own GStreamer
+LD_LIBRARY_PATH="$root/usr/lib" GST_PLUGIN_SYSTEM_PATH_1_0="$root/usr/lib/gstreamer-1.0" GST_PLUGIN_PATH_1_0="" \
+  GST_REGISTRY_1_0="$work/gst-registry" GST_REGISTRY_FORK=no python3 "$here/linux-gst.py" "$root/usr/lib/libgstreamer-1.0.so.0" \
+  autoaudiosink pulsesink playbin scaletempo || fail "the AppImage's GStreamer can't play a sound"
 
 say "start it, fresh (a throwaway home, a keyring as on Omarchy)"
 home=$work/home && mkdir -p "$home"

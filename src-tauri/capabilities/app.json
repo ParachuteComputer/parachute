@@ -125,6 +125,7 @@
     "allow-push-signals",
     "allow-toast-available",
     "allow-toast-show",
-    "allow-toast-close"
+    "allow-toast-close",
+    "allow-renderer-reload-notice"
   ]
 }

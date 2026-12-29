@@ -134,6 +134,8 @@ fn open<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> tauri::Result<()> {
             }
         })
         .build()?;
+    #[cfg(target_os = "linux")]
+    crate::recovery::watch_webview(&hub, false);
     let returned = Arc::new(AtomicBool::new(false));
     *open = Some(Open { label: label.clone(), returned: returned.clone() });
     let app = app.clone();

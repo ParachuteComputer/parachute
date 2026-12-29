@@ -19,6 +19,7 @@ import { going as outboxGoing, needsYou } from "../vault/outbox/types";
 import { endPreview, keepPreview, keepingNow, previewNoteSheet, setPreviewShowing, sheetChoiceNow, startPreview, turnSheetOffHere, useTheme, type PreviewState } from "../theme/store";
 import { homeVault } from "./frameSource";
 import { dismissOfferedLook, useSavedLooks, type SavedLook } from "../theme/lookStore";
+import { dismissReloadNotice, reloadNoticeText, useReloadNotice, type ReloadNotice } from "./recovery";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a Look
  *  preview (Mine | Preview · Keep), else a sound playing, else a new saved look offered, else a stylesheet not kept on
@@ -36,6 +37,7 @@ export default function FootLine() {
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
   const { preview } = useTheme();
+  const reloaded = useReloadNotice();
   const sheetAsk = sheetChoiceNow().ask;
   const { offered } = useSavedLooks();
   const audio = useAudioPlayer().active;
@@ -54,6 +56,8 @@ export default function FootLine() {
     // a look's preview (drawn in the built-in tokens, `data-safe`) is the one way to keep or end it: it takes the line
     // from a sound, until Keep, Mine and Done or a restart
     : preview ? <LookPreviewLine preview={preview} />
+    // a short notice after the web process crashed and the shell reloaded the window (src-tauri/src/recovery.rs)
+    : reloaded ? <ReloadNoticeLine notice={reloaded} />
     // a sound playing takes the line; a paused one gives it back to an offered look, a stylesheet to ask about, an
     // update or what waits to be sent
     : playing && (playing.status !== "paused" || (!offered && !sheetAsk && !updating && !waiting)) ? <PlayingLine active={playing} />
@@ -62,6 +66,20 @@ export default function FootLine() {
     : null;
   // (the update line is drawn whenever no other line is: it checks for a newer build, and says one when there is)
   return <>{line ?? <UpdateLine />}<OutboxLine stacked={!!line || updating} /></>;
+}
+
+/** Short notice shown after the Linux WebKitGTK web process crashed and the shell reloaded the window. */
+function ReloadNoticeLine({ notice }: { notice: ReloadNotice }) {
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("update-showing");
+    return () => document.documentElement.classList.remove("update-showing");
+  }, []);
+  return (
+    <aside className="update-line" data-safe="" aria-label="View reloaded">
+      <span role="status">{reloadNoticeText(notice)}</span>
+      <button type="button" className="quiet-button" onClick={dismissReloadNotice}>Dismiss</button>
+    </aside>
+  );
 }
 
 /** Non-destructive Look preview bar (`data-safe`, Fable §4.3): `Previewing <Name> · [ Mine | Preview ] · Keep`. */

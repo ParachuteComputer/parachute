@@ -134,8 +134,12 @@ A link opened while Parachute runs goes to the open window; it doesn't start a s
 
 - **Nothing happens when you start it:** run `parachute-app` in a terminal (the AppImage:
   `~/.local/share/parachute/Parachute.AppImage`) to see why.
-- **Voice recording doesn't start:** WebKit records through GStreamer. On Arch: `sudo pacman -S gst-plugins-good
-  gst-plugin-pipewire`. Not yet tested in the AppImage.
+- **The window goes blank or reloads when a sound loads:** WebKit plays sound through GStreamer and crashes when its
+  "good" plugins are missing. The Arch package and the `.deb` now install them and the AppImage carries its own; with
+  an older Arch package, `sudo pacman -S gst-plugins-good`.
+- **"Parachute keeps crashing":** the page crashed four times within two minutes, so Parachute stopped reloading it.
+  **Reload** tries again. `coredumpctl list` shows what crashed.
+- **Voice recording doesn't start:** on Arch, try `sudo pacman -S gst-plugin-pipewire`. Not yet tested in the AppImage.
 - **To remove the key:** Settings → You → Your key → **Remove from this device**, or
   `secret-tool clear service computer.parachute.app username nostr-key`.
 - **To uninstall:** `sudo pacman -R parachute-bin`, `sudo apt remove parachute`, or `install-linux.sh --uninstall`.

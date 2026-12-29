@@ -85,8 +85,9 @@ tauri-plugin-dialog = "=2.7.1"
 tauri-plugin-single-instance = "=2.4.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Same major as the webkit2gtk wry links; used only to switch WebRTC off and take the bridge away for sealed applets.
-webkit2gtk = "2"
+# Same major as the webkit2gtk wry links; used to switch WebRTC off, take the bridge away for sealed applets,
+# and recover when WebKitWebProcess terminates (recovery.rs).
+webkit2gtk = { version = "2", features = ["v2_20"] }
 # Desktop toasts over the session D-Bus (toast.rs): the zbus the single-instance plugin already brings.
 zbus = "5"
 
