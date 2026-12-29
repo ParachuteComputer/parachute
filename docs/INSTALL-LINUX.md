@@ -106,7 +106,8 @@ when it can read them: if it can't, it says so and offers **Try again**.
 - With NVIDIA's driver, Parachute turns WebKit's DMABUF renderer off as it starts: with it on, the app can exit with
   `Error 71 (Protocol error)` before its window shows. To keep it on, start Parachute with
   `WEBKIT_DISABLE_DMABUF_RENDERER=0 parachute-app`.
-- A blank or flickering window without NVIDIA's driver: start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`.
+- No window, or a blank or flickering one, without NVIDIA's driver: start it with
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`.
 - To keep either, put `env WEBKIT_DISABLE_DMABUF_RENDERER=…` in front of the program on the `Exec=` line of the launcher
   entry in `~/.local/share/applications/`. The install script put `parachute.desktop` there (running it again writes the
   line afresh); for the Arch package or the `.deb`, copy the entry from `/usr/share/applications/` first.
