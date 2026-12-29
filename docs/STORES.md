@@ -240,7 +240,8 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
   part of a signed approval, so changing it per device needs care); notifications while the app is closed (Android's relay listener can't run there; it needs
   Apple push and a push key), a recording that goes on while another app is in front (background audio), and saving to
   a folder the person picks (a document picker).
-- **Signing in CI works around tauri-cli 2.11.5** (found on the first signed build, 11-29): a build setting it has to
+- **Signing in CI works around tauri-cli 2.11.5** (found on the first signed build, 11-29; kept with 2.12.6, not
+  retried without it): a build setting it has to
   add lands outside the target's build settings, and it writes the export options from the project as it read it.
   So the Xcode project already holds the signing keys (`CODE_SIGN_IDENTITY[sdk=iphoneos*]`, `DEVELOPMENT_TEAM[sdk=…]`,
   `PROVISIONING_PROFILE_SPECIFIER`, `CODE_SIGN_STYLE`), which Tauri then only replaces, and the release configuration,

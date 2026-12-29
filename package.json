@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@openparachute/surface-client": "0.3.7",
-    "@tauri-apps/api": "2.11.1",
+    "@tauri-apps/api": "2.12.5",
     "@tauri-apps/plugin-barcode-scanner": "2.4.6",
     "@tauri-apps/plugin-deep-link": "2.4.5",
     "@tauri-apps/plugin-opener": "2.5.5",
@@ -36,7 +36,7 @@
   "devDependencies": {
     "@noble/curves": "2.0.1",
     "@playwright/test": "1.65.0",
-    "@tauri-apps/cli": "2.11.5",
+    "@tauri-apps/cli": "2.12.6",
     "@testing-library/react": "^16.1.0",
     "@types/mdast": "^4.0.4",
     "@types/node": "^22",

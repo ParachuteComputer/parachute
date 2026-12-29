@@ -2,7 +2,7 @@
 name = "parachute"
 version = "0.9.1"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.90"
 license = "AGPL-3.0-only"
 description = "Parachute: the shell around the app (Tauri 2)"
 
@@ -12,15 +12,15 @@ name = "parachute_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "=2.6.3", features = [] }
+tauri-build = { version = "=2.7.6", features = [] }
 # build.rs reads capabilities/app.json to hold it to the app's commands
 serde_json = "1"
 
 [dependencies]
 # Pinned to the Tauri and wry versions the Android webview overrides (gen/android/.../RustWebView.kt, Ipc.kt) were
-# derived from: wry 0.55.1 under Tauri 2.11. build.rs refuses an Android build on any other wry.
-tauri = { version = "=2.11.6", features = [] }
-tauri-runtime-wry = "=2.11.4"
+# derived from: wry 0.57.4 under Tauri 2.12. build.rs refuses an Android build on any other wry.
+tauri = { version = "=2.12.7", features = [] }
+tauri-runtime-wry = "=2.12.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
@@ -93,7 +93,7 @@ zbus = "5"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # The Mac and a Linux AppImage update themselves in place (updates.rs): Tauri's updater fetches the build the feed
 # names (a .app.tar.gz, an .AppImage), checks its minisign signature against the key in tauri.conf.json, swaps it in and
-# restarts. 2.12: the last one for Tauri 2.11. Linked on every desktop so its test (updates.rs) runs on CI's Linux too;
+# restarts. Held at 2.12.0 through the move to Tauri 2.12; newer ones need it. Linked on every desktop so its test (updates.rs) runs on CI's Linux too;
 # the Mac and Linux register it.
 tauri-plugin-updater = { version = "=2.12.0", default-features = false, features = ["rustls-tls", "zip"] }
 
@@ -138,7 +138,7 @@ libc = "0.2"
 
 [dev-dependencies]
 # a mock app for the updater's dry run (updates.rs)
-tauri = { version = "=2.11.6", features = ["test"] }
+tauri = { version = "=2.12.7", features = ["test"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 # The Buzz pairing relay itself, run in-process for the pairing test (tests/pairing.rs).
 buzz-pair-relay = { git = "https://github.com/unforcedagi/buzz.git", rev = "5669fdcbc13aa85b0edede555478ae11b6771e0a" }

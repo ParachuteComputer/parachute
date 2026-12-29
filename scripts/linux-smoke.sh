@@ -9,9 +9,9 @@
 #     pasted is kept, and is an item in the Secret Service; then a parachute:// link opened while it runs goes to the
 #     running copy (one copy at a time, src-tauri/src/lib.rs), which opens it, instead of starting a second.
 #   scripts/linux-smoke.sh <Parachute_…_amd64.AppImage> <Parachute_…_amd64.deb> [<folder for screenshots and notes>]
-# Run it with an X display (xvfb-run: the AppImage runs GTK on X, XWayland on a Wayland desktop) inside a D-Bus session
-# (dbus-run-session), with gnome-keyring, secret-tool, the AT-SPI bus (at-spi2-core) and python3-gi's Atspi. PARACHUTE_SMOKE_INSTALLED=<binary> also starts an
-# installed copy (the .deb's /usr/bin/parachute-app) to its first screen.
+# Run it with an X display (xvfb-run; the AppImage takes Wayland on a Wayland session, which this doesn't cover) inside a
+# D-Bus session (dbus-run-session), with gnome-keyring, secret-tool, the AT-SPI bus (at-spi2-core) and python3-gi's
+# Atspi. PARACHUTE_SMOKE_INSTALLED=<binary> also starts an installed copy (the .deb's /usr/bin/parachute-app) to its first screen.
 set -euo pipefail
 appimage=$(realpath "$1") deb=$(realpath "$2") out=${3:-linux-smoke}
 mkdir -p "$out" && out=$(realpath "$out")
