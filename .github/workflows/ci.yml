@@ -237,3 +237,6 @@ jobs:
         run: |
           cargo build --locked --manifest-path src-tauri/Cargo.toml
           xvfb-run -a node scripts/desktop-ipc.mjs src-tauri/target/debug/parachute --expect window
+      # WebKit's web process killed as a crash does: the app's page comes back, and stops coming back in a loop
+      - name: The window comes back when the web process crashes (real webview)
+        run: xvfb-run -a node scripts/desktop-recovery.mjs src-tauri/target/debug/parachute

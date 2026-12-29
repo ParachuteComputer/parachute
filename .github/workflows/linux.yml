@@ -67,9 +67,16 @@ jobs:
       - name: System libraries (the webview), and what the checks use
         run: |
           sudo apt-get update
-          # the build: Tauri's webview and its tray, the keyring's D-Bus
+          # the build: Tauri's webview and its tray, the keyring's D-Bus, and the GStreamer plugins the AppImage carries
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
-            libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libdbus-1-dev patchelf file
+            libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libdbus-1-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad patchelf file
+          # what the AppImage carries: GStreamer's own, base and good, and from bad only the AAC decoder (a voice note
+          # from a Mac or an iPhone). linuxdeploy's GStreamer plugin takes the folder from GSTREAMER_PLUGINS_DIR
+          mkdir "$RUNNER_TEMP/gst-plugins"
+          { dpkg -L libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good; dpkg -L gstreamer1.0-plugins-bad | grep /libgstfaad.so; } \
+            | grep -E '/gstreamer-1\.0/libgst[^/]*\.so$' | xargs cp -t "$RUNNER_TEMP/gst-plugins"
+          echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/gst-plugins" >> "$GITHUB_ENV"
           # the checks: a display, a session bus with a keyring and the accessibility bus, the AppImage's FUSE mount,
           # bubblewrap for the installer's tests, an Arch package's tools come in their own container
           sudo apt-get install -y xvfb xauth dbus dbus-x11 gnome-keyring libsecret-tools at-spi2-core python3-gi \
@@ -201,6 +208,8 @@ jobs:
             grep -qx "Exec=parachute-app %u" /usr/share/applications/parachute.desktop
             grep -q "^MimeType=.*x-scheme-handler/parachute" /usr/share/applications/parachute.desktop
             test -f /usr/share/icons/hicolor/128x128/apps/parachute-app.png
+            # the sink WebKit aborts without came with it
+            test -f /usr/lib/gstreamer-1.0/libgstautodetect.so
             echo "ok: parachute-bin installs on Arch, its libraries all found"
           '
       - uses: actions/upload-artifact@v4

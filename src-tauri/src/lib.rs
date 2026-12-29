@@ -11,6 +11,7 @@ mod files;
 pub mod forget;
 mod hubwindow;
 mod recorder;
+pub mod recovery;
 pub mod pictures;
 pub mod program;
 mod updates;
@@ -216,6 +217,7 @@ pub fn run() {
         .manage(notify::SignalState::default())
         .manage(notify::SenderState::default())
         .manage(toast::ToastState::default())
+        .manage(recovery::RecoveryState::default())
         .manage(techne_oauth::TechneOauthState::default())
         .invoke_handler(commands())
         .setup(|app| {
@@ -224,6 +226,8 @@ pub fn run() {
                 use tauri::Manager;
                 if let Some(window) = app.get_webview_window("main") {
                     seal_webview(&window);
+                    #[cfg(target_os = "linux")]
+                    recovery::watch_webview(&window, true, app_base());
                     #[cfg(desktop)]
                     hubwindow::follow_main(&window);
                     #[cfg(target_os = "ios")]
@@ -370,7 +374,8 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         notify::push_signals,
         toast::toast_available,
         toast::toast_show,
-        toast::toast_close
+        toast::toast_close,
+        recovery::renderer_reload_notice
     ]
 }
 

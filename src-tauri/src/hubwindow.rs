@@ -129,11 +129,14 @@ fn open<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> tauri::Result<()> {
         .title(title(url))
         .inner_size(560.0, 760.0)
         .on_page_load(|w, p| {
-            if p.event() == tauri::webview::PageLoadEvent::Started {
+            // (about:blank is recovery.rs's page after a crash: the title stays the hub's)
+            if p.event() == tauri::webview::PageLoadEvent::Started && p.url().scheme() != "about" {
                 let _ = w.set_title(&title(p.url()));
             }
         })
         .build()?;
+    #[cfg(target_os = "linux")]
+    crate::recovery::watch_webview(&hub, false, url.as_str());
     let returned = Arc::new(AtomicBool::new(false));
     *open = Some(Open { label: label.clone(), returned: returned.clone() });
     let app = app.clone();

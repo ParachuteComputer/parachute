@@ -210,6 +210,10 @@ runs. The build fails when the two lists differ, so a new command is granted on 
 `node scripts/desktop-ipc.mjs <debug binary>` (a hub page in the hub's window and in the app's, in the real Linux webview; needs a display:
 `xvfb-run`, or `GDK_BACKEND=broadway` with `broadwayd`).
 
+**On Linux the window comes back when WebKit's web process crashes** (`src-tauri/src/recovery.rs`): it reloads where it
+was with a short notice, three times in two minutes at most, then shows a plain page with **Reload**. Proof:
+`node scripts/desktop-recovery.mjs <debug binary>` kills the web process of a real shell (same display as above).
+
 ## Licence
 
 AGPL-3.0-only. See [LICENSE](LICENSE).
