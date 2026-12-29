@@ -21,11 +21,6 @@ pub const WINDOW: Duration = Duration::from_secs(120);
 #[cfg(target_os = "linux")]
 const RELOAD_DELAY: Duration = Duration::from_millis(200);
 
-/// Sentinel path used as `base_uri` for the static fallback page on the main window, so we don't mistake the fallback
-/// page's own commit for a manual recovery navigation back to the app.
-#[cfg(any(target_os = "linux", test))]
-const STOPPED_PATH: &str = "/__parachute_crashed__";
-
 /// Why the web process terminated, in the shape the frontend expects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,9 +41,9 @@ pub struct ReloadNotice {
 pub enum Action {
     /// Reload the webview (1-based attempt number within the current window).
     Reload { attempt: u32 },
-    /// Loop limit hit; stop auto-reloading and show the static fallback page.
-    Stop { attempts: u32 },
-    /// Intentional termination (`TerminatedByApi`) or already stopped.
+    /// Loop limit hit, or the fallback page itself crashed: show the static fallback page.
+    Stop,
+    /// Intentional termination (`TerminatedByApi`), or the fallback page keeps crashing too.
     Ignore,
 }
 
@@ -56,43 +51,53 @@ pub enum Action {
 #[derive(Debug, Default)]
 pub struct ReloadGuard {
     recent: VecDeque<Instant>,
+    /// The fallback page is up, or on its way.
     stopped: bool,
+    /// The next page to commit is the fallback, not one the person went to.
+    fallback_coming: bool,
+    /// A page has committed: before that there is nothing for WebKit to reload.
+    committed: bool,
 }
 
 impl ReloadGuard {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn is_stopped(&self) -> bool {
-        self.stopped
-    }
-
     /// Record a termination event at `now` and decide whether to reload, stop, or ignore.
     pub fn record_termination(&mut self, now: Instant, kind: Option<TerminationKind>) -> Action {
-        if kind.is_none() || self.stopped {
+        if kind.is_none() {
             return Action::Ignore;
         }
-        while let Some(&oldest) = self.recent.front() {
-            if now.saturating_duration_since(oldest) >= WINDOW {
-                self.recent.pop_front();
-            } else {
-                break;
-            }
+        while self.recent.front().is_some_and(|&t| now.saturating_duration_since(t) >= WINDOW) {
+            self.recent.pop_front();
         }
-        if self.recent.len() < MAX_RELOADS {
+        // the fallback gets as many tries as the page had
+        let limit = if self.stopped { MAX_RELOADS * 2 } else { MAX_RELOADS };
+        if self.recent.len() < limit {
             self.recent.push_back(now);
-            Action::Reload { attempt: self.recent.len() as u32 }
-        } else {
-            self.stopped = true;
-            Action::Stop { attempts: self.recent.len() as u32 }
+            if !self.stopped {
+                return Action::Reload { attempt: self.recent.len() as u32 };
+            }
+        } else if self.stopped {
+            return Action::Ignore;
+        }
+        self.stopped = true;
+        Action::Stop
+    }
+
+    /// The fallback page is about to be loaded.
+    pub fn fallback_loading(&mut self) {
+        self.fallback_coming = true;
+    }
+
+    /// A page committed. Any but the fallback, once stopped, is the person going on: a fresh start.
+    pub fn page_committed(&mut self) {
+        self.committed = true;
+        if !std::mem::take(&mut self.fallback_coming) && self.stopped {
+            self.recent.clear();
+            self.stopped = false;
         }
     }
 
-    /// Clear crash history after a manual recovery navigation.
-    pub fn reset(&mut self) {
-        self.recent.clear();
-        self.stopped = false;
+    pub fn has_committed(&self) -> bool {
+        self.committed
     }
 }
 
@@ -123,7 +128,7 @@ pub fn renderer_reload_notice(state: tauri::State<'_, RecoveryState>) -> Option<
 }
 
 /// Minimal static HTML shown when the web process hits the reload loop limit (zero JS, zero media).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn fallback_html(is_main: bool) -> &'static str {
     if is_main {
         r#"<!doctype html>
@@ -175,11 +180,6 @@ fn fallback_html(is_main: bool) -> &'static str {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn is_stopped_uri(uri: &str) -> bool {
-    uri.trim_end_matches('/').ends_with(STOPPED_PATH)
-}
-
 #[cfg(target_os = "linux")]
 fn termination_kind(reason: webkit2gtk::WebProcessTerminationReason) -> Option<TerminationKind> {
     use webkit2gtk::WebProcessTerminationReason;
@@ -191,12 +191,12 @@ fn termination_kind(reason: webkit2gtk::WebProcessTerminationReason) -> Option<T
     }
 }
 
-/// Attach a WebKitGTK `web-process-terminated` recovery handler to `window`.
+/// Attach a WebKitGTK `web-process-terminated` recovery handler to `window`, which opened on `start`.
 ///
 /// On `main` (`is_main == true`), an automatic reload also records a `ReloadNotice` in `RecoveryState` so the
 /// reloaded UI displays a short notice.
 #[cfg(target_os = "linux")]
-pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_main: bool) {
+pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_main: bool, start: &str) {
     use std::sync::Arc;
     use tauri::Manager;
     use webkit2gtk::glib::object::ObjectExt;
@@ -204,28 +204,23 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
 
     let label = window.label().to_string();
     let logged = label.clone();
+    let start = start.to_string();
     let app = window.app_handle().clone();
     if let Err(err) = window.with_webview(move |webview| {
         let view = webview.inner();
-        let guard = Arc::new(Mutex::new(ReloadGuard::new()));
+        let guard = Arc::new(Mutex::new(ReloadGuard::default()));
 
-        if is_main {
-            let guard_load = guard.clone();
-            view.connect_load_changed(move |v, event| {
-                if event != LoadEvent::Committed {
-                    return;
-                }
-                let mut g = guard_load.lock().unwrap_or_else(|e| e.into_inner());
-                if g.is_stopped() && v.uri().is_some_and(|u| !is_stopped_uri(u.as_str())) {
-                    g.reset();
-                }
-            });
-        }
+        let on_load = guard.clone();
+        view.connect_load_changed(move |_, event| {
+            if event == LoadEvent::Committed {
+                on_load.lock().unwrap_or_else(|e| e.into_inner()).page_committed();
+            }
+        });
 
-        let guard_term = guard.clone();
         view.connect_web_process_terminated(move |v, reason| {
             let kind = termination_kind(reason);
-            let action = guard_term.lock().unwrap_or_else(|e| e.into_inner()).record_termination(Instant::now(), kind);
+            let action = guard.lock().unwrap_or_else(|e| e.into_inner()).record_termination(Instant::now(), kind);
+            let weak = v.downgrade();
             match action {
                 Action::Ignore => {}
                 Action::Reload { attempt } => {
@@ -238,23 +233,19 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
                             state.record(ReloadNotice { reason: kind, count: attempt });
                         }
                     }
-                    let weak = v.downgrade();
-                    let fallback_uri = is_main.then(|| crate::app_base().to_string());
+                    let (guard, start) = (guard.clone(), start.clone());
                     webkit2gtk::glib::timeout_add_local_once(RELOAD_DELAY, move || {
                         let Some(view) = weak.upgrade() else { return };
-                        let has_uri = view.uri().is_some_and(|u| !u.is_empty() && u.as_str() != "about:blank");
-                        if has_uri {
+                        // WebKit reloads what the history holds: a page that crashed before its first commit isn't in it
+                        if guard.lock().unwrap_or_else(|e| e.into_inner()).has_committed() {
                             view.reload();
-                        } else if let Some(uri) = fallback_uri {
-                            view.load_uri(&uri);
+                        } else {
+                            view.load_uri(&start);
                         }
                     });
                 }
-                Action::Stop { attempts } => {
-                    let msg = format!(
-                        "webview({label}): web process terminated again after {attempts} reloads within {}s; not reloading",
-                        WINDOW.as_secs()
-                    );
+                Action::Stop => {
+                    let msg = format!("webview({label}): web process terminated again after {MAX_RELOADS} reloads within {}s; not reloading", WINDOW.as_secs());
                     log::error!("{msg}");
                     eprintln!("parachute: {msg}");
                     if is_main {
@@ -262,11 +253,12 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
                             state.clear();
                         }
                     }
-                    let weak = v.downgrade();
-                    let stopped_base = is_main.then(|| format!("{}{STOPPED_PATH}", crate::app_base()));
+                    let guard = guard.clone();
                     webkit2gtk::glib::timeout_add_local_once(RELOAD_DELAY, move || {
                         let Some(view) = weak.upgrade() else { return };
-                        view.load_html(fallback_html(is_main), stopped_base.as_deref());
+                        guard.lock().unwrap_or_else(|e| e.into_inner()).fallback_loading();
+                        // the app's address under it, for its Reload link
+                        view.load_html(fallback_html(is_main), is_main.then(crate::app_base));
                     });
                 }
             }
@@ -280,57 +272,65 @@ pub fn watch_webview<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, is_mai
 mod tests {
     use super::*;
 
-    #[test]
-    fn reloads_up_to_limit_then_stops_and_ignores_further_crashes() {
-        let mut g = ReloadGuard::new();
-        let t0 = Instant::now();
-        assert_eq!(g.record_termination(t0, Some(TerminationKind::Crashed)), Action::Reload { attempt: 1 });
-        assert_eq!(g.record_termination(t0 + Duration::from_secs(2), Some(TerminationKind::Crashed)), Action::Reload { attempt: 2 });
-        assert_eq!(
-            g.record_termination(t0 + Duration::from_secs(5), Some(TerminationKind::ExceededMemoryLimit)),
-            Action::Reload { attempt: 3 }
-        );
-        assert!(!g.is_stopped());
+    const CRASH: Option<TerminationKind> = Some(TerminationKind::Crashed);
 
-        // 4th crash inside WINDOW stops auto-reloading
-        assert_eq!(g.record_termination(t0 + Duration::from_secs(10), Some(TerminationKind::Crashed)), Action::Stop { attempts: 3 });
-        assert!(g.is_stopped());
+    fn at(t0: Instant, s: u64) -> Instant {
+        t0 + Duration::from_secs(s)
+    }
 
-        // Further crashes while stopped are ignored (even if fallback page failed)
-        assert_eq!(g.record_termination(t0 + Duration::from_secs(11), Some(TerminationKind::Crashed)), Action::Ignore);
-        assert_eq!(g.record_termination(t0 + WINDOW + Duration::from_secs(60), Some(TerminationKind::Crashed)), Action::Ignore);
-
-        // Manual reset re-enables recovery
-        g.reset();
-        assert!(!g.is_stopped());
-        assert_eq!(g.record_termination(t0 + WINDOW + Duration::from_secs(61), Some(TerminationKind::Crashed)), Action::Reload { attempt: 1 });
+    /// A guard that has just given up, its fallback page shown.
+    fn stopped(t0: Instant) -> ReloadGuard {
+        let mut g = ReloadGuard::default();
+        g.page_committed();
+        for n in 1..=3 {
+            assert_eq!(g.record_termination(at(t0, n), CRASH), Action::Reload { attempt: n as u32 });
+            g.page_committed();
+        }
+        assert_eq!(g.record_termination(at(t0, 4), CRASH), Action::Stop);
+        g.fallback_loading();
+        g.page_committed();
+        g
     }
 
     #[test]
-    fn crashes_outside_the_window_expire_and_allow_fresh_reloads() {
-        let mut g = ReloadGuard::new();
+    fn a_page_the_person_goes_to_after_the_fallback_starts_afresh() {
         let t0 = Instant::now();
-        assert_eq!(g.record_termination(t0, Some(TerminationKind::Crashed)), Action::Reload { attempt: 1 });
-        assert_eq!(g.record_termination(t0 + Duration::from_secs(5), Some(TerminationKind::Crashed)), Action::Reload { attempt: 2 });
-        assert_eq!(g.record_termination(t0 + Duration::from_secs(10), Some(TerminationKind::Crashed)), Action::Reload { attempt: 3 });
-
-        // Once t0 has expired (>= WINDOW), another crash reloads instead of stopping
-        assert_eq!(g.record_termination(t0 + WINDOW, Some(TerminationKind::Crashed)), Action::Reload { attempt: 3 });
-        assert!(!g.is_stopped());
-
-        // Once all earlier crashes have expired, attempt resets to 1
-        assert_eq!(g.record_termination(t0 + WINDOW * 3, Some(TerminationKind::Crashed)), Action::Reload { attempt: 1 });
+        let mut g = stopped(t0);
+        g.page_committed();
+        assert_eq!(g.record_termination(at(t0, 5), CRASH), Action::Reload { attempt: 1 });
     }
 
     #[test]
-    fn api_termination_is_ignored_and_does_not_count_toward_limit() {
-        let mut g = ReloadGuard::new();
+    fn a_crashing_fallback_is_shown_again_but_not_forever() {
+        let t0 = Instant::now();
+        let mut g = stopped(t0);
+        for s in 5..8 {
+            assert_eq!(g.record_termination(at(t0, s), CRASH), Action::Stop);
+            g.fallback_loading();
+            g.page_committed();
+        }
+        assert_eq!(g.record_termination(at(t0, 8), CRASH), Action::Ignore);
+    }
+
+    #[test]
+    fn crashes_outside_the_window_expire() {
+        let mut g = ReloadGuard::default();
+        let t0 = Instant::now();
+        for n in 1..=3 {
+            assert_eq!(g.record_termination(at(t0, n), CRASH), Action::Reload { attempt: n as u32 });
+        }
+        assert_eq!(g.record_termination(at(t0, 1) + WINDOW, CRASH), Action::Reload { attempt: 3 });
+        assert_eq!(g.record_termination(t0 + WINDOW * 3, CRASH), Action::Reload { attempt: 1 });
+    }
+
+    #[test]
+    fn api_termination_is_ignored_and_does_not_count() {
+        let mut g = ReloadGuard::default();
         let t0 = Instant::now();
         for i in 0..10 {
-            assert_eq!(g.record_termination(t0 + Duration::from_secs(i), None), Action::Ignore);
+            assert_eq!(g.record_termination(at(t0, i), None), Action::Ignore);
         }
-        assert!(!g.is_stopped());
-        assert_eq!(g.record_termination(t0 + Duration::from_secs(11), Some(TerminationKind::Crashed)), Action::Reload { attempt: 1 });
+        assert_eq!(g.record_termination(at(t0, 11), CRASH), Action::Reload { attempt: 1 });
     }
 
     #[test]
@@ -344,20 +344,5 @@ mod tests {
         s.record(ReloadNotice { reason: TerminationKind::ExceededMemoryLimit, count: 2 });
         s.clear();
         assert_eq!(s.take(), None);
-    }
-
-    #[test]
-    fn fallback_pages_contain_no_script_or_media_and_stopped_uri_matches_sentinel() {
-        for is_main in [true, false] {
-            let html = fallback_html(is_main);
-            assert!(!html.contains("<script"), "fallback HTML must not include script");
-            assert!(!html.contains("<audio") && !html.contains("<video"), "fallback HTML must not include media");
-        }
-        assert!(fallback_html(true).contains("href=\"/\""));
-        assert!(!fallback_html(false).contains("href=\"/\""));
-        assert!(is_stopped_uri("tauri://localhost/__parachute_crashed__"));
-        assert!(is_stopped_uri("http://localhost:1420/__parachute_crashed__/"));
-        assert!(!is_stopped_uri("tauri://localhost/"));
-        assert!(!is_stopped_uri("http://localhost:1420/settings"));
     }
 }

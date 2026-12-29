@@ -1,5 +1,5 @@
 // The line above the bar. A recording going on this device comes first (RecordingLine.tsx: the microphone is on).
-// Then a look's preview, a sound playing, a saved look offered, a stylesheet to ask about, then a newer build. While
+// Then a look's preview, a crash the window came back from, a sound playing, a saved look offered, a stylesheet to ask about, then a newer build. While
 // anything waits to be sent to a vault, its quiet count (Outbox.tsx, T-679) is always in sight: the line when nothing
 // else holds the foot, else a second line above that one.
 // A newer build is said once (shell/updates.ts): Download (on a Mac or a Linux AppImage that updates in place, Restart), or Later (until a
@@ -22,7 +22,7 @@ import { dismissOfferedLook, useSavedLooks, type SavedLook } from "../theme/look
 import { dismissReloadNotice, reloadNoticeText, useReloadNotice, type ReloadNotice } from "./recovery";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a Look
- *  preview (Mine | Preview · Keep), else a sound playing, else a new saved look offered, else a stylesheet not kept on
+ *  preview (Mine | Preview · Keep), else a reload after a crash, else a sound playing, else a new saved look offered, else a stylesheet not kept on
  *  this device, else a newer build. What waits to be sent has its own line: alone, or stacked above any of these. */
 export default function FootLine() {
   useRecordingWatch();

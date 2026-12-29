@@ -70,10 +70,6 @@ export function useReloadNotice(): ReloadNotice | null {
   return useSyncExternalStore(subscribe, () => current);
 }
 
-export function _setReloadNoticeForTest(notice: ReloadNotice | null): void {
-  setNotice(notice);
-}
-
 export function _resetReloadNoticeForTest(): void {
   checked = false;
   setNotice(null);

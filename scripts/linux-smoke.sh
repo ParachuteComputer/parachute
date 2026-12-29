@@ -70,11 +70,11 @@ check_entry "$root/Parachute.desktop" "appimage"
 missing=$(LD_LIBRARY_PATH="$root/usr/lib" ldd "$root/usr/bin/parachute-app" | grep 'not found' || true)
 [ -z "$missing" ] || fail "libraries the program can't find: $missing"
 echo "ok: $(du -h "$appimage" | cut -f1), its entry, icon and libraries in place"
-# WebKit's web process aborts on a sound without autoaudiosink, and is silent without pulsesink: both must load from the
-# AppImage's own plugins, with its own GStreamer
+# WebKit's web process aborts on a sound without autoaudiosink, is silent without pulsesink, and plays a Mac's or an
+# iPhone's voice note with faad: they must load from the AppImage's own plugins, with its own GStreamer
 LD_LIBRARY_PATH="$root/usr/lib" GST_PLUGIN_SYSTEM_PATH_1_0="$root/usr/lib/gstreamer-1.0" GST_PLUGIN_PATH_1_0="" \
   GST_REGISTRY_1_0="$work/gst-registry" GST_REGISTRY_FORK=no python3 "$here/linux-gst.py" "$root/usr/lib/libgstreamer-1.0.so.0" \
-  autoaudiosink pulsesink playbin scaletempo || fail "the AppImage's GStreamer can't play a sound"
+  autoaudiosink pulsesink playbin scaletempo opusdec faad || fail "the AppImage's GStreamer can't play a sound"
 
 say "start it, fresh (a throwaway home, a keyring as on Omarchy)"
 home=$work/home && mkdir -p "$home"

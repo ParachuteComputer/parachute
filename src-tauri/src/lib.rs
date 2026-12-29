@@ -227,7 +227,7 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     seal_webview(&window);
                     #[cfg(target_os = "linux")]
-                    recovery::watch_webview(&window, true);
+                    recovery::watch_webview(&window, true, app_base());
                     #[cfg(desktop)]
                     hubwindow::follow_main(&window);
                     #[cfg(target_os = "ios")]

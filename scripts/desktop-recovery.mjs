@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Does the Linux app come back when WebKit's web process crashes? (src-tauri/src/recovery.rs)
 // Runs the real shell (a debug build, which loads the app from http://localhost:1420) against a throwaway page there, and
-// kills its WebKitWebProcess with SIGSEGV, as a crash does. The page must load again at the address it was on, with one
-// notice to show; after the third reload in a row the next crash must not reload it, and the app itself stays up.
+// kills its WebKitWebProcess with SIGSEGV, as a crash does. The first time is before any page has come, the next two after:
+// the page must load again at the address it was on, with one notice to show. The next crash must not reload it, and the
+// app itself stays up.
 //   node scripts/desktop-recovery.mjs <path to the debug binary>
 // It needs a display: run it under xvfb-run, or with GDK_BACKEND=broadway and a broadwayd. The app's data goes to a
 // throwaway home; D-Bus is cut off, so no key store on the machine is read.
@@ -26,9 +27,10 @@ const page = `<!doctype html><meta charset="utf-8"><body><script>(async () => {
 })()</script>`;
 const loads = [];
 let wake = () => {};
+let asked = 0; // the first request is never answered: the app is still waiting for its first page
 const serve = (host) => new Promise((ok, no) => {
   const s = createServer((req, res) => {
-    if (req.method !== "POST") { res.setHeader("content-type", "text/html"); res.end(page); return; }
+    if (req.method !== "POST") { if (asked++ === 0) { wake(); return; } res.setHeader("content-type", "text/html"); res.end(page); return; }
     let body = ""; req.on("data", (c) => { body += c; });
     req.on("end", () => { loads.push(JSON.parse(body)); res.end("ok"); wake(); });
   }).on("error", no).listen(1420, host, () => ok(s));
@@ -79,19 +81,19 @@ const check = (ok, what) => { if (!ok) throw new Error(what); console.log(`ok: $
 
 let failed = null;
 try {
-  const first = await load(1, 60000);
-  check(first && first.notice === null, `the page loads, with no notice (${JSON.stringify(first)})`);
+  for (let i = 0; i < 600 && !asked && gone === null; i++) await sleep(100);
+  check(asked === 1, "the app asks for its page");
   for (let n = 1; n <= RELOADS; n++) {
     await crash();
-    const back = await load(n + 1, 20000);
+    const back = await load(n, 20000);
     check(back && back.at === "/deep?at=1" && back.notice?.reason === "crashed" && back.notice.count === n && back.again === null,
-      `crash ${n}: the page is back where it was, with one notice (${JSON.stringify(back)})`);
+      `crash ${n}: the page ${n === 1 ? "comes after all" : "is back where it was"}, with one notice (${JSON.stringify(back)})`);
   }
   const last = await crash();
   // (its core dump can take seconds, and only then does WebKit see it gone)
   for (let i = 0; i < 200 && [undefined, last].includes(webProcess()); i++) await sleep(100);
-  await load(RELOADS + 2, 4000);
-  check(loads.length === RELOADS + 1, `crash ${RELOADS + 1}: not reloaded again`);
+  await load(RELOADS + 1, 4000);
+  check(loads.length === RELOADS, `crash ${RELOADS + 1}: not reloaded again`);
   const now = webProcess();
   check(gone === null && now && now !== last, "the app is still up, and shows its own page instead");
 } catch (e) { failed = e.message; }
