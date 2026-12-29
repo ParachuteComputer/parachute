@@ -102,9 +102,8 @@ when it can read them: if it can't, it says so and offers **Try again**.
 
 ## Hyprland and Wayland
 
-- The Arch package and the `.deb` run on Wayland directly. The AppImage runs through XWayland (it chooses X11 for its
-  bundled GTK); Hyprland has XWayland built in.
-- A blank or flickering window (mostly NVIDIA): start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`. To
+- The Arch package, the `.deb` and the AppImage run on Wayland directly.
+- No window (it exits with `Error 71 (Protocol error)`), or a blank or flickering one, mostly on NVIDIA: start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`. To
   keep it, copy the launcher entry to `~/.local/share/applications/` and change its line to
   `Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app %u`.
 

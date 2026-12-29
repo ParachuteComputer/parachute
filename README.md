@@ -178,7 +178,7 @@ metadata:
 
 ## The shell (Android and desktop)
 
-Tauri 2, pinned to Tauri 2.11 and wry 0.55.1: the Android webview files in
+Tauri 2, pinned to Tauri 2.12 and wry 0.57.4: the Android webview files in
 `src-tauri/gen/android/app/src/main/java/computer/parachute/app/` (`RustWebView.kt`, `Ipc.kt`, `MainFrameOnly.kt`) are
 copies of wry's templates that keep the bridge to native code out of applet frames and remote pages, and
 `src-tauri/build.rs` refuses an Android build on any other wry.

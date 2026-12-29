@@ -5,6 +5,7 @@ package computer.parachute.app
 // page (an app origin, MainFrameOnly.ORIGINS), for the recorder sheet (docs/design/KEYRING.md "Voice, files, links,
 // storage"); anything else, and any camera, is denied. Every other call goes to wry's client unchanged.
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import android.view.View
@@ -43,6 +44,8 @@ class ShellOnlyMedia(private val inner: WebChromeClient) : WebChromeClient() {
       request.deny()
     }
   }
+
+  override fun getDefaultVideoPoster(): Bitmap? = inner.getDefaultVideoPoster()
 
   override fun onShowFileChooser(
     webView: WebView,

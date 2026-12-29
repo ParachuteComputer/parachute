@@ -2,7 +2,7 @@
 name = "parachute"
 version = "0.9.1"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.90"
 license = "AGPL-3.0-only"
 description = "Parachute: the shell around the app (Tauri 2)"
 
@@ -12,15 +12,15 @@ name = "parachute_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "=2.6.3", features = [] }
+tauri-build = { version = "=2.7.6", features = [] }
 # build.rs reads capabilities/app.json to hold it to the app's commands
 serde_json = "1"
 
 [dependencies]
 # Pinned to the Tauri and wry versions the Android webview overrides (gen/android/.../RustWebView.kt, Ipc.kt) were
-# derived from: wry 0.55.1 under Tauri 2.11. build.rs refuses an Android build on any other wry.
-tauri = { version = "=2.11.6", features = [] }
-tauri-runtime-wry = "=2.11.4"
+# derived from: wry 0.57.4 under Tauri 2.12. build.rs refuses an Android build on any other wry.
+tauri = { version = "=2.12.7", features = [] }
+tauri-runtime-wry = "=2.12.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
@@ -138,7 +138,7 @@ libc = "0.2"
 
 [dev-dependencies]
 # a mock app for the updater's dry run (updates.rs)
-tauri = { version = "=2.11.6", features = ["test"] }
+tauri = { version = "=2.12.7", features = ["test"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 # The Buzz pairing relay itself, run in-process for the pairing test (tests/pairing.rs).
 buzz-pair-relay = { git = "https://github.com/unforcedagi/buzz.git", rev = "5669fdcbc13aa85b0edede555478ae11b6771e0a" }
