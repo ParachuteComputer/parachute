@@ -4,8 +4,8 @@ name: Linux
 # accessibility (scripts/linux-smoke.sh): its first screen, a recovery key pasted and kept in the Secret Service, a
 # parachute:// link handed to the running copy. The .deb is installed with apt and started; the Arch package
 # (packaging/arch) is built from the .deb and installed in an Arch Linux container; scripts/install-linux.sh is tested in
-# a throwaway home with the AppImage built here. The AppImage, its .sig and the .deb are this run's artifact
-# `parachute-linux`, the one to try a build of next with; the screenshots are `linux-smoke`. The release workflow builds
+# a throwaway home with the AppImage built here. The AppImage, its .sig, the .deb and the Arch package with its pacman db
+# are this run's artifact `parachute-linux`, the one to try a build of next with; the screenshots are `linux-smoke`. The release workflow builds
 # through this one too.
 #
 # Built on Ubuntu 22.04: the AppImage and the .deb run on the glibc they were built against or newer, so 22.04 reaches
@@ -177,13 +177,15 @@ jobs:
           PARACHUTE_SMOKE_INSTALLED: /usr/bin/parachute-app
         run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- scripts/linux-smoke.sh "${{ steps.files.outputs.appimage }}" "${{ steps.files.outputs.deb }}" linux-smoke
       # the Arch package as Omarchy installs it: PKGBUILD for this .deb (packaging/arch/pkgbuild.sh), makepkg as a user,
-      # pacman -U with Arch's own dependencies, namcap, and the program's libraries all found on Arch
-      - name: Arch package (makepkg, pacman, namcap in an Arch Linux container)
+      # Arch's own dependencies, namcap, and the program's libraries all found on Arch. pacman installs it from a repo as a
+      # laptop would (packaging/arch/README.md): the package and its db, parachute.db, are the files a release carries
+      - name: Arch package and its pacman repo (makepkg, repo-add, pacman, namcap in an Arch Linux container)
         env:
           DEB: ${{ steps.files.outputs.deb }}
         run: |
           name="parachute-arch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          docker run --rm --name "$name" --label parachute-ci=linux -v "$PWD:/src:ro" -e DEB="$DEB" archlinux:latest bash -euo pipefail -c '
+          mkdir -p arch-repo
+          docker run --rm --name "$name" --label parachute-ci=linux -v "$PWD:/src:ro" -v "$PWD/arch-repo:/repo" -e DEB="$DEB" archlinux:latest bash -euo pipefail -c '
             pacman -Syu --noconfirm --needed base-devel namcap >/dev/null
             useradd -m builder
             install -d -o builder /home/builder/pkg
@@ -191,7 +193,11 @@ jobs:
             su builder -c "/src/packaging/arch/pkgbuild.sh /home/builder/pkg/$(basename "$DEB") --out /home/builder/pkg"
             cd /home/builder/pkg
             su builder -c "makepkg --nodeps --noconfirm"
-            pacman -U --noconfirm ./parachute-bin-*.pkg.tar.zst
+            cp parachute-bin-*.pkg.tar.zst /repo/
+            # plain files under the names pacman asks for: a release has no symlinks
+            (cd /tmp && repo-add parachute.db.tar.zst /repo/parachute-bin-*.pkg.tar.zst && cp -L parachute.db parachute.files /repo/)
+            printf "\n[parachute]\nSigLevel = Optional TrustAll\nServer = file:///repo\n" >> /etc/pacman.conf
+            pacman -Sy --noconfirm parachute/parachute-bin
             pacman -Qi parachute-bin
             namcap PKGBUILD | tee namcap.txt
             namcap parachute-bin-*.pkg.tar.zst | tee -a namcap.txt
@@ -201,8 +207,9 @@ jobs:
             grep -qx "Exec=parachute-app %u" /usr/share/applications/parachute.desktop
             grep -q "^MimeType=.*x-scheme-handler/parachute" /usr/share/applications/parachute.desktop
             test -f /usr/share/icons/hicolor/128x128/apps/parachute-app.png
-            echo "ok: parachute-bin installs on Arch, its libraries all found"
+            echo "ok: parachute-bin installs on Arch from its repo, its libraries all found"
           '
+          cp arch-repo/* out/ && ls -l out
       - uses: actions/upload-artifact@v4
         with:
           name: parachute-linux
@@ -210,6 +217,9 @@ jobs:
             out/*.AppImage
             out/*.AppImage.sig
             out/*.deb
+            out/*.pkg.tar.zst
+            out/parachute.db
+            out/parachute.files
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()

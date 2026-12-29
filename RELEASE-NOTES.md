@@ -16,6 +16,7 @@ early: say what you find in [issues](https://github.com/ParachuteComputer/parach
 | `Parachute_0.9.1_amd64.AppImage` | Any Linux on 64-bit Intel or AMD with a desktop. Install it for you alone with `scripts/install-linux.sh` (below); it updates itself. |
 | `Parachute_0.9.1_amd64.deb` | Ubuntu 22.04+ and Debian 12+: `sudo apt install ./Parachute_0.9.1_amd64.deb`. Updated by hand. |
 | `PKGBUILD` | Omarchy and Arch: the `parachute-bin` package, made from this release's `.deb` with its checksum filled in. `makepkg -si` beside it. Updated by hand. |
+| `parachute-bin-0.9.1-1-x86_64.pkg.tar.zst`, `parachute.db`, `parachute.files` | The same Arch package, already built, and its pacman db. Not signed yet; use the `PKGBUILD` ([packaging/arch](packaging/arch/README.md)). |
 | `SHA256SUMS` | Check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` (`sha256sum -c --ignore-missing SHA256SUMS` on Linux). |
 | `latest.json` | The update feed the Mac app and the AppImage read. Nothing to download by hand. |
 | `….app.tar.gz.sig`, `….AppImage.sig` | The signatures on the Mac's and the AppImage's updates, which the app checks. Nothing to download by hand. |

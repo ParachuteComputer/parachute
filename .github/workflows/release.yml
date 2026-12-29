@@ -1,6 +1,6 @@
 name: Release
 # A `v*` tag builds the Android APK (arm64), the Mac dmg, and the Linux AppImage and .deb (x86_64, linux.yml), writes
-# SHA256SUMS, the Arch package's PKGBUILD for the .deb (packaging/arch) and the update feed (latest.json: the Mac's and the
+# SHA256SUMS, the Arch package, its pacman db and its PKGBUILD (packaging/arch) and the update feed (latest.json: the Mac's and the
 # Linux AppImage's signed updates), and makes a GitHub release with RELEASE-NOTES.md as its notes. Two kinds of tag (scripts/mac-version.sh --release):
 # - v<major>.<minor>.<patch> (v0.9.1), tauri.conf.json's version: a regular release, the one Obtainium and GitHub's
 #   "latest" take. Its Mac app reads releases/latest/download/latest.json, so it updates to each later regular release.
@@ -200,12 +200,22 @@ jobs:
           path: files
           merge-multiple: true
       # one of each, so Obtainium (and a person) can't pick the wrong file
-      - name: One APK, one dmg, one AppImage, one .deb
+      - name: One APK, one dmg, one AppImage, one .deb, one Arch package
         run: |
           ls -l files
-          for k in apk dmg AppImage deb; do
+          for k in apk dmg AppImage deb pkg.tar.zst; do
             [ "$(ls files/*."$k" 2>/dev/null | wc -l)" = 1 ] || { echo "the release must hold one .$k" >&2; exit 1; }
           done
+      # releases/latest/download is a pacman repo (packaging/arch/README.md): a release without the db, or with one that names
+      # another file, would fail `pacman -Syu` for everyone who has it
+      - name: The pacman db names the release's Arch package
+        run: |
+          pkg=$(cd files && ls *.pkg.tar.zst)
+          [ -f files/parachute.files ] || { echo "the release has no parachute.files" >&2; exit 1; }
+          desc=$(tar --zstd -xOf files/parachute.db --wildcards '*/desc')
+          grep -A1 -x '%FILENAME%' <<< "$desc" | grep -qxF "$pkg" || { echo "parachute.db doesn't name $pkg" >&2; exit 1; }
+          grep -A1 -x '%SHA256SUM%' <<< "$desc" | grep -qx "$(sha256sum "files/$pkg" | cut -d' ' -f1)" || { echo "parachute.db has another sha256 for $pkg" >&2; exit 1; }
+          grep -A1 -x '%VERSION%' <<< "$desc" | grep -qxF "${VERSION//-/}-1" || { echo "parachute.db isn't at $VERSION" >&2; exit 1; }
       - name: The release's tag
         id: tag
         run: |
