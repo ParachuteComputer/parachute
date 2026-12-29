@@ -151,8 +151,24 @@ fn key_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+/// Whether to turn WebKit's DMABUF renderer off: with NVIDIA's driver (`driver` exists) on Wayland the app can exit with
+/// "Error 71 (Protocol error)" before its window shows. `set` is WEBKIT_DISABLE_DMABUF_RENDERER as the person has it: any
+/// value of theirs stands (0 keeps the renderer on).
+#[cfg(target_os = "linux")]
+fn dmabuf_off(set: Option<&std::ffi::OsStr>, driver: &std::path::Path) -> bool {
+    set.is_none() && driver.exists()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // first: WebKit reads it as a webview starts, and the environment is only safe to change before there are threads
+    #[cfg(target_os = "linux")]
+    {
+        const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+        if dmabuf_off(std::env::var_os(DMABUF).as_deref(), std::path::Path::new("/proc/driver/nvidia/version")) {
+            std::env::set_var(DMABUF, "1");
+        }
+    }
     // the pairing relay's socket and the hub's key door use rustls; its crypto is ring, installed once
     let _ = rustls::crypto::ring::default_provider().install_default();
     let builder = tauri::Builder::default();
@@ -477,6 +493,18 @@ fn seal_webview(window: &tauri::WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nvidia_turns_the_dmabuf_renderer_off_unless_the_person_set_it() {
+        // any file that is there stands in for the driver's
+        let driver = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+        assert!(dmabuf_off(None, driver));
+        assert!(!dmabuf_off(None, &driver.with_file_name("no-driver")), "no NVIDIA driver");
+        for theirs in ["0", "1", ""] {
+            assert!(!dmabuf_off(Some(theirs.as_ref()), driver), "set to {theirs:?} by the person");
+        }
+    }
 
     #[test]
     fn only_the_exact_loopback_return_is_caught() {
