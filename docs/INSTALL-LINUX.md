@@ -103,9 +103,11 @@ when it can read them: if it can't, it says so and offers **Try again**.
 ## Hyprland and Wayland
 
 - The Arch package, the `.deb` and the AppImage run on Wayland directly.
-- No window (it exits with `Error 71 (Protocol error)`), or a blank or flickering one, mostly on NVIDIA: start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`. To
-  keep it, copy the launcher entry to `~/.local/share/applications/` and change its line to
-  `Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app %u`.
+- No window (it exits with `Error 71 (Protocol error)`), or a blank or flickering one, mostly on NVIDIA: start it with
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`. To keep it, put `env WEBKIT_DISABLE_DMABUF_RENDERER=1` in front of
+  the program on the `Exec=` line of the launcher entry in `~/.local/share/applications/`. The install script put
+  `parachute.desktop` there (running it again writes the line afresh); for the Arch package or the `.deb`, copy the entry
+  from `/usr/share/applications/` first.
 
 ## parachute:// links
 
