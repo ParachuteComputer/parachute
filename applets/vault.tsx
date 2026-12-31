@@ -807,7 +807,7 @@ function AppletsScreen({ v }: { v: Held }) {
   const load = (quiet = false) => vaults.applets(v.key).then((a: Kept[]) => { setList(a); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); });
   useEffect(() => { void load(); }, [v.key]);
   // back on the screen (an applet an AI just wrote sends no live change): read again
-  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(); }) : undefined), [v.key]);
+  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(true); }) : undefined), [v.key]);
   return (
     <Page title="Applets" className="vlt" onRefresh={() => load()} onReread={() => load(true)}>
       {failed ? <Problem error={failed} onRetry={() => load()}>{`${v.name}'s applets couldn't be read`}</Problem>
@@ -1246,7 +1246,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
     shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) { if (!quiet) toast(`Couldn't read it again: ${said(e)}`, { error: true }); } else setFailed(e); }); };
   useEffect(() => { if (given !== null && (needsLoad.current || !shownRef.current)) { needsLoad.current = false; void load(); } }, [v.key, given]);
-  useEffect(() => { if (editing === null && missed.current) { missed.current = false; void load(); } }, [editing === null]);
+  useEffect(() => { if (editing === null && missed.current) { missed.current = false; void load(false, false, true); } }, [editing === null]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
   const hasTypedOrCustomFields = !!r && (
     r.types.some((t) => t.toLowerCase() !== "note")

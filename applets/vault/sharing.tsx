@@ -68,7 +68,7 @@ function useReach(v: Held) {
   const load = (quiet = false) => can ? sh.reach!(v.key).then((r) => { setManaging(r.managing); setRows(r.rows); setLists(r.lists !== false); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); }) : Promise.resolve();
   useEffect(() => { setRows(null); setManaging(null); void load(); }, [v.key]);
   // shown again after being hidden: the shell ended what was managed then (vault/manage.ts), so the list is read again
-  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(); }) : undefined), [v.key]);
+  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(true); }) : undefined), [v.key]);
   // leaving Sharing gives the hub's yes back: Parachute holds no admin when nobody is managing
   useEffect(() => () => { if (can) void sh.stopManaging?.(v.key).catch(() => {}); }, [v.key]);
   return { sh, can, rows, managing, lists, failed, load };
@@ -177,7 +177,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
     .then(([x, ...ps]: [any, ...{ records: Rec[] }[]]) => { setA(x); setPub([...new Map(ps.flatMap((p) => p.records).map((r) => [r.id, r])).values()]); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); });
   useEffect(() => { void load(); }, [v.key]);
   // back from the background: who is in may have changed (the hub's list reads itself again, useReach)
-  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void people.load(); }) : undefined), [v.key]);
+  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void people.load(true); }) : undefined), [v.key]);
   const refresh = (quiet: boolean) => Promise.all([load(quiet), people.load(quiet), reach.load(quiet), aiWords.load(), ownerRules.load()]);
 
   const { sh, rows, managing } = reach;
