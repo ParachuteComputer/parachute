@@ -3,19 +3,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Tokens = { accessToken: string; refreshToken?: string };
-const keyStore = { kept: {} as Record<string, Tokens>, down: false, calls: [] as string[], hold: null as Promise<void> | null };
+const keyStore = {
+  kept: {} as Record<string, Tokens>,
+  down: false,
+  putDown: false,
+  dropDown: false,
+  calls: [] as string[],
+  hold: null as Promise<void> | null,
+  onPut: null as ((tokens: Record<string, Tokens>) => Promise<void> | void) | null,
+};
 const invoke = async (cmd: string, args: Record<string, unknown> = {}) => {
   if (!cmd.startsWith("vault_tokens_")) return /_(list|keys)$/.test(cmd) ? [] : null; // nothing else kept here
   keyStore.calls.push(cmd);
+  if (cmd === "vault_tokens_get") {
+    if (keyStore.hold) await keyStore.hold;
+    if (keyStore.down) throw "This computer's keyring couldn't be read";
+    return structuredClone(keyStore.kept);
+  }
+  if (cmd === "vault_tokens_put") {
+    const tokens = structuredClone(args.tokens) as Record<string, Tokens>;
+    if (keyStore.onPut) await keyStore.onPut(tokens);
+    if (keyStore.hold) await keyStore.hold;
+    if (keyStore.down || keyStore.putDown) throw "This computer's keyring couldn't be written";
+    Object.assign(keyStore.kept, tokens);
+    return null;
+  }
   if (keyStore.hold) await keyStore.hold;
-  if (keyStore.down) throw "This computer's keyring couldn't be read";
-  if (cmd === "vault_tokens_get") return structuredClone(keyStore.kept);
-  if (cmd === "vault_tokens_put") { Object.assign(keyStore.kept, structuredClone(args.tokens)); return null; }
+  if (keyStore.down || keyStore.dropDown) throw "This computer's keyring couldn't be written";
   delete keyStore.kept[args.slot as string];
   return null;
 };
 
-import { _restartTokensForTest, findVault, listVaults, openTokens, saveVault, tokensKept, tokensToRead, updateVault, VAULTS_KEY } from "./store";
+import { _restartTokensForTest, findVault, listVaults, openTokens, saveVault, saveVaultKept, tokensKept, tokensToRead, updateVault, VAULTS_KEY } from "./store";
 import { lastRefreshFailure, refreshOnce } from "./client";
 import { pendingClears, registerVaultForgetter, retryClearVault, signOutVault, _resetPendingClearsForTest } from "./signOut";
 
@@ -29,7 +48,7 @@ const onDevice = (yes: boolean) => { if (yes) (window as unknown as Record<strin
 
 beforeEach(() => {
   localStorage.clear(); _restartTokensForTest(); _resetPendingClearsForTest();
-  Object.assign(keyStore, { kept: {}, down: false, calls: [], hold: null });
+  Object.assign(keyStore, { kept: {}, down: false, putDown: false, dropDown: false, calls: [], hold: null, onPut: null });
   onDevice(true);
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -81,6 +100,112 @@ describe("moving an earlier version's tokens", () => {
     expect(keyStore.kept[`${HUB} home`]?.refreshToken).toBe("h2-refresh");
     expect(raw()).not.toMatch(/-access|-refresh/);
     expect(findVault("home")?.accessToken).toBe("h2-access");
+  });
+
+  it("preserves an untouched legacy vault's tokens when migration fails and another write runs (renewal, patch, sign-out)", async () => {
+    before(rec("home", "h"), rec("work", "w"));
+    keyStore.down = true;
+    await restart();
+    expect(raw()).toContain("h-refresh");
+    expect(raw()).toContain("w-refresh");
+
+    // renew home (must stay in memory, never overwrite disk with h2), patch home metadata, then sign out of home
+    updateVault("home", { accessToken: "h2-access", refreshToken: "h2-refresh" });
+    await tokensKept();
+    expect(findVault("home")).toMatchObject({ accessToken: "h2-access", refreshToken: "h2-refresh" });
+    expect(raw()).not.toContain("h2-access");
+    expect(raw()).not.toContain("h2-refresh");
+    expect(raw()).toContain("w-access");
+    expect(raw()).toContain("w-refresh");
+
+    updateVault("home", { url: `${HUB}/vault/home` });
+    expect(findVault("home")).toMatchObject({ accessToken: "h2-access", refreshToken: "h2-refresh", url: `${HUB}/vault/home` });
+    expect(raw()).toContain("w-access");
+    expect(raw()).toContain("w-refresh");
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await signOutVault(findVault("home")!);
+    expect(raw()).toContain("w-access");
+    expect(raw()).toContain("w-refresh");
+
+    // next start with a working empty keyring: work is still signed in and now migrates cleanly
+    keyStore.down = false;
+    await restart();
+    expect(findVault("work")).toMatchObject({ accessToken: "w-access", refreshToken: "w-refresh", inKeyStore: true });
+    expect(keyStore.kept[`${HUB} work`]).toEqual({ accessToken: "w-access", refreshToken: "w-refresh" });
+    expect(raw()).not.toMatch(/-access|-refresh/);
+  });
+
+  it("keeps legacy tokens in storage in a mixed list until vault_tokens_put confirms them", async () => {
+    keyStore.kept[`${HUB} moved`] = { accessToken: "m-access", refreshToken: "m-refresh" };
+    localStorage.setItem(VAULTS_KEY, JSON.stringify([
+      { ...rec("moved", "m"), key: "moved", accessToken: undefined, refreshToken: undefined, inKeyStore: true },
+      { ...rec("legacy", "l"), key: "legacy" },
+    ]));
+
+    // put fails while get succeeds: legacy record must keep its tokens and stay unmarked
+    keyStore.putDown = true;
+    await restart();
+    expect(findVault("moved")).toMatchObject({ accessToken: "m-access", refreshToken: "m-refresh", inKeyStore: true });
+    expect(findVault("legacy")).toMatchObject({ accessToken: "l-access", refreshToken: "l-refresh" });
+    expect(findVault("legacy")?.inKeyStore).toBeFalsy();
+    expect(raw()).toContain("l-access");
+    expect(raw()).toContain("l-refresh");
+
+    // put held (not yet confirmed): legacy tokens stay on disk until put finishes
+    keyStore.putDown = false;
+    let go = () => {};
+    let started = false;
+    keyStore.onPut = () => { started = true; return new Promise<void>((r) => { go = r; }); };
+    _restartTokensForTest();
+    await openTokens();
+    await vi.waitFor(() => expect(started).toBe(true));
+    expect(raw()).toContain("l-access");
+    expect(raw()).toContain("l-refresh");
+    expect(findVault("legacy")?.inKeyStore).toBeFalsy();
+    go();
+    await tokensKept();
+    expect(raw()).not.toMatch(/-access|-refresh/);
+    expect(findVault("legacy")?.inKeyStore).toBe(true);
+    expect(keyStore.kept[`${HUB} legacy`]).toEqual({ accessToken: "l-access", refreshToken: "l-refresh" });
+  });
+
+  it("keeps legacy tokens on disk when migration times out, and strips them only if a late put confirms", async () => {
+    before(rec("home", "h"));
+    vi.useFakeTimers();
+    try {
+      let release = () => {};
+      keyStore.onPut = () => new Promise<void>((r) => { release = r; });
+      await openTokens();
+      await vi.advanceTimersByTimeAsync(5000);
+      await tokensKept();
+      expect(raw()).toContain("h-access");
+      expect(raw()).toContain("h-refresh");
+      expect(findVault("home")?.inKeyStore).toBeFalsy();
+
+      // if the app restarts without the prompt ever finishing, home is still signed in
+      const snap = raw();
+      _restartTokensForTest();
+      localStorage.setItem(VAULTS_KEY, snap);
+      expect(tokensToRead()).toBe(false);
+      expect(findVault("home")).toMatchObject({ accessToken: "h-access", refreshToken: "h-refresh" });
+
+      // start again and let the timed-out put succeed late: only then are legacy tokens stripped
+      keyStore.onPut = (() => {
+        let first = true;
+        return () => { if (first) { first = false; return new Promise<void>((r) => { release = r; }); } };
+      })();
+      _restartTokensForTest();
+      await openTokens();
+      await vi.advanceTimersByTimeAsync(5000);
+      await tokensKept();
+      expect(raw()).toContain("h-refresh");
+      release();
+      await vi.waitFor(() => expect(raw()).not.toMatch(/-access|-refresh/));
+      await tokensKept();
+      expect(keyStore.kept[`${HUB} home`]).toEqual({ accessToken: "h-access", refreshToken: "h-refresh" });
+      expect(findVault("home")?.inKeyStore).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -160,6 +285,98 @@ describe("a sign-in kept in the key store", () => {
       await check;
       expect(findVault("home")?.accessToken).toBe("h-access");
       expect(raw()).not.toMatch(/-access|-refresh/);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("restores the prior sign-in when a timed-out re-sign-in put succeeds late, and defers revocation until replaced", async () => {
+    await saveVaultKept(rec("home", "h1"));
+    vi.useFakeTimers();
+    try {
+      let release = () => {};
+      let first = true;
+      keyStore.onPut = () => {
+        if (first) { first = false; return new Promise<void>((r) => { release = r; }); }
+      };
+      const onNotKept = vi.fn();
+      const p = saveVaultKept(rec("home", "h2"), undefined, onNotKept);
+      const check = expect(p).rejects.toThrow(/didn't answer/i);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      // timeout must NOT revoke tokens the store may still have saved
+      expect(onNotKept).not.toHaveBeenCalled();
+      expect(findVault("home")).toMatchObject({ accessToken: "h1-access", refreshToken: "h1-refresh" });
+
+      // user unlocks keyring after 5s: late put writes h2, then compensation restores h1 before revoking h2
+      release();
+      await vi.waitFor(() => expect(keyStore.kept[`${HUB} home`]).toEqual({ accessToken: "h1-access", refreshToken: "h1-refresh" }));
+      await vi.waitFor(() => expect(onNotKept).toHaveBeenCalledTimes(1));
+      await tokensKept();
+      await restart();
+      expect(findVault("home")).toMatchObject({ accessToken: "h1-access", refreshToken: "h1-refresh" });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not revoke a timed-out re-sign-in if restoring the prior sign-in fails, and retries restoring it later", async () => {
+    await saveVaultKept(rec("home", "h1"));
+    vi.useFakeTimers();
+    try {
+      let release = () => {};
+      let n = 0;
+      keyStore.onPut = () => {
+        n++;
+        if (n === 1) return new Promise<void>((r) => { release = r; });
+        if (n === 2) { keyStore.putDown = true; }
+      };
+      const onNotKept = vi.fn();
+      const p = saveVaultKept(rec("home", "h2"), undefined, onNotKept);
+      const check = expect(p).rejects.toThrow(/didn't answer/i);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      release();
+      await vi.waitFor(() => expect(n).toBe(2));
+      await tokensKept();
+      expect(keyStore.kept[`${HUB} home`]).toEqual({ accessToken: "h2-access", refreshToken: "h2-refresh" });
+      expect(onNotKept).not.toHaveBeenCalled();
+
+      // once the key store works again, a later write restores h1
+      keyStore.putDown = false;
+      saveVault(rec("work", "w"));
+      await tokensKept();
+      expect(keyStore.kept[`${HUB} home`]).toEqual({ accessToken: "h1-access", refreshToken: "h1-refresh" });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("drops the orphan entry when a timed-out new-vault put succeeds late, and revokes on late rejection", async () => {
+    vi.useFakeTimers();
+    try {
+      let release = () => {};
+      let first = true;
+      keyStore.onPut = () => {
+        if (first) { first = false; return new Promise<void>((r) => { release = r; }); }
+      };
+      const onNotKept = vi.fn();
+      const p = saveVaultKept(rec("fresh", "f1"), undefined, onNotKept);
+      const check = expect(p).rejects.toThrow(/didn't answer/i);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      expect(onNotKept).not.toHaveBeenCalled();
+      release();
+      await vi.waitFor(() => expect(onNotKept).toHaveBeenCalledTimes(1));
+      await tokensKept();
+      expect(keyStore.kept).toEqual({});
+
+      // late rejection: nothing stored, onNotKept called once the native put actually rejects
+      let fail = (_e: unknown) => {};
+      keyStore.onPut = () => new Promise<void>((_r, no) => { fail = no; });
+      const onLateFail = vi.fn();
+      const p2 = saveVaultKept(rec("fresh2", "f2"), undefined, onLateFail);
+      const check2 = expect(p2).rejects.toThrow(/didn't answer/i);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check2;
+      expect(onLateFail).not.toHaveBeenCalled();
+      fail(new Error("cancelled"));
+      await vi.waitFor(() => expect(onLateFail).toHaveBeenCalledTimes(1));
+      expect(keyStore.kept).toEqual({});
     } finally { vi.useRealTimers(); }
   });
 

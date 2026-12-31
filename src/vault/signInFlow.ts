@@ -9,7 +9,7 @@ import { endUnheld, holdManage } from "./manage";
 import { canCreate, CLOUD, createWithToken, describe, describeAgain, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, onIssuer, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
-import { findVault, keyFor, listVaults, originOf, parseDoor, runsCloudWorkers, savedOn, savedVault, saveVaultKept, updateVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, keyFor, KeyStoreRefusedError, listVaults, originOf, parseDoor, runsCloudWorkers, savedOn, savedVault, saveVaultKept, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { doorOf, moveFolder, shellReq } from "./move";
 import { readHosted } from "./hosted";
 import { carriedOf } from "../applet/carried";
@@ -504,6 +504,7 @@ async function keep(pending: Pending, token: TokenResponse, vault: string): Prom
   const door = p.undescribed ? (before ? before.door : doorThere) : parseDoor(p.door);
   // (a door that couldn't be asked just now: the name kept of this vault stays, and its token goes to the issuer)
   const publicOrigin = p.unanswered ? before?.publicOrigin : p.publicOrigin;
+  const onNotKept = () => endUnheld(pending, token);
   let rec: VaultRecord;
   try {
     rec = await saveVaultKept(
@@ -517,10 +518,11 @@ async function keep(pending: Pending, token: TokenResponse, vault: string): Prom
         if (pending.why === "signin" && pending.marks) sayWhose(p.issuer, pending.marks);
         if (!p.undescribed && !p.unanswered) for (const v of there) if (v.vault !== vault && (v.door !== door || v.publicOrigin !== publicOrigin)) updateVault(v.key, { door, publicOrigin });
       },
+      onNotKept,
     );
   } catch (e) {
-    // key store refused or timed out: end the newly issued token at the hub and fail the sign-in visibly
-    endUnheld(pending, token);
+    // Only revoke immediately when the key store definitely refused; on timeout saveVaultKept defers revocation until rolled back or rejected.
+    if (e instanceof KeyStoreRefusedError) onNotKept();
     throw e;
   }
   if (before?.refreshToken && before.refreshToken !== token.refresh_token) void revoke(before);

@@ -26,9 +26,9 @@ type Where = Pick<VaultRecord, "issuer" | "vault">;
 // Temporary managing tokens live strictly in module memory (never sessionStorage or localStorage).
 let held: Held[] = [];
 // Drop any legacy entry left in sessionStorage by an earlier version of the app.
-if (typeof sessionStorage !== "undefined") {
-  try { sessionStorage.removeItem("parachute.manage"); } catch { /* storage off */ }
-}
+try {
+  if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("parachute.manage");
+} catch { /* storage off */ }
 const all = (): Held[] => held;
 const save = (list: Held[]) => { held = list; };
 const same = (h: Held, rec: Where) => originOf(h.issuer) === originOf(rec.issuer) && h.vault === rec.vault;

@@ -1574,7 +1574,7 @@ export default function AppletScreen() {
               // yes (the page goes to the hub and comes back as another)
               ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
               // (the page leaves for the hub: the approval's record is let finish first)
-              .then(async (url) => { await keptInHome; goTo(url); }, (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer.")).finally(allowDone);
+              .then(async (url) => { await keptInHome; return goTo(url); }, (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer.")).finally(allowDone);
             return;
           }
           allowDone();

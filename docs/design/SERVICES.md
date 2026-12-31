@@ -279,20 +279,23 @@ resolved against it (`//evil.example` stays a path); the path must not hold `\`,
 requires the declared origin and a path under the prefix, and a method its `methods` names (when declared). NIP-98 is signed over that exact URL, the method, a nonce
 and the body's hash, so a signature can't be lifted to another request. A kept token is added as `Authorization:
 Bearer`. No redirect is followed (a 3xx comes back as it is). Only plain request headers go (`content-type`, `accept`,
-`if-match`, `if-none-match`, `range`); only `content-type`, `content-length`, `etag`, `last-modified`, `location` come
-back. No cookies. Being native, it needs no CORS (the mail gateway sends none).
+`if-match`, `if-none-match`, `range`, with `range` stripped for `token` and `oauth2` requests so a token echoed in two
+byte ranges cannot bypass the answer check); only `content-type`, `content-length`, `etag`, `last-modified`, `location`
+come back. No cookies. Being native, it needs no CORS (the mail gateway sends none).
 
 **Hubs are not services.** NIP-98 to a Parachute hub is the whole account (its key door, `/account/mcp`, every vault),
 past every folder rule. So: a declaration whose origin is a hub this device is signed in to, or one on the person's
-list, is refused at parse. And Rust checks at every NIP-98 call, so a hub added after the grant counts too: it refuses
-an origin it has signed in to with the key (`door.rs` keeps that set on the device), one the web side lists as the
-person's, and any origin whose `/.well-known/parachute-account` or `/.well-known/parachute.json` answers as a hub (both
-asked once per origin per run, before its first signed request). The probe fails closed: when it can't finish (a
-network error, a timeout, a 5xx but 501, a 429, a redirect) nothing is signed for that origin this time; a server whose
-well-known files always redirect gets nothing signed until the redirect goes. A 501 is an answer (that server takes no
-GET at all, as the Uni app's mail gateway). And on any origin, nothing is signed for
-a path under `/account/`, `/api/auth/` or `/vault/`. Hosts compare with the trailing dot dropped. A hub's own check of the `u` tag against its
-public address is the last line. Tested: a throwaway hub refuses what the broker would sign.
+list, is refused at parse. And Rust checks at every NIP-98, `token`, and `oauth2` call, so a hub added after the grant
+counts too: it refuses an origin it has signed in to with the key (`door.rs` keeps that set on the device), one the web
+side lists as the person's, and any origin whose `/.well-known/parachute-account` or `/.well-known/parachute.json`
+answers as a hub (both asked once per origin per run, before its first authenticated request). The probe fails closed:
+when it can't finish (a network error, a timeout, a 5xx but 501, a 429, a redirect) nothing is sent for that origin
+this time (`hub_unsure`); a server whose well-known files always redirect gets nothing sent until the redirect goes. A
+501 is an answer (that server takes no GET at all, as the Uni app's mail gateway). And on any origin, nothing is sent
+with NIP-98, `token`, or `oauth2` auth for a path under `/account/`, `/api/auth/` or `/vault/`. Hosts compare with the
+trailing dot dropped. `token` and `oauth2` answers that echo the token (verbatim, or encoded as JSON, a web address, or
+base64) are refused (`refused`). A hub's own check of the `u` tag against its public address is the last line. Tested:
+a throwaway hub refuses what the broker would sign.
 
 **Tokens for `token` services.** The person gives one to the shell on its own sheet (Settings, the service's line, or
 the card's "Give it a token" when one is missing). Rust seals it with a key derived, per applet and service, from a random secret this

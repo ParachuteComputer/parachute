@@ -40,9 +40,12 @@ goes there encrypted end to end; or you copy your recovery key yourself. The app
 somewhere private. On Android, while it shows, the screen can't be
 captured: no screenshot, recording or app-switcher picture.
 
-Your vaults' sign-in tokens are kept in the same key store. If it can't be used (a Linux desktop with no keyring
-running), they stay in the app's own storage until it can. In a web browser, which has no key store, they are in the
-browser's storage for this site.
+Your vaults' sign-in tokens are kept in the same key store. On desktop and mobile, new sign-ins require the key store:
+if it can't be used or doesn't answer in time, the sign-in fails and isn't saved. Renewed sign-ins stay in memory only
+until the key store takes them (never written back to the app's own storage); before opening a hub page or restarting
+to update, the app retries and stops if they still can't be saved. Pre-existing tokens saved by an earlier version stay
+in the app's own storage until the key store confirms it has taken them. In a web browser, which has no key store, they
+are in the browser's storage for this site.
 
 The app also keeps, on this device only: which Parachutes you signed in to, cached reads and offline-kept folders, unsent
 outbox items, drafts, long recordings, your Parachute PIN's hash, the approvals you gave, and settings. None of it goes

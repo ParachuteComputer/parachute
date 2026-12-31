@@ -1,5 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { afterTry, checkUpdates, download, installState, offerFor, OWN, parseFeed, resetUpdates, updateNow, type Step, type Tried } from "./updates";
+import { _restartTokensForTest, saveVault, tokensKept } from "../vault/store";
+
+const tauriInvoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class { onmessage: ((s: Step) => void) | null = null; },
+  invoke: (...args: unknown[]) => tauriInvoke(...args),
+}));
 
 const FEED = "https://builds.example.org/parachute/latest.json";
 const SUM = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -195,5 +202,30 @@ describe("a refusal belongs to its build", () => {
     await download(o.offer, true, async (step) => { step({ stage: "install", checked: true, commit: "0123456", at: OWN.at + 120 }); throw { message: "Not installed: the file isn't signed by the same maker as this Parachute.", browser: false }; });
     await checkUpdates(true, two);
     expect(installState().install).toMatchObject({ kind: "failed", to: "0123456" });
+  });
+});
+
+describe("nativeInstall with unsaved tokens", () => {
+  const offer = { at: OWN.at + 60, commit: "fedcba9", url: "https://builds.example.org/parachute/p.apk", sha256: SUM };
+  beforeEach(() => {
+    resetUpdates();
+    localStorage.clear();
+    _restartTokensForTest();
+    tauriInvoke.mockReset();
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    vi.restoreAllMocks();
+  });
+
+  it("stops before restarting to update when renewed tokens remain only in memory", async () => {
+    tauriInvoke.mockImplementation((cmd: string) => cmd === "vault_tokens_put" ? Promise.reject("locked") : Promise.resolve(null));
+    saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "a1", refreshToken: "r1", scope: "", addedAt: "" });
+    await tokensKept();
+    await download(offer, true);
+    expect(tauriInvoke.mock.calls.some(([cmd]) => cmd === "update_install")).toBe(false);
+    expect(installState().install).toMatchObject({ kind: "failed", message: expect.stringMatching(/key store/i) });
   });
 });

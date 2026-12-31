@@ -64,6 +64,21 @@ describe("the admin held for managing a vault", () => {
     expect(manageHeld(rec, "home:vault")).toBeNull();
     await expect(listReach(rec, "home:vault")).rejects.toBeInstanceOf(ManageEndedError);
   });
+  it("loads cleanly when accessing sessionStorage throws SecurityError", async () => {
+    const desc = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    vi.resetModules();
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() { throw new DOMException("Access denied", "SecurityError"); },
+    });
+    try {
+      const mod = await import("./manage");
+      expect(mod.manageHeld(rec, "home:vault")).toBeNull();
+    } finally {
+      if (desc) Object.defineProperty(globalThis, "sessionStorage", desc);
+      vi.resetModules();
+    }
+  });
 });
 
 describe("whether a hub lists who reaches a vault", () => {

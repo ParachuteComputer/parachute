@@ -906,4 +906,69 @@ describe("a personal door reached by its public name (T-1137)", () => {
     expect(localStorage.getItem("parachute.vaults.v1")).toBeNull();
     await vi.waitFor(() => expect(revoked.sort()).toEqual(["secret-acc", "secret-ref"]));
   });
+
+  it("does not revoke a timed-out re-sign-in immediately, restores prior tokens if the late put lands, then revokes the new token", async () => {
+    const kept: Record<string, { accessToken: string; refreshToken?: string }> = {
+      [`${ISSUER} home`]: { accessToken: "old-acc", refreshToken: "old-ref" },
+    };
+    const revoked: string[] = [];
+    let tokenCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${ISSUER}/.well-known/parachute-account`) return json({ issuer: ISSUER, door: "personal", bound_origins: [ISSUER], account_mcp_endpoint: `${ISSUER}/account/mcp`, vault_url_template: `${ISSUER}/vault/{name}` });
+      if (url === `${ISSUER}/.well-known/oauth-authorization-server`) return json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: `${ISSUER}/oauth/token`, registration_endpoint: `${ISSUER}/oauth/register`, revocation_endpoint: `${ISSUER}/oauth/revoke`, code_challenge_methods_supported: ["S256"] });
+      if (url === `${ISSUER}/oauth/register`) return json({ client_id: "c-personal" }, 201);
+      if (url === `${ISSUER}/oauth/token`) {
+        tokenCalls++;
+        return json(tokenCalls === 1
+          ? { access_token: "old-acc", refresh_token: "old-ref", scope: "vault:home:read vault:home:write", token_type: "Bearer" }
+          : { access_token: "new-acc", refresh_token: "new-ref", scope: "vault:home:read vault:home:write", token_type: "Bearer" });
+      }
+      if (url === `${ISSUER}/oauth/revoke`) { revoked.push(new URLSearchParams(String(init?.body)).get("token") ?? ""); return new Response("", { status: 200 }); }
+      return new Response("not here", { status: 404 });
+    }));
+    let releaseLate = () => {};
+    let holdNext = false;
+    shell().__TAURI_INTERNALS__ = {
+      invoke: async (cmd, args) => {
+        if (cmd === "hub_vaults") return { vaults: ["home"], all: true };
+        if (cmd === "hub_home_records") return null;
+        if (cmd === "key_sign_in") return { go: String(args?.next) };
+        if (cmd === "vault_tokens_get") return structuredClone(kept);
+        if (cmd === "vault_tokens_put") {
+          const tokens = structuredClone(args?.tokens as Record<string, { accessToken: string; refreshToken?: string }>);
+          if (holdNext) {
+            holdNext = false;
+            await new Promise<void>((r) => { releaseLate = r; });
+          }
+          Object.assign(kept, tokens);
+          return null;
+        }
+        if (cmd === "vault_tokens_drop") { delete kept[String(args?.slot)]; return null; }
+        throw new Error(`unexpected invoke ${cmd}`);
+      },
+    };
+    // first sign-in succeeds
+    await startSignIn(ISSUER, "mine", true);
+    await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
+    expect(kept[`${ISSUER} home`]).toEqual({ accessToken: "old-acc", refreshToken: "old-ref" });
+
+    // second sign-in times out, then its late put lands
+    await startSignIn(ISSUER, "mine", true);
+    const p2 = JSON.parse(localStorage.getItem(PENDING)!) as { state: string };
+    vi.useFakeTimers();
+    try {
+      holdNext = true;
+      const done = finishStep("code", p2.state);
+      const check = expect(done).rejects.toThrow(/didn't answer/i);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      expect(revoked).toEqual([]);
+      releaseLate();
+      await vi.waitFor(() => expect(kept[`${ISSUER} home`]).toEqual({ accessToken: "old-acc", refreshToken: "old-ref" }));
+      await vi.waitFor(() => expect(revoked.sort()).toEqual(["new-acc", "new-ref"]));
+      await tokensKept();
+    } finally { vi.useRealTimers(); }
+  });
 });
