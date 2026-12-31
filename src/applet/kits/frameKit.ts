@@ -90,7 +90,7 @@
 export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
   var uploadCbs = {}, recordingCbs = {}, liveCbs = [], sentCbs = [], sentLater = [], voiceNotes = {}, noteSend = null;
-  var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
+  var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], pageRefreshCbs = [], backCbs = [];
   var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [], vaultsQueuedCbs = [], audioNow = null, audioCbs = [];
   function applyReach(r) {
     var next = { offline: !!(r && r.offline), at: r && typeof r.at === "number" && isFinite(r.at) ? r.at : null };
@@ -160,14 +160,14 @@ export const FRAME_KIT = String.raw`(function () {
   // what the person is waiting on goes ahead of the line: a tap's call (it needs the tap still fresh: a link, a file,
   // an answer to Uni's card, trusting its key, a secret), a post, the frame's height. One of the 8 places is kept for
   // these, so a tap is sent at once however many pictures and card checks are out.
-  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "app.signInAgain": 1, "voice.record": 1, "voice.start": 1, "vault.view": 1, "vaults.view": 1, "audio.play": 1, "audio.pause": 1, "audio.resume": 1, "audio.seek": 1, "audio.stop": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1, "page.title": 1,
+  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "app.signInAgain": 1, "voice.record": 1, "voice.start": 1, "vault.view": 1, "vaults.view": 1, "audio.play": 1, "audio.pause": 1, "audio.resume": 1, "audio.seek": 1, "audio.stop": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1, "page.title": 1, "page.refreshable": 1,
     "services.answer": 1, "services.trust": 1, "services.secret": 1, "services.forgetSecret": 1, "back.hold": 1 };
   // what must land in the order it was asked goes one at a time, each kind in a lane of its own: what the applet keeps
   // on the device (one store: a read is in the lane too, so it sees the writes asked before it), the frame's height
   // (the last one sent is the one that counts) and its private notes on a relay. A later one is never out while an
   // earlier one may still be refused for being busy and sent again. Posts keep no lane: one waiting on a slow relay
   // would hold a tap's post (an approval) past its tap.
-  var LANE = { "storage.set": "kept", "storage.get": "kept", "storage.keys": "kept", "storage.setFile": "kept", "storage.getFile": "kept", "storage.fileKeys": "kept", "saved.put": "kept", "saved.all": "kept", "page.layout": "layout", "page.title": "title", "services.savePrivate": "private" }, lanes = {};
+  var LANE = { "storage.set": "kept", "storage.get": "kept", "storage.keys": "kept", "storage.setFile": "kept", "storage.getFile": "kept", "storage.fileKeys": "kept", "saved.put": "kept", "saved.all": "kept", "page.layout": "layout", "page.title": "title", "page.refreshable": "refreshable", "services.savePrivate": "private" }, lanes = {};
   function free(j) { if (j.lane && lanes[j.lane] === j) delete lanes[j.lane]; }
   function pump() {
     for (var i = 0; i < line.length;) {
@@ -436,6 +436,7 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "vault.reach") { applyReach(m.data); return; }
     if (m.event === "vault.queued") { var ql = Array.isArray(m.data) ? m.data : []; queuedCbs.slice().forEach(function (f) { try { f(ql); } catch (e) {} }); return; }
     if (m.event === "vault.fresh") { var fw = { vaults: !!(m.data && m.data.vaults) }; freshCbs.slice().forEach(function (f) { try { f(fw); } catch (e) {} }); return; }
+    if (m.event === "page.refresh") { pageRefreshCbs.slice().forEach(function (f) { try { f(); } catch (e) {} }); return; }
     if (m.event === "launch") { launchCbs.slice().forEach(function (f) { try { f(m.data); } catch (e) {} }); return; }
     if (m.event === "shown") { shownNow = !!(m.data && m.data.shown); if (!shownNow) savedFlush(); shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); return; }
     if (m.event === "services.events") {
@@ -621,6 +622,11 @@ export const FRAME_KIT = String.raw`(function () {
       if (typeof cb !== "function") throw new TypeError("onFresh needs a function");
       freshCbs.push(cb);
       return function () { var i = freshCbs.indexOf(cb); if (i >= 0) freshCbs.splice(i, 1); };
+    },
+    onPageRefresh: function (cb) {
+      if (typeof cb !== "function") throw new TypeError("onPageRefresh needs a function");
+      pageRefreshCbs.push(cb);
+      return function () { var i = pageRefreshCbs.indexOf(cb); if (i >= 0) pageRefreshCbs.splice(i, 1); };
     },
     onQueued: function (cb) {
       if (typeof cb !== "function") throw new TypeError("onQueued needs a function");

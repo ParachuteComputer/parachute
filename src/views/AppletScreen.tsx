@@ -947,6 +947,7 @@ export default function AppletScreen() {
   const [given, setGiven] = useState(0);
   const [heldLabel, setHeldLabel] = useState<string | null>(null);
   const [pageTitle, setPageTitle] = useState<string | null>(null);
+  const [pageRefreshable, setPageRefreshable] = useState(false);
   // what the frame said of its run (applet/report.ts): kept in the applet's own vault on this device, best effort, never
   // for Parachute's own (no record of theirs to report beside)
   const onReport = (r: FrameReport) => {
@@ -958,7 +959,7 @@ export default function AppletScreen() {
   };
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
-    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); setPageTitle(null); editing.current = false; }
+    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); setPageTitle(null); setPageRefreshable(false); editing.current = false; }
     // a frame made again (or gone) leaves no live watch behind it (modules/vaults.ts): the new one asks for its own
     if (sessionNow.current && sessionNow.current !== s) { vaultsModule?.stop(); vaultModRef.current?.stop(); }
     sessionNow.current = s;
@@ -1120,7 +1121,7 @@ export default function AppletScreen() {
     createSignalsModule({ set: (id, count) => entry.signals.some((s) => s.id === id) && (officialRef.current || !!grants.record(subjectOf(rec.key, entry.noteId))) && setOwn(rec.key, entry.noteId, id, count) }),
     ...(entry.services.length ? [createServicesModule(async () => (brokerRef.current ? brokerRef.current.broker : null), () => servicesWhy.current)] : []),
     // a page with embeds grows to its content (docs/design/EMBED.md); every page may report its title so the top bar avoids duplicating it
-    createPageModule(entry.embeds.length ? (l) => setHostHeight((h) => grow(h, l.height)) : null, undefined, setPageTitle),
+    createPageModule(entry.embeds.length ? (l) => setHostHeight((h) => grow(h, l.height)) : null, undefined, setPageTitle, setPageRefreshable),
     // whether the person has words typed in it: a newer version of it waits while they do (above); once the words are
     // gone (sent and cleared), a version that waited is taken
     createEditingModule((now) => { editing.current = now; if (!now && newerWaitsRef.current) takeNewerRef.current(); }),
@@ -1653,6 +1654,7 @@ export default function AppletScreen() {
   return shell(<>
     {mineSheet}
     {menu && kept.shown && <AppletMenu glyph={entry.manifest.glyph} name={name} runs={copyFrom && official ? `Yours, copied from Parachute's${copyFrom.at ? ` ${copiedDay(copyFrom.at)}` : ""}` : official ? "Parachute's own" : mode === "approved-code" ? "Approved code only" : "Sealed"} onClose={closeMenu}
+      onRefresh={pageRefreshable ? tap(() => { closeMenu(); sessionNow.current?.sendEvent("page.refresh", {}); }) : null}
       onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); stoppedHere.add(`${rec.key} ${entry.noteId}`); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
@@ -1715,8 +1717,9 @@ function CrashLine({ name, report, copied, onCopy, onReload, onRevoke }: { name:
 /** An applet's menu, from the bar's ⋯: how it runs (and the note it was handed), then the note in the vault, Pin,
  *  Stop, Revoke and Settings; on a screen where it doesn't run, Pin and Settings. A sheet over the frame, as the bar's
  *  own long-press menu is. */
-function AppletMenu({ glyph, name, runs, note = null, pin, onStop = null, onRevoke = null, onVaults = null, vaultsLabel = "Vaults it reaches", onMine = null, mineLabel = "", onClose }: { glyph: string; name: string; runs?: string; note?: { title?: string; href: string } | null;
+function AppletMenu({ glyph, name, runs, note = null, pin, onRefresh = null, onStop = null, onRevoke = null, onVaults = null, vaultsLabel = "Vaults it reaches", onMine = null, mineLabel = "", onClose }: { glyph: string; name: string; runs?: string; note?: { title?: string; href: string } | null;
   /** Pin to the bar, or Unpin (the open bundle's record, as the list's Pin) */ pin: { label: string; busy: boolean; onPin: () => void } | null;
+  /** Refresh the current Page inside the applet (T-1720) */ onRefresh?: ((e: React.MouseEvent) => void) | null;
   /** Journal and Capture work in one vault: "Where it works" (T-476) */ vaultsLabel?: string;
   onStop?: ((e: React.MouseEvent) => void) | null; onRevoke?: ((e: React.MouseEvent) => void) | null; onVaults?: ((e: React.MouseEvent) => void) | null;
   /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine?: ((e: React.MouseEvent) => void) | null; mineLabel?: string; onClose: () => void }) {
@@ -1729,6 +1732,7 @@ function AppletMenu({ glyph, name, runs, note = null, pin, onStop = null, onRevo
         <h2><span aria-hidden="true"><Glyph g={glyph} /></span> {name}</h2>
         {runs && <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>}
         <ul className="plain sheet-list">
+          {onRefresh && <li><button type="button" className="sheet-choice" onClick={onRefresh}>Refresh</button></li>}
           {note && <li><Link className="sheet-choice" to={note.href} onClick={onClose}>Open the note in the vault view</Link></li>}
           {onVaults && <li><button type="button" className="sheet-choice" onClick={onVaults}>{vaultsLabel}</button></li>}
           {pin && <li><button type="button" className="sheet-choice" disabled={pin.busy} onClick={(e) => { if (e.isTrusted) pin.onPin(); }}>{pin.label}</button></li>}

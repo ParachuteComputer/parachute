@@ -655,7 +655,7 @@ declare module "parachute" {
     /** finished: its title struck through and quiet (level 24; an older app draws it as any row) */
     done?: boolean;
   }
-  export function Page(props: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean; scroll?: boolean; start?: "first" | "last"; className?: string; children?: ReactNode }): ReactNode;
+  export function Page(props: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; onReread?: () => unknown; wide?: boolean; scroll?: boolean; start?: "first" | "last"; className?: string; children?: ReactNode }): ReactNode;
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
   export function List(props: { label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
   /** A block that stands apart, with a title. Level 24 adds `kicker`, `aside`, `footer`, `media` (a cover: an attachment,

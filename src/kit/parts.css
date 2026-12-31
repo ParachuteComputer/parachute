@@ -262,7 +262,9 @@ div.pa-row { cursor: default; }
 .pa-page.pa-wide { max-width: 1240px; }
 :where(.pa-page) :where(button, input, textarea) { font: inherit; color: inherit; }
 .pa-page-head { display: flex; align-items: end; justify-content: space-between; gap: var(--gap); margin: 0 0 var(--gap); }
-.pa-page-aside { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+.pa-page-head.pa-page-head-bare { justify-content: flex-end; margin: 0 0 var(--s1, 4px); }
+.pa-page-aside { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: end; }
+.pa-button.pa-quiet.pa-small.pa-refresh { min-width: 30px; min-height: 30px; padding: 0; }
 .pa-title { margin: 0; font: var(--title-weight) var(--fs-title)/1.06 var(--display, var(--serif)); letter-spacing: -.02em; color: var(--ink); }
 .pa-kicker { margin: 0 0 2px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .pa-pull { display: grid; place-items: end center; overflow: hidden; font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }
@@ -409,6 +411,8 @@ select.pa-finput { appearance: auto; }
 @media (pointer: coarse) {
   :is(.pa-button, .pa-field-action, .pa-more) { position: relative; }
   :is(.pa-button, .pa-field-action, .pa-more)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
+  /* a finger pulls the page down to read again (and the app's menu has Refresh): the button is a pointer's */
+  .pa-button.pa-refresh, .pa-page-head-bare { display: none; }
   .pa-tight :is(.pa-button, .pa-field-action, .pa-more)::after { inset: 0; }
   /* no room to reach past: each is 44px itself (`.pa-quiet.pa-small` in the list lifts this over its own min-height) */
   .pa-tight :is(.pa-button, .pa-field-action, .pa-more, .pa-button.pa-quiet.pa-small) { min-height: 44px; }

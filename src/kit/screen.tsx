@@ -35,6 +35,7 @@ type DiarizeOption = boolean | "auto";
 type Kit = {
   call?(ns: string, method: string, params?: unknown): Promise<unknown>;
   onFresh?(cb: (what: { vaults: boolean }) => void): () => void;
+  onPageRefresh?(cb: () => void): () => void;
   reach?(): Reach;
   onReach?(cb: (r: Reach) => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
@@ -103,26 +104,70 @@ function reportPageTitle() {
     kit()?.call?.("page", "title", { title: want })?.catch?.(() => { if (pageTitleSent === want) pageTitleSent = undefined; });
   });
 }
+/** Away this long, the page reads again when it is seen (a glance at another tab reads nothing). As vault/wakeful.ts. */
+const AWAY_MS = 10_000;
+/** Mounted Pages that accept refresh, in mount order (the innermost one takes `R` and shell menu Refresh). */
+const refreshPages: number[] = [];
+let pageRefreshSent: boolean | undefined;
+let pageRefreshQueued = false;
+function reportPageRefreshable() {
+  if (pageRefreshQueued) return;
+  pageRefreshQueued = true;
+  Promise.resolve().then(() => {
+    pageRefreshQueued = false;
+    const want = refreshPages.length > 0;
+    if (want === pageRefreshSent) return;
+    pageRefreshSent = want;
+    kit()?.call?.("page", "refreshable", { canRefresh: want })?.catch?.(() => { if (pageRefreshSent === want) pageRefreshSent = undefined; });
+  });
+}
+const isEditableTarget = (t: EventTarget | null) => {
+  const el = t instanceof HTMLElement ? t : null;
+  if (!el) return false;
+  return !!(el.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || el.isContentEditable);
+};
 
-export function Page({ title, kicker, aside, back, onRefresh, wide, start, className, children }: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean;
+export function Page({ title, kicker, aside, back, onRefresh, onReread, wide, start, className, children }: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown;
+  /** read again when nobody asked (the vault's answer differs, the app woke): `onRefresh` when absent. For a page with
+   *  words being written in it, which stays quiet then */ onReread?: () => unknown; wide?: boolean;
   /** (every page scrolls now; kept for applets written when pages turned) */ scroll?: boolean;
   /** where it opens each time it is shown: its top (Home), or its foot (a conversation: the newest). Left out, it is
    *  where you left it when you come back. */ start?: "first" | "last"; className?: string; children?: ReactNode }) {
   const [pull, setPull] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [pullBusy, setPullBusy] = useState(false);
   // offline and drawn from copies the app kept (T-679): one quiet line says so, and from when
   const reach = useReach();
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
+  const reread = useRef(onRefresh);
+  reread.current = onReread ?? onRefresh;
+  const runningRef = useRef(false);
   const on = !!onRefresh;
+  const sized = sizedFrame();
+  const runRefresh = (fromPull: boolean) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setBusy(true);
+    if (fromPull) setPullBusy(true);
+    let p: Promise<unknown>;
+    try { p = Promise.resolve(refresh.current?.()); } catch (e) { p = Promise.reject(e); }
+    void p.catch(() => {}).finally(() => {
+      runningRef.current = false;
+      setBusy(false);
+      setPullBusy(false);
+    });
+  };
+  const runRefreshRef = useRef(runRefresh);
+  runRefreshRef.current = runRefresh;
   // a page that reads again on pull is drawn from what the app read before, at once, and read again when the vault's
   // answer differs (frameKit onFresh, T-476); before its own effects read (a layout effect runs first)
-  useLayoutEffect(() => (on ? kit()?.onFresh?.(() => { void Promise.resolve().then(() => refresh.current?.()).catch(() => {}); }) : undefined), [on]);
+  useLayoutEffect(() => (on ? kit()?.onFresh?.(() => { void Promise.resolve().then(() => reread.current?.()).catch(() => {}); }) : undefined), [on]);
   useEffect(() => {
     if (!on) return;
-    let start: number | null = null, dist = 0, running = false;
+    let start: number | null = null, dist = 0;
     // a frame drawn at its content's height (a page with embeds) never scrolls itself: the page around it does
-    const sized = sizedFrame;
+    const sizedNow = sizedFrame;
     // a touch for something else: in a box being written in, or in a part scrolled away from its own top
     const elsewhere = (t: EventTarget | null) => {
       for (let el = t instanceof Element ? t : null; el && el !== document.body; el = el.parentElement) {
@@ -131,7 +176,7 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
       return false;
     };
     const down = (e: TouchEvent) => {
-      start = !running && window.scrollY <= 0 && e.touches.length === 1 && !sized() && !elsewhere(e.target) ? e.touches[0].clientY : null;
+      start = !runningRef.current && window.scrollY <= 0 && e.touches.length === 1 && !sizedNow() && !elsewhere(e.target) ? e.touches[0].clientY : null;
       dist = 0;
     };
     const move = (e: TouchEvent) => {
@@ -144,10 +189,8 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
       if (start === null) return;
       start = null;
       setPull(0);
-      if (dist < PULL || running) return;
-      running = true;
-      setBusy(true);
-      void Promise.resolve().then(() => refresh.current?.()).catch(() => {}).finally(() => { running = false; setBusy(false); });
+      if (dist < PULL || runningRef.current) return;
+      runRefreshRef.current(true);
     };
     addEventListener("touchstart", down, { passive: true });
     addEventListener("touchmove", move, { passive: true });
@@ -159,7 +202,6 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
   // which has no foot of its own (there it sits in place)
   const [dock, setDock] = useState<HTMLElement | null>(null);
   const [docked, setDocked] = useState(false);
-  const sized = sizedFrame();
   // mark <html> with `pa-has-page` so parts.css and frameCss.ts need no :has() (Chromium <105 / Daylight DC-1)
   useLayoutEffect(() => {
     if (typeof document === "undefined") return;
@@ -181,6 +223,52 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
     reportPageTitle();
     return () => { pageTitles.delete(id); reportPageTitle(); };
   }, [sized, pageTitleText]);
+  // asked on a computer (T-1720): R (not while typing, nor under a sheet) and Refresh in the app's menu. And read again
+  // unasked when the app comes back after a while away, or the network does: quietly, with no sign of it on the button
+  useEffect(() => {
+    if (!on) return;
+    const id = pageId.current;
+    refreshPages.push(id);
+    reportPageRefreshable();
+    const isTop = () => refreshPages[refreshPages.length - 1] === id;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!isTop()) return;
+      if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
+      if (e.key.toLowerCase() !== "r") return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
+      e.preventDefault();
+      runRefreshRef.current(false);
+    };
+    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null, waking = false;
+    const wake = () => {
+      if (waking || !isTop()) return;
+      waking = true;
+      void Promise.resolve().then(() => reread.current?.()).catch(() => {}).finally(() => { waking = false; });
+    };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") { hiddenAt ??= Date.now(); return; }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      // (still offline: a read would only fail; `online` reads it)
+      if (away >= AWAY_MS && navigator.onLine !== false) wake();
+    };
+    const onOnline = () => { if (document.visibilityState !== "hidden") wake(); };
+    const offMenu = kit()?.onPageRefresh?.(() => { if (isTop()) runRefreshRef.current(false); });
+    // (on the window, after the applet's own keys on the document: an applet that uses R keeps it)
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("online", onOnline);
+    return () => {
+      const idx = refreshPages.indexOf(id);
+      if (idx >= 0) refreshPages.splice(idx, 1);
+      reportPageRefreshable();
+      offMenu?.();
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [on]);
   // the page ends above the strip, by its height (it grows as a line grows). Something in the strip marks the page
   // `pa-has-dock`: a class, not :has(), which a WebView older than Chromium 105 (the Daylight DC-1) doesn't read
   useLayoutEffect(() => {
@@ -207,17 +295,26 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
     if (ro) { ro.observe(document.body); addEventListener("scroll", scrolled, { passive: true }); addEventListener("resize", shrunk); }
     return () => { if (typeof off === "function") off(); ro?.disconnect(); removeEventListener("scroll", scrolled); removeEventListener("resize", shrunk); };
   }, [start, sized]);
+  const showRefreshBtn = on && !sized;
+  const hasHead = !!(title || kicker || aside || back);
   return (
     <main className={`pa-page${wide ? " pa-wide" : ""}${docked ? " pa-has-dock" : ""}${className ? ` ${className}` : ""}`} data-start={start}>
       {reach.offline && reach.at !== null && <p className="pa-stale" role="status">Offline · as of {readAt(reach.at)}</p>}
-      {on && (pull > 0 || busy) && <div className="pa-pull" style={{ height: busy ? PULL * 0.6 : pull * 0.6 }} role="status">{busy ? "Reading again…" : pull >= PULL ? "Let go to read again" : "Pull to read again"}</div>}
-      {(title || kicker || aside || back) && (
-        <header className="pa-page-head">
-          <div>
-            {back && <Button kind="quiet" className="pa-back" onClick={back.onPress}>← {back.label}</Button>}
-            {kicker && <p className="pa-kicker">{kicker}</p>}{title && <h1 className="pa-title">{title}</h1>}
-          </div>
-          {aside && <div className="pa-page-aside">{aside}</div>}
+      {on && (pull > 0 || pullBusy) && <div className="pa-pull" style={{ height: pullBusy ? PULL * 0.6 : pull * 0.6 }} role="status">{pullBusy ? "Reading again…" : pull >= PULL ? "Let go to read again" : "Pull to read again"}</div>}
+      {(hasHead || showRefreshBtn) && (
+        <header className={hasHead ? "pa-page-head" : "pa-page-head pa-page-head-bare"}>
+          {hasHead && (
+            <div>
+              {back && <Button kind="quiet" className="pa-back" onClick={back.onPress}>← {back.label}</Button>}
+              {kicker && <p className="pa-kicker">{kicker}</p>}{title && <h1 className="pa-title">{title}</h1>}
+            </div>
+          )}
+          {(aside || showRefreshBtn) && (
+            <div className="pa-page-aside">
+              {showRefreshBtn && <Button kind="quiet" small icon="refresh" className="pa-refresh" busy={busy} aria-label="Refresh" title="Refresh (R)" onClick={() => runRefresh(false)} />}
+              {aside}
+            </div>
+          )}
         </header>
       )}
       <Dock.Provider value={sized ? null : dock}>{children}</Dock.Provider>
