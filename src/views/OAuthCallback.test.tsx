@@ -4,10 +4,12 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import OAuthCallback from "./OAuthCallback";
+import * as hubPage from "../vault/hubPage";
+import * as signInFlow from "../vault/signInFlow";
 import { readHosted } from "../vault/hosted";
 import { saveVault } from "../vault/store";
 
-afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** The app's routes around the return page, entered at it (`at`); where it is now is written out as `at:<path>`. */
 function Where() { return <p>at:{useLocation().pathname}</p>; }
@@ -175,5 +177,19 @@ describe("the sign-in's return page", () => {
     app("/oauth/callback?code=c1&state=s-web");
     expect((await screen.findByRole("alert")).textContent).toContain("Make one on your Parachute's own page");
     expect(screen.getByRole("button", { name: "Open your Parachute" })).toBeTruthy();
+  });
+
+  it("shows the error when goTo rejects after finishStep returns a hub page", async () => {
+    const at = "https://box.example";
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: at, issuer: at, accountMcp: `${at}/account/mcp`, vaultTemplate: `${at}/vault/{name}` },
+      step: "list", why: "signin", whose: "mine", how: "page", issuer: at, tokenEndpoint: `${at}/oauth/token`,
+      clientId: "c", codeVerifier: "v", state: "s-goto-fail", redirectUri: `${window.location.origin}/oauth/callback`, startedAt: Date.now(),
+    }));
+    vi.spyOn(signInFlow, "finishStep").mockResolvedValueOnce({ go: `${at}/oauth/authorize` });
+    vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+    app("/oauth/callback?code=c1&state=s-goto-fail");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
+    expect(screen.queryByText("Asking your Parachute for your notes…")).toBeNull();
   });
 });

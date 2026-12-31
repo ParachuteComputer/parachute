@@ -8,13 +8,15 @@ import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } f
 import type { OutboxItem } from "../vault/outbox/types";
 import { ulid } from "../vault/outbox/ulid";
 import { OutboxLine, useSignOutGuard } from "./Outbox";
-import type { VaultRecord } from "../vault/store";
+import { saveVault, type VaultRecord } from "../vault/store";
+import * as signInFlow from "../vault/signInFlow";
+import * as hubPage from "../vault/hubPage";
 
 let store: OutboxStore;
 const item = (state: OutboxItem["state"], key = "kitchen", path = "Notes/Walk"): OutboxItem => { const id = ulid(); return { id, record: id, kind: "create", vault: { origin: "http://hub", name: key, key, account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: { path, body: "words" }, state, tries: 0, ...(state === "rejected" ? { last: "Your vault refused it: no." } : {}) }; };
 
 beforeEach(async () => { store = createOutboxStore(memoryBackend()); await store.ready(); setDeviceOutbox(store); });
-afterEach(() => { cleanup(); setDeviceOutbox(null); document.documentElement.classList.remove("outbox-showing"); });
+afterEach(() => { cleanup(); localStorage.clear(); setDeviceOutbox(null); document.documentElement.classList.remove("outbox-showing"); vi.restoreAllMocks(); });
 
 describe("the foot line", () => {
   it("says nothing while nothing waits, then counts quietly; a tap opens the sheet", async () => {
@@ -119,6 +121,17 @@ describe("waiting for a sign-in that may not come", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
     await act(async () => {});
     expect(store.all()).toHaveLength(0);
+  });
+
+  it("shows the error when Sign in to <vault> rejects in goTo", async () => {
+    saveVault({ issuer: "https://hub.example", vault: "kitchen", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "t", scope: "vault:kitchen:read", addedAt: "" });
+    vi.spyOn(signInFlow, "askVault").mockResolvedValueOnce("https://hub.example/oauth/authorize");
+    vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+    await act(async () => { await store.put({ ...item("needs-sign-in"), last: "Sign in to kitchen again to send this." }); });
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "1 needs you" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to kitchen" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/Unlock the key store and try again/);
   });
 });
 

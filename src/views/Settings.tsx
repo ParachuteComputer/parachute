@@ -126,6 +126,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
   const giveable = level === "write" && needing !== null && !needing.length && !home;
   // its hub answered that it can't read it (vault/unreadable.ts): said beside Try again in place of Open
   const unreadable = useSyncExternalStore(subscribeUnreadable, () => unreadableNow(v.key));
+  const [said, setSaid] = useState("");
   return (
     <li className="vault-row">
       <details className="vault-more" ref={more}>
@@ -137,12 +138,13 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <WhoseLine v={v} />
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
-            <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
+            <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => { setSaid(""); void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u)).catch((e: unknown) => setSaid(e instanceof Error ? e.message : "Your Parachute didn't answer.")); }}>Sign in again</button>
             <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
             {/* last: its line goes under the buttons */}
             {/* (one never said whose, not a guest's share, may be the person's own too: offered, the export says if not) */}
             {(whose === "mine" || (whoseSaid(v) === null && !sharesByEmail(v))) && <DownloadMine v={v} label={whose === "mine" ? "Download my vault" : "Download a copy"} />}
           </div>
+          {said && <p className="error small" role="alert">{said}</p>}
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
           {guard.sheet}
         </div>
@@ -242,7 +244,7 @@ function VaultsToAdd({ hub, name }: { hub: string; name: string }) {
     if (busy) return;
     setBusy(true); setError("");
     // the app leaves for the hub; it stays busy until then
-    startAddVault(hub, v).then((u) => goTo(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your Parachute didn't answer."); setBusy(false); });
+    startAddVault(hub, v).then((u) => goTo(u)).catch((e: unknown) => { setError(e instanceof Error ? e.message : "Your Parachute didn't answer."); setBusy(false); });
   };
   return (
     <details className="parachute-more">

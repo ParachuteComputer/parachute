@@ -1339,7 +1339,7 @@ export default function AppletScreen() {
   }
   // a vault picked that this device doesn't hold: its hub is asked for read (write, where Journal or Capture keeps notes)
   const openPicked = (r: VaultRef, level: "read" | "write" = ownName && pickNow.one ? "write" : "read") => void askVault({ issuer: r.hub, vault: r.vault }, level, "open", `${location.pathname}${location.search}`)
-    .then((url) => goTo(url), (e: unknown) => setPickError(e instanceof Error ? e.message : "Its Parachute didn't answer."));
+    .then((url) => goTo(url)).catch((e: unknown) => setPickError(e instanceof Error ? e.message : "Its Parachute didn't answer."));
   const savePick = (ticked: VaultRef[]) => void (async () => {
     setPickError(null);
     let mine: Content | null;
@@ -1574,7 +1574,7 @@ export default function AppletScreen() {
               // yes (the page goes to the hub and comes back as another)
               ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
               // (the page leaves for the hub: the approval's record is let finish first)
-              .then(async (url) => { await keptInHome; return goTo(url); }, (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer.")).finally(allowDone);
+              .then(async (url) => { await keptInHome; return goTo(url); }).catch((e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer.")).finally(allowDone);
             return;
           }
           allowDone();

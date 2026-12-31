@@ -208,6 +208,30 @@ describe("AcceptInvite multi-vault hub target (NEW-4)", () => {
     expect(acceptSpy).toHaveBeenCalledWith(hub, inviteCode);
     expect(signInSpy).toHaveBeenCalledWith(hub, "theirs", false, "studio");
   });
+
+  it("routes the pick fallback through goTo instead of window.location.assign directly", async () => {
+    const hub = "https://alice.example";
+    const inviteCode = "D".repeat(43);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === `${hub}/account/invites/look`) {
+        return Response.json({ vault: "studio", from: "Alice", name: "Bob", can: "write", expires_at: "2026-12-20T00:00:00Z" });
+      }
+      return new Response(null, { status: 404 });
+    }));
+    vi.spyOn(sharing, "acceptWithKey").mockResolvedValue({
+      vault: "studio", from: "Alice", name: "Bob", can: "write", expires_at: "2026-12-20T00:00:00Z",
+    });
+    vi.spyOn(signInFlow, "startSignIn").mockResolvedValue({ pick: {} as never });
+    const goToSpy = vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+
+    render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText(/The invite link/i), { target: { value: `${hub}/invite#${inviteCode}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Read the invite" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
+    expect(goToSpy).toHaveBeenCalledWith(`/add?hub=${encodeURIComponent(hub)}`);
+  });
 });
 
 describe("AcceptInvite: a link invite with parts missing or odd", () => {

@@ -127,6 +127,23 @@ const legacy = new Map<string, Tokens>();
 const unsaved = new Map<string, Tokens>();
 /** Slots where a write timed out or a late cleanup drop failed, so the key store may hold an entry without `inKeyStore: true`. */
 const maybeInKeyStore = new Set<string>();
+/** Timed-out `saveVaultKept` puts whose native write or compensation hasn't finished yet. */
+const inFlightLate = new Set<symbol>();
+/** Slots where a late drop failed and must be retried on the next flush. */
+const pendingDrops = new Set<string>();
+/** Revocation callbacks waiting until a slot is confirmed overwritten or removed from the key store. */
+const pendingRevokes = new Map<string, Array<() => void>>();
+const queueRevoke = (slot: string, cb?: () => void) => {
+  if (!cb) return;
+  const cbs = pendingRevokes.get(slot);
+  if (cbs) cbs.push(cb); else pendingRevokes.set(slot, [cb]);
+};
+const fireRevokes = (slot: string) => {
+  const cbs = pendingRevokes.get(slot);
+  if (!cbs) return;
+  pendingRevokes.delete(slot);
+  for (const cb of cbs) cb();
+};
 /** Vaults being signed out of: a refresh that lands meanwhile isn't kept again. */
 const leaving = new Set<string>();
 /** The key store's writes, one after another. */
@@ -163,13 +180,14 @@ function reconcileLateFlush(batch: Map<string, Tokens>) {
       const want = held.get(slot);
       if (!cur || leaving.has(slot)) {
         await inTime(native("vault_tokens_drop", { slot })).then(
-          () => { maybeInKeyStore.delete(slot); },
+          () => { pendingDrops.delete(slot); maybeInKeyStore.delete(slot); fireRevokes(slot); },
           (e: unknown) => { maybeInKeyStore.add(slot); console.warn("couldn't remove a late sign-in from the key store", e); },
         );
         continue;
       }
       legacy.delete(slot);
       maybeInKeyStore.delete(slot);
+      pendingDrops.delete(slot);
       confirmed.push(slot);
       if (want && sameTokens(want, t)) {
         if (unsaved.get(slot) === t) unsaved.delete(slot);
@@ -181,83 +199,142 @@ function reconcileLateFlush(batch: Map<string, Tokens>) {
     if (confirmed.length) {
       const set = new Set(confirmed);
       persist(listVaults().map((r) => (set.has(slotOf(r)) ? { ...r, inKeyStore: true } : r)));
+      for (const slot of confirmed) if (!unsaved.has(slot)) fireRevokes(slot);
     }
     if (needFlush && unsaved.size) await flush();
   });
 }
 
 /** Reconcile a timed-out `saveVaultKept` whose native `vault_tokens_put` later succeeded: restore the held
- *  tokens (or drop the orphan slot for a new vault), and only revoke the unused token once it is no longer stored. */
-function reconcileLate(slot: string, t: Tokens, onNotKept?: () => void) {
+ *  tokens (or drop the slot for a new vault or a record without tokens in memory), and only revoke once removed. */
+function reconcileLate(slot: string, t: Tokens, onNotKept?: () => void, lateToken?: symbol) {
   writing = writing.then(async () => {
-    const cur = listVaults().find((r) => slotOf(r) === slot);
-    const want = held.get(slot);
-    if (!cur || leaving.has(slot)) {
-      await inTime(native("vault_tokens_drop", { slot })).then(
-        () => { maybeInKeyStore.delete(slot); onNotKept?.(); },
-        (e: unknown) => { maybeInKeyStore.add(slot); console.warn("couldn't remove a late sign-in from the key store", e); },
+    try {
+      const cur = listVaults().find((r) => slotOf(r) === slot);
+      const want = held.get(slot);
+      if (!cur || leaving.has(slot) || !want) {
+        await inTime(native("vault_tokens_drop", { slot })).then(
+          () => {
+            pendingDrops.delete(slot);
+            maybeInKeyStore.delete(slot);
+            if (cur && !leaving.has(slot) && !want && cur.inKeyStore) {
+              persist(listVaults().map((r) => {
+                if (slotOf(r) !== slot) return r;
+                const { inKeyStore: _i, ...rest } = r;
+                return rest;
+              }));
+            }
+            onNotKept?.();
+          },
+          (e: unknown) => {
+            maybeInKeyStore.add(slot);
+            pendingDrops.add(slot);
+            queueRevoke(slot, onNotKept);
+            console.warn("couldn't remove a late sign-in from the key store", e);
+          },
+        );
+        return;
+      }
+      if (sameTokens(want, t)) return;
+      const ok = await inTime(native("vault_tokens_put", { tokens: { [slot]: want } })).then(
+        () => true,
+        (e: unknown) => {
+          console.warn("couldn't restore the previous sign-in in the key store", e);
+          if (held.get(slot) === want && !leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, want);
+          queueRevoke(slot, onNotKept);
+          return false;
+        },
       );
-      return;
-    }
-    if (!want || sameTokens(want, t)) return;
-    const ok = await inTime(native("vault_tokens_put", { tokens: { [slot]: want } })).then(
-      () => true,
-      (e: unknown) => {
-        console.warn("couldn't restore the previous sign-in in the key store", e);
-        if (held.get(slot) === want && !leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, want);
-        return false;
-      },
-    );
-    if (ok) {
-      if (unsaved.get(slot) === want) unsaved.delete(slot);
-      legacy.delete(slot);
-      maybeInKeyStore.delete(slot);
-      persist(listVaults().map((r) => (slotOf(r) === slot ? { ...r, inKeyStore: true } : r)));
-      onNotKept?.();
+      if (ok) {
+        if (unsaved.get(slot) === want) unsaved.delete(slot);
+        legacy.delete(slot);
+        maybeInKeyStore.delete(slot);
+        pendingDrops.delete(slot);
+        persist(listVaults().map((r) => (slotOf(r) === slot ? { ...r, inKeyStore: true } : r)));
+        onNotKept?.();
+        fireRevokes(slot);
+      }
+    } finally {
+      if (lateToken) inFlightLate.delete(lateToken);
     }
   });
 }
 
 async function flush() {
-  if (!unsaved.size) return;
-  const batch = new Map(unsaved);
-  unsaved.clear();
-  let timedOut = false;
-  const ok = await new Promise<boolean>((resolve) => {
-    const raw = native("vault_tokens_put", { tokens: Object.fromEntries(batch) });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      for (const slot of batch.keys()) maybeInKeyStore.add(slot);
-      console.warn("the key store didn't answer in time; sign-ins stay in memory only");
-      resolve(false);
-    }, WRITE_MS);
-    raw.then(
-      () => {
-        clearTimeout(timer);
-        if (timedOut) reconcileLateFlush(batch);
-        else resolve(true);
-      },
-      (e: unknown) => {
-        clearTimeout(timer);
-        if (!timedOut) {
-          console.warn("the key store didn't take the sign-ins; they stay in memory only", e);
-          resolve(false);
-        }
-      },
-    );
-  });
-  const list = listVaults();
-  // On failure or timeout, retain tokens in memory only, keep legacy records intact, and requeue for the next write.
-  // (a renewal that came meanwhile is the next write's: it stays in memory and unsaved until then)
-  for (const [slot, t] of batch) {
-    if (!ok) {
-      if (held.get(slot) === t && !leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, t);
-    } else {
-      legacy.delete(slot);
-      maybeInKeyStore.delete(slot);
+  if (unsaved.size) {
+    const batch = new Map(unsaved);
+    unsaved.clear();
+    let timedOut = false;
+    const ok = await new Promise<boolean>((resolve) => {
+      const raw = native("vault_tokens_put", { tokens: Object.fromEntries(batch) });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        for (const slot of batch.keys()) maybeInKeyStore.add(slot);
+        console.warn("the key store didn't answer in time; sign-ins stay in memory only");
+        resolve(false);
+      }, WRITE_MS);
+      raw.then(
+        () => {
+          clearTimeout(timer);
+          if (timedOut) reconcileLateFlush(batch);
+          else resolve(true);
+        },
+        (e: unknown) => {
+          clearTimeout(timer);
+          if (!timedOut) {
+            console.warn("the key store didn't take the sign-ins; they stay in memory only", e);
+            resolve(false);
+          }
+        },
+      );
+    });
+    const list = listVaults();
+    // On failure or timeout, retain tokens in memory only, keep legacy records intact, and requeue for the next write.
+    // (a renewal that came meanwhile is the next write's: it stays in memory and unsaved until then)
+    for (const [slot, t] of batch) {
+      if (!ok) {
+        if (held.get(slot) === t && !leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, t);
+      } else {
+        legacy.delete(slot);
+        maybeInKeyStore.delete(slot);
+        pendingDrops.delete(slot);
+      }
+    }
+    if (ok) {
+      persist(list.map((r) => (batch.has(slotOf(r)) ? { ...r, inKeyStore: true } : r)));
+      for (const slot of batch.keys()) fireRevokes(slot);
     }
   }
-  if (ok) persist(list.map((r) => (batch.has(slotOf(r)) ? { ...r, inKeyStore: true } : r)));
+  if (!pendingDrops.size) return;
+  for (const slot of [...pendingDrops]) {
+    const cur = listVaults().find((r) => slotOf(r) === slot);
+    const want = held.get(slot);
+    if (cur && want && !leaving.has(slot)) {
+      if (!unsaved.has(slot) && !maybeInKeyStore.has(slot)) {
+        pendingDrops.delete(slot);
+        fireRevokes(slot);
+      }
+      continue;
+    }
+    await inTime(native("vault_tokens_drop", { slot })).then(
+      () => {
+        pendingDrops.delete(slot);
+        maybeInKeyStore.delete(slot);
+        if (cur && !leaving.has(slot) && !want && cur.inKeyStore) {
+          persist(listVaults().map((r) => {
+            if (slotOf(r) !== slot) return r;
+            const { inKeyStore: _i, ...rest } = r;
+            return rest;
+          }));
+        }
+        fireRevokes(slot);
+      },
+      (e: unknown) => {
+        maybeInKeyStore.add(slot);
+        console.warn("couldn't remove a late sign-in from the key store", e);
+      },
+    );
+  }
 }
 
 /** Are there sign-ins whose tokens only the key store has? */
@@ -267,17 +344,69 @@ export const tokensToRead = () => onDevice() && listVaults().some((r) => !r.acce
  *  (nothing is changed: ask again). What an earlier version left in this storage moves there behind it. */
 export async function openTokens(): Promise<void> {
   if (!onDevice()) return;
+  const legacyRecs = () => listVaults().filter((r) => legacy.has(slotOf(r)) && !leaving.has(slotOf(r)));
   if (tokensToRead()) {
     const kept = await native<Record<string, Tokens> | null>("vault_tokens_get");
     const list = listVaults().map((r) => {
-      const t = r.accessToken ? undefined : kept?.[slotOf(r)];
+      const slot = slotOf(r);
+      const t = leaving.has(slot) ? undefined : kept?.[slot];
       if (!t) return r;
-      held.set(slotOf(r), t);
-      return { ...r, ...t, inKeyStore: true };
+      const old = legacy.get(slot);
+      const mem = held.get(slot);
+      if (!old || !mem || sameTokens(mem, old)) held.set(slot, t);
+      if (old && unsaved.get(slot) && sameTokens(unsaved.get(slot)!, old)) unsaved.delete(slot);
+      legacy.delete(slot);
+      const { refreshToken: _r, ...rest } = r;
+      return { ...rest, ...held.get(slot), inKeyStore: true };
     });
     write(list);
+    keep(...legacyRecs());
+    return;
   }
-  keep(...listVaults().filter((r) => legacy.has(slotOf(r))));
+  if (!legacyRecs().length) return;
+  // Check the key store before migrating legacy tokens so stale disk tokens never overwrite newer ones written on exit.
+  writing = writing.then(async () => {
+    let kept: Record<string, Tokens> | null;
+    try {
+      kept = await inTime(native<Record<string, Tokens> | null>("vault_tokens_get"));
+    } catch (e: unknown) {
+      console.warn("couldn't check the key store before moving older sign-ins", e);
+      return;
+    }
+    const adopted: string[] = [];
+    const migrate: VaultRecord[] = [];
+    for (const r of legacyRecs()) {
+      const slot = slotOf(r);
+      const old = legacy.get(slot);
+      const t = kept?.[slot];
+      if (t) {
+        const mem = held.get(slot);
+        if (!mem || (old && sameTokens(mem, old))) held.set(slot, t);
+        if (old && unsaved.get(slot) && sameTokens(unsaved.get(slot)!, old)) unsaved.delete(slot);
+        legacy.delete(slot);
+        adopted.push(slot);
+      } else if (old && !unsaved.has(slot)) {
+        const mem = held.get(slot);
+        if (!mem || sameTokens(mem, old)) migrate.push(r);
+      }
+    }
+    if (adopted.length) {
+      const set = new Set(adopted);
+      write(listVaults().map((r) => {
+        const slot = slotOf(r);
+        if (!set.has(slot)) return r;
+        const { refreshToken: _r, ...rest } = r;
+        return { ...rest, ...held.get(slot), inKeyStore: true };
+      }));
+    }
+    if (migrate.length) {
+      for (const r of migrate) {
+        const slot = slotOf(r), t: Tokens = { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) };
+        if (!leaving.has(slot)) unsaved.set(slot, t);
+      }
+      await flush();
+    }
+  });
 }
 
 /** True when unsaved tokens exist only in memory (not confirmed in the key store, and not matching a preserved legacy record). */
@@ -286,25 +415,33 @@ const hasMemoryOnlyTokens = () =>
     const old = legacy.get(slot);
     return !old || !sameTokens(old, t);
   });
+const hasPendingLate = () => inFlightLate.size > 0 || pendingDrops.size > 0 || pendingRevokes.size > 0;
 
 /** Every token handed over so far has been attempted (may still be in memory only after a failed write). */
 export const tokensKept = (): Promise<void> => writing;
 
-/** Wait for queued writes; if renewed or new tokens remain only in memory, retry once and throw if they still aren't kept. */
+/** Wait for queued writes; if renewed/new tokens remain only in memory or a timed-out write is still reconciling,
+ *  retry once and throw if it still isn't settled. */
 export async function ensureTokensKept(action = "leave this page"): Promise<void> {
   if (!onDevice()) return;
   await writing;
-  if (!hasMemoryOnlyTokens()) return;
-  writing = writing.then(flush);
-  await writing;
+  if (!hasMemoryOnlyTokens() && !hasPendingLate()) return;
+  if (unsaved.size || pendingDrops.size) {
+    writing = writing.then(flush);
+    await writing;
+  }
   if (hasMemoryOnlyTokens()) {
     throw new Error(`This device's key store couldn't save a renewed sign-in, so Parachute didn't ${action}. Unlock the key store and try again.`);
+  }
+  if (hasPendingLate()) {
+    throw new Error(`This device's key store hasn't finished undoing a sign-in change, so Parachute didn't ${action}. Unlock the key store and try again.`);
   }
 }
 
 /** Tests: as a new start of the app. */
 export function _restartTokensForTest() {
   held.clear(); legacy.clear(); unsaved.clear(); leaving.clear(); maybeInKeyStore.clear();
+  inFlightLate.clear(); pendingDrops.clear(); pendingRevokes.clear();
   writing = Promise.resolve(); cache = null;
 }
 
@@ -316,7 +453,7 @@ registerVaultForgetter("sign-in-tokens", (scope) => {
   leaving.add(slot);
   unsaved.delete(slot);
   const gone = writing.then(() => inTime(native("vault_tokens_drop", { slot }))).then(
-    () => { maybeInKeyStore.delete(slot); },
+    () => { pendingDrops.delete(slot); maybeInKeyStore.delete(slot); fireRevokes(slot); },
     () => {
       // a key store that never took this sign-in has nothing of it to leave behind
       const r = listVaults().find((x) => slotOf(x) === slot);
@@ -394,17 +531,24 @@ export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?:
   const attempt = writing.then(async () => {
     let timedOut = false;
     const raw = native("vault_tokens_put", { tokens: { [slot]: t } });
+    const lateToken = Symbol();
     let timer!: ReturnType<typeof setTimeout>;
     const late = new Promise<never>((_, no) => {
       timer = setTimeout(() => {
         timedOut = true;
         maybeInKeyStore.add(slot);
+        inFlightLate.add(lateToken);
         no(new NoAnswer("the key store didn't answer"));
       }, WRITE_MS);
     });
     void raw.then(
-      () => { if (timedOut) reconcileLate(slot, t, onNotKept); },
-      () => { if (timedOut) onNotKept?.(); },
+      () => { if (timedOut) reconcileLate(slot, t, onNotKept, lateToken); },
+      () => {
+        if (timedOut) {
+          inFlightLate.delete(lateToken);
+          onNotKept?.();
+        }
+      },
     );
     try {
       await Promise.race([raw, late]);
@@ -421,8 +565,10 @@ export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?:
     unsaved.delete(slot);
     legacy.delete(slot);
     maybeInKeyStore.delete(slot);
+    pendingDrops.delete(slot);
     held.set(slot, t);
     write([...list.filter((r) => r.key !== key), next]);
+    fireRevokes(slot);
     return next;
   });
   writing = attempt.then(() => {}, () => {});
