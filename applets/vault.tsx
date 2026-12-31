@@ -613,7 +613,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, cle
   const shown = record ?? (wide && fresh === null && !term ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const noteRefresh = useRef<NoteRefresh | null>(null);
-  const refreshAll = (asked: boolean) => Promise.all([again(), noteRefresh.current?.(asked)]);
+  const refreshAll = (asked: boolean) => { if (asked && term) setSearchTry((n) => n + 1); return Promise.all([again(), noteRefresh.current?.(asked)]); };
   const note = openNow
     ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} side={wide ? { hidden: listHidden, toggle: () => setListHidden((was) => !was) } : undefined} openRules={openRules && shown === record} clearRules={clearRules} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null} refreshRef={noteRefresh}
         onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); // a note goes to the list it is in, and leaves the other (a note moved into or out of a folder by its new path)
@@ -803,13 +803,14 @@ function AppletsScreen({ v }: { v: Held }) {
   type Kept = { id: string; name: string; glyph: string; href: string; allowed: boolean; copyOf?: string; files?: string[] };
   const [list, setList] = useState<Kept[] | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
-  const load = () => vaults.applets(v.key).then((a: Kept[]) => { setList(a); setFailed(null); }, setFailed);
+  // `quiet`: nobody asked, so a read that fails leaves what shows
+  const load = (quiet = false) => vaults.applets(v.key).then((a: Kept[]) => { setList(a); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); });
   useEffect(() => { void load(); }, [v.key]);
   // back on the screen (an applet an AI just wrote sends no live change): read again
   useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(); }) : undefined), [v.key]);
   return (
-    <Page title="Applets" className="vlt" onRefresh={load}>
-      {failed ? <Problem error={failed} onRetry={load}>{`${v.name}'s applets couldn't be read`}</Problem>
+    <Page title="Applets" className="vlt" onRefresh={() => load()} onReread={() => load(true)}>
+      {failed ? <Problem error={failed} onRetry={() => load()}>{`${v.name}'s applets couldn't be read`}</Problem>
         : !list ? <Loading />
         : list.length ? <List label={`Applets in ${v.name}`} hideLabel rows={list.map((a) => ({ key: a.id, glyph: a.glyph, title: a.name,
             meta: [a.copyOf ? `your copy of Parachute's ${a.copyOf}` : "", a.files?.length ? `${a.files.length} files of its own: ${a.files.join(", ")}` : "", a.allowed ? "" : "asks before it runs"].filter(Boolean).join(" · "), onPress: () => void app.open(a.href) }))} />
@@ -843,7 +844,7 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
     return Promise.all(["Parachute/"].map((path) => vaults.query(v.key, { path, limit: 100 }).then((x: { records: Rec[] }) => x.records, () => [] as Rec[])))
       .then((all: Rec[][]) => { if (n === asked.current) { setOwnedCut(all.some((x) => x.length >= 100)); setOwned(all.flat().filter((r) => r.own).sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))); } });
   };
-  const load = () => vaults.types(v.key).then((t: TypeRow[]) => { setTypes(t); setFailed(null); if (ownRef.current) void readOwned(); }, setFailed);
+  const load = (quiet = false) => vaults.types(v.key).then((t: TypeRow[]) => { setTypes(t); setFailed(null); if (ownRef.current) void readOwned(); }, (e: unknown) => { if (!quiet) setFailed(e); });
   useEffect(() => { setOwned(null); if (own) void readOwned(); else asked.current++; }, [own, v.key]);
   useEffect(() => {
     void load();
@@ -880,14 +881,14 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
     } catch (e) { toast(`${t} wasn't made: ${said(e)}`, { error: true }); throw e; }
   };
   return (
-    <Page title="Types and tables" wide className="vlt" onRefresh={load}>
+    <Page title="Types and tables" wide className="vlt" onRefresh={() => { if (term) setSearchTry((n) => n + 1); return load(); }} onReread={() => load(true)}>
       <Search label={`Search ${v.name}`} placeholder={`Search ${v.name}`} onSearch={setTerm} live={300} />
       {term ? (searchFailed ? <SearchProblem error={searchFailed} onRetry={() => setSearchTry((n) => n + 1)} />
         : searching && !found ? <Loading>Searching…</Loading>
         : found && found.length
         ? <List label="Found" rows={found.map((r) => ({ key: r.id, title: r.title, meta: [...r.types.map((t) => typeLabel(t, r)), whereOf(r)].filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
-        : failed ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
+        : failed ? <ReadProblem error={failed} v={v} onRetry={() => load()}>{`${v.name} couldn't be read`}</ReadProblem>
         : !types ? <Loading />
         : <div className="cols two">
             <section>
@@ -952,12 +953,13 @@ function TypeScreen({ v, type, record, seed, open, follow, readAt }: { v: Held; 
   const q = (offset: number) => ({ ...(isTag ? { tag: name } : { type: name }), ...(term ? { search: term } : {}), where: hubWhere,
     ...(view.group ? { sort: { by: view.group, dir: "asc" } } : view.sort ? { sort: view.sort } : {}), limit: PAGE, offset });
   // read again (a pull, the vault's answer differing from what showed): the rows stay until the new ones come
-  const load = (again = false) => {
+  // (`quiet`: nobody asked, so a read that fails leaves what shows)
+  const load = (again = false, quiet = false) => {
     const n = ++asked.current;
     if (!again) setRows(null);
-    setFailed(null);
+    if (!quiet) setFailed(null);
     const narrow = !!term || view.where.length > 0;
-    return vaults.query(v.key, q(0)).then((x: { records: Rec[]; more: boolean; read?: number }) => { if (n === asked.current) { read.current = x.read ?? x.records.length; setRows(x.records); setMore(x.more); setWhole(!x.more && !narrow); } }, (e: unknown) => { if (n === asked.current) setFailed(e); });
+    return vaults.query(v.key, q(0)).then((x: { records: Rec[]; more: boolean; read?: number }) => { if (n === asked.current) { read.current = x.read ?? x.records.length; setRows(x.records); setMore(x.more); setWhole(!x.more && !narrow); if (quiet) setFailed(null); } }, (e: unknown) => { if (n === asked.current && !quiet) setFailed(e); });
   };
   const next = () => {
     if (busy || !rows) return;
@@ -1046,7 +1048,7 @@ function TypeScreen({ v, type, record, seed, open, follow, readAt }: { v: Held; 
   useEffect(() => { if (rows && whole) setSpec((s) => (s && s.count !== rows.length ? { ...s, count: rows.length } : s)); }, [rows, whole]);
   const noteRefresh = useRef<NoteRefresh | null>(null);
   return (
-    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt vlt-type-page" onRefresh={() => Promise.all([load(true), noteRefresh.current?.(true)])} onReread={() => Promise.all([load(true), noteRefresh.current?.(false)])}>
+    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt vlt-type-page" onRefresh={() => Promise.all([load(true), noteRefresh.current?.(true)])} onReread={() => Promise.all([read.current > PAGE ? null : load(true, true), noteRefresh.current?.(false)])}>
       {views.length > 0 && <Tabs label="Views" tabs={viewTabs} current={view.id ?? (view.name === "All" ? "All" : "")} onChange={(k) => setView(k === "All" ? PLAIN : views.find((w) => w.id === k) ?? PLAIN)} />}
       <div className="bar">
         <div className="grow"><Search label={`Search ${nameSaid}`} placeholder={`Search ${nameSaid}`} onSearch={setTerm} live={300} /></div>
@@ -1059,7 +1061,7 @@ function TypeScreen({ v, type, record, seed, open, follow, readAt }: { v: Held; 
       {panel === "group" && <div className="chips group">{[null, ...cols].map((c) => <Button key={c ?? "-"} small kind={view.group === c ? "primary" : "quiet"} onClick={() => setView((w: View) => ({ ...w, group: c }))}>{c ? label(c) : "No groups"}</Button>)}</div>}
       <div className={`cols${record ? " peek" : ""}`}>
         <section>
-          {failed ? <Problem error={failed} onRetry={load}>These records couldn't be read</Problem>
+          {failed ? <Problem error={failed} onRetry={() => load()}>These records couldn't be read</Problem>
             : rows === null || shownRows === null ? <Loading />
             : !shownRows.length ? <><Empty>{term || view.where.length ? (more && words.length ? "Nothing matches among the records read so far." : "Nothing matches.") : `No ${nameSaid} records yet.`}</Empty>
               {more && <div className="acts"><Button small onClick={next} disabled={busy}>Read more</Button></div>}</>
@@ -1235,6 +1237,9 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   // the hub's body now may hold a transcript's words, which the next save would write over)
   const load = (keep = false, quiet = false) => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; const had = keep ? rRef.current : null;
     return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
+    // (writing began while it was read, over other words than these: the box keeps the version it began with, so its
+    // save says it changed somewhere else, and never writes over it)
+    if (!keep && rRef.current && editingRef.current !== null && (y.body ?? "") !== kept.current) return;
     const x = had ? { ...y, body: had.body, body_rev: had.body_rev } : y;
     shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) { if (!quiet) toast(`Couldn't read it again: ${said(e)}`, { error: true }); } else setFailed(e); }); };

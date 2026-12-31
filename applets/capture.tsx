@@ -195,10 +195,14 @@ export default function Capture() {
 
   // the list shows the active mode's folder (a dated one from its fixed part: Journal/), or today's when it has none
   const listed = here ? modeFolderPrefix(activeMode.folder) || resolveFolderTemplate(activeMode.folder) : INBOX;
+  // (the last read asked is the one that shows: one of another mode's folder, landing late, is left)
+  const asked = useRef(0);
   const load = async () => {
+    const n = ++asked.current;
     const rows: Rec[] = !here || listed === INBOX
       ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: shownN + 1 })
       : (await vaults.query(here, { path: listed, limit: shownN + 1 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
+    if (n !== asked.current) return;
     setItems(rows);
     setFailed(null);
   };

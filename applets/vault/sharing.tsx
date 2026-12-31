@@ -27,14 +27,15 @@ function usePeople(v: Held) {
   const on = typeof ask === "function" && v.mine && !v.browserInvite;
   // an answer for a vault no longer shown is dropped
   const current = useRef(v.key);
-  const load = () => {
+  // `quiet`: nobody asked, so a read that fails leaves what shows
+  const load = (quiet = false) => {
     if (!on) return Promise.resolve();
     const key = v.key;
     return ask!(key).then((x) => {
       // kept for the line under the vault's name (WhoSees), which asks nothing itself
       peopleKnown.set(key, x?.people ? x.people.map((p: { name?: string | null }) => p.name ?? "someone") : null);
       if (current.current === key) { setNow(x); setFailed(null); } },
-      (e: unknown) => { if (current.current === key) { setNow(null); setFailed(e); } });
+      (e: unknown) => { if (current.current === key && !quiet) { setNow(null); setFailed(e); } });
   };
   // only the vault's owner lists its people: a vault of someone else's asks nothing (no signed request for a no)
   useEffect(() => { current.current = v.key; setNow(null); setFailed(null); void load(); }, [v.key]);
@@ -64,7 +65,7 @@ function useReach(v: Held) {
   // the hub lists who reaches a vault (core T-476); an older hub, or Parachute Cloud for now, doesn't
   const [lists, setLists] = useState(true);
   const [failed, setFailed] = useState<unknown>(null);
-  const load = () => can ? sh.reach!(v.key).then((r) => { setManaging(r.managing); setRows(r.rows); setLists(r.lists !== false); setFailed(null); }, setFailed) : Promise.resolve();
+  const load = (quiet = false) => can ? sh.reach!(v.key).then((r) => { setManaging(r.managing); setRows(r.rows); setLists(r.lists !== false); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); }) : Promise.resolve();
   useEffect(() => { setRows(null); setManaging(null); void load(); }, [v.key]);
   // shown again after being hidden: the shell ended what was managed then (vault/manage.ts), so the list is read again
   useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(); }) : undefined), [v.key]);
@@ -171,13 +172,13 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   useEffect(() => { const n = people.now; if (n?.people && n.from && !naming.current) setFrom((f) => f ?? n.from ?? null); }, [people.now]);
   // public as the hub judges it: the field, or its default publish tag (a hub that can't ask by the field, as 0.8 where no
   // type indexes it, says so and has none published that way: the tag still finds them; any other failure is said)
-  const load = () => Promise.all([vaults.access(v.key), vaults.query(v.key, { where: [{ field: "published", op: "eq", value: true }], limit: 50 }).catch((e: unknown) => (/not indexed/i.test(said(e)) ? { records: [] } : Promise.reject(e))),
+  const load = (quiet = false) => Promise.all([vaults.access(v.key), vaults.query(v.key, { where: [{ field: "published", op: "eq", value: true }], limit: 50 }).catch((e: unknown) => (/not indexed/i.test(said(e)) ? { records: [] } : Promise.reject(e))),
     vaults.query(v.key, { tag: "publish", limit: 50 })])
-    .then(([x, ...ps]: [any, ...{ records: Rec[] }[]]) => { setA(x); setPub([...new Map(ps.flatMap((p) => p.records).map((r) => [r.id, r])).values()]); setFailed(null); }, setFailed);
+    .then(([x, ...ps]: [any, ...{ records: Rec[] }[]]) => { setA(x); setPub([...new Map(ps.flatMap((p) => p.records).map((r) => [r.id, r])).values()]); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); });
   useEffect(() => { void load(); }, [v.key]);
   // back from the background: who is in may have changed (the hub's list reads itself again, useReach)
   useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void people.load(); }) : undefined), [v.key]);
-  const refresh = () => Promise.all([load(), people.load(), reach.load(), aiWords.load(), ownerRules.load()]);
+  const refresh = (quiet: boolean) => Promise.all([load(quiet), people.load(quiet), reach.load(quiet), aiWords.load(), ownerRules.load()]);
 
   const { sh, rows, managing } = reach;
   // managing ended (hidden, run out): the key form closes with it, and doesn't come back by itself
@@ -287,8 +288,8 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   const manage = () => sh.manage!(v.key).catch((e: unknown) => quiet(e, "Not opened"));
 
   return (
-    <Page title="Sharing" kicker={v.name} className="vlt" onRefresh={refresh}>
-      {failed ? <Problem error={failed} onRetry={load}>What reaches {v.name} couldn't be read</Problem> : !a ? <Loading /> : <section className="reach" aria-label={`Who reaches ${v.name}`}>
+    <Page title="Sharing" kicker={v.name} className="vlt" onRefresh={() => refresh(false)} onReread={() => refresh(true)}>
+      {failed ? <Problem error={failed} onRetry={() => load()}>What reaches {v.name} couldn't be read</Problem> : !a ? <Loading /> : <section className="reach" aria-label={`Who reaches ${v.name}`}>
         <h2 className="sect">Who reaches {v.name}</h2>
         <div className="acts">
           <Button small kind={open === "ai" ? "primary" : "plain"} aria-expanded={open === "ai"} onClick={() => { setOpen(open === "ai" ? null : "ai"); setGiving(false); }}>Connect an AI</Button>
@@ -334,7 +335,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         {/* on Parachute Cloud the AIs and apps connected are on its account page: one line there, no hub's yes to ask */}
         {v.cloud && <div className="acts"><p className="note-meta">The AIs and apps connected to {v.name} are on your account page, where you can disconnect them.</p>
           {typeof (app as { yourAccount?: unknown }).yourAccount === "function" && <Button small kind="quiet" onClick={() => void (app as unknown as { yourAccount(): Promise<boolean> }).yourAccount().catch(() => false)}>Settings › Your account</Button>}</div>}
-        {listed && !v.cloud && (reach.failed ? <Problem error={reach.failed} onRetry={reach.load}>Who reaches {v.name} couldn't be read</Problem>
+        {listed && !v.cloud && (reach.failed ? <Problem error={reach.failed} onRetry={() => reach.load()}>Who reaches {v.name} couldn't be read</Problem>
           : managing === null ? <Loading />
           : !managing && <div className="acts"><p className="note-meta">Your Parachute keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
@@ -348,7 +349,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         {!v.mine && (v.cloud || v.aiPage) && <Shared v={v} left={left} words={aiWords.words} setWords={aiWords.setWords} canSay={aiWords.canSay} say={aiWords.say} />}
         {/* a vault of the person's own: their line for their AI, as on one shared with them (T-476; nothing where the door keeps none) */}
         {v.mine && <ForAi v={v} words={aiWords.words} setWords={aiWords.setWords} canSay={aiWords.canSay} say={aiWords.say} />}
-        {people.failed && <Problem error={people.failed} onRetry={people.load}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
+        {people.failed && <Problem error={people.failed} onRetry={() => people.load()}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
         <List label="Apps and devices" rows={[
           { key: "self:app", icon: "home", title: "Parachute, on this device", meta: `${a.level === "write" ? "reads and changes" : "reads"} every type`,
             // the home stays writable: Parachute's own applets write there (docs/design/PARACHUTE-SOURCE.md)

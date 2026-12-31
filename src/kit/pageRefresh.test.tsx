@@ -164,6 +164,15 @@ describe("Page refresh affordances (button, R key, touch pull, menu hook, wake/o
       onLine.mockRestore();
       await act(async () => { window.dispatchEvent(new Event("online")); });
       expect(onReread).toHaveBeenCalledTimes(2);
+      // back online while hidden, a moment only: read when it is seen
+      now.mockReturnValue(t0);
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+      expect(onReread).toHaveBeenCalledTimes(2);
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(onReread).toHaveBeenCalledTimes(3);
       // (nobody asked: never the person's own refresh)
       expect(onRefresh).not.toHaveBeenCalled();
     } finally { now.mockRestore(); }

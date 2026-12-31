@@ -5,8 +5,9 @@
 // shell/vaultsDeps.ts), so what was changed or removed during the sleep is said too. A frame that watched again from
 // the start would be told only what is there now.
 
-/** Away this long, a socket may be dead (a glance at another tab keeps the one it has). As kit/screen.tsx. */
-export const AWAY_MS = 10_000;
+/** Away this long, a socket may be dead. As long as the client's own ping: made again sooner, every glance at another
+ *  app would read the vault's whole list of records again. (What a page shows is read again after 10 s: kit/screen.tsx.) */
+export const AWAY_MS = 30_000;
 
 /** `open` starts the live query and returns what ends it; so does this. */
 export function wakeful(open: () => () => void): () => void {

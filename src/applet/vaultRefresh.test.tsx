@@ -196,6 +196,26 @@ describe("Vault open note refresh (phone pull-to-refresh, desktop refresh, and u
     expect(box()?.value).toBe("Draft.");
   });
 
+  it("Edit tapped while the note is read again: a change made meanwhile is never written over", async () => {
+    render(<Vault />);
+    await screen.findByTestId("note-body");
+    const began = rec.updatedAt;
+    let land!: () => void;
+    const theirs = { ...rec, body: "Theirs, while asleep.", updatedAt: new Date(Date.now() + 5000).toISOString() };
+    getFn.mockImplementationOnce(() => new Promise((r) => { land = () => r({ ...theirs }); }));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(box()).not.toBeNull());
+    await act(async () => { land(); });
+    updateFn.mockRejectedValue(Object.assign(new Error("conflict"), { status: 409 }));
+    fireEvent.change(box()!, { target: { value: "Beans first. Mine." } });
+    await waitFor(() => expect(updateFn).toHaveBeenCalled(), { timeout: 3000 });
+    // (saved over the version the writing began with, so the hub refuses it)
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ body: "Beans first. Mine.", if_updated_at: began });
+    await waitFor(() => expect(screen.getByText(/It changed somewhere else while you wrote/)).toBeTruthy());
+    expect(box()?.value).toBe("Beans first. Mine.");
+  });
+
   it("unasked (back online), a note being read is read again", async () => {
     render(<Vault />);
     await screen.findByTestId("note-body");

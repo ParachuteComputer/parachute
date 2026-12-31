@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transpile } from "./code";
 import * as KitParts from "../kit/parts";
@@ -158,6 +158,23 @@ describe("Capture live watch and refresh", () => {
     expect(vaults.query.mock.calls.length).toBe(reads);
     act(() => { tell({ upsert: make({ path: "Ideas/Three", body: "Three" }) }); });
     await waitFor(() => expect(screen.getByRole("region", { name: "Ideas" }).textContent).toContain("Three"));
+  });
+
+  it("a read of one folder that lands after the mode was changed isn't shown under it", async () => {
+    make({ path: "Parachute/Settings/Capture", body: "", fields: { defaultMode: "inbox", modes: ["inbox | Inbox | Inbox/", "ideas | Ideas | Ideas/"] } });
+    make({ path: "Inbox/Loose", body: "Loose" });
+    make({ path: "Ideas/Mine", body: "Mine" });
+    render(<Capture />);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Captured" }).textContent).toContain("Loose"));
+    let land!: () => void;
+    vault.queryRecords.mockImplementationOnce(() => new Promise((r) => { land = () => r([...recs.values()].filter((x) => x.path.startsWith("Inbox/"))); }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Ideas/ }));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Ideas" }).textContent).toContain("Mine"));
+    await act(async () => { land(); });
+    expect(screen.getByRole("region", { name: "Ideas" }).textContent).toContain("Mine");
+    expect(screen.getByRole("region", { name: "Ideas" }).textContent).not.toContain("Loose");
   });
 
   it("refreshes Capture's list via the Page Refresh button and R key (ignoring R while typing in the composer)", async () => {

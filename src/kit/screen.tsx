@@ -104,9 +104,9 @@ function reportPageTitle() {
     kit()?.call?.("page", "title", { title: want })?.catch?.(() => { if (pageTitleSent === want) pageTitleSent = undefined; });
   });
 }
-/** Away this long, the page reads again when it is seen (a glance at another tab reads nothing). As vault/wakeful.ts. */
+/** Away this long, the page reads again when it is seen (a glance at another tab reads nothing). */
 const AWAY_MS = 10_000;
-/** Mounted Pages that accept refresh, in mount order (the innermost one takes `R` and shell menu Refresh). */
+/** Mounted Pages that accept refresh, in mount order: the last one mounted takes R, the menu's Refresh and the read on waking. */
 const refreshPages: number[] = [];
 let pageRefreshSent: boolean | undefined;
 let pageRefreshQueued = false;
@@ -240,7 +240,7 @@ export function Page({ title, kicker, aside, back, onRefresh, onReread, wide, st
       e.preventDefault();
       runRefreshRef.current(false);
     };
-    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null, waking = false;
+    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null, waking = false, cameBack = false;
     const wake = () => {
       if (waking || !isTop()) return;
       waking = true;
@@ -251,9 +251,9 @@ export function Page({ title, kicker, aside, back, onRefresh, onReread, wide, st
       const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
       hiddenAt = null;
       // (still offline: a read would only fail; `online` reads it)
-      if (away >= AWAY_MS && navigator.onLine !== false) wake();
+      if ((away >= AWAY_MS || cameBack) && navigator.onLine !== false) { cameBack = false; wake(); }
     };
-    const onOnline = () => { if (document.visibilityState !== "hidden") wake(); };
+    const onOnline = () => { if (document.visibilityState === "hidden") cameBack = true; else wake(); };
     const offMenu = kit()?.onPageRefresh?.(() => { if (isTop()) runRefreshRef.current(false); });
     // (on the window, after the applet's own keys on the document: an applet that uses R keeps it)
     window.addEventListener("keydown", onKey);
