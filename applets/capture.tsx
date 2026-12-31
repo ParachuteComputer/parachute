@@ -254,6 +254,26 @@ export default function Capture() {
   }, []);
   useEffect(() => { if (state.ready) void start(); }, [state.ready, listed, shownN, here]);
 
+  // what an AI or another device adds, changes or removes in the folder shown comes by itself (T-1720): one read for each
+  // burst of changes. Inbox/ is watched alone; a mode's own folder through the vault, which has no watch by folder
+  // (an app from before 11-29 has no watch: then the list is as it was read)
+  const now = useRef({ load, items });
+  now.current = { load, items };
+  useEffect(() => {
+    if (!state.ready) return;
+    let soon: ReturnType<typeof setTimeout> | null = null;
+    const changed = (e: { upsert?: Rec; remove?: string }) => {
+      const id = e.upsert?.id ?? e.remove;
+      const had = now.current.items?.find((r) => r.id === id);
+      if (e.upsert ? !had && !e.upsert.path?.startsWith(listed) : !had) return;
+      // (as it is shown already: the first word of a watch is what is there now)
+      if (had && e.upsert && had.path === e.upsert.path && had.updatedAt === e.upsert.updatedAt) return;
+      soon ??= setTimeout(() => { soon = null; void now.current.load().catch(() => {}); }, 250);
+    };
+    const stop = !here || listed === INBOX ? vault.watch?.(INBOX, changed) : vaults.watch?.(here, null, changed);
+    return () => { stop?.(); if (soon) clearTimeout(soon); };
+  }, [state.ready, here, listed]);
+
   const words = useTranscripts((items ?? []).map((r) => r.body), load);
 
   // when any queued capture finishes sending, refresh the captured list and recordings list
