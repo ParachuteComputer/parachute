@@ -199,9 +199,12 @@ export default function Capture() {
   const asked = useRef(0);
   const load = async () => {
     const n = ++asked.current;
-    const rows: Rec[] = !here || listed === INBOX
-      ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: shownN + 1 })
-      : (await vaults.query(here, { path: listed, limit: shownN + 1 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
+    let rows: Rec[];
+    try {
+      rows = !here || listed === INBOX
+        ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: shownN + 1 })
+        : (await vaults.query(here, { path: listed, limit: shownN + 1 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
+    } catch (e) { if (n !== asked.current) return; throw e; }
     if (n !== asked.current) return;
     setItems(rows);
     setFailed(null);
@@ -272,7 +275,7 @@ export default function Capture() {
       if (e.upsert ? !had && !e.upsert.path?.startsWith(listed) : !had) return;
       // (as it is shown already: the first word of a watch is what is there now)
       if (had && e.upsert && had.path === e.upsert.path && had.updatedAt === e.upsert.updatedAt) return;
-      soon ??= setTimeout(() => { soon = null; void now.current.load().catch(() => {}); }, 250);
+      soon ??= setTimeout(() => { soon = null; void now.current.load().catch((e: unknown) => { if (!now.current.items) setFailed(e); }); }, 250);
     };
     const stop = !here || listed === INBOX ? vault.watch?.(INBOX, changed) : vaults.watch?.(here, null, changed);
     return () => { stop?.(); if (soon) clearTimeout(soon); };

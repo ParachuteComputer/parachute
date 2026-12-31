@@ -1048,7 +1048,7 @@ function TypeScreen({ v, type, record, seed, open, follow, readAt }: { v: Held; 
   useEffect(() => { if (rows && whole) setSpec((s) => (s && s.count !== rows.length ? { ...s, count: rows.length } : s)); }, [rows, whole]);
   const noteRefresh = useRef<NoteRefresh | null>(null);
   return (
-    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt vlt-type-page" onRefresh={() => Promise.all([load(true), noteRefresh.current?.(true)])} onReread={() => Promise.all([read.current > PAGE ? null : load(true, true), noteRefresh.current?.(false)])}>
+    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt vlt-type-page" onRefresh={() => Promise.all([load(true), noteRefresh.current?.(true)])} onReread={() => Promise.all([read.current > PAGE ? null : load(true, rows !== null), noteRefresh.current?.(false)])}>
       {views.length > 0 && <Tabs label="Views" tabs={viewTabs} current={view.id ?? (view.name === "All" ? "All" : "")} onChange={(k) => setView(k === "All" ? PLAIN : views.find((w) => w.id === k) ?? PLAIN)} />}
       <div className="bar">
         <div className="grow"><Search label={`Search ${nameSaid}`} placeholder={`Search ${nameSaid}`} onSearch={setTerm} live={300} /></div>
@@ -1235,15 +1235,18 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
   const seq = useRef(0);
   // `keep`: the body and its revision stay as they are (the read after a change without a body, while words are written:
   // the hub's body now may hold a transcript's words, which the next save would write over)
-  const load = (keep = false, quiet = false) => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; const had = keep ? rRef.current : null;
+  // `behind`: read behind the person's back or as a refresh, so writing may have begun meanwhile (a save's own read isn't)
+  const missed = useRef(false);
+  const load = (keep = false, quiet = false, behind = false) => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; const had = keep ? rRef.current : null;
     return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
     // (writing began while it was read, over other words than these: the box keeps the version it began with, so its
-    // save says it changed somewhere else, and never writes over it)
-    if (!keep && rRef.current && editingRef.current !== null && (y.body ?? "") !== kept.current) return;
+    // save says it changed somewhere else, and never writes over it; it is read again once the writing ends)
+    if (behind && rRef.current && editingRef.current !== null && (y.body ?? "") !== kept.current) { missed.current = true; return; }
     const x = had ? { ...y, body: had.body, body_rev: had.body_rev } : y;
     shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current && /not_found/.test(said(e))) { if (!removing.current) goneNow(); } else if (shownRef.current) { if (!quiet) toast(`Couldn't read it again: ${said(e)}`, { error: true }); } else setFailed(e); }); };
   useEffect(() => { if (given !== null && (needsLoad.current || !shownRef.current)) { needsLoad.current = false; void load(); } }, [v.key, given]);
+  useEffect(() => { if (editing === null && missed.current) { missed.current = false; void load(); } }, [editing === null]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
   const hasTypedOrCustomFields = !!r && (
     r.types.some((t) => t.toLowerCase() !== "note")
@@ -1282,7 +1285,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
     if (e.remove === idRef.current) { if (!removing.current) goneNow(); return; }
     if (e.upsert?.id === idRef.current && editingRef.current === null) {
       if (e.upsert.updatedAt && e.upsert.updatedAt === rRef.current?.updatedAt) return;
-      void load();
+      void load(false, false, true);
     }
   }), [v.key]);
   const fmt = r ? structuredFormatOf(r) : null;
@@ -1705,7 +1708,7 @@ function RecordView({ v, id: given, seed, typeHint, open, notes, beside, side, o
     // (a new note's words: in the vault, or still here with why)
     if (!idRef.current) { if (asked) await saveWords(); return; }
     if (editingRef.current === null) {
-      await load(false, !asked);
+      await load(false, !asked, true);
       setAttTick((k) => k + 1);
       if (moreOpen) void readHistory();
       return;

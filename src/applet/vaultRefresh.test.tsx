@@ -216,6 +216,40 @@ describe("Vault open note refresh (phone pull-to-refresh, desktop refresh, and u
     expect(box()?.value).toBe("Beans first. Mine.");
   });
 
+  it("Edit tapped while it is read again, then closed with nothing written: what changed meanwhile shows", async () => {
+    rec = { ...BASE_NOTE, tags: ["publish"] };
+    render(<Vault />);
+    await screen.findByTestId("note-body");
+    let land!: () => void;
+    rec = { ...rec, body: "Theirs, while asleep.", updatedAt: new Date(Date.now() + 5000).toISOString() };
+    getFn.mockImplementationOnce(() => new Promise((r) => { land = () => r({ ...rec }); }));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(box()).not.toBeNull());
+    await act(async () => { land(); });
+    expect(box()?.value).toBe("Beans first.");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByTestId("note-body").textContent).toBe("Theirs, while asleep."));
+  });
+
+  it("a published note's Save refused once is over the version read since, the next time", async () => {
+    rec = { ...BASE_NOTE, tags: ["publish"] };
+    render(<Vault />);
+    await screen.findByTestId("note-body");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(box()).not.toBeNull());
+    fireEvent.change(box()!, { target: { value: "Mine." } });
+    const theirs = new Date(Date.now() + 5000).toISOString();
+    rec = { ...rec, body: "Theirs.", updatedAt: theirs };
+    updateFn.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(toasts.some((t) => /try once more/.test(t.text))).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(updateFn).toHaveBeenCalledTimes(2));
+    expect(updateFn.mock.calls[1][2]).toMatchObject({ body: "Mine.", if_updated_at: theirs });
+  });
+
   it("unasked (back online), a note being read is read again", async () => {
     render(<Vault />);
     await screen.findByTestId("note-body");
