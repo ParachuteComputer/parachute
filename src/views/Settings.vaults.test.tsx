@@ -6,7 +6,8 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings from "./Settings";
 import { saveVault, type VaultRecord } from "../vault/store";
-import { forgetWhoseCache, setWhose } from "../vault/whose";
+import { forgetWhoseCache, HOME_KEY, setWhose } from "../vault/whose";
+import { ownWrite, noteOwnWrite } from "../vault/writeAsk";
 import { hubFetchFor } from "../vault/client";
 import { forgetUnreadable } from "../vault/unreadable";
 import * as hubPage from "../vault/hubPage";
@@ -124,5 +125,20 @@ describe("Settings › Vaults: goTo rejection handling", () => {
     fireEvent.click(btn);
     expect((await screen.findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
     expect((btn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows the error and restores ownWrite when Read only fails in goTo", async () => {
+    const home = box("home");
+    const notes = box("notes");
+    setWhose(home, "mine");
+    setWhose(notes, "mine");
+    localStorage.setItem(HOME_KEY, home.key);
+    noteOwnWrite(notes);
+    vi.spyOn(signInFlow, "askVault").mockResolvedValueOnce(`${ISSUER}/oauth/authorize`);
+    vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+    vaultsPage();
+    fireEvent.click(within(rowOf("notes")).getByRole("button", { name: "Read only: notes" }));
+    expect((await within(rowOf("notes")).findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
+    expect(ownWrite(notes)).toBe(true);
   });
 });

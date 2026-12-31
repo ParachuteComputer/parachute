@@ -952,7 +952,7 @@ describe("a personal door reached by its public name (T-1137)", () => {
     // first sign-in succeeds
     await startSignIn(ISSUER, "mine", true);
     await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
-    expect(kept[`${ISSUER} home`]).toEqual({ accessToken: "old-acc", refreshToken: "old-ref" });
+    expect(kept[`${ISSUER} home`]).toMatchObject({ accessToken: "old-acc", refreshToken: "old-ref", issuedAt: expect.any(Number) });
 
     // second sign-in times out, then its late put lands
     await startSignIn(ISSUER, "mine", true);
@@ -966,7 +966,7 @@ describe("a personal door reached by its public name (T-1137)", () => {
       await check;
       expect(revoked).toEqual([]);
       releaseLate();
-      await vi.waitFor(() => expect(kept[`${ISSUER} home`]).toEqual({ accessToken: "old-acc", refreshToken: "old-ref" }));
+      await vi.waitFor(() => expect(kept[`${ISSUER} home`]).toMatchObject({ accessToken: "old-acc", refreshToken: "old-ref", issuedAt: expect.any(Number) }));
       await vi.waitFor(() => expect(revoked.sort()).toEqual(["new-acc", "new-ref"]));
       await tokensKept();
     } finally { vi.useRealTimers(); }

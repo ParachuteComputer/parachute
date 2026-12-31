@@ -45,7 +45,7 @@ import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscr
 import BundleChoice from "./BundleChoice";
 import AccountSettings from "./AccountSettings";
 import BundleSections from "./BundleSections";
-import { appletsNeedingWrite, forgetOwnWrite, giveBack, heldLevel, ownWrite } from "../vault/reach";
+import { appletsNeedingWrite, forgetOwnWrite, giveBack, heldLevel, noteOwnWrite, ownWrite } from "../vault/reach";
 import { reachCount, reachLine, why } from "./reachWords";
 import { useReachers } from "./useVaultPick";
 import { anchorNow, forgetOwnKey, ownKey } from "../applet/approvalStore";
@@ -137,7 +137,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
           {txLabel && <p className="small quiet">Transcription: {txLabel}{txReadiness?.hint ? `. ${txReadiness.hint}` : ""}</p>}
           <WhoseLine v={v} />
           <div className="vault-acts">
-            {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
+            {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { setSaid(""); const hadOwn = ownWrite(v); forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults").catch((e: unknown) => { if (hadOwn) noteOwnWrite(v); setSaid(e instanceof Error ? e.message : "Your Parachute didn't answer."); }); }}>Read only</button>}
             <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => { setSaid(""); void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u)).catch((e: unknown) => setSaid(e instanceof Error ? e.message : "Your Parachute didn't answer.")); }}>Sign in again</button>
             <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
             {/* last: its line goes under the buttons */}

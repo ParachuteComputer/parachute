@@ -5,8 +5,9 @@
 // In the app on a device the tokens aren't in that storage: they are in the device's key store (src-tauri/src/
 // vault_tokens.rs), read once at the start before the app is drawn (openTokens, shell/OpenSignIns.tsx) and held in memory
 // here, so `listVaults` stays a plain read. A browser has no key store: there each record keeps its tokens, as before.
-//   moving     a legacy record that still holds its tokens (from an earlier version) keeps them in this storage until
-//              the key store confirms it has taken them (never on a failure or timeout); only then are they dropped
+//   precedence every token write stamps an `issuedAt` (ms since the epoch). On open, the newest pair wins, whether on
+//              disk or in the key store; with no stamp (legacy 8dd69be9 records), disk wins over the key store. A disk
+//              copy is stripped only after the key store reads back that exact pair (or a strictly newer stamped one).
 //   no store   a key store that refuses, or doesn't answer (a Linux desktop with no keyring, or one that locked), never
 //              falls back to plaintext storage: a new sign-in fails visibly (saveVaultKept), and a renewal stays in
 //              memory only until a later write succeeds (goTo and update installs retry first and stop if still unsaved).
@@ -38,6 +39,8 @@ export type VaultRecord = {
   clientId: string;
   accessToken: string;
   refreshToken?: string;
+  /** ms since the epoch when these tokens were written */
+  issuedAt?: number;
   /** ms since the epoch */
   expiresAt?: number;
   scope: string;
@@ -50,7 +53,7 @@ export type VaultRecord = {
   /** a personal door's public name (its `PUBLIC_DOMAIN`) when both names listed each other at the sign-in (parachute.ts
    *  describe): no applet reaches it as a service (services/hubs.ts). The record stays keyed and named by `issuer`. */
   publicOrigin?: string;
-  /** the device's key store holds tokens for this record (maybe older ones, when the record has its own too) */
+  /** the device's key store holds tokens for this record (possibly older or newer than a legacy disk copy until reconciled) */
   inKeyStore?: boolean;
 };
 
@@ -88,7 +91,7 @@ function normalizeRecord(r: unknown): VaultRecord | null {
 
 // ── The tokens in the device's key store (the app on a device only) ──
 
-type Tokens = Pick<VaultRecord, "accessToken" | "refreshToken">;
+type Tokens = Pick<VaultRecord, "accessToken" | "refreshToken"> & { issuedAt?: number };
 const onDevice = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** One sign-in's name in the key store: never the record's `key`, which another hub's vault may have after a sign-out. */
 const slotOf = (r: Pick<VaultRecord, "issuer" | "vault">) => `${originOf(r.issuer)} ${r.vault}`;
@@ -117,11 +120,22 @@ export class KeyStoreRefusedError extends Error {
   }
 }
 
+const isStamp = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+const stampOf = (t: Pick<Tokens, "issuedAt"> | undefined): number => (t && isStamp(t.issuedAt) ? t.issuedAt : 0);
+/** One precedence rule: newer `issuedAt` wins; unstamped (0) ties go to disk, matching 8dd69be9. */
+const diskWins = (disk: Tokens, kept: Tokens) => stampOf(disk) >= stampOf(kept);
 const sameTokens = (a: Tokens, b: Tokens) => a.accessToken === b.accessToken && a.refreshToken === b.refreshToken;
+const tokensOf = (r: Pick<VaultRecord, "accessToken" | "refreshToken" | "issuedAt">): Tokens => ({
+  accessToken: r.accessToken,
+  ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}),
+  ...(isStamp(r.issuedAt) ? { issuedAt: r.issuedAt } : {}),
+});
+const nextStamp = (prev = 0, given?: number) => Math.max(Date.now(), prev + 1, isStamp(given) ? given : 0);
+const stamped = (t: Tokens, prev = 0): Tokens => (isStamp(t.issuedAt) ? t : { ...t, issuedAt: nextStamp(prev) });
 
 /** The newest tokens of each record held in memory on a device. */
 const held = new Map<string, Tokens>();
-/** Legacy records loaded from an earlier version's storage, with the exact tokens already on disk until the key store confirms it took them. */
+/** Legacy/unmigrated disk tokens preserved intact until the key store confirms that exact pair (or a newer stamped one). */
 const legacy = new Map<string, Tokens>();
 /** Tokens on their way to the key store (or waiting for a later write to retry after a failure). */
 const unsaved = new Map<string, Tokens>();
@@ -129,7 +143,7 @@ const unsaved = new Map<string, Tokens>();
 const maybeInKeyStore = new Set<string>();
 /** Timed-out `saveVaultKept` puts whose native write or compensation hasn't finished yet. */
 const inFlightLate = new Set<symbol>();
-/** Slots where a late drop failed and must be retried on the next flush. */
+/** Slots where a drop failed and must be retried on the next flush. */
 const pendingDrops = new Set<string>();
 /** Revocation callbacks waiting until a slot is confirmed overwritten or removed from the key store. */
 const pendingRevokes = new Map<string, Array<() => void>>();
@@ -149,11 +163,45 @@ const leaving = new Set<string>();
 /** The key store's writes, one after another. */
 let writing: Promise<void> = Promise.resolve();
 
+const stripIfCovered = (slot: string, confirmed: Tokens) => {
+  const old = legacy.get(slot);
+  if (old && (sameTokens(old, confirmed) || !diskWins(old, confirmed))) legacy.delete(slot);
+};
+const prevStampOf = (slot: string, r?: Pick<VaultRecord, "issuedAt">) =>
+  Math.max(stampOf(r), stampOf(held.get(slot)), stampOf(legacy.get(slot)));
+const clearInKeyStore = (slot: string) => {
+  const cur = listVaults().find((r) => slotOf(r) === slot);
+  if (cur && !leaving.has(slot) && !held.get(slot) && cur.inKeyStore) {
+    persist(listVaults().map((r) => {
+      if (slotOf(r) !== slot) return r;
+      const { inKeyStore: _i, ...rest } = r;
+      return rest;
+    }));
+  }
+};
+async function dropSlot(slot: string, onNotKept?: () => void): Promise<void> {
+  await inTime(native("vault_tokens_drop", { slot })).then(
+    () => {
+      pendingDrops.delete(slot);
+      maybeInKeyStore.delete(slot);
+      clearInKeyStore(slot);
+      onNotKept?.();
+      fireRevokes(slot);
+    },
+    (e: unknown) => {
+      maybeInKeyStore.add(slot);
+      pendingDrops.add(slot);
+      queueRevoke(slot, onNotKept);
+      console.warn("couldn't remove a late sign-in from the key store", e);
+    },
+  );
+}
+
 /** A record as this storage keeps it. On a device, new or renewed tokens are never written to localStorage;
- *  pre-existing legacy tokens stay intact until the key store confirms it has taken that slot. */
+ *  pre-existing disk tokens stay intact until the key store confirms that exact pair (or a newer stamped one). */
 function stored(r: VaultRecord): Partial<VaultRecord> {
   if (!onDevice()) return r;
-  const { accessToken: _a, refreshToken: _r, ...rest } = r;
+  const { accessToken: _a, refreshToken: _r, issuedAt: _i, ...rest } = r;
   const old = legacy.get(slotOf(r));
   return old ? { ...rest, ...old } : rest;
 }
@@ -162,7 +210,7 @@ function stored(r: VaultRecord): Partial<VaultRecord> {
 function keep(...recs: VaultRecord[]) {
   if (!onDevice()) return;
   for (const r of recs) {
-    const slot = slotOf(r), t: Tokens = { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) };
+    const slot = slotOf(r), t = stamped(tokensOf(r), Math.max(stampOf(held.get(slot)), stampOf(legacy.get(slot))));
     held.set(slot, t);
     if (leaving.has(slot)) continue;
     unsaved.set(slot, t);
@@ -178,14 +226,8 @@ function reconcileLateFlush(batch: Map<string, Tokens>) {
     for (const [slot, t] of batch) {
       const cur = listVaults().find((r) => slotOf(r) === slot);
       const want = held.get(slot);
-      if (!cur || leaving.has(slot)) {
-        await inTime(native("vault_tokens_drop", { slot })).then(
-          () => { pendingDrops.delete(slot); maybeInKeyStore.delete(slot); fireRevokes(slot); },
-          (e: unknown) => { maybeInKeyStore.add(slot); console.warn("couldn't remove a late sign-in from the key store", e); },
-        );
-        continue;
-      }
-      legacy.delete(slot);
+      if (!cur || leaving.has(slot)) { await dropSlot(slot); continue; }
+      stripIfCovered(slot, t);
       maybeInKeyStore.delete(slot);
       pendingDrops.delete(slot);
       confirmed.push(slot);
@@ -206,35 +248,13 @@ function reconcileLateFlush(batch: Map<string, Tokens>) {
 }
 
 /** Reconcile a timed-out `saveVaultKept` whose native `vault_tokens_put` later succeeded: restore the held
- *  tokens (or drop the slot for a new vault or a record without tokens in memory), and only revoke once removed. */
+ *  tokens (or drop the slot for a new vault or a record without tokens in memory), and only revoke once settled. */
 function reconcileLate(slot: string, t: Tokens, onNotKept?: () => void, lateToken?: symbol) {
   writing = writing.then(async () => {
     try {
       const cur = listVaults().find((r) => slotOf(r) === slot);
       const want = held.get(slot);
-      if (!cur || leaving.has(slot) || !want) {
-        await inTime(native("vault_tokens_drop", { slot })).then(
-          () => {
-            pendingDrops.delete(slot);
-            maybeInKeyStore.delete(slot);
-            if (cur && !leaving.has(slot) && !want && cur.inKeyStore) {
-              persist(listVaults().map((r) => {
-                if (slotOf(r) !== slot) return r;
-                const { inKeyStore: _i, ...rest } = r;
-                return rest;
-              }));
-            }
-            onNotKept?.();
-          },
-          (e: unknown) => {
-            maybeInKeyStore.add(slot);
-            pendingDrops.add(slot);
-            queueRevoke(slot, onNotKept);
-            console.warn("couldn't remove a late sign-in from the key store", e);
-          },
-        );
-        return;
-      }
+      if (!cur || leaving.has(slot) || !want) { await dropSlot(slot, onNotKept); return; }
       if (sameTokens(want, t)) return;
       const ok = await inTime(native("vault_tokens_put", { tokens: { [slot]: want } })).then(
         () => true,
@@ -247,7 +267,7 @@ function reconcileLate(slot: string, t: Tokens, onNotKept?: () => void, lateToke
       );
       if (ok) {
         if (unsaved.get(slot) === want) unsaved.delete(slot);
-        legacy.delete(slot);
+        stripIfCovered(slot, want);
         maybeInKeyStore.delete(slot);
         pendingDrops.delete(slot);
         persist(listVaults().map((r) => (slotOf(r) === slot ? { ...r, inKeyStore: true } : r)));
@@ -274,11 +294,7 @@ async function flush() {
         resolve(false);
       }, WRITE_MS);
       raw.then(
-        () => {
-          clearTimeout(timer);
-          if (timedOut) reconcileLateFlush(batch);
-          else resolve(true);
-        },
+        () => { clearTimeout(timer); if (timedOut) reconcileLateFlush(batch); else resolve(true); },
         (e: unknown) => {
           clearTimeout(timer);
           if (!timedOut) {
@@ -289,13 +305,12 @@ async function flush() {
       );
     });
     const list = listVaults();
-    // On failure or timeout, retain tokens in memory only, keep legacy records intact, and requeue for the next write.
-    // (a renewal that came meanwhile is the next write's: it stays in memory and unsaved until then)
+    // On failure or timeout, retain tokens in memory only, keep disk copies intact, and requeue for the next write.
     for (const [slot, t] of batch) {
       if (!ok) {
         if (held.get(slot) === t && !leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, t);
       } else {
-        legacy.delete(slot);
+        stripIfCovered(slot, t);
         maybeInKeyStore.delete(slot);
         pendingDrops.delete(slot);
       }
@@ -305,111 +320,62 @@ async function flush() {
       for (const slot of batch.keys()) fireRevokes(slot);
     }
   }
-  if (!pendingDrops.size) return;
   for (const slot of [...pendingDrops]) {
     const cur = listVaults().find((r) => slotOf(r) === slot);
-    const want = held.get(slot);
-    if (cur && want && !leaving.has(slot)) {
-      if (!unsaved.has(slot) && !maybeInKeyStore.has(slot)) {
-        pendingDrops.delete(slot);
-        fireRevokes(slot);
-      }
+    if (cur && held.get(slot) && !leaving.has(slot)) {
+      if (!unsaved.has(slot) && !maybeInKeyStore.has(slot)) { pendingDrops.delete(slot); fireRevokes(slot); }
       continue;
     }
-    await inTime(native("vault_tokens_drop", { slot })).then(
-      () => {
-        pendingDrops.delete(slot);
-        maybeInKeyStore.delete(slot);
-        if (cur && !leaving.has(slot) && !want && cur.inKeyStore) {
-          persist(listVaults().map((r) => {
-            if (slotOf(r) !== slot) return r;
-            const { inKeyStore: _i, ...rest } = r;
-            return rest;
-          }));
-        }
-        fireRevokes(slot);
-      },
-      (e: unknown) => {
-        maybeInKeyStore.add(slot);
-        console.warn("couldn't remove a late sign-in from the key store", e);
-      },
-    );
+    await dropSlot(slot);
   }
 }
 
-/** Are there sign-ins whose tokens only the key store has? */
-export const tokensToRead = () => onDevice() && listVaults().some((r) => !r.accessToken);
+/** Are there sign-ins that must be read from or reconciled with the key store before the app starts? */
+export const tokensToRead = () => onDevice() && listVaults().some((r) => !r.accessToken || legacy.has(slotOf(r)));
 
-/** At the start, before anything asks a vault: the sign-ins' tokens from the key store. Rejects when it can't be read
- *  (nothing is changed: ask again). What an earlier version left in this storage moves there behind it. */
+/** At the start, before anything asks a vault: reconcile disk copies with the key store using one rule (`diskWins`).
+ *  Rejects when a record depends on the key store (`!accessToken` or `inKeyStore`) and it can't be read. */
 export async function openTokens(): Promise<void> {
-  if (!onDevice()) return;
-  const legacyRecs = () => listVaults().filter((r) => legacy.has(slotOf(r)) && !leaving.has(slotOf(r)));
-  if (tokensToRead()) {
-    const kept = await native<Record<string, Tokens> | null>("vault_tokens_get");
-    const list = listVaults().map((r) => {
-      const slot = slotOf(r);
-      const t = leaving.has(slot) ? undefined : kept?.[slot];
-      if (!t) return r;
-      const old = legacy.get(slot);
-      const mem = held.get(slot);
-      if (!old || !mem || sameTokens(mem, old)) held.set(slot, t);
-      if (old && unsaved.get(slot) && sameTokens(unsaved.get(slot)!, old)) unsaved.delete(slot);
-      legacy.delete(slot);
-      const { refreshToken: _r, ...rest } = r;
-      return { ...rest, ...held.get(slot), inKeyStore: true };
-    });
-    write(list);
-    keep(...legacyRecs());
+  if (!onDevice() || !tokensToRead()) return;
+  const mustRead = listVaults().some((r) => !r.accessToken || r.inKeyStore);
+  let kept: Record<string, Tokens> | null;
+  try {
+    kept = await native<Record<string, Tokens> | null>("vault_tokens_get");
+  } catch (e: unknown) {
+    if (mustRead) throw e;
+    console.warn("couldn't check the key store before moving older sign-ins", e);
     return;
   }
-  if (!legacyRecs().length) return;
-  // Check the key store before migrating legacy tokens so stale disk tokens never overwrite newer ones written on exit.
-  writing = writing.then(async () => {
-    let kept: Record<string, Tokens> | null;
-    try {
-      kept = await inTime(native<Record<string, Tokens> | null>("vault_tokens_get"));
-    } catch (e: unknown) {
-      console.warn("couldn't check the key store before moving older sign-ins", e);
-      return;
+  const toPut: Array<{ slot: string; tokens: Tokens }> = [];
+  let changed = false;
+  const next = listVaults().map((r) => {
+    const slot = slotOf(r);
+    if (leaving.has(slot)) return r;
+    const disk = legacy.get(slot);
+    const k = kept?.[slot];
+    if (!disk && !k) return r;
+    const mem = held.get(slot);
+    const memMoved = !!mem && (unsaved.has(slot) || stampOf(mem) > stampOf(k)) && (!disk || !sameTokens(mem, disk));
+    if (disk && (!k || (!sameTokens(disk, k) && diskWins(disk, k)))) {
+      if (!memMoved && !unsaved.has(slot)) toPut.push({ slot, tokens: stamped(disk, stampOf(k)) });
+      return r;
     }
-    const adopted: string[] = [];
-    const migrate: VaultRecord[] = [];
-    for (const r of legacyRecs()) {
-      const slot = slotOf(r);
-      const old = legacy.get(slot);
-      const t = kept?.[slot];
-      if (t) {
-        const mem = held.get(slot);
-        if (!mem || (old && sameTokens(mem, old))) held.set(slot, t);
-        if (old && unsaved.get(slot) && sameTokens(unsaved.get(slot)!, old)) unsaved.delete(slot);
-        legacy.delete(slot);
-        adopted.push(slot);
-      } else if (old && !unsaved.has(slot)) {
-        const mem = held.get(slot);
-        if (!mem || sameTokens(mem, old)) migrate.push(r);
-      }
-    }
-    if (adopted.length) {
-      const set = new Set(adopted);
-      write(listVaults().map((r) => {
-        const slot = slotOf(r);
-        if (!set.has(slot)) return r;
-        const { refreshToken: _r, ...rest } = r;
-        return { ...rest, ...held.get(slot), inKeyStore: true };
-      }));
-    }
-    if (migrate.length) {
-      for (const r of migrate) {
-        const slot = slotOf(r), t: Tokens = { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) };
-        if (!leaving.has(slot)) unsaved.set(slot, t);
-      }
-      await flush();
-    }
+    // Disk is absent, key store matches disk exactly, or key store holds a strictly newer stamped pair.
+    if (disk) stripIfCovered(slot, k!);
+    if (!memMoved) held.set(slot, k!);
+    if (disk && unsaved.get(slot) && sameTokens(unsaved.get(slot)!, disk)) unsaved.delete(slot);
+    changed = true;
+    const { refreshToken: _r, issuedAt: _i, ...rest } = r;
+    return { ...rest, ...held.get(slot), inKeyStore: true };
   });
+  if (changed) write(next);
+  if (toPut.length) {
+    for (const { slot, tokens } of toPut) if (!leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, tokens);
+    if (unsaved.size) writing = writing.then(flush);
+  }
 }
 
-/** True when unsaved tokens exist only in memory (not confirmed in the key store, and not matching a preserved legacy record). */
+/** True when unsaved tokens exist only in memory (not confirmed in the key store, and not matching a preserved disk copy). */
 const hasMemoryOnlyTokens = () =>
   [...unsaved].some(([slot, t]) => {
     const old = legacy.get(slot);
@@ -455,6 +421,7 @@ registerVaultForgetter("sign-in-tokens", (scope) => {
   const gone = writing.then(() => inTime(native("vault_tokens_drop", { slot }))).then(
     () => { pendingDrops.delete(slot); maybeInKeyStore.delete(slot); fireRevokes(slot); },
     () => {
+      if (pendingRevokes.has(slot)) { maybeInKeyStore.add(slot); pendingDrops.add(slot); }
       // a key store that never took this sign-in has nothing of it to leave behind
       const r = listVaults().find((x) => slotOf(x) === slot);
       if (!r || r.inKeyStore || maybeInKeyStore.has(slot)) throw new Error("The sign-in couldn't be removed from this device's key store.");
@@ -473,13 +440,14 @@ export function listVaults(s: StorageLike | null = storage()): VaultRecord[] {
   if (onDevice()) list = list.map((r) => {
     const slot = slotOf(r);
     if (!r.accessToken) return { ...r, accessToken: "", ...held.get(slot) };
-    legacy.set(slot, { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) });
+    const disk = tokensOf(r);
+    legacy.set(slot, disk);
     const mem = held.get(slot);
     if (mem) {
-      const { refreshToken: _r, ...rest } = r;
+      const { refreshToken: _r, issuedAt: _i, ...rest } = r;
       return { ...rest, ...mem };
     }
-    held.set(slot, { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) });
+    held.set(slot, disk);
     return r;
   });
   cache = { raw, list };
@@ -511,8 +479,10 @@ export function keyFor(list: readonly VaultRecord[], issuer: string, vault: stri
 export function saveVault(rec: Omit<VaultRecord, "key">): VaultRecord {
   const list = listVaults();
   const key = keyFor(list, rec.issuer, rec.vault);
-  const next: VaultRecord = { ...rec, key, ...(list.find((r) => r.key === key)?.inKeyStore ? { inKeyStore: true } : {}) };
-  leaving.delete(slotOf(next));
+  const prev = list.find((r) => r.key === key);
+  const slot = slotOf(rec);
+  const next: VaultRecord = { ...rec, key, issuedAt: nextStamp(prevStampOf(slot, prev), rec.issuedAt), ...(prev?.inKeyStore ? { inKeyStore: true } : {}) };
+  leaving.delete(slot);
   keep(next);
   write([...list.filter((r) => r.key !== key), next]);
   return next;
@@ -527,8 +497,8 @@ export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?:
     return saveVault(rec);
   }
   const slot = slotOf(rec);
-  const t: Tokens = { accessToken: rec.accessToken, ...(rec.refreshToken ? { refreshToken: rec.refreshToken } : {}) };
   const attempt = writing.then(async () => {
+    const t: Tokens = { ...tokensOf(rec), issuedAt: nextStamp(prevStampOf(slot), rec.issuedAt) };
     let timedOut = false;
     const raw = native("vault_tokens_put", { tokens: { [slot]: t } });
     const lateToken = Symbol();
@@ -543,12 +513,7 @@ export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?:
     });
     void raw.then(
       () => { if (timedOut) reconcileLate(slot, t, onNotKept, lateToken); },
-      () => {
-        if (timedOut) {
-          inFlightLate.delete(lateToken);
-          onNotKept?.();
-        }
-      },
+      () => { if (timedOut) { inFlightLate.delete(lateToken); onNotKept?.(); } },
     );
     try {
       await Promise.race([raw, late]);
@@ -560,10 +525,10 @@ export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?:
     beforeWrite?.();
     const list = listVaults();
     const key = keyFor(list, rec.issuer, rec.vault);
-    const next: VaultRecord = { ...rec, key, inKeyStore: true };
+    const next: VaultRecord = { ...rec, key, issuedAt: t.issuedAt, inKeyStore: true };
     leaving.delete(slot);
     unsaved.delete(slot);
-    legacy.delete(slot);
+    stripIfCovered(slot, t);
     maybeInKeyStore.delete(slot);
     pendingDrops.delete(slot);
     held.set(slot, t);
@@ -576,7 +541,11 @@ export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?:
 }
 
 export function updateVault(key: string, patch: Partial<VaultRecord>) {
-  const list = listVaults().map((r) => (r.key === key ? { ...r, ...patch, key } : r));
+  const list = listVaults().map((r) => {
+    if (r.key !== key) return r;
+    if (!patch.accessToken) return { ...r, ...patch, key };
+    return { ...r, ...patch, key, issuedAt: nextStamp(prevStampOf(slotOf(r), r), patch.issuedAt) };
+  });
   if (patch.accessToken) keep(...list.filter((r) => r.key === key));
   write(list);
 }

@@ -1605,7 +1605,7 @@ export default function AppletScreen() {
       stoppedHere.add(`${rec.key} ${entry.noteId}`);
       void approvedReleases().drop(rec, entry.noteId);
       grants.revoke(subject); forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); if (approvalAt) setDevicePick(dOf(approvalAt), null); setSigned(null); setStarted(false); setHubError(said); bump(); setRecheck((n) => n + 1);
-      void giveBack(rec.key, `${location.pathname}${location.search}`);
+      void giveBack(rec.key, `${location.pathname}${location.search}`).catch((e: unknown) => setHubError([said, e instanceof Error ? e.message : "Your Parachute didn't answer."].filter(Boolean).join(" ")));
     })();
   };
   if (!approvalsRead) return shell(<p className="quiet" role="status">Opening…</p>);
