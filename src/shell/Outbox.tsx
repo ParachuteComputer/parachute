@@ -175,7 +175,7 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
   const [confirm, setConfirm] = useState(false);
   const [said, setSaid] = useState("");
   const rec = findVault(item.vault.key);
-  const signIn = () => { if (rec) void askVault(rec, "write", "open", "/").then((u) => goTo(u), () => setSaid("Your Parachute didn't answer.")); };
+  const signIn = () => { if (rec) void askVault(rec, "write", "open", "/").then((u) => goTo(u)).catch((e: unknown) => setSaid(e instanceof Error ? e.message : "Your Parachute didn't answer.")); };
   const asFile = async () => { const f = fileOf(item); try { setSaid(`Saved as ${await saveFileOut(f.name, f.bytes, f.type)}.`); } catch (e) { setSaid(e instanceof Error ? e.message : "It couldn't be saved."); } };
   return (
     <li>

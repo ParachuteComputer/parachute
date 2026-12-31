@@ -22,11 +22,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the admin held for managing a vault", () => {
-  it("is the asking applet's alone", () => {
+  it("is the asking applet's alone and never stored in sessionStorage or localStorage", () => {
     holdManage(pending, { access_token: "a1", refresh_token: "r1", expires_in: 900 } as never, "recipes");
     expect(manageHeld(rec, "home:vault")?.access).toBe("a1");
     expect(manageHeld(rec, "home:other-applet")).toBeNull();
     expect(manageHeld({ ...rec, vault: "letters" }, "home:vault")).toBeNull();
+    expect(sessionStorage.getItem("parachute.manage")).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+    expect(localStorage.length).toBe(0);
+    endAllManage();
   });
   it("runs out a minute before the hub's end, and is ended at the hub then", () => {
     const now = Date.now();
@@ -59,6 +63,21 @@ describe("the admin held for managing a vault", () => {
     await expect(listReach(rec, "home:vault")).rejects.toBeInstanceOf(ManageEndedError);
     expect(manageHeld(rec, "home:vault")).toBeNull();
     await expect(listReach(rec, "home:vault")).rejects.toBeInstanceOf(ManageEndedError);
+  });
+  it("loads cleanly when accessing sessionStorage throws SecurityError", async () => {
+    const desc = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    vi.resetModules();
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() { throw new DOMException("Access denied", "SecurityError"); },
+    });
+    try {
+      const mod = await import("./manage");
+      expect(mod.manageHeld(rec, "home:vault")).toBeNull();
+    } finally {
+      if (desc) Object.defineProperty(globalThis, "sessionStorage", desc);
+      vi.resetModules();
+    }
   });
 });
 

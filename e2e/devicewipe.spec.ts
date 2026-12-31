@@ -156,7 +156,6 @@ test("signing out leaves zero vault or hub entries in localStorage, sessionStora
     localStorage.setItem("parachute.pagemark.suspect.v1", JSON.stringify([`${vault}|${appletId}`]));
     localStorage.setItem("parachute.pickline.hidden.v1", JSON.stringify([`${origin}|${vault}|${appletId}`]));
     localStorage.setItem("parachute.push.hubs.v1", JSON.stringify([{ origin, id: "dev1", endpoint: "https://ntfy.sh/x", hash: "h", at: 1 }]));
-    sessionStorage.setItem("parachute.manage", JSON.stringify([{ issuer: origin, vault, applet: appletId, clientId: "c", access: "a", until: Date.now() + 60_000 }]));
   }, { origin: hub.origin, host, vault: VAULT, appletId: applet.id });
 
   // Sanity check: before sign-out, storage contains plenty of references

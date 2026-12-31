@@ -153,7 +153,7 @@ export default function AcceptInvite() {
       // in: now the usual sign-in to their Parachute, as someone else's, with the key when this device has one,
       // targeting the invited vault directly so multi-vault hubs open it instead of whichever vault sorts first
       const next = await startSignIn(invite.hub, "theirs", !!key, targetVault);
-      if ("pick" in next) { window.location.assign(`/add?hub=${encodeURIComponent(invite.hub)}`); return; }
+      if ("pick" in next) { await goTo(`/add?hub=${encodeURIComponent(invite.hub)}`); return; }
       await goTo(next.go);
     } catch (x) {
       setBusy(false);

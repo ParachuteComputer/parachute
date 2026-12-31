@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NotifySettings, { SenderTests, testLine } from "./NotifySettings";
 import { hubSender, keepHubs } from "../services/senders";
 import { _resetWebPushStateForTests, bytesToBase64Url, vapidKeyToBytes } from "../services/webPush";
-import { saveVault } from "../vault/store";
+import { _restartTokensForTest, saveVault } from "../vault/store";
 
 const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
 let answers: Record<string, (args?: Record<string, unknown>) => unknown> = {};
@@ -23,6 +23,7 @@ const status = (detail: string) => ({ available: true, distributors: [{ id: "io.
 beforeEach(() => {
   calls.length = 0;
   localStorage.clear();
+  _restartTokensForTest();
   (window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ = {};
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__; });
@@ -304,8 +305,8 @@ describe("Browser & Home Screen Web Push (T-668 3.2)", () => {
   });
 
   it("turns on web push, sends test, updates detail, and turns off cleanly", async () => {
-    mineVault();
     const { seen } = stubBrowserPush({ permission: "default", requestResult: "granted" });
+    mineVault();
     render(<NotifySettings />);
 
     const turnOn = await screen.findByRole("button", { name: "Turn on notifications on this device" });
@@ -331,8 +332,8 @@ describe("Browser & Home Screen Web Push (T-668 3.2)", () => {
   });
 
   it("shows a calm error when the hub does not support web push yet", async () => {
-    mineVault();
     stubBrowserPush({ permission: "default", requestResult: "granted", pushKeyStatus: 404 });
+    mineVault();
     render(<NotifySettings />);
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Turn on notifications on this device" })); });
     await screen.findByRole("alert");

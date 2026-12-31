@@ -6,11 +6,11 @@
 //
 // The app holds no admin anywhere (docs/design/SCOPES.md): managing asks the hub for this vault's admin, once, when the
 // person asks to (`askManage`, the hub's own page or the key door), and holds it only while they are managing, for the
-// applet that asked and no other. It is never the vault's own token: it lives in this tab's session storage, is never
-// refreshed, and is ended at the hub (its access token and its refresh token) when the applet leaves Sharing, when the
-// shell leaves or hides that applet (AppletScreen), when the page goes (`pagehide`: a reload, the tab closed), or when it
-// runs out (the hub's access tokens last 15 minutes; an Android app sent to the background usually fires no `pagehide`,
-// so there that limit is what ends it).
+// applet that asked and no other. It is never the vault's own token: it lives in this page's memory only, is never
+// stored in Web Storage, is never refreshed, and is ended at the hub (its access token and its refresh token) when the
+// applet leaves Sharing, when the shell leaves or hides that applet (AppletScreen), when the page goes (`pagehide`: a
+// reload, the tab closed), or when it runs out (the hub's access tokens last 15 minutes; an Android app sent to the
+// background usually fires no `pagehide`, so there that limit is what ends it).
 import type { TokenResponse } from "@openparachute/surface-client";
 import type { Pending } from "./oauth";
 import { onOrigin } from "./oauth";
@@ -20,17 +20,17 @@ import { titleOf } from "./notes";
 import { rulesTypeOf, shapeSure } from "./shape";
 import { registerVaultForgetter } from "./forget";
 
-const KEY = "parachute.manage";
-
 export type Held = { issuer: string; vault: string; applet: string; clientId: string; access: string; refresh?: string; revocationEndpoint?: string; until: number };
 type Where = Pick<VaultRecord, "issuer" | "vault">;
 
-const all = (): Held[] => {
-  try { const v = JSON.parse(sessionStorage.getItem(KEY) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
-};
-const save = (list: Held[]) => {
-  try { if (list.length) sessionStorage.setItem(KEY, JSON.stringify(list)); else sessionStorage.removeItem(KEY); } catch { /* storage off: nothing held */ }
-};
+// Temporary managing tokens live strictly in module memory (never sessionStorage or localStorage).
+let held: Held[] = [];
+// Drop any legacy entry left in sessionStorage by an earlier version of the app.
+try {
+  if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("parachute.manage");
+} catch { /* storage off */ }
+const all = (): Held[] => held;
+const save = (list: Held[]) => { held = list; };
 const same = (h: Held, rec: Where) => originOf(h.issuer) === originOf(rec.issuer) && h.vault === rec.vault;
 
 /** End one at the hub: its refresh token and its access token (a hub may keep the access token alive past a refresh

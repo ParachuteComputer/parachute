@@ -96,9 +96,13 @@ the three things the message names:
 
 Then open Parachute again. To see its entries: `secret-tool search --all service computer.parachute.app`.
 
-Your vaults' sign-in tokens are kept there too (`vault-tokens`). With no keyring running they stay in the app's own data
-folder, you stay signed in, and they move to the keyring at a later start. Once they are in the keyring, Parachute opens
-when it can read them: if it can't, it says so and offers **Try again**.
+Your vaults' sign-in tokens are kept there too (`vault-tokens`). Parachute never falls back to storing new sign-ins or
+renewals in plaintext in its data folder: with no keyring running (or one that is locked and doesn't answer in time), a
+new sign-in fails and asks you to unlock the keyring and try again, and a renewed sign-in stays in memory only until a
+later write succeeds (so it is lost if the app quits or restarts first; opening a hub page or installing an update
+retries and stops if it still can't be saved). Tokens saved by an earlier version stay in the app's own data folder
+until the keyring confirms it has taken them. Once they are in the keyring, Parachute opens when it can read them: if
+it can't, it says so and offers **Try again**.
 
 ## Hyprland and Wayland
 

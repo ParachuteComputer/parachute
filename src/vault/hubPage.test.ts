@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 const { goTo } = await import("./hubPage");
-const { saveVault } = await import("./store");
+const { _restartTokensForTest, saveVault, updateVault } = await import("./store");
 
 const real = window.location;
 let went: string[];
@@ -18,6 +18,8 @@ beforeEach(() => {
 afterEach(() => {
   Object.defineProperty(window, "location", { configurable: true, value: real });
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  localStorage.clear();
+  _restartTokensForTest();
   invoke.mockReset();
 });
 
@@ -40,6 +42,23 @@ describe("goTo", () => {
     await going;
     expect(went).toEqual(["assign https://hub.example/a"]);
     localStorage.clear();
+  });
+
+  it("retries unsaved renewed tokens before leaving, and refuses to unload if the key store still refuses", async () => {
+    let failPut = true;
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "vault_tokens_put") return failPut ? Promise.reject("locked") : Promise.resolve(null);
+      return Promise.resolve(false);
+    });
+    saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "a1", refreshToken: "r1", scope: "", addedAt: "" });
+    // simulate a failed renewal so r2 is only in memory
+    await expect(goTo("https://hub.example/a")).rejects.toThrow(/key store/i);
+    expect(went).toEqual([]);
+    // once the key store accepts the retry, navigation proceeds
+    failPut = false;
+    updateVault("home", { accessToken: "a2", refreshToken: "r2" });
+    await goTo("https://hub.example/a");
+    expect(went).toEqual(["assign https://hub.example/a"]);
   });
 
   it("loads it here on a phone (no hub window), and when the shell refuses it, even an address that needs this page's to be whole", async () => {

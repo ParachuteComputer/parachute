@@ -6,9 +6,13 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings from "./Settings";
 import { saveVault, type VaultRecord } from "../vault/store";
-import { forgetWhoseCache, setWhose } from "../vault/whose";
+import { forgetWhoseCache, HOME_KEY, setWhose } from "../vault/whose";
+import { ownWrite, noteOwnWrite } from "../vault/writeAsk";
 import { hubFetchFor } from "../vault/client";
 import { forgetUnreadable } from "../vault/unreadable";
+import * as hubPage from "../vault/hubPage";
+import * as signInFlow from "../vault/signInFlow";
+import * as newVaults from "../vault/newVaults";
 
 const ISSUER = "https://box.example";
 
@@ -26,8 +30,8 @@ const vaultsPage = () => render(
 );
 const rowOf = (name: string) => screen.getByText(name, { selector: ".vault-name" }).closest("li")!;
 
-beforeEach(() => { localStorage.clear(); forgetWhoseCache(); forgetUnreadable(); });
-afterEach(() => { cleanup(); localStorage.clear(); forgetWhoseCache(); forgetUnreadable(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+beforeEach(() => { localStorage.clear(); forgetWhoseCache(); forgetUnreadable(); newVaults.resetNewVaults(); });
+afterEach(() => { cleanup(); localStorage.clear(); forgetWhoseCache(); forgetUnreadable(); newVaults.resetNewVaults(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Settings › Vaults: Download my vault on a Parachute of one's own (P1-6)", () => {
   it("offers it on the person's own vault and saves the vault's export", async () => {
@@ -98,5 +102,43 @@ describe("Settings › Vaults: a vault its Parachute can't read (P2-10)", () => 
     await hubFetchFor(mine)(`${ISSUER}/vault/kitchen/api/notes?limit=1`);
     await waitFor(() => expect(within(rowOf("kitchen")).getByRole("link", { name: "Open kitchen" })).toBeTruthy());
     expect(within(rowOf("kitchen")).queryByText("Can't be read")).toBeNull();
+  });
+});
+
+describe("Settings › Vaults: goTo rejection handling", () => {
+  it("shows the error when Sign in again fails in goTo", async () => {
+    box("kitchen");
+    vi.spyOn(signInFlow, "askVault").mockResolvedValueOnce(`${ISSUER}/oauth/authorize`);
+    vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+    vaultsPage();
+    fireEvent.click(within(rowOf("kitchen")).getByRole("button", { name: "Sign in again to kitchen" }));
+    expect((await within(rowOf("kitchen")).findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
+  });
+
+  it("shows the error and re-enables VaultsToAdd buttons when goTo rejects", async () => {
+    box("kitchen");
+    newVaults.noteListed(ISSUER, ["kitchen", "garden"]);
+    vi.spyOn(newVaults, "startAddVault").mockResolvedValueOnce(`${ISSUER}/oauth/authorize`);
+    vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+    vaultsPage();
+    const btn = await screen.findByRole("button", { name: /Open garden/ });
+    fireEvent.click(btn);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
+    expect((btn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows the error and restores ownWrite when Read only fails in goTo", async () => {
+    const home = box("home");
+    const notes = box("notes");
+    setWhose(home, "mine");
+    setWhose(notes, "mine");
+    localStorage.setItem(HOME_KEY, home.key);
+    noteOwnWrite(notes);
+    vi.spyOn(signInFlow, "askVault").mockResolvedValueOnce(`${ISSUER}/oauth/authorize`);
+    vi.spyOn(hubPage, "goTo").mockRejectedValueOnce(new Error("This device's key store couldn't save a renewed sign-in, so Parachute didn't leave this page. Unlock the key store and try again."));
+    vaultsPage();
+    fireEvent.click(within(rowOf("notes")).getByRole("button", { name: "Read only: notes" }));
+    expect((await within(rowOf("notes")).findByRole("alert")).textContent).toMatch(/Unlock the key store and try again/);
+    expect(ownWrite(notes)).toBe(true);
   });
 });

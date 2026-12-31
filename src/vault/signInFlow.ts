@@ -9,7 +9,7 @@ import { endUnheld, holdManage } from "./manage";
 import { canCreate, CLOUD, createWithToken, describe, describeAgain, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, onIssuer, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
-import { findVault, keyFor, listVaults, originOf, parseDoor, runsCloudWorkers, savedOn, savedVault, saveVault, updateVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, keyFor, KeyStoreRefusedError, listVaults, originOf, parseDoor, runsCloudWorkers, savedOn, savedVault, saveVaultKept, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { doorOf, moveFolder, shellReq } from "./move";
 import { readHosted } from "./hosted";
 import { carriedOf } from "../applet/carried";
@@ -446,12 +446,8 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     const owner = accountOf(savedVault(p.issuer, vault!)!), now = accountOf({ accessToken: token.access_token });
     if (!owner || owner !== now) { endUnheld(pending, token); throw new OwnedHere(vault!, !owner || !now); }
   }
-  // a sign-in's first vault: the device's home stays where it is until this sign-in says otherwise (a new record of a
-  // vault it held would otherwise count as newer)
-  if (pending.why === "signin") holdHome();
-  // whose each listed vault is, as the person said before the consent
-  if (pending.why === "signin" && pending.marks) sayWhose(p.issuer, pending.marks);
-  const rec = keep(pending, token, vault!);
+  // a sign-in's first vault: home and whose marks are applied only once the key store accepts the sign-in (keep)
+  const rec = await keep(pending, token, vault!);
   // the vault the person chose as home (or the one this device already called home there)
   if (pending.why === "signin" && pending.home && whoseOf(rec) === "mine") setHome(rec.key);
   // a vault the person just made (New vault): their line for it, told to its door now that it is open; quiet either way
@@ -491,7 +487,7 @@ const ownWithNone = (p: Parachute, whose: "mine" | "theirs" | undefined) => (who
 const placeOf = (p: Parachute) => (p.door !== "personal" && (p.door === "cloud" || onCloud(p)) ? "Parachute Cloud" : "Your Parachute");
 
 /** Keep one vault, with its own token; an older sign-in of the same vault here is ended. */
-function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecord {
+async function keep(pending: Pending, token: TokenResponse, vault: string): Promise<VaultRecord> {
   const p = pending.parachute;
   const url = vaultUrlFrom(p.vaultTemplate, vault);
   const before = savedVault(p.issuer, vault);
@@ -508,10 +504,27 @@ function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecor
   const door = p.undescribed ? (before ? before.door : doorThere) : parseDoor(p.door);
   // (a door that couldn't be asked just now: the name kept of this vault stays, and its token goes to the issuer)
   const publicOrigin = p.unanswered ? before?.publicOrigin : p.publicOrigin;
-  if (!p.undescribed && !p.unanswered) for (const v of there) if (v.vault !== vault && (v.door !== door || v.publicOrigin !== publicOrigin)) updateVault(v.key, { door, publicOrigin });
-  const rec = saveVault({ issuer: p.issuer, vault, tokenEndpoint: pending.tokenEndpoint, ...(pending.revocationEndpoint ? { revocationEndpoint: pending.revocationEndpoint } : {}), clientId: pending.clientId,
-    accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined, scope: token.scope ?? "",
-    addedAt: before?.addedAt ?? new Date().toISOString(), ...(p.undescribed && before?.url && onIssuer(before.url, p.issuer) ? { url: before.url } : url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(door ? { door } : {}), ...(publicOrigin ? { publicOrigin } : {}) });
+  const onNotKept = () => endUnheld(pending, token);
+  let rec: VaultRecord;
+  try {
+    rec = await saveVaultKept(
+      { issuer: p.issuer, vault, tokenEndpoint: pending.tokenEndpoint, ...(pending.revocationEndpoint ? { revocationEndpoint: pending.revocationEndpoint } : {}), clientId: pending.clientId,
+        accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined, scope: token.scope ?? "",
+        addedAt: before?.addedAt ?? new Date().toISOString(), ...(p.undescribed && before?.url && onIssuer(before.url, p.issuer) ? { url: before.url } : url !== vaultUrlOf({ issuer: p.issuer, vault }) ? { url } : {}), ...(door ? { door } : {}), ...(publicOrigin ? { publicOrigin } : {}) },
+      () => {
+        // the device's home stays where it is until this sign-in says otherwise (a new record of a vault it held would
+        // otherwise count as newer); whose each listed vault is, as the person said before the consent
+        if (pending.why === "signin") holdHome();
+        if (pending.why === "signin" && pending.marks) sayWhose(p.issuer, pending.marks);
+        if (!p.undescribed && !p.unanswered) for (const v of there) if (v.vault !== vault && (v.door !== door || v.publicOrigin !== publicOrigin)) updateVault(v.key, { door, publicOrigin });
+      },
+      onNotKept,
+    );
+  } catch (e) {
+    // Only revoke immediately when the key store definitely refused; on timeout saveVaultKept defers revocation until rolled back or rejected.
+    if (e instanceof KeyStoreRefusedError) onNotKept();
+    throw e;
+  }
   if (before?.refreshToken && before.refreshToken !== token.refresh_token) void revoke(before);
   // whose it is (the sign-in said it of every vault it listed, before the consent): their answer on Add a Parachute,
   // for a vault this device still hasn't been told about. Signing in again never changes what they already said of a vault

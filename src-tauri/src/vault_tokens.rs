@@ -21,6 +21,8 @@ pub struct Tokens {
     access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    issued_at: Option<u64>,
 }
 
 type Kept = BTreeMap<String, Tokens>;
@@ -106,7 +108,7 @@ mod tests {
         app
     }
     fn t(a: &str) -> Tokens {
-        Tokens { access_token: a.into(), refresh_token: Some(format!("{a}-r")) }
+        Tokens { access_token: a.into(), refresh_token: Some(format!("{a}-r")), issued_at: None }
     }
     fn one(slot: &str, a: &str) -> Kept {
         BTreeMap::from([(slot.to_string(), t(a))])
@@ -191,5 +193,20 @@ mod tests {
         assert_eq!(serde_json::to_value(t("a")).unwrap(), serde_json::json!({ "accessToken": "a", "refreshToken": "a-r" }));
         let bare: Tokens = serde_json::from_str(r#"{"accessToken":"a"}"#).unwrap();
         assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"accessToken":"a"}"#);
+    }
+
+    #[tokio::test]
+    async fn issued_at_round_trips_and_legacy_entries_still_read() {
+        let app = mock();
+        let h = app.handle().clone();
+        // Legacy entry without issuedAt remains readable and omits issuedAt when re-serialized.
+        memory::put(memory::id(&h), Which::VaultTokens, Some(r#"{"https://a.example home":{"accessToken":"a1","refreshToken":"a1-r"}}"#));
+        let legacy = get(&app).await;
+        assert_eq!(serde_json::to_value(&legacy["https://a.example home"]).unwrap(), serde_json::json!({ "accessToken": "a1", "refreshToken": "a1-r" }));
+        // Stamped entry persists issuedAt through vault_tokens_put and read-back.
+        let stamped: Tokens = serde_json::from_value(serde_json::json!({ "accessToken": "a2", "refreshToken": "a2-r", "issuedAt": 1_700_000_000_123u64 })).unwrap();
+        vault_tokens_put(h.clone(), app.state(), BTreeMap::from([("https://a.example home".to_string(), stamped)])).await.unwrap();
+        let back = get(&app).await;
+        assert_eq!(serde_json::to_value(&back["https://a.example home"]).unwrap(), serde_json::json!({ "accessToken": "a2", "refreshToken": "a2-r", "issuedAt": 1_700_000_000_123u64 }));
     }
 }
