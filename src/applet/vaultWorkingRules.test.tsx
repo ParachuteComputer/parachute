@@ -452,7 +452,8 @@ describe("Vault applet working-rules UI, switched on (T-641 A2)", () => {
       kit.vaults.workingRules.mockResolvedValueOnce({
         supported: true, rev: newRev, count: 1, skills: [], managing: true, record: note,
       });
-      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      const panelRefresh = screen.getAllByRole("button", { name: "Refresh" }).find((b) => !b.classList.contains("pa-refresh"))!;
+      fireEvent.click(panelRefresh);
       await waitFor(() => expect(screen.queryByText(/Other working rules in this vault changed/)).toBeNull());
 
       kit.vaults.useAsWorkingRules.mockResolvedValueOnce({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skillsRevAfter: "9c1e".repeat(16) });
