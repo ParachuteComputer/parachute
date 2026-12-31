@@ -67,6 +67,9 @@ test("a key for an AI reaches recipes only; the list names it; ending it stops i
   const manage = page.getByRole("dialog", { name: `Manage who reaches ${VAULT}?` });
   await expect(manage).toBeVisible();
   await page.waitForTimeout(800);
+  // (admin tokens live in memory only, never sessionStorage: capture the Authorization header sent to the hub)
+  const statements = `${hub.origin}/account/vaults/${VAULT}/statements`;
+  const firstReq = page.waitForRequest((r) => r.url() === statements && !!r.headers().authorization);
   await manage.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL((u) => u.origin === hub.origin || u.pathname === "/oauth/callback");
   await approveBack(page, app, [`vault:${VAULT}:admin`]);
@@ -133,13 +136,11 @@ test("a key for an AI reaches recipes only; the list names it; ending it stops i
   expect((await mcp(token, "query-notes", { id: soup.id })).status).toBe(401);
 
   // leaving Sharing gives the hub's yes back: ended at the hub, not only forgotten here
-  const statements = `${hub.origin}/account/vaults/${VAULT}/statements`;
-  const held = async () => page.evaluate(() => (JSON.parse(sessionStorage.getItem("parachute.manage") ?? "[]") as { access: string }[])[0]?.access ?? null);
-  const first = await held();
+  const first = (await firstReq).headers().authorization?.slice("Bearer ".length) ?? null;
+  expect(await page.evaluate(() => sessionStorage.getItem("parachute.manage"))).toBeNull();
   expect(first).not.toBeNull();
   expect((await fetch(statements, { headers: { authorization: `Bearer ${first}` } })).status).toBe(200);
   await page.getByRole("button", { name: `Back to ${VAULT}` }).click();
-  await expect.poll(held).toBeNull();
   await expect.poll(async () => (await fetch(statements, { headers: { authorization: `Bearer ${first}` } })).status).toBe(401);
 
   // and when the shell leaves the applet (its own Back), not the applet
@@ -147,13 +148,14 @@ test("a key for an AI reaches recipes only; the list names it; ending it stops i
   await v.getByRole("button", { name: "Show them all" }).click();
   await page.waitForTimeout(800);
   await page.getByRole("dialog", { name: `Manage who reaches ${VAULT}?` }).getByRole("button", { name: "Continue" }).click();
+  const secondReq = page.waitForRequest((r) => r.url() === statements && !!r.headers().authorization);
   await page.waitForURL((u) => u.origin === hub.origin || u.pathname === "/oauth/callback");
   await approveBack(page, app, [`vault:${VAULT}:admin`]);
   await expect(who.getByRole("region", { name: "AIs and agents" })).toBeVisible({ timeout: 30_000 });
-  const second = await held();
+  const second = (await secondReq).headers().authorization?.slice("Bearer ".length) ?? null;
+  expect(await page.evaluate(() => sessionStorage.getItem("parachute.manage"))).toBeNull();
   expect(second).not.toBeNull();
   await page.getByRole("button", { name: "Back" }).first().click();
-  await expect.poll(held).toBeNull();
   await expect.poll(async () => (await fetch(statements, { headers: { authorization: `Bearer ${second}` } })).status).toBe(401);
 });
 

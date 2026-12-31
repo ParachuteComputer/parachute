@@ -46,22 +46,26 @@ describe("moving an earlier version's tokens", () => {
     expect(listVaults().map((r) => [r.key, r.accessToken, r.refreshToken])).toEqual([["home", "h-access", "h-refresh"], ["work", "w-access", "w-refresh"]]);
   });
 
-  it("leaves them where they are when the key store refuses, signed in, and moves them at a later start", async () => {
+  it("keeps a legacy record's migration in memory without falling back to plaintext for renewals, and retries on a later write", async () => {
     before(rec("home", "h"));
     keyStore.down = true;
     await restart();
     expect(findVault("home")).toMatchObject({ accessToken: "h-access", refreshToken: "h-refresh" });
-    expect(raw()).toContain("h-refresh");
-    // a renewal meanwhile is kept there too: the hub has retired the one before it
+    expect(raw()).toContain("h-refresh"); // pre-existing legacy record left untouched on failed startup migration
+    // a renewal meanwhile stays in memory only: NEVER written to plaintext localStorage
     updateVault("home", { accessToken: "h2-access", refreshToken: "h2-refresh" });
     await tokensKept();
-    expect(raw()).toContain("h2-refresh");
-    // a keyring that refused isn't asked again this run
-    expect(keyStore.calls).toEqual(["vault_tokens_put"]);
+    expect(findVault("home")).toMatchObject({ accessToken: "h2-access", refreshToken: "h2-refresh" });
+    expect(raw()).not.toContain("h2-access");
+    expect(raw()).not.toContain("h2-refresh");
+    // once the key store recovers, the next write retries the unsaved renewal
     keyStore.down = false;
-    await restart();
+    updateVault("home", { accessToken: "h2-access", refreshToken: "h2-refresh" });
+    await tokensKept();
     expect(raw()).not.toMatch(/-access|-refresh/);
     expect(keyStore.kept[`${HUB} home`]).toEqual({ accessToken: "h2-access", refreshToken: "h2-refresh" });
+    await restart();
+    expect(findVault("home")).toMatchObject({ accessToken: "h2-access", refreshToken: "h2-refresh" });
   });
 
   it("keeps the renewal that lands while the old tokens are on their way", async () => {
@@ -70,7 +74,8 @@ describe("moving an earlier version's tokens", () => {
     keyStore.hold = new Promise((r) => { go = r; });
     await openTokens();
     updateVault("home", { accessToken: "h2-access", refreshToken: "h2-refresh" });
-    expect(raw()).toContain("h2-refresh"); // not kept anywhere else yet
+    expect(raw()).not.toContain("h2-refresh"); // stays in memory only, never plaintext localStorage
+    expect(findVault("home")?.refreshToken).toBe("h2-refresh");
     go();
     await tokensKept();
     expect(keyStore.kept[`${HUB} home`]?.refreshToken).toBe("h2-refresh");
@@ -95,20 +100,26 @@ describe("a sign-in kept in the key store", () => {
     expect(findVault("home")).toMatchObject({ accessToken: "h2-access", refreshToken: "h2-refresh", expiresAt: 5 });
   });
 
-  it("goes back to the app's storage when the key store stops taking writes: the newest tokens win at the next start", async () => {
+  it("keeps renewed tokens in memory only when the key store refuses, never falling back to plaintext localStorage, and retries on the next write", async () => {
     saveVault(rec("home", "h"));
     await tokensKept();
     keyStore.down = true;
     updateVault("home", { accessToken: "h2-access", refreshToken: "h2-refresh" });
     await tokensKept();
-    keyStore.down = false; // and still holds the first ones
+    expect(findVault("home")).toMatchObject({ accessToken: "h2-access", refreshToken: "h2-refresh" });
+    expect(raw()).not.toMatch(/-access|-refresh/);
+    // a later write retries the failed renewal once the key store works again
+    keyStore.down = false;
+    saveVault(rec("work", "w"));
+    await tokensKept();
+    expect(keyStore.kept[`${HUB} home`]?.refreshToken).toBe("h2-refresh");
+    expect(keyStore.kept[`${HUB} work`]?.refreshToken).toBe("w-refresh");
     await restart();
     expect(findVault("home")?.refreshToken).toBe("h2-refresh");
-    expect(keyStore.kept[`${HUB} home`]?.refreshToken).toBe("h2-refresh");
     expect(raw()).not.toMatch(/-access|-refresh/);
   });
 
-  it("goes back to the app's storage when a keyring that locked doesn't answer, and a sign-out then says what may be left", async () => {
+  it("keeps tokens in memory only when a keyring that locked doesn't answer, never writing plaintext localStorage, and a sign-out then says what may be left", async () => {
     saveVault(rec("home", "h"));
     await tokensKept();
     vi.useFakeTimers();
@@ -118,11 +129,37 @@ describe("a sign-in kept in the key store", () => {
       expect(raw()).not.toContain("h2-refresh");
       await vi.advanceTimersByTimeAsync(5000);
       await tokensKept();
-      expect(raw()).toContain("h2-refresh");
+      expect(findVault("home")?.refreshToken).toBe("h2-refresh");
+      expect(raw()).not.toMatch(/-access|-refresh/);
       vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
       const out = signOutVault(findVault("home")!);
       await vi.advanceTimersByTimeAsync(20_000);
       expect((await out).errors.map((e) => e.name)).toEqual(["sign-in-tokens"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("saveVaultKept fails visibly when the key store refuses or times out, writes nothing to localStorage, and keeps any prior record untouched", async () => {
+    const store = await import("./store");
+    const saveVaultKept = (store as Record<string, unknown>).saveVaultKept as (r: ReturnType<typeof rec>) => Promise<unknown>;
+    expect(typeof saveVaultKept).toBe("function");
+    keyStore.down = true;
+    await expect(saveVaultKept(rec("home", "h"))).rejects.toThrow(/key store/i);
+    expect(listVaults()).toEqual([]);
+    expect(raw()).toBe("");
+    // succeeds when key store works
+    keyStore.down = false;
+    await expect(saveVaultKept(rec("home", "h"))).resolves.toMatchObject({ key: "home", accessToken: "h-access", inKeyStore: true });
+    expect(raw()).not.toMatch(/-access|-refresh/);
+    // re-sign-in timeout leaves prior record intact and writes no plaintext tokens
+    vi.useFakeTimers();
+    try {
+      keyStore.hold = new Promise(() => {});
+      const p = saveVaultKept(rec("home", "h2"));
+      const check = expect(p).rejects.toThrow(/didn't answer/i);
+      await vi.advanceTimersByTimeAsync(5000);
+      await check;
+      expect(findVault("home")?.accessToken).toBe("h-access");
+      expect(raw()).not.toMatch(/-access|-refresh/);
     } finally { vi.useRealTimers(); }
   });
 
@@ -266,11 +303,12 @@ describe("signing out", () => {
     } finally { off(); }
   });
 
-  it("is clean on a computer with no keyring, whose tokens were only ever in the app's storage", async () => {
+  it("never writes tokens to localStorage on a computer with no keyring, and signs out cleanly", async () => {
     keyStore.down = true;
     saveVault(rec("home", "h"));
     await tokensKept();
-    expect(raw()).toContain("h-refresh");
+    expect(findVault("home")?.refreshToken).toBe("h-refresh");
+    expect(raw()).not.toMatch(/-access|-refresh/);
     hub();
     expect((await signOutVault(findVault("home")!)).ok).toBe(true);
     expect(raw()).toBe("");

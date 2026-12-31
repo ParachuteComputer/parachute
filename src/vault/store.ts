@@ -5,10 +5,11 @@
 // In the app on a device the tokens aren't in that storage: they are in the device's key store (src-tauri/src/
 // vault_tokens.rs), read once at the start before the app is drawn (openTokens, shell/OpenSignIns.tsx) and held in memory
 // here, so `listVaults` stays a plain read. A browser has no key store: there each record keeps its tokens, as before.
-//   moving     a record that still holds its tokens (from an earlier version) keeps them until the key store has read
-//              them back; only then do they leave this storage
-//   no store   a key store that refuses, or doesn't answer (a Linux desktop with no keyring, or one that locked), leaves
-//              them in the record, tried again at the next start: nobody is signed out for it
+//   moving     a legacy record that still holds its tokens (from an earlier version) keeps them until the key store has
+//              taken them; only then are they dropped from this storage
+//   no store   a key store that refuses, or doesn't answer (a Linux desktop with no keyring, or one that locked), never
+//              falls back to plaintext storage: a new sign-in fails visibly (saveVaultKept), and a renewal stays in
+//              memory only until a later write succeeds
 //   gone       a record whose tokens the key store no longer has keeps its place with an empty `accessToken`: only
 //              signing in again helps
 import { exactOrigin } from "./address";
@@ -101,23 +102,20 @@ const inTime = <T,>(p: Promise<T>): Promise<T> => {
   return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new NoAnswer("the key store didn't answer")), WRITE_MS); })]).finally(() => clearTimeout(t));
 };
 
-/** The newest tokens of each record that keeps none in this storage. */
+/** The newest tokens of each record held in memory on a device. */
 const held = new Map<string, Tokens>();
-/** Records whose tokens stay in this storage: not moved yet, or refused by the key store. */
-const plain = new Set<string>();
-/** Tokens on their way to the key store. */
+/** Legacy records loaded from an earlier version's storage whose tokens have not yet moved to the key store. */
+const unmoved = new Set<string>();
+/** Tokens on their way to the key store (or waiting for a later write to retry after a failure). */
 const unsaved = new Map<string, Tokens>();
 /** Vaults being signed out of: a refresh that lands meanwhile isn't kept again. */
 const leaving = new Set<string>();
-/** The key store refused a write this run: tokens stay in this storage until the next start (each try may put a
- *  keyring's prompt before the person). */
-let refusing = false;
 /** The key store's writes, one after another. */
 let writing: Promise<void> = Promise.resolve();
 
-/** A record as this storage keeps it. */
+/** A record as this storage keeps it. On a device, tokens are never written to localStorage. */
 function stored(r: VaultRecord): Partial<VaultRecord> {
-  if (!onDevice() || plain.has(slotOf(r))) return r;
+  if (!onDevice()) return r;
   const { accessToken: _a, refreshToken: _r, ...rest } = r;
   return rest;
 }
@@ -129,8 +127,7 @@ function keep(...recs: VaultRecord[]) {
     const slot = slotOf(r), t: Tokens = { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) };
     held.set(slot, t);
     if (leaving.has(slot)) continue;
-    if (refusing) plain.add(slot);
-    else unsaved.set(slot, t);
+    unsaved.set(slot, t);
   }
   if (unsaved.size) writing = writing.then(flush);
 }
@@ -140,16 +137,23 @@ async function flush() {
   const batch = new Map(unsaved);
   unsaved.clear();
   let there = false; // the key store has them, or may: one that didn't answer in time can still take them
-  const ok = !refusing && await inTime(native("vault_tokens_put", { tokens: Object.fromEntries(batch) })).then(() => true, (e: unknown) => {
-    console.warn("the key store didn't take the sign-ins; they stay in the app's own storage", e);
+  const ok = await inTime(native("vault_tokens_put", { tokens: Object.fromEntries(batch) })).then(() => true, (e: unknown) => {
+    console.warn("the key store didn't take the sign-ins; they stay in memory only", e);
     there = e instanceof NoAnswer;
     return false;
   });
-  if (ok) there = true; else refusing = true;
+  if (ok) there = true;
   const list = listVaults();
-  // (a renewal that came meanwhile is the next write's: what this storage holds of it stays until then)
-  for (const [slot, t] of batch) if (!ok) plain.add(slot); else if (held.get(slot) === t) plain.delete(slot);
-  persist(list.map((r) => (there && batch.has(slotOf(r)) ? { ...r, inKeyStore: true } : r)));
+  // On failure, retain tokens in memory only and keep them queued for the next write (never plaintext localStorage).
+  // (a renewal that came meanwhile is the next write's: it stays in memory and unsaved until then)
+  for (const [slot, t] of batch) {
+    if (!ok) {
+      if (held.get(slot) === t && !leaving.has(slot) && !unsaved.has(slot)) unsaved.set(slot, t);
+    } else if (held.get(slot) === t) {
+      unmoved.delete(slot);
+    }
+  }
+  if (there) persist(list.map((r) => (batch.has(slotOf(r)) ? { ...r, inKeyStore: true } : r)));
 }
 
 /** Are there sign-ins whose tokens only the key store has? */
@@ -169,16 +173,16 @@ export async function openTokens(): Promise<void> {
     });
     write(list);
   }
-  keep(...listVaults().filter((r) => plain.has(slotOf(r))));
+  keep(...listVaults().filter((r) => unmoved.has(slotOf(r))));
 }
 
-/** Every token handed over so far is in the key store, or back in this storage: before the page goes elsewhere. */
+/** Every token handed over so far is in the key store, or kept in memory only after a failed write. */
 export const tokensKept = (): Promise<void> => writing;
 
 /** Tests: as a new start of the app. */
 export function _restartTokensForTest() {
-  held.clear(); plain.clear(); unsaved.clear(); leaving.clear();
-  refusing = false; writing = Promise.resolve(); cache = null;
+  held.clear(); unmoved.clear(); unsaved.clear(); leaving.clear();
+  writing = Promise.resolve(); cache = null;
 }
 
 registerVaultForgetter("sign-in-tokens", (scope) => {
@@ -205,7 +209,9 @@ export function listVaults(s: StorageLike | null = storage()): VaultRecord[] {
   try { const v: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) list = v.flatMap((x) => { const r = normalizeRecord(x); return r ? [r] : []; }); } catch { list = []; }
   if (onDevice()) list = list.map((r) => {
     if (!r.accessToken) return { ...r, accessToken: "", ...held.get(slotOf(r)) };
-    plain.add(slotOf(r));
+    const slot = slotOf(r);
+    unmoved.add(slot);
+    if (!held.has(slot)) held.set(slot, { accessToken: r.accessToken, ...(r.refreshToken ? { refreshToken: r.refreshToken } : {}) });
     return r;
   });
   cache = { raw, list };
@@ -244,6 +250,38 @@ export function saveVault(rec: Omit<VaultRecord, "key">): VaultRecord {
   return next;
 }
 
+/** Save a sign-in's vault record, writing its tokens to the device's key store first on desktop/mobile.
+ *  If the key store refuses or times out, nothing is written to localStorage and this rejects visibly. */
+export async function saveVaultKept(rec: Omit<VaultRecord, "key">, beforeWrite?: () => void): Promise<VaultRecord> {
+  if (!onDevice()) {
+    beforeWrite?.();
+    return saveVault(rec);
+  }
+  const slot = slotOf(rec);
+  const t: Tokens = { accessToken: rec.accessToken, ...(rec.refreshToken ? { refreshToken: rec.refreshToken } : {}) };
+  const attempt = writing.then(() => inTime(native("vault_tokens_put", { tokens: { [slot]: t } })));
+  writing = attempt.then(() => {}, () => {});
+  try {
+    await attempt;
+  } catch (e: unknown) {
+    throw new Error(
+      e instanceof NoAnswer
+        ? "This device's key store didn't answer in time, so your sign-in wasn't saved. Unlock it and try again."
+        : "This device's key store couldn't save your sign-in, so you weren't signed in. Unlock it and try again.",
+    );
+  }
+  beforeWrite?.();
+  const list = listVaults();
+  const key = keyFor(list, rec.issuer, rec.vault);
+  const next: VaultRecord = { ...rec, key, inKeyStore: true };
+  leaving.delete(slot);
+  unsaved.delete(slot);
+  unmoved.delete(slot);
+  held.set(slot, t);
+  write([...list.filter((r) => r.key !== key), next]);
+  return next;
+}
+
 export function updateVault(key: string, patch: Partial<VaultRecord>) {
   const list = listVaults().map((r) => (r.key === key ? { ...r, ...patch, key } : r));
   if (patch.accessToken) keep(...list.filter((r) => r.key === key));
@@ -254,7 +292,7 @@ export function updateVault(key: string, patch: Partial<VaultRecord>) {
 export function removeVault(key: string) {
   const r = findVault(key);
   write(listVaults().filter((x) => x.key !== key));
-  if (r) for (const m of [held, plain, unsaved, leaving]) m.delete(slotOf(r));
+  if (r) for (const m of [held, unmoved, unsaved, leaving]) m.delete(slotOf(r));
 }
 
 /** A vault's API root. */

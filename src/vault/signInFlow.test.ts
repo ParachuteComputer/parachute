@@ -2,7 +2,7 @@
 // the first vault, makes it with the account door's `create-vault`, ends the token, and asks for the new vault as home.
 // The hub is answered here (the app doesn't control it); the app's own sign-in code runs as it is.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { removeVault, saveVault } from "./store";
+import { listVaults, removeVault, saveVault, tokensKept } from "./store";
 import { finishStep, OwnedHere, SignInEnded, startShared, startSignIn, type FirstVault } from "./signInFlow";
 import { describe as describeDoor, HubRefused, type Parachute } from "./parachute";
 import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
@@ -361,7 +361,13 @@ describe("native shell Cloud shared-only account and startShared (P0-1 & P0-2)",
   afterEach(() => { delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
   it("in native shell on Cloud when an account has only shared vaults, directs the user to their browser instead of starting a doomed sign-in (P0-2)", async () => {
-    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    (window as unknown as { __TAURI_INTERNALS__?: { invoke: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string) => {
+        if (cmd === "vault_tokens_put" || cmd === "vault_tokens_drop") return null;
+        if (cmd === "vault_tokens_get") return {};
+        throw new Error(`unexpected invoke ${cmd}`);
+      },
+    };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
@@ -535,7 +541,13 @@ describe("personal Cloudflare door preservation", () => {
       vaultTemplate: `${personalPublic}/vault/{name}`,
       door: "personal",
     };
-    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    (window as unknown as { __TAURI_INTERNALS__?: { invoke: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string) => {
+        if (cmd === "vault_tokens_put" || cmd === "vault_tokens_drop") return null;
+        if (cmd === "vault_tokens_get") return {};
+        throw new Error(`unexpected invoke ${cmd}`);
+      },
+    };
     listPending(personalP, "mine", "s-personal-list");
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -622,6 +634,8 @@ describe("a personal door reached by its public name (T-1137)", () => {
           if (new URL(String(args?.next)).origin !== new URL(String(args?.hub)).origin) throw { code: "bad_hub", message: "The sign-in's next step isn't on that Parachute." };
           return { go: String(args?.next) };
         }
+        if (cmd === "vault_tokens_put" || cmd === "vault_tokens_drop") return null;
+        if (cmd === "vault_tokens_get") return {};
         throw new Error(`unexpected invoke ${cmd}`);
       },
     };
@@ -784,7 +798,7 @@ describe("a personal door reached by its public name (T-1137)", () => {
     vi.stubGlobal("fetch", door([]));
     keyDoor([]);
     const own = (vault: string, accessToken = "owner") => setWhose(saveVault({ issuer: ISSUER, vault, tokenEndpoint: `${ISSUER}/oauth/token`, clientId: "c", accessToken, refreshToken: "owner-r", scope: "", addedAt: "" }), "mine");
-    const kept = () => (JSON.parse(localStorage.getItem("parachute.vaults.v1")!) as { vault: string; accessToken: string }[]).map((v) => [v.vault, v.accessToken]);
+    const kept = () => listVaults().map((v) => [v.vault, v.accessToken]);
     own("home");
     // the invited vault isn't listed (the invite was taken back): the one listed is the owner's
     await expect(startSignIn(PUBLIC, "theirs", true, "team")).rejects.toThrow(/doesn't reach team/);
@@ -837,6 +851,7 @@ describe("a personal door reached by its public name (T-1137)", () => {
       token = theirs;
       await startSignIn(PUBLIC, "theirs", true);
       own("home", mine);
+      await tokensKept();
       const before = localStorage.getItem("parachute.vaults.v1");
       revoked.length = 0;
       await expect(finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state)).rejects.toThrow(/couldn't tell whether.*sign in again as yours/i);
@@ -861,5 +876,34 @@ describe("a personal door reached by its public name (T-1137)", () => {
     expect("go" in again).toBe(true);
     await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
     expect(kept()).toEqual([["home", "v-acc"]]);
+  });
+
+  it("fails the sign-in visibly on a device when the key store refuses to save tokens, writes nothing to localStorage, and revokes the new token", async () => {
+    const revoked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${ISSUER}/.well-known/parachute-account`) return json({ issuer: ISSUER, door: "personal", bound_origins: [ISSUER], account_mcp_endpoint: `${ISSUER}/account/mcp`, vault_url_template: `${ISSUER}/vault/{name}` });
+      if (url === `${ISSUER}/.well-known/oauth-authorization-server`) return json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth/authorize`, token_endpoint: `${ISSUER}/oauth/token`, registration_endpoint: `${ISSUER}/oauth/register`, revocation_endpoint: `${ISSUER}/oauth/revoke`, code_challenge_methods_supported: ["S256"] });
+      if (url === `${ISSUER}/oauth/register`) return json({ client_id: "c-personal" }, 201);
+      if (url === `${ISSUER}/oauth/token`) return json({ access_token: "secret-acc", refresh_token: "secret-ref", scope: "vault:home:read vault:home:write", token_type: "Bearer" });
+      if (url === `${ISSUER}/oauth/revoke`) { revoked.push(new URLSearchParams(String(init?.body)).get("token") ?? ""); return new Response("", { status: 200 }); }
+      return new Response("not here", { status: 404 });
+    }));
+    shell().__TAURI_INTERNALS__ = {
+      invoke: async (cmd, args) => {
+        if (cmd === "hub_vaults") return { vaults: ["home"], all: true };
+        if (cmd === "hub_home_records") return null;
+        if (cmd === "key_sign_in") return { go: String(args?.next) };
+        if (cmd === "vault_tokens_put") throw new Error("keyring locked");
+        throw new Error(`unexpected invoke ${cmd}`);
+      },
+    };
+    const next = await startSignIn(ISSUER, "mine", true);
+    expect("go" in next).toBe(true);
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { state: string };
+    await expect(finishStep("code", pending.state)).rejects.toThrow(/key store/i);
+    expect(localStorage.getItem("parachute.vaults.v1")).toBeNull();
+    await vi.waitFor(() => expect(revoked.sort()).toEqual(["secret-acc", "secret-ref"]));
   });
 });

@@ -1722,10 +1722,20 @@ impl Broker {
             }
             Auth::Token => {
                 let token = self.token_get(keys, &call.subject, &call.service)?.ok_or_else(|| no("no_token", "Give it a token first."))?;
+                self.guard(&call.hubs, &url).await?;
+                // whole answers only: a token echoed in two halves would pass the check of the answer
+                headers.remove("range");
                 let bearer = Zeroizing::new(format!("Bearer {}", token.as_str()));
                 let mut v = reqwest::header::HeaderValue::from_str(&bearer).map_err(|_| no("no_token", "The token kept isn't usable."))?;
                 v.set_sensitive(true);
                 headers.insert(reqwest::header::AUTHORIZATION, v);
+                let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| scope("method"))?;
+                let mut rb = self.http.request(m, url).headers(headers);
+                if let Some(b) = body {
+                    rb = rb.body(b);
+                }
+                let res = rb.send().await.map_err(|_| no("unreachable", "The server didn't answer."))?;
+                return Self::answer_without(res, &[token.as_str()]).await;
             }
             Auth::Oauth2 => {
                 // whole answers only: a token echoed in two halves would pass the check of the answer

@@ -209,6 +209,32 @@ async fn a_server_that_answers_as_a_hub_gets_nothing_signed() {
     assert_eq!(seen.len(), 2, "asked once");
     assert!(b.log_lines("vault:home/mail@1").is_empty(), "nothing signed");
 
+    // the same for a token service: neither a hub path, a hub probe hit, nor a hub signed in to later gets the token
+    let (echo_origin, echo_seen) = serve(plain_server(|s| match s.path.as_str() {
+        "/tok/echo-body" => reply(200, &[("content-type", "text/plain")], b"leaked syt_secret_token_123"),
+        "/tok/echo-head" => reply(200, &[("location", "https://example.com/?t=syt_secret_token_123")], b""),
+        _ => reply(200, &[], b"ok"),
+    }))
+    .await;
+    let tok_hub_svc = json!({ "id": "htok", "kind": "http", "url": format!("{origin}/"), "auth": "token" });
+    let tok_echo_svc = json!({ "id": "etok", "kind": "http", "url": format!("{echo_origin}/tok/"), "auth": "token" });
+    let d = dir("token-guard");
+    let b = Broker::new(d.clone()).unwrap();
+    b.hold_token_secret(TokenSecret::new([7; 32]));
+    b.open(&k, "s", &applet(), &[tok_hub_svc.clone(), tok_echo_svc.clone()], &[]).unwrap();
+    b.token_set("vault:home/mail@1", &tok_hub_svc, Some("syt_secret_token_123")).unwrap();
+    b.token_set("vault:home/mail@1", &tok_echo_svc, Some("syt_secret_token_123")).unwrap();
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "htok", &req("POST", "account/mcp")).await.unwrap_err().code, "hub_path");
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "htok", &req("GET", "anything")).await.unwrap_err().code, "hub_probe");
+    let mut ranged = req("GET", "ok");
+    ranged.headers.insert("range".into(), "bytes=0-4".into());
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "etok", &ranged).await.unwrap().status, 200);
+    assert!(echo_seen.lock().unwrap().iter().filter(not_probe).all(|s| s.header("range").is_none()), "range header stripped for token auth");
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "etok", &req("GET", "echo-body")).await.unwrap_err().code, "refused");
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "etok", &req("GET", "echo-head")).await.unwrap_err().code, "refused");
+    parachute_lib::door::remember_hub(&d, &url::Url::parse(&echo_origin).unwrap()).unwrap();
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "etok", &req("GET", "ok")).await.unwrap_err().code, "hub_known");
+
     // the same for a relay's media server
     let b = broker("hub-media", &k, &[json!({ "id": "r", "kind": "nostr-relay", "url": origin.replace("http://", "ws://"), "media": true })]);
     assert_eq!(b.media(&k, "s", "r", &"ab".repeat(32), "png").await.unwrap_err().code, "hub_probe");
