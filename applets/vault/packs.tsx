@@ -89,7 +89,7 @@ export function Packs({ v, openType }: { v: Held; openType: (t: string) => void 
   const [failed, setFailed] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<(Applied & { name: string; types: string[] }) | null>(null);
-  const load = () => vaults.packs(v.key).then((x: typeof p) => { setP(x); setFailed(null); }, setFailed);
+  const load = (quiet = false) => vaults.packs(v.key).then((x: typeof p) => { setP(x); setFailed(null); }, (e: unknown) => { if (!quiet) setFailed(e); });
   useEffect(() => { void load(); }, [v.key]);
   const canWrite = mayChange(v);
   const add = async (s: Starter) => {
@@ -103,8 +103,8 @@ export function Packs({ v, openType }: { v: Held; openType: (t: string) => void 
   };
   const has = new Set((p?.installed ?? []).map((i) => i.id));
   return (
-    <Page title="Packs" kicker={v.name} className="vlt" onRefresh={load}>
-      {failed ? <Problem error={failed} onRetry={load}>The packs in {v.name} couldn't be read</Problem> : !p ? <Loading /> : <>
+    <Page title="Packs" kicker={v.name} className="vlt" onRefresh={() => load()} onReread={() => load(true)}>
+      {failed ? <Problem error={failed} onRetry={() => load()}>The packs in {v.name} couldn't be read</Problem> : !p ? <Loading /> : <>
         {p.older && <Empty>Packs need types, which come with a newer Parachute server (0.9). This vault's server is older.</Empty>}
         {done && <section aria-label={`What ${done.name} did`}>
           <p className="sect">{done.name}</p>

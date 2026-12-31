@@ -101,6 +101,7 @@ const INTERNAL_TOP_LEVEL = new Set([
   "call",        // raw RPC bridge helper
   "VaultClient", // class reference for HTML applets / legacy callers
   "audio",       // app-owned shell audio player backing the <Player> kit part
+  "onPageRefresh", // shell menu Refresh event hook backing the <Page> kit part
 ]);
 
 /** Low-level VaultClient methods/fields from @openparachute/surface-client not part of the applet-facing AppletVault contract. */

@@ -627,7 +627,7 @@ test.describe("working rules in shared vaults (T-641 A2, hidden since T-657)", (
       expect(door.patches[0].auth).toBe(`Bearer ${door.adminToken}`);
 
       // 4. Refresh loads latest rev, then submit succeeds with ONE guarded admin write
-      await v.getByRole("button", { name: "Refresh" }).click();
+      await v.locator("button:not(.pa-refresh)", { hasText: "Refresh" }).click(); // (the panel's own, not the page's)
       await expect(v.getByText(/Other working rules in this vault changed/)).toHaveCount(0);
       await v.getByRole("button", { name: "Use as working rules" }).click();
       await page.getByRole("dialog", { name: /Use “Guides\/How we work” as working rules\?/ }).getByRole("button", { name: "Use as working rules" }).click();

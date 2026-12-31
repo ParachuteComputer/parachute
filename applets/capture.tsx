@@ -195,10 +195,17 @@ export default function Capture() {
 
   // the list shows the active mode's folder (a dated one from its fixed part: Journal/), or today's when it has none
   const listed = here ? modeFolderPrefix(activeMode.folder) || resolveFolderTemplate(activeMode.folder) : INBOX;
+  // (the last read asked is the one that shows: one of another mode's folder, landing late, is left)
+  const asked = useRef(0);
   const load = async () => {
-    const rows: Rec[] = !here || listed === INBOX
-      ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: shownN + 1 })
-      : (await vaults.query(here, { path: listed, limit: shownN + 1 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
+    const n = ++asked.current;
+    let rows: Rec[];
+    try {
+      rows = !here || listed === INBOX
+        ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: shownN + 1 })
+        : (await vaults.query(here, { path: listed, limit: shownN + 1 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
+    } catch (e) { if (n !== asked.current) return; throw e; }
+    if (n !== asked.current) return;
     setItems(rows);
     setFailed(null);
   };
@@ -253,6 +260,26 @@ export default function Capture() {
     return () => { alive = false; };
   }, []);
   useEffect(() => { if (state.ready) void start(); }, [state.ready, listed, shownN, here]);
+
+  // what an AI or another device adds, changes or removes in the folder shown comes by itself (T-1720): one read for each
+  // burst of changes. Inbox/ is watched alone; a mode's own folder through the vault, which has no watch by folder
+  // (an app from before 11-29 has no watch: then the list is as it was read)
+  const now = useRef({ load, items });
+  now.current = { load, items };
+  useEffect(() => {
+    if (!state.ready) return;
+    let soon: ReturnType<typeof setTimeout> | null = null;
+    const changed = (e: { upsert?: Rec; remove?: string }) => {
+      const id = e.upsert?.id ?? e.remove;
+      const had = now.current.items?.find((r) => r.id === id);
+      if (e.upsert ? !had && !e.upsert.path?.startsWith(listed) : !had) return;
+      // (as it is shown already: the first word of a watch is what is there now)
+      if (had && e.upsert && had.path === e.upsert.path && had.updatedAt === e.upsert.updatedAt) return;
+      soon ??= setTimeout(() => { soon = null; void now.current.load().catch((e: unknown) => { if (!now.current.items) setFailed(e); }); }, 250);
+    };
+    const stop = !here || listed === INBOX ? vault.watch?.(INBOX, changed) : vaults.watch?.(here, null, changed);
+    return () => { stop?.(); if (soon) clearTimeout(soon); };
+  }, [state.ready, here, listed]);
 
   const words = useTranscripts((items ?? []).map((r) => r.body), load);
 

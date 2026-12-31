@@ -16,6 +16,7 @@ import { connectorAddress, findVault, hostOf, listVaults, originOf, runsCloudWor
 import { signOutVault } from "../vault/signOut";
 import { draftsFor, leaveRefusal } from "../vault/drafts";
 import { isMine } from "../vault/whose";
+import { wakeful } from "../vault/wakeful";
 import { heldLevel, giveBack, appletLevel } from "../vault/reach";
 import { forgetOwnWrite } from "../vault/writeAsk";
 import { homeVault } from "./frameSource";
@@ -249,12 +250,33 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       if (!opts.given(key)) throw new Error(NOT_GIVEN);
       try {
         // the live query sends what matches now first (the hub ignores `limit` there: the whole type, or the whole
-        // vault, without bodies), then every change; only the changes go on to the applet
-        return clientFor(rec(key)).subscribe({ ...(type ? { tag: type } : {}), includeContent: false } as never, {
-          onSnapshot: () => {},
-          onUpsert: (n: unknown) => on({ upsert: n as never }),
-          onRemove: (id: string) => on({ remove: id }),
-        });
+        // vault, without bodies), then every change; only the changes go on to the applet, plus diffs on a reconnect snapshot
+        const seen = new Map<string, string>();
+        let first = true;
+        return wakeful(() => clientFor(rec(key)).subscribe({ ...(type ? { tag: type } : {}), includeContent: false } as never, {
+          onSnapshot: (notes: unknown) => {
+            const list = Array.isArray(notes) ? notes as { id?: unknown; updatedAt?: unknown }[] : [];
+            const next = new Map<string, string>();
+            for (const n of list) {
+              if (!n || typeof n.id !== "string") continue;
+              const at = typeof n.updatedAt === "string" ? n.updatedAt : "";
+              next.set(n.id, at);
+              if (!first && seen.get(n.id) !== at) on({ upsert: n as never });
+            }
+            if (!first) {
+              for (const id of seen.keys()) if (!next.has(id)) on({ remove: id });
+            }
+            seen.clear();
+            for (const [id, at] of next) seen.set(id, at);
+            first = false;
+          },
+          onUpsert: (n: unknown) => {
+            const r = n as { id?: unknown; updatedAt?: unknown } | null;
+            if (r && typeof r.id === "string") seen.set(r.id, typeof r.updatedAt === "string" ? r.updatedAt : "");
+            on({ upsert: n as never });
+          },
+          onRemove: (id: string) => { seen.delete(id); on({ remove: id }); },
+        }));
       } catch { return () => {}; }
     },
     async access(key): Promise<AccessRow> {

@@ -6,7 +6,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Bar } from "./Bar";
-import { createPageModule, parseTitle } from "../applet/modules/page";
+import { createPageModule, parseRefreshable, parseTitle } from "../applet/modules/page";
 
 afterEach(cleanup);
 
@@ -45,11 +45,20 @@ describe("Bar top navigation craft (T-685 PR1)", () => {
     expect(parseTitle({ title: "a".repeat(121) })).toEqual({ ok: false });
 
     const seen: Array<string | null> = [];
-    const mod = createPageModule(null, undefined, (t) => seen.push(t));
+    const seenRefresh: boolean[] = [];
+    const mod = createPageModule(null, undefined, (t) => seen.push(t), (c) => seenRefresh.push(c));
     expect(mod.methods.layout).toBeUndefined();
     expect(mod.methods.title).toBeDefined();
+    expect(mod.methods.refreshable).toBeDefined();
     await mod.methods.title.run("Capture", {} as never, {} as never);
     await mod.methods.title.run(null, {} as never, {} as never);
     expect(seen).toEqual(["Capture", null]);
+
+    expect(parseRefreshable({ canRefresh: true })).toEqual({ ok: true, value: true });
+    expect(parseRefreshable({ canRefresh: false })).toEqual({ ok: true, value: false });
+    expect(parseRefreshable({ canRefresh: "yes" })).toEqual({ ok: false });
+    await mod.methods.refreshable.run(true, {} as never, {} as never);
+    await mod.methods.refreshable.run(false, {} as never, {} as never);
+    expect(seenRefresh).toEqual([true, false]);
   });
 });

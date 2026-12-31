@@ -18,7 +18,7 @@ back). The historical table below records the patterns originally collected acro
 | Type scale | 18 sizes between .72 and 2.6 em across the applets' CSS (e.g. room.tsx:383-438, mail.tsx:79-94, capture.tsx:44-59) | `--fs-title`, `--fs-head`, `--fs-lead`, `--fs-body`, `--fs-small`, `--fs-label` (theme.ts `TYPE_SCALE`) |
 | Theme tokens | own colour fallbacks `#a33` (accounts.tsx:31, room.tsx:381); `var(--size, 16px)` defaults in every applet | the tokens, which every frame has |
 | Lists | own `<ul className="rows">` and row CSS: rooms.tsx:95-106 and :289-301, mail.tsx:193, :202, matrix.tsx:93, capture.tsx:133, area.tsx:89, accounts.tsx:48; More by hand: journal.tsx:157, room.tsx:684 | `List` (badge, strong, current, under, data; rows off screen not drawn; `more`) |
-| Pull to refresh | none anywhere | `Page onRefresh` |
+| Refresh (pull, button, R) | none anywhere | `Page onRefresh` |
 | Loading | "Reading…" lines: journal.tsx:143, capture.tsx:132, mail.tsx:172 and :201, accounts.tsx:42, area.tsx:68 ("Opening…"), room.tsx:297; NotesHome.tsx:83 | `Loading` |
 | Empty | `Empty` in Capture; plain lines elsewhere: rooms.tsx:206, mail.tsx:192 and :201, area.tsx:82 | `Empty` |
 | Errors | own `.err` lines and `role="alert"`: mail.tsx:172, room.tsx:841, journal.tsx:136, capture.tsx:130; status lines in rooms.tsx:290, area.tsx:88 | `Problem` (with Try again) for a screen; `toast(…, { error: true })` after an action |

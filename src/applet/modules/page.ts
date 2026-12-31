@@ -2,6 +2,7 @@
 // top bar avoids duplicating an identical `<Page title>`. Asked by the kit itself, not by applet code.
 //   page.layout({height})
 //   page.title({title})
+//   page.refreshable({canRefresh})
 import { hasOnly, plain } from "../contract.ts";
 import type { UniModule } from "../router.ts";
 
@@ -24,10 +25,16 @@ export function parseTitle(p: unknown): { ok: true; value: string | null } | { o
   return { ok: true, value: trimmed || null };
 }
 
+export function parseRefreshable(p: unknown): { ok: true; value: boolean } | { ok: false } {
+  if (!plain(p) || !hasOnly(p, ["canRefresh"]) || typeof p.canRefresh !== "boolean") return { ok: false };
+  return { ok: true, value: p.canRefresh };
+}
+
 export function createPageModule(
   onLayout: ((l: Layout) => void) | null,
   now: () => number = Date.now,
   onTitle?: (title: string | null) => void,
+  onRefreshable?: (canRefresh: boolean) => void,
 ): UniModule {
   let window: number[] = [];
   let waiting: Layout | null = null, timer: ReturnType<typeof setTimeout> | null = null;
@@ -52,6 +59,13 @@ export function createPageModule(
       cap: null,
       validate: parseTitle,
       run: async (title: string | null) => { onTitle(title); return null; },
+    };
+  }
+  if (onRefreshable) {
+    methods.refreshable = {
+      cap: null,
+      validate: parseRefreshable,
+      run: async (canRefresh: boolean) => { onRefreshable(canRefresh); return null; },
     };
   }
   return { namespace: "page", methods };
