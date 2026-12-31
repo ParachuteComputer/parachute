@@ -2,6 +2,7 @@
 // `types` is not in surface-client's payload types (0.3.7); the hub takes it on 0.9 (the record door).
 import { VaultConflictError, type CreateNotePayload, type UpdateNotePayload, type VaultClient } from "@openparachute/surface-client";
 import type { RecordingSource, VaultDeps, VaultNote } from "./modules/vault";
+import { wakeful } from "../vault/wakeful";
 import { bareName, extensionFor, mediaType } from "./files";
 import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
 import { partAttachment, sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
@@ -184,11 +185,11 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     // a file already in storage onto another note (the hub's attach route alone: no new bytes)
     attachPath: async (id, path, mimeType) => { const a = await c.addAttachment(id, { path, mimeType }); return { id: a.id, path: a.path ?? path, mimeType: a.mimeType ?? mimeType }; },
     // the live query for a folder, without bodies: the snapshot on each (re)connect, then each change (vault.watch)
-    watch: (pathPrefix, on) => c.subscribe({ pathPrefix, includeContent: false }, {
+    watch: (pathPrefix, on) => wakeful(() => c.subscribe({ pathPrefix, includeContent: false }, {
       onSnapshot: (notes: unknown) => on({ snapshot: (Array.isArray(notes) ? notes : []) as VaultNote[] }),
       onUpsert: (n: unknown) => on({ upsert: n as VaultNote }),
       onRemove: (id: string) => on({ remove: id }),
-    }),
+    })),
     // a picked file onto the note, in pieces (upload.ts): the hub's own upload and attach routes, and the note's
     // `upload` field (fields merge on the hub: nothing else of the note changes)
     upload: (id, chosen, progress, closed) => {
