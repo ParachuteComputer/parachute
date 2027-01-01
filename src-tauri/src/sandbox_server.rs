@@ -100,11 +100,33 @@ fn valid_origin(origin: &str) -> bool {
     if origin == "tauri://localhost" {
         return true;
     }
-    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else {
+    let Ok(parsed) = url::Url::parse(origin) else {
         return false;
     };
-    !rest.is_empty()
-        && rest.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'?' | b'#' | b'@' | b';' | b',' | b'\\'))
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.port() == Some(0)
+    {
+        return false;
+    }
+    let host_ok = match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            !domain.is_empty()
+                && domain.split('.').all(|label| {
+                    !label.is_empty()
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+        }
+        Some(url::Host::Ipv4(_)) | Some(url::Host::Ipv6(_)) => true,
+        None => false,
+    };
+    host_ok && origin == parsed.origin().ascii_serialization()
 }
 
 fn sandbox_html_csp(shell_origin: &str) -> String {
@@ -125,21 +147,30 @@ struct Response<'a> {
     body: &'a [u8],
 }
 
+async fn send_bad_request(sock: &mut TcpStream, other_csp: &str) {
+    let _ = write_response(sock, Response {
+        status: "400 Bad Request",
+        content_type: "text/plain; charset=utf-8",
+        csp: other_csp,
+        allow_get: false,
+        body: b"bad request",
+    }).await;
+}
+
 async fn handle_conn(mut sock: TcpStream, port: u16, html_csp: &str, other_csp: &str) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     let head_end = loop {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
+            let end = pos + 4;
+            if end > MAX_HEAD_BYTES {
+                send_bad_request(&mut sock, other_csp).await;
+                return;
+            }
+            break end;
         }
         if buf.len() >= MAX_HEAD_BYTES {
-            let _ = write_response(&mut sock, Response {
-                status: "400 Bad Request",
-                content_type: "text/plain; charset=utf-8",
-                csp: other_csp,
-                allow_get: false,
-                body: b"bad request",
-            }).await;
+            send_bad_request(&mut sock, other_csp).await;
             return;
         }
         match sock.read(&mut chunk).await {
@@ -153,23 +184,11 @@ async fn handle_conn(mut sock: TcpStream, port: u16, html_csp: &str, other_csp: 
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split(' ');
     let (Some(method), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-        let _ = write_response(&mut sock, Response {
-            status: "400 Bad Request",
-            content_type: "text/plain; charset=utf-8",
-            csp: other_csp,
-            allow_get: false,
-            body: b"bad request",
-        }).await;
+        send_bad_request(&mut sock, other_csp).await;
         return;
     };
     if !version.starts_with("HTTP/1.") {
-        let _ = write_response(&mut sock, Response {
-            status: "400 Bad Request",
-            content_type: "text/plain; charset=utf-8",
-            csp: other_csp,
-            allow_get: false,
-            body: b"bad request",
-        }).await;
+        send_bad_request(&mut sock, other_csp).await;
         return;
     }
 
@@ -273,16 +292,91 @@ mod tests {
         assert!(csp.contains(&format!("frame-ancestors {shell_origin}")), "csp={csp}");
     }
 
+    async fn send_split(port: u16, part1: &str, part2: &str) -> (String, HashMap<String, String>, Vec<u8>) {
+        let mut sock = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        sock.write_all(part1.as_bytes()).await.unwrap();
+        sock.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        sock.write_all(part2.as_bytes()).await.unwrap();
+        sock.flush().await.unwrap();
+        let mut out = Vec::new();
+        sock.read_to_end(&mut out).await.unwrap();
+        let split = out.windows(4).position(|w| w == b"\r\n\r\n").expect("HTTP header terminator");
+        let head = String::from_utf8_lossy(&out[..split]).to_string();
+        let mut lines = head.split("\r\n");
+        let status = lines.next().unwrap_or("").to_string();
+        let mut headers = HashMap::new();
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
+        (status, headers, out[split + 4..].to_vec())
+    }
+
     #[tokio::test]
     async fn binds_only_to_loopback_and_rejects_bad_shell_origins() {
-        for bad in ["", "null", "ftp://localhost", "https://a.example/path", "https://a.example; script-src *", "https://a.example\r\nx: 1", "http://user@a.example"] {
+        for bad in [
+            "",
+            "null",
+            "ftp://localhost",
+            "https://*",
+            "https://*.example.com",
+            "http://*",
+            "http://*.localhost",
+            "https://a.*.example.com",
+            "https://foo*.example.com",
+            "https://a.example/",
+            "https://a.example/path",
+            "https://a.example?",
+            "https://a.example?q=1",
+            "https://a.example#",
+            "https://a.example#frag",
+            "https://a.example; script-src *",
+            "https://a.example, https://b.example",
+            "https://a.example\r\nx: 1",
+            "http://user@a.example",
+            "http://user:pass@a.example",
+            "http://a.example\\b",
+            "http://a:b:c",
+            "http://a.example:99999",
+            "http://a.example:0",
+            "http://a.example:abc",
+            "http://a.example:",
+            "http://a.example:80",
+            "https://a.example:443",
+            "HTTPS://a.example",
+            "https://A.EXAMPLE",
+            "http://a..example",
+            "http://-a.example",
+            "http://a-.example",
+            "http://a.example.",
+            "http://a_b.example",
+            " https://a.example",
+            "https://a.example ",
+            "tauri://evil",
+            "tauri://localhost/",
+            "tauri://localhost:1234",
+            "tauri://localhost?x",
+        ] {
             assert!(SandboxServer::start(bad).await.is_err(), "expected error for {bad:?}");
         }
-        let srv = SandboxServer::start("tauri://localhost").await.unwrap();
-        assert_eq!(srv.local_addr().ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
-        assert!(srv.port() > 0);
-        assert_eq!(srv.origin(), format!("http://127.0.0.1:{}", srv.port()));
-        srv.stop().await;
+        for good in [
+            "tauri://localhost",
+            "https://tauri.localhost",
+            "http://localhost:1420",
+            "http://127.0.0.1:1420",
+            "https://app.example.com",
+            "https://app.example.com:8443",
+            "https://a.example:80",
+            "http://[::1]:1420",
+        ] {
+            let srv = SandboxServer::start(good).await.unwrap_or_else(|e| panic!("expected ok for {good:?}: {e}"));
+            assert_eq!(srv.local_addr().ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+            assert!(srv.port() > 0);
+            assert_eq!(srv.origin(), format!("http://127.0.0.1:{}", srv.port()));
+            srv.stop().await;
+        }
     }
 
     #[tokio::test]
@@ -360,6 +454,25 @@ mod tests {
 
         let huge = format!("GET /sandbox.html HTTP/1.1\r\nX-Pad: {}\r\n\r\n", "a".repeat(MAX_HEAD_BYTES + 16));
         let (status, headers, _) = send_raw(port, &huge).await;
+        assert_eq!(status, "HTTP/1.1 400 Bad Request");
+        assert_security_headers(&headers, shell);
+
+        // Split-chunk attack: MAX_HEAD_BYTES - 1 bytes first, then padding + terminator exceeding the limit.
+        let prefix = format!("GET /sandbox.html HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Pad: ");
+        let part1 = format!("{prefix}{}", "a".repeat(MAX_HEAD_BYTES - 1 - prefix.len()));
+        let part2 = format!("{}\r\n\r\n", "b".repeat(16));
+        let (status, headers, _) = send_split(port, &part1, &part2).await;
+        assert_eq!(status, "HTTP/1.1 400 Bad Request");
+        assert_security_headers(&headers, shell);
+
+        // Boundary: exact MAX_HEAD_BYTES ending in terminator is allowed; MAX_HEAD_BYTES + 1 is rejected.
+        let exact_part1 = format!("{prefix}{}", "a".repeat(MAX_HEAD_BYTES - 4 - prefix.len()));
+        let (status, headers, body) = send_split(port, &exact_part1, "\r\n\r\n").await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_security_headers(&headers, shell);
+        assert_eq!(body, SANDBOX_HTML);
+
+        let (status, headers, _) = send_split(port, &exact_part1, "a\r\n\r\n").await;
         assert_eq!(status, "HTTP/1.1 400 Bad Request");
         assert_security_headers(&headers, shell);
 
