@@ -105,5 +105,5 @@ export function fromProxy(e: MessageEvent, frame: HTMLIFrameElement | null, toke
 // targetOrigin must be "*": the proxy's frame is sandboxed, so its origin is opaque (Open experiments #2)
 /** A message for the document in the proxy. */
 export const toProxy = (frame: HTMLIFrameElement | null, data: unknown) => frame?.contentWindow?.postMessage({ px: "msg", data }, "*");
-/** A document for the proxy to load in its frame, in place of any before it; its `load` comes back with `token`. */
+/** A document for the proxy to load once in its frame; its `load`, `msg`, and `violation` come back with `token`. */
 export const loadInProxy = (frame: HTMLIFrameElement | null, srcdoc: string, token: string) => frame?.contentWindow?.postMessage({ px: "load", srcdoc, token }, "*");

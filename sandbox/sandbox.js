@@ -12,8 +12,7 @@
   var shellInvalid = explicitShell && shellOrigin === null;
 
   var activeFrame = null;
-  var activeOnLoad = null;
-  var activeToken = null;
+  var bound = false;
 
   function withToken(msg, token) {
     if (token !== null) msg.token = token;
@@ -29,46 +28,57 @@
     return v !== null && typeof v === "object" && !Array.isArray(v);
   }
 
-  // Replace the inner iframe on every load so a stale load event or message from a
-  // superseded srcdoc can never be reported under the next document's token.
+  function violationMessage(e) {
+    var directive = String(e.effectiveDirective || e.violatedDirective || "");
+    var blockedURI = String(e.blockedURI || "");
+    return { px: "violation", directive: directive, blockedURI: blockedURI };
+  }
+
+  // Violations before any document loads belong to sandbox.html itself (e.g., script-src).
+  function onPreLoadViolation(e) {
+    postToShell(violationMessage(e));
+  }
+  document.addEventListener("securitypolicyviolation", onPreLoadViolation, true);
+
+  // Bind at most one document per proxy page load. Its listeners (including the
+  // document-level CSP violation listener) close over the delivery token once,
+  // so a queued frame-src violation from document A can never be stamped with
+  // document B's token (browsers target `document`, not the iframe element).
+  // Callers reload sandbox.html to load a replacement document.
   function loadDoc(srcdoc, token) {
+    if (bound) return;
+    bound = true;
+    document.removeEventListener("securitypolicyviolation", onPreLoadViolation, true);
     var prev = inner;
-    if (activeOnLoad) {
-      prev.removeEventListener("load", activeOnLoad);
-      activeOnLoad = null;
-    }
     var next = prev.cloneNode(false);
     var frameToken = typeof token === "string" ? token : null;
-    activeToken = frameToken;
-    var onLoad = function () {
+    next.addEventListener("load", function () {
       if (next !== activeFrame) return;
       postToShell(withToken({ px: "load" }, frameToken));
-    };
-    next.addEventListener("load", onLoad);
+    });
+    document.addEventListener("securitypolicyviolation", function (e) {
+      postToShell(withToken(violationMessage(e), frameToken));
+    }, true);
+    window.addEventListener("message", function (e) {
+      // Messages from the untrusted inner frame are always wrapped under `data`;
+      // the inner frame can never emit a top-level proxy control message.
+      if (next.contentWindow && e.source === next.contentWindow) {
+        postToShell(withToken({ px: "msg", data: e.data }, frameToken));
+      }
+    });
     next.srcdoc = srcdoc;
     activeFrame = next;
-    activeOnLoad = onLoad;
     inner = next;
     if (prev.parentNode) {
       prev.parentNode.replaceChild(next, prev);
     }
   }
 
-  document.addEventListener("securitypolicyviolation", function (e) {
-    var directive = String(e.effectiveDirective || e.violatedDirective || "");
-    var blockedURI = String(e.blockedURI || "");
-    postToShell(withToken({ px: "violation", directive: directive, blockedURI: blockedURI }, activeToken));
-  }, true);
-
   window.addEventListener("message", function (e) {
     if (e.source === null || e.source === window) return;
 
-    // Messages from the untrusted inner frame are always wrapped under `data`;
-    // the inner frame can never emit a top-level proxy control message.
-    if (inner.contentWindow && e.source === inner.contentWindow) {
-      postToShell(withToken({ px: "msg", data: e.data }, activeToken));
-      return;
-    }
+    // Inner frame messages are handled only by the per-document listener bound in loadDoc.
+    if (inner.contentWindow && e.source === inner.contentWindow) return;
 
     if (e.source !== window.parent || shellInvalid) return;
     if (typeof e.origin !== "string" || e.origin === "" || e.origin === "null") return;
@@ -87,7 +97,7 @@
     if (d.px === "load" && typeof d.srcdoc === "string") {
       loadDoc(d.srcdoc, d.token);
     } else if (d.px === "msg" && Object.prototype.hasOwnProperty.call(d, "data")) {
-      if (inner.contentWindow) {
+      if (bound && inner.contentWindow) {
         inner.contentWindow.postMessage(d.data, "*");
       }
     }

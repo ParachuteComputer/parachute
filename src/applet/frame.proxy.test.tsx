@@ -245,7 +245,92 @@ describe("useSealedFrame proxy lifecycle", () => {
     expect(fromFrameSeen).toEqual([]);
   });
 
-  it("clears the active docToken synchronously on an in-place srcDoc change and delivers the replacement doc", () => {
+  it("posts only one load message and answers when an early load fires under StrictMode (Claude N1)", () => {
+    const seen: LoadMsg[] = [];
+    const states: { answered: boolean }[] = [];
+    const seenWins = new Set<Window>();
+    function Host() {
+      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>strict-fast</p>", router, grant, via: PROXY });
+      states.push({ answered });
+      const fired = useRef(false);
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el?.contentWindow && !seenWins.has(el.contentWindow)) {
+          seenWins.add(el.contentWindow);
+          vi.spyOn(el.contentWindow, "postMessage").mockImplementation(((msg: unknown) => { seen.push(msg as LoadMsg); }) as typeof window.postMessage);
+        }
+      };
+      useLayoutEffect(() => {
+        const el = frame.current;
+        if (!el || fired.current) return;
+        fired.current = true;
+        el.dispatchEvent(new Event("load"));
+      });
+      return <iframe ref={attach} title="strict-fast" src={src} onLoad={onLoad} />;
+    }
+    const { container } = render(<StrictMode><Host /></StrictMode>);
+    const loads = loadMsgs(seen);
+    expect(loads).toHaveLength(1);
+    const iframe = container.querySelector("iframe")!;
+    from(iframe.contentWindow!, { px: "load", token: loads[0].token });
+    expect(states.at(-1)?.answered).toBe(true);
+  });
+
+  it("tears down the RPC session when the proxy reloads and rotates the token even with identical srcDoc (Codex N2)", async () => {
+    const pending: { closed: () => boolean; resolve: (v: unknown) => void }[] = [];
+    const sameRouter = createRouter([{
+      namespace: "test",
+      methods: {
+        slow: {
+          cap: null,
+          validate: () => ({ ok: true, value: null }),
+          run: (_v, _s, ctx) => new Promise((resolve) => { pending.push({ closed: ctx.closed, resolve }); }),
+        },
+      },
+    }]);
+
+    function Host() {
+      const { frame, onLoad, src } = useSealedFrame({ srcDoc: "<p>same</p>", router: sameRouter, grant, via: PROXY });
+      return <iframe ref={frame} title="proxy-rpc-rotate" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(<Host />);
+    const iframe = view.container.querySelector("iframe")!;
+    const posts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const firstToken = loadMsgs(posts)[0].token!;
+    from(iframe.contentWindow!, { px: "load", token: firstToken });
+
+    // Start an RPC request on the first document token.
+    from(iframe.contentWindow!, { px: "msg", token: firstToken, data: { uni: 1, id: "req-1", ns: "test", method: "slow", params: {} } });
+    expect(pending).toHaveLength(1);
+    expect(pending[0].closed()).toBe(false);
+
+    // Reload the proxy iframe with the exact same srcDoc, rotating the token.
+    posts.length = 0;
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    expect(pending[0].closed()).toBe(true);
+    const secondToken = loadMsgs(posts)[0].token!;
+    expect(secondToken).not.toBe(firstToken);
+    from(iframe.contentWindow!, { px: "load", token: secondToken });
+
+    // Resolving the old document's pending request must NOT deliver a reply to the replacement document.
+    posts.length = 0;
+    await act(async () => { pending[0].resolve({ from: "old-doc" }); await Promise.resolve(); });
+    expect(posts.filter((m) => {
+      const d = (m as { data?: { id?: string } }).data;
+      return m.px === "msg" && d?.id === "req-1";
+    })).toEqual([]);
+
+    // A new request reusing id "req-1" on the replacement token gets its own fresh reply.
+    from(iframe.contentWindow!, { px: "msg", token: secondToken, data: { uni: 1, id: "req-1", ns: "test", method: "slow", params: {} } });
+    expect(pending).toHaveLength(2);
+    expect(pending[1].closed()).toBe(false);
+    await act(async () => { pending[1].resolve({ from: "new-doc" }); await Promise.resolve(); });
+    expect(posts).toContainEqual({ px: "msg", data: { uni: 1, id: "req-1", result: { from: "new-doc" } } });
+  });
+
+  it("reloads the proxy iframe and clears docToken on an in-place srcDoc change before delivering the replacement doc", () => {
     const fromFrameSeen: unknown[] = [];
     const states: { answered: boolean }[] = [];
     let latestFromFrame!: (e: MessageEvent) => { data: unknown } | null;
@@ -259,28 +344,45 @@ describe("useSealedFrame proxy lifecycle", () => {
 
     const view = render(<Host srcDoc="<p>one</p>" />);
     const iframe = view.container.querySelector("iframe")!;
+    const realSrc = iframe.getAttribute("src")!;
+    let srcSetCount = 0;
+    const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
+    Object.defineProperty(iframe, "src", {
+      configurable: true,
+      get() { return origGet.call(this); },
+      set(v: string) { srcSetCount++; origSet.call(this, v); },
+    });
+
     const posts = recordPosts(iframe.contentWindow!);
     act(() => { iframe.dispatchEvent(new Event("load")); });
     const firstToken = loadMsgs(posts)[0].token!;
     from(iframe.contentWindow!, { px: "load", token: firstToken });
     expect(states.at(-1)?.answered).toBe(true);
 
-    // Rerendering with a new srcDoc on the same verified proxy src clears docToken synchronously, sends a fresh token, and rejects the old token.
+    // Rerendering with a new srcDoc clears docToken, reloads the proxy iframe (no second px:load to doc one's page), and rejects the old token.
     view.rerender(<Host srcDoc="<p>two</p>" />);
-    const loads = loadMsgs(posts);
-    expect(loads).toHaveLength(2);
-    expect(loads[1].srcdoc).toBe("<p>two</p>");
-    const secondToken = loads[1].token!;
-    expect(secondToken).not.toBe(firstToken);
+    expect(srcSetCount).toBe(1);
+    expect(iframe.getAttribute("src")).toBe(realSrc);
+    expect(loadMsgs(posts)).toHaveLength(1);
     expect(states.at(-1)?.answered).toBe(false);
 
-    // A message carrying the old docToken is dropped.
+    // A message or load carrying the old docToken is dropped before and after reload.
     const oldMsg = new MessageEvent("message", { source: iframe.contentWindow, origin: "null", data: { px: "msg", token: firstToken, data: { old: true } } });
     expect(latestFromFrame(oldMsg)).toBeNull();
     from(iframe.contentWindow!, { px: "load", token: firstToken });
     expect(states.at(-1)?.answered).toBe(false);
 
-    // The replacement docToken works cleanly.
+    // Once the reloaded proxy iframe loads, the replacement doc is sent with a fresh docToken.
+    const reloadedPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const loads = loadMsgs(reloadedPosts);
+    expect(loads).toHaveLength(1);
+    expect(loads[0].srcdoc).toBe("<p>two</p>");
+    const secondToken = loads[0].token!;
+    expect(secondToken).not.toBe(firstToken);
+
+    expect(latestFromFrame(new MessageEvent("message", { source: iframe.contentWindow, origin: "null", data: { px: "msg", token: firstToken, data: { old: true } } }))).toBeNull();
     from(iframe.contentWindow!, { px: "load", token: secondToken });
     expect(states.at(-1)?.answered).toBe(true);
     const newMsg = new MessageEvent("message", { source: iframe.contentWindow, origin: "null", data: { px: "msg", token: secondToken, data: { fresh: true } } });
@@ -749,6 +851,12 @@ describe("useSealedFrame srcdoc arming gap", () => {
 
     suspend = false;
     await act(async () => { release(); await gate; });
+    // Committed srcDoc change reloads the proxy iframe (replacing contentWindow in jsdom) so doc two runs in a fresh proxy page.
+    expect(loadMsgs(seen)).toHaveLength(1);
+    vi.spyOn(iframeEl!.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+      seen.push(msg as Msg);
+    }) as typeof window.postMessage);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
     const sent2 = loadMsgs(seen);
     expect(sent2).toHaveLength(2);
     from(iframeEl!.contentWindow!, { px: "load", token: sent2[1].token });
