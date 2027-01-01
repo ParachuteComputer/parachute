@@ -14,6 +14,9 @@ use tokio::task::JoinHandle;
 
 const SANDBOX_HTML: &[u8] = include_bytes!("../../sandbox/sandbox.html");
 const SANDBOX_JS: &[u8] = include_bytes!("../../sandbox/sandbox.js");
+/// Where the self-test's navigation probes go (src/applet/selftest/probe.ts `NAV_PROBE_URL`): the page must refuse it, and
+/// it allows frames the port this server is on.
+const NAV_PROBE_PORT: u16 = 59999;
 const MAX_CALLERS: usize = 32;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_DRAIN_BYTES: usize = 64 * 1024;
@@ -36,7 +39,11 @@ impl SandboxServer {
         if !valid_origin(&shell_origin) {
             return Err(io::Error::new(ErrorKind::InvalidInput, "invalid shell origin for sandbox CSP"));
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        if listener.local_addr()?.port() == NAV_PROBE_PORT {
+            // still held while the next is picked, so it is another
+            listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        }
         let addr = listener.local_addr()?;
         let port = addr.port();
         let origin = format!("http://127.0.0.1:{port}");

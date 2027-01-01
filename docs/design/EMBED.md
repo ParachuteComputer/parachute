@@ -223,6 +223,8 @@ embeds from someone else's vaults held at Review, each named, so the person can 
 One refusal stops no frame: the sandbox self-test's own navigation probe, to its made-up loopback address
 (`selftest/probe.ts` `NAV_PROBE_URL`), from its first navigation stage until a moment after it ends. So Parachute's
 own applets open beside a first start's self-test (T-476, 12-01); the probe frame still hears it as its pass.
+And in the native app a frame that sends itself to the sandbox proxy's own address is not refused, so it is not named or
+stopped: it becomes the proxy's static page, which sends nothing on and gets no command (APPLET-ORIGIN.md).
 
 ### When it can't run
 
