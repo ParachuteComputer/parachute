@@ -294,7 +294,7 @@ test("experiment #2: outer sandbox=allow-scripts loads ./sandbox.js under script
     await expect.poll(async () => {
       const events = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
       return events.map((e) => e.data);
-    }, { timeout: 5000 }).toEqual([{ px: "load", token: "exp2" }]);
+    }, { timeout: 5000 }).toEqual([{ px: "ack", token: "exp2" }, { px: "load", token: "exp2" }]);
 
     // No script-src violation inside sandbox.html when loading ./sandbox.js under 'self'.
     const scriptViolations = await page.evaluate(() =>
