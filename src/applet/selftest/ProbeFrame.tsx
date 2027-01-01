@@ -13,7 +13,7 @@ export type ProbeOutcome = { report: unknown; violation: boolean };
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const withoutCsp = (doc: string) => doc.replace(CSP_META, "");
 const NO_GRANT = {};
-type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; /** The proxy never took the document: called instead of `proxyUnreachable` (run.tsx, where the proxy is the only way). */ onSilent?: () => void; onDone: (o: ProbeOutcome) => void };
+type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; /** The proxy never took this document: called instead of `proxyUnreachable` (run.tsx, where the proxy is the only way). */ onSilent?: () => void; onDone: (o: ProbeOutcome) => void };
 
 /** Total time the proxy gets on the main stage on its own clock (covers a late `px:load` plus every sequential check timeout in `PROBE_HTML`). */
 const PROXY_MAIN_MAX_MS = 30_000;

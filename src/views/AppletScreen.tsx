@@ -127,6 +127,7 @@ import { hubCheck, knownHubs } from "../services/hubs";
 import type { Session } from "../applet/session";
 import { appDeps, tappingIn } from "../shell/appDeps";
 import { runDecision, UNANSWERED } from "../applet/selftest/gate";
+import { proxyOnly } from "../applet/sandboxTransport";
 import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
 import { appletOutbox } from "../vault/outbox/applet";
@@ -746,7 +747,8 @@ export default function AppletScreen() {
   // its vault needs at the hub (else the card says so, and one tap asks the hub)
   // only from an approval no older than what this device has seen since (a Revoke here raises that), and, on a device
   // that runs approved code only, one made under that same warning
-  const approvedElsewhere = !!signedNow?.run && status !== "ok" && !!subject && signedNow.content.n >= (floorOf(approvalSubject(rec!, entry!.noteId, entry!.manifest.id)) ?? 0)
+  // (nor before the self-test says how applets run here: the grant keeps which it was)
+  const approvedElsewhere = mode !== "closed" && !!signedNow?.run && status !== "ok" && !!subject && signedNow.content.n >= (floorOf(approvalSubject(rec!, entry!.noteId, entry!.manifest.id)) ?? 0)
     && (mode !== "approved-code" || signedNow.content.runs === "approved-code")
     // a section of Settings is out of the approval's hash: the card that was signed must have said it
     && approvalCoversSection(entry?.settings, entry?.manifest.name ?? "", signedNow.content.face);
@@ -1393,7 +1395,8 @@ export default function AppletScreen() {
   // Back returns where the person came from: its own screen under this one first (a step), else the screen before it;
   // on the first screen of a start, the launcher
   const back = (nav: Parameters<typeof backOrLauncher>[0]) => { if (kept.shown && stepNow() > 0) history.back(); else backOrLauncher(nav); };
-  const plainNote = note ? <Link to={`${noteHref(rec.key, note.id)}?with=vault`}>Open {titleOf(note)} in the vault view</Link> : null;
+  // (the vault view is off too where no frame runs before the self-test passes: sandboxTransport.ts `proxyOnly`)
+  const plainNote = note && !(mode === "closed" && proxyOnly()) ? <Link to={`${noteHref(rec.key, note.id)}?with=vault`}>Open {titleOf(note)} in the vault view</Link> : null;
   const theirsLabel = notMine ? ` · ${rec.vault}'s` : "";
   // (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself, or doesn't
   // offer: the bar wouldn't show it)

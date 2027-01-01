@@ -343,10 +343,11 @@ export function SelfTestRunner() {
   if (stage === null && proxyStage === null) return null;
   return (
     <>
+      {/* `onSilent`: the first stage hearing nothing is the origin not answering; a later one, a check that failed */}
       {stage !== null && !nowhere && (
         // `selftest`: one of the safety surfaces, drawn in the built-in look whatever the theme (styles.css, the shield)
         <div className="selftest selftest-frames" aria-hidden="true">
-          <ProbeFrame key={`srcdoc-${runSeq}-${STAGES[stage].id}`} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} via={only ? origin : null} onSilent={only ? () => finish(runSeq, null, false, true) : undefined} onDone={(o) => onStage(runSeq, stage, o)} />
+          <ProbeFrame key={`srcdoc-${runSeq}-${STAGES[stage].id}`} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} via={only ? origin : null} onSilent={only && stage === 0 ? () => finish(runSeq, null, false, true) : undefined} onDone={(o) => onStage(runSeq, stage, o)} />
         </div>
       )}
       {proxyStage !== null && (

@@ -271,6 +271,9 @@ export function declineFrame(vault: string, noteId: string, hash: string) {
 export function askAgain() { failedNow = null; barFailedNow = null; keep({ ...kept(), declined: undefined, failed: undefined, starting: undefined, barFailed: undefined, previewStopped: undefined }); }
 /** Try the frame's navigation again (Settings): only that; the frame's own marks stay as they are. */
 export function retryBar() { barFailedNow = null; keep({ ...kept(), barFailed: undefined }); }
+/** Draw the frame's navigation again if it only stopped for this session (Settings checks the self-test again, and the
+ *  address frames run on may answer now). */
+export function barAgain() { barFailedNow = null; set({}); }
 /** A card's Preview is on screen (its code's hash), or no longer (null): kept, so a preview that hangs the app is known
  *  at the next start (`previewStopped`, which its card says; shown again, it is that preview's mark again). */
 export function previewShown(hash: string | null) {

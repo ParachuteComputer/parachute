@@ -466,7 +466,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
  *  (handshake timeout) switches a latched proxy mount to `srcdoc`. On a web build told of a sandbox origin (`proxyOnly`)
  *  `via` is never null: it is undefined, with `off` saying why, until this window's self-test through the proxy has passed,
  *  and again on that mount when the proxy doesn't take its document in time (until the self-test is run again). */
-export function useHostProxyOrigin(): { via: string | null | undefined; off: FrameOff | null; fallback: () => void } {
+export function useHostProxyOrigin(): { via: string | null | undefined; off: FrameOff | null; /** `off` for this mount alone: try it again. */ retry: (() => void) | null; fallback: () => void } {
   const origin = useSandboxOrigin();
   const only = proxyOnly();
   const may = useSyncExternalStore(subscribeProxyRun, proxyOnlyNow, proxyOnlyNow);
@@ -495,13 +495,15 @@ export function useHostProxyOrigin(): { via: string | null | undefined; off: Fra
     if (only) setSilent(true);
     setVia((cur) => (cur ? (only ? undefined : null) : cur));
   }, [only]);
-  return { via, off: !only || via ? null : silent ? "unanswered" : may === "open" ? "waiting" : may, fallback };
+  const retry = useCallback(() => setSilent(false), []);
+  return { via, off: !only || via ? null : silent ? "unanswered" : may === "open" ? "waiting" : may, retry: silent && may === "open" ? retry : null, fallback };
 }
 
-/** In place of a frame that may not start (`useHostProxyOrigin`'s `off`): still checking, or off and why. */
-export function FrameOffNote({ off }: { off: FrameOff }) {
+/** In place of a frame that may not start (`useHostProxyOrigin`'s `off`): still checking, or off and why. `retry`: only this
+ *  one is off, so it is tried again here; else Settings checks them all again. */
+export function FrameOffNote({ off, retry }: { off: FrameOff; retry: (() => void) | null }) {
   if (off === "waiting") return <div className="card selftest frame-off" role="status"><p>Checking that applets are sealed on this device…</p></div>;
-  return <div className="card selftest frame-off" role="alert"><p>This is off on this device: {off === "unanswered" ? "the address it runs on didn't answer" : "the self-test didn't pass"}.</p><p className="selftest-actions"><Link to="/settings/applets">Applets settings</Link></p></div>;
+  return <div className="card selftest frame-off" role="alert"><p>This is off on this device: {off === "unanswered" ? "the address it runs on didn't answer" : "the self-test didn't pass"}.</p><p className="selftest-actions">{retry ? <button type="button" className="quiet-button" onClick={retry}>Try again</button> : <Link to="/settings/applets">Applets settings</Link>}</p></div>;
 }
 
 /** How long a real host (`AppletFrame`, `EmbedIframe`) waits after setting the proxy `src` for `sandbox.js`'s `px:ack`
@@ -574,7 +576,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
-  const { via, off, fallback } = useHostProxyOrigin();
+  const { via, off, retry, fallback } = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
   const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null });
@@ -582,7 +584,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);
-  if (via === undefined) return off && <FrameOffNote off={off} />;
+  if (via === undefined) return off && <FrameOffNote off={off} retry={retry} />;
   if (stopped) return <p className="applet-stopped error" role="alert">{stopped === "unnamed" ? PAGE_STOPPED_MESSAGE : STOPPED_MESSAGE}</p>;
   return <iframe key={via ?? "srcdoc"} ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

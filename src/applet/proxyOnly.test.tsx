@@ -125,7 +125,17 @@ describe("frames on a web build told of a sandbox origin", { timeout: 20_000 }, 
     expect(frames()).toEqual([]);
   });
 
-  it("one whose proxy doesn't take its document in time goes off, not to srcdoc, until the self-test runs again", async () => {
+  it("a later stage that hears nothing is a check that failed, not an origin that didn't answer", async () => {
+    const { run } = await start();
+    const main = probes.now as Probe;
+    await act(async () => { main.onDone({ report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }); });
+    expect((probes.now as Probe).nav).toBe(true);
+    expect((probes.now as Probe).onSilent).toBeUndefined();
+    await answer(true);
+    expect(run.selfTestNow().unanswered).toBe(false);
+  });
+
+  it("one whose proxy doesn't take its document in time goes off, not to srcdoc, until it is tried again or the self-test runs again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { run, barFailed } = await start();
     await answer();
@@ -135,9 +145,26 @@ describe("frames on a web build told of a sandbox origin", { timeout: 20_000 }, 
     expect(frames()).toEqual([]);
     expect(screen.getAllByText("This is off on this device: the address it runs on didn't answer.")).toHaveLength(2);
     expect(barFailed).toHaveBeenCalledWith("the address it runs on didn't answer", false);
+    // tried again by itself: only it
+    await act(async () => { screen.getAllByRole("button", { name: "Try again" })[1].click(); });
+    expect(document.querySelectorAll("iframe.app-frame")).toHaveLength(1);
+    expect(frames()).toHaveLength(1);
     await act(async () => { run.runSelfTest(); });
     await answer();
     expect(frames()).toHaveLength(3);
+  });
+
+  it("Settings' check gives a Bar that went off another try", async () => {
+    await start();
+    await answer();
+    const source = await import("../shell/frameSource");
+    const choice = { run: "vault", hash: "tsx:bar", approved: { bar: true } } as unknown as Parameters<typeof source.barNow>[0];
+    source.barFailed("tsx:bar", "the address it runs on didn't answer", false);
+    expect(source.barNow(choice)).toBeNull();
+    const { default: AppletSettings } = await import("../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[]} /></MemoryRouter>);
+    await act(async () => { screen.getByRole("button", { name: "Check again that applets are sealed" }).click(); });
+    expect(source.barNow(choice)).toEqual({ hash: "tsx:bar" });
   });
 
   it("while it runs again, a frame already drawn stays as it is, and a new one waits", async () => {
