@@ -107,9 +107,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   }, [via, resetProxy]);
   // Track mount state in a layout effect rather than clearing proxySession in a passive cleanup, so StrictMode's
   // simulated unmount/remount preserves an early proxy load while real unmount still closes liveProxy().
+  const reconnectPending = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => { mounted.current = false; reconnectPending.current = true; };
   }, []);
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const prevProxyInputs = useRef<{ via: string | null; srcDoc: string } | null>(null);
@@ -118,10 +119,12 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     prevProxyInputs.current = { via, srcDoc };
     if (!prev) return;
     if (prev.via !== via) {
+      reconnectPending.current = false;
       resetProxy();
       return;
     }
     if (via && prev.srcDoc !== srcDoc) {
+      reconnectPending.current = false;
       const s = proxySession.current;
       const expected = proxySrc(via);
       const matches = !!s && frame.current === s.el && s.src === expected && s.el.getAttribute("src") === expected;
@@ -283,6 +286,25 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     setDocToken(nextToken);
   }, [liveProxy]);
   useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
+  // After a Suspense hide and reveal (React 19 keeps passive effects connected, so the delivery effect above won't
+  // re-run for the same srcDoc), re-check the committed iframe: adopt a session recorded while hidden (or re-arm one
+  // whose token was never sent), otherwise reload the proxy. (StrictMode disconnects passive effects first, so
+  // sessionDocRef.current is null there and this stays a no-op.)
+  useLayoutEffect(() => {
+    if (!reconnectPending.current) return;
+    reconnectPending.current = false;
+    if (!via || sessionDocRef.current !== srcDoc) return;
+    const el = frame.current;
+    const expected = proxySrc(via);
+    const s = proxySession.current;
+    if (s && el === s.el && s.src === expected && el.getAttribute("src") === expected) {
+      if (!s.sent) { s.doc = null; s.docToken = null; }
+      sendDoc(srcDoc);
+    } else {
+      resetProxy();
+      if (el && el.getAttribute("src") === expected) el.src = expected;
+    }
+  }, [via, srcDoc, resetProxy, sendDoc]);
 
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;

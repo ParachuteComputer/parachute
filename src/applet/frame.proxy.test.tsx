@@ -2,7 +2,7 @@
 // Lifecycle tests for useSealedFrame({ via }) (Gemini review round 1: N2):
 // - StrictMode and a fast load event between render and passive effect must post only one { px: "load" } message.
 // - Re-arming after stopOnViolation unmounted the iframe must not post before the new iframe loads or keep stale answered.
-import { StrictMode, Suspense, startTransition, useEffect, useLayoutEffect, useRef } from "react";
+import { StrictMode, Suspense, startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { createRouter } from "./router";
@@ -865,5 +865,170 @@ describe("useSealedFrame srcdoc arming gap", () => {
     expect(ready2[1].data?.data?.launch).toBe("second");
     expect(ready2[1].data?.data?.theme).toEqual({ "--accent": "second" });
     expect(seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "sheet")).toHaveLength(1);
+  });
+
+  it("delivers the document when an already-mounted Suspense boundary hides while sandbox.html loads and then reveals", async () => {
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let triggerSuspend!: (v: boolean) => void;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    let suspend = false;
+    function Blocker() {
+      const [, setS] = useState(0);
+      triggerSuspend = (v) => { suspend = v; setS((n) => n + 1); };
+      if (suspend) throw gate;
+      return null;
+    }
+
+    function Host() {
+      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>after-suspense</p>", router, grant, via: PROXY });
+      return <iframe ref={(el) => { frame.current = el; if (el) iframeEl = el; }} data-answered={String(answered)} title="proxy-suspense-hide" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(
+      <Suspense fallback={<p>waiting</p>}>
+        <Host />
+        <Blocker />
+      </Suspense>,
+    );
+    expect(iframeEl).not.toBeNull();
+    let srcSetCount = 0;
+    const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
+    Object.defineProperty(iframeEl!, "src", {
+      configurable: true,
+      get() { return origGet.call(this); },
+      set(v: string) { srcSetCount++; origSet.call(this, v); },
+    });
+    const posts = recordPosts(iframeEl!.contentWindow!);
+
+    // Hide the already-mounted Suspense boundary while sandbox.html is still loading.
+    act(() => { triggerSuspend(true); });
+    expect(view.container.textContent).toBe("waiting");
+    expect(iframeEl!.style.display).toBe("none");
+
+    // sandbox.html finishes loading while the Suspense boundary is hidden.
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    expect(loadMsgs(posts)).toHaveLength(0);
+
+    // Resolve the Suspense boundary; the recorded session is adopted without reloading and the same srcDoc is delivered.
+    suspend = false;
+    await act(async () => { release(); await gate; });
+    expect(iframeEl!.style.display).toBe("");
+    expect(srcSetCount).toBe(0);
+    const loads = loadMsgs(posts);
+    expect(loads).toHaveLength(1);
+    expect(loads[0].srcdoc).toBe("<p>after-suspense</p>");
+    from(iframeEl!.contentWindow!, { px: "load", token: loads[0].token });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
+  });
+
+  it("reloads the proxy when an already-mounted Suspense boundary reveals without a recorded session", async () => {
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let triggerSuspend!: (v: boolean) => void;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    let suspend = false;
+    function Blocker() {
+      const [, setS] = useState(0);
+      triggerSuspend = (v) => { suspend = v; setS((n) => n + 1); };
+      if (suspend) throw gate;
+      return null;
+    }
+
+    function Host() {
+      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>after-suspense-reload</p>", router, grant, via: PROXY });
+      return <iframe ref={(el) => { frame.current = el; if (el) iframeEl = el; }} data-answered={String(answered)} title="proxy-suspense-reload" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(
+      <Suspense fallback={<p>waiting</p>}>
+        <Host />
+        <Blocker />
+      </Suspense>,
+    );
+    expect(iframeEl).not.toBeNull();
+    const realSrc = iframeEl!.getAttribute("src")!;
+    let srcSetCount = 0;
+    const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
+    Object.defineProperty(iframeEl!, "src", {
+      configurable: true,
+      get() { return origGet.call(this); },
+      set(v: string) { srcSetCount++; origSet.call(this, v); },
+    });
+
+    act(() => { triggerSuspend(true); });
+    expect(view.container.textContent).toBe("waiting");
+    expect(iframeEl!.style.display).toBe("none");
+
+    // Reveal without a proxy load having been recorded: reload the proxy and deliver once the reloaded page loads.
+    suspend = false;
+    await act(async () => { release(); await gate; });
+    expect(iframeEl!.style.display).toBe("");
+    expect(srcSetCount).toBe(1);
+    expect(iframeEl!.getAttribute("src")).toBe(realSrc);
+
+    const posts = recordPosts(iframeEl!.contentWindow!);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const loads = loadMsgs(posts);
+    expect(loads).toHaveLength(1);
+    expect(loads[0].srcdoc).toBe("<p>after-suspense-reload</p>");
+    from(iframeEl!.contentWindow!, { px: "load", token: loads[0].token });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
+  });
+
+  it("preserves an already-armed session across Suspense hide and reveal without reloading", async () => {
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let triggerSuspend!: (v: boolean) => void;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    let suspend = false;
+    function Blocker() {
+      const [, setS] = useState(0);
+      triggerSuspend = (v) => { suspend = v; setS((n) => n + 1); };
+      if (suspend) throw gate;
+      return null;
+    }
+
+    function Host() {
+      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>already-armed</p>", router, grant, via: PROXY });
+      return <iframe ref={(el) => { frame.current = el; if (el) iframeEl = el; }} data-answered={String(answered)} title="proxy-suspense-armed" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(
+      <Suspense fallback={<p>waiting</p>}>
+        <Host />
+        <Blocker />
+      </Suspense>,
+    );
+    expect(iframeEl).not.toBeNull();
+    let srcSetCount = 0;
+    const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
+    Object.defineProperty(iframeEl!, "src", {
+      configurable: true,
+      get() { return origGet.call(this); },
+      set(v: string) { srcSetCount++; origSet.call(this, v); },
+    });
+    const posts = recordPosts(iframeEl!.contentWindow!);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const loads = loadMsgs(posts);
+    expect(loads).toHaveLength(1);
+    from(iframeEl!.contentWindow!, { px: "load", token: loads[0].token });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
+
+    act(() => { triggerSuspend(true); });
+    expect(view.container.textContent).toBe("waiting");
+    suspend = false;
+    await act(async () => { release(); await gate; });
+
+    expect(iframeEl!.style.display).toBe("");
+    expect(srcSetCount).toBe(0);
+    expect(loadMsgs(posts)).toHaveLength(1);
+    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
   });
 });
