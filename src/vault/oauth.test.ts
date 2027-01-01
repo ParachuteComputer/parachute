@@ -120,6 +120,14 @@ describe("completeSignIn", () => {
       { ...pending({ state: "bad-allow" }), allow: { subject: "s", scope: "x", html: "", mode: "bad" } },
       { ...pending({ state: "bad-mcp" }), parachute: { ...P, accountMcp: "javascript:alert(1)" } },
       { ...pending({ state: "bad-template" }), parachute: { ...P, vaultTemplate: "https://hub.example/no-placeholder" } },
+      { ...pending({ state: "bad-template-host" }), issuer: "https://x.example", tokenEndpoint: "https://x.example/oauth/token", parachute: { hub: "https://x.example", issuer: "https://x.example", accountMcp: "https://x.example/account/mcp", vaultTemplate: "https://{name}.example/vault" } },
+      { ...pending({ state: "bad-template-dup" }), parachute: { ...P, vaultTemplate: "https://hub.example/{name}/vault/{name}" } },
+      { ...pending({ state: "bad-template-query" }), parachute: { ...P, vaultTemplate: "https://hub.example/v?at={name}" } },
+      { ...pending({ state: "bad-template-hash" }), parachute: { ...P, vaultTemplate: "https://hub.example/v#{name}" } },
+      { ...pending({ state: "bad-template-origin" }), parachute: { ...P, vaultTemplate: "https://evil.example/vault/{name}" } },
+      { ...pending({ state: "bad-template-creds" }), parachute: { ...P, vaultTemplate: "https://user:pw@hub.example/vault/{name}" } },
+      { ...pending({ state: "bad-template-http" }), parachute: { ...P, vaultTemplate: "http://hub.example/vault/{name}" } },
+      { ...pending({ state: "bad-template-pub-scheme" }), parachute: { ...P, publicOrigin: "http://127.0.0.1:4100", vaultTemplate: "http://127.0.0.1:4100/vault/{name}" } },
       { ...pending({ state: "bad-redirect" }), redirectUri: "javascript:alert(1)" },
     ]) {
       const s = bad.state;
@@ -129,7 +137,7 @@ describe("completeSignIn", () => {
     }
     expect(called).toBe(0);
 
-    // Valid marks pass schema validation.
+    // Valid marks and valid cross-origin Cloud/publicOrigin vaultTemplates pass schema validation.
     for (const marks of [
       { listed: ["recipes"], whose: "mine" as const, mine: null },
       { listed: ["recipes"], whose: "mine" as const, mine: ["recipes"] },
@@ -138,31 +146,42 @@ describe("completeSignIn", () => {
       const done = await completeSignIn("code", "good-marks", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
       expect(done.pending.marks).toEqual(marks);
     }
+    const cloudIssuer = "https://cloud.parachute.computer";
+    putPending(pending({
+      state: "good-cloud-template",
+      issuer: cloudIssuer,
+      tokenEndpoint: `${cloudIssuer}/oauth/token`,
+      parachute: { hub: cloudIssuer, issuer: cloudIssuer, accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
+    }));
+    expect((await completeSignIn("code", "good-cloud-template", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }))).vault).toBe("recipes");
+    putPending(pending({
+      state: "good-public-template",
+      parachute: { ...P, publicOrigin: "https://notes.hub.example", vaultTemplate: "https://notes.hub.example/vault/{name}" },
+    }));
+    expect((await completeSignIn("code", "good-public-template", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }))).vault).toBe("recipes");
   });
-  it("a successful sign-in clears every pending record for the same issuer so abandoned first steps don't drop a working registration", async () => {
+  it("a successful sign-in clears only its own state record and leaves concurrent same-hub and other-hub flows intact", async () => {
     const other = { hub: "https://other.example", issuer: "https://other.example", accountMcp: "https://other.example/account/mcp", vaultTemplate: "https://other.example/vault/{name}" };
     const reg: string[] = [];
-    // Abandoned first-step flow A, live open flow C for same issuer, and flow D for another issuer.
-    putPending(pending({ state: "abandoned-list", step: "list", vault: undefined, level: undefined, clientId: "client-dead" }));
-    putPending(pending({ state: "other-open-same-hub", vault: "notes", clientId: "client-1" }));
+    // Two concurrent open flows for the same hub plus a flow for another hub.
+    const authRecipes = new URL(await beginSignIn(begin({ vault: "recipes", level: "read" }), discovery(META, reg)));
+    const stateRecipes = authRecipes.searchParams.get("state")!;
+    const authNotes = new URL(await beginSignIn(begin({ vault: "notes", level: "read" }), discovery(META, reg)));
+    const stateNotes = authNotes.searchParams.get("state")!;
     putPending(pending({ state: "other-hub", parachute: other, issuer: "https://other.example", tokenEndpoint: "https://other.example/oauth/token", clientId: "client-x" }));
 
-    // Fresh sign-in B registers client-1 and completes successfully.
-    const authB = new URL(await beginSignIn(begin({ vault: "recipes", level: "read", fresh: true }), discovery(META, reg)));
-    const stateB = authB.searchParams.get("state")!;
-    expect(authB.searchParams.get("client_id")).toBe("client-1");
-    await completeSignIn("code-b", stateB, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
-
-    // Every pending record for https://hub.example is gone; https://other.example remains.
-    expect(localStorage.getItem(pendingKey("abandoned-list"))).toBeNull();
-    expect(localStorage.getItem(pendingKey("other-open-same-hub"))).toBeNull();
-    expect(localStorage.getItem(pendingKey(stateB))).toBeNull();
+    // Completing recipes clears only recipes; notes (same hub) and other-hub remain intact.
+    const doneRecipes = await completeSignIn("code-r", stateRecipes, hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read" }));
+    expect(doneRecipes.vault).toBe("recipes");
+    expect(localStorage.getItem(pendingKey(stateRecipes))).toBeNull();
+    expect(localStorage.getItem(pendingKey(stateNotes))).not.toBeNull();
     expect(localStorage.getItem(pendingKey("other-hub"))).not.toBeNull();
 
-    // Next fresh sign-in to https://hub.example keeps client-1 instead of discarding it.
-    const authC = new URL(await beginSignIn(begin({ step: "list", fresh: true }), discovery(META, reg)));
-    expect(authC.searchParams.get("client_id")).toBe("client-1");
-    expect(reg).toHaveLength(1);
+    // Notes still has its PKCE verifier and completes cleanly afterward.
+    const doneNotes = await completeSignIn("code-n", stateNotes, hub(200, { access_token: jwt("vault.notes"), scope: "vault:notes:read" }));
+    expect(doneNotes.vault).toBe("notes");
+    expect(localStorage.getItem(pendingKey(stateNotes))).toBeNull();
+    expect(localStorage.getItem(pendingKey("other-hub"))).not.toBeNull();
   });
   it("disables redirects on token exchange, refresh, and revoke, and re-checks tokenEndpoint origin", async () => {
     const seen: { url: string; redirect?: RequestRedirect }[] = [];
@@ -275,7 +294,7 @@ function discovery(meta: Record<string, string>, registered: string[]) {
 }
 const META = { issuer: "https://hub.example", authorization_endpoint: "https://hub.example/oauth/authorize", token_endpoint: "https://hub.example/oauth/token", registration_endpoint: "https://hub.example/oauth/register", code_challenge_methods_supported: ["S256"] } as unknown as Record<string, string>;
 
-const begin = (b: Partial<Begin>, hub = "https://hub.example"): Begin => ({ parachute: { ...P, hub, issuer: hub }, step: "open", how: "page", ...b });
+const begin = (b: Partial<Begin>, hub = "https://hub.example"): Begin => ({ parachute: { ...P, hub, issuer: hub, vaultTemplate: `${hub}/vault/{name}` }, step: "open", how: "page", ...b });
 
 describe("beginSignIn", () => {
   it("asks for one vault at a time: read alone, or read and write; never another vault and never more than asked", async () => {
@@ -328,7 +347,7 @@ describe("beginSignIn", () => {
   });
   it("on a page Parachute Cloud itself serves, the app is Parachute: Cloud keeps that name for its own addresses (T-476)", async () => {
     const names: string[] = [];
-    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const };
+    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", vaultTemplate: "https://cloud.example/vault/{name}", door: "cloud" as const };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register" };
     // a Cloud that takes the name from its own pages' return address
     const own = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -361,7 +380,7 @@ describe("beginSignIn", () => {
   });
   it("on Parachute Cloud, registers under a name Cloud takes from an app outside it (it keeps \"Parachute\" for its own pages)", async () => {
     const names: string[] = [];
-    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const };
+    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", vaultTemplate: "https://cloud.example/vault/{name}", door: "cloud" as const };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register" };
     const url = new URL(await beginSignIn({ parachute: cloud, step: "list", how: "page" }, cloudLike(meta, names)));
     expect(url.searchParams.get("client_id")).toBe("client-1");
@@ -373,7 +392,7 @@ describe("beginSignIn", () => {
   });
   it("on a personal door (door: \"personal\", T-1137), registers under the same name as on Cloud: it runs Cloud's workers, which keep \"Parachute\"", async () => {
     const names: string[] = [];
-    const personal = { ...P, hub: "https://me.workers.example", issuer: "https://me.workers.example", door: "personal" as const };
+    const personal = { ...P, hub: "https://me.workers.example", issuer: "https://me.workers.example", vaultTemplate: "https://me.workers.example/vault/{name}", door: "personal" as const };
     const meta = { ...META, issuer: "https://me.workers.example", authorization_endpoint: "https://me.workers.example/oauth/authorize", token_endpoint: "https://me.workers.example/oauth/token", registration_endpoint: "https://me.workers.example/oauth/register" };
     const url = new URL(await beginSignIn({ parachute: personal, step: "list", how: "page" }, cloudLike(meta, names)));
     expect(url.searchParams.get("client_id")).toBe("client-1");
@@ -381,7 +400,7 @@ describe("beginSignIn", () => {
   });
   it("on a device, signs in under the id the hub reserves for the app (Cloud's parachute-app) where the hub says who sent each return: no registration, so its page names Parachute", async () => {
     const names: string[] = [];
-    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const, appClientId: "parachute-app" };
+    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", vaultTemplate: "https://cloud.example/vault/{name}", door: "cloud" as const, appClientId: "parachute-app" };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register" };
     const withIss = { ...meta, authorization_response_iss_parameter_supported: true } as unknown as Record<string, string>;
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
@@ -414,7 +433,7 @@ describe("beginSignIn", () => {
   });
   it("a device that registered on Cloud as plain \"Vault app\" registers once more under its device's name, then keeps it", async () => {
     const names: string[] = [];
-    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const };
+    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", vaultTemplate: "https://cloud.example/vault/{name}", door: "cloud" as const };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register" };
     // what an earlier build kept: the registration under the hub and return address only
     localStorage.setItem("parachute.oauth.clients.v1", JSON.stringify({ "https://cloud.example http://localhost:3000/oauth/callback": "old-vault-app" }));
@@ -428,7 +447,7 @@ describe("beginSignIn", () => {
     expect(Object.values(JSON.parse(localStorage.getItem("parachute.oauth.clients.v1")!))).not.toContain("old-vault-app");
   });
   it("a hub that refused the reserved id gets a registration on the next sign-in", async () => {
-    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const, appClientId: "parachute-app" };
+    const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", vaultTemplate: "https://cloud.example/vault/{name}", door: "cloud" as const, appClientId: "parachute-app" };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register", authorization_response_iss_parameter_supported: true } as unknown as Record<string, string>;
     putPending(pending({ parachute: cloud, issuer: "https://cloud.example", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "parachute-app", reserved: true, iss: true }));
     await expect(completeSignIn("code", "s1", hub(401, { error: "invalid_client" }), "https://cloud.example")).rejects.toThrow(/refused/);
