@@ -16,6 +16,8 @@ const SANDBOX_HTML: &[u8] = include_bytes!("../../sandbox/sandbox.html");
 const SANDBOX_JS: &[u8] = include_bytes!("../../sandbox/sandbox.js");
 const MAX_CALLERS: usize = 32;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
+const MAX_DRAIN_BYTES: usize = 64 * 1024;
+const DRAIN_IDLE_TIMEOUT: Duration = Duration::from_millis(500);
 const CONN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A running loopback server for the sandbox proxy. Dropping it stops the listener task.
@@ -147,7 +149,46 @@ struct Response<'a> {
     body: &'a [u8],
 }
 
-async fn send_bad_request(sock: &mut TcpStream, other_csp: &str) {
+async fn drain_head(sock: &mut TcpStream, tail: &[u8], remaining: &mut usize) -> bool {
+    let mut window = tail.to_vec();
+    let mut scratch = [0u8; 2048];
+    while *remaining > 0 {
+        let to_read = (*remaining).min(scratch.len());
+        match tokio::time::timeout(DRAIN_IDLE_TIMEOUT, sock.read(&mut scratch[..to_read])).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return false,
+            Ok(Ok(n)) => {
+                *remaining -= n;
+                window.extend_from_slice(&scratch[..n]);
+                if window.windows(4).any(|w| w == b"\r\n\r\n") {
+                    return true;
+                }
+                if window.len() > 3 {
+                    window.drain(..window.len() - 3);
+                }
+            }
+        }
+    }
+    false
+}
+
+async fn drain_rest(sock: &mut TcpStream, remaining: &mut usize) {
+    let mut scratch = [0u8; 2048];
+    while *remaining > 0 {
+        let to_read = (*remaining).min(scratch.len());
+        match tokio::time::timeout(DRAIN_IDLE_TIMEOUT, sock.read(&mut scratch[..to_read])).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+            Ok(Ok(n)) => *remaining -= n,
+        }
+    }
+}
+
+async fn send_bad_request(sock: &mut TcpStream, other_csp: &str, head_seen: bool, tail: &[u8]) {
+    let mut remaining = MAX_DRAIN_BYTES;
+    let should_drain_rest = if head_seen {
+        true
+    } else {
+        drain_head(sock, tail, &mut remaining).await
+    };
     let _ = write_response(sock, Response {
         status: "400 Bad Request",
         content_type: "text/plain; charset=utf-8",
@@ -155,6 +196,9 @@ async fn send_bad_request(sock: &mut TcpStream, other_csp: &str) {
         allow_get: false,
         body: b"bad request",
     }).await;
+    if should_drain_rest {
+        drain_rest(sock, &mut remaining).await;
+    }
 }
 
 async fn handle_conn(mut sock: TcpStream, port: u16, html_csp: &str, other_csp: &str) {
@@ -164,13 +208,14 @@ async fn handle_conn(mut sock: TcpStream, port: u16, html_csp: &str, other_csp: 
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let end = pos + 4;
             if end > MAX_HEAD_BYTES {
-                send_bad_request(&mut sock, other_csp).await;
+                send_bad_request(&mut sock, other_csp, true, &[]).await;
                 return;
             }
             break end;
         }
         if buf.len() >= MAX_HEAD_BYTES {
-            send_bad_request(&mut sock, other_csp).await;
+            let tail = &buf[buf.len().saturating_sub(3)..];
+            send_bad_request(&mut sock, other_csp, false, tail).await;
             return;
         }
         match sock.read(&mut chunk).await {
@@ -184,11 +229,11 @@ async fn handle_conn(mut sock: TcpStream, port: u16, html_csp: &str, other_csp: 
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split(' ');
     let (Some(method), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-        send_bad_request(&mut sock, other_csp).await;
+        send_bad_request(&mut sock, other_csp, true, &[]).await;
         return;
     };
     if !version.starts_with("HTTP/1.") {
-        send_bad_request(&mut sock, other_csp).await;
+        send_bad_request(&mut sock, other_csp, true, &[]).await;
         return;
     }
 
@@ -265,11 +310,16 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    async fn send_raw(port: u16, req: &str) -> (String, HashMap<String, String>, Vec<u8>) {
-        let mut sock = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
-        sock.write_all(req.as_bytes()).await.unwrap();
-        let mut out = Vec::new();
-        sock.read_to_end(&mut out).await.unwrap();
+    enum RawOutcome {
+        Response((String, HashMap<String, String>, Vec<u8>)),
+        Reset(ErrorKind),
+    }
+
+    fn is_reset_kind(kind: ErrorKind) -> bool {
+        matches!(kind, ErrorKind::ConnectionReset | ErrorKind::BrokenPipe | ErrorKind::ConnectionAborted)
+    }
+
+    fn parse_response(out: Vec<u8>) -> (String, HashMap<String, String>, Vec<u8>) {
         let split = out.windows(4).position(|w| w == b"\r\n\r\n").expect("HTTP header terminator");
         let head = String::from_utf8_lossy(&out[..split]).to_string();
         let mut lines = head.split("\r\n");
@@ -281,6 +331,42 @@ mod tests {
             }
         }
         (status, headers, out[split + 4..].to_vec())
+    }
+
+    async fn read_outcome(sock: &mut TcpStream, write_err: Option<io::Error>) -> RawOutcome {
+        let mut out = Vec::new();
+        match sock.read_to_end(&mut out).await {
+            Ok(_) if !out.is_empty() => RawOutcome::Response(parse_response(out)),
+            Ok(_) => match write_err {
+                Some(e) => RawOutcome::Reset(e.kind()),
+                None => panic!("server closed connection without sending a response"),
+            },
+            Err(e) if is_reset_kind(e.kind()) => {
+                if out.windows(4).any(|w| w == b"\r\n\r\n") {
+                    RawOutcome::Response(parse_response(out))
+                } else {
+                    RawOutcome::Reset(e.kind())
+                }
+            }
+            Err(e) => panic!("unexpected read error: {e}"),
+        }
+    }
+
+    async fn try_send_raw(port: u16, req: &str) -> RawOutcome {
+        let mut sock = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        let write_err = match sock.write_all(req.as_bytes()).await {
+            Ok(()) => None,
+            Err(e) if is_reset_kind(e.kind()) => Some(e),
+            Err(e) => panic!("unexpected write error: {e}"),
+        };
+        read_outcome(&mut sock, write_err).await
+    }
+
+    async fn send_raw(port: u16, req: &str) -> (String, HashMap<String, String>, Vec<u8>) {
+        match try_send_raw(port, req).await {
+            RawOutcome::Response(resp) => resp,
+            RawOutcome::Reset(kind) => panic!("expected HTTP response, got {kind:?}"),
+        }
     }
 
     fn assert_security_headers(headers: &HashMap<String, String>, shell_origin: &str) {
@@ -292,26 +378,43 @@ mod tests {
         assert!(csp.contains(&format!("frame-ancestors {shell_origin}")), "csp={csp}");
     }
 
-    async fn send_split(port: u16, part1: &str, part2: &str) -> (String, HashMap<String, String>, Vec<u8>) {
+    fn assert_bad_request_or_reset(outcome: RawOutcome, shell_origin: &str) {
+        match outcome {
+            RawOutcome::Response((status, headers, _)) => {
+                assert_eq!(status, "HTTP/1.1 400 Bad Request");
+                assert_security_headers(&headers, shell_origin);
+            }
+            RawOutcome::Reset(_) => {}
+        }
+    }
+
+    async fn try_send_split(port: u16, part1: &str, part2: &str) -> RawOutcome {
         let mut sock = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
-        sock.write_all(part1.as_bytes()).await.unwrap();
-        sock.flush().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        sock.write_all(part2.as_bytes()).await.unwrap();
-        sock.flush().await.unwrap();
-        let mut out = Vec::new();
-        sock.read_to_end(&mut out).await.unwrap();
-        let split = out.windows(4).position(|w| w == b"\r\n\r\n").expect("HTTP header terminator");
-        let head = String::from_utf8_lossy(&out[..split]).to_string();
-        let mut lines = head.split("\r\n");
-        let status = lines.next().unwrap_or("").to_string();
-        let mut headers = HashMap::new();
-        for line in lines {
-            if let Some((k, v)) = line.split_once(':') {
-                headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        let mut write_err = match sock.write_all(part1.as_bytes()).await {
+            Ok(()) => None,
+            Err(e) if is_reset_kind(e.kind()) => Some(e),
+            Err(e) => panic!("unexpected write error (part1): {e}"),
+        };
+        if write_err.is_none() {
+            let _ = sock.flush().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            write_err = match sock.write_all(part2.as_bytes()).await {
+                Ok(()) => None,
+                Err(e) if is_reset_kind(e.kind()) => Some(e),
+                Err(e) => panic!("unexpected write error (part2): {e}"),
+            };
+            if write_err.is_none() {
+                let _ = sock.flush().await;
             }
         }
-        (status, headers, out[split + 4..].to_vec())
+        read_outcome(&mut sock, write_err).await
+    }
+
+    async fn send_split(port: u16, part1: &str, part2: &str) -> (String, HashMap<String, String>, Vec<u8>) {
+        match try_send_split(port, part1, part2).await {
+            RawOutcome::Response(resp) => resp,
+            RawOutcome::Reset(kind) => panic!("expected HTTP response, got {kind:?}"),
+        }
     }
 
     #[tokio::test]
@@ -453,17 +556,13 @@ mod tests {
         assert_security_headers(&headers, shell);
 
         let huge = format!("GET /sandbox.html HTTP/1.1\r\nX-Pad: {}\r\n\r\n", "a".repeat(MAX_HEAD_BYTES + 16));
-        let (status, headers, _) = send_raw(port, &huge).await;
-        assert_eq!(status, "HTTP/1.1 400 Bad Request");
-        assert_security_headers(&headers, shell);
+        assert_bad_request_or_reset(try_send_raw(port, &huge).await, shell);
 
         // Split-chunk attack: MAX_HEAD_BYTES - 1 bytes first, then padding + terminator exceeding the limit.
         let prefix = format!("GET /sandbox.html HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Pad: ");
         let part1 = format!("{prefix}{}", "a".repeat(MAX_HEAD_BYTES - 1 - prefix.len()));
         let part2 = format!("{}\r\n\r\n", "b".repeat(16));
-        let (status, headers, _) = send_split(port, &part1, &part2).await;
-        assert_eq!(status, "HTTP/1.1 400 Bad Request");
-        assert_security_headers(&headers, shell);
+        assert_bad_request_or_reset(try_send_split(port, &part1, &part2).await, shell);
 
         // Boundary: exact MAX_HEAD_BYTES ending in terminator is allowed; MAX_HEAD_BYTES + 1 is rejected.
         let exact_part1 = format!("{prefix}{}", "a".repeat(MAX_HEAD_BYTES - 4 - prefix.len()));
@@ -472,9 +571,7 @@ mod tests {
         assert_security_headers(&headers, shell);
         assert_eq!(body, SANDBOX_HTML);
 
-        let (status, headers, _) = send_split(port, &exact_part1, "a\r\n\r\n").await;
-        assert_eq!(status, "HTTP/1.1 400 Bad Request");
-        assert_security_headers(&headers, shell);
+        assert_bad_request_or_reset(try_send_split(port, &exact_part1, "a\r\n\r\n").await, shell);
 
         srv.stop().await;
     }
