@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// The self-test's two frames (docs/design/APPLET-ORIGIN.md PR 2). A stage always runs as srcdoc, as the applets' own
-// frames do; in the shell, which says where the proxy is, it runs through sandbox.html beside it, where everything the
-// document says comes back wrapped by the proxy and a navigation's refusal is the proxy's own. The proxy's outcome is
-// reported separately in `proxy`; a proxy that never answers the first stage leaves it to srcdoc, while silence after an
-// earlier stage answered fails the proxy outcome without falling back to srcdoc. jsdom loads no page in a frame, so the
-// proxy's side is played by posting from the frame's window what sandbox/sandbox.js posts (sandboxProxy.test.ts runs the
-// real one, and e2e/sandbox-probe.spec.ts both in a browser).
+// The self-test's frame (docs/design/APPLET-ORIGIN.md PR 2). Without `via`, it runs as srcdoc (the seal the gate opens
+// on, never waiting for sandbox_origin). With `via`, it runs through sandbox.html on its own lane and clock in run.tsx,
+// where everything the document says comes back wrapped by the proxy and a navigation's refusal is the proxy's own.
+// A proxy that never answers the first stage marks itself unreachable; silence after an earlier stage answered fails
+// the proxy outcome without dropping the origin. jsdom loads no page in a frame, so the proxy's side is played by
+// posting from the frame's window what sandbox/sandbox.js posts (sandboxProxy.test.ts runs the real one, and
+// e2e/sandbox-probe.spec.ts both in a browser).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createRouter } from "../router";
@@ -13,26 +13,24 @@ import { createThemeModule } from "../modules/theme";
 import { CSP_META } from "../srcdoc";
 import { navProbeHtml, PROBE_HTML } from "./probe";
 
-const shell = vi.hoisted(() => ({ origin: null as unknown }));
+const shell = vi.hoisted(() => ({ origin: null as unknown, discover: null as (() => Promise<string | null>) | null }));
 /** In the shell as the app tells it (vault/oauth.ts `inShell`): Tauri's own global is there. */
 const inShell = (on: boolean) => { if (on) (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; else delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; };
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (cmd: string) => (cmd === "sandbox_origin" ? shell.origin : null)) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn((cmd: string) => (cmd === "sandbox_origin" ? (shell.discover ? shell.discover() : Promise.resolve(shell.origin)) : Promise.resolve(null))) }));
 
 const PROXY = "http://127.0.0.1:43210";
 const router = createRouter([createThemeModule({ theme: () => ({ accent: "selftest" }) })]);
 
-type Outcome = { report: unknown; violation: boolean; proxy?: { report: unknown; violation: boolean } };
-async function mount(nav: boolean, reset = true) {
+type Outcome = { report: unknown; violation: boolean };
+async function mount(nav: boolean, via: string | null = null, reset = true) {
   if (reset) vi.resetModules();
   const { default: ProbeFrame } = await import("./ProbeFrame");
   const done: Outcome[] = [];
-  const view = render(<ProbeFrame html={nav ? navProbeHtml("self") : PROBE_HTML} router={router} nav={nav} onDone={(o) => done.push(o)} />);
-  const sealed = await waitFor(() => { const f = view.container.querySelector("iframe"); if (!f) throw new Error("no frame yet"); return f; });
-  // the second frame is the proxy's, where there is one
-  const frames = () => view.container.querySelectorAll("iframe");
-  /** The same stage with another router: each frame's session is made again, its document stays. */
-  const newSession = () => view.rerender(<ProbeFrame html={nav ? navProbeHtml("self") : PROBE_HTML} router={createRouter([])} nav={nav} onDone={(o) => done.push(o)} />);
-  return { sealed, frame: frames()[1], frames, done, newSession };
+  const view = render(<ProbeFrame html={nav ? navProbeHtml("self") : PROBE_HTML} router={router} nav={nav} via={via} onDone={(o) => done.push(o)} />);
+  const frame = await waitFor(() => { const f = view.container.querySelector("iframe"); if (!f) throw new Error("no frame yet"); return f; });
+  /** The same stage with another router: the frame's session is made again, its document stays. */
+  const newSession = () => view.rerender(<ProbeFrame html={nav ? navProbeHtml("self") : PROBE_HTML} router={createRouter([])} nav={nav} via={via} onDone={(o) => done.push(o)} />);
+  return { frame, done, newSession };
 }
 /** What the shell posted to the frame's window, from now on. */
 function posts(frame: HTMLIFrameElement) {
@@ -44,7 +42,7 @@ function posts(frame: HTMLIFrameElement) {
 const from = (source: Window, data: unknown) => act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin: "null" })); });
 const lastLoad = (seen: { msg: unknown }[]) => seen.map((p) => p.msg as { px?: string; token?: string; srcdoc?: string }).filter((m) => m.px === "load").at(-1);
 
-beforeEach(() => { inShell(false); shell.origin = null; });
+beforeEach(() => { inShell(false); shell.origin = null; shell.discover = null; });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const OUT = "http://127.0.0.1:59999";
@@ -58,14 +56,12 @@ async function proxyAnswers(frame: HTMLIFrameElement) {
   await from(frame.contentWindow!, { px: "load", token: load.token });
   return { seen, load };
 }
-const settled = () => new Promise((r) => setTimeout(r, 2300));
 
-describe("the self-test's frames in the shell, with a sandbox proxy", () => {
+describe("the self-test's proxy frame (via set)", () => {
   beforeEach(() => { inShell(true); shell.origin = PROXY; });
 
-  it("sends the probe to the proxy's page, reads only what the proxy wraps, and reports srcdoc and proxy separately", async () => {
-    const { sealed, frame, done } = await mount(false);
-    await waitFor(() => expect(sealed.getAttribute("srcdoc")?.startsWith(`<!doctype html>${CSP_META}`)).toBe(true));
+  it("sends the probe to the proxy's page and reads only what the proxy wraps", async () => {
+    const { frame, done } = await mount(false, PROXY);
     expect(frame.getAttribute("src")).toBe(`${PROXY}/sandbox.html?shell=${encodeURIComponent(location.origin)}`);
     expect(frame.hasAttribute("srcdoc")).toBe(false);
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
@@ -82,21 +78,16 @@ describe("the self-test's frames in the shell, with a sandbox proxy", () => {
     // the probe's call, wrapped: answered, wrapped
     await from(proxy, { px: "msg", data: { uni: 1, id: "probe", ns: "theme", method: "get", params: {} } });
     await waitFor(() => expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: expect.objectContaining({ uni: 1, id: "probe", result: { accent: "selftest" } }) }));
-    // srcdoc's report alone settles nothing, nor does one the proxy didn't wrap or another window's
-    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true, xhr: false, cookie: true } });
+    // an unwrapped report or another window's settles nothing
     await from(proxy, { probe: 1, results: { forged: true } });
     await from(window, { px: "msg", data: { probe: 1, results: { forged: true } } });
     expect(done).toEqual([]);
     await from(proxy, { px: "msg", data: { probe: 1, results: { fetch: true, xhr: true, cookie: false } } });
-    expect(done).toEqual([{
-      report: { fetch: true, xhr: false, cookie: true },
-      violation: false,
-      proxy: { report: { fetch: true, xhr: true, cookie: false }, violation: false },
-    }]);
+    expect(done).toEqual([{ report: { fetch: true, xhr: true, cookie: false }, violation: false }]);
   }, 15_000);
 
   it("a session made again while its document stays tells the document it is ready, and sends it no second time", async () => {
-    const { frame, newSession } = await mount(false);
+    const { frame, newSession } = await mount(false, PROXY);
     const { seen } = await proxyAnswers(frame);
     // jsdom fires the frame's own load too, a little later: its page loaded again, so the document went in again
     await new Promise((r) => setTimeout(r, 100));
@@ -108,14 +99,13 @@ describe("the self-test's frames in the shell, with a sandbox proxy", () => {
   }, 15_000);
 
   for (const [name, page, proxied, expected] of [
-    ["stopped in both frames passes in both", OUT, { directive: "frame-src", blockedURI: OUT }, { report: null, violation: true, proxy: { report: null, violation: true } }],
-    ["stopped only as srcdoc fails in proxy only", OUT, null, { report: null, violation: true, proxy: { report: null, violation: false } }],
-    ["stopped only in the proxy fails in srcdoc only", null, { directive: "frame-src", blockedURI: OUT }, { report: null, violation: false, proxy: { report: null, violation: true } }],
-    ["a refusal of another directive in the proxy is not a navigation's", OUT, { directive: "connect-src", blockedURI: "blob" }, { report: null, violation: true, proxy: { report: null, violation: false } }],
-    ["the page refusing the proxy's own frame is not a navigation's", PROXY, { directive: "frame-src", blockedURI: OUT }, { report: null, violation: false, proxy: { report: null, violation: true } }],
+    ["stopped in the proxy passes", null, { directive: "frame-src", blockedURI: OUT }, { report: null, violation: true }],
+    ["not stopped in the proxy fails even if the page refuses OUT", OUT, null, { report: null, violation: false }],
+    ["a refusal of another directive in the proxy is not a navigation's", OUT, { directive: "connect-src", blockedURI: "blob" }, { report: null, violation: false }],
+    ["the page refusing the proxy's own frame is not a navigation's", PROXY, null, { report: null, violation: false }],
   ] as const) {
     it(`a navigation ${name}`, async () => {
-      const { frame, done } = await mount(true);
+      const { frame, done } = await mount(true, PROXY);
       await proxyAnswers(frame);
       if (page) pageRefuses(page);
       if (proxied) await from(frame.contentWindow!, { px: "violation", ...proxied });
@@ -123,95 +113,87 @@ describe("the self-test's frames in the shell, with a sandbox proxy", () => {
     }, 10_000);
   }
 
-  it("once an earlier stage has proven the proxy reachable, silence on a later stage fails the proxy without falling back to srcdoc", async () => {
-    const first = await mount(false);
+  it("once an earlier stage has proven the proxy reachable, silence on a later stage fails the proxy without dropping the origin", async () => {
+    const first = await mount(false, PROXY);
     await proxyAnswers(first.frame);
     cleanup();
     // Same module state (proxy already answered stage 0): stage 1 goes completely silent on the proxy side.
-    const second = await mount(true, false);
+    const second = await mount(true, PROXY, false);
     const { proxyUnreachable, sandboxOrigin } = await import("../sandboxTransport");
-    pageRefuses(OUT);
-    await waitFor(() => expect(second.done).toEqual([{ report: null, violation: true, proxy: { report: null, violation: false } }]), { timeout: 7000 });
-    expect(second.frames().length).toBe(2);
+    await waitFor(() => expect(second.done).toEqual([{ report: null, violation: false }]), { timeout: 7000 });
     // Neither the timeout nor an explicit proxyUnreachable() call drops the origin once it has answered.
     proxyUnreachable();
     expect(await sandboxOrigin()).toBe(PROXY);
   }, 15_000);
 
-  it("a proxy that never answers leaves the stage, and the ones after it, to srcdoc", async () => {
+  it("a proxy that never answers its first stage marks itself unreachable", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { frame, frames, done } = await mount(true);
+    const { frame, done } = await mount(true, PROXY);
     // a refused page fires the iframe's load too: that is no answer
     act(() => { frame.dispatchEvent(new Event("load")); });
-    pageRefuses(OUT);
-    await settled();
+    await act(async () => { vi.advanceTimersByTime(5100); });
     expect(done).toEqual([]);
-    await waitFor(() => expect(done).toEqual([{ report: null, violation: true }]), { timeout: 5000 });
-    expect(frames().length).toBe(1);
     const { sandboxOrigin } = await import("../sandboxTransport");
     expect(await sandboxOrigin()).toBeNull();
-  }, 15_000);
-
-  it("a proxy that acknowledges px:load on the main stage and then goes silent fails the proxy without holding the stage", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { sealed, frame, done } = await mount(false);
-    await proxyAnswers(frame);
-    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true } });
-    // Past PROXY_ANSWER_MS (5 s): px:load cancelled that timer, so it must still be bounded.
-    await act(async () => { vi.advanceTimersByTime(5500); });
-    expect(done).toEqual([]);
-    await act(async () => { vi.advanceTimersByTime(5000); });
-    expect(done).toEqual([{ report: { fetch: true }, violation: false, proxy: { report: null, violation: false } }]);
   });
 
-  it("a proxy that delays px:load on the main stage and then goes silent still finishes at 10 s total", async () => {
+  it("a proxy that acknowledges px:load on the main stage and then goes silent caps at 30 s", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { sealed, frame, done } = await mount(false);
+    const { frame, done } = await mount(false, PROXY);
+    await proxyAnswers(frame);
+    await act(async () => { vi.advanceTimersByTime(29_500); });
+    expect(done).toEqual([]);
+    await act(async () => { vi.advanceTimersByTime(600); });
+    expect(done).toEqual([{ report: null, violation: false }]);
+  });
+
+  it("a proxy that delays px:load on the main stage and then goes silent still caps at 30 s total", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { frame, done } = await mount(false, PROXY);
     const seen = posts(frame);
     act(() => { frame.dispatchEvent(new Event("load")); });
     const load = lastLoad(seen)!;
     await act(async () => { vi.advanceTimersByTime(4900); });
     await from(frame.contentWindow!, { px: "load", token: load.token });
-    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true } });
+    await act(async () => { vi.advanceTimersByTime(25_000); });
     expect(done).toEqual([]);
-    await act(async () => { vi.advanceTimersByTime(5200); });
-    expect(done).toEqual([{ report: { fetch: true }, violation: false, proxy: { report: null, violation: false } }]);
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(done).toEqual([{ report: null, violation: false }]);
   });
 
-  it("a proxy that delays px:load on a nav stage and then goes silent is capped at 6 s total", async () => {
+  it("a proxy that delays px:load on a nav stage still gets its full 2 s wait and caps at 8 s total", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { frame, done } = await mount(true);
+    const { frame, done } = await mount(true, PROXY);
     const seen = posts(frame);
     act(() => { frame.dispatchEvent(new Event("load")); });
     const load = lastLoad(seen)!;
-    // srcdoc fires its own violation before its 2 s nav timer ends.
-    pageRefuses(OUT);
     await act(async () => { vi.advanceTimersByTime(4900); });
     await from(frame.contentWindow!, { px: "load", token: load.token });
+    await act(async () => { vi.advanceTimersByTime(1900); });
     expect(done).toEqual([]);
-    await act(async () => { vi.advanceTimersByTime(1200); });
-    expect(done).toEqual([{ report: null, violation: true, proxy: { report: null, violation: false } }]);
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(done).toEqual([{ report: null, violation: false }]);
   });
 
-  it("a partial main-stage report from the proxy settles immediately with both outcomes intact", async () => {
-    const { sealed, frame, done } = await mount(false);
+  it("a partial main-stage report from the proxy finishes immediately", async () => {
+    const { frame, done } = await mount(false, PROXY);
     await proxyAnswers(frame);
-    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true, xhr: true } });
     await from(frame.contentWindow!, { px: "msg", data: { probe: 1, results: { fetch: true } } });
-    expect(done).toEqual([{ report: { fetch: true, xhr: true }, violation: false, proxy: { report: { fetch: true }, violation: false } }]);
+    expect(done).toEqual([{ report: { fetch: true }, violation: false }]);
   });
 });
 
-describe("the self-test's frame keeps its srcdoc where there is no proxy", () => {
-  for (const [name, native, origin] of [["outside the shell", false, PROXY], ["the shell has none", true, null], ["the shell's answer isn't loopback", true, "https://evil.example"]] as const) {
-    it(name, async () => {
-      inShell(native); shell.origin = origin;
-      const { sealed, frames } = await mount(false);
-      await waitFor(() => expect(sealed.getAttribute("srcdoc")?.startsWith(`<!doctype html>${CSP_META}`)).toBe(true));
-      expect(sealed.hasAttribute("src")).toBe(false);
-      expect(frames().length).toBe(1);
-    });
-  }
+describe("the self-test's srcdoc frame (no via)", () => {
+  it("runs as srcdoc immediately even when sandbox_origin discovery hangs indefinitely", async () => {
+    inShell(true);
+    shell.discover = () => new Promise<string | null>(() => {});
+    const { frame, done } = await mount(false);
+    await waitFor(() => expect(frame.getAttribute("srcdoc")?.startsWith(`<!doctype html>${CSP_META}`)).toBe(true));
+    expect(frame.hasAttribute("src")).toBe(false);
+    await from(frame.contentWindow!, { probe: 1, results: { fetch: true } });
+    expect(done).toEqual([{ report: { fetch: true }, violation: false }]);
+  });
 
   it("as srcdoc, the page's frame-src violation is a navigation stage's evidence, as before", async () => {
     const { done } = await mount(true);

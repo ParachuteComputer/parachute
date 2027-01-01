@@ -2,7 +2,7 @@
 // Lifecycle tests for useSealedFrame({ via }) (Gemini review round 1: N2):
 // - StrictMode and a fast load event between render and passive effect must post only one { px: "load" } message.
 // - Re-arming after stopOnViolation unmounted the iframe must not post before the new iframe loads or keep stale answered.
-import { StrictMode, useEffect, useLayoutEffect, useRef } from "react";
+import { StrictMode, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { createRouter } from "./router";
@@ -179,5 +179,52 @@ describe("useSealedFrame srcdoc arming gap", () => {
     act(() => { h.iframe().dispatchEvent(new Event("load")); });
     expect(readyMsgs(h.seen)).toHaveLength(1);
     expect(h.loadedAgainSpy).not.toHaveBeenCalled();
+  });
+
+  it("ignores an about:blank load while a setArmed render suspends before committing srcdoc", async () => {
+    const seen: { uni?: number; event?: string }[] = [];
+    const loadedAgainSpy = vi.spyOn(violations, "loadedAgain");
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let suspend = true;
+    let sawArmedRender = false;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    function Host() {
+      const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc: "<p>suspended</p>", router, grant });
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el && !iframeEl) {
+          iframeEl = el;
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+            seen.push(msg as { uni?: number; event?: string });
+          }) as typeof window.postMessage);
+        }
+      };
+      if (liveDoc !== undefined && suspend) {
+        sawArmedRender = true;
+        throw gate;
+      }
+      return <iframe ref={attach} title="srcdoc-suspend" srcDoc={liveDoc} onLoad={onLoad} />;
+    }
+
+    render(<Suspense fallback={<p>waiting</p>}><Host /></Suspense>);
+    expect(sawArmedRender).toBe(true);
+    expect(iframeEl).not.toBeNull();
+    expect(iframeEl!.hasAttribute("srcdoc")).toBe(false);
+
+    // An about:blank load fires while the setArmed render is suspended and uncommitted.
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    expect(readyMsgs(seen)).toHaveLength(0);
+    expect(loadedAgainSpy).not.toHaveBeenCalled();
+
+    // Once the suspended render commits srcdoc and the real document loads, ready fires once with no false second load.
+    suspend = false;
+    await act(async () => { release(); await gate; });
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>suspended</p>");
+    // jsdom fires load automatically when srcdoc is applied; dispatch only if it has not yet fired.
+    if (readyMsgs(seen).length === 0) act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    expect(loadedAgainSpy).not.toHaveBeenCalled();
+    expect(readyMsgs(seen)).toHaveLength(1);
   });
 });

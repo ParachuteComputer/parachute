@@ -8,12 +8,15 @@ import { createThemeModule } from "../modules/theme";
 import { clearSelfTest, currentUserAgent, gateMode, parseSelfTest, platformName, readSelfTestRaw, storeSelfTest, subscribeSelfTest, type GateMode } from "./gate";
 import { evaluateProbe, navProbeHtml, navVerdict, NAV_STAGES, PROBE_HTML, type ProbeResult } from "./probe";
 import ProbeFrame, { type ProbeOutcome } from "./ProbeFrame";
+import { useSandboxOrigin } from "../sandboxTransport";
 import { runtimeFacts } from "./runtime";
 import { deviceAgent } from "../../shell/agent";
 import { setProbing } from "../violations";
 import { listVaults, subscribeVaults } from "../../vault/store";
 
 const TIMEOUT_MS = 40000;
+/** Separate diagnostic budget for the proxy lane (30 s main + 4 × 8 s nav = 62 s), decoupled from TIMEOUT_MS. */
+const PROXY_TIMEOUT_MS = 65000;
 const STUB_ROUTER = createRouter([createThemeModule({ theme: () => ({ accent: "selftest" }) })]);
 const STAGES = [{ id: "main", html: PROBE_HTML, nav: false }, ...NAV_STAGES.map((s) => ({ id: s.id, html: navProbeHtml(s.vector), nav: true }))];
 export const PLATFORM = platformName(deviceAgent());
@@ -69,14 +72,58 @@ export function useGate(): GateMode | "closed" {
   return gateMode(PLATFORM, run.version, parseSelfTest(raw), currentUserAgent(), undefined, run.runtime);
 }
 
+function warnProxyFailure(res: ProbeResult, proxyRes: ProbeResult | null, saved: boolean | null) {
+  if (!proxySelfTestFailed(res, proxyRes)) return;
+  const ids = proxyFailedChecks(res, proxyRes).map((c) => c.id).join(", ");
+  if (gateNow() !== "closed") {
+    if (saved === true) {
+      console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
+    } else {
+      console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy (storage could not be updated)", ids);
+    }
+  } else if (saved === false) {
+    console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test result could not be saved", ids);
+  } else {
+    console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test did not pass", ids);
+  }
+}
+
+/** Diagnostic proxy lane: discovers `sandbox_origin` and runs the proxy stages on its own clock, never touching the gate. */
+function ProxyLane({ runSeq, stage, onStage, onTimeout, onUnavailable }: { runSeq: number; stage: number; onStage: (i: number, o: ProbeOutcome) => void; onTimeout: () => void; onUnavailable: () => void }) {
+  const via = useSandboxOrigin();
+  const unavailableRef = useRef(onUnavailable);
+  unavailableRef.current = onUnavailable;
+  const timeoutRef = useRef(onTimeout);
+  timeoutRef.current = onTimeout;
+  useEffect(() => { if (via === null) unavailableRef.current(); }, [via]);
+  useEffect(() => {
+    if (!via) return;
+    const t = window.setTimeout(() => timeoutRef.current(), PROXY_TIMEOUT_MS);
+    return () => window.clearTimeout(t);
+  }, [via, runSeq]);
+  if (!via) return null;
+  const s = STAGES[stage];
+  return (
+    <div className="selftest selftest-frames" aria-hidden="true">
+      <ProbeFrame key={`proxy-${runSeq}-${s.id}`} html={s.html} nav={s.nav} router={STUB_ROUTER} via={via} onDone={(o) => onStage(stage, o)} />
+    </div>
+  );
+}
+
 /** Mounted once at the app's root: decides whether to run, and runs. Renders hidden frames only while running. */
 export function SelfTestRunner() {
   const run = useSelfTestRun();
   const [stage, setStage] = useState<number | null>(null);
+  const [proxyStage, setProxyStage] = useState<number | null>(null);
+  const [runSeq, setRunSeq] = useState(0);
   const report = useRef<Record<string, unknown>>({});
   const proxyReport = useRef<Record<string, unknown>>({});
-  const proxyRan = useRef(false);
-  const token = useRef(0);
+  const srcdocResult = useRef<ProbeResult | null>(null);
+  const proxyResult = useRef<ProbeResult | null>(null);
+  const srcdocDone = useRef(false);
+  const proxyDone = useRef(false);
+  const savedRef = useRef<boolean | null>(null);
+  const runId = useRef(0);
   const offRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -101,58 +148,93 @@ export function SelfTestRunner() {
     if (!run.requested) return;
     // asked for where the facts came back unknown (the shell didn't answer): it can't run, so nothing is pending
     if (!run.version || !run.runtime) { if (run.known && state.pending) set({ pending: false }); return; }
+    const id = ++runId.current;
     report.current = {};
     proxyReport.current = {};
-    proxyRan.current = false;
-    set({ running: true, pending: false, timedOut: false });
+    srcdocResult.current = null;
+    proxyResult.current = null;
+    srcdocDone.current = false;
+    proxyDone.current = false;
+    savedRef.current = null;
+    setRunSeq(id);
+    set({ running: true, pending: false, timedOut: false, proxyLast: null });
     setStage(0);
+    setProxyStage(0);
   }, [run.requested, run.version, run.runtime, run.known]);
 
-  const finish = (r: Record<string, unknown> | null, timedOut = false) => {
-    token.current++;
+  const finish = (id: number, r: Record<string, unknown> | null, timedOut = false) => {
+    if (runId.current !== id || srcdocDone.current) return;
+    srcdocDone.current = true;
     const res = evaluateProbe(r);
-    const proxyRes = proxyRan.current ? evaluateProbe(proxyReport.current) : null;
+    srcdocResult.current = res;
     setStage(null);
     // a navigation probe's refusal may still be on its way: its address is the self-test's for a moment more
     if (probeTail) clearTimeout(probeTail);
     probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
-    if (proxySelfTestFailed(res, proxyRes)) {
-      const ids = proxyFailedChecks(res, proxyRes).map((c) => c.id).join(", ");
-      const staysOn = res.mode !== "failed" && Boolean(state.version && state.runtime);
-      if (staysOn) console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
-      else console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test did not pass", ids);
-    }
     // Restore strict gating here when the first real applet host moves onto the proxy, so a proxy failure closes the gate and clears the stored pass.
-    if (res.mode !== "failed" && state.version && state.runtime) storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime });
-    else clearSelfTest();
+    let saved: boolean | null = null;
+    if (res.mode !== "failed" && state.version && state.runtime) {
+      saved = storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime });
+    } else {
+      clearSelfTest();
+    }
+    savedRef.current = saved;
+    const proxyRes = proxyResult.current;
     set({ running: false, last: res, proxyLast: proxyRes, timedOut });
+    if (proxyRes) warnProxyFailure(res, proxyRes, saved);
   };
-  const onStage = (i: number, o: ProbeOutcome) => {
+  const finishProxy = (id: number, r: Record<string, unknown>) => {
+    if (runId.current !== id || proxyDone.current) return;
+    proxyDone.current = true;
+    const proxyRes = evaluateProbe(r);
+    proxyResult.current = proxyRes;
+    setProxyStage(null);
+    if (srcdocDone.current && srcdocResult.current) {
+      set({ proxyLast: proxyRes });
+      warnProxyFailure(srcdocResult.current, proxyRes, savedRef.current);
+    }
+  };
+  const stopProxy = (id: number) => {
+    if (runId.current !== id || proxyDone.current) return;
+    proxyDone.current = true;
+    setProxyStage(null);
+  };
+  const onStage = (id: number, i: number, o: ProbeOutcome) => {
+    if (runId.current !== id || srcdocDone.current) return;
     const s = STAGES[i];
     if (s.nav) report.current[s.id] = navVerdict(o);
     else if (o.report && typeof o.report === "object") Object.assign(report.current, o.report as Record<string, unknown>);
-    if (o.proxy) {
-      proxyRan.current = true;
-      if (s.nav) proxyReport.current[s.id] = navVerdict(o.proxy);
-      else if (o.proxy.report && typeof o.proxy.report === "object") Object.assign(proxyReport.current, o.proxy.report as Record<string, unknown>);
-    }
-    if (i + 1 < STAGES.length) setStage(i + 1); else finish(report.current);
+    if (i + 1 < STAGES.length) setStage(i + 1); else finish(id, report.current);
+  };
+  const onProxyStage = (id: number, i: number, o: ProbeOutcome) => {
+    if (runId.current !== id || proxyDone.current) return;
+    const s = STAGES[i];
+    if (s.nav) proxyReport.current[s.id] = navVerdict(o);
+    else if (o.report && typeof o.report === "object") Object.assign(proxyReport.current, o.report as Record<string, unknown>);
+    if (i + 1 < STAGES.length) setProxyStage(i + 1); else finishProxy(id, proxyReport.current);
   };
   // from the first navigation probe on, its refused address is the self-test's own (frame.tsx); the main stage navigates nowhere
   useEffect(() => { if (stage !== null && STAGES[stage].nav) { if (probeTail) { clearTimeout(probeTail); probeTail = null; } setProbing(true); } }, [stage]);
   useEffect(() => {
     if (stage === null) return;
-    const id = token.current;
-    const t = window.setTimeout(() => { if (token.current === id) finish(report.current, true); }, TIMEOUT_MS);
+    const id = runId.current;
+    const t = window.setTimeout(() => { if (runId.current === id) finish(id, report.current, true); }, TIMEOUT_MS);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage === null]);
+  }, [runSeq, stage === null]);
 
-  if (stage === null) return null;
+  if (stage === null && proxyStage === null) return null;
   return (
-    // `selftest`: one of the safety surfaces, drawn in the built-in look whatever the theme (styles.css, the shield)
-    <div className="selftest selftest-frames" aria-hidden="true">
-      <ProbeFrame key={STAGES[stage].id} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} onDone={(o) => onStage(stage, o)} />
-    </div>
+    <>
+      {stage !== null && (
+        // `selftest`: one of the safety surfaces, drawn in the built-in look whatever the theme (styles.css, the shield)
+        <div className="selftest selftest-frames" aria-hidden="true">
+          <ProbeFrame key={`srcdoc-${runSeq}-${STAGES[stage].id}`} html={STAGES[stage].html} nav={STAGES[stage].nav} router={STUB_ROUTER} onDone={(o) => onStage(runSeq, stage, o)} />
+        </div>
+      )}
+      {proxyStage !== null && (
+        <ProxyLane runSeq={runSeq} stage={proxyStage} onStage={(i, o) => onProxyStage(runSeq, i, o)} onTimeout={() => finishProxy(runSeq, proxyReport.current)} onUnavailable={() => stopProxy(runSeq)} />
+      )}
+    </>
   );
 }

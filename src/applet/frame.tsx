@@ -88,12 +88,15 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   tokensRef.current = opts.tokens ?? tokensNow;
   // The frame gets its document only once the session is listening: a document that posts while parsing
   // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `armedRef` tracks the committed
-  // `armed` value (for srcdoc, so an about:blank load between the session effect and the re-render that applies
-  // `srcdoc` is ignored); `sessionDocRef` tracks the active session effect (for the proxy, which does not wait on the
-  // `srcdoc` attribute).
+  // `armed` value in useLayoutEffect (not during render, so a yielded or suspended setArmed render cannot expose an
+  // uncommitted armed value while the iframe still holds about:blank); `sessionDocRef` tracks the active session
+  // effect for the proxy.
   const [armed, setArmed] = useState<string | null>(null);
-  const armedRef = useRef(armed);
-  armedRef.current = armed;
+  const armedRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    armedRef.current = armed;
+    return () => { armedRef.current = null; };
+  }, [armed]);
   const sessionDocRef = useRef<string | null>(null);
   const resetProxy = useCallback(() => {
     proxyUp.current = false;
@@ -234,8 +237,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       sendDoc();
       return;
     }
-    if (armedRef.current !== srcDocRef.current) return;
-    docLoaded(srcDocRef.current);
+    const doc = sessionDocRef.current;
+    // Also allow a synchronous srcdoc load fired during React's commit mutation phase before useLayoutEffect runs.
+    if (!doc || (armedRef.current !== doc && frame.current?.getAttribute("srcdoc") !== doc)) return;
+    docLoaded(doc);
   }, [via, sendDoc, docLoaded]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {

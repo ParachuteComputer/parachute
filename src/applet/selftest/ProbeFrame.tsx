@@ -1,63 +1,40 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
-import { hasProxyAnswered, proxyUnreachable, useSandboxOrigin } from "../sandboxTransport";
+import { hasProxyAnswered, proxyUnreachable } from "../sandboxTransport";
 import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
-/** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only).
- *  `proxy` is present when the sandbox proxy ran beside srcdoc. */
-export type ProbeOutcome = { report: unknown; violation: boolean; proxy?: { report: unknown; violation: boolean } };
+/** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only). */
+export type ProbeOutcome = { report: unknown; violation: boolean };
 
 // Test seam, compiled in only when the build sets VITE_APPLET_TESTHOOKS=1 (the Playwright build):
 // lets a test strip the CSP meta to prove the self-test fails without it. Production builds fold this to false.
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const withoutCsp = (doc: string) => doc.replace(CSP_META, "");
 const NO_GRANT = {};
-type ProbeProps = { html: string; router: Router; nav: boolean; onDone: (o: ProbeOutcome) => void };
+type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; onDone: (o: ProbeOutcome) => void };
 
 /** How long the proxy may take to answer a stage before it counts as not there. */
-const PROXY_ANSWER_MS = 5000;
-/** Total time the proxy gets on the main stage (whether it never posts `px:load` or goes silent after it). */
-const PROXY_MAIN_MAX_MS = 10_000;
-/** Total time the proxy gets on a nav stage: 10 s + 4 × 6 s = 34 s, under run.tsx's 40 s TIMEOUT_MS. */
-const PROXY_NAV_MAX_MS = 6_000;
+const PROXY_ANSWER_MS = 5_000;
+/** Total time the proxy gets on the main stage on its own clock (covers a late `px:load` plus every sequential check timeout in `PROBE_HTML`). */
+const PROXY_MAIN_MAX_MS = 30_000;
+/** Total time the proxy gets on a nav stage on its own clock (covers a late `px:load` plus the 2 s nav wait). */
+const PROXY_NAV_MAX_MS = 8_000;
 
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
  * frame, plus the probe's report channel. `nav` stages are judged only on what
  * the host observes: a `frame-src` violation of the host's own CSP, for the
  * probe's own address (the page refusing some other frame is no evidence).
- * The applets' own frames are srcdoc still, so the stage always runs as srcdoc: that is the seal the gate opens on. In the
- * shell it runs through the sandbox proxy (sandboxTransport.ts) beside it, where the host that observes is the proxy's
- * page, and its outcome is reported separately in `proxy`. A proxy that never answers holds no applet, so srcdoc alone
- * decides then; once the proxy has answered, silence on the main stage (after `px:load`) or on a later stage is bounded
- * and recorded as a proxy failure, without holding or closing the gate. When the last srcdoc host has moved
- * (docs/design/APPLET-ORIGIN.md PR 2), the srcdoc one goes.
+ * Without `via`, it runs as srcdoc (the seal the gate opens on). With `via`, it
+ * runs through the sandbox proxy (sandboxTransport.ts) on its own lane and clock
+ * in `run.tsx`, so proxy discovery or slowness never delays or closes the gate.
+ * A proxy that never answers holds no applet and marks itself unreachable; once
+ * the proxy has answered an earlier stage, silence on a later stage or after
+ * `px:load` is bounded and recorded as a proxy failure.
  */
-export default function ProbeFrame({ onDone, ...probe }: ProbeProps) {
-  const via = useSandboxOrigin();
-  const outcomes = useRef<{ srcdoc?: ProbeOutcome; proxy?: ProbeOutcome }>({});
-  const done = useRef(false);
-  const settle = () => {
-    const { srcdoc, proxy } = outcomes.current;
-    if (done.current || via === undefined || !srcdoc || (via && !proxy)) return;
-    done.current = true;
-    onDone(via && proxy ? { ...srcdoc, proxy } : srcdoc);
-  };
-  const settleRef = useRef(settle);
-  settleRef.current = settle;
-  // the proxy turned out not to be there after srcdoc was done
-  useEffect(() => settleRef.current(), [via]);
-  const from = (k: "srcdoc" | "proxy") => (o: ProbeOutcome) => { outcomes.current[k] = o; settleRef.current(); };
-  if (via === undefined) return null;
-  return <>
-    <Probe {...probe} via={null} onDone={from("srcdoc")} />
-    {via && <Probe {...probe} via={via} onDone={from("proxy")} />}
-  </>;
-}
-
-function Probe({ html, router, nav, onDone, via }: ProbeProps & { via: string | null }) {
+export default function ProbeFrame({ html, router, nav, via = null, onDone }: ProbeProps) {
   const srcDoc = useMemo(() => {
     const doc = frameSrcDoc(html);
     return TEST_HOOKS && (window as unknown as { __appletTest?: { stripCsp?: boolean } }).__appletTest?.stripCsp ? withoutCsp(doc) : doc;
@@ -95,8 +72,7 @@ function Probe({ html, router, nav, onDone, via }: ProbeProps & { via: string | 
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav, docIn]);
-  // Bound the whole stage through the proxy even after `px:load` cancels PROXY_ANSWER_MS (a stalled main probe or a
-  // slow proxy across all five stages must not exhaust run.tsx's 40 s TIMEOUT_MS and fail srcdoc).
+  // Bound the whole stage through the proxy even after `px:load` cancels PROXY_ANSWER_MS.
   useEffect(() => {
     if (!via) return;
     const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, nav ? PROXY_NAV_MAX_MS : PROXY_MAIN_MAX_MS);

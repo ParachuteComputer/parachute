@@ -45,9 +45,11 @@ export function readSelfTestRaw(): string | null {
   try { return localStorage.getItem(SELFTEST_KEY); } catch { return null; }
 }
 export function readSelfTest(): SelfTestPass | null { return parseSelfTest(readSelfTestRaw()); }
-export function storeSelfTest(pass: SelfTestPass): void {
-  try { localStorage.setItem(SELFTEST_KEY, JSON.stringify(pass)); } catch { /* storage unavailable: the gate stays closed */ }
+export function storeSelfTest(pass: SelfTestPass): boolean {
+  let ok = false;
+  try { localStorage.setItem(SELFTEST_KEY, JSON.stringify(pass)); ok = true; } catch { /* storage unavailable: the gate stays closed */ }
   notify();
+  return ok;
 }
 export function clearSelfTest(): void {
   try { localStorage.removeItem(SELFTEST_KEY); } catch { /* storage unavailable */ }

@@ -10,9 +10,21 @@ import { PROBE_CHECKS } from "./probe";
 import type { ProbeOutcome } from "./ProbeFrame";
 
 const held: (() => void)[] = [];
+const heldProxy: (() => void)[] = [];
+const shell = vi.hoisted(() => ({ discover: () => Promise.resolve(null as string | null) }));
+const inShell = (on: boolean) => { if (on) (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; else delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; };
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn((cmd: string) => (cmd === "sandbox_origin" ? shell.discover() : cmd === "app_version" ? Promise.resolve("test-version") : cmd === "webview_runtime" ? Promise.resolve("test-runtime") : Promise.resolve(null))) }));
 let answerOverride: ((nav: boolean) => ProbeOutcome) | null = null;
+let proxyOverride: ((nav: boolean) => ProbeOutcome) | null = null;
+let hangProxy = false;
+let proxyMounts = 0;
 vi.mock("./ProbeFrame", () => ({
-  default: ({ nav, onDone }: { nav: boolean; onDone: (o: ProbeOutcome) => void }) => {
+  default: ({ nav, via, onDone }: { nav: boolean; via?: string | null; onDone: (o: ProbeOutcome) => void }) => {
+    if (via) {
+      proxyMounts++;
+      if (!hangProxy) heldProxy.push(() => onDone(proxyOverride ? proxyOverride(nav) : nav ? { report: null, violation: true } : { report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }));
+      return null;
+    }
     held.push(() => onDone(answerOverride ? answerOverride(nav) : nav ? { report: null, violation: true } : { report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }));
     return null;
   },
@@ -26,6 +38,7 @@ let offs: (() => void)[] = [];
 async function start() {
   vi.resetModules();
   held.length = 0;
+  heldProxy.length = 0;
   const store = await import("../../vault/store");
   store.saveVault(rec);
   const run = await import("./run");
@@ -39,9 +52,15 @@ async function start() {
 const runState = (run: typeof import("./run")) => run.selfTestNow();
 /** Let each probe frame answer, one stage after the next. */
 async function pass() { for (let i = 0; i < 20 && held.length; i++) await act(async () => { held.shift()!(); }); }
+/** Let each proxy probe frame answer, one stage after the next. */
+async function passProxy() { for (let i = 0; i < 20 && heldProxy.length; i++) await act(async () => { heldProxy.shift()!(); }); }
+
+const PROXY = "http://127.0.0.1:43210";
+const ALL_PASS = () => Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
+const NO_RTC = () => Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, c.id !== "webrtc" && c.id !== "webrtcChild"]));
 
 describe("the self-test, from a start", () => {
-  beforeEach(() => { localStorage.clear(); answerOverride = null; });
+  beforeEach(() => { localStorage.clear(); answerOverride = null; proxyOverride = null; hangProxy = false; proxyMounts = 0; inShell(false); shell.discover = () => Promise.resolve(null); });
   afterEach(() => { offs.forEach((f) => f()); offs = []; cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it("reads as checking before its facts are known, and from then until the run, with no update between", async () => {
@@ -95,13 +114,13 @@ describe("the self-test, from a start", () => {
 
   it("a sandbox-proxy-only failure logs a warning, shows in AppletSettings, and leaves applets on", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
-    answerOverride = (nav) => nav
-      ? { report: null, violation: true, proxy: { report: null, violation: false } }
-      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
     const { run } = await start();
     await act(async () => { await run.whenGateKnown(); });
     await pass();
+    await passProxy();
     const s = runState(run);
     expect(s.last?.mode).toBe("sealed");
     expect(s.proxyLast?.mode).toBe("failed");
@@ -115,13 +134,14 @@ describe("the self-test, from a start", () => {
 
   it("approved-code in both srcdoc and proxy is not reported as a proxy failure", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const noRtc = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, c.id !== "webrtc" && c.id !== "webrtcChild"]));
-    answerOverride = (nav) => nav
-      ? { report: null, violation: true, proxy: { report: null, violation: true } }
-      : { report: noRtc, violation: false, proxy: { report: noRtc, violation: false } };
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    answerOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
     const { run } = await start();
     await act(async () => { await run.whenGateKnown(); });
     await pass();
+    await passProxy();
     expect(runState(run).last?.mode).toBe("approved-code");
     expect(runState(run).proxyLast?.mode).toBe("approved-code");
     expect(run.gateNow()).toBe("approved-code");
@@ -132,13 +152,14 @@ describe("the self-test, from a start", () => {
   }, 15_000);
 
   it("a srcdoc failure still closes the gate even when the proxy passes", async () => {
-    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
-    answerOverride = (nav) => nav
-      ? { report: null, violation: false, proxy: { report: null, violation: true } }
-      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    answerOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: ALL_PASS(), violation: false };
     const { run } = await start();
     await act(async () => { await run.whenGateKnown(); });
     await pass();
+    await passProxy();
     expect(runState(run).last?.mode).toBe("failed");
     expect(runState(run).proxyLast?.mode).toBe("sealed");
     expect(run.gateNow()).toBe("closed");
@@ -146,13 +167,14 @@ describe("the self-test, from a start", () => {
 
   it("when both srcdoc and proxy fail, warns and displays off without claiming applets stay on", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
-    answerOverride = (nav) => nav
-      ? { report: null, violation: false, proxy: { report: null, violation: false } }
-      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    answerOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
     const { run } = await start();
     await act(async () => { await run.whenGateKnown(); });
     await pass();
+    await passProxy();
     expect(runState(run).last?.mode).toBe("failed");
     expect(runState(run).proxyLast?.mode).toBe("failed");
     expect(run.gateNow()).toBe("closed");
@@ -169,13 +191,13 @@ describe("the self-test, from a start", () => {
 
   it("a timed-out or partial main-stage proxy report logs and shows in Settings while keeping applets on", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
-    answerOverride = (nav) => nav
-      ? { report: null, violation: true, proxy: { report: null, violation: true } }
-      : { report: allPass, violation: false, proxy: { report: { fetch: true }, violation: false } };
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: { fetch: true }, violation: false };
     const { run } = await start();
     await act(async () => { await run.whenGateKnown(); });
     await pass();
+    await passProxy();
     expect(runState(run).last?.mode).toBe("sealed");
     expect(runState(run).proxyLast?.mode).toBe("failed");
     expect(run.gateNow()).toBe("sealed");
@@ -188,13 +210,13 @@ describe("the self-test, from a start", () => {
 
   it("when the gate is closed after a passing srcdoc and failing proxy, AppletSettings does not claim applets stay on", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
-    answerOverride = (nav) => nav
-      ? { report: null, violation: true, proxy: { report: null, violation: false } }
-      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
     const { run } = await start();
     await act(async () => { await run.whenGateKnown(); });
     await pass();
+    await passProxy();
     const { clearSelfTest } = await import("./gate");
     act(() => clearSelfTest());
     expect(run.gateNow()).toBe("closed");
@@ -202,5 +224,136 @@ describe("the self-test, from a start", () => {
     render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
     expect(screen.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
     expect(screen.queryByText(/stay on/i)).toBeNull();
+  }, 15_000);
+
+  it("opens the gate within the srcdoc budget even when sandbox_origin discovery and the proxy both hang indefinitely", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    // Discovery never resolves; proxy would also hang if it ever mounted.
+    shell.discover = () => new Promise<string | null>(() => {});
+    hangProxy = true;
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    // Advance well past a short discovery delay; srcdoc runs immediately and opens the gate before TIMEOUT_MS (40 s).
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    await pass();
+    const s = runState(run);
+    expect(s.running).toBe(false);
+    expect(s.timedOut).toBe(false);
+    expect(s.last?.mode).toBe("sealed");
+    expect(s.proxyLast).toBeNull();
+    expect(proxyMounts).toBe(0);
+    expect(run.gateNow()).toBe("sealed");
+    expect(warn).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("opens the gate within the srcdoc budget when sandbox_origin resolves and the proxy hangs indefinitely", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    hangProxy = true;
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    await pass();
+    const s = runState(run);
+    expect(s.running).toBe(false);
+    expect(s.timedOut).toBe(false);
+    expect(s.last?.mode).toBe("sealed");
+    expect(s.proxyLast).toBeNull();
+    expect(proxyMounts).toBeGreaterThan(0);
+    expect(run.gateNow()).toBe("sealed");
+  }, 15_000);
+
+  it("records a failing proxy that finishes after the gate opened and logs the live gate state", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    let resolveOrigin!: (v: string | null) => void;
+    shell.discover = () => new Promise<string | null>((r) => { resolveOrigin = r; });
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    // srcdoc finishes while sandbox_origin is still pending: gate opens immediately.
+    await pass();
+    expect(run.gateNow()).toBe("sealed");
+    expect(runState(run).running).toBe(false);
+    expect(runState(run).proxyLast).toBeNull();
+    // Discovery resolves later and proxy fails: recorded and warned without closing the gate.
+    await act(async () => { resolveOrigin(PROXY); });
+    await passProxy();
+    expect(runState(run).proxyLast?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("sealed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving applets on"), expect.any(String));
+  }, 15_000);
+
+  it("does not warn that applets stay on when storeSelfTest fails to persist on a fresh install", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: "", appVersion: "1.0.0", userAgent: navigator.userAgent, mode: "sealed", runtime: "test" })).toBe(false);
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(runState(run).proxyLast?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("closed");
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("applets are off");
+    expect(logged).toContain("could not be saved");
+    expect(logged).not.toContain("leaving applets on");
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
+    expect(screen.queryByText(/stay on/i)).toBeNull();
+  }, 15_000);
+
+  it("reports storage failure accurately when storeSelfTest fails over an existing valid pass", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    const s = runState(run);
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: new Date().toISOString(), appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime! })).toBe(true);
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    await pass();
+    await passProxy();
+    expect(run.gateNow()).toBe("sealed");
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("leaving applets on");
+    expect(logged).toContain("storage could not be updated");
+  }, 15_000);
+
+  it("waits until srcdoc finishes before warning and exposing proxyLast when the proxy finishes first", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await passProxy();
+    expect(runState(run).running).toBe(true);
+    expect(runState(run).proxyLast).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    await pass();
+    expect(runState(run).running).toBe(false);
+    expect(runState(run).proxyLast?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("sealed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving applets on"), expect.any(String));
   }, 15_000);
 });
