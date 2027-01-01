@@ -231,14 +231,26 @@ describe("sandbox/sandbox.js relay", () => {
     px.sendMessage(winA, "null", { from: "A" });
     expect(px.toShell).toEqual([]);
 
-    // B's load and a subsequent self-navigation on B report tok-B.
+    // B's load and a subsequent self-navigation on B report tok-B; messages and violations carry tok-B too.
     px.fireInnerLoad(frameB);
     px.fireInnerLoad(frameB);
     px.sendMessage(winB, "null", { from: "B" });
+    px.fireViolation("frame-src", "http://127.0.0.1:59999/selftest-nav");
     expect(px.toShell).toEqual([
       { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
-      { msg: { px: "msg", data: { from: "B" } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", token: "tok-B", data: { from: "B" } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "violation", token: "tok-B", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/selftest-nav" }, targetOrigin: SHELL_ORIGIN },
+    ]);
+
+    // Replacing B with an untokened doc clears activeToken so stale tok-B never leaks.
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>C</p>" });
+    px.toShell.length = 0;
+    px.sendMessage(px.fakeInner, "null", { from: "C" });
+    px.fireViolation("frame-src", "http://127.0.0.1:59999/c");
+    expect(px.toShell).toEqual([
+      { msg: { px: "msg", data: { from: "C" } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "violation", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/c" }, targetOrigin: SHELL_ORIGIN },
     ]);
   });
 

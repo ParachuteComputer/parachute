@@ -59,14 +59,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const session = useRef<Session | null>(null);
   // the document that loaded: the srcdoc itself, or through the proxy the token it was sent with
   const loaded = useRef<string | null>(null);
-  // through the proxy: its page has loaded on this iframe element, which load event it was, the last doc sent for that
-  // load, the token of the document last sent to it, and whether it has answered (an iframe's own load says nothing: a
-  // refused page fires it too)
-  const proxyUp = useRef(false);
-  const proxyEl = useRef<HTMLIFrameElement | null>(null);
-  const proxyLoadSeq = useRef(0);
-  const sentDoc = useRef<{ el: HTMLIFrameElement; loadSeq: number; doc: string } | null>(null);
-  const lastSent = useRef<string | null>(null);
+  // through the proxy: the single live session minted on each verified proxy load (null whenever reset, mismatched,
+  // or unmounted). `docToken` is minted per sent document and cleared synchronously on any srcDoc change so stale
+  // messages from a superseded document are dropped before the replacement is sent.
+  const proxySession = useRef<{ el: HTMLIFrameElement; src: string; token: string; doc: string | null; docToken: string | null } | null>(null);
   const [answered, setAnswered] = useState(false);
   const sends = useRef(0);
   const readyRef = useRef(opts.ready);
@@ -91,14 +87,46 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const [armed, setArmed] = useState<string | null>(null);
   const sessionDocRef = useRef<string | null>(null);
   const resetProxy = useCallback(() => {
-    proxyUp.current = false;
-    proxyEl.current = null;
-    sentDoc.current = null;
-    lastSent.current = null;
+    proxySession.current = null;
     loaded.current = null;
     setAnswered(false);
   }, []);
+  const liveProxy = useCallback(() => {
+    const s = proxySession.current;
+    if (!via || !s) return null;
+    const expected = proxySrc(via);
+    if (frame.current !== s.el || s.src !== expected || s.el.getAttribute("src") !== expected) {
+      resetProxy();
+      return null;
+    }
+    return s;
+  }, [via, resetProxy]);
+  useEffect(() => () => { proxySession.current = null; loaded.current = null; }, []);
   const { srcDoc, router, grant, stopOnViolation } = opts;
+  const prevProxyInputs = useRef<{ via: string | null; srcDoc: string } | null>(null);
+  useLayoutEffect(() => {
+    const prev = prevProxyInputs.current;
+    prevProxyInputs.current = { via, srcDoc };
+    if (!prev) return;
+    if (prev.via !== via) {
+      resetProxy();
+      return;
+    }
+    if (via && prev.srcDoc !== srcDoc) {
+      const s = proxySession.current;
+      const expected = proxySrc(via);
+      if (s && (frame.current !== s.el || s.src !== expected || s.el.getAttribute("src") !== expected)) {
+        resetProxy();
+      } else {
+        // Clear the active document token synchronously on commit; keep the verified proxy session token only while
+        // the element and its committed src still match proxySrc(via) so an in-place srcDoc update can send without
+        // waiting for a reload that the browser won't fire.
+        if (s) { s.doc = null; s.docToken = null; }
+        loaded.current = null;
+        setAnswered(false);
+      }
+    }
+  }, [via, srcDoc, resetProxy]);
   const sheetRef = useRef(!!opts.sheet);
   useLayoutEffect(() => { sheetRef.current = !!opts.sheet; }, [opts.sheet]);
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
@@ -136,14 +164,20 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   useEffect(() => {
     setStopped(false);
     // targetOrigin must be "*": a sandboxed srcdoc frame's origin is opaque (and so is the proxy's frame)
-    const post = via ? (m: unknown) => toProxy(frame.current, m) : (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
+    const post = via
+      ? (m: unknown) => {
+          const live = liveProxy();
+          if (live && live.doc === srcDoc && live.docToken !== null) toProxy(live.el, m);
+        }
+      : (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
     const s = createSession({ post, router, grant });
     session.current = s;
     onSessionRef.current?.(s);
     // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready. Through the
     // proxy: the document it was last sent has loaded, and it is still this one (only the session is new).
     sessionDocRef.current = srcDoc;
-    if (via ? loaded.current !== null && loaded.current === lastSent.current && sentDoc.current?.doc === srcDoc : loaded.current === srcDoc) { sendFonts(s, false, srcDoc); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
+    const liveAtMount = via ? liveProxy() : null;
+    if (via ? liveAtMount !== null && loaded.current !== null && loaded.current === liveAtMount.docToken && liveAtMount.doc === srcDoc : loaded.current === srcDoc) { sendFonts(s, false, srcDoc); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
     // a frame-src violation: through the proxy, this frame's own (its proxy's page saw it); on the page, any frame's
     const violated = (own: boolean, blocked: string) => {
       onViolationRef.current?.(blocked);
@@ -159,16 +193,14 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     const onMessage = (e: MessageEvent) => {
       let data: unknown;
       if (via) {
-        const note = fromProxy(e, frame.current);
-        if (!note) return;
+        const live = liveProxy();
+        const note = live && live.doc === srcDoc ? fromProxy(e, live.el, live.docToken) : null;
+        if (!note || !live) return;
         // its page refusing something of its own is not the document taken; a navigation refused is
         if (note.px === "load") {
-          // a load of a document sent before (or after resetProxy) is stale and must not mark the proxy answered
-          if (note.token !== null && note.token === lastSent.current && sentDoc.current?.doc === srcDoc) {
-            markProxyAnswered();
-            setAnswered(true);
-            docLoaded(note.token);
-          }
+          markProxyAnswered();
+          setAnswered(true);
+          docLoaded(note.token);
           return;
         }
         if (note.px === "violation") {
@@ -212,40 +244,33 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
     return () => { sessionDocRef.current = null; s.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
-  }, [srcDoc, router, grant, stopOnViolation, via, docLoaded, resetProxy]);
+  }, [srcDoc, router, grant, stopOnViolation, via, docLoaded, resetProxy, liveProxy]);
 
   /** Through the proxy: the document as it is now, once its page has loaded and the session listens (sent at most once
    *  per iframe load and document; a fresh token each time a page loads again). */
   const sendDoc = useCallback((doc: string) => {
-    const el = frame.current;
-    if (!via || !proxyUp.current || sessionDocRef.current !== doc) return;
-    if (!el || el !== proxyEl.current) { resetProxy(); return; }
-    const prev = sentDoc.current;
-    if (prev && prev.el === el && prev.loadSeq === proxyLoadSeq.current && prev.doc === doc) return;
-    const token = `${id.current}.${++sends.current}`;
-    lastSent.current = token;
-    sentDoc.current = { el, loadSeq: proxyLoadSeq.current, doc };
-    loadInProxy(el, doc, token);
-  }, [via, resetProxy]);
+    const live = liveProxy();
+    if (!live || sessionDocRef.current !== doc) return;
+    if (live.doc === doc && live.docToken !== null) return;
+    const docToken = `${live.token}.${++sends.current}`;
+    live.doc = doc;
+    live.docToken = docToken;
+    loadInProxy(live.el, doc, docToken);
+  }, [liveProxy]);
   useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
 
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;
     // through the proxy this is its page (the document's own loads come as messages)
     if (via) {
-      if (el.getAttribute("src") !== proxySrc(via)) {
+      const expected = proxySrc(via);
+      if (el.getAttribute("src") !== expected) {
         resetProxy();
         return;
       }
-      if (el !== proxyEl.current) {
-        loaded.current = null;
-        lastSent.current = null;
-        sentDoc.current = null;
-        setAnswered(false);
-        proxyEl.current = el;
-      }
-      proxyUp.current = true;
-      proxyLoadSeq.current++;
+      loaded.current = null;
+      setAnswered(false);
+      proxySession.current = { el, src: expected, token: `${id.current}.${++sends.current}`, doc: null, docToken: null };
       sendDoc(srcDoc);
       return;
     }
@@ -254,9 +279,14 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   }, [via, srcDoc, sendDoc, docLoaded, resetProxy]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
-    if (via) { const note = fromProxy(e, frame.current); return note?.px === "msg" ? { data: note.data } : null; }
+    if (via) {
+      const live = liveProxy();
+      if (!live || live.doc !== srcDoc) return null;
+      const note = fromProxy(e, live.el, live.docToken);
+      return note?.px === "msg" ? { data: note.data } : null;
+    }
     return e.source !== null && e.source === frame.current?.contentWindow ? { data: e.data } : null;
-  }, [via]);
+  }, [via, srcDoc, liveProxy]);
   return { frame, stopped, onLoad, fromFrame, srcDoc: !via && armed === srcDoc ? srcDoc : undefined, src: via ? proxySrc(via) : undefined,
     /** Through the proxy: it has answered (its page runs, and took a document). */ answered };
 }

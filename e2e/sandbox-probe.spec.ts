@@ -155,8 +155,8 @@ test("a proxy that acknowledges px:load and drops the main probe result logs it,
   const warnings: string[] = [];
   page.on("console", (msg) => { if (msg.type() === "warning") warnings.push(msg.text()); });
   const silentJs = SANDBOX_JS.toString("utf8").replace(
-    'postToShell({ px: "msg", data: e.data });',
-    'if (!e.data || e.data.probe !== 1) postToShell({ px: "msg", data: e.data });',
+    'postToShell(withToken({ px: "msg", data: e.data }, activeToken));',
+    'if (!e.data || e.data.probe !== 1) postToShell(withToken({ px: "msg", data: e.data }, activeToken));',
   );
   expect(silentJs).not.toBe(SANDBOX_JS.toString("utf8"));
   const { proxy, shell } = await both({ sandboxJs: silentJs });

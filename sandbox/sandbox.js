@@ -13,6 +13,12 @@
 
   var activeFrame = null;
   var activeOnLoad = null;
+  var activeToken = null;
+
+  function withToken(msg, token) {
+    if (token !== null) msg.token = token;
+    return msg;
+  }
 
   function postToShell(msg) {
     if (!shellOrigin || window.parent === window) return;
@@ -33,9 +39,10 @@
     }
     var next = prev.cloneNode(false);
     var frameToken = typeof token === "string" ? token : null;
+    activeToken = frameToken;
     var onLoad = function () {
       if (next !== activeFrame) return;
-      postToShell(frameToken !== null ? { px: "load", token: frameToken } : { px: "load" });
+      postToShell(withToken({ px: "load" }, frameToken));
     };
     next.addEventListener("load", onLoad);
     next.srcdoc = srcdoc;
@@ -50,7 +57,7 @@
   document.addEventListener("securitypolicyviolation", function (e) {
     var directive = String(e.effectiveDirective || e.violatedDirective || "");
     var blockedURI = String(e.blockedURI || "");
-    postToShell({ px: "violation", directive: directive, blockedURI: blockedURI });
+    postToShell(withToken({ px: "violation", directive: directive, blockedURI: blockedURI }, activeToken));
   }, true);
 
   window.addEventListener("message", function (e) {
@@ -59,7 +66,7 @@
     // Messages from the untrusted inner frame are always wrapped under `data`;
     // the inner frame can never emit a top-level proxy control message.
     if (inner.contentWindow && e.source === inner.contentWindow) {
-      postToShell({ px: "msg", data: e.data });
+      postToShell(withToken({ px: "msg", data: e.data }, activeToken));
       return;
     }
 

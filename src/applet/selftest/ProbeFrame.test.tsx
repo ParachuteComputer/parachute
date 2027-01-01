@@ -39,7 +39,7 @@ function posts(frame: HTMLIFrameElement) {
   return seen;
 }
 /** A message to the page from `source` (the proxy's window, or anyone else's). */
-const from = (source: Window, data: unknown) => act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin: "null" })); });
+const from = (source: Window, data: unknown, origin = "null") => act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin })); });
 const lastLoad = (seen: { msg: unknown }[]) => seen.map((p) => p.msg as { px?: string; token?: string; srcdoc?: string }).filter((m) => m.px === "load").at(-1);
 
 beforeEach(() => { inShell(false); shell.origin = null; shell.discover = null; });
@@ -75,14 +75,17 @@ describe("the self-test's proxy frame (via set)", () => {
     seen.length = 0;
     await from(proxy, { px: "load", token: "stale.1" });
     expect(seen).toEqual([]);
-    // the probe's call, wrapped: answered, wrapped
-    await from(proxy, { px: "msg", data: { uni: 1, id: "probe", ns: "theme", method: "get", params: {} } });
+    // the probe's call, wrapped with the live token: answered, wrapped
+    await from(proxy, { px: "msg", token: load.token, data: { uni: 1, id: "probe", ns: "theme", method: "get", params: {} } });
     await waitFor(() => expect(seen.map((p) => p.msg)).toContainEqual({ px: "msg", data: expect.objectContaining({ uni: 1, id: "probe", result: { accent: "selftest" } }) }));
-    // an unwrapped report or another window's settles nothing
+    // an unwrapped report, missing/wrong token, non-null origin, or another window's settles nothing
     await from(proxy, { probe: 1, results: { forged: true } });
-    await from(window, { px: "msg", data: { probe: 1, results: { forged: true } } });
+    await from(proxy, { px: "msg", data: { probe: 1, results: { forged: "missing-token" } } });
+    await from(proxy, { px: "msg", token: "stale.1", data: { probe: 1, results: { forged: "stale-token" } } });
+    await from(proxy, { px: "msg", token: load.token, data: { probe: 1, results: { forged: "bad-origin" } } }, PROXY);
+    await from(window, { px: "msg", token: load.token, data: { probe: 1, results: { forged: true } } });
     expect(done).toEqual([]);
-    await from(proxy, { px: "msg", data: { probe: 1, results: { fetch: true, xhr: true, cookie: false } } });
+    await from(proxy, { px: "msg", token: load.token, data: { probe: 1, results: { fetch: true, xhr: true, cookie: false } } });
     expect(done).toEqual([{ report: { fetch: true, xhr: true, cookie: false }, violation: false }]);
   }, 15_000);
 
@@ -106,9 +109,9 @@ describe("the self-test's proxy frame (via set)", () => {
   ] as const) {
     it(`a navigation ${name}`, async () => {
       const { frame, done } = await mount(true, PROXY);
-      await proxyAnswers(frame);
+      const { load } = await proxyAnswers(frame);
       if (page) pageRefuses(page);
-      if (proxied) await from(frame.contentWindow!, { px: "violation", ...proxied });
+      if (proxied) await from(frame.contentWindow!, { px: "violation", token: load.token, ...proxied });
       await waitFor(() => expect(done).toEqual([expected]), { timeout: 3000 });
     }, 10_000);
   }
@@ -178,9 +181,19 @@ describe("the self-test's proxy frame (via set)", () => {
 
   it("a partial main-stage report from the proxy finishes immediately", async () => {
     const { frame, done } = await mount(false, PROXY);
-    await proxyAnswers(frame);
-    await from(frame.contentWindow!, { px: "msg", data: { probe: 1, results: { fetch: true } } });
+    const { load } = await proxyAnswers(frame);
+    await from(frame.contentWindow!, { px: "msg", token: load.token, data: { probe: 1, results: { fetch: true } } });
     expect(done).toEqual([{ report: { fetch: true }, violation: false }]);
+  });
+
+  it("drops forged px:msg and px:violation after a non-proxy load resets the proxy session", async () => {
+    const { frame, done } = await mount(false, PROXY);
+    const { load } = await proxyAnswers(frame);
+    frame.setAttribute("src", "http://127.0.0.1:59998/other.html");
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    await from(frame.contentWindow!, { px: "msg", token: load.token, data: { probe: 1, results: { forged: true } } });
+    await from(frame.contentWindow!, { px: "violation", token: load.token, directive: "frame-src", blockedURI: OUT });
+    expect(done).toEqual([]);
   });
 });
 

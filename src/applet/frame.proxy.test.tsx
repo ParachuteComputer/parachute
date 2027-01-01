@@ -21,7 +21,7 @@ function recordPosts(win: Window) {
   return seen;
 }
 const loadMsgs = (seen: LoadMsg[]) => seen.filter((m) => m.px === "load");
-const from = (source: Window, data: unknown) => act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin: "null" })); });
+const from = (source: Window, data: unknown, origin = "null") => act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin })); });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -83,7 +83,7 @@ describe("useSealedFrame proxy lifecycle", () => {
     expect(states.at(-1)).toEqual({ stopped: false, answered: true });
 
     // A frame-src violation stops and unmounts the iframe, clearing answered.
-    from(first.contentWindow!, { px: "violation", directive: "frame-src", blockedURI: OUT });
+    from(first.contentWindow!, { px: "violation", token: firstLoad[0].token, directive: "frame-src", blockedURI: OUT });
     expect(view.container.querySelector("iframe")).toBeNull();
     expect(states.at(-1)).toEqual({ stopped: "named", answered: false });
 
@@ -103,6 +103,190 @@ describe("useSealedFrame proxy lifecycle", () => {
     expect(secondLoad[0].srcdoc).toBe("<p>v2</p>");
     from(second.contentWindow!, { px: "load", token: secondLoad[0].token });
     expect(states.at(-1)).toEqual({ stopped: false, answered: true });
+  });
+
+  it("drops forged px:msg, px:violation, and px:load after a reset, wrong/missing token, non-null origin, or unmount (Codex N1)", () => {
+    const violationsSeen: string[] = [];
+    const fromFrameSeen: unknown[] = [];
+    const states: { answered: boolean }[] = [];
+    let latestFromFrame!: (e: MessageEvent) => { data: unknown } | null;
+
+    function Host({ srcDoc }: { srcDoc: string }) {
+      const { frame, onLoad, src, answered, fromFrame } = useSealedFrame({
+        srcDoc,
+        router,
+        grant,
+        via: PROXY,
+        onViolation: (b) => violationsSeen.push(b),
+      });
+      latestFromFrame = fromFrame;
+      states.push({ answered });
+      useEffect(() => {
+        const listener = (e: MessageEvent) => {
+          const msg = fromFrame(e);
+          if (msg) fromFrameSeen.push(msg.data);
+        };
+        window.addEventListener("message", listener);
+        return () => window.removeEventListener("message", listener);
+      }, [fromFrame]);
+      return <iframe ref={frame} title="proxy-n1" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(<Host srcDoc="<p>one</p>" />);
+    const iframe = view.container.querySelector("iframe")!;
+    const firstPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const liveToken = loadMsgs(firstPosts)[0].token!;
+    from(iframe.contentWindow!, { px: "load", token: liveToken });
+    expect(states.at(-1)?.answered).toBe(true);
+
+    // While live: missing token, wrong token, or non-"null" origin are all dropped before reaching fromFrame or onViolation.
+    from(iframe.contentWindow!, { px: "msg", data: { probe: 1, results: { bad: "missing" } } });
+    from(iframe.contentWindow!, { px: "msg", token: "wrong.token", data: { probe: 1, results: { bad: "wrong" } } });
+    from(iframe.contentWindow!, { px: "msg", token: liveToken, data: { probe: 1, results: { bad: "origin" } } }, PROXY);
+    from(iframe.contentWindow!, { px: "violation", directive: "frame-src", blockedURI: OUT });
+    from(iframe.contentWindow!, { px: "violation", token: "wrong.token", directive: "frame-src", blockedURI: OUT });
+    from(iframe.contentWindow!, { px: "violation", token: liveToken, directive: "frame-src", blockedURI: OUT }, PROXY);
+    expect(fromFrameSeen).toEqual([]);
+    expect(violationsSeen).toEqual([]);
+
+    // Non-proxy load resets the session token and answered.
+    iframe.setAttribute("src", "http://127.0.0.1:59998/other.html");
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    expect(states.at(-1)?.answered).toBe(false);
+
+    // Forged messages from the navigated iframe carrying the previous live token and origin "null" are all dropped.
+    from(iframe.contentWindow!, { px: "msg", token: liveToken, data: { probe: 1, results: {} } });
+    from(iframe.contentWindow!, { px: "violation", token: liveToken, directive: "frame-src", blockedURI: OUT });
+    from(iframe.contentWindow!, { px: "load", token: liveToken });
+    expect(states.at(-1)?.answered).toBe(false);
+    expect(fromFrameSeen).toEqual([]);
+    expect(violationsSeen).toEqual([]);
+
+    // Restoring and reloading mints a new token; unmount clears it so a retained fromFrame drops subsequent messages.
+    iframe.setAttribute("src", `${PROXY}/sandbox.html?shell=${encodeURIComponent(location.origin)}`);
+    const restoredPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const restoredToken = loadMsgs(restoredPosts)[0].token!;
+    expect(restoredToken).not.toBe(liveToken);
+    from(iframe.contentWindow!, { px: "load", token: restoredToken });
+    expect(states.at(-1)?.answered).toBe(true);
+    from(iframe.contentWindow!, { px: "msg", token: restoredToken, data: { ok: 1 } });
+    expect(fromFrameSeen).toEqual([{ ok: 1 }]);
+
+    const winBeforeUnmount = iframe.contentWindow!;
+    view.unmount();
+    expect(latestFromFrame(new MessageEvent("message", { source: winBeforeUnmount, origin: "null", data: { px: "msg", token: restoredToken, data: { after: "unmount" } } }))).toBeNull();
+  });
+
+  it("refuses sendDoc and drops messages between a src or via change and the replacement load (Codex N2)", () => {
+    const violationsSeen: string[] = [];
+    const fromFrameSeen: unknown[] = [];
+    const states: { answered: boolean }[] = [];
+
+    function Host({ srcDoc, via = PROXY }: { srcDoc: string; via?: string }) {
+      const { frame, onLoad, src, answered, fromFrame } = useSealedFrame({
+        srcDoc,
+        router,
+        grant,
+        via,
+        onViolation: (b) => violationsSeen.push(b),
+      });
+      states.push({ answered });
+      useEffect(() => {
+        const listener = (e: MessageEvent) => {
+          const msg = fromFrame(e);
+          if (msg) fromFrameSeen.push(msg.data);
+        };
+        window.addEventListener("message", listener);
+        return () => window.removeEventListener("message", listener);
+      }, [fromFrame]);
+      return <iframe ref={frame} title="proxy-n2" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(<Host srcDoc="<p>one</p>" />);
+    const iframe = view.container.querySelector("iframe")!;
+    const firstPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const firstToken = loadMsgs(firstPosts)[0].token!;
+    from(iframe.contentWindow!, { px: "load", token: firstToken });
+    expect(states.at(-1)?.answered).toBe(true);
+
+    // Mutate src to another URL without firing load, then rerender with a new srcDoc: sendDoc must refuse to post.
+    iframe.setAttribute("src", "http://127.0.0.1:59998/other.html");
+    const badPosts = recordPosts(iframe.contentWindow!);
+    view.rerender(<Host srcDoc="<p>two</p>" />);
+    expect(loadMsgs(badPosts)).toHaveLength(0);
+    expect(states.at(-1)?.answered).toBe(false);
+
+    // Incoming messages carrying the old live token before the replacement load fires must be dropped.
+    from(iframe.contentWindow!, { px: "msg", token: firstToken, data: { probe: 1, results: {} } });
+    from(iframe.contentWindow!, { px: "violation", token: firstToken, directive: "frame-src", blockedURI: OUT });
+    from(iframe.contentWindow!, { px: "load", token: firstToken });
+    expect(states.at(-1)?.answered).toBe(false);
+    expect(fromFrameSeen).toEqual([]);
+    expect(violationsSeen).toEqual([]);
+
+    // Reloading on the matching proxy src works again; changing via before load also clears session and refuses sendDoc.
+    const realSrc = `${PROXY}/sandbox.html?shell=${encodeURIComponent(location.origin)}`;
+    iframe.setAttribute("src", realSrc);
+    const secondPosts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const secondToken = loadMsgs(secondPosts)[0].token!;
+    from(iframe.contentWindow!, { px: "load", token: secondToken });
+    expect(states.at(-1)?.answered).toBe(true);
+
+    const otherProxy = "http://127.0.0.1:43211";
+    const thirdPosts = recordPosts(iframe.contentWindow!);
+    view.rerender(<Host srcDoc="<p>three</p>" via={otherProxy} />);
+    expect(states.at(-1)?.answered).toBe(false);
+    expect(loadMsgs(thirdPosts)).toHaveLength(0);
+    from(iframe.contentWindow!, { px: "msg", token: secondToken, data: { stale: true } });
+    expect(fromFrameSeen).toEqual([]);
+  });
+
+  it("clears the active docToken synchronously on an in-place srcDoc change and delivers the replacement doc", () => {
+    const fromFrameSeen: unknown[] = [];
+    const states: { answered: boolean }[] = [];
+    let latestFromFrame!: (e: MessageEvent) => { data: unknown } | null;
+
+    function Host({ srcDoc }: { srcDoc: string }) {
+      const { frame, onLoad, src, answered, fromFrame } = useSealedFrame({ srcDoc, router, grant, via: PROXY });
+      latestFromFrame = fromFrame;
+      states.push({ answered });
+      return <iframe ref={frame} title="proxy-doc-rotate" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(<Host srcDoc="<p>one</p>" />);
+    const iframe = view.container.querySelector("iframe")!;
+    const posts = recordPosts(iframe.contentWindow!);
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const firstToken = loadMsgs(posts)[0].token!;
+    from(iframe.contentWindow!, { px: "load", token: firstToken });
+    expect(states.at(-1)?.answered).toBe(true);
+
+    // Rerendering with a new srcDoc on the same verified proxy src clears docToken synchronously, sends a fresh token, and rejects the old token.
+    view.rerender(<Host srcDoc="<p>two</p>" />);
+    const loads = loadMsgs(posts);
+    expect(loads).toHaveLength(2);
+    expect(loads[1].srcdoc).toBe("<p>two</p>");
+    const secondToken = loads[1].token!;
+    expect(secondToken).not.toBe(firstToken);
+    expect(states.at(-1)?.answered).toBe(false);
+
+    // A message carrying the old docToken is dropped.
+    const oldMsg = new MessageEvent("message", { source: iframe.contentWindow, origin: "null", data: { px: "msg", token: firstToken, data: { old: true } } });
+    expect(latestFromFrame(oldMsg)).toBeNull();
+    from(iframe.contentWindow!, { px: "load", token: firstToken });
+    expect(states.at(-1)?.answered).toBe(false);
+
+    // The replacement docToken works cleanly.
+    from(iframe.contentWindow!, { px: "load", token: secondToken });
+    expect(states.at(-1)?.answered).toBe(true);
+    const newMsg = new MessageEvent("message", { source: iframe.contentWindow, origin: "null", data: { px: "msg", token: secondToken, data: { fresh: true } } });
+    const unwrapped = latestFromFrame(newMsg);
+    if (unwrapped) fromFrameSeen.push(unwrapped.data);
+    expect(fromFrameSeen).toEqual([{ fresh: true }]);
   });
 });
 

@@ -55,7 +55,7 @@ export default function ProbeFrame({ html, router, nav, via = null, onDone }: Pr
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav]);
+  }, [nav, fromFrame]);
   // A nav stage has nothing to report: a short wait after its document goes in (at once as srcdoc; through the proxy once
   // it has answered), then the host judges what it observed. Once an earlier stage has proven the proxy reachable,
   // silence here is a proxy failure rather than an unreachable proxy (falling back to srcdoc would hide a stalled escape).
