@@ -22,6 +22,7 @@ pub mod media;
 pub mod notify;
 pub mod pairing;
 pub mod pin;
+mod sandbox_server;
 pub mod saved;
 pub mod oauth2;
 pub mod outbox;
