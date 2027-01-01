@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { frameSrcFindings, proxyHtmlFindings, sandboxJsFindings } from "../applet/seal.testlib";
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? files(p) : /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$|\.testlib\.ts$/.test(f) ? [p] : []; });
@@ -25,7 +26,17 @@ describe("the page draws no HTML and seals every frame", () => {
     const frames = SRC.flatMap((f) => [...code(f.text).matchAll(/<iframe\b[^>]*>/g)].map((m) => ({ p: f.p, tag: m[0] })));
     expect(frames.length).toBeGreaterThan(2);
     for (const f of frames) expect(f.tag, f.p).toMatch(/\bsandbox="allow-scripts"/);
+    for (const f of frames) expect(frameSrcFindings(f.tag), f.p).toEqual([]);
     expect(SRC.filter((f) => /allow-same-origin|allow-top-navigation|allow-popups|allow-forms/.test(code(f.text))).map((f) => f.p)).toEqual([]);
+  });
+  it("the sandbox proxy keeps its inner frame sealed and validates sources and origins", () => {
+    expect(proxyHtmlFindings(readFileSync("sandbox/sandbox.html", "utf8"))).toEqual([]);
+    expect(sandboxJsFindings(readFileSync("sandbox/sandbox.js", "utf8"))).toEqual([]);
+    const transport = code(SRC.find((f) => f.p === "src/applet/sandboxTransport.ts")!.text);
+    expect(transport).toMatch(/const LOOPBACK = \/\^http:\\\/\\\/127\\\.0\\\.0\\\.1:/);
+    expect(transport).toMatch(/e\.origin !== "null"/);
+    expect(transport).toMatch(/e\.source !== frame\.contentWindow/);
+    expect(transport).toMatch(/d\.token !== token/);
   });
   it("no frame is made any other way, and nothing an applet hands over becomes a document of the page's origin", () => {
     // frames made by hand, an srcdoc set by hand, a sink reached by its name in brackets

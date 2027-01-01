@@ -212,19 +212,27 @@ What it imports (components, two levels; its own files) is read and in its hash,
 
 ### A frame that tries to leave
 
-The shell's CSP (`frame-src about:`, in the native app also the sandbox proxy's one loopback origin) is what stops a frame navigating, and the violation event can't say which frame
-tried. Today any violation stops the applet on screen. With embeds: each frame's element reports a `load` after its
-first; the frame whose element loaded again is the one that navigated, and only it is stopped ("«Events» tried to
-leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no second `load`), every
-frame on the page stops, with that sentence: safe, at the cost of the page; the page then starts again with its
-embeds from someone else's vaults held at Review, each named, so the person can see which ones and Revoke.
+On the sandbox proxy path (in the native app, when `sandbox_origin` answers and this window's in-memory proxy self-test passed), each frame
+runs inside its own proxy page (`sandbox/sandbox.html`). The proxy observes `securitypolicyviolation` directly and relays
+it back wrapped with that frame's token, so a `frame-src` violation identifies the frame that navigated and stops only
+it ("«Events» tried to leave its sealed frame and was stopped"), with no second-`load` attribution or page-wide stop.
+
+On the `srcdoc` fallback path (the web build, when there is no sandbox origin, or when this window's proxy self-test
+has not passed, failed, or its `px:load` acknowledgement timed out), the shell's CSP (`frame-src about:`, in the native
+app also the sandbox proxy's one loopback origin) stops
+a frame navigating, and the page-level violation event can't say which frame tried. Each frame's element reports a
+`load` after its first; the frame whose element loaded again is the one that navigated, and only it is stopped
+("«Events» tried to leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no
+second `load`), every frame on the page stops, with that sentence: safe, at the cost of the page; the page then starts
+again with its embeds from someone else's vaults held at Review, each named, so the person can see which ones and Revoke.
 (Checked in Chromium, the engine of Android's WebView: a blocked self-navigation fires the violation and a second
 `load` on that frame's element only; a sandboxed frame that sets a sibling's `location` gets a `SecurityError`.)
-One refusal stops no frame: the sandbox self-test's own navigation probe, to its made-up loopback address
-(`selftest/probe.ts` `NAV_PROBE_URL`), from its first navigation stage until a moment after it ends. So Parachute's
-own applets open beside a first start's self-test (T-476, 12-01); the probe frame still hears it as its pass.
-And in the native app a frame that sends itself to the sandbox proxy's own address is not refused, so it is not named or
-stopped: it becomes the proxy's static page, which sends nothing on and gets no command (APPLET-ORIGIN.md).
+One refusal stops no frame on the `srcdoc` path: the sandbox self-test's own navigation probe, to its made-up loopback
+address (`selftest/probe.ts` `NAV_PROBE_URL`), from its first navigation stage until a moment after it ends. So
+Parachute's own applets open beside a first start's self-test (T-476, 12-01); the probe frame still hears it as its
+pass. And on the `srcdoc` path in the native app, a frame that sends itself to the sandbox proxy's own address is not
+refused, so it is not named or stopped: it becomes the proxy's static page, which sends nothing on and gets no command
+(APPLET-ORIGIN.md). Inside the proxy, the proxy's own `frame-src about:` refuses that navigation too.
 
 ### When it can't run
 

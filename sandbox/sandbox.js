@@ -28,6 +28,12 @@
     return v !== null && typeof v === "object" && !Array.isArray(v);
   }
 
+  function applyScheme(scheme) {
+    if (scheme === "light" || scheme === "dark") {
+      document.documentElement.style.colorScheme = scheme;
+    }
+  }
+
   function violationMessage(e) {
     var directive = String(e.effectiveDirective || e.violatedDirective || "");
     var blockedURI = String(e.blockedURI || "");
@@ -45,13 +51,16 @@
   // so a queued frame-src violation from document A can never be stamped with
   // document B's token (browsers target `document`, not the iframe element).
   // Callers reload sandbox.html to load a replacement document.
-  function loadDoc(srcdoc, token) {
+  function loadDoc(srcdoc, token, scheme) {
     if (bound) return;
     bound = true;
+    applyScheme(scheme);
     document.removeEventListener("securitypolicyviolation", onPreLoadViolation, true);
     var prev = inner;
     var next = prev.cloneNode(false);
     var frameToken = typeof token === "string" ? token : null;
+    // Acknowledge receipt before assigning srcdoc so slow applet startup cannot trip the shell's handshake timeout.
+    postToShell(withToken({ px: "ack" }, frameToken));
     next.addEventListener("load", function () {
       if (next !== activeFrame) return;
       postToShell(withToken({ px: "load" }, frameToken));
@@ -95,7 +104,9 @@
     }
 
     if (d.px === "load" && typeof d.srcdoc === "string") {
-      loadDoc(d.srcdoc, d.token);
+      loadDoc(d.srcdoc, d.token, d.scheme);
+    } else if (d.px === "scheme") {
+      applyScheme(d.scheme);
     } else if (d.px === "msg" && Object.prototype.hasOwnProperty.call(d, "data")) {
       if (bound && inner.contentWindow) {
         inner.contentWindow.postMessage(d.data, "*");

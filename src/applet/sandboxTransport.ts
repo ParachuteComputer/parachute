@@ -2,8 +2,10 @@
 // sandbox/sandbox.html on an origin of its own, and runs in the proxy's own srcdoc frame there, so it never inherits the
 // app page's policy. In the shell the proxy is served on loopback (src-tauri/src/sandbox_server.rs), and the page's
 // frame-src names that one origin (lib.rs `start_sandbox`). Where there is none (the web build, the dev server, tests)
-// a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token }` and `{ px: "msg", data }` to the proxy;
-// `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and `{ px: "violation", token }` back.
+// a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token, scheme? }`, `{ px: "scheme", scheme }`, and
+// `{ px: "msg", data }` to the proxy; `{ px: "ack", token }` (sent before the inner document loads),
+// `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and
+// `{ px: "violation", token }` back.
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { inShell } from "../vault/oauth";
@@ -12,6 +14,12 @@ import { inShell } from "../vault/oauth";
 const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
 /** What the shell's server is at (sandbox_server.rs binds 127.0.0.1 only). */
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
+/** How long the self-test probe waits for the proxy to answer before treating it as unreachable (or failing the stage),
+ *  and how long a real host waits for `sandbox_origin` discovery before falling back to srcdoc. Real hosts use
+ *  `HOST_PROXY_TIMEOUT_MS` (`frame.tsx`) for the `px:ack` handshake timeout. */
+export const PROXY_ANSWER_MS = 5_000;
+/** Color schemes accepted by sandbox.js for matching embed transparency across light/dark themes. */
+export type ProxyScheme = "light" | "dark";
 
 // Test seam, compiled in only when the build sets VITE_APPLET_TESTHOOKS=1 (the proxy's own Playwright build,
 // playwright.sandbox.config.ts): the proxy's origin a browser test serves sandbox/ on, as the shell would give it.
@@ -69,8 +77,9 @@ export function useSandboxOrigin(): string | null | undefined {
   return origin;
 }
 
-/** The proxy never answered a frame (a webview that won't frame loopback, a listener that died): there is none from here
- *  on, until the app starts again. Ignored once the proxy has already answered in this session. */
+/** The proxy never answered the self-test's probe (a webview that won't frame loopback, a listener that died): there is
+ *  none from here on, until the app starts again. Ignored once the proxy has already answered in this session (real
+ *  hosts only fall back locally on their own mount). */
 export function proxyUnreachable() {
   if (known === null || answeredBefore) return;
   console.warn("sandbox proxy: no answer from it; frames stay srcdoc");
@@ -84,12 +93,14 @@ export const proxySrc = (origin: string) => `${origin}/sandbox.html?shell=${enco
 /** What the proxy in a frame said. */
 export type ProxyNote =
   | { px: "msg"; data: unknown }
+  | { px: "ack"; token: string }
   | { px: "load"; token: string }
   | { px: "violation"; directive: string; blockedURI: string };
 
 /** What the proxy in `frame` said for the live `token`, or null when the message isn't from it. The document in it
- *  speaks only wrapped (`msg`): a `load` or a `violation` is the proxy's own (sandbox.js reads the inner frame's window
- *  for that). The outer iframe uses sandbox="allow-scripts" (opaque origin), so its messages arrive with origin "null". */
+ *  speaks only wrapped (`msg`): `ack`, `load`, and `violation` are the proxy's own (sandbox.js reads the inner frame's
+ *  window for that, and emits `ack` before assigning srcdoc). The outer iframe uses sandbox="allow-scripts" (opaque
+ *  origin), so its messages arrive with origin "null". */
 export function fromProxy(e: MessageEvent, frame: HTMLIFrameElement | null, token: string | null): ProxyNote | null {
   if (!token || e.source === null || !frame || e.source !== frame.contentWindow) return null;
   if (e.origin !== "null") return null;
@@ -97,6 +108,7 @@ export function fromProxy(e: MessageEvent, frame: HTMLIFrameElement | null, toke
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
   if (d.token !== token) return null;
   if (d.px === "msg") return Object.prototype.hasOwnProperty.call(d, "data") ? { px: "msg", data: d.data } : null;
+  if (d.px === "ack") return { px: "ack", token };
   if (d.px === "load") return { px: "load", token };
   if (d.px === "violation") return { px: "violation", directive: String(d.directive ?? ""), blockedURI: String(d.blockedURI ?? "") };
   return null;
@@ -105,5 +117,8 @@ export function fromProxy(e: MessageEvent, frame: HTMLIFrameElement | null, toke
 // targetOrigin must be "*": the proxy's frame is sandboxed, so its origin is opaque (Open experiments #2)
 /** A message for the document in the proxy. */
 export const toProxy = (frame: HTMLIFrameElement | null, data: unknown) => frame?.contentWindow?.postMessage({ px: "msg", data }, "*");
+/** Tell the proxy page the shell's current light/dark color scheme so transparent embeds stay transparent. */
+export const setProxyScheme = (frame: HTMLIFrameElement | null, scheme: ProxyScheme) => frame?.contentWindow?.postMessage({ px: "scheme", scheme }, "*");
 /** A document for the proxy to load once in its frame; its `load`, `msg`, and `violation` come back with `token`. */
-export const loadInProxy = (frame: HTMLIFrameElement | null, srcdoc: string, token: string) => frame?.contentWindow?.postMessage({ px: "load", srcdoc, token }, "*");
+export const loadInProxy = (frame: HTMLIFrameElement | null, srcdoc: string, token: string, scheme?: ProxyScheme) =>
+  frame?.contentWindow?.postMessage(scheme === "light" || scheme === "dark" ? { px: "load", srcdoc, token, scheme } : { px: "load", srcdoc, token }, "*");

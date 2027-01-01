@@ -55,6 +55,7 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
     },
   };
   const fakeDocument = {
+    documentElement: parsed.documentElement,
     getElementById: (id: string) => parsed.getElementById(id),
     addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
       const list = docListeners.get(type) ?? [];
@@ -87,6 +88,7 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
   return {
     get inner() { return currentInner(); },
     get fakeInner() { return currentInnerWin(); },
+    root: parsed.documentElement,
     fakeParent,
     stranger,
     fakeWindow,
@@ -101,6 +103,8 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
 describe("sandbox/sandbox.html", () => {
   it("keeps the inner iframe strictly sealed and loads ./sandbox.js without a meta CSP", () => {
     expect(SANDBOX_HTML).toContain('<script src="./sandbox.js"></script>');
+    expect(SANDBOX_HTML).toContain('<meta name="color-scheme" content="light dark">');
+    expect(SANDBOX_HTML).toContain("background: transparent;");
     expect(SANDBOX_HTML).not.toMatch(/http-equiv=["']Content-Security-Policy["']/i);
     const tag = /<iframe\b[^>]*>/i.exec(SANDBOX_HTML)?.[0] ?? "";
     expect(tag).toMatch(/\bsandbox="allow-scripts"/);
@@ -122,6 +126,7 @@ describe("sandbox/sandbox.js relay", () => {
     px.fireInnerLoad();
     px.fireInnerLoad();
     expect(px.toShell).toEqual([
+      { msg: { px: "ack", token: "tok-1" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "load", token: "tok-1" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "load", token: "tok-1" }, targetOrigin: SHELL_ORIGIN },
     ]);
@@ -129,7 +134,45 @@ describe("sandbox/sandbox.js relay", () => {
     const untokened = mountProxy();
     untokened.sendMessage(untokened.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>no token</p>" });
     untokened.fireInnerLoad();
-    expect(untokened.toShell).toEqual([{ msg: { px: "load" }, targetOrigin: SHELL_ORIGIN }]);
+    expect(untokened.toShell).toEqual([
+      { msg: { px: "ack" }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "load" }, targetOrigin: SHELL_ORIGIN },
+    ]);
+  });
+
+  it("emits px:ack before assigning srcdoc, never on rejected loads, and wraps forged ack from the inner frame", () => {
+    const px = mountProxy();
+    const order: string[] = [];
+    const origClone = px.inner.cloneNode.bind(px.inner);
+    px.inner.cloneNode = (deep?: boolean) => {
+      const cloned = origClone(deep) as HTMLIFrameElement;
+      let val = "";
+      Object.defineProperty(cloned, "srcdoc", {
+        configurable: true,
+        get: () => val,
+        set: (next: string) => { order.push(`srcdoc:${next}`); val = next; },
+      });
+      const win = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(cloned, "contentWindow", { value: win, configurable: true });
+      return cloned;
+    };
+    const origPost = px.fakeParent.postMessage as unknown as (m: unknown, t: string) => void;
+    px.fakeParent.postMessage = vi.fn((msg: unknown, targetOrigin: string) => {
+      order.push(`post:${(msg as { px?: string }).px}`);
+      origPost(msg, targetOrigin);
+    }) as unknown as typeof window.postMessage;
+
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>slow</p>", token: "tok-ack" });
+    expect(order).toEqual(["post:ack", "srcdoc:<p>slow</p>"]);
+    expect(px.toShell).toEqual([{ msg: { px: "ack", token: "tok-ack" }, targetOrigin: SHELL_ORIGIN }]);
+
+    // Rejected second load does not emit another ack.
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>dup</p>", token: "tok-dup" });
+    expect(px.toShell).toHaveLength(1);
+
+    // Inner frame cannot forge top-level px:ack.
+    px.sendMessage(px.fakeInner, "null", { px: "ack", token: "tok-ack" });
+    expect(px.toShell[1]).toEqual({ msg: { px: "msg", token: "tok-ack", data: { px: "ack", token: "tok-ack" } }, targetOrigin: SHELL_ORIGIN });
   });
 
   it("wraps every inner frame message in { px: 'msg', data } so forged violation/load cannot spoof", () => {
@@ -142,6 +185,7 @@ describe("sandbox/sandbox.js relay", () => {
     expect(px.toShell).toEqual([]);
 
     px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>hi</p>", token: "tok-1" });
+    px.toShell.length = 0;
     px.sendMessage(px.fakeInner, "null", forgedViolation);
     px.sendMessage(px.fakeInner, "null", forgedLoad);
     px.sendMessage(px.fakeInner, "null", { uni: 1, id: "1", ns: "theme", method: "get", params: {} });
@@ -188,6 +232,7 @@ describe("sandbox/sandbox.js relay", () => {
     expect(px.toInner).toEqual([]);
 
     px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>buf</p>", token: "tok-buf" });
+    px.toShell.length = 0;
     px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "msg", data: { kind: "upload", body: down } });
     expect(px.toInner).toHaveLength(1);
     const downMsg = px.toInner[0].msg as { kind: string; body: ArrayBuffer };
@@ -247,6 +292,7 @@ describe("sandbox/sandbox.js relay", () => {
     px.sendMessage(winA, "null", { from: "A" });
     px.fireViolation("frame-src", "http://127.0.0.1:59999/selftest-nav");
     expect(px.toShell).toEqual([
+      { msg: { px: "ack", token: "tok-A" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "load", token: "tok-A" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "msg", token: "tok-A", data: { from: "A" } }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "violation", token: "tok-A", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/selftest-nav" }, targetOrigin: SHELL_ORIGIN },
@@ -260,6 +306,7 @@ describe("sandbox/sandbox.js relay", () => {
     pxB.sendMessage(pxB.fakeInner, "null", { from: "B" });
     pxB.fireViolation("frame-src", "http://127.0.0.1:59999/b");
     expect(pxB.toShell).toEqual([
+      { msg: { px: "ack", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "msg", token: "tok-B", data: { from: "B" } }, targetOrigin: SHELL_ORIGIN },
       { msg: { px: "violation", token: "tok-B", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/b" }, targetOrigin: SHELL_ORIGIN },
@@ -271,6 +318,39 @@ describe("sandbox/sandbox.js relay", () => {
     px.sendMessage(px.fakeParent, "tauri://localhost", { px: "load", srcdoc: "<p>tauri</p>", token: "t" });
     expect(px.inner.srcdoc).toBe("<p>tauri</p>");
     px.fireInnerLoad();
-    expect(px.toShell).toEqual([{ msg: { px: "load", token: "t" }, targetOrigin: "tauri://localhost" }]);
+    expect(px.toShell).toEqual([
+      { msg: { px: "ack", token: "t" }, targetOrigin: "tauri://localhost" },
+      { msg: { px: "load", token: "t" }, targetOrigin: "tauri://localhost" },
+    ]);
+  });
+
+  it("applies only allow-listed light/dark color schemes from the validated shell parent", () => {
+    const px = mountProxy();
+    px.sendMessage(px.stranger, SHELL_ORIGIN, { px: "scheme", scheme: "dark" });
+    px.sendMessage(px.fakeParent, OTHER_ORIGIN, { px: "scheme", scheme: "dark" });
+    px.sendMessage(px.fakeParent, "null", { px: "scheme", scheme: "dark" });
+    expect(px.root.style.colorScheme).toBe("");
+
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>dark</p>", token: "t", scheme: "dark" });
+    px.toShell.length = 0;
+    expect(px.root.style.colorScheme).toBe("dark");
+
+    // Inner frame cannot change color scheme (gets wrapped as px:msg).
+    px.sendMessage(px.fakeInner, "null", { px: "scheme", scheme: "light" });
+    expect(px.root.style.colorScheme).toBe("dark");
+    expect(px.toShell).toEqual([{ msg: { px: "msg", token: "t", data: { px: "scheme", scheme: "light" } }, targetOrigin: SHELL_ORIGIN }]);
+
+    // Invalid values are ignored; valid parent scheme updates live.
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "scheme", scheme: "dark; background: red" });
+    expect(px.root.style.colorScheme).toBe("dark");
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "scheme", scheme: "light" });
+    expect(px.root.style.colorScheme).toBe("light");
+
+    // An unlocked proxy must not lock shellOrigin on px:scheme.
+    const unlocked = mountProxy("");
+    unlocked.sendMessage(unlocked.fakeParent, OTHER_ORIGIN, { px: "scheme", scheme: "dark" });
+    expect(unlocked.root.style.colorScheme).toBe("");
+    unlocked.sendMessage(unlocked.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>ok</p>", token: "t2" });
+    expect(unlocked.inner.srcdoc).toBe("<p>ok</p>");
   });
 });

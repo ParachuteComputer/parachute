@@ -1,6 +1,6 @@
 // The sealed frame (copied from the Uni app's src/interface/frame.tsx). The app's faces go in with the look, as data:
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
-import { type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import vaultClientSource from "virtual:vault-client-kit";
 import { modulePage, type CodeKind } from "./code";
 import { kitFor } from "./kits/kitFor";
@@ -15,7 +15,10 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, markProxyAnswered, proxySrc, toProxy } from "./sandboxTransport";
+import { fromProxy, loadInProxy, markProxyAnswered, PROXY_ANSWER_MS, proxySrc, setProxyScheme, toProxy, useSandboxOrigin, type ProxyScheme } from "./sandboxTransport";
+import { proxyAllowedNow } from "./selftest/gate";
+
+const schemeOf = (t: Record<string, string>): ProxyScheme | undefined => (t.scheme === "light" || t.scheme === "dark" ? t.scheme : undefined);
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
@@ -64,6 +67,21 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // even when srcDoc is unchanged, and `sent` marks whether `loadInProxy` has already been posted to this proxy load.
   const proxySession = useRef<{ el: HTMLIFrameElement; src: string; token: string; doc: string | null; docToken: string | null; sent: boolean } | null>(null);
   const [docToken, setDocToken] = useState<string | null>(null);
+  const [proxyAttempt, setProxyAttempt] = useState(0);
+  // Monotonically incremented synchronously on every attempt start and effect cleanup so timer callbacks and their
+  // setTimeout(0) fallback checks never depend on React state or effect cleanup timing.
+  const attemptRef = useRef(0);
+  // Tracks whether the current proxy navigation has already fired its initial `load`: the first `load` keeps the
+  // deadline armed when `src` was set, while any subsequent `load` starts a new session and re-arms the timer.
+  const attemptLoadedRef = useRef(false);
+  const startAttempt = useCallback((loaded: boolean) => {
+    attemptLoadedRef.current = loaded;
+    attemptRef.current += 1;
+    setProxyAttempt((n) => n + 1);
+  }, []);
+  // Updated synchronously in the message listener and session lifecycle helpers so the handshake timeout never relies on React state or effect cleanup timing.
+  const sessionTokenRef = useRef<string | null>(null);
+  const ackedTokenRef = useRef<string | null>(null);
   const mounted = useRef(true);
   const [answered, setAnswered] = useState(false);
   const sends = useRef(0);
@@ -91,7 +109,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const resetProxy = useCallback(() => {
     proxySession.current = null;
     loaded.current = null;
+    attemptLoadedRef.current = false;
     session.current?.close();
+    sessionTokenRef.current = null;
+    ackedTokenRef.current = null;
     setDocToken(null);
     setAnswered(false);
   }, []);
@@ -128,18 +149,23 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         // sandbox.js binds at most one document per proxy page load: reload it so a queued document-level
         // securitypolicyviolation from the previous document can never fire on the replacement's document.
         resetProxy();
-        if (matches) s.el.src = expected;
+        if (matches) {
+          s.el.src = expected;
+          startAttempt(false);
+        }
       } else if (s && !matches) {
         resetProxy();
       } else {
         if (s) { s.doc = null; s.docToken = null; s.sent = false; }
         loaded.current = null;
         session.current?.close();
+        sessionTokenRef.current = null;
+        ackedTokenRef.current = null;
         setDocToken(null);
         setAnswered(false);
       }
     }
-  }, [via, srcDoc, resetProxy]);
+  }, [via, srcDoc, resetProxy, startAttempt]);
   useLayoutEffect(() => {
     mounted.current = true;
     if (reconnectPending.current) {
@@ -147,7 +173,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       const v = prevProxyInputs.current?.via;
       if (v) {
         resetProxy();
-        if (frame.current) frame.current.src = proxySrc(v);
+        if (frame.current) {
+          frame.current.src = proxySrc(v);
+          startAttempt(false);
+        }
       }
     }
     return () => {
@@ -157,7 +186,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
       }
     };
-  }, [resetProxy]);
+  }, [resetProxy, startAttempt]);
   const sheetRef = useRef(!!opts.sheet);
   useLayoutEffect(() => { sheetRef.current = !!opts.sheet; }, [opts.sheet]);
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
@@ -192,7 +221,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
   }, [sendFonts, via, srcDoc]);
 
-  useEffect(() => { setStopped(false); }, [srcDoc, router, grant, stopOnViolation, via]);
+  useEffect(() => { setStopped(false); }, [srcDoc, router, grant, stopOnViolation]);
+  useLayoutEffect(() => {
+    if (via) attemptLoadedRef.current = false;
+  }, [via, stopped]);
 
   useEffect(() => {
     const activeToken = via ? docToken : null;
@@ -231,6 +263,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         const note = live && live.doc === srcDoc && activeToken !== null && live.docToken === activeToken ? fromProxy(e, live.el, activeToken) : null;
         if (!note || !live) return;
         // its page refusing something of its own is not the document taken; a navigation refused is
+        if (note.px === "ack") {
+          markProxyAnswered();
+          ackedTokenRef.current = note.token;
+          return;
+        }
         if (note.px === "load") {
           markProxyAnswered();
           setAnswered(true);
@@ -267,10 +304,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     // Deliver the document only once the RPC session and message listener for activeToken are attached.
     if (via && activeToken !== null && liveAtMount && liveAtMount.doc === srcDoc && liveAtMount.docToken === activeToken && !liveAtMount.sent) {
       liveAtMount.sent = true;
-      loadInProxy(liveAtMount.el, srcDoc, activeToken);
+      loadInProxy(liveAtMount.el, srcDoc, activeToken, schemeOf(tokensRef.current()));
     }
     // the look changed (the person's theme record, or the device's light/dark): sent only when the tokens did
     let sent = JSON.stringify(tokensRef.current());
+    let schemeSent = schemeOf(tokensRef.current());
     // and the stylesheet, to a frame that takes one: sent only when it changed
     let sheetSent = sheetRef.current ? sheetCssNow() : "";
     const offTheme = subscribeTheme(() => {
@@ -278,6 +316,11 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       // the Look's own faces (another Look's, or its chunk just loaded), before the stacks that name them
       sendFonts(s, false, srcDoc);
       const t = tokensRef.current(), now = JSON.stringify(t);
+      const scheme = schemeOf(t);
+      if (via && scheme && scheme !== schemeSent) {
+        const live = liveProxy();
+        if (live) { schemeSent = scheme; setProxyScheme(live.el, scheme); }
+      }
       if (now !== sent) { sent = now; s.sendEvent("theme", t); }
       if (!sheetRef.current) return;
       const sheet = sheetCssNow();
@@ -297,6 +340,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     live.doc = doc;
     live.docToken = nextToken;
     live.sent = false;
+    sessionTokenRef.current = nextToken;
+    ackedTokenRef.current = null;
     setDocToken(nextToken);
   }, [liveProxy]);
   useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
@@ -311,8 +356,15 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         resetProxy();
         return;
       }
+      const isReload = attemptLoadedRef.current;
+      // Bump attemptRef synchronously before closing the session or rotating the token in sendDoc.
+      if (isReload) startAttempt(true);
+      else attemptLoadedRef.current = true;
       session.current?.close();
       loaded.current = null;
+      sessionTokenRef.current = null;
+      ackedTokenRef.current = null;
+      setDocToken(null);
       setAnswered(false);
       proxySession.current = { el, src: expected, token: `${id.current}.${++sends.current}`, doc: null, docToken: null, sent: false };
       sendDoc(srcDoc);
@@ -320,7 +372,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     }
     if (el.getAttribute("srcdoc") !== srcDoc) return;
     docLoaded(srcDoc);
-  }, [via, srcDoc, sendDoc, docLoaded, resetProxy]);
+  }, [via, srcDoc, sendDoc, docLoaded, resetProxy, startAttempt]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
   const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
     if (via) {
@@ -332,15 +384,99 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     return e.source !== null && e.source === frame.current?.contentWindow ? { data: e.data } : null;
   }, [via, srcDoc, docToken, liveProxy]);
   return { frame, stopped, onLoad, fromFrame, srcDoc: !via && armed === srcDoc ? srcDoc : undefined, src: via ? proxySrc(via) : undefined,
-    /** Through the proxy: it has answered (its page runs, and took a document). */ answered };
+    /** Through the proxy: it has answered (its page runs, and took a document). */ answered,
+    /** Through the proxy: live session token ref updated synchronously with rotation/reset. */ sessionTokenRef,
+    /** Through the proxy: latest token acknowledged by sandbox.js via `px:ack` (updated synchronously before applet code runs). */ ackedTokenRef,
+    /** Through the proxy: attempt counter ref advanced synchronously by `startAttempt` and timer cleanup. */ attemptRef,
+    /** Through the proxy: increments when a replacement document triggers a fresh proxy navigation or a subsequent proxy load starts a new session. */ proxyAttempt };
+}
+
+/** Pick the sandbox proxy transport once per host mount (`AppletFrame`, `EmbedIframe`). Returns `undefined` briefly
+ *  only when `proxyAllowedNow()` is true while `sandbox_origin` is still resolving; once latched to an origin or `null`,
+ *  later verdict changes never reload a running host or clear `stopped`. Only `fallback()` (handshake timeout) switches
+ *  a latched proxy mount to `srcdoc`. */
+export function useHostProxyOrigin(): { via: string | null | undefined; fallback: () => void } {
+  const origin = useSandboxOrigin();
+  const [via, setVia] = useState<string | null | undefined>(() => {
+    if (!proxyAllowedNow()) return null;
+    if (origin === undefined) return undefined;
+    return origin || null;
+  });
+  useEffect(() => {
+    if (via !== undefined) return;
+    if (origin !== undefined) {
+      setVia(proxyAllowedNow() && origin ? origin : null);
+      return;
+    }
+    const t = window.setTimeout(() => setVia((cur) => (cur === undefined ? null : cur)), PROXY_ANSWER_MS);
+    return () => window.clearTimeout(t);
+  }, [via, origin]);
+  const fallback = useCallback(() => {
+    setVia((cur) => (cur ? null : cur));
+  }, []);
+  return { via, fallback };
+}
+
+/** How long a real host (`AppletFrame`, `EmbedIframe`) waits after setting the proxy `src` for `sandbox.js`'s `px:ack`
+ *  before switching just that mount to `srcdoc`. */
+export const HOST_PROXY_TIMEOUT_MS = 8_000;
+
+/** Local per-mount handshake timeout for `AppletFrame` and `EmbedIframe`: armed once per mount attempt when the proxy
+ *  `src` is set (never waiting for `load` or a session token, so a stalled navigation is covered too), and re-armed
+ *  when a replacement document triggers a proxy reload or a subsequent proxy `load` starts a new session (`reloadKey`;
+ *  the first `load` of a navigation keeps the initial deadline). Measures only `sandbox.js`'s `px:ack` for
+ *  the active session token. `attemptRef` is advanced synchronously by `startAttempt()` before `sendDoc` rotates the
+ *  token (and on cleanup for Suspense hide, unmount, stop, or reload), so React state only schedules re-render and
+ *  never decides staleness for either timer callback. Yields with a plain `setTimeout(0)` before judging so an
+ *  already-queued `px:ack` can run first. On timeout, switches only this mount to `srcdoc`; it never calls
+ *  `proxyUnreachable()` or sets a window-wide proxy verdict. */
+export function useProxyHandshakeTimeout(
+  via: string | null | undefined,
+  sessionTokenRef: { readonly current: string | null },
+  ackedTokenRef: { readonly current: string | null },
+  stopped: false | "named" | "unnamed",
+  fallback: () => void,
+  reloadKey: number,
+  attemptRef: { current: number },
+) {
+  const fallbackRef = useRef(fallback);
+  useLayoutEffect(() => { fallbackRef.current = fallback; }, [fallback]);
+  useLayoutEffect(() => {
+    if (!via || stopped) return;
+    const attempt = ++attemptRef.current;
+    let yieldTimer: number | null = null;
+    const isPending = () => {
+      if (attemptRef.current !== attempt) return false;
+      const token = sessionTokenRef.current;
+      return token === null || ackedTokenRef.current !== token;
+    };
+    const t = window.setTimeout(() => {
+      if (!isPending()) return;
+      yieldTimer = window.setTimeout(() => {
+        yieldTimer = null;
+        if (!isPending()) return;
+        fallbackRef.current();
+      }, 0);
+    }, HOST_PROXY_TIMEOUT_MS);
+    return () => {
+      if (attemptRef.current === attempt) attemptRef.current += 1;
+      window.clearTimeout(t);
+      if (yieldTimer !== null) {
+        window.clearTimeout(yieldTimer);
+        yieldTimer = null;
+      }
+    };
+  }, [via, stopped, reloadKey, sessionTokenRef, ackedTokenRef, attemptRef]);
 }
 
 /**
-* Applet HTML runs in `sandbox="allow-scripts"` (never allow-same-origin, so it
+ * Applet HTML runs in `sandbox="allow-scripts"` (never allow-same-origin, so it
  * has an opaque origin, no storage, no Tauri) under a CSP that forbids all
  * network, inside a host whose own CSP allows only `frame-src about:` (in the
- * shell also the sandbox proxy's one origin, lib.rs `start_sandbox`). Its
- * only door is the contract session.
+ * shell also the sandbox proxy's one origin, lib.rs `start_sandbox`). On Tauri
+ * when `sandbox_origin` answers and this window's in-memory proxy self-test
+ * passed, it runs through the sandbox proxy (`useHostProxyOrigin`); otherwise
+ * as srcdoc. Its only door is the contract session.
  */
 export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;
   /** An applet's own screen (and Parts, which shows what an applet gets): it gets the person's stylesheet. An applet's
@@ -351,12 +487,15 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   /** A page with embeds: the frame is as tall as its content, and the page scrolls as a whole. */ height?: number }) {
   // a page with embeds sits in the shell's own margins beside them: its frame is not a page of its own (no column)
   const sized = height !== undefined;
+  const { via, fallback } = useHostProxyOrigin();
   // the Look's own faces are in the srcdoc as they are now (frameCss.ts fontsFor): the same moment's are what it was made with
   const { srcDoc, baked } = useMemo(() => ({ srcDoc: frameSrcDoc(html, { page: !sized, sheet }), baked: lookFontsNow() }), [html, sized, sheet]);
-  const { frame, stopped, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, onSession, onReport, sheet, shown, fonts: baked });
+  const { frame, stopped, onLoad, srcDoc: liveDoc, src, sessionTokenRef, ackedTokenRef, attemptRef, proxyAttempt } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, onSession, onReport, sheet, shown: via === undefined ? false : shown, fonts: baked, via: via ?? null });
+  useProxyHandshakeTimeout(via, sessionTokenRef, ackedTokenRef, stopped, fallback, proxyAttempt, attemptRef);
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);
+  if (via === undefined) return null;
   if (stopped) return <p className="applet-stopped error" role="alert">{stopped === "unnamed" ? PAGE_STOPPED_MESSAGE : STOPPED_MESSAGE}</p>;
-  return <iframe ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
+  return <iframe key={via ?? "srcdoc"} ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

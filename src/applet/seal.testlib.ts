@@ -54,7 +54,7 @@ export function handFrameFindings(source: string): string[] {
 }
 
 /** What an <iframe> tag the app draws (JSX as written) must carry: scripts alone in its sandbox (an opaque origin),
- *  no devices, no referrer. */
+ *  no devices, no referrer, and no `src` except the `useSealedFrame` proxy binding (`src={src}`). */
 export function frameTagFindings(tag: string): string[] {
   const out: string[] = [];
   const sandbox = /\bsandbox="([^"]*)"/.exec(tag);
@@ -62,5 +62,52 @@ export function frameTagFindings(tag: string): string[] {
   else if (sandbox[1].trim() !== "allow-scripts") out.push(`sandbox is "${sandbox[1]}", not "allow-scripts"`);
   if (!/\ballow=\{NO_DEVICES\}/.test(tag)) out.push("its devices aren't refused (allow={NO_DEVICES})");
   if (!/\breferrerPolicy="no-referrer"/.test(tag)) out.push('no referrerPolicy="no-referrer"');
+  return [...out, ...frameSrcFindings(tag)];
+}
+
+/** An <iframe> in `src/` may set `src` only to `useSealedFrame`'s validated loopback proxy URL (`src={src}`). */
+export function frameSrcFindings(tag: string): string[] {
+  const srcs = [...tag.matchAll(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^}]*)\})/g)];
+  const bad = srcs.filter((m) => (m[3] ?? "").trim() !== "src");
+  return bad.map((m) => `src is ${m[0]}, not src={src}`);
+}
+
+/** The sandbox proxy page (`sandbox/sandbox.html`): one inner iframe sealed like the shell's, no inline script, no meta CSP. */
+export function proxyHtmlFindings(html: string): string[] {
+  const out: string[] = [];
+  const iframes = [...html.matchAll(/<iframe\b[^>]*>/gi)].map((m) => m[0]);
+  if (iframes.length !== 1) return [`expected 1 iframe, found ${iframes.length}`];
+  const tag = iframes[0];
+  const sandbox = /\bsandbox="([^"]*)"/i.exec(tag);
+  if (!sandbox) out.push("no sandbox");
+  else if (sandbox[1].trim() !== "allow-scripts") out.push(`sandbox is "${sandbox[1]}", not "allow-scripts"`);
+  if (/allow-same-origin|allow-top-navigation|allow-popups|allow-forms/i.test(tag)) out.push("a sandbox token beyond allow-scripts");
+  const allow = /\ballow="([^"]*)"/i.exec(tag);
+  if (!allow) out.push("no allow attribute");
+  else out.push(...noDevicesFindings(allow[1]));
+  if (!/\breferrerpolicy="no-referrer"/i.test(tag)) out.push('no referrerpolicy="no-referrer"');
+  if (/\bsrc(?:doc)?\s*=/i.test(tag)) out.push("inner iframe must not start with src or srcdoc");
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  if (scripts.length !== 1 || !/\bsrc="\.\/sandbox\.js"/i.test(scripts[0][0]) || scripts[0][1].trim() !== "") {
+    out.push('must load only <script src="./sandbox.js"></script>');
+  }
+  if (/http-equiv=["']Content-Security-Policy["']/i.test(html)) out.push("must not embed a meta CSP");
+  return out;
+}
+
+/** The sandbox proxy relay (`sandbox/sandbox.js`): no HTML sinks or dynamic iframes, checks parent/inner sources and rejects null parent origin. */
+export function sandboxJsFindings(js: string): string[] {
+  const out: string[] = [];
+  const code = js.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  if (/\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML|document\.write(?:ln)?\s*\(|createContextualFragment/.test(code)) out.push("HTML sink in sandbox.js");
+  if (/createElement\(\s*["']iframe["']|setAttribute\(\s*["']sandbox["']/.test(code)) out.push("creates or reconfigures iframe sandbox");
+  if (/allow-same-origin|allow-top-navigation|allow-popups|allow-forms/.test(code)) out.push("loosened sandbox token in sandbox.js");
+  if (!/e\.source\s*!==\s*window\.parent/.test(code)) out.push("missing window.parent source check");
+  if (!/e\.source\s*===\s*next\.contentWindow/.test(code)) out.push("missing inner contentWindow source check");
+  if (!/e\.origin\s*===\s*["']null["']/.test(code)) out.push("missing opaque parent origin rejection");
+  if (!/if\s*\(\s*bound\s*\)\s*return;/.test(code)) out.push("missing single-document bind guard");
+  const ackAt = code.indexOf('px: "ack"');
+  const srcdocAt = code.indexOf("next.srcdoc = srcdoc");
+  if (ackAt === -1 || srcdocAt === -1 || ackAt > srcdocAt) out.push("missing px:ack before srcdoc assignment");
   return out;
 }

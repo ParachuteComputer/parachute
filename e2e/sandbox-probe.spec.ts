@@ -72,15 +72,17 @@ async function shellServer(upstream: string, frameSrc: string | null) {
 }
 
 /** A first start with a vault, on the page `shell` serves: nothing leaves this machine. */
-async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false, path = "/") {
+async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false, path = "/", theme?: Record<string, unknown>) {
   await page.context().route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (r) => r.abort());
-  await page.addInitScript(({ vault, proxy, stripCsp }) => {
+  await page.addInitScript(({ vault, proxy, stripCsp, theme }) => {
+    if (window.top !== window) return;
+    (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
     if (sessionStorage.getItem("seeded")) return;
     sessionStorage.setItem("seeded", "1");
     localStorage.clear();
     localStorage.setItem("parachute.vaults.v1", JSON.stringify([vault]));
-    (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
-  }, { vault: VAULT, proxy, stripCsp });
+    if (theme) localStorage.setItem("parachute.theme.v1", JSON.stringify({ vault: vault.key, theme, noteId: "t1" }));
+  }, { vault: VAULT, proxy, stripCsp, theme });
   expect((await page.goto(`${shell}${path}`))?.status()).toBe(200);
 }
 
@@ -95,8 +97,95 @@ async function run(page: Page) {
     expect(now.length).toBe(0);
   }).toPass({ timeout: 60_000, intervals: [200] });
   const kept = await page.evaluate((k) => localStorage.getItem(k), KEPT);
-  return { kept: kept ? (JSON.parse(kept) as { mode: string }) : null, frames };
+  return { kept: kept ? (JSON.parse(kept) as { mode: string; proxy?: string }) : null, frames };
 }
+const HOST_HTML = `<!doctype html><p id="status">waiting</p><script>
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (!d || d.uni !== 1) return;
+  if (d.event === "ready") {
+    parent.postMessage({ uni: 1, id: "p1", ns: "page", method: "size", params: { height: 120 } }, "*");
+    parent.postMessage({ uni: 1, id: "t1", ns: "theme", method: "get", params: {} }, "*");
+  } else if (d.id === "t1" && !d.error) {
+    document.getElementById("status").textContent = "HOST_OK";
+  }
+});
+</script>`;
+const STATS_HTML = `<!doctype html><p id="status">waiting</p><script>
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (!d || d.uni !== 1) return;
+  if (d.event === "ready") {
+    parent.postMessage({ uni: 1, id: "p1", ns: "page", method: "size", params: { height: 100 } }, "*");
+    parent.postMessage({ uni: 1, id: "t1", ns: "theme", method: "get", params: {} }, "*");
+  } else if (d.id === "t1" && !d.error) {
+    document.getElementById("status").textContent = "EMBED_OK";
+  }
+});
+</script>`;
+const ESCAPE_HTML = `<!doctype html><p>escape</p><script>
+window.addEventListener("message", function (e) {
+  if (e.data && e.data.uni === 1 && e.data.event === "ready") {
+    location.href = "https://escape.invalid/";
+  }
+});
+</script>`;
+const SLOW_HTML = `<!doctype html><p id="status">waiting</p><script>
+var start = Date.now();
+while (Date.now() - start < 5500) {}
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (d && d.uni === 1 && d.event === "ready") {
+    document.getElementById("status").textContent = "SLOW_OK";
+  }
+});
+</script>`;
+type FakeNote = { id: string; path: string; extension: string; content: string; tags: string[]; metadata: Record<string, unknown>; createdAt: string; updatedAt: string };
+const fakeNotes = (): FakeNote[] => [
+  { id: "A-host", path: "Parachute/Applets/Host", extension: "html", content: HOST_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "host", name: "Host", access: [] }, embeds: [{ name: "stats", record: "A-stats", props: { label: "ok" } }] },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+  { id: "A-stats", path: "Parachute/Applets/Stats", extension: "html", content: STATS_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "stats", name: "Stats", access: [] } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+  { id: "A-escape", path: "Parachute/Applets/Escape", extension: "html", content: ESCAPE_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "escape", name: "Escape", access: [] } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+  { id: "A-slow", path: "Parachute/Applets/Slow", extension: "html", content: SLOW_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "slow", name: "Slow", access: [] } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+];
+/** Navigate within the same window so the in-memory proxy verdict stays alive. */
+async function spaNavigate(page: Page, path: string) {
+  await page.evaluate((p) => {
+    history.pushState({}, "", p);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+}
+/** Serve the fake vault in-process through Playwright routing (zero external network traffic). */
+async function mountFakeHub(page: Page, notes = fakeNotes()) {
+  await page.context().route("https://hub.invalid/**", async (route) => {
+    const url = new URL(route.request().url());
+    const q = url.searchParams;
+    if (url.pathname === "/vault/home/api/notes") {
+      const tagged = (n: FakeNote, tag: string) => n.tags.some((t) => t === tag || t.startsWith(`${tag}/`));
+      let out = notes.filter((n) => (!q.get("id") || n.id === q.get("id")) && (!q.get("tag") || tagged(n, q.get("tag")!))
+        && (!q.get("path_prefix") || n.path.toLowerCase().startsWith(q.get("path_prefix")!.toLowerCase())));
+      const limit = Number(q.get("limit") ?? 0);
+      if (limit) out = out.slice(0, limit);
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(out) });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found" }) });
+  });
+}
+async function allowCard(page: Page) {
+  const allow = page.getByRole("button", { name: "Allow", exact: true });
+  await expect(allow).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(850);
+  await allow.click();
+}
+const appletPath = (id: string) => `/v/${encodeURIComponent(VAULT.key)}/a/${id}`;
 const upstream = () => new URL(test.info().project.use.baseURL!).origin;
 /** The app's page and the proxy it may frame. `ancestor`: who the proxy lets frame it, if not that page. */
 async function both(opts: { ancestor?: string; frameSrc?: string; sandboxJs?: Buffer | string } = {}) {
@@ -121,6 +210,7 @@ test("each stage runs as srcdoc and through the proxy, and passes as it does wit
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(5);
   expect(proxy.seen.filter((s) => s === "GET /sandbox.js").length).toBe(5);
   expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBeUndefined();
 
   // the same build and browser without the proxy: srcdoc alone, and the same result
   const other = await browser.newPage();
@@ -173,4 +263,124 @@ test("an applet document without its own policy leaves the gate closed, though t
   const { proxy, shell } = await both();
   await firstStart(page, shell.origin, proxy.origin, true);
   expect((await run(page)).kept).toBeNull();
+});
+
+test("an applet and an embed load through the proxy once it passes, and a proxied applet violation stops it", async ({ page }) => {
+  const { proxy, shell } = await both();
+  // Dark app theme while OS prefers light: the hardest case for iframe color-scheme transparency (Claude N4).
+  await page.emulateMedia({ colorScheme: "light" });
+  const darkThemeNote: FakeNote = {
+    id: "T-dark", path: "Parachute/Theme", extension: "md", content: "", tags: ["parachute-theme"],
+    metadata: { theme: { scheme: "dark" } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+  };
+  await firstStart(page, shell.origin, proxy.origin, false, "/", { scheme: "dark" });
+  await mountFakeHub(page, [...fakeNotes(), darkThemeNote]);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBeUndefined();
+
+  const src = `${proxy.origin}/sandbox.html?shell=${encodeURIComponent(shell.origin)}`;
+  const loadsBefore = proxy.seen.filter((s) => s === "GET /sandbox.html").length;
+  await spaNavigate(page, appletPath("A-host"));
+  await allowCard(page);
+
+  const hostFrame = page.locator('iframe.applet-frame[title="Host"]');
+  await expect(hostFrame).toBeVisible({ timeout: 15_000 });
+  await expect(hostFrame).toHaveAttribute("src", src);
+  expect(await hostFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  await expect(page.frameLocator('iframe.applet-frame[title="Host"]').frameLocator("#inner").getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
+
+  const review = page.getByRole("button", { name: "Review", exact: true });
+  await expect(review).toBeVisible({ timeout: 15_000 });
+  await review.click();
+  await allowCard(page);
+
+  const embedFrame = page.locator('iframe.embed-frame[title="Stats"]');
+  await expect(embedFrame).toBeVisible({ timeout: 15_000 });
+  await expect(embedFrame).toHaveAttribute("src", src);
+  expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+  await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').frameLocator("#inner").getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
+
+  // Verify the proxied embed background stays transparent to the shell's dark ground (not an opaque light or #121212 box).
+  expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe("dark");
+  const innerBg = await page.frameLocator('iframe.embed-frame[title="Stats"]').frameLocator("#inner").locator("body").evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(innerBg).toBe("rgba(0, 0, 0, 0)");
+  const shellBg = await embedFrame.evaluate((el) => {
+    let cur: HTMLElement | null = el.parentElement;
+    while (cur) {
+      const bg = getComputedStyle(cur).backgroundColor;
+      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (m && (m[4] === undefined || Number(m[4]) > 0)) return [Number(m[1]), Number(m[2]), Number(m[3])];
+      cur = cur.parentElement;
+    }
+    return null;
+  });
+  expect(shellBg).not.toBeNull();
+  const box = (await embedFrame.boundingBox())!;
+  const png = await page.screenshot();
+  const sample = await page.evaluate(async ({ b64, x, y }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const cv = document.createElement("canvas");
+    cv.width = img.width;
+    cv.height = img.height;
+    const ctx = cv.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const sx = img.width / window.innerWidth;
+    const sy = img.height / window.innerHeight;
+    return Array.from(ctx.getImageData(Math.round(x * sx), Math.round(y * sy), 1, 1).data).slice(0, 3);
+  }, { b64: png.toString("base64"), x: box.x + box.width - 20, y: box.y + box.height / 2 });
+  expect(sample).toEqual(shellBg);
+  expect(sample).not.toEqual([18, 18, 18]);
+  expect(sample).not.toEqual([255, 255, 255]);
+
+  // A slow applet whose inline script blocks > 5 s does not trip the proxy handshake timeout (px:ack ran first).
+  await spaNavigate(page, appletPath("A-slow"));
+  await allowCard(page);
+  const slowFrame = page.locator('iframe.applet-frame[title="Slow"]');
+  await expect(slowFrame).toBeVisible({ timeout: 15_000 });
+  await expect(slowFrame).toHaveAttribute("src", src);
+  await expect(page.frameLocator('iframe.applet-frame[title="Slow"]').frameLocator("#inner").getByText("SLOW_OK")).toBeVisible({ timeout: 15_000 });
+  await expect(slowFrame).toHaveAttribute("src", src);
+  expect(await slowFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+
+  await spaNavigate(page, appletPath("A-escape"));
+  await allowCard(page);
+  await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('iframe.applet-frame[title="Escape"]')).toHaveCount(0);
+  // Host, Stats, Slow, and Escape each loaded sandbox.html once.
+  expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore + 4);
+});
+
+test("when the proxy self-test fails, an applet and an embed still run by falling back to srcdoc", async ({ page }) => {
+  const { proxy, shell } = await both({ frameSrc: "about: http://127.0.0.1:59999" });
+  await firstStart(page, shell.origin, proxy.origin);
+  await mountFakeHub(page);
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBeUndefined();
+  const loadsBefore = proxy.seen.filter((s) => s === "GET /sandbox.html").length;
+
+  await spaNavigate(page, appletPath("A-host"));
+  await allowCard(page);
+
+  const hostFrame = page.locator('iframe.applet-frame[title="Host"]');
+  await expect(hostFrame).toBeVisible({ timeout: 15_000 });
+  expect(await hostFrame.evaluate((el) => el.getAttribute("src"))).toBeNull();
+  expect(await hostFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
+  await expect(page.frameLocator('iframe.applet-frame[title="Host"]').getByText("HOST_OK")).toBeVisible({ timeout: 15_000 });
+
+  const review = page.getByRole("button", { name: "Review", exact: true });
+  await expect(review).toBeVisible({ timeout: 15_000 });
+  await review.click();
+  await allowCard(page);
+
+  const embedFrame = page.locator('iframe.embed-frame[title="Stats"]');
+  await expect(embedFrame).toBeVisible({ timeout: 15_000 });
+  expect(await embedFrame.evaluate((el) => el.getAttribute("src"))).toBeNull();
+  expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
+  await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
+  expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore);
 });

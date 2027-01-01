@@ -6,14 +6,26 @@
 export const LIVE_AREA_PLATFORMS: readonly string[] = [];
 export const SELFTEST_KEY = "parachute.applets.selftest.v1";
 
-/**
- * `sealed`: every check passed. `approved-code`: only the WebRTC checks failed (every other check passed with
- * positive evidence), so only code the user has approved runs. A result with any other failure is never stored.
- */
+/** `sealed`: every check passed. `approved-code`: only the WebRTC checks failed (every other check passed with
+ *  positive evidence), so only code the user has approved runs. A result with any other failure is never stored. */
 export type GateMode = "sealed" | "approved-code";
+/** Result of this window's in-memory sandbox proxy self-test lane: a passing mode, or `"failed"`. Never persisted. */
+export type ProxyResult = GateMode | "failed";
+export const GATE_RANK: Record<GateMode | "closed", number> = { closed: 0, "approved-code": 1, sealed: 2 };
+/** Session-only ceiling: it may close or narrow the stored gate, never open it or bypass `gateMode` checks. */
+export const capGate = (stored: GateMode | "closed", cap: GateMode | "closed" | null | undefined): GateMode | "closed" =>
+  cap != null && GATE_RANK[cap] < GATE_RANK[stored] ? cap : stored;
 /** `runtime` is the wry and Tauri versions the pass was earned on; a dependency bump changes it and forces a re-run. */
 export type SelfTestPass = { platform: string; passedAt: string; appVersion: string; userAgent: string; mode: GateMode; runtime?: string };
 export const MODE_LABEL: Record<GateMode, string> = { sealed: "Sealed", "approved-code": "Approved code only (WebRTC present)" };
+
+/** Did this window's proxy verdict pass well enough for the current gate mode?
+ *  A proxy that failed, never ran, or is weaker than the srcdoc gate returns false so hosts fall back to srcdoc. */
+export function proxyPassedFor(mode: GateMode | "closed", proxy: ProxyResult | null | undefined): boolean {
+  if (mode === "sealed") return proxy === "sealed";
+  if (mode === "approved-code") return proxy === "sealed" || proxy === "approved-code";
+  return false;
+}
 
 /** `android` is checked first: Android user agents also say Linux; `ios` before `mac`: an iPhone's says "like Mac OS X". */
 export function platformName(ua: string): string {
@@ -86,4 +98,22 @@ export function runDecision(mode: GateMode | "closed", status: "none" | "ok" | "
   if (status === "none") return "ask";
   if (status === "updated") return "ask-updated";
   return mode === "approved-code" && grantedUnder !== "approved-code" ? "ask-updated" : "run";
+}
+
+/** Live in-memory facts from `selftest/run.tsx` so frame hosts (`frame.tsx`, `Embeds.tsx`) can check this window's
+ *  proxy verdict without importing `run.tsx` (which imports `ProbeFrame` -> `frame.tsx`). Absent facts fail closed to
+ *  srcdoc. Proxy verdicts are never persisted or shared across windows, and only the self-test sets them. */
+export type ProxyRunFacts = { platform: string; version: string | null; runtime: string | null; gateCap: GateMode | "closed" | null; proxyCap: "failed" | null; running: boolean; proxyRunning?: boolean; proxyMode: ProxyResult | null };
+let proxyFacts: ProxyRunFacts | null = null;
+export function setProxyRunFacts(facts: ProxyRunFacts | null): void {
+  proxyFacts = facts;
+}
+/** Whether real applet hosts in this window may run through the sandbox proxy right now (false falls back to srcdoc). */
+export function proxyAllowedNow(): boolean {
+  const f = proxyFacts;
+  if (!f || !f.version || !f.runtime || f.running || f.proxyRunning) return false;
+  const stored = parseSelfTest(readSelfTestRaw());
+  const mode = capGate(gateMode(f.platform, f.version, stored, currentUserAgent(), undefined, f.runtime), f.gateCap);
+  if (mode === "closed" || f.proxyCap === "failed") return false;
+  return proxyPassedFor(mode, f.proxyMode);
 }
