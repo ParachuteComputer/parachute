@@ -212,7 +212,7 @@ What it imports (components, two levels; its own files) is read and in its hash,
 
 ### A frame that tries to leave
 
-The shell's CSP (`frame-src about:`) is what stops a frame navigating, and the violation event can't say which frame
+The shell's CSP (`frame-src about:`, in the native app also the sandbox proxy's one loopback origin) is what stops a frame navigating, and the violation event can't say which frame
 tried. Today any violation stops the applet on screen. With embeds: each frame's element reports a `load` after its
 first; the frame whose element loaded again is the one that navigated, and only it is stopped ("«Events» tried to
 leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no second `load`), every
@@ -223,6 +223,8 @@ embeds from someone else's vaults held at Review, each named, so the person can 
 One refusal stops no frame: the sandbox self-test's own navigation probe, to its made-up loopback address
 (`selftest/probe.ts` `NAV_PROBE_URL`), from its first navigation stage until a moment after it ends. So Parachute's
 own applets open beside a first start's self-test (T-476, 12-01); the probe frame still hears it as its pass.
+And in the native app a frame that sends itself to the sandbox proxy's own address is not refused, so it is not named or
+stopped: it becomes the proxy's static page, which sends nothing on and gets no command (APPLET-ORIGIN.md).
 
 ### When it can't run
 

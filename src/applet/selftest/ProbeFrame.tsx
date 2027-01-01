@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
+import { hasProxyAnswered, proxyUnreachable } from "../sandboxTransport";
+import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
 /** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only). */
@@ -11,13 +13,28 @@ export type ProbeOutcome = { report: unknown; violation: boolean };
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const withoutCsp = (doc: string) => doc.replace(CSP_META, "");
 const NO_GRANT = {};
+type ProbeProps = { html: string; router: Router; nav: boolean; via?: string | null; onDone: (o: ProbeOutcome) => void };
+
+/** How long the proxy may take to answer a stage before it counts as not there. */
+const PROXY_ANSWER_MS = 5_000;
+/** Total time the proxy gets on the main stage on its own clock (covers a late `px:load` plus every sequential check timeout in `PROBE_HTML`). */
+const PROXY_MAIN_MAX_MS = 30_000;
+/** Total time the proxy gets on a nav stage on its own clock (covers a late `px:load` plus the 2 s nav wait). */
+const PROXY_NAV_MAX_MS = 8_000;
 
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
  * frame, plus the probe's report channel. `nav` stages are judged only on what
- * the host observes: a `frame-src` violation of the host's own CSP.
+ * the host observes: a `frame-src` violation of the host's own CSP, for the
+ * probe's own address (the page refusing some other frame is no evidence).
+ * Without `via`, it runs as srcdoc (the seal the gate opens on). With `via`, it
+ * runs through the sandbox proxy (sandboxTransport.ts) on its own lane and clock
+ * in `run.tsx`, so proxy discovery or slowness never delays or closes the gate.
+ * A proxy that never answers holds no applet and marks itself unreachable; once
+ * the proxy has answered an earlier stage, silence on a later stage or after
+ * `px:load` is bounded and recorded as a proxy failure.
  */
-export default function ProbeFrame({ html, router, nav, onDone }: { html: string; router: Router; nav: boolean; onDone: (o: ProbeOutcome) => void }) {
+export default function ProbeFrame({ html, router, nav, via = null, onDone }: ProbeProps) {
   const srcDoc = useMemo(() => {
     const doc = frameSrcDoc(html);
     return TEST_HOOKS && (window as unknown as { __appletTest?: { stripCsp?: boolean } }).__appletTest?.stripCsp ? withoutCsp(doc) : doc;
@@ -27,20 +44,41 @@ export default function ProbeFrame({ html, router, nav, onDone }: { html: string
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
   const finish = (report: unknown) => { if (done.current) return; done.current = true; doneRef.current({ report, violation: violation.current }); };
-  const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant: NO_GRANT, onViolation: () => { violation.current = true; } });
+  const { frame, onLoad, fromFrame, srcDoc: liveDoc, src, answered } = useSealedFrame({ srcDoc, router, grant: NO_GRANT, via, onViolation: (blocked) => { if (isNavProbe(blocked)) violation.current = true; } });
 
   useEffect(() => {
+    if (nav) return;
     const onMessage = (e: MessageEvent) => {
-      if (nav || e.source === null || e.source !== frame.current?.contentWindow) return;
-      const d = e.data as { probe?: unknown; results?: unknown } | null;
+      const d = fromFrame(e)?.data as { probe?: unknown; results?: unknown } | null | undefined;
       if (d && typeof d === "object" && d.probe === 1) finish(d.results);
     };
     window.addEventListener("message", onMessage);
-    // A nav stage has nothing to report: after a short wait the host judges what it observed.
-    const t = nav ? window.setTimeout(() => finish(null), 2000) : 0;
-    return () => { window.removeEventListener("message", onMessage); window.clearTimeout(t); };
+    return () => window.removeEventListener("message", onMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav]);
+  }, [nav, fromFrame]);
+  // A nav stage has nothing to report: a short wait after its document goes in (at once as srcdoc; through the proxy once
+  // it has answered), then the host judges what it observed. Once an earlier stage has proven the proxy reachable,
+  // silence here is a proxy failure rather than an unreachable proxy (falling back to srcdoc would hide a stalled escape).
+  const docIn = !via || answered;
+  useEffect(() => {
+    if (docIn) return;
+    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, PROXY_ANSWER_MS);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docIn]);
+  useEffect(() => {
+    if (!nav || !docIn) return;
+    const t = window.setTimeout(() => finish(null), 2000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nav, docIn]);
+  // Bound the whole stage through the proxy even after `px:load` cancels PROXY_ANSWER_MS.
+  useEffect(() => {
+    if (!via) return;
+    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, nav ? PROXY_NAV_MAX_MS : PROXY_MAIN_MAX_MS);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [via, nav]);
 
-  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
+  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

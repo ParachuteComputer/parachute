@@ -399,22 +399,34 @@ test("experiment #3: anti-spoofing, ArrayBuffer, single load, rapid load replace
       storageBlocked: true,
     });
 
-    // Rapid load replacement: superseded docA never reports load under docB's token.
+    // One document per proxy page load: a second px:load cannot replace docA or steal its token; a violation stays stamped with rapid-a.
+    await page.evaluate(() => (window as unknown as { __mountProxy: () => Promise<void> }).__mountProxy());
+    await page.evaluate(() => { (window as unknown as { __events: ShellEvent[] }).__events = []; });
+    await page.evaluate((navUrl) => {
+      const docA = `<!doctype html><html><body><script>parent.postMessage({ kind: "rapid", which: "A" }, "*");location.href=${JSON.stringify(navUrl)};</script></body></html>`;
+      const docB = `<!doctype html><html><body><script>parent.postMessage({ kind: "rapid", which: "B" }, "*");</script></body></html>`;
+      (window as unknown as { __loadRapid: (a: string, ta: string, b: string, tb: string) => void }).__loadRapid(docA, "rapid-a", docB, "rapid-b");
+    }, NAV_PROBE_URL);
+    await expect.poll(async () => {
+      const events = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
+      return events.some((e) => e.data.px === "violation" && e.data.token === "rapid-a")
+        && events.some((e) => e.data.px === "msg" && e.data.token === "rapid-a" && e.data.data?.kind === "rapid" && e.data.data?.which === "A");
+    }, { timeout: 5000 }).toBe(true);
+    const rapidEvents = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
+    expect(rapidEvents.some((e) => e.data.token === "rapid-b")).toBe(false);
+    expect(rapidEvents.some((e) => e.data.px === "msg" && e.data.data?.which === "B")).toBe(false);
+    // Loading docB requires a fresh proxy page load, which binds cleanly under rapid-b.
     await page.evaluate(() => (window as unknown as { __mountProxy: () => Promise<void> }).__mountProxy());
     await page.evaluate(() => { (window as unknown as { __events: ShellEvent[] }).__events = []; });
     await page.evaluate(() => {
-      const docA = `<!doctype html><html><body><script>parent.postMessage({ kind: "rapid", which: "A" }, "*");</script></body></html>`;
       const docB = `<!doctype html><html><body><script>parent.postMessage({ kind: "rapid", which: "B" }, "*");</script></body></html>`;
-      (window as unknown as { __loadRapid: (a: string, ta: string, b: string, tb: string) => void }).__loadRapid(docA, "rapid-a", docB, "rapid-b");
+      (window as unknown as { __loadDoc: (s: string, t: string) => void }).__loadDoc(docB, "rapid-b");
     });
     await expect.poll(async () => {
       const events = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
       return events.some((e) => e.data.px === "load" && e.data.token === "rapid-b")
-        && events.some((e) => e.data.px === "msg" && e.data.data?.kind === "rapid" && e.data.data?.which === "B");
+        && events.some((e) => e.data.px === "msg" && e.data.token === "rapid-b" && e.data.data?.kind === "rapid" && e.data.data?.which === "B");
     }, { timeout: 5000 }).toBe(true);
-    const rapidEvents = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events);
-    expect(rapidEvents.filter((e) => e.data.px === "load").map((e) => e.data)).toEqual([{ px: "load", token: "rapid-b" }]);
-    expect(rapidEvents.some((e) => e.data.px === "msg" && e.data.data?.which === "A")).toBe(false);
 
     // Frame-src violation reporting for navigation vectors (self, meta, anchor, parse).
     const vectors = [

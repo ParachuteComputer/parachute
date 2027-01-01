@@ -45,13 +45,17 @@ export function readSelfTestRaw(): string | null {
   try { return localStorage.getItem(SELFTEST_KEY); } catch { return null; }
 }
 export function readSelfTest(): SelfTestPass | null { return parseSelfTest(readSelfTestRaw()); }
-export function storeSelfTest(pass: SelfTestPass): void {
-  try { localStorage.setItem(SELFTEST_KEY, JSON.stringify(pass)); } catch { /* storage unavailable: the gate stays closed */ }
-  notify();
+export function storeSelfTest(pass: SelfTestPass): boolean {
+  let ok = false;
+  try { localStorage.setItem(SELFTEST_KEY, JSON.stringify(pass)); ok = true; } catch { /* storage unavailable: the gate stays closed */ }
+  if (ok) notify();
+  return ok;
 }
-export function clearSelfTest(): void {
-  try { localStorage.removeItem(SELFTEST_KEY); } catch { /* storage unavailable */ }
-  notify();
+export function clearSelfTest(): boolean {
+  let ok = false;
+  try { localStorage.removeItem(SELFTEST_KEY); ok = true; } catch { /* storage unavailable */ }
+  if (ok) notify();
+  return ok;
 }
 
 export const currentUserAgent = () => (typeof navigator === "undefined" ? "" : navigator.userAgent);

@@ -1,0 +1,109 @@
+// The sandbox proxy (docs/design/APPLET-ORIGIN.md, Option C): a frame's document goes over postMessage to
+// sandbox/sandbox.html on an origin of its own, and runs in the proxy's own srcdoc frame there, so it never inherits the
+// app page's policy. In the shell the proxy is served on loopback (src-tauri/src/sandbox_server.rs), and the page's
+// frame-src names that one origin (lib.rs `start_sandbox`). Where there is none (the web build, the dev server, tests)
+// a frame keeps its srcdoc. What crosses: `{ px: "load", srcdoc, token }` and `{ px: "msg", data }` to the proxy;
+// `{ px: "load", token }`, `{ px: "msg", token, data }` (the document's own, always wrapped) and `{ px: "violation", token }` back.
+import { useEffect, useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { inShell } from "../vault/oauth";
+
+/** What sandbox.js takes as the shell's origin (its ORIGIN_RE): it posts to that origin alone. */
+const SHELL_ORIGIN = /^(?:https?:\/\/[^/\s?#@]+|tauri:\/\/localhost)$/;
+/** What the shell's server is at (sandbox_server.rs binds 127.0.0.1 only). */
+const LOOPBACK = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
+
+// Test seam, compiled in only when the build sets VITE_APPLET_TESTHOOKS=1 (the proxy's own Playwright build,
+// playwright.sandbox.config.ts): the proxy's origin a browser test serves sandbox/ on, as the shell would give it.
+const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
+const hooked = (): unknown => (TEST_HOOKS ? (window as unknown as { __appletTest?: { sandboxOrigin?: unknown } }).__appletTest?.sandboxOrigin : undefined);
+
+/** The page's own origin as the proxy must name it, or null when it can't be named (an opaque page): no proxy then. */
+export function shellOrigin(): string | null {
+  const o = typeof location === "undefined" ? "" : location.origin;
+  return SHELL_ORIGIN.test(o) ? o : null;
+}
+
+const usable = (o: unknown): string | null => (typeof o === "string" && LOOPBACK.test(o) && shellOrigin() ? o : null);
+
+// undefined: not known yet (the shell is being asked)
+let known: string | null | undefined;
+let answeredBefore = false;
+let asking: Promise<string | null> | null = null;
+const listeners = new Set<() => void>();
+
+/** Note that the proxy answered at least once in this session: later silence is a failure, not an unreachable proxy. */
+export function markProxyAnswered() {
+  answeredBefore = true;
+}
+/** Has the proxy already proven it is reachable and answering in this session? */
+export const hasProxyAnswered = () => answeredBefore;
+
+/** The proxy's origin now: null where there is none, undefined while the shell is being asked. */
+function current(): string | null | undefined {
+  if (known !== undefined) return known;
+  const h = hooked();
+  if (h !== undefined) return (known = usable(h));
+  if (!inShell()) return (known = null);
+  return undefined;
+}
+
+/** The proxy's origin (`http://127.0.0.1:<port>`), or null: not in the shell, the shell has none, or it didn't answer. */
+export function sandboxOrigin(): Promise<string | null> {
+  const now = current();
+  if (now !== undefined) return Promise.resolve(now);
+  asking ??= invoke<string | null>("sandbox_origin").catch(() => null).then((o) => {
+    known = usable(o);
+    listeners.forEach((f) => f());
+    return known;
+  });
+  return asking;
+}
+
+const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+
+/** The proxy's origin, live: undefined until the shell answers (at once outside it), then the origin or null. */
+export function useSandboxOrigin(): string | null | undefined {
+  const origin = useSyncExternalStore(subscribe, current, current);
+  useEffect(() => { if (origin === undefined) void sandboxOrigin(); }, [origin]);
+  return origin;
+}
+
+/** The proxy never answered a frame (a webview that won't frame loopback, a listener that died): there is none from here
+ *  on, until the app starts again. Ignored once the proxy has already answered in this session. */
+export function proxyUnreachable() {
+  if (known === null || answeredBefore) return;
+  console.warn("sandbox proxy: no answer from it; frames stay srcdoc");
+  known = null;
+  listeners.forEach((f) => f());
+}
+
+/** The proxy's page for a frame's `src`. */
+export const proxySrc = (origin: string) => `${origin}/sandbox.html?shell=${encodeURIComponent(shellOrigin() ?? "")}`;
+
+/** What the proxy in a frame said. */
+export type ProxyNote =
+  | { px: "msg"; data: unknown }
+  | { px: "load"; token: string }
+  | { px: "violation"; directive: string; blockedURI: string };
+
+/** What the proxy in `frame` said for the live `token`, or null when the message isn't from it. The document in it
+ *  speaks only wrapped (`msg`): a `load` or a `violation` is the proxy's own (sandbox.js reads the inner frame's window
+ *  for that). The outer iframe uses sandbox="allow-scripts" (opaque origin), so its messages arrive with origin "null". */
+export function fromProxy(e: MessageEvent, frame: HTMLIFrameElement | null, token: string | null): ProxyNote | null {
+  if (!token || e.source === null || !frame || e.source !== frame.contentWindow) return null;
+  if (e.origin !== "null") return null;
+  const d = e.data as Record<string, unknown> | null;
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  if (d.token !== token) return null;
+  if (d.px === "msg") return Object.prototype.hasOwnProperty.call(d, "data") ? { px: "msg", data: d.data } : null;
+  if (d.px === "load") return { px: "load", token };
+  if (d.px === "violation") return { px: "violation", directive: String(d.directive ?? ""), blockedURI: String(d.blockedURI ?? "") };
+  return null;
+}
+
+// targetOrigin must be "*": the proxy's frame is sandboxed, so its origin is opaque (Open experiments #2)
+/** A message for the document in the proxy. */
+export const toProxy = (frame: HTMLIFrameElement | null, data: unknown) => frame?.contentWindow?.postMessage({ px: "msg", data }, "*");
+/** A document for the proxy to load once in its frame; its `load`, `msg`, and `violation` come back with `token`. */
+export const loadInProxy = (frame: HTMLIFrameElement | null, srcdoc: string, token: string) => frame?.contentWindow?.postMessage({ px: "load", srcdoc, token }, "*");

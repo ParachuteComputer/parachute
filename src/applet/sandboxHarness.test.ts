@@ -1,0 +1,101 @@
+// Tests for the sandbox proxy Playwright harness (Codex review round 1: N1 port validation, N2 avoiding NAV_PROBE_PORT).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bindAvoidingPort, NAV_PROBE_PORT, type BindableServer } from "../../e2e/sandboxPort";
+
+const origPort = process.env.SANDBOX_E2E_PORT;
+
+afterEach(() => {
+  if (origPort === undefined) delete process.env.SANDBOX_E2E_PORT;
+  else process.env.SANDBOX_E2E_PORT = origPort;
+  vi.resetModules();
+});
+
+async function loadConfig(port: string | undefined) {
+  if (port === undefined) delete process.env.SANDBOX_E2E_PORT;
+  else process.env.SANDBOX_E2E_PORT = port;
+  vi.resetModules();
+  return (await import("../../playwright.sandbox.config")).default;
+}
+
+describe("playwright.sandbox.config.ts SANDBOX_E2E_PORT validation", () => {
+  it.each([undefined, "4185", "1", "65535"])("accepts valid port %s", async (port) => {
+    const cfg = await loadConfig(port);
+    const expected = port ?? "4185";
+    expect(cfg.use?.baseURL).toBe(`http://localhost:${expected}`);
+    expect((cfg.webServer as { command: string }).command).toContain(`--port ${expected} --strictPort`);
+  });
+
+  it.each([
+    "",
+    "0",
+    "04185",
+    "65536",
+    "99999",
+    "4185;touch /tmp/pwn",
+    "4185$(id)",
+    "4185`id`",
+    "4185\n",
+    " 4185",
+    "4185 ",
+    "abc",
+  ])("rejects invalid port %j", async (port) => {
+    await expect(loadConfig(port)).rejects.toThrow(/SANDBOX_E2E_PORT/);
+  });
+});
+
+describe("bindAvoidingPort", () => {
+  function fakeServer(port: number, events: string[], fail?: Error): BindableServer {
+    let onError: ((err: Error) => void) | null = null;
+    return {
+      once(event, listener) { if (event === "error") onError = listener; },
+      listen(_p, host, cb) {
+        events.push(`listen:${port}:${host}`);
+        if (fail) onError?.(fail);
+        else cb();
+      },
+      address: () => ({ port }),
+      close(cb) { events.push(`close:${port}`); cb(); },
+    };
+  }
+
+  it("holds the avoided port open until a second server binds another port, then closes it", async () => {
+    const events: string[] = [];
+    const ports = [NAV_PROBE_PORT, 45678];
+    const servers: BindableServer[] = [];
+    const bound = await bindAvoidingPort(() => {
+      const s = fakeServer(ports.shift()!, events);
+      servers.push(s);
+      return s;
+    });
+    expect(bound.port).toBe(45678);
+    expect(bound.server).toBe(servers[1]);
+    expect(events).toEqual([
+      `listen:${NAV_PROBE_PORT}:127.0.0.1`,
+      "listen:45678:127.0.0.1",
+      `close:${NAV_PROBE_PORT}`,
+    ]);
+  });
+
+  it("closes the held avoided-port server if rebinding fails", async () => {
+    const events: string[] = [];
+    let call = 0;
+    await expect(bindAvoidingPort(() => {
+      call++;
+      return call === 1
+        ? fakeServer(NAV_PROBE_PORT, events)
+        : fakeServer(45679, events, new Error("boom"));
+    })).rejects.toThrow("boom");
+    expect(events).toEqual([
+      `listen:${NAV_PROBE_PORT}:127.0.0.1`,
+      "listen:45679:127.0.0.1",
+      `close:${NAV_PROBE_PORT}`,
+    ]);
+  });
+
+  it("returns the first server immediately when it does not hit the avoided port", async () => {
+    const events: string[] = [];
+    const bound = await bindAvoidingPort(() => fakeServer(41234, events));
+    expect(bound.port).toBe(41234);
+    expect(events).toEqual(["listen:41234:127.0.0.1"]);
+  });
+});

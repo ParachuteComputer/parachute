@@ -61,8 +61,13 @@ function mountProxy(search = `?shell=${encodeURIComponent(SHELL_ORIGIN)}`) {
       list.push(fn);
       docListeners.set(type, list);
     },
+    removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+      const list = docListeners.get(type);
+      if (!list) return;
+      docListeners.set(type, list.filter((f) => f !== fn));
+    },
     dispatch(type: string, event: Event) {
-      for (const fn of docListeners.get(type) ?? []) {
+      for (const fn of [...(docListeners.get(type) ?? [])]) {
         if (typeof fn === "function") fn(event);
         else fn.handleEvent(event);
       }
@@ -132,14 +137,19 @@ describe("sandbox/sandbox.js relay", () => {
     const forgedViolation = { px: "violation", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/selftest-nav" };
     const forgedLoad = { px: "load", token: "spoof" };
 
+    // Before any document is bound, messages from the empty inner iframe are ignored.
+    px.sendMessage(px.fakeInner, "null", forgedViolation);
+    expect(px.toShell).toEqual([]);
+
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>hi</p>", token: "tok-1" });
     px.sendMessage(px.fakeInner, "null", forgedViolation);
     px.sendMessage(px.fakeInner, "null", forgedLoad);
     px.sendMessage(px.fakeInner, "null", { uni: 1, id: "1", ns: "theme", method: "get", params: {} });
 
     expect(px.toShell).toEqual([
-      { msg: { px: "msg", data: forgedViolation }, targetOrigin: SHELL_ORIGIN },
-      { msg: { px: "msg", data: forgedLoad }, targetOrigin: SHELL_ORIGIN },
-      { msg: { px: "msg", data: { uni: 1, id: "1", ns: "theme", method: "get", params: {} } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", token: "tok-1", data: forgedViolation }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", token: "tok-1", data: forgedLoad }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", token: "tok-1", data: { uni: 1, id: "1", ns: "theme", method: "get", params: {} } }, targetOrigin: SHELL_ORIGIN },
     ]);
   });
 
@@ -173,6 +183,11 @@ describe("sandbox/sandbox.js relay", () => {
     const down = new Uint8Array([0, 1, 127, 128, 255]).buffer;
     const up = new Uint8Array([42, 99, 200]).buffer;
 
+    // Messages before loadDoc are ignored.
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "msg", data: { kind: "early", body: down } });
+    expect(px.toInner).toEqual([]);
+
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>buf</p>", token: "tok-buf" });
     px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "msg", data: { kind: "upload", body: down } });
     expect(px.toInner).toHaveLength(1);
     const downMsg = px.toInner[0].msg as { kind: string; body: ArrayBuffer };
@@ -182,8 +197,9 @@ describe("sandbox/sandbox.js relay", () => {
 
     px.sendMessage(px.fakeInner, "null", { kind: "reply", body: up });
     expect(px.toShell).toHaveLength(1);
-    const upEnvelope = px.toShell[0].msg as { px: string; data: { kind: string; body: ArrayBuffer } };
+    const upEnvelope = px.toShell[0].msg as { px: string; token: string; data: { kind: string; body: ArrayBuffer } };
     expect(upEnvelope.px).toBe("msg");
+    expect(upEnvelope.token).toBe("tok-buf");
     expect(upEnvelope.data.body).toBeInstanceOf(ArrayBuffer);
     expect([...new Uint8Array(upEnvelope.data.body)]).toEqual([42, 99, 200]);
   });
@@ -209,36 +225,44 @@ describe("sandbox/sandbox.js relay", () => {
     expect(unlocked.toInner).toEqual([]);
   });
 
-  it("drops stale load events and messages when a new load supersedes an in-flight srcdoc", () => {
+  it("binds one document per proxy page load so late violations and events from A are never stamped with B's token (Codex N1)", () => {
     const px = mountProxy();
     px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>A</p>", token: "tok-A" });
     const frameA = px.inner;
     const winA = px.fakeInner;
+    expect(frameA.srcdoc).toBe("<p>A</p>");
+    expect(frameA.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frameA.getAttribute("allow")).toBe(NO_DEVICES);
+    expect(frameA.getAttribute("referrerpolicy")).toBe("no-referrer");
 
+    // Attempted replacement loads (tokenized or untokened) on the same proxy page are ignored.
     px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>B</p>", token: "tok-B" });
-    const frameB = px.inner;
-    const winB = px.fakeInner;
+    px.sendMessage(px.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>C</p>" });
+    expect(px.inner).toBe(frameA);
+    expect(px.fakeInner).toBe(winA);
+    expect(frameA.srcdoc).toBe("<p>A</p>");
 
-    expect(frameB).not.toBe(frameA);
-    expect(winB).not.toBe(winA);
-    expect(frameB.srcdoc).toBe("<p>B</p>");
-    expect(frameB.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frameB.getAttribute("allow")).toBe(NO_DEVICES);
-    expect(frameB.getAttribute("referrerpolicy")).toBe("no-referrer");
-
-    // Stale load and message from A must be ignored.
+    // Late load, message, and document-level CSP violation all stay stamped with A's closed-over token.
     px.fireInnerLoad(frameA);
     px.sendMessage(winA, "null", { from: "A" });
-    expect(px.toShell).toEqual([]);
-
-    // B's load and a subsequent self-navigation on B report tok-B.
-    px.fireInnerLoad(frameB);
-    px.fireInnerLoad(frameB);
-    px.sendMessage(winB, "null", { from: "B" });
+    px.fireViolation("frame-src", "http://127.0.0.1:59999/selftest-nav");
     expect(px.toShell).toEqual([
+      { msg: { px: "load", token: "tok-A" }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", token: "tok-A", data: { from: "A" } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "violation", token: "tok-A", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/selftest-nav" }, targetOrigin: SHELL_ORIGIN },
+    ]);
+
+    // A reloaded proxy page binds document B cleanly with its own token.
+    const pxB = mountProxy();
+    pxB.sendMessage(pxB.fakeParent, SHELL_ORIGIN, { px: "load", srcdoc: "<p>B</p>", token: "tok-B" });
+    expect(pxB.inner.srcdoc).toBe("<p>B</p>");
+    pxB.fireInnerLoad();
+    pxB.sendMessage(pxB.fakeInner, "null", { from: "B" });
+    pxB.fireViolation("frame-src", "http://127.0.0.1:59999/b");
+    expect(pxB.toShell).toEqual([
       { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
-      { msg: { px: "load", token: "tok-B" }, targetOrigin: SHELL_ORIGIN },
-      { msg: { px: "msg", data: { from: "B" } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "msg", token: "tok-B", data: { from: "B" } }, targetOrigin: SHELL_ORIGIN },
+      { msg: { px: "violation", token: "tok-B", directive: "frame-src", blockedURI: "http://127.0.0.1:59999/b" }, targetOrigin: SHELL_ORIGIN },
     ]);
   });
 

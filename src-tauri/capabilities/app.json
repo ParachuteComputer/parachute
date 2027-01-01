@@ -9,6 +9,7 @@
   "permissions": [
     "allow-app-version",
     "allow-webview-runtime",
+    "allow-sandbox-origin",
     "allow-update-feed",
     "allow-update-install",
     "allow-open-link",

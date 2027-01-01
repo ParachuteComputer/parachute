@@ -45,7 +45,7 @@
     "playwright.config.ts",
     "bench",
     "vite.bench.config.ts",
-    "playwright.bench.config.ts",
+    "playwright.bench.config.ts", "playwright.sandbox.config.ts",
     "scripts/applet-bench.ts"
   ],
   // records' code (components, applets) the tests write into a vault: the app runs it, not this build; and the frame's

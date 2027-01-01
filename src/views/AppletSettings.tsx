@@ -3,7 +3,8 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
-import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { currentUserAgent } from "../applet/selftest/gate";
+import { proxyFailedChecks, proxySelfTestFailed, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
 import { forgetSaved } from "../shell/saved";
@@ -225,6 +226,10 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const run = useSelfTestRun();
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
+  const proxyBad = proxySelfTestFailed(run.last, run.proxyLast);
+  const proxyFailed = proxyFailedChecks(run.last, run.proxyLast);
+  const staysOn = mode === "sealed" || mode === "approved-code";
+  const noUa = !currentUserAgent();
   // the shell didn't say its version or webview: no run can start here, so none is offered
   const cantRun = run.known && (!run.version || !run.runtime);
   // what each reaches is a choice only with more than one vault (vault/several.ts)
@@ -236,11 +241,21 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
         {run.running || (mode === "closed" && selfTestChecking(run)) ? "Checking that applets are sealed on this device…"
           : mode === "sealed" ? "Applets run sealed here."
           : mode === "approved-code" ? "Applets run approved code only here: one runs only while its code is the code you allowed."
-          : run.last ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
+          : run.last?.mode === "failed" ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
+          : run.last && run.saveFailed ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but its result could not be saved. Every note opens in the vault view.`
+          : run.last && noUa ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but the user agent is empty. Every note opens in the vault view.`
+          : run.last ? "Applets are off on this device: no matching self-test result is stored. Every note opens in the vault view."
           : cantRun ? "Applets are off on this device: the self-test couldn't run (the app couldn't read its version or webview)."
+          : noUa ? "Applets are off on this device: the user agent is empty. Every note opens in the vault view."
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
+      {proxyBad && <p className="selftest-status" role="status">{staysOn
+        ? "The separate applet frame failed its self-test (applets still use the previous frame, so they stay on)."
+        : run.last?.mode === "failed"
+          ? "The separate applet frame also failed its self-test."
+          : "The separate applet frame failed its self-test."}</p>}
+      {proxyBad && proxyFailed.length > 0 && <ul className="check-list" aria-label="Separate frame checks that failed">{proxyFailed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
       {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Check again that applets are sealed</button>}
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>

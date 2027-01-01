@@ -28,3 +28,6 @@ __pycache__/
 dist-bench/
 test-results-bench/
 playwright-report-bench/
+# the sandbox proxy's own e2e (playwright.sandbox.config.ts)
+dist-sandbox/
+test-results-sandbox/

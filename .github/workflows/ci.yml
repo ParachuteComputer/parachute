@@ -170,6 +170,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: The matrix
         run: npx playwright test -c playwright.bench.config.ts
+      - name: The self-test through the sandbox proxy (docs/design/APPLET-ORIGIN.md)
+        run: npx playwright test -c playwright.sandbox.config.ts
       - name: The CLI passes a clean applet
         run: npm run --silent bench -- applets/starter.tsx --json --no-build > "$RUNNER_TEMP/starter.json"
       - name: The CLI fails a broken one
@@ -183,7 +185,9 @@ jobs:
         if: failure()
         with:
           name: applet-bench-report
-          path: test-results-bench
+          path: |
+            test-results-bench
+            test-results-sandbox
 
   shell:
     # the released hub people run (0.8), and the web job's 0.9 leg, where sharing must run (E2E_CORE_NEXT), not skip

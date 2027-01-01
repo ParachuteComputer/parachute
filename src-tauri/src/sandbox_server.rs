@@ -1,7 +1,7 @@
 //! Static loopback HTTP server serving the sandbox proxy (`sandbox/sandbox.html`, `sandbox/sandbox.js`)
 //! embedded at compile time. Bound strictly to `127.0.0.1:0`, `GET` only, no applet HTML or secrets ever
-//! cross HTTP. Compiled and unit-tested here; wired into `lib.rs` and `capabilities/app.json` in PR 2.
-#![cfg_attr(not(test), allow(dead_code))]
+//! cross HTTP. Started at launch by `lib.rs` (`start_sandbox`), which adds its origin to the page's `frame-src` and hands
+//! it to the page through the `sandbox_origin` command (capabilities/app.json).
 
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -14,6 +14,9 @@ use tokio::task::JoinHandle;
 
 const SANDBOX_HTML: &[u8] = include_bytes!("../../sandbox/sandbox.html");
 const SANDBOX_JS: &[u8] = include_bytes!("../../sandbox/sandbox.js");
+/// Where the self-test's navigation probes go (src/applet/selftest/probe.ts `NAV_PROBE_URL`): the page must refuse it, and
+/// it allows frames the port this server is on.
+const NAV_PROBE_PORT: u16 = 59999;
 const MAX_CALLERS: usize = 32;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_DRAIN_BYTES: usize = 64 * 1024;
@@ -36,7 +39,11 @@ impl SandboxServer {
         if !valid_origin(&shell_origin) {
             return Err(io::Error::new(ErrorKind::InvalidInput, "invalid shell origin for sandbox CSP"));
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        if listener.local_addr()?.port() == NAV_PROBE_PORT {
+            // still held while the next is picked, so it is another
+            listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        }
         let addr = listener.local_addr()?;
         let port = addr.port();
         let origin = format!("http://127.0.0.1:{port}");
@@ -68,10 +75,12 @@ impl SandboxServer {
         Ok(Self { addr, origin, shutdown: Some(tx), task: Some(task) })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn port(&self) -> u16 {
         self.addr.port()
     }
@@ -80,6 +89,7 @@ impl SandboxServer {
         &self.origin
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn stop(mut self) {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());

@@ -1,0 +1,29 @@
+// Loopback bind helper for the sandbox proxy e2e harness: mirrors src-tauri/src/sandbox_server.rs by never picking
+// the self-test navigation probe port (src/applet/selftest/probe.ts NAV_PROBE_URL).
+export const NAV_PROBE_PORT = 59999;
+
+export type BindableServer = {
+  once(event: "error", listener: (err: Error) => void): unknown;
+  listen(port: number, host: string, cb: () => void): unknown;
+  address(): { port: number } | string | null;
+  close(cb: () => void): unknown;
+};
+
+/** Bind a freshly created server to `127.0.0.1:0`, avoiding `avoidPort` by holding it open while picking another. */
+export async function bindAvoidingPort<S extends BindableServer>(create: () => S, avoidPort = NAV_PROBE_PORT): Promise<{ server: S; port: number }> {
+  const bind = async () => {
+    const server = create();
+    const port = await new Promise<number>((ok, no) => {
+      server.once("error", no);
+      server.listen(0, "127.0.0.1", () => ok((server.address() as { port: number }).port));
+    });
+    return { server, port };
+  };
+  const first = await bind();
+  if (first.port !== avoidPort) return first;
+  try {
+    return await bind();
+  } finally {
+    await new Promise<void>((ok) => first.server.close(() => ok()));
+  }
+}
