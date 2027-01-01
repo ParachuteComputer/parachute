@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
-import { proxyUnreachable, useSandboxOrigin } from "../sandboxTransport";
+import { hasProxyAnswered, proxyUnreachable, useSandboxOrigin } from "../sandboxTransport";
 import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
-/** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only). */
-export type ProbeOutcome = { report: unknown; violation: boolean };
+/** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only).
+ *  `proxy` is present when the sandbox proxy ran beside srcdoc. */
+export type ProbeOutcome = { report: unknown; violation: boolean; proxy?: { report: unknown; violation: boolean } };
 
 // Test seam, compiled in only when the build sets VITE_APPLET_TESTHOOKS=1 (the Playwright build):
 // lets a test strip the CSP meta to prove the self-test fails without it. Production builds fold this to false.
@@ -18,12 +19,6 @@ type ProbeProps = { html: string; router: Router; nav: boolean; onDone: (o: Prob
 /** How long the proxy may take to answer a stage before it counts as not there. */
 const PROXY_ANSWER_MS = 5000;
 
-/** What both frames of a stage showed: a check passes, and a navigation was stopped, only where it was in each. */
-function both(a: ProbeOutcome, b: ProbeOutcome): ProbeOutcome {
-  const [x, y] = [a.report, b.report].map((r) => (r && typeof r === "object" ? (r as Record<string, unknown>) : null));
-  return { report: x && y ? Object.fromEntries(Object.keys(x).map((k) => [k, x[k] === true && y[k] === true])) : null, violation: a.violation && b.violation };
-}
-
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
  * frame, plus the probe's report channel. `nav` stages are judged only on what
@@ -31,7 +26,8 @@ function both(a: ProbeOutcome, b: ProbeOutcome): ProbeOutcome {
  * probe's own address (the page refusing some other frame is no evidence).
  * The applets' own frames are srcdoc still, so the stage always runs as srcdoc: that is the seal the gate opens on. In the
  * shell it runs through the sandbox proxy (sandboxTransport.ts) beside it, where the host that observes is the proxy's
- * page, and must pass there too. A proxy that never answers holds no applet, so srcdoc alone decides then. When the last
+ * page, and its outcome is reported separately in `proxy`. A proxy that never answers holds no applet, so srcdoc alone
+ * decides then; once the proxy has answered an earlier stage, silence on a later stage is a proxy failure. When the last
  * srcdoc host has moved (docs/design/APPLET-ORIGIN.md PR 2), the srcdoc one goes.
  */
 export default function ProbeFrame({ onDone, ...probe }: ProbeProps) {
@@ -42,7 +38,7 @@ export default function ProbeFrame({ onDone, ...probe }: ProbeProps) {
     const { srcdoc, proxy } = outcomes.current;
     if (done.current || via === undefined || !srcdoc || (via && !proxy)) return;
     done.current = true;
-    onDone(via && proxy ? both(srcdoc, proxy) : srcdoc);
+    onDone(via && proxy ? { ...srcdoc, proxy } : srcdoc);
   };
   const settleRef = useRef(settle);
   settleRef.current = settle;
@@ -79,12 +75,14 @@ function Probe({ html, router, nav, onDone, via }: ProbeProps & { via: string | 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav]);
   // A nav stage has nothing to report: a short wait after its document goes in (at once as srcdoc; through the proxy once
-  // it has answered), then the host judges what it observed.
+  // it has answered), then the host judges what it observed. Once an earlier stage has proven the proxy reachable,
+  // silence here is a proxy failure rather than an unreachable proxy (falling back to srcdoc would hide a stalled escape).
   const docIn = !via || answered;
   useEffect(() => {
     if (docIn) return;
-    const t = window.setTimeout(proxyUnreachable, PROXY_ANSWER_MS);
+    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, PROXY_ANSWER_MS);
     return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docIn]);
   useEffect(() => {
     if (!nav || !docIn) return;

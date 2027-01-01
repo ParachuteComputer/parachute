@@ -15,7 +15,7 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
-import { fromProxy, loadInProxy, proxySrc, toProxy } from "./sandboxTransport";
+import { fromProxy, loadInProxy, markProxyAnswered, proxySrc, toProxy } from "./sandboxTransport";
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
@@ -59,9 +59,13 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const session = useRef<Session | null>(null);
   // the document that loaded: the srcdoc itself, or through the proxy the token it was sent with
   const loaded = useRef<string | null>(null);
-  // through the proxy: its page has loaded, the token of the document last sent to it, and whether it has answered (an
-  // iframe's own load says nothing: a refused page fires it too)
+  // through the proxy: its page has loaded on this iframe element, which load event it was, the last doc sent for that
+  // load, the token of the document last sent to it, and whether it has answered (an iframe's own load says nothing: a
+  // refused page fires it too)
   const proxyUp = useRef(false);
+  const proxyEl = useRef<HTMLIFrameElement | null>(null);
+  const proxyLoadSeq = useRef(0);
+  const sentDoc = useRef<{ el: HTMLIFrameElement; loadSeq: number; doc: string } | null>(null);
   const lastSent = useRef<string | null>(null);
   const [answered, setAnswered] = useState(false);
   const sends = useRef(0);
@@ -83,10 +87,18 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const tokensRef = useRef(opts.tokens ?? tokensNow);
   tokensRef.current = opts.tokens ?? tokensNow;
   // The frame gets its document only once the session is listening: a document that posts while parsing
-  // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody.
+  // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `armedRef` is updated in the session
+  // effect (not during render) so a load between render and effect commit cannot observe a half-armed state.
   const [armed, setArmed] = useState<string | null>(null);
-  const armedRef = useRef(armed);
-  armedRef.current = armed;
+  const armedRef = useRef<string | null>(null);
+  const resetProxy = useCallback(() => {
+    proxyUp.current = false;
+    proxyEl.current = null;
+    sentDoc.current = null;
+    lastSent.current = null;
+    loaded.current = null;
+    setAnswered(false);
+  }, []);
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const sheetRef = useRef(!!opts.sheet);
   sheetRef.current = !!opts.sheet;
@@ -131,7 +143,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     onSessionRef.current?.(s);
     // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready. Through the
     // proxy: the document it was last sent has loaded, and it is still this one (only the session is new).
-    if (via ? loaded.current !== null && loaded.current === lastSent.current && armedRef.current === srcDoc : loaded.current === srcDoc) { sendFonts(s, false); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
+    armedRef.current = srcDoc;
+    if (via ? loaded.current !== null && loaded.current === lastSent.current && sentDoc.current?.doc === srcDoc : loaded.current === srcDoc) { sendFonts(s, false); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
     // a frame-src violation: through the proxy, this frame's own (its proxy's page saw it); on the page, any frame's
     const violated = (own: boolean, blocked: string) => {
       onViolationRef.current?.(blocked);
@@ -140,7 +153,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       // seconds on a first start). The probe's own frame still hears it above: it is the probe's pass
       if (!own && probing() && isNavProbe(blocked)) return;
       if (!stopOnViolation) return;
-      if (own) { s.close(); setStopped("named"); return; }
+      if (own) { s.close(); resetProxy(); setStopped("named"); return; }
       // stop this frame if it is the one that navigated, or if no one frame can be named
       void judge(id.current).then((w) => { if (w !== "other") { s.close(); setStopped(w === "mine" ? "named" : "unnamed"); } });
     };
@@ -150,7 +163,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         const note = fromProxy(e, frame.current);
         if (!note) return;
         // its page refusing something of its own is not the document taken; a navigation refused is
-        if (note.px !== "violation" || note.directive.startsWith("frame-src")) setAnswered(true);
+        if (note.px !== "violation" || note.directive.startsWith("frame-src")) { markProxyAnswered(); setAnswered(true); }
         // the document this frame sent last, loaded (a load of one sent before is stale)
         if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && armedRef.current === srcDocRef.current) docLoaded(note.token); return; }
         if (note.px === "violation") { if (note.directive.startsWith("frame-src")) violated(true, note.blockedURI); return; }
@@ -184,22 +197,39 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       const sheet = sheetCssNow();
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
-    return () => { s.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
-  }, [srcDoc, router, grant, stopOnViolation, via, docLoaded]);
+    return () => { armedRef.current = null; s.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
+  }, [srcDoc, router, grant, stopOnViolation, via, docLoaded, resetProxy]);
 
-  /** Through the proxy: the document as it is now, once its page has loaded and the session listens (a fresh token each
-   *  time, so a page that loads again gets it again as a new document). */
+  /** Through the proxy: the document as it is now, once its page has loaded and the session listens (sent at most once
+   *  per iframe load and document; a fresh token each time a page loads again). */
   const sendDoc = useCallback(() => {
-    if (!via || !proxyUp.current || armedRef.current !== srcDocRef.current) return;
+    const el = frame.current, doc = srcDocRef.current;
+    if (!via || !proxyUp.current || armedRef.current !== doc) return;
+    if (!el || el !== proxyEl.current) { resetProxy(); return; }
+    const prev = sentDoc.current;
+    if (prev && prev.el === el && prev.loadSeq === proxyLoadSeq.current && prev.doc === doc) return;
     const token = `${id.current}.${++sends.current}`;
     lastSent.current = token;
-    loadInProxy(frame.current, srcDocRef.current, token);
-  }, [via]);
+    sentDoc.current = { el, loadSeq: proxyLoadSeq.current, doc };
+    loadInProxy(el, doc, token);
+  }, [via, resetProxy]);
   useEffect(() => { if (via && armed === srcDoc) sendDoc(); }, [via, armed, srcDoc, sendDoc]);
 
   const onLoad = useCallback(() => {
     // through the proxy this is its page (the document's own loads come as messages)
-    if (via) { proxyUp.current = true; sendDoc(); return; }
+    if (via) {
+      if (frame.current !== proxyEl.current) {
+        loaded.current = null;
+        lastSent.current = null;
+        sentDoc.current = null;
+        setAnswered(false);
+        proxyEl.current = frame.current;
+      }
+      proxyUp.current = true;
+      proxyLoadSeq.current++;
+      sendDoc();
+      return;
+    }
     if (armedRef.current !== srcDocRef.current) return;
     docLoaded(srcDocRef.current);
   }, [via, sendDoc, docLoaded]);

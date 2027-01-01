@@ -20,8 +20,17 @@ export const PLATFORM = platformName(deviceAgent());
 
 // pending: a run is asked for and hasn't started yet (it starts in the runner's next effect). Set in the same update as
 // the ask, so between the facts being known and the run starting there is no moment that reads as "closed, nothing coming".
-type RunState = { running: boolean; pending: boolean; last: ProbeResult | null; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
-let state: RunState = { running: false, pending: false, last: null, timedOut: false, requested: 0, version: null, runtime: null, known: false };
+type RunState = { running: boolean; pending: boolean; last: ProbeResult | null; proxyLast?: ProbeResult | null; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
+let state: RunState = { running: false, pending: false, last: null, proxyLast: null, timedOut: false, requested: 0, version: null, runtime: null, known: false };
+const WEBRTC_CHECKS: readonly string[] = ["webrtc", "webrtcChild"];
+/** Did the sandbox proxy self-test fail relative to the srcdoc result? */
+export const proxySelfTestFailed = (last: ProbeResult | null | undefined, proxyLast: ProbeResult | null | undefined): boolean =>
+  !!proxyLast && (proxyLast.mode === "failed" || (last?.mode === "sealed" && proxyLast.mode !== "sealed"));
+/** The failed checks to report for a sandbox proxy run (hiding expected WebRTC checks when srcdoc itself is approved-code). */
+export const proxyFailedChecks = (last: ProbeResult | null | undefined, proxyLast: ProbeResult | null | undefined) =>
+  proxySelfTestFailed(last, proxyLast) && proxyLast
+    ? proxyLast.checks.filter((c) => !c.ok && (last?.mode !== "approved-code" || !WEBRTC_CHECKS.includes(c.id)))
+    : [];
 const listeners = new Set<() => void>();
 const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; listeners.forEach((f) => f()); };
 /** How long after the last navigation probe a refusal of its address may still arrive (the run has moved on). */
@@ -65,6 +74,8 @@ export function SelfTestRunner() {
   const run = useSelfTestRun();
   const [stage, setStage] = useState<number | null>(null);
   const report = useRef<Record<string, unknown>>({});
+  const proxyReport = useRef<Record<string, unknown>>({});
+  const proxyRan = useRef(false);
   const token = useRef(0);
   const offRef = useRef<(() => void) | null>(null);
 
@@ -91,6 +102,8 @@ export function SelfTestRunner() {
     // asked for where the facts came back unknown (the shell didn't answer): it can't run, so nothing is pending
     if (!run.version || !run.runtime) { if (run.known && state.pending) set({ pending: false }); return; }
     report.current = {};
+    proxyReport.current = {};
+    proxyRan.current = false;
     set({ running: true, pending: false, timedOut: false });
     setStage(0);
   }, [run.requested, run.version, run.runtime, run.known]);
@@ -98,18 +111,29 @@ export function SelfTestRunner() {
   const finish = (r: Record<string, unknown> | null, timedOut = false) => {
     token.current++;
     const res = evaluateProbe(r);
+    const proxyRes = proxyRan.current ? evaluateProbe(proxyReport.current) : null;
     setStage(null);
     // a navigation probe's refusal may still be on its way: its address is the self-test's for a moment more
     if (probeTail) clearTimeout(probeTail);
     probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
+    if (proxySelfTestFailed(res, proxyRes)) {
+      const ids = proxyFailedChecks(res, proxyRes).map((c) => c.id).join(", ");
+      console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
+    }
+    // Restore strict gating here when the first real applet host moves onto the proxy, so a proxy failure closes the gate and clears the stored pass.
     if (res.mode !== "failed" && state.version && state.runtime) storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime });
     else clearSelfTest();
-    set({ running: false, last: res, timedOut });
+    set({ running: false, last: res, proxyLast: proxyRes, timedOut });
   };
   const onStage = (i: number, o: ProbeOutcome) => {
     const s = STAGES[i];
     if (s.nav) report.current[s.id] = navVerdict(o);
     else if (o.report && typeof o.report === "object") Object.assign(report.current, o.report as Record<string, unknown>);
+    if (o.proxy) {
+      proxyRan.current = true;
+      if (s.nav) proxyReport.current[s.id] = navVerdict(o.proxy);
+      else if (o.proxy.report && typeof o.proxy.report === "object") Object.assign(proxyReport.current, o.proxy.report as Record<string, unknown>);
+    }
     if (i + 1 < STAGES.length) setStage(i + 1); else finish(report.current);
   };
   // from the first navigation probe on, its refused address is the self-test's own (frame.tsx); the main stage navigates nowhere

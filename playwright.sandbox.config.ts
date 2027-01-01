@@ -6,7 +6,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // SANDBOX_E2E_PORT: another port, so this run, the bench and the app's own e2e can share a machine
-const PORT = process.env.SANDBOX_E2E_PORT ?? "4185";
+const rawPort = process.env.SANDBOX_E2E_PORT ?? "4185";
+if (!/^[1-9]\d{0,4}$/.test(rawPort) || Number(rawPort) > 65535) {
+  throw new Error(`Invalid SANDBOX_E2E_PORT (expected 1-65535): ${JSON.stringify(rawPort)}`);
+}
+const PORT = rawPort;
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({

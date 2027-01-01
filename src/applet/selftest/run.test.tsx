@@ -4,13 +4,16 @@
 // iframe or CSP to probe, so each frame answers as a sealed webview's would, when the test lets it.
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { PROBE_CHECKS } from "./probe";
+import type { ProbeOutcome } from "./ProbeFrame";
 
 const held: (() => void)[] = [];
+let answerOverride: ((nav: boolean) => ProbeOutcome) | null = null;
 vi.mock("./ProbeFrame", () => ({
-  default: ({ nav, onDone }: { nav: boolean; onDone: (o: { report: unknown; violation: boolean }) => void }) => {
-    held.push(() => onDone(nav ? { report: null, violation: true } : { report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }));
+  default: ({ nav, onDone }: { nav: boolean; onDone: (o: ProbeOutcome) => void }) => {
+    held.push(() => onDone(answerOverride ? answerOverride(nav) : nav ? { report: null, violation: true } : { report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }));
     return null;
   },
 }));
@@ -38,8 +41,8 @@ const runState = (run: typeof import("./run")) => run.selfTestNow();
 async function pass() { for (let i = 0; i < 20 && held.length; i++) await act(async () => { held.shift()!(); }); }
 
 describe("the self-test, from a start", () => {
-  beforeEach(() => { localStorage.clear(); });
-  afterEach(() => { offs.forEach((f) => f()); offs = []; cleanup(); vi.useRealTimers(); });
+  beforeEach(() => { localStorage.clear(); answerOverride = null; });
+  afterEach(() => { offs.forEach((f) => f()); offs = []; cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it("reads as checking before its facts are known, and from then until the run, with no update between", async () => {
     const { run, seen } = await start();
@@ -88,5 +91,56 @@ describe("the self-test, from a start", () => {
     expect(runState(run).running).toBe(false);
     expect(run.selfTestChecking(runState(run))).toBe(false);
     expect(run.gateNow()).toBe("sealed");
+  });
+
+  it("a sandbox-proxy-only failure logs a warning, shows in AppletSettings, and leaves applets on", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
+    answerOverride = (nav) => nav
+      ? { report: null, violation: true, proxy: { report: null, violation: false } }
+      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    const s = runState(run);
+    expect(s.last?.mode).toBe("sealed");
+    expect(s.proxyLast?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("sealed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("sandbox proxy self-test failed"), expect.any(String));
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText(/The separate applet frame failed its self-test/)).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Separate frame checks that failed" })).toBeTruthy();
+  }, 15_000);
+
+  it("approved-code in both srcdoc and proxy is not reported as a proxy failure", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const noRtc = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, c.id !== "webrtc" && c.id !== "webrtcChild"]));
+    answerOverride = (nav) => nav
+      ? { report: null, violation: true, proxy: { report: null, violation: true } }
+      : { report: noRtc, violation: false, proxy: { report: noRtc, violation: false } };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    expect(runState(run).last?.mode).toBe("approved-code");
+    expect(runState(run).proxyLast?.mode).toBe("approved-code");
+    expect(run.gateNow()).toBe("approved-code");
+    expect(warn).not.toHaveBeenCalled();
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
+  }, 15_000);
+
+  it("a srcdoc failure still closes the gate even when the proxy passes", async () => {
+    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
+    answerOverride = (nav) => nav
+      ? { report: null, violation: false, proxy: { report: null, violation: true } }
+      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    expect(runState(run).last?.mode).toBe("failed");
+    expect(runState(run).proxyLast?.mode).toBe("sealed");
+    expect(run.gateNow()).toBe("closed");
   });
 });

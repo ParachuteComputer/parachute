@@ -2,13 +2,15 @@
 // document goes to the real sandbox/sandbox.html and sandbox/sandbox.js, served on 127.0.0.1 with the headers
 // src-tauri/src/sandbox_server.rs sends, and the page's frame-src gains that one origin (lib.rs `start_sandbox`). The
 // whole self-test then runs as on a first start, each stage as srcdoc (the applets' own frames still) and through the
-// proxy, and opens the gate only if both are sealed; a proxy that never answers leaves it to srcdoc.
+// proxy; while no real applet host uses the proxy, srcdoc decides the gate and a proxy-only failure is logged and shown
+// in Settings. A proxy that never answers leaves it to srcdoc.
 // Its own config (playwright.sandbox.config.ts): a web build with the test seams, no hub.
 //   npx playwright test -c playwright.sandbox.config.ts
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { bindAvoidingPort } from "./sandboxPort";
 
 const SANDBOX_DIR = join(import.meta.dirname, "..", "sandbox");
 const SANDBOX_HTML = readFileSync(join(SANDBOX_DIR, "sandbox.html"));
@@ -22,7 +24,7 @@ const VAULT = { key: "https://hub.invalid home", issuer: "https://hub.invalid", 
 /** sandbox_server.rs's two pages and their headers (its `sandbox_html_csp` / `other_csp`), framed by `ancestor`. */
 async function proxyServer(ancestor: () => string, frameSrc = "about:") {
   const seen: string[] = [];
-  const server = createServer((req, res) => {
+  const handler = (req: IncomingMessage, res: ServerResponse) => {
     const path = (req.url ?? "/").split("?")[0];
     seen.push(`${req.method} ${path}`);
     const common = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", connection: "close" };
@@ -39,8 +41,8 @@ async function proxyServer(ancestor: () => string, frameSrc = "about:") {
       res.writeHead(404, { ...common, "content-security-policy": other });
       res.end();
     }
-  });
-  const port = await new Promise<number>((ok, no) => { server.once("error", no); server.listen(0, "127.0.0.1", () => ok((server.address() as { port: number }).port)); });
+  };
+  const { server, port } = await bindAvoidingPort(() => createServer(handler));
   return { origin: `http://127.0.0.1:${port}`, seen, close: () => new Promise<void>((ok) => server.close(() => ok())) };
 }
 let servers: { close: () => Promise<void> }[] = [];
@@ -69,7 +71,7 @@ async function shellServer(upstream: string, frameSrc: string | null) {
 }
 
 /** A first start with a vault, on the page `shell` serves: nothing leaves this machine. */
-async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false) {
+async function firstStart(page: Page, shell: string, proxy: string | null, stripCsp = false, path = "/") {
   await page.context().route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (r) => r.abort());
   await page.addInitScript(({ vault, proxy, stripCsp }) => {
     if (sessionStorage.getItem("seeded")) return;
@@ -78,7 +80,7 @@ async function firstStart(page: Page, shell: string, proxy: string | null, strip
     localStorage.setItem("parachute.vaults.v1", JSON.stringify([vault]));
     (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
   }, { vault: VAULT, proxy, stripCsp });
-  expect((await page.goto(`${shell}/`))?.status()).toBe(200);
+  expect((await page.goto(`${shell}${path}`))?.status()).toBe(200);
 }
 
 type Seen = { src: string | null; srcdoc: boolean };
@@ -137,10 +139,16 @@ test("a proxy that won't be framed is as if there were none: srcdoc alone decide
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(1);
 });
 
-test("a proxy that answers but lets a document navigate leaves the gate closed", async ({ page }) => {
+test("a proxy that answers but lets a document navigate logs it, shows it in Settings, and leaves applets on", async ({ page }) => {
+  const warnings: string[] = [];
+  page.on("console", (msg) => { if (msg.type() === "warning") warnings.push(msg.text()); });
   const { proxy, shell } = await both({ frameSrc: "about: http://127.0.0.1:59999" });
-  await firstStart(page, shell.origin, proxy.origin);
-  expect((await run(page)).kept).toBeNull();
+  await firstStart(page, shell.origin, proxy.origin, false, "/settings/applets");
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(warnings.some((w) => w.includes("sandbox proxy self-test failed"))).toBe(true);
+  await expect(page.getByText("The separate applet frame failed its self-test")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Separate frame checks that failed" })).toBeVisible();
 });
 
 test("an applet document without its own policy leaves the gate closed, though the proxy's policy would hide it", async ({ page }) => {

@@ -28,8 +28,16 @@ const usable = (o: unknown): string | null => (typeof o === "string" && LOOPBACK
 
 // undefined: not known yet (the shell is being asked)
 let known: string | null | undefined;
+let answeredBefore = false;
 let asking: Promise<string | null> | null = null;
 const listeners = new Set<() => void>();
+
+/** Note that the proxy answered at least once in this session: later silence is a failure, not an unreachable proxy. */
+export function markProxyAnswered() {
+  answeredBefore = true;
+}
+/** Has the proxy already proven it is reachable and answering in this session? */
+export const hasProxyAnswered = () => answeredBefore;
 
 /** The proxy's origin now: null where there is none, undefined while the shell is being asked. */
 function current(): string | null | undefined {
@@ -62,9 +70,9 @@ export function useSandboxOrigin(): string | null | undefined {
 }
 
 /** The proxy never answered a frame (a webview that won't frame loopback, a listener that died): there is none from here
- *  on, until the app starts again. */
+ *  on, until the app starts again. Ignored once the proxy has already answered in this session. */
 export function proxyUnreachable() {
-  if (known === null) return;
+  if (known === null || answeredBefore) return;
   console.warn("sandbox proxy: no answer from it; frames stay srcdoc");
   known = null;
   listeners.forEach((f) => f());

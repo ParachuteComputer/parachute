@@ -3,7 +3,7 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
-import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { proxyFailedChecks, proxySelfTestFailed, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
 import { forgetSaved } from "../shell/saved";
@@ -225,6 +225,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const run = useSelfTestRun();
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
+  const proxyBad = proxySelfTestFailed(run.last, run.proxyLast);
+  const proxyFailed = proxyFailedChecks(run.last, run.proxyLast);
   // the shell didn't say its version or webview: no run can start here, so none is offered
   const cantRun = run.known && (!run.version || !run.runtime);
   // what each reaches is a choice only with more than one vault (vault/several.ts)
@@ -241,6 +243,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
+      {proxyBad && <p className="selftest-status" role="status">The separate applet frame failed its self-test (applets still use the previous frame, so they stay on).</p>}
+      {proxyBad && proxyFailed.length > 0 && <ul className="check-list" aria-label="Separate frame checks that failed">{proxyFailed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
       {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Check again that applets are sealed</button>}
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
