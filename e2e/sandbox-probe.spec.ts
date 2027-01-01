@@ -9,7 +9,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./test";
 import { bindAvoidingPort } from "./sandboxPort";
 
 const SANDBOX_DIR = join(import.meta.dirname, "..", "sandbox");
