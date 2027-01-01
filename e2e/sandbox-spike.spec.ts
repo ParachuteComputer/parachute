@@ -140,35 +140,60 @@ async function startHarness(sandboxScriptSrc: string) {
       '<body style="margin:0;padding:0">',
       '<button id="tap" style="position:fixed;left:0;top:0;width:120px;height:40px">Tap me</button>',
       '<script>',
-      'document.getElementById("tap").addEventListener("click", function () {',
+      'var btn = document.getElementById("tap");',
+      'btn.addEventListener("click", function () {',
       '  var ua = navigator.userActivation;',
       '  parent.postMessage({ kind: "tap", innerActive: Boolean(ua && ua.isActive), innerHasBeenActive: Boolean(ua && ua.hasBeenActive) }, "*");',
+      '});',
+      'window.addEventListener("load", function () {',
+      '  var r = btn.getBoundingClientRect();',
+      '  parent.postMessage({ kind: "rect", left: r.left, top: r.top, width: r.width, height: r.height }, "*");',
       '});',
       '<\\/script></body></html>',
     ].join("");
 
+    let loaded = false;
+    let innerRect = null;
+    let baselineTimer = null;
     let announcedReady = false;
+    function scheduleBaseline() {
+      if (!loaded || !innerRect || baselineTimer || announcedReady) return;
+      baselineTimer = setTimeout(() => {
+        baselineTimer = null;
+        waitInactiveBaseline();
+      }, 200);
+    }
     function waitInactiveBaseline() {
       const ua = navigator.userActivation;
+      const outer = f.getBoundingClientRect();
+      const tapX = outer.left + innerRect.left + innerRect.width / 2;
+      const tapY = outer.top + innerRect.top + innerRect.height / 2;
       if (!ua) {
-        console.log("ACTIVATION_READY " + JSON.stringify({ hasApi: false, isActive: false, hasBeenActive: false }));
+        console.log("ACTIVATION_READY " + JSON.stringify({ hasApi: false, isActive: false, hasBeenActive: false, tapX, tapY }));
         return;
       }
       if (!ua.isActive) {
         if (!announcedReady) {
           announcedReady = true;
-          console.log("ACTIVATION_READY " + JSON.stringify({ hasApi: true, isActive: ua.isActive, hasBeenActive: ua.hasBeenActive }));
+          console.log("ACTIVATION_READY " + JSON.stringify({ hasApi: true, isActive: ua.isActive, hasBeenActive: ua.hasBeenActive, tapX, tapY }));
         }
         return;
       }
-      setTimeout(waitInactiveBaseline, 100);
+      baselineTimer = setTimeout(() => {
+        baselineTimer = null;
+        waitInactiveBaseline();
+      }, 100);
     }
 
     window.addEventListener("message", (e) => {
       if (e.source !== f.contentWindow) return;
       const d = e.data;
       if (d && d.px === "load" && d.token === "act") {
-        setTimeout(waitInactiveBaseline, 200);
+        loaded = true;
+        scheduleBaseline();
+      } else if (d && d.px === "msg" && d.data && d.data.kind === "rect") {
+        innerRect = d.data;
+        scheduleBaseline();
       } else if (d && d.px === "msg" && d.data && d.data.kind === "tap") {
         const ua = navigator.userActivation;
         const active = document.activeElement;
@@ -430,19 +455,25 @@ test("experiment #3 (activation): real click or tap inside double iframe activat
       hasApi: boolean;
       isActive: boolean;
       hasBeenActive: boolean;
+      tapX: number;
+      tapY: number;
     };
-    expect(ready.hasApi).toBe(true);
-    expect(ready.isActive).toBe(false);
-    expect(ready.hasBeenActive).toBe(false);
+    expect(Number.isFinite(ready.tapX)).toBe(true);
+    expect(Number.isFinite(ready.tapY)).toBe(true);
+    expect(ready.tapX).toBeGreaterThan(0);
+    expect(ready.tapY).toBeGreaterThan(0);
 
     const tapPromise = page.waitForEvent("console", {
       predicate: (m) => m.text().startsWith("ACTIVATION_TAP "),
       timeout: 10_000,
     });
+    expect(ready.hasApi).toBe(true);
+    expect(ready.isActive).toBe(false);
+    expect(ready.hasBeenActive).toBe(false);
     if (hasTouch) {
-      await page.frameLocator("#px").frameLocator("iframe").locator("#tap").tap();
+      await page.touchscreen.tap(ready.tapX, ready.tapY);
     } else {
-      await page.mouse.click(60, 20);
+      await page.mouse.click(ready.tapX, ready.tapY);
     }
 
     const tap = JSON.parse((await tapPromise).text().slice("ACTIVATION_TAP ".length)) as {
