@@ -84,17 +84,22 @@ export function useGate(): GateMode | "closed" {
   return capGate(gateMode(PLATFORM, run.version, parseSelfTest(raw), currentUserAgent(), undefined, run.runtime), run.gateCap);
 }
 
-function warnProxyFailure(res: ProbeResult, proxyRes: ProbeResult | null, saved: boolean | null, stayedOpen: boolean) {
+function warnProxyFailure(res: ProbeResult, proxyRes: ProbeResult | null) {
   if (!proxySelfTestFailed(res, proxyRes)) return;
   const ids = proxyFailedChecks(res, proxyRes).map((c) => c.id).join(", ");
+  const open = gateNow() !== "closed";
   if (res.mode === "failed") {
     console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test did not pass", ids);
-  } else if (saved === true) {
-    console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
-  } else if (stayedOpen) {
+  } else if (open && state.saveFailed) {
     console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy (storage could not be updated)", ids);
-  } else {
+  } else if (open) {
+    console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
+  } else if (state.saveFailed) {
     console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test result could not be saved", ids);
+  } else if (!currentUserAgent()) {
+    console.warn("sandbox proxy self-test failed (%s); applets are off because the user agent is empty", ids);
+  } else {
+    console.warn("sandbox proxy self-test failed (%s); applets are off because no matching self-test result is stored", ids);
   }
 }
 
@@ -132,8 +137,6 @@ export function SelfTestRunner() {
   const proxyResult = useRef<ProbeResult | null>(null);
   const srcdocDone = useRef(false);
   const proxyDone = useRef(false);
-  const savedRef = useRef<boolean | null>(null);
-  const stayedOpenRef = useRef(false);
   const runId = useRef(0);
   const offRef = useRef<(() => void) | null>(null);
 
@@ -166,8 +169,6 @@ export function SelfTestRunner() {
     proxyResult.current = null;
     srcdocDone.current = false;
     proxyDone.current = false;
-    savedRef.current = null;
-    stayedOpenRef.current = false;
     setRunSeq(id);
     set({ running: true, pending: false, timedOut: false, proxyLast: null, saveFailed: false });
     setStage(0);
@@ -184,12 +185,10 @@ export function SelfTestRunner() {
     if (probeTail) clearTimeout(probeTail);
     probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
     // Restore strict gating here when the first real applet host moves onto the proxy, so a proxy failure closes the gate and clears the stored pass.
-    let saved: boolean | null = null;
     let saveFailed = false;
     let gateCap: GateMode | "closed" | null = null;
     if (res.mode !== "failed" && state.version && state.runtime) {
-      saved = storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime });
-      if (!saved) {
+      if (!storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime })) {
         saveFailed = true;
         if (!clearSelfTest()) {
           // Storage could neither be updated nor cleared: only narrow the stored gate, never open it.
@@ -200,15 +199,9 @@ export function SelfTestRunner() {
     } else if (!clearSelfTest()) {
       gateCap = "closed";
     }
-    const effective = state.version && state.runtime
-      ? capGate(gateMode(PLATFORM, state.version, parseSelfTest(readSelfTestRaw()), currentUserAgent(), undefined, state.runtime), gateCap)
-      : "closed";
-    const stayedOpen = saved === true || (saveFailed && effective !== "closed");
-    savedRef.current = saved;
-    stayedOpenRef.current = stayedOpen;
     const proxyRes = proxyResult.current;
     set({ running: false, last: res, proxyLast: proxyRes, timedOut, gateCap, saveFailed });
-    if (proxyRes) warnProxyFailure(res, proxyRes, saved, stayedOpen);
+    if (proxyRes) warnProxyFailure(res, proxyRes);
   };
   const finishProxy = (id: number, r: Record<string, unknown>) => {
     if (runId.current !== id || proxyDone.current) return;
@@ -218,7 +211,7 @@ export function SelfTestRunner() {
     setProxyStage(null);
     if (srcdocDone.current && srcdocResult.current) {
       set({ proxyLast: proxyRes });
-      warnProxyFailure(srcdocResult.current, proxyRes, savedRef.current, stayedOpenRef.current);
+      warnProxyFailure(srcdocResult.current, proxyRes);
     }
   };
   const stopProxy = (id: number) => {

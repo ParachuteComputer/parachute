@@ -3,6 +3,7 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
+import { currentUserAgent } from "../applet/selftest/gate";
 import { proxyFailedChecks, proxySelfTestFailed, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
@@ -228,6 +229,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const proxyBad = proxySelfTestFailed(run.last, run.proxyLast);
   const proxyFailed = proxyFailedChecks(run.last, run.proxyLast);
   const staysOn = mode === "sealed" || mode === "approved-code";
+  const noUa = !currentUserAgent();
   // the shell didn't say its version or webview: no run can start here, so none is offered
   const cantRun = run.known && (!run.version || !run.runtime);
   // what each reaches is a choice only with more than one vault (vault/several.ts)
@@ -239,9 +241,12 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
         {run.running || (mode === "closed" && selfTestChecking(run)) ? "Checking that applets are sealed on this device…"
           : mode === "sealed" ? "Applets run sealed here."
           : mode === "approved-code" ? "Applets run approved code only here: one runs only while its code is the code you allowed."
-          : run.last && run.saveFailed && run.last.mode !== "failed" ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but its result could not be saved. Every note opens in the vault view.`
           : run.last?.mode === "failed" ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
+          : run.last && run.saveFailed ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but its result could not be saved. Every note opens in the vault view.`
+          : run.last && noUa ? `Applets are off on this device: the self-test passed${run.last.mode === "approved-code" ? " (approved code only)" : ""}, but the user agent is empty. Every note opens in the vault view.`
+          : run.last ? "Applets are off on this device: no matching self-test result is stored. Every note opens in the vault view."
           : cantRun ? "Applets are off on this device: the self-test couldn't run (the app couldn't read its version or webview)."
+          : noUa ? "Applets are off on this device: the user agent is empty. Every note opens in the vault view."
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}

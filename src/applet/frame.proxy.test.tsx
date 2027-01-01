@@ -376,4 +376,202 @@ describe("useSealedFrame srcdoc arming gap", () => {
     suspend = false;
     await act(async () => { release(); await gate; });
   });
+
+  it("invalidates proxyUp, proxyEl, and answered on non-proxy loads so later srcDoc changes do not post to a mismatched iframe", () => {
+    const states: { answered: boolean }[] = [];
+    function Host({ srcDoc }: { srcDoc: string }) {
+      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc, router, grant, via: PROXY });
+      states.push({ answered });
+      return <iframe ref={frame} title="proxy-invalidate" src={src} onLoad={onLoad} />;
+    }
+    const view = render(<Host srcDoc="<p>one</p>" />);
+    const iframe = view.container.querySelector("iframe")!;
+    const realSrc = iframe.getAttribute("src")!;
+    const firstPosts = recordPosts(iframe.contentWindow!);
+
+    // Initial matching proxy load succeeds and receives px:load.
+    act(() => { iframe.dispatchEvent(new Event("load")); });
+    const firstLoad = loadMsgs(firstPosts);
+    expect(firstLoad).toHaveLength(1);
+    from(iframe.contentWindow!, { px: "load", token: firstLoad[0].token });
+    expect(states.at(-1)?.answered).toBe(true);
+
+    for (const badSrc of ["about:blank", "http://127.0.0.1:59998/other.html"]) {
+      // Navigate iframe to a non-proxy URL and fire load: must clear proxy state and answered.
+      iframe.setAttribute("src", badSrc);
+      const badPosts = recordPosts(iframe.contentWindow!);
+      act(() => { iframe.dispatchEvent(new Event("load")); });
+      expect(states.at(-1)?.answered).toBe(false);
+      expect(loadMsgs(badPosts)).toHaveLength(0);
+
+      // A subsequent srcDoc change must not post to the mismatched iframe through the passive sendDoc effect.
+      view.rerender(<Host srcDoc={`<p>after-${badSrc}</p>`} />);
+      expect(loadMsgs(badPosts)).toHaveLength(0);
+
+      // A stale px:load token from before invalidation must be ignored.
+      from(iframe.contentWindow!, { px: "load", token: firstLoad[0].token });
+      expect(states.at(-1)?.answered).toBe(false);
+
+      // Restoring the matching proxy src and loading sends the latest srcDoc once.
+      iframe.setAttribute("src", realSrc);
+      const restoredPosts = recordPosts(iframe.contentWindow!);
+      act(() => { iframe.dispatchEvent(new Event("load")); });
+      const restoredLoad = loadMsgs(restoredPosts);
+      expect(restoredLoad).toHaveLength(1);
+      expect(restoredLoad[0].srcdoc).toBe(`<p>after-${badSrc}</p>`);
+      from(iframe.contentWindow!, { px: "load", token: restoredLoad[0].token });
+      expect(states.at(-1)?.answered).toBe(true);
+    }
+  });
+
+  it("does not leak ready, tokens, or sheet from a suspended srcdoc render into the committed load", async () => {
+    type Msg = { uni?: number; event?: string; data?: { launch?: string; theme?: Record<string, string> } };
+    const seen: Msg[] = [];
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let suspend = true;
+    let sawSuspended = false;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    function Host({ srcDoc, launch, accent, sheet }: { srcDoc: string; launch: string; accent: string; sheet: boolean }) {
+      const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({
+        srcDoc,
+        router,
+        grant,
+        ready: { launch },
+        tokens: () => ({ "--accent": accent }),
+        sheet,
+      });
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el && !iframeEl) {
+          iframeEl = el;
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+            seen.push(msg as Msg);
+          }) as typeof window.postMessage);
+        }
+      };
+      if (launch === "second" && suspend) {
+        sawSuspended = true;
+        throw gate;
+      }
+      return <iframe ref={attach} title="srcdoc-ready-isolation" srcDoc={liveDoc} onLoad={onLoad} />;
+    }
+
+    const view = render(
+      <Suspense fallback={<p>waiting</p>}>
+        <Host srcDoc="<p>one</p>" launch="first" accent="first" sheet={false} />
+      </Suspense>,
+    );
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>one</p>");
+    await act(async () => {
+      startTransition(() => {
+        view.rerender(
+          <Suspense fallback={<p>waiting</p>}>
+            <Host srcDoc="<p>two</p>" launch="second" accent="second" sheet={true} />
+          </Suspense>,
+        );
+      });
+    });
+    expect(sawSuspended).toBe(true);
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>one</p>");
+
+    // Load of committed doc one (jsdom may fire it automatically during act) must receive only committed ready/tokens/sheet.
+    if (seen.filter((m) => m.uni === 1 && m.event === "ready").length === 0) {
+      act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    }
+    const ready = seen.filter((m) => m.uni === 1 && m.event === "ready");
+    expect(ready).toHaveLength(1);
+    expect(ready[0].data?.launch).toBe("first");
+    expect(ready[0].data?.theme).toEqual({ "--accent": "first" });
+    expect(seen.filter((m) => m.uni === 1 && m.event === "sheet")).toHaveLength(0);
+
+    // Once the replacement render commits and loads, it receives the new values.
+    seen.length = 0;
+    suspend = false;
+    await act(async () => { release(); await gate; });
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>two</p>");
+    if (seen.filter((m) => m.uni === 1 && m.event === "ready").length === 0) {
+      act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    }
+    const ready2 = seen.filter((m) => m.uni === 1 && m.event === "ready");
+    expect(ready2).toHaveLength(1);
+    expect(ready2[0].data?.launch).toBe("second");
+    expect(ready2[0].data?.theme).toEqual({ "--accent": "second" });
+    expect(seen.filter((m) => m.uni === 1 && m.event === "sheet")).toHaveLength(1);
+  });
+
+  it("does not leak ready, tokens, or sheet from a suspended proxy render into the committed px:load", async () => {
+    type Msg = { px?: string; token?: string; data?: { uni?: number; event?: string; data?: { launch?: string; theme?: Record<string, string> } } };
+    const seen: Msg[] = [];
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let suspend = true;
+    let sawSuspended = false;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    function Host({ srcDoc, launch, accent, sheet }: { srcDoc: string; launch: string; accent: string; sheet: boolean }) {
+      const { frame, onLoad, src } = useSealedFrame({
+        srcDoc,
+        router,
+        grant,
+        via: PROXY,
+        ready: { launch },
+        tokens: () => ({ "--accent": accent }),
+        sheet,
+      });
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el && !iframeEl) {
+          iframeEl = el;
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+            seen.push(msg as Msg);
+          }) as typeof window.postMessage);
+        }
+      };
+      if (launch === "second" && suspend) {
+        sawSuspended = true;
+        throw gate;
+      }
+      return <iframe ref={attach} title="proxy-ready-isolation" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(
+      <Suspense fallback={<p>waiting</p>}>
+        <Host srcDoc="<p>one</p>" launch="first" accent="first" sheet={false} />
+      </Suspense>,
+    );
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const sent = loadMsgs(seen);
+    expect(sent).toHaveLength(1);
+
+    await act(async () => {
+      startTransition(() => {
+        view.rerender(
+          <Suspense fallback={<p>waiting</p>}>
+            <Host srcDoc="<p>two</p>" launch="second" accent="second" sheet={true} />
+          </Suspense>,
+        );
+      });
+    });
+    expect(sawSuspended).toBe(true);
+
+    from(iframeEl!.contentWindow!, { px: "load", token: sent[0].token });
+    const ready = seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "ready");
+    expect(ready).toHaveLength(1);
+    expect(ready[0].data?.data?.launch).toBe("first");
+    expect(ready[0].data?.data?.theme).toEqual({ "--accent": "first" });
+    expect(seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "sheet")).toHaveLength(0);
+
+    suspend = false;
+    await act(async () => { release(); await gate; });
+    const sent2 = loadMsgs(seen);
+    expect(sent2).toHaveLength(2);
+    from(iframeEl!.contentWindow!, { px: "load", token: sent2[1].token });
+    const ready2 = seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "ready");
+    expect(ready2).toHaveLength(2);
+    expect(ready2[1].data?.data?.launch).toBe("second");
+    expect(ready2[1].data?.data?.theme).toEqual({ "--accent": "second" });
+    expect(seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "sheet")).toHaveLength(1);
+  });
 });
