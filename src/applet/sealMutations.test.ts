@@ -11,6 +11,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FRAME_CSP, NO_DEVICES } from "./srcdoc";
+import { FRAME_DOC_CSP } from "../shell/frameDoc";
 import { frameCspFindings, frameSrcFindings, frameTagFindings, handFrameFindings, noDevicesFindings, proxyHtmlFindings, sandboxJsFindings } from "./seal.testlib";
 import { checkAppletRecord, type AppletRecordInput } from "./check";
 import { manifestRuleError } from "./tiers";
@@ -26,6 +27,7 @@ const FRAMES = sources("src").flatMap((p) => [...readFileSync(p, "utf8").matchAl
 const HAND_FRAMES = ["packages/applet-host/src/main.ts", "bench/main.ts"];
 const APPLET_FRAME = FRAMES.find((f) => f.p.endsWith("src/applet/frame.tsx"))!.tag;
 const EMBED_FRAME = FRAMES.find((f) => f.p.endsWith("src/views/Embeds.tsx"))!.tag;
+const SHELL_FRAMES = FRAMES.filter((f) => f.p.endsWith("src/shell/FrameHost.tsx")).map((f) => f.tag);
 const SANDBOX_HTML = read("sandbox/sandbox.html");
 const SANDBOX_JS = read("sandbox/sandbox.js");
 
@@ -42,6 +44,9 @@ const DVH_NO_FALLBACK = ".pa-drawer { max-height: 86dvh; }";
 
 describe("the seal's guards pass on what ships", () => {
   it("the frame's content policy", () => { expect(frameCspFindings(FRAME_CSP)).toEqual([]); });
+  it("the shell frame and bar content policy (omits media-src so default-src 'none' blocks media)", () => {
+    expect(frameCspFindings(FRAME_DOC_CSP, { requireMedia: false })).toEqual([]);
+  });
   it("the devices it is refused", () => { expect(noDevicesFindings(NO_DEVICES)).toEqual([]); });
   it("every <iframe> the app draws", () => {
     expect(FRAMES.length).toBeGreaterThanOrEqual(3);
@@ -126,12 +131,19 @@ describe("each guard goes red on its mutation", () => {
   });
 
   it("11. a host frame given an arbitrary src URL instead of the validated proxy src={src}", () => {
-    for (const tag of [APPLET_FRAME, EMBED_FRAME]) {
+    expect(SHELL_FRAMES).toHaveLength(2);
+    for (const tag of [APPLET_FRAME, EMBED_FRAME, ...SHELL_FRAMES]) {
       const mutated = tag.replace("src={src}", 'src="https://evil.example/frame"');
       expect(mutated).not.toBe(tag);
       expect(frameSrcFindings(mutated)).toEqual(['src is src="https://evil.example/frame", not src={src}']);
       expect(frameTagFindings(mutated)).toContain('src is src="https://evil.example/frame", not src={src}');
     }
+  });
+
+  it("13. the shell frame's policy widened with media-src or without connect-src 'none'", () => {
+    expect(frameCspFindings(`${FRAME_DOC_CSP}; media-src data:`, { requireMedia: false })).toContain("media-src allows data:");
+    expect(frameCspFindings(FRAME_DOC_CSP.replace("connect-src 'none'; ", ""), { requireMedia: false })).toContain("connect-src is missing");
+    expect(frameCspFindings(FRAME_DOC_CSP.replace("script-src 'unsafe-inline'", "script-src 'unsafe-inline' 'unsafe-eval'"), { requireMedia: false })).toContain("script-src allows 'unsafe-eval'");
   });
 
   it("12. the sandbox proxy's inner frame or relay loosened (allow-same-origin, missing devices/referrer/checks)", () => {

@@ -115,7 +115,8 @@ spent refresh token comes back). `e2e/expiry.spec.ts` moves the hub's clock past
 Two layers. The **shell** (`src/shell/`, started from `src/main.tsx`) is small and fixed: it holds the key, the sign-ins
 and their tokens, the applets' grants and their card, the self-test, and the screens that use them (adding a vault, an applet's
 screen, Settings, a link from outside). The **frame** (`src/frame/`: the list of applets, a vault, a note, open-with and its
-sheet) is its own bundle (the `virtual:frame-kit` Vite plugin) that the shell runs in a sealed frame: a srcdoc iframe with
+sheet) is its own bundle (the `virtual:frame-kit` Vite plugin) that the shell runs in a sealed frame (on Tauri, loaded
+through the sandbox proxy in `sandbox/` once its self-test passes; on web builds or as a fallback, a srcdoc iframe) with
 `sandbox="allow-scripts"`, an opaque origin, no network and no storage of its own. It reaches the shell only through one
 typed message interface, `src/bridge/protocol.ts`, which reads vaults (never a token), lists applets with their status,
 keeps the person's "Always" choices and moves the person between addresses. Nothing in it grants: Allow is the shell's
