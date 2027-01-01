@@ -12,21 +12,20 @@ import type { ProbeOutcome } from "./selftest/ProbeFrame";
 
 vi.mock("virtual:frame-kit", () => ({ default: { js: "", css: "" } }));
 type Probe = { nav: boolean; via?: string | null; onSilent?: () => void; onDone: (o: ProbeOutcome) => void };
-const probes = vi.hoisted(() => ({ now: null as unknown, vias: [] as unknown[] }));
-vi.mock("./selftest/ProbeFrame", () => ({ default: (p: Probe) => { probes.now = p; probes.vias.push(p.via); return null; } }));
+/** The probe frames drawn now and still to answer. */
+const probes = vi.hoisted(() => ({ now: [] as unknown[], vias: [] as unknown[] }));
+vi.mock("./selftest/ProbeFrame", async () => {
+  const { useEffect } = await import("react");
+  return { default: (p: Probe) => { probes.vias.push(p.via); useEffect(() => { probes.now.push(p); return () => { probes.now = probes.now.filter((q) => q !== p); }; }, []); return null; } };
+});
 
 const ORIGIN = "https://frames.example";
 const ROUTER = createRouter([]), GRANT = {}, READY = {};
 const CHECKING = "Checking that applets are sealed on this device…";
 /** Answer the self-test's stages, all passing or (`bad`) each navigation getting away. */
-async function answer(bad = false) {
-  for (let i = 0; i < 10 && probes.now; i++) {
-    const p = probes.now as Probe;
-    probes.now = null;
-    await act(async () => { p.onDone(p.nav ? { report: null, violation: !bad } : { report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }); });
-  }
-}
-const silence = () => act(async () => { const p = probes.now as Probe; probes.now = null; p.onSilent!(); });
+async function answer(bad = false) { for (let i = 0; i < 10 && probes.now.length; i++) await answerOne(bad); }
+const answerOne = (bad = false) => act(async () => { const p = probes.now.shift() as Probe; p.onDone(p.nav ? { report: null, violation: !bad } : { report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }); });
+const silence = () => act(async () => { (probes.now.shift() as Probe).onSilent!(); });
 
 /** The app's start: the self-test's runner beside an applet, the app's own frame and a frame's Bar. */
 async function start() {
@@ -50,7 +49,7 @@ let srcdocs: string[] = [], watch: MutationObserver;
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
-  probes.now = null; probes.vias = []; srcdocs = [];
+  probes.now = []; probes.vias = []; srcdocs = [];
   vi.stubGlobal("__SANDBOX_ORIGIN__", ORIGIN);
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const note = (n: Node) => { if (n instanceof Element) for (const f of [n, ...n.querySelectorAll("iframe")]) if (f.hasAttribute("srcdoc")) srcdocs.push(f.outerHTML); };
@@ -127,12 +126,63 @@ describe("frames on a web build told of a sandbox origin", { timeout: 20_000 }, 
 
   it("a later stage that hears nothing is a check that failed, not an origin that didn't answer", async () => {
     const { run } = await start();
-    const main = probes.now as Probe;
-    await act(async () => { main.onDone({ report: Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true])), violation: false }); });
-    expect((probes.now as Probe).nav).toBe(true);
-    expect((probes.now as Probe).onSilent).toBeUndefined();
+    await answerOne();
+    expect((probes.now as Probe[]).map((p) => [p.nav, p.onSilent])).toEqual(Array(4).fill([true, undefined]));
     await answer(true);
     expect(run.selfTestNow().unanswered).toBe(false);
+  });
+
+  it("the navigation stages run together, after the main one, and one that got away is enough to stay off", async () => {
+    const { run } = await start();
+    expect((probes.now as Probe[]).map((p) => p.nav)).toEqual([false]);
+    await answerOne();
+    expect(probes.now).toHaveLength(4);
+    await answerOne(true);
+    for (let i = 0; i < 3; i++) { expect(run.selfTestNow().running).toBe(true); await answerOne(); }
+    expect(run.selfTestNow().last?.checks.filter((c) => !c.ok)).toHaveLength(1);
+    expect(frames()).toEqual([]);
+  });
+
+  it("a run whose every stage answers at the end of its own time passes; one stuck past them all times out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { run } = await start();
+    const { proxyStageMaxMs, WEB_PROXY_ANSWER_MS } = await import("./sandboxTransport");
+    const late = async () => { await act(async () => { vi.advanceTimersByTime(proxyStageMaxMs(false)); }); await answerOne(); await act(async () => { vi.advanceTimersByTime(proxyStageMaxMs(true)); }); };
+    expect(proxyStageMaxMs(true)).toBeGreaterThan(WEB_PROXY_ANSWER_MS + 2000);
+    await late();
+    await answer();
+    expect(run.selfTestNow()).toMatchObject({ running: false, timedOut: false });
+    expect(run.gateNow()).toBe("sealed");
+    await act(async () => { run.runSelfTest(); });
+    await late();
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+    expect(run.selfTestNow()).toMatchObject({ running: false, timedOut: true });
+    expect(frames()).toEqual([]);
+  });
+
+  it("one that tried to leave stays stopped, through a check that fails or hears nothing and one that passes", async () => {
+    const { run, Hosts } = await start();
+    await answer();
+    const { STOPPED_MESSAGE } = await import("./frame");
+    const { FRAME_STOPPED_MESSAGE } = await import("../shell/FrameHost");
+    // each proxy takes its document, then says its frame was refused a navigation
+    for (const f of document.querySelectorAll<HTMLIFrameElement>("iframe.applet-frame, iframe.app-frame")) {
+      const win = f.contentWindow!, post = vi.spyOn(win, "postMessage").mockImplementation(() => {});
+      act(() => { f.dispatchEvent(new Event("load")); });
+      const { token } = post.mock.calls.map((c) => c[0] as { px?: string; token?: string }).filter((m) => m.px === "load").at(-1)!;
+      act(() => { window.dispatchEvent(new MessageEvent("message", { data: { px: "violation", token, directive: "frame-src", blockedURI: "https://escape.invalid" }, source: win, origin: "null" })); });
+    }
+    const still = () => { for (const m of [STOPPED_MESSAGE, FRAME_STOPPED_MESSAGE]) expect(screen.getAllByText(m)).toHaveLength(1); expect(document.querySelectorAll("iframe.applet-frame, iframe.app-frame")).toHaveLength(0); };
+    still();
+    for (const check of [() => answer(true), silence, () => answer()]) {
+      await act(async () => { run.runSelfTest(); });
+      still();
+      await check();
+      still();
+    }
+    // drawn anew (left and opened again), it starts again, as on a device
+    render(<MemoryRouter><Hosts /></MemoryRouter>);
+    expect(document.querySelectorAll("iframe.applet-frame, iframe.app-frame")).toHaveLength(2);
   });
 
   it("one whose proxy doesn't take its document in time goes off, not to srcdoc, until it is tried again or the self-test runs again", async () => {

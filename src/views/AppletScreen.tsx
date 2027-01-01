@@ -61,7 +61,7 @@ import { MAX_CODE_CHARS } from "../vault/limited";
 import { findVault, hostOf, listVaults, originOf, type VaultRecord } from "../vault/store";
 import { covers } from "../vault/parachute";
 import { appletLevel, canWrite, giveBack, heldLevel } from "../vault/reach";
-import { homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
+import { checkAgain, homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
 import { onLevels } from "../shell/levels";
 import { askVault } from "../vault/signInFlow";
 import { screenOf } from "../applet/manifest";
@@ -128,7 +128,7 @@ import type { Session } from "../applet/session";
 import { appDeps, tappingIn } from "../shell/appDeps";
 import { runDecision, UNANSWERED } from "../applet/selftest/gate";
 import { proxyOnly } from "../applet/sandboxTransport";
-import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
 import { appletOutbox } from "../vault/outbox/applet";
 import { appletKept, applyManifestKeeps, localVaultReads } from "../vault/kept";
@@ -1437,7 +1437,7 @@ export default function AppletScreen() {
   if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card selftest" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
   if (mode === "closed" && !asOfficial) return shell(<div className="card selftest" role="status">
     <p>Applets are off on this device: {selfTest.unanswered ? UNANSWERED : selfTest.last?.mode === "failed" ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : selfTest.saveFailed && selfTest.last ? "the self-test passed, but its result could not be saved" : selfTest.last ? "no matching self-test result is stored" : "the self-test couldn't run"}.</p>
-    <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
+    <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={checkAgain}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
     {plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
   // a vault the app can't reach or whose sign-in was refused: what is wrong and what to do, in plain words; the hub's own

@@ -40,6 +40,12 @@ const usable = (o: unknown): string | null => (typeof o === "string" && LOOPBACK
 /** Is this a web build told of a sandbox origin? Its page may frame that origin, so no frame here is ever srcdoc (one could
  *  go there with what it read): each waits for this window's self-test through the proxy, and is off without a pass. */
 export const proxyOnly = (): boolean => !inShell() && __SANDBOX_ORIGIN__ !== null;
+/** How long a self-test stage waits for the proxy's answer here. */
+export const proxyAnswerMs = () => (proxyOnly() ? WEB_PROXY_ANSWER_MS : PROXY_ANSWER_MS);
+/** The longest a self-test stage through the proxy may take, on its own clock (ProbeFrame.tsx); the whole run's bound is
+ *  made of these (run.tsx). The main one: a late `px:load` and every check's own timeout in `PROBE_HTML`, one after
+ *  another. A navigation one: the answer, then its 2 s wait and a second over. */
+export const proxyStageMaxMs = (nav: boolean) => (nav ? proxyAnswerMs() + 3_000 : 30_000);
 /** The web build's own, if this page isn't on it: a proxy on the app's origin would be no origin of its own. Null in the
  *  shell, which has its own (`sandboxOrigin`). */
 export const webSandboxOrigin = (): string | null => {

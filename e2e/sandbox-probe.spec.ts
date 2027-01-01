@@ -571,13 +571,20 @@ for (const kind of ["preview", "dev"] as const) test(`${webServers[kind]} told o
   expect(proxyPage.headers()["content-security-policy"]).toContain(`frame-ancestors http://localhost:${own.app} http://127.0.0.1:${own.app}`);
   expect(await (await request.get(`${app}/sandbox.html`)).text()).not.toContain("Parachute Sandbox");
 
+  // the proxy's answers are held until the waiting was seen: the check takes about a second
+  let answers = () => {};
+  const held = new Promise<void>((ok) => { answers = ok; });
+  await page.route(`${own.sandbox}/**`, async (r) => { await held; await r.continue(); });
   await watchSrcdoc(page);
   await firstStart(page, app, null, false, "/applets");
   await mountFakeHub(page);
   // the app's own frame waits for the self-test, which runs there alone, and is drawn once it passes
   await expect(page.getByText("Checking that applets are sealed on this device…")).toBeVisible();
   await expect(page.locator("iframe.app-frame")).toHaveCount(0);
-  const r = await run(page), src = `${own.sandbox}/sandbox.html?shell=${encodeURIComponent(app)}`;
+  await expect(page.locator(PROBE)).toHaveCount(1);
+  const going = run(page), src = `${own.sandbox}/sandbox.html?shell=${encodeURIComponent(app)}`;
+  answers();
+  const r = await going;
   expect(r.frames).toEqual([{ src, srcdoc: false }]);
   // this window's alone: nothing kept that a srcdoc gate could open on
   expect(r.kept).toBeNull();

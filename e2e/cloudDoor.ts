@@ -6,8 +6,8 @@
 // sandbox origin on this machine (PARACHUTE_SANDBOX_ORIGIN; hosted.json `sandbox`) gets its proxy served there too, framed by
 // this door's page alone: e2e/hostile.spec.ts.
 import { createServer, type Server } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, sep } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { hubState } from "./hub";
 import { loopbackPort } from "../src/applet/sandboxOrigin";
 import { startSandboxServer } from "../scripts/sandbox-server";
@@ -19,6 +19,14 @@ const KEPT = [/^\/vault(\/|$)/, /^\/mcp(\/|$)/, /^\/oauth\/(?!callback$)/, /^\/a
 
 export type CloudDoor = { origin: string; seen: string[]; slow(ms: number): void; close(): Promise<void>;
   /** The sandbox proxy beside it, when the build names one: its origin, and what it was asked for. */ sandbox: { origin: string; seen: string[] } | null };
+
+/** The file at `path` in `dir`, by where it really is (links followed), or null: none there, not a file, or outside `dir`. */
+export function fileIn(dir: string, path: string): string | null {
+  const asked = join(dir, path);
+  if (!existsSync(asked)) return null;
+  const file = realpathSync(asked), rel = relative(realpathSync(dir), file);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) && statSync(file).isFile() ? file : null;
+}
 
 export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
   const DIST = join(ROOT, build);
@@ -35,8 +43,8 @@ export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
     const send = (status: number, type: string, body: string | Buffer) => { res.writeHead(status, { "content-type": type, "content-security-policy": csp, "cache-control": "no-store" }); res.end(body); };
     if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hub.origin, door: "cloud", account_mcp_endpoint: `${hub.origin}/account/mcp`, vault_url_template: `${hub.origin}/vault/{name}` })), slowMs);
     if (KEPT.some((k) => k.test(path))) return send(503, "application/json", JSON.stringify({ error: "route_missing" }));
-    const file = normalize(join(DIST, path));
-    if (file.startsWith(DIST + sep) && path !== "/" && existsSync(file) && statSync(file).isFile()) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
+    const file = fileIn(DIST, path);
+    if (file) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
     // any other address: the app's page (Cloud's not_found_handling = "single-page-application")
     return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(join(DIST, "index.html")));
   });

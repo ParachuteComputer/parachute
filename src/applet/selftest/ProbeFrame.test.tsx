@@ -116,6 +116,17 @@ describe("the self-test's proxy frame (via set)", () => {
     }, 10_000);
   }
 
+  it("a navigation the proxy refused settles its stage at once, and only by its own frame's token", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const a = await mount(true, PROXY), b = await mount(true, PROXY, false);
+    const mine = await proxyAnswers(a.frame), other = await proxyAnswers(b.frame);
+    await from(a.frame.contentWindow!, { px: "violation", token: other.load.token, directive: "frame-src", blockedURI: OUT });
+    await from(b.frame.contentWindow!, { px: "violation", token: mine.load.token, directive: "frame-src", blockedURI: OUT });
+    expect([a.done, b.done]).toEqual([[], []]);
+    await from(a.frame.contentWindow!, { px: "violation", token: mine.load.token, directive: "frame-src", blockedURI: OUT });
+    expect([a.done, b.done]).toEqual([[{ report: null, violation: true }], []]);
+  });
+
   it("once an earlier stage has proven the proxy reachable, silence on a later stage fails the proxy without dropping the origin", async () => {
     const first = await mount(false, PROXY);
     await proxyAnswers(first.frame);

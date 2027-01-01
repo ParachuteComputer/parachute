@@ -3,10 +3,11 @@
 export const NAV_PROBE_PORT = 59999;
 
 /** A port for the e2e servers from the environment variable `name`, with the `after` ports following it that they use too:
- *  a plain number, since it goes into a shell command, and none of them past the last port or the self-test's own. */
+ *  a plain number, since it goes into a shell command, and none of them one only the system may use (so never 80 or 443, which an origin
+ *  doesn't name), past the last port, or the self-test's own. */
 export function testPort(name: string, raw: string, after: number): number {
   const port = /^[1-9]\d{0,4}$/.test(raw) ? Number(raw) : 0, last = port + after;
-  if (!port || last > 65535 || (port <= NAV_PROBE_PORT && last >= NAV_PROBE_PORT)) throw new Error(`Invalid ${name} (expected 1-${65535 - after}, and not ${NAV_PROBE_PORT - after}-${NAV_PROBE_PORT}): ${JSON.stringify(raw)}`);
+  if (port < 1024 || last > 65535 || (port <= NAV_PROBE_PORT && last >= NAV_PROBE_PORT)) throw new Error(`Invalid ${name} (expected 1024-${65535 - after}, and not ${NAV_PROBE_PORT - after}-${NAV_PROBE_PORT}): ${JSON.stringify(raw)}`);
   return port;
 }
 

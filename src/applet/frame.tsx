@@ -343,7 +343,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
   }, [sendFonts, via, srcDoc]);
 
-  useEffect(() => { setStopped(false); }, [srcDoc, router, grant, stopOnViolation]);
+  // not for `stopOnViolation`: a host's transport comes and goes with the self-test's verdict, and a stop outlasts that
+  useEffect(() => { setStopped(false); }, [srcDoc, router, grant]);
 
   useEffect(() => {
     const activeToken = via ? docToken : null;
@@ -585,7 +586,7 @@ export default function AppletFrame({ html, title, router, grant, ready, onSessi
   const onElementRef = useRef(onElement);
   onElementRef.current = onElement;
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; onElementRef.current?.(el); }, [frame]);
-  if (via === undefined) return off && <FrameOffNote off={off} retry={retry} />;
   if (stopped) return <p className="applet-stopped error" role="alert">{stopped === "unnamed" ? PAGE_STOPPED_MESSAGE : STOPPED_MESSAGE}</p>;
+  if (via === undefined) return off && <FrameOffNote off={off} retry={retry} />;
   return <iframe key={via ?? "srcdoc"} ref={ref} className={height === undefined ? "applet-frame" : "applet-frame applet-frame-sized"} style={height === undefined ? undefined : { height }} title={title} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

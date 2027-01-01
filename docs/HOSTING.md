@@ -59,7 +59,7 @@ each document goes by `postMessage` to a small page there, `sandbox.html`, and r
 the app page's policy. **No host serves this yet.** Without it every frame is srcdoc and nothing below applies.
 
 **A build told of one needs it.** Its page may frame that origin, so it draws no srcdoc frame at all: a srcdoc frame could
-go there with what it read in the address. At every page load the self-test runs there first (about nine seconds), and until
+go there with what it read in the address. At every page load the self-test runs there first (a second or two, more where the origin is slow to answer), and until
 it passes the applets, the embeds and the app's own screens in the frame (the vault, the list of applets) say they are
 being checked. If the origin doesn't answer, or the self-test fails, they stay off and say why, and Settings › Applets has
 *Check again*. That includes offline: the origin has no offline copy yet.

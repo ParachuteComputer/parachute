@@ -12,7 +12,7 @@ npx vite build && npx vite preview --port 4391 --strictPort
 
 1. Open `http://localhost:4391/applets` (`01-checking.png`). *"The app first checks that its frames are sealed. Until then
    it draws none."*
-2. Wait about nine seconds (`02-running.png`). *"The check passed, so the app's own screen opens by itself, on the sandbox
+2. Wait a second or two (`02-running.png`). *"The check passed, so the app's own screen opens by itself, on the sandbox
    origin."*
 3. Block `http://127.0.0.1:4392` in the browser's dev tools and reload (`03-off.png`). *"Here that origin doesn't answer. The
    screen stays off and says why."*

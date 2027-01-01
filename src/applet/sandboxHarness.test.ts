@@ -1,5 +1,9 @@
-// Tests for the sandbox proxy Playwright harness (Codex review round 1: N1 port validation, N2 avoiding NAV_PROBE_PORT).
+// Tests for the sandbox proxy Playwright harness: its ports, avoiding NAV_PROBE_PORT, and what e2e/cloudDoor.ts serves.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fileIn } from "../../e2e/cloudDoor";
 import { bindAvoidingPort, NAV_PROBE_PORT, type BindableServer } from "../../e2e/sandboxPort";
 
 const origPort = process.env.SANDBOX_E2E_PORT, origMain = process.env.E2E_PORT;
@@ -20,7 +24,7 @@ async function loadConfig(port: string | undefined) {
 }
 
 describe("playwright.sandbox.config.ts SANDBOX_E2E_PORT validation", () => {
-  it.each([undefined, "4185", "1", "65531"])("accepts valid port %s", async (port) => {
+  it.each([undefined, "4185", "1024", "65531"])("accepts valid port %s", async (port) => {
     const cfg = await loadConfig(port);
     const expected = port ?? "4185";
     expect(cfg.use?.baseURL).toBe(`http://localhost:${expected}`);
@@ -30,6 +34,13 @@ describe("playwright.sandbox.config.ts SANDBOX_E2E_PORT validation", () => {
   it.each([
     "",
     "0",
+    "1",
+    // a derived origin on port 80 or 443
+    "76",
+    "78",
+    "80",
+    "441",
+    "1023",
     "04185",
     "65532",
     "65536",
@@ -55,8 +66,29 @@ describe("playwright.config.ts E2E_PORT validation", () => {
     expect(command).toContain("--port 4297 --strictPort");
     expect(command).toContain("PARACHUTE_SANDBOX_ORIGIN=http://127.0.0.1:4298 ");
   });
-  it.each(["", "0", "65535", "59998", "59999", "4173; touch /tmp/pwn", "4173$(id)", "4173\n", "abc"])("refuses %j", async (port) => {
+  it.each(["", "0", "79", "80", "442", "443", "1023", "65535", "59998", "59999", "4173; touch /tmp/pwn", "4173$(id)", "4173\n", "abc"])("refuses %j", async (port) => {
     await expect(load(port)).rejects.toThrow(/E2E_PORT/);
+  });
+});
+
+describe("the files e2e/cloudDoor.ts serves", () => {
+  it("are the build's own, by where they really are", () => {
+    const at = realpathSync(mkdtempSync(join(tmpdir(), "door-")));
+    try {
+      const dist = join(at, "dist");
+      for (const d of ["dist/assets", "dist/..dots", "dist-other", "out"]) mkdirSync(join(at, d), { recursive: true });
+      for (const f of ["dist/index.html", "dist/assets/a.js", "dist/..dots/a.js", "dist-other/b.js", "out/secret"]) writeFileSync(join(at, f), f);
+      symlinkSync(join(at, "out/secret"), join(dist, "link"));
+      symlinkSync(join(at, "out"), join(dist, "linked"));
+      symlinkSync(join(dist, "index.html"), join(dist, "home.html"));
+      symlinkSync(dist, join(at, "dist-link"));
+      expect(fileIn(dist, "/assets/a.js")).toBe(join(dist, "assets/a.js"));
+      expect(fileIn(dist, "/..dots/a.js")).toBe(join(dist, "..dots/a.js"));
+      expect(fileIn(dist, "/home.html")).toBe(join(dist, "index.html"));
+      // the build's folder named with a slash after it, or through a link
+      for (const d of [`${dist}/`, join(at, "dist-link")]) expect(fileIn(d, "/index.html")).toBe(join(dist, "index.html"));
+      for (const p of ["/link", "/linked/secret", "/../out/secret", "/../dist-other/b.js", "/", "/assets", "/none"]) expect([p, fileIn(dist, p)]).toEqual([p, null]);
+    } finally { rmSync(at, { recursive: true }); }
   });
 });
 

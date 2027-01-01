@@ -418,8 +418,8 @@ function EmbedIframe({ html, name, router, grant, ready, height, props, onPageSt
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } session.current?.sendEvent("props", props); }, [JSON.stringify(props)]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (stopped === "unnamed") onPageStopped(); }, [stopped]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (via === undefined) return off && <FrameOffNote off={off} retry={retry} />;
   if (stopped === "unnamed") return <p className="embed-said error" role="alert">{PAGE_STOPPED_MESSAGE}</p>;
   if (stopped) return <p className="embed-said error" role="alert">«{name}» tried to leave its sealed frame and was stopped.</p>;
+  if (via === undefined) return off && <FrameOffNote off={off} retry={retry} />;
   return <iframe key={via ?? "srcdoc"} ref={ref} className="embed-frame" title={name} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={live} onLoad={onLoad} style={{ height }} />;
 }

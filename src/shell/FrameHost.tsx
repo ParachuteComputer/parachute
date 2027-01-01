@@ -209,8 +209,8 @@ export default function FrameHost({ js, imports = [], from, onFailed, shown: vis
     if (via) proxy.onProxyLoad(e.currentTarget);
   }, [via, proxy.onProxyLoad]);
 
-  if (via === undefined) return off && <main className="screen"><FrameOffNote off={off} retry={retry} /></main>;
   if (stopped) return <p className="applet-stopped error" role="alert">{FRAME_STOPPED_MESSAGE}</p>;
+  if (via === undefined) return off && <main className="screen"><FrameOffNote off={off} retry={retry} /></main>;
   const { src } = proxy;
   return <iframe key={via ?? "srcdoc"} ref={ref} className="app-frame" data-frame={preview ? "preview" : from} title={preview ? "Your frame, previewed" : "Parachute"} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={via ? undefined : doc} onLoad={via ? onLoad : undefined} />;
 }

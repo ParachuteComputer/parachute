@@ -5,8 +5,8 @@ import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
 import { currentUserAgent, proxyAllowedNow, UNANSWERED } from "../applet/selftest/gate";
 import { proxyOnly } from "../applet/sandboxTransport";
-import { barAgain } from "../shell/frameSource";
-import { proxyStatus, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { checkAgain } from "../shell/frameSource";
+import { proxyStatus, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
 import { forgetSaved } from "../shell/saved";
@@ -261,7 +261,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           ? "The separate applet frame also failed its self-test."
           : "The separate applet frame failed its self-test."}</p>}
       {proxyBad && proxyFailed.length > 0 && <ul className="check-list" aria-label="Separate frame checks that failed">{proxyFailed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
-      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={() => { if (proxyOnly()) barAgain(); runSelfTest(); }}>Check again that applets are sealed</button>}
+      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={checkAgain}>Check again that applets are sealed</button>}
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
       {several && <><h4 className="settings-sub">Parachute's applets</h4>
