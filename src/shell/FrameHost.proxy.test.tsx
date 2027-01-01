@@ -457,6 +457,7 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     shell.origin = PROXY;
     await seedPass("sealed", "sealed");
     const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
     const { WATCHDOG_MS } = await import("./FrameHost");
     await sandboxOrigin();
     const bh = await mountBarHost();
@@ -473,8 +474,12 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     }
     expect(bh.onFailed).not.toHaveBeenCalled();
 
-    // Second px:load for the same token means inner navigated away (e.g., about:blank).
+    // Second px:load for the same token closes RPC and hides the iframe immediately, then waits NAME_WAIT_MS for a
+    // co-emitted frame-src violation before reporting "it left its page" (e.g., about:blank).
     await from(b.contentWindow!, { px: "load", token: load.token });
+    expect(b.style.display).toBe("none");
+    expect(bh.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
     expect(bh.onFailed).toHaveBeenCalledWith("it left its page", false);
     expect(bh.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
 
@@ -484,6 +489,76 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     await proxyHandshake(b2);
     act(() => { vi.advanceTimersByTime(WATCHDOG_MS + 10); });
     expect(bh2.onFailed).toHaveBeenCalledWith("it went silent", false);
+    vi.useRealTimers();
+  });
+
+  it("persists a BarHost frame-src violation even when a second px:load arrives first", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
+    await sandboxOrigin();
+
+    // Case 1: second px:load arrives before px:violation; RPC is closed and iframe hidden immediately, then violation wins.
+    const bh1 = await mountBarHost();
+    const b1 = bh1.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen, load } = await proxyHandshake(b1);
+    b1.getClientRects = () => [new DOMRect(0, 0, 300, 56)] as unknown as DOMRectList;
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    b1.focus();
+    const before = seen.length;
+    await from(b1.contentWindow!, { px: "load", token: load.token });
+    expect(b1.style.display).toBe("none");
+    expect(bh1.onFailed).not.toHaveBeenCalled();
+    // RPC sent after the second px:load is ignored immediately.
+    await from(b1.contentWindow!, { px: "msg", token: load.token, data: { pf: 1, id: "g-after-load", method: "nav.go", params: { to: "/v/home/a/r1" } } });
+    expect(seen.length).toBe(before);
+    // Co-emitted frame-src violation arrives within NAME_WAIT_MS and persists barFailed.
+    act(() => { vi.advanceTimersByTime(25); });
+    await from(b1.contentWindow!, { px: "violation", token: load.token, directive: "frame-src", blockedURI: OUT });
+    expect(bh1.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh1.onFailed).toHaveBeenCalledWith("it tried to leave its sealed frame", true);
+    expect(bh1.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(bh1.onFailed).toHaveBeenCalledTimes(1);
+
+    // Case 2: outer proxy reload cancels the pending "it left its page" grace timer.
+    const bh2 = await mountBarHost();
+    const b2 = bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { seen: seen2, load: load2 } = await proxyHandshake(b2);
+    await from(b2.contentWindow!, { px: "load", token: load2.token });
+    expect(b2.style.display).toBe("none");
+    act(() => { b2.dispatchEvent(new Event("load")); });
+    const tok2 = lastLoad(seen2)!.token!;
+    expect(tok2).not.toBe(load2.token);
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(bh2.onFailed).not.toHaveBeenCalled();
+    expect(bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')?.style.display).toBe("");
+
+    // Case 3: a second px:load cancels the watchdog so "it went silent" cannot preempt the grace wait.
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    const bh3 = await mountBarHost();
+    const b3 = bh3.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { load: load3 } = await proxyHandshake(b3);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 10); });
+    await from(b3.contentWindow!, { px: "load", token: load3.token });
+    act(() => { vi.advanceTimersByTime(25); });
+    // Even if visibilitychange fires during the grace wait, the watchdog stays cancelled.
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await from(b3.contentWindow!, { px: "violation", token: load3.token, directive: "frame-src", blockedURI: OUT });
+    expect(bh3.onFailed).toHaveBeenCalledTimes(1);
+    expect(bh3.onFailed).toHaveBeenCalledWith("it tried to leave its sealed frame", true);
+
+    // Case 4: a persisted violation arriving after a transient watchdog failure (before unmount) is still persisted.
+    const bh4 = await mountBarHost();
+    const b4 = bh4.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
+    const { load: load4 } = await proxyHandshake(b4);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS + 10); });
+    expect(bh4.onFailed).toHaveBeenCalledWith("it went silent", false);
+    await from(b4.contentWindow!, { px: "violation", token: load4.token, directive: "frame-src", blockedURI: OUT });
+    expect(bh4.onFailed).toHaveBeenLastCalledWith("it tried to leave its sealed frame", true);
     vi.useRealTimers();
   });
 

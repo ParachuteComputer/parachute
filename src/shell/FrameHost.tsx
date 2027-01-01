@@ -6,6 +6,7 @@
 // BarHost, below: a frame's `Bar` in the bar's slot (BottomBar.tsx), a second sealed iframe of the same code.
 import { type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NO_DEVICES, schemeOf, useHostProxyOrigin, useProxyHandshakeTimeout, useProxyTransport } from "../applet/frame";
+import { NAME_WAIT_MS } from "../applet/violations";
 import type { ProxyScheme } from "../applet/sandboxTransport";
 import { useLocation, useNavigate } from "react-router";
 import frameKit from "virtual:frame-kit";
@@ -245,6 +246,8 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   useEffect(() => { setStopped(false); }, [doc]);
   const armRef = useRef<() => void>(() => {});
   const failRef = useRef<(why: string, persist: boolean) => void>((why, persist) => failedRef.current(why, persist));
+  const clearWatchdogRef = useRef<() => void>(() => {});
+  const [leftToken, setLeftToken] = useState<string | null>(null);
   const loadedTokenRef = useRef<string | null>(null);
   const loadedSrcDocRef = useRef<{ el: HTMLIFrameElement; doc: string } | null>(null);
 
@@ -286,16 +289,21 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     if (via === undefined || stopped) return;
     heard.current = false;
     let done = false;
+    let persisted = false;
+    let waitingLeft = false;
     // armed for its first word, and again at each beat; held while the app is in the background (timers are slowed there)
     let timer = 0;
-    const fail = (why: string, persist: boolean) => { if (done) return; done = true; window.clearTimeout(timer); failedRef.current(why, persist); };
-    const arm = () => { window.clearTimeout(timer); if (!done && document.visibilityState !== "hidden") timer = window.setTimeout(() => fail(heard.current ? "it went silent" : "it didn't start in time", false), WATCHDOG_MS); };
+    // A persisted failure (e.g. a frame-src violation arriving right after a transient watchdog timeout before unmount)
+    // still records itself instead of being dropped by a prior session-only failure.
+    const fail = (why: string, persist: boolean) => { if (persisted || (done && !persist)) return; done = true; if (persist) persisted = true; window.clearTimeout(timer); failedRef.current(why, persist); };
+    const arm = () => { window.clearTimeout(timer); if (!done && !waitingLeft && document.visibilityState !== "hidden") timer = window.setTimeout(() => fail(heard.current ? "it went silent" : "it didn't start in time", false), WATCHDOG_MS); };
     armRef.current = arm;
     failRef.current = fail;
+    clearWatchdogRef.current = () => { waitingLeft = true; window.clearTimeout(timer); };
     const seen = () => { if (document.visibilityState === "hidden") window.clearTimeout(timer); else arm(); };
     document.addEventListener("visibilitychange", seen);
     seen();
-    return () => { done = true; window.clearTimeout(timer); armRef.current = () => {}; failRef.current = (why, persist) => failedRef.current(why, persist); document.removeEventListener("visibilitychange", seen); };
+    return () => { done = true; window.clearTimeout(timer); armRef.current = () => {}; failRef.current = (why, persist) => failedRef.current(why, persist); clearWatchdogRef.current = () => {}; document.removeEventListener("visibilitychange", seen); };
   }, [via, hash, doc, stopped, activeToken, proxy.proxyAttempt]);
 
   useEffect(() => {
@@ -307,6 +315,12 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
       : (m: unknown) => ref.current?.contentWindow?.postMessage(m, "*");
     const host = createFrameHost(post, shellDeps((to, replace) => navRef.current(to, { replace }), () => ref.current, "vault", () => true), { slot: "bar" });
     hostRef.current = host;
+    // A frame-src-blocked navigation emits both px:violation and a second px:load (applet/violations.ts). On a second
+    // px:load, close RPC and hide the iframe immediately, then wait NAME_WAIT_MS before resetting the proxy so a
+    // co-emitted px:violation still arrives and persists barFailed even if px:load won the race.
+    let left = false;
+    let leftTimer: number | null = null;
+    const clearLeft = () => { if (leftTimer !== null) { window.clearTimeout(leftTimer); leftTimer = null; } };
     const onMessage = (e: MessageEvent) => {
       let data: unknown;
       if (via) {
@@ -315,10 +329,18 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
         if (note.px === "ack") return;
         if (note.px === "load") {
           if (loadedTokenRef.current === note.token) {
-            host.close();
-            proxy.resetProxy();
-            setStopped(true);
-            failRef.current("it left its page", false);
+            if (!left) {
+              left = true;
+              host.close();
+              clearWatchdogRef.current();
+              setLeftToken(activeToken);
+              leftTimer = window.setTimeout(() => {
+                leftTimer = null;
+                proxy.resetProxy();
+                setStopped(true);
+                failRef.current("it left its page", false);
+              }, NAME_WAIT_MS);
+            }
           } else {
             loadedTokenRef.current = note.token;
           }
@@ -326,6 +348,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
         }
         if (note.px === "violation") {
           if (note.directive.startsWith("frame-src")) {
+            clearLeft();
             host.close();
             proxy.resetProxy();
             setStopped(true);
@@ -333,6 +356,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
           }
           return;
         }
+        if (left) return;
         data = note.data;
       } else {
         if (e.source === null || e.source !== ref.current?.contentWindow) return;
@@ -348,7 +372,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     const initialScheme = schemeOf(tokensNow());
     const off = followLook(host, look.current, via ? proxy.sendScheme : undefined, initialScheme);
     if (via) proxy.deliverDoc(activeToken, initialScheme);
-    return () => { proxy.disarmSession(); host.close(); if (hostRef.current === host) hostRef.current = null; removeEventListener("message", onMessage); off(); };
+    return () => { clearLeft(); proxy.disarmSession(); host.close(); if (hostRef.current === host) hostRef.current = null; removeEventListener("message", onMessage); off(); };
   }, [via, activeToken, doc, stopped]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new address, a new count, a place pinned: told at once
@@ -371,5 +395,6 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
 
   if (via === undefined || stopped) return null;
   const { src } = proxy;
-  return <iframe key={via ?? "srcdoc"} ref={ref} className="home-bar-slot" data-frame="bar" title="Your navigation" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={via ? undefined : doc} onLoad={onLoad} />;
+  const hiding = !!via && activeToken !== null && leftToken === activeToken;
+  return <iframe key={via ?? "srcdoc"} ref={ref} className="home-bar-slot" data-frame="bar" title="Your navigation" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={via ? undefined : doc} style={hiding ? { display: "none" } : undefined} onLoad={onLoad} />;
 }

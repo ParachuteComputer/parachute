@@ -506,7 +506,7 @@ test("FrameHost and BarHost load through the proxy once it passes, enforce FRAME
   await barInner.locator("#bar-escape").click();
   await expect(barEl).toHaveCount(0, { timeout: 15_000 });
   await expect(page.locator("nav.home-bar")).not.toHaveClass(/home-bar-slotted/);
-  // The failure is persisted after the bar unmounts; poll rather than read once.
+  // barFailed is persisted synchronously on px:violation before unmount; poll in case a co-emitted px:load arrived first.
   await expect.poll(async () => {
     const raw = await page.evaluate(() => localStorage.getItem("parachute.frames.v1"));
     return raw ? (JSON.parse(raw) as { barFailed?: { why?: string } }).barFailed?.why : undefined;
