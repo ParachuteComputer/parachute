@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // End-to-end host tests for AppletFrame and EmbedIframe on the sandbox proxy vs srcdoc fallback:
-// - Both hosts use the proxy when sandbox_origin answers and the proxy self-test passed for the current gate mode.
+// - Both hosts use the proxy when sandbox_origin answers and this window's in-memory proxy self-test passed for the current gate mode.
 // - Both hosts fall back to srcdoc when on web, without a sandbox origin, when proxy hasn't passed, failed, or is weaker than srcdoc.
 // - A frame-src violation from a proxied host stops that frame (named); forged/stale/bad-origin messages do not.
 // - RPC replies come only from the current session (closed or rotated sessions never answer or accept messages).
-// - Cross-window verdict changes never reload a running host or clear `stopped`; newly mounted hosts read the new verdict.
-// - Real hosts run the handshake timeout (even with a stored pass or after an earlier proxy answer), call
-//   `proxyUnreachable()`, record `proxy: "failed"` + `failedAt`, and fall back that mount to srcdoc.
+// - Later in-memory verdict changes (or unrelated storage changes) never reload a running host or clear `stopped`; newly mounted hosts read this window's verdict.
+// - Real hosts measure only sandbox.js's `px:ack` acknowledgement of `px:load` keyed to the session token (never an applet
+//   reply), call `proxyUnreachable()`, record an in-memory failure (never persisted), and fall back that mount to srcdoc.
+// - Replacing a proxied document restarts the handshake timer with the new session token.
 // - Hosts pass the shell's light/dark scheme on `px:load` and update it via `px:scheme` on theme changes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
@@ -46,7 +47,7 @@ const lastLoad = (seen: Posted[]) =>
 const from = (source: Window, data: unknown, origin = "null") =>
   act(() => { window.dispatchEvent(new MessageEvent("message", { data, source, origin })); });
 
-async function seedPass(mode: GateMode, proxy?: ProxyResult, opts: { passedAt?: string; failedAt?: string } = {}) {
+async function seedPass(mode: GateMode, proxy?: ProxyResult, opts: { passedAt?: string; proxyCap?: "failed" | null; running?: boolean } = {}) {
   const { platformName, setProxyRunFacts, storeSelfTest } = await import("./selftest/gate");
   const platform = platformName(navigator.userAgent);
   storeSelfTest({
@@ -56,10 +57,17 @@ async function seedPass(mode: GateMode, proxy?: ProxyResult, opts: { passedAt?: 
     userAgent: navigator.userAgent,
     mode,
     runtime: RUNTIME,
-    ...(proxy ? { proxy } : {}),
-    ...(proxy === "failed" && opts.failedAt ? { failedAt: opts.failedAt } : {}),
   });
-  setProxyRunFacts({ platform, version: VERSION, runtime: RUNTIME, gateCap: null, proxyCap: null, running: false, proxyMode: null });
+  setProxyRunFacts({
+    platform,
+    version: VERSION,
+    runtime: RUNTIME,
+    gateCap: null,
+    proxyCap: opts.proxyCap ?? null,
+    running: opts.running ?? false,
+    proxyRunning: false,
+    proxyMode: proxy ?? null,
+  });
 }
 
 async function loadAppletFrame(opts: { html?: string; router?: ReturnType<typeof createRouter>; onElement?: (el: HTMLIFrameElement | null) => void } = {}) {
@@ -74,6 +82,7 @@ async function proxyHandshake(frame: HTMLIFrameElement) {
   act(() => { frame.dispatchEvent(new Event("load")); });
   const load = lastLoad(seen);
   if (!load?.token) throw new Error("expected proxy load message with token");
+  await from(frame.contentWindow!, { px: "ack", token: load.token });
   await from(frame.contentWindow!, { px: "load", token: load.token });
   return { seen, load };
 }
@@ -89,6 +98,7 @@ afterEach(() => {
   for (const v of listVaults()) forgetComponents(v.key);
   dropAllKept();
   localStorage.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -248,13 +258,11 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     const { seen } = await proxyHandshake(frame1);
     const loadsBefore = seen.filter((p) => (p.msg as { px?: string }).px === "load").length;
 
-    // Another window records a proxy failure and a rerun starts: the running applet must NOT reload or switch to srcdoc.
-    const { SELFTEST_KEY, platformName, setProxyRunFacts } = await import("./selftest/gate");
-    const failed = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), proxy: "failed", failedAt: new Date().toISOString() };
+    // In-memory failure and a rerun starting must NOT reload or switch the running applet to srcdoc.
+    const { recordProxyFailure, platformName, setProxyRunFacts } = await import("./selftest/gate");
     act(() => {
-      localStorage.setItem(SELFTEST_KEY, JSON.stringify(failed));
-      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(failed) }));
-      setProxyRunFacts({ platform: platformName(navigator.userAgent), version: VERSION, runtime: RUNTIME, gateCap: null, proxyCap: null, running: true, proxyMode: null });
+      recordProxyFailure();
+      setProxyRunFacts({ platform: platformName(navigator.userAgent), version: VERSION, runtime: RUNTIME, gateCap: null, proxyCap: "failed", running: true, proxyMode: "sealed" });
     });
     expect(first.container.querySelector("iframe.applet-frame")).toBe(frame1);
     expect(frame1.getAttribute("src")).toBe(proxySrc(PROXY));
@@ -276,6 +284,26 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(frame2.hasAttribute("src")).toBe(false);
   });
 
+  it("ignores a proxy failure written to localStorage by another window", async () => {
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./selftest/gate");
+    const bogus = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), proxy: "failed", failedAt: new Date().toISOString() };
+    act(() => {
+      localStorage.setItem(SELFTEST_KEY, JSON.stringify(bogus));
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(bogus) }));
+    });
+    expect(proxyAllowedNow()).toBe(true);
+    const view = await loadAppletFrame();
+    const frame = await waitFor(() => {
+      const f = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
+      if (!f?.getAttribute("src")) throw new Error("waiting for proxy src");
+      return f;
+    });
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+  });
+
   it("keeps a stopped proxied applet stopped when the verdict changes, until remounted", async () => {
     inShell(true);
     shell.origin = PROXY;
@@ -290,12 +318,10 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     await from(frame.contentWindow!, { px: "violation", token: load.token, directive: "frame-src", blockedURI: OUT });
     expect(view.getByRole("alert").textContent).toBe(view.STOPPED_MESSAGE);
 
-    // Another window records a proxy failure and a rerun toggles running: stopped must NOT clear or execute in srcdoc.
-    const { SELFTEST_KEY, platformName, setProxyRunFacts } = await import("./selftest/gate");
-    const failed = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), proxy: "failed", failedAt: new Date().toISOString() };
+    // An in-memory proxy failure and rerun toggling running must NOT clear stopped or execute in srcdoc.
+    const { recordProxyFailure, platformName, setProxyRunFacts } = await import("./selftest/gate");
     act(() => {
-      localStorage.setItem(SELFTEST_KEY, JSON.stringify(failed));
-      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(failed) }));
+      recordProxyFailure();
       setProxyRunFacts({ platform: platformName(navigator.userAgent), version: VERSION, runtime: RUNTIME, gateCap: null, proxyCap: null, running: true, proxyMode: null });
       setProxyRunFacts({ platform: platformName(navigator.userAgent), version: VERSION, runtime: RUNTIME, gateCap: null, proxyCap: "failed", running: false, proxyMode: null });
     });
@@ -332,7 +358,7 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(view.getByRole("alert")).toBeTruthy();
   });
 
-  it("falls back to srcdoc, calls proxyUnreachable, and records failure on handshake timeout (even with a stored pass)", async () => {
+  it("falls back to srcdoc, calls proxyUnreachable, and records an in-memory failure (never persisted) on handshake timeout", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     inShell(true);
@@ -345,7 +371,7 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
       return f;
     });
     act(() => { frame.dispatchEvent(new Event("load")); });
-    // Proxy never sends px:load back.
+    // Proxy never sends px:ack back.
     await act(async () => { vi.advanceTimersByTime(5_100); });
     const fallback = await waitFor(() => {
       const f = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
@@ -353,16 +379,108 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
       return f;
     });
     expect(fallback.hasAttribute("src")).toBe(false);
-    const { proxyAllowedNow, readSelfTest } = await import("./selftest/gate");
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./selftest/gate");
     const { sandboxOrigin } = await import("./sandboxTransport");
     expect(await sandboxOrigin()).toBeNull();
-    expect(readSelfTest()?.proxy).toBe("failed");
-    expect(readSelfTest()?.failedAt).toBeTruthy();
+    const raw = JSON.parse(localStorage.getItem(SELFTEST_KEY)!) as Record<string, unknown>;
+    expect(raw.proxy).toBeUndefined();
+    expect(raw.failedAt).toBeUndefined();
     expect(proxyAllowedNow()).toBe(false);
     vi.useRealTimers();
   });
 
-  it("still falls back to srcdoc and records failure when the proxy dies after answering earlier in the session", async () => {
+  it("measures only px:ack (never px:load or applet px:msg), and stays on proxy when slow inner doc follows px:ack (Claude N1)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+
+    // 1. px:load and px:msg without px:ack must NOT satisfy the handshake timeout.
+    const unacked = await loadAppletFrame();
+    const f1 = await waitFor(() => {
+      const f = unacked.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
+      if (!f?.getAttribute("src")) throw new Error("waiting for proxy src");
+      return f;
+    });
+    const seen1 = recordPosts(f1.contentWindow!);
+    act(() => { f1.dispatchEvent(new Event("load")); });
+    const tok1 = lastLoad(seen1)!.token!;
+    // Forged ack wrapped in px:msg, real px:load, and real inner msg do NOT cancel the ack timeout.
+    await from(f1.contentWindow!, { px: "msg", token: tok1, data: { px: "ack", token: tok1 } });
+    await from(f1.contentWindow!, { px: "load", token: tok1 });
+    await from(f1.contentWindow!, { px: "msg", token: tok1, data: { uni: 1, id: "t1", ns: "theme", method: "get", params: {} } });
+    await act(async () => { vi.advanceTimersByTime(5_100); });
+    const fb1 = await waitFor(() => {
+      const f = unacked.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
+      if (!f?.getAttribute("srcdoc")) throw new Error("waiting for srcdoc fallback");
+      return f;
+    });
+    expect(fb1.hasAttribute("src")).toBe(false);
+    unacked.unmount();
+
+    // 2. px:ack followed by a slow inner document (> 5 s without px:load or msg) stays on the proxy.
+    vi.resetModules();
+    await seedPass("sealed", "sealed");
+    const slow = await loadAppletFrame({ html: "<p>slow startup</p>" });
+    const f2 = await waitFor(() => {
+      const f = slow.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
+      if (!f?.getAttribute("src")) throw new Error("waiting for proxy src");
+      return f;
+    });
+    const seen2 = recordPosts(f2.contentWindow!);
+    act(() => { f2.dispatchEvent(new Event("load")); });
+    const tok2 = lastLoad(seen2)!.token!;
+    await from(f2.contentWindow!, { px: "ack", token: tok2 });
+    await act(async () => { vi.advanceTimersByTime(6_500); });
+    expect(slow.container.querySelector("iframe.applet-frame")).toBe(f2);
+    expect(f2.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(f2.hasAttribute("srcdoc")).toBe(false);
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("restarts the handshake timer when a proxied document is replaced with a new session token (Codex r2 N3)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { default: AppletFrame } = await import("./frame");
+    const router = createRouter([createThemeModule({ theme: () => ({ accent: "proxied" }) })]);
+    const view = render(<AppletFrame html="<p>first</p>" title="Demo" router={router} grant={{}} ready={{}} />);
+    const frame = await waitFor(() => {
+      const f = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement | null;
+      if (!f?.getAttribute("src")) throw new Error("waiting for proxy src");
+      return f;
+    });
+    const seen = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok1 = lastLoad(seen)!.token!;
+    // Advance 4.9 s without ack, then replace the document.
+    await act(async () => { vi.advanceTimersByTime(4_900); });
+    view.rerender(<AppletFrame html="<p>second</p>" title="Demo" router={router} grant={{}} ready={{}} />);
+    // Proxy reloads for document 2 (new contentWindow) and emits a new token.
+    const seen2 = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok2 = lastLoad(seen2)!.token!;
+    expect(tok2).not.toBe(tok1);
+    // 200 ms later (5.1 s after initial mount, well after old timer would have fired), stale tok1 ack is ignored
+    // and healthy tok2 ack succeeds with no fallback or failure.
+    await act(async () => { vi.advanceTimersByTime(200); });
+    await from(frame.contentWindow!, { px: "ack", token: tok1 });
+    await from(frame.contentWindow!, { px: "ack", token: tok2 });
+    await act(async () => { vi.advanceTimersByTime(5_100); });
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("still falls back to srcdoc and records an in-memory failure when the proxy dies after answering earlier in the session", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     inShell(true);
@@ -382,9 +500,10 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
       return f;
     });
     expect(fallback.hasAttribute("src")).toBe(false);
-    const { proxyAllowedNow, readSelfTest } = await import("./selftest/gate");
-    expect(readSelfTest()?.proxy).toBe("failed");
-    expect(readSelfTest()?.failedAt).toBeTruthy();
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./selftest/gate");
+    const raw = JSON.parse(localStorage.getItem(SELFTEST_KEY)!) as Record<string, unknown>;
+    expect(raw.proxy).toBeUndefined();
+    expect(raw.failedAt).toBeUndefined();
     expect(proxyAllowedNow()).toBe(false);
     // answeredBefore keeps sandboxOrigin intact for ProbeFrame / Settings re-checks.
     expect(await sandboxOrigin()).toBe(PROXY);
@@ -556,13 +675,15 @@ describe("EmbedIframe proxy routing and isolation", { timeout: 20_000 }, () => {
       return f;
     }, { timeout: 8000 });
     expect(fallback.hasAttribute("src")).toBe(false);
-    const { proxyAllowedNow, readSelfTest } = await import("./selftest/gate");
-    expect(readSelfTest()?.proxy).toBe("failed");
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./selftest/gate");
+    const raw = JSON.parse(localStorage.getItem(SELFTEST_KEY)!) as Record<string, unknown>;
+    expect(raw.proxy).toBeUndefined();
+    expect(raw.failedAt).toBeUndefined();
     expect(proxyAllowedNow()).toBe(false);
     vi.useRealTimers();
   });
 
-  it("keeps a stopped proxied EmbedIframe stopped when another window records a proxy failure", async () => {
+  it("keeps a stopped proxied EmbedIframe stopped when this window records a proxy failure", async () => {
     inShell(true);
     shell.origin = PROXY;
     await seedPass("sealed", "sealed");
@@ -583,12 +704,8 @@ describe("EmbedIframe proxy routing and isolation", { timeout: 20_000 }, () => {
     await from(frame.contentWindow!, { px: "violation", token: load.token, directive: "frame-src", blockedURI: OUT });
     expect(view.getByRole("alert").textContent).toBe("«Stats» tried to leave its sealed frame and was stopped.");
 
-    const { SELFTEST_KEY } = await import("./selftest/gate");
-    const failed = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), proxy: "failed", failedAt: new Date().toISOString() };
-    act(() => {
-      localStorage.setItem(SELFTEST_KEY, JSON.stringify(failed));
-      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(failed) }));
-    });
+    const { recordProxyFailure } = await import("./selftest/gate");
+    act(() => { recordProxyFailure(); });
     expect(view.container.querySelector("iframe.embed-frame")).toBeNull();
     expect(view.getByRole("alert").textContent).toBe("«Stats» tried to leave its sealed frame and was stopped.");
   });

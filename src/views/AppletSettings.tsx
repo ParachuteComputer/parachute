@@ -3,7 +3,7 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
-import { currentUserAgent, parseSelfTest, proxyPassedFor, readSelfTestRaw } from "../applet/selftest/gate";
+import { currentUserAgent } from "../applet/selftest/gate";
 import { proxyFailedChecks, proxySelfTestFailed, runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
@@ -226,12 +226,11 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const run = useSelfTestRun();
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
-  const stored = parseSelfTest(readSelfTestRaw());
-  const mainMode = run.last ?? (mode !== "closed" ? { mode } : null);
-  const storedProxyBad = !run.running && (mode === "sealed" || mode === "approved-code") && (run.proxyCap === "failed" || (!run.proxyLast && stored?.proxy !== undefined && !proxyPassedFor(mode, stored.proxy)));
-  const proxyBad = proxySelfTestFailed(mainMode, run.proxyLast) || storedProxyBad;
-  const proxyFailed = proxyFailedChecks(mainMode, run.proxyLast);
   const staysOn = mode === "sealed" || mode === "approved-code";
+  const mainMode = run.last ?? (mode !== "closed" ? { mode } : null);
+  const runtimeProxyBad = !run.running && !run.proxyRunning && staysOn && run.proxyCap === "failed";
+  const proxyBad = proxySelfTestFailed(mainMode, run.proxyLast) || runtimeProxyBad;
+  const proxyFailed = proxyFailedChecks(mainMode, run.proxyLast);
   const noUa = !currentUserAgent();
   // the shell didn't say its version or webview: no run can start here, so none is offered
   const cantRun = run.known && (!run.version || !run.runtime);

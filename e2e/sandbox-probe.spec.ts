@@ -130,6 +130,16 @@ window.addEventListener("message", function (e) {
   }
 });
 </script>`;
+const SLOW_HTML = `<!doctype html><p id="status">waiting</p><script>
+var start = Date.now();
+while (Date.now() - start < 5500) {}
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (d && d.uni === 1 && d.event === "ready") {
+    document.getElementById("status").textContent = "SLOW_OK";
+  }
+});
+</script>`;
 type FakeNote = { id: string; path: string; extension: string; content: string; tags: string[]; metadata: Record<string, unknown>; createdAt: string; updatedAt: string };
 const fakeNotes = (): FakeNote[] => [
   { id: "A-host", path: "Parachute/Applets/Host", extension: "html", content: HOST_HTML, tags: ["applet"],
@@ -141,7 +151,17 @@ const fakeNotes = (): FakeNote[] => [
   { id: "A-escape", path: "Parachute/Applets/Escape", extension: "html", content: ESCAPE_HTML, tags: ["applet"],
     metadata: { applet: { contract: 2, id: "escape", name: "Escape", access: [] } },
     createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+  { id: "A-slow", path: "Parachute/Applets/Slow", extension: "html", content: SLOW_HTML, tags: ["applet"],
+    metadata: { applet: { contract: 2, id: "slow", name: "Slow", access: [] } },
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
 ];
+/** Navigate within the same window so the in-memory proxy verdict stays alive. */
+async function spaNavigate(page: Page, path: string) {
+  await page.evaluate((p) => {
+    history.pushState({}, "", p);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+}
 /** Serve the fake vault in-process through Playwright routing (zero external network traffic). */
 async function mountFakeHub(page: Page, notes = fakeNotes()) {
   await page.context().route("https://hub.invalid/**", async (route) => {
@@ -190,6 +210,7 @@ test("each stage runs as srcdoc and through the proxy, and passes as it does wit
   expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(5);
   expect(proxy.seen.filter((s) => s === "GET /sandbox.js").length).toBe(5);
   expect(r.kept?.mode).toMatch(PASS);
+  expect(r.kept?.proxy).toBeUndefined();
 
   // the same build and browser without the proxy: srcdoc alone, and the same result
   const other = await browser.newPage();
@@ -257,10 +278,11 @@ test("an applet and an embed load through the proxy once it passes, and a proxie
   await mountFakeHub(page, [...fakeNotes(), darkThemeNote]);
   const r = await run(page);
   expect(r.kept?.mode).toMatch(PASS);
-  expect(r.kept?.proxy).toBe(r.kept?.mode);
+  expect(r.kept?.proxy).toBeUndefined();
 
   const src = `${proxy.origin}/sandbox.html?shell=${encodeURIComponent(shell.origin)}`;
-  await page.goto(`${shell.origin}${appletPath("A-host")}`);
+  const loadsBefore = proxy.seen.filter((s) => s === "GET /sandbox.html").length;
+  await spaNavigate(page, appletPath("A-host"));
   await allowCard(page);
 
   const hostFrame = page.locator('iframe.applet-frame[title="Host"]');
@@ -314,10 +336,22 @@ test("an applet and an embed load through the proxy once it passes, and a proxie
   expect(sample).not.toEqual([18, 18, 18]);
   expect(sample).not.toEqual([255, 255, 255]);
 
-  await page.goto(`${shell.origin}${appletPath("A-escape")}`);
+  // A slow applet whose inline script blocks > 5 s does not trip the proxy handshake timeout (px:ack ran first).
+  await spaNavigate(page, appletPath("A-slow"));
+  await allowCard(page);
+  const slowFrame = page.locator('iframe.applet-frame[title="Slow"]');
+  await expect(slowFrame).toBeVisible({ timeout: 15_000 });
+  await expect(slowFrame).toHaveAttribute("src", src);
+  await expect(page.frameLocator('iframe.applet-frame[title="Slow"]').frameLocator("#inner").getByText("SLOW_OK")).toBeVisible({ timeout: 15_000 });
+  await expect(slowFrame).toHaveAttribute("src", src);
+  expect(await slowFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(false);
+
+  await spaNavigate(page, appletPath("A-escape"));
   await allowCard(page);
   await expect(page.getByText("This applet tried to leave its sealed frame and was stopped.")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('iframe.applet-frame[title="Escape"]')).toHaveCount(0);
+  // Host, Stats, Slow, and Escape each loaded sandbox.html once.
+  expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore + 4);
 });
 
 test("when the proxy self-test fails, an applet and an embed still run by falling back to srcdoc", async ({ page }) => {
@@ -326,9 +360,10 @@ test("when the proxy self-test fails, an applet and an embed still run by fallin
   await mountFakeHub(page);
   const r = await run(page);
   expect(r.kept?.mode).toMatch(PASS);
-  expect(r.kept?.proxy).toBe("failed");
+  expect(r.kept?.proxy).toBeUndefined();
+  const loadsBefore = proxy.seen.filter((s) => s === "GET /sandbox.html").length;
 
-  await page.goto(`${shell.origin}${appletPath("A-host")}`);
+  await spaNavigate(page, appletPath("A-host"));
   await allowCard(page);
 
   const hostFrame = page.locator('iframe.applet-frame[title="Host"]');
@@ -347,4 +382,5 @@ test("when the proxy self-test fails, an applet and an embed still run by fallin
   expect(await embedFrame.evaluate((el) => el.getAttribute("src"))).toBeNull();
   expect(await embedFrame.evaluate((el) => el.hasAttribute("srcdoc"))).toBe(true);
   await expect(page.frameLocator('iframe.embed-frame[title="Stats"]').getByText("EMBED_OK")).toBeVisible({ timeout: 15_000 });
+  expect(proxy.seen.filter((s) => s === "GET /sandbox.html").length).toBe(loadsBefore);
 });

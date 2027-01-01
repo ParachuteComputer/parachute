@@ -106,5 +106,8 @@ export function sandboxJsFindings(js: string): string[] {
   if (!/e\.source\s*===\s*next\.contentWindow/.test(code)) out.push("missing inner contentWindow source check");
   if (!/e\.origin\s*===\s*["']null["']/.test(code)) out.push("missing opaque parent origin rejection");
   if (!/if\s*\(\s*bound\s*\)\s*return;/.test(code)) out.push("missing single-document bind guard");
+  const ackAt = code.indexOf('px: "ack"');
+  const srcdocAt = code.indexOf("next.srcdoc = srcdoc");
+  if (ackAt === -1 || srcdocAt === -1 || ackAt > srcdocAt) out.push("missing px:ack before srcdoc assignment");
   return out;
 }

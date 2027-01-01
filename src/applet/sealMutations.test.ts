@@ -144,5 +144,6 @@ describe("each guard goes red on its mutation", () => {
     expect(sandboxJsFindings(`${SANDBOX_JS}\ndocument.body.innerHTML = "";`)).toContain("HTML sink in sandbox.js");
     expect(sandboxJsFindings(SANDBOX_JS.replace('e.origin === "null"', "false"))).toContain("missing opaque parent origin rejection");
     expect(sandboxJsFindings(SANDBOX_JS.replace("if (bound) return;", ""))).toContain("missing single-document bind guard");
+    expect(sandboxJsFindings(SANDBOX_JS.replace('postToShell(withToken({ px: "ack" }, frameToken));', ""))).toContain("missing px:ack before srcdoc assignment");
   });
 });

@@ -59,6 +59,8 @@
     var prev = inner;
     var next = prev.cloneNode(false);
     var frameToken = typeof token === "string" ? token : null;
+    // Acknowledge receipt before assigning srcdoc so slow applet startup cannot trip the shell's handshake timeout.
+    postToShell(withToken({ px: "ack" }, frameToken));
     next.addEventListener("load", function () {
       if (next !== activeFrame) return;
       postToShell(withToken({ px: "load" }, frameToken));

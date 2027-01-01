@@ -411,8 +411,8 @@ function EmbedIframe({ html, name, router, grant, ready, height, props, onPageSt
   const { via, fallback } = useHostProxyOrigin();
   const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent);
   const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false, fonts: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { frame, stopped, onLoad, srcDoc: live, src, answered } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, tokens, via: via ?? null, onSession: (s) => { session.current = s; } });
-  useProxyHandshakeTimeout(via, answered, stopped, fallback);
+  const { frame, stopped, onLoad, srcDoc: live, src, acked, sessionToken } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: via !== undefined, tokens, via: via ?? null, onSession: (s) => { session.current = s; } });
+  useProxyHandshakeTimeout(via, sessionToken, acked, stopped, fallback);
   const session = useRef<{ sendEvent(e: string, d: unknown): void } | null>(null);
   const ref = useCallback((el: HTMLIFrameElement | null) => { frame.current = el; frameEl.current = el; }, [frame, frameEl]);
   const first = useRef(true);
