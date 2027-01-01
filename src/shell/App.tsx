@@ -398,6 +398,49 @@ function DeletionNotice() {
   );
 }
 
+/** Dismissible startup notice for corrupt `service-tokens.json` backups (or symlink/non-regular-file refusal). */
+function TokensProblemNotice() {
+  const [notice, setNotice] = useState<{ text: string; backup: boolean } | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!inShell()) return;
+    let on = true;
+    void import("../services/native").then(async ({ isTokensBackupNotice, isTokensNoticeDismissed, nativeNow }) => {
+      const msg = await (await nativeNow())?.tokensProblem?.().catch(() => null);
+      if (on && msg && !isTokensNoticeDismissed(msg)) setNotice({ text: msg, backup: isTokensBackupNotice(msg) });
+    });
+    return () => { on = false; };
+  }, []);
+  if (!notice) return null;
+  return (
+    <div className="sheet-scrim sheet-over-frames" role="presentation">
+      <section className="sheet" role="alertdialog" aria-modal="true" aria-label="Service sign-in notice">
+        <p className="error">{notice.text}</p>
+        {err && <p className="error">{err}</p>}
+        <div className="grant-actions">
+          <button type="button" className="quiet-button" onClick={() => { void import("../services/native").then(({ dismissTokensNotice }) => { dismissTokensNotice(notice.text); setNotice(null); }); }}>Dismiss</button>
+          {notice.backup && (
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => {
+              setBusy(true);
+              setErr("");
+              void import("../services/native").then(async ({ clearDismissedTokensNotice, nativeNow }) => {
+                const n = await nativeNow();
+                if (!n?.tokensClearBackups) throw new Error("The backup couldn't be deleted here.");
+                await n.tokensClearBackups();
+                clearDismissedTokensNotice();
+                setNotice(null);
+              }).catch((e: unknown) => {
+                setErr(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "The backup couldn't be deleted.");
+              }).finally(() => setBusy(false));
+            }}>Delete backup</button>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function AppRoutes() {
   return (
     <>
@@ -412,6 +455,7 @@ export function AppRoutes() {
       <WriteAsk />
       <Security />
       <PinHost />
+      <TokensProblemNotice />
       <DeletionNotice />
     </>
   );

@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { VaultClient } from "@openparachute/surface-client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PART_NAMES } from "../../../src/applet/kits/modules";
-import { hubOf, surfaceOptions } from "./LinkParachute";
+import { hubOf, safeApproveUrl, surfaceOptions } from "./LinkParachute";
 import * as parachute from "./parachute";
-import { linkClient, setWebViewer, theme, vault, vaults } from "./web";
+import { app, linkClient, setWebViewer, theme, vault, vaults } from "./web";
 import { closeMediaViewer } from "../../../src/shell/mediaViewerState";
 
 type Seen = { url: URL; method: string; body: unknown };
@@ -47,7 +47,41 @@ describe("the website's parachute", () => {
     expect(o.redirectUri).toBe("https://reading.example/oauth/callback");
     expect(o.vaultName).toBe("home");
     expect(hubOf(" hub.example/ ")).toBe("https://hub.example");
+    expect(hubOf("hub.example:8443/")).toBe("https://hub.example:8443");
     expect(hubOf("http://127.0.0.1:1940")).toBe("http://127.0.0.1:1940");
+    expect(hubOf("http://localhost:1940/")).toBe("http://localhost:1940");
+    expect(hubOf("http://[::1]:1940")).toBe("http://[::1]:1940");
+    for (const bad of ["http://hub.example", "http://box.tail1234.ts.net", "javascript:alert(1)", "javascript:1", "ftp://hub.example", "https://u:p@hub.example", ""]) {
+      expect(hubOf(bad), bad).toBe("");
+    }
+  });
+
+  it("opens only http(s) and mailto links from app.openLink and validates PendingApprovalError approveUrl against the hub", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    onTestFinished(() => open.mockRestore());
+    expect(await app.openLink("https://example.org/docs")).toBe(true);
+    expect(await app.openLink("http://127.0.0.1:8080/a")).toBe(true);
+    expect(await app.openLink("mailto:hi@example.org")).toBe(true);
+    expect(open).toHaveBeenNthCalledWith(1, "https://example.org/docs", "_blank", "noopener,noreferrer");
+    expect(open).toHaveBeenNthCalledWith(2, "http://127.0.0.1:8080/a", "_blank", "noopener,noreferrer");
+    expect(open).toHaveBeenNthCalledWith(3, "mailto:hi@example.org", "_blank", "noopener,noreferrer");
+    for (const bad of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///etc/passwd", "blob:https://example.org/1", "mailto:", "/relative", "https://example.org/\n"]) {
+      expect(await app.openLink(bad), bad).toBe(false);
+    }
+    expect(open).toHaveBeenCalledTimes(3);
+
+    expect(safeApproveUrl("https://hub.example/admin/approve/c1", "https://hub.example")).toBe("https://hub.example/admin/approve/c1");
+    expect(safeApproveUrl("http://127.0.0.1:1940/admin/approve/c1", "http://127.0.0.1:1940")).toBe("http://127.0.0.1:1940/admin/approve/c1");
+    for (const bad of [
+      "https://evil.example/approve",
+      "http://hub.example/admin/approve/c1",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+      "https://u:p@hub.example/admin/approve/c1",
+    ]) {
+      expect(safeApproveUrl(bad, "https://hub.example"), bad).toBeNull();
+    }
+    expect(safeApproveUrl("https://hub.example/admin/approve/c1", undefined)).toBeNull();
   });
 
   it("speaks record words to the applet and note words to the hub, link ends too", async () => {

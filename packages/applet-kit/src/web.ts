@@ -17,6 +17,7 @@ import {
   fileKind,
   imageDimensions,
   isSafeTextBytes,
+  linkOk,
   listedPicture,
   mediaType,
   normalizeAttachments,
@@ -581,9 +582,16 @@ export const theme = {
   on: (cb: (t: Record<string, string>) => void) => { themeCbs.add(cb); return () => { themeCbs.delete(cb); }; },
 };
 
-// a link out opens in a new tab; a note link has no app to open in here, so it reads as nothing to follow
+// a link out opens in a new tab (http, https or mailto only); a note link has no app to open in here, so it reads as nothing to follow
 export const app = {
-  openLink: async (url: string) => { window.open(url, "_blank", "noopener"); return true; },
+  openLink: async (url: string) => {
+    if (!linkOk(url)) return false;
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:" && parsed.protocol !== "mailto:") return false;
+    if (parsed.protocol === "mailto:" && !parsed.pathname && !parsed.search) return false;
+    window.open(parsed.href, "_blank", "noopener,noreferrer");
+    return true;
+  },
   follow: async () => false,
   links: async (ls: string[]) => ls.map(() => null),
   address: async () => null,

@@ -137,12 +137,12 @@ pub(crate) fn synced_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn random_word() -> String {
+pub(crate) fn random_word() -> String {
     hex(&nostr::secp256k1::rand::random::<[u8; 8]>())
 }
 /// This run's own word, in each temporary file's name: a write still going on in another thread is told by it from one
 /// left behind.
-fn run_word() -> &'static str {
+pub(crate) fn run_word() -> &'static str {
     static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     RUN.get_or_init(random_word)
 }
@@ -162,7 +162,7 @@ fn remove_whole(path: &Path) -> std::io::Result<()> {
 
 /// A new file `<name>.<word>.tmp` beside `path`. Its name can't be guessed, and one that is taken (a link too) is never
 /// opened: another word is tried.
-fn temp_beside(path: &Path, mut word: impl FnMut() -> String) -> std::io::Result<(PathBuf, std::fs::File)> {
+pub(crate) fn temp_beside(path: &Path, mut word: impl FnMut() -> String) -> std::io::Result<(PathBuf, std::fs::File)> {
     let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_string_lossy();
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);

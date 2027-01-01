@@ -43,9 +43,23 @@ group("describe", () => {
     const p = await describe("https://hub.example", answering(200, { issuer: "https://hub.example", account_mcp_endpoint: "https://evil.example/account/mcp", vault_url_template: "https://evil.example/{name}" }));
     expect(p.accountMcp).toBe("https://hub.example/account/mcp");
     expect(p.vaultTemplate).toBe("https://hub.example/vault/{name}");
-    // only Cloud may use its own domain
+    // only Cloud may use its own pinned vault host
     const q = await describe("https://hub.example", answering(200, { issuer: "https://hub.example", vault_url_template: "https://my.parachute.computer/vault/{name}" }));
     expect(q.vaultTemplate).toBe("https://hub.example/vault/{name}");
+  });
+  it("pins Cloud's bearer to the exact my.parachute.computer origin unless listed in bound_origins", async () => {
+    for (const bad of [
+      "https://evil.parachute.computer",
+      "https://sub.my.parachute.computer",
+      "https://my.parachute.computer:8443",
+      "http://my.parachute.computer",
+    ]) {
+      const p = await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", account_mcp_endpoint: `${bad}/account/mcp`, vault_url_template: `${bad}/vault/{name}` }));
+      expect(p.accountMcp, bad).toBe(`${CLOUD}/account/mcp`);
+      expect(p.vaultTemplate, bad).toBe(`${CLOUD}/vault/{name}`);
+    }
+    const ok = await describe(CLOUD, answering(200, { issuer: CLOUD, door: "cloud", bound_origins: [CLOUD, "https://alt.parachute.computer"], vault_url_template: "https://alt.parachute.computer/vault/{name}" }));
+    expect(ok.vaultTemplate).toBe("https://alt.parachute.computer/vault/{name}");
   });
   it("refuses a hub that names another issuer, and keeps an address that isn't https on the hub itself", async () => {
     await expect(describe("https://a.example", answering(200, { issuer: "https://b.example" }))).rejects.toThrow(/calls itself/);
@@ -81,7 +95,7 @@ group("describe", () => {
       const seen: { url: string; redirect?: RequestRedirect }[] = [];
       // the public name's copy says "cloud": only the issuer's own word is taken
       const p = await describe(PUBLIC, twoNames(desc({ door: "cloud" }), desc(), seen));
-      expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
+      expect(p).toEqual({ hub: ISSUER, issuer: ISSUER, publicOrigin: PUBLIC, boundOrigins: [ISSUER, PUBLIC], accountMcp: `${ISSUER}/account/mcp`, vaultTemplate: `${ISSUER}/vault/{name}`, door: "personal", accountMcpListed: true });
       // both are asked straight, never through a redirect
       expect(seen).toEqual([{ url: `${PUBLIC}/.well-known/parachute-account`, redirect: "manual" }, { url: `${ISSUER}/.well-known/parachute-account`, redirect: "manual" }]);
     });
@@ -217,6 +231,13 @@ group("describe", () => {
           expect((await ending).vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
           expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
         }
+        // a persisted vaultTemplate with {name} in the host is replaced and boundOrigins is dropped on issuerOnly fallback when refresh fails
+        const badTemplate = await describeAgain(
+          { hub: "https://x.example", issuer: "https://x.example", boundOrigins: ["https://x.example", "https://vaults.x.example"], accountMcp: "https://x.example/account/mcp", vaultTemplate: "https://{name}.example/vault" },
+          (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch,
+        );
+        expect(badTemplate.vaultTemplate).toBe("https://x.example/vault/{name}");
+        expect(badTemplate.boundOrigins).toBeUndefined();
       } finally { localStorage.clear(); }
     });
     it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {

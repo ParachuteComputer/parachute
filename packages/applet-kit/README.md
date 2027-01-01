@@ -20,7 +20,7 @@ its person takes it back there.
 - `src/vite.ts`: `parachuteApplet()`, the Vite plugin for a site of your own.
 
 What doesn't cross to a website: `vaults`, `services`, `storage`, `voice` and `signal` read as `undefined`, so an
-applet can fall back (`typeof vaults === "undefined"`). `app` opens a web link in a new tab and nothing else.
+applet can fall back (`typeof vaults === "undefined"`). `app` opens a web or `mailto:` link in a new tab and nothing else.
 `component:` imports are the app's. A website reaches only the one vault it was approved for; within it, the hub's scope decides, not a folder.
 
 Hosting: the built `dist-web/<id>/` is static files, served at the root of its own origin (one applet a site). The hub

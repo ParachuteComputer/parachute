@@ -80,7 +80,7 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
   if (running) return running;
   const p = (async (): Promise<Shape | null> => {
     try {
-      const r = await f(`${vaultApi}/vault`, { headers: auth ? { authorization: auth } : {} });
+      const r = await f(`${vaultApi}/vault`, { redirect: "error", headers: auth ? { authorization: auth } : {} });
       // no such route: an engine from before it, so before 34. Never for a vault found on 34 (a proxy's or a door's
       // passing 404 is no answer there): only a lower schema_version takes a vault back
       if (r.status === 404) {

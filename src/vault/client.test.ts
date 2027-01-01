@@ -101,6 +101,29 @@ describe("refreshOnce", () => {
     expect(await refreshed).toBe("fresh");
     expect(seen).toEqual(["Bearer old", "Bearer fresh"]);
   });
+  it("disables redirects on hub fetches and refuses an off-origin tokenEndpoint on refresh", async () => {
+    const calls: { url: string; redirect: RequestRedirect | undefined }[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(u), redirect: init?.redirect });
+      return Response.json([]);
+    }) as typeof fetch;
+    try {
+      const ok = saveVault({ issuer: "https://hub.example", vault: "safe", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "tok", scope: "", addedAt: "" });
+      await hubFetchFor(ok)("https://hub.example/vault/safe/api/notes", { headers: { Authorization: "Bearer tok" } });
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((c) => c.redirect === "error")).toBe(true);
+      expect(calls.some((c) => /\/vault\/safe\/api\/(notes|records)$/.test(c.url))).toBe(true);
+    } finally {
+      globalThis.fetch = real;
+    }
+
+    let called = 0;
+    const tampered = saveVault({ issuer: "https://hub.example", vault: "tampered", tokenEndpoint: "https://evil.example/oauth/token", clientId: "c", accessToken: "tok", refreshToken: "r1", scope: "", addedAt: "" });
+    const spy = (async () => { called++; return Response.json({ access_token: "x" }); }) as unknown as typeof fetch;
+    expect(await refreshOnce(tampered.key, spy)).toBeNull();
+    expect(called).toBe(0);
+  });
 });
 
 describe("a client held past a change of its vault's address", () => {

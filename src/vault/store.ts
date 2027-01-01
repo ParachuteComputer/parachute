@@ -330,6 +330,10 @@ async function flush() {
   }
 }
 
+/** Notice from the key store when the last read encountered permanently unreadable or corrupt sign-in data. */
+let keyStoreProblem: string | null = null;
+export const vaultTokensProblem = (): string | null => keyStoreProblem;
+
 /** Are there sign-ins that must be read from or reconciled with the key store before the app starts? */
 export const tokensToRead = () => onDevice() && listVaults().some((r) => !r.accessToken || legacy.has(slotOf(r)));
 
@@ -345,6 +349,13 @@ export async function openTokens(): Promise<void> {
     if (mustRead) throw e;
     console.warn("couldn't check the key store before moving older sign-ins", e);
     return;
+  }
+  const problem = await native<string | null>("vault_tokens_problem").catch(() => null);
+  if (typeof problem === "string" && problem.trim()) {
+    keyStoreProblem = problem;
+    console.warn("vault sign-ins couldn't be read from the key store", problem);
+  } else {
+    keyStoreProblem = null;
   }
   const toPut: Array<{ slot: string; tokens: Tokens }> = [];
   let changed = false;
@@ -408,6 +419,7 @@ export async function ensureTokensKept(action = "leave this page"): Promise<void
 export function _restartTokensForTest() {
   held.clear(); legacy.clear(); unsaved.clear(); leaving.clear(); maybeInKeyStore.clear();
   inFlightLate.clear(); pendingDrops.clear(); pendingRevokes.clear();
+  keyStoreProblem = null;
   writing = Promise.resolve(); cache = null;
 }
 

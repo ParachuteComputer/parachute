@@ -11,7 +11,7 @@ let went: string[];
 beforeEach(() => {
   went = [];
   // the app's own origin, as the shell serves it; where it went is written down instead of loaded
-  Object.defineProperty(window, "location", { configurable: true, value: { href: "http://localhost:1420/add", origin: "http://localhost:1420",
+  Object.defineProperty(window, "location", { configurable: true, value: { href: "http://localhost:1420/add", protocol: "http:", host: "localhost:1420", origin: "http://localhost:1420",
     assign: (u: string) => went.push(`assign ${u}`), replace: (u: string) => went.push(`replace ${u}`) } });
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
 });
@@ -61,14 +61,31 @@ describe("goTo", () => {
     expect(went).toEqual(["assign https://hub.example/a"]);
   });
 
-  it("loads it here on a phone (no hub window), and when the shell refuses it, even an address that needs this page's to be whole", async () => {
+  it("loads https on a phone (no hub window), refuses plain remote http and protocol-relative http, and refuses to fall back to the main window when hub_window_open fails", async () => {
     invoke.mockResolvedValue(false);
     await goTo("https://hub.example/a");
-    invoke.mockRejectedValue("That isn't a hub's page.");
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    await goTo("//hub.example/b");
-    expect(invoke).toHaveBeenLastCalledWith("hub_window_open", { url: "http://hub.example/b" });
-    expect(went).toEqual(["assign https://hub.example/a", "assign //hub.example/b"]);
+    expect(went).toEqual(["assign https://hub.example/a"]);
+
+    invoke.mockClear();
+    went.length = 0;
+    await expect(goTo("http://hub.example/a")).rejects.toThrow(/https:\/\//);
+    await expect(goTo("//hub.example/b")).rejects.toThrow(/https:\/\//);
+    await expect(goTo("javascript:alert(1)")).rejects.toThrow(/Parachute's page/);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(went).toEqual([]);
+
+    // Loopback plain http is allowed for dev/test hubs.
+    invoke.mockResolvedValue(true);
+    await goTo("http://127.0.0.1:8080/a");
+    await goTo("http://localhost:8080/b");
+    expect(invoke).toHaveBeenNthCalledWith(1, "hub_window_open", { url: "http://127.0.0.1:8080/a" });
+    expect(invoke).toHaveBeenNthCalledWith(2, "hub_window_open", { url: "http://localhost:8080/b" });
+
+    // On desktop, a rejected hub_window_open must NOT load the external page in the main webview.
+    went.length = 0;
+    invoke.mockRejectedValueOnce(new Error("window failed"));
+    await expect(goTo("https://hub.example/b")).rejects.toThrow("window failed");
+    expect(went).toEqual([]);
   });
 
   it("never asks for the hub window for the app's own pages, or off the shell", async () => {

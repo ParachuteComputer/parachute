@@ -309,11 +309,16 @@ device's secret then. A device whose secret is gone (a restore onto another phon
 opens a token only to add the header to a request it is sending for that applet to that origin. A second applet
 declaring the same server asks for its own token. Signing out of a vault removes its applets' tokens either way (the
 slot is the same). A device-sealed token belongs to this device and vault, not to the key: removing or replacing the
-key leaves it working; signing out of the vault is what removes it.
+key leaves it working; signing out of the vault is what removes it. If `service-tokens.json` was corrupt and recovered
+into a `*.corrupt-*` backup, that backup remains on disk (and keeps surfacing via `svc_tokens_problem`) across partial
+sign-outs until deleted from the notice or when the last vault on the device is signed out.
 
 **Signing in with OAuth (`oauth2` services).** One path for every server, no vendor code (`src-tauri/src/oauth2.rs`):
 the server's metadata (RFC 8414, or OpenID discovery), a client registered for this sign-in (RFC 7591), PKCE S256, a
-pushed request when the server wants one, DPoP when it offers ES256. The applet starts nothing and names no client: its
+pushed request when the server wants one, DPoP when it offers ES256 (a `Bearer` answer from a server that advertised
+ES256, or a `Bearer` downgrade on renewal of a DPoP-bound sign-in with a replacement refresh token, is refused and
+revoked; when a renewal downgrade carries no replacement refresh token, the refused Bearer token is discarded locally
+and logged without revoking anything, so RFC 7009 cascading revocation cannot end the existing DPoP sign-in; a pre-upgrade `Bearer` sign-in keeps renewing until the server sends DPoP). The applet starts nothing and names no client: its
 request finds no sign-in (`needs_sign_in`), and the shell offers **Sign in** beside it. The press opens the server's own
 page in the system browser; the return link goes to Rust, and the applet starts again.
 

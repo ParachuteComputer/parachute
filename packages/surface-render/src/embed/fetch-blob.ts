@@ -74,6 +74,7 @@ export function vaultClientFetchBlob(
       }
       const token = getToken?.();
       const res = await fetchImpl(target, {
+        redirect: "error",
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);

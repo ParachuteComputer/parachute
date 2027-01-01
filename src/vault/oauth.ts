@@ -14,8 +14,8 @@ import {
   PendingApprovalError, deriveCodeChallenge, discoverAuthServer, generateCodeVerifier, generateState, registerClient,
   type TokenResponse,
 } from "@openparachute/surface-client";
-import { isLoopback } from "./address";
-import { canList, levelIn, LIST_SCOPE, scopeFor, type Level, type Parachute } from "./parachute";
+import { exactOrigin, isLoopback } from "./address";
+import { canList, fixedHost, levelIn, LIST_SCOPE, mayHold, scopeFor, type Level, type Parachute } from "./parachute";
 import { servedBy } from "./hosted";
 import { registerVaultForgetter } from "./forget";
 import { runsCloudWorkers } from "./store";
@@ -45,10 +45,13 @@ export function cloudOwnName(ua: string = deviceAgent()): string {
   const on = deviceKind(ua);
   return `${CLIENT_NAME}${browser ? ` in ${browser}` : ""}${on ? ` on ${on}` : ""}`;
 }
-const PENDING_KEY = "parachute.oauth.pending.v1";
+const PENDING_PREFIX = "parachute.oauth.pending.";
+const PENDING_LEGACY_KEY = "parachute.oauth.pending.v1";
 const CLIENTS_KEY = "parachute.oauth.clients.v1";
 /** A flow older than this is stale: its code verifier is dropped. */
 const PENDING_TTL_MS = 30 * 60_000;
+const MAX_STATE_LEN = 256;
+const FUTURE_SKEW_MS = 5 * 60_000;
 
 export { PendingApprovalError };
 import { limitedFetch } from "./limited";
@@ -108,6 +111,8 @@ export type Pending = {
   iss?: true;
   /** signed in under the hub's reserved id for the app (its `app_client_id`), not a registration of the app's own */
   reserved?: true;
+  /** a later sign-in using the same issuer and clientId succeeded while this flow was still waiting */
+  clientOk?: true;
 };
 
 /** Hubs that refused the app their reserved id at the token address: they get a registration again, as before (kept
@@ -147,6 +152,213 @@ export const onOrigin = (raw: unknown, origin: string): raw is string => {
 function readJson<T>(key: string): T | null {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") as T | null; } catch { return null; }
 }
+// Pending OAuth state/PKCE verifier live in sessionStorage in the native shell (one webview, not persisted on disk
+// across restarts), and in localStorage in a browser so emailed sign-in links (Parachute Cloud) opened in another tab
+// can complete /oauth/callback. Each flow is keyed by its own state (`parachute.oauth.pending.<state>`) so concurrent
+// flows never overwrite or cancel each other; expired or corrupt records are swept and strictly validated on read.
+const pendingStore = (): Storage | null =>
+  inShell()
+    ? (typeof sessionStorage === "undefined" ? null : sessionStorage)
+    : (typeof localStorage === "undefined" ? null : localStorage);
+const pendingKey = (state: string) => `${PENDING_PREFIX}${state}`;
+const isValidState = (state: unknown): state is string => typeof state === "string" && state.length > 0 && state.length <= MAX_STATE_LEN;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isOptStr = (v: unknown) => v === undefined || typeof v === "string";
+const isOptBool = (v: unknown) => v === undefined || typeof v === "boolean";
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+const isSafeHttp = (raw: unknown): raw is string => {
+  if (!isHttp(raw)) return false;
+  const u = new URL(raw);
+  return !u.username && !u.password && (u.protocol === "https:" || isLoopback(u.hostname));
+};
+const isMove = (v: unknown): v is NonNullable<Pending["move"]> =>
+  isRecord(v) && typeof v.from === "string" && typeof v.folder === "string";
+const isMarks = (v: unknown): v is NonNullable<Pending["marks"]> =>
+  isRecord(v) && isStringArray(v.listed) && (v.whose === "mine" || v.whose === "theirs") && (v.mine === null || isStringArray(v.mine));
+const isMake = (v: unknown): v is NonNullable<Pending["make"]> =>
+  isRecord(v) && typeof v.name === "string" && v.name.length > 0 && isOptStr(v.line) && isOptBool(v.share) && (v.move === undefined || isMove(v.move));
+const isAllow = (v: unknown): v is AllowAfter =>
+  isRecord(v)
+  && typeof v.subject === "string" && typeof v.scope === "string" && typeof v.html === "string"
+  && (v.mode === "sealed" || v.mode === "approved-code")
+  && (v.asked === undefined || (isRecord(v.asked) && isStringArray(v.asked.face) && isStringArray(v.asked.others)))
+  && (v.home === undefined || (isRecord(v.home) && typeof v.home.vault === "string" && typeof v.home.noteId === "string"))
+  && (v.source === undefined || (isRecord(v.source) && typeof v.source.code === "string" && typeof v.source.src === "string" && v.source.from === "card"));
+const WHYS = new Set<string>(["signin", "open", "allow", "write", "narrow", "manage"]);
+const isExpired = (p: Pending, now = Date.now()) => !Number.isFinite(p.startedAt) || now - p.startedAt > PENDING_TTL_MS || p.startedAt > now + FUTURE_SKEW_MS;
+
+function pendingKeys(store: Storage): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i);
+    if (k && k.startsWith(PENDING_PREFIX)) keys.push(k);
+  }
+  return keys;
+}
+
+function clearShellLegacyPending() {
+  if (!inShell() || typeof localStorage === "undefined") return;
+  try {
+    for (const k of pendingKeys(localStorage)) localStorage.removeItem(k);
+  } catch { /* storage off */ }
+}
+
+/** Validate a persisted pending OAuth record against one schema. Anything invalid or inconsistent is discarded. */
+function isPending(v: unknown, expectedState?: string): v is Pending {
+  if (!isRecord(v)) return false;
+  if (!isValidState(v.state) || (expectedState !== undefined && v.state !== expectedState)) return false;
+  if (typeof v.codeVerifier !== "string" || !v.codeVerifier) return false;
+  if (typeof v.startedAt !== "number" || !Number.isFinite(v.startedAt) || v.startedAt < 0) return false;
+  if (v.step !== "list" && v.step !== "open" && v.step !== "manage") return false;
+  if ((v.step === "open" || v.step === "manage") && (typeof v.vault !== "string" || !v.vault)) return false;
+  if (!isOptStr(v.vault)) return false;
+  if (typeof v.why !== "string" || !WHYS.has(v.why)) return false;
+  if (v.how !== "key" && v.how !== "page") return false;
+  if (typeof v.clientId !== "string" || !v.clientId) return false;
+  if (!isHttp(v.redirectUri)) return false;
+  const issuer = exactOrigin(v.issuer);
+  if (!issuer || !onOrigin(v.tokenEndpoint, issuer)) return false;
+  if (v.revocationEndpoint !== undefined && !onOrigin(v.revocationEndpoint, issuer)) return false;
+  const p = v.parachute;
+  if (!isRecord(p)) return false;
+  if (exactOrigin(p.issuer) !== issuer || exactOrigin(p.hub) !== issuer) return false;
+  if (!isSafeHttp(p.accountMcp)) return false;
+  const pub = p.publicOrigin === undefined ? undefined : exactOrigin(p.publicOrigin);
+  if (p.publicOrigin !== undefined && pub === null) return false;
+  if (p.boundOrigins !== undefined && (!Array.isArray(p.boundOrigins) || p.boundOrigins.length > 20 || !p.boundOrigins.every((o) => typeof o === "string" && exactOrigin(o) === o))) return false;
+  const listed = [...(pub ? [pub] : []), ...((p.boundOrigins as string[] | undefined) ?? [])];
+  const vtSample = typeof p.vaultTemplate === "string" ? p.vaultTemplate.replace("{name}", "x") : "";
+  if (typeof p.vaultTemplate !== "string" || !fixedHost(p.vaultTemplate) || !isSafeHttp(vtSample)) return false;
+  if (!mayHold(vtSample, issuer, listed)) return false;
+  if (p.door !== undefined && p.door !== "cloud" && p.door !== "personal") return false;
+  if (p.undescribed !== undefined && p.undescribed !== true) return false;
+  if (p.unanswered !== undefined && p.unanswered !== true) return false;
+  if (!isOptStr(p.appClientId) || (p.mcp !== undefined && !isSafeHttp(p.mcp))) return false;
+  if (!isOptBool(p.accountMcpListed) || !isOptBool(p.accountMcpBrief)) return false;
+  if (!isOptStr(v.back) || !isOptStr(v.applet) || !isOptStr(v.say)) return false;
+  if (v.level !== undefined && v.level !== "read" && v.level !== "write") return false;
+  if (v.whose !== undefined && v.whose !== "mine" && v.whose !== "theirs") return false;
+  if (!isOptBool(v.home)) return false;
+  if (v.marks !== undefined && !isMarks(v.marks)) return false;
+  if (v.make !== undefined && !isMake(v.make)) return false;
+  if (v.move !== undefined && !isMove(v.move)) return false;
+  if (v.allow !== undefined && !isAllow(v.allow)) return false;
+  if (v.iss !== undefined && v.iss !== true) return false;
+  if (v.reserved !== undefined && v.reserved !== true) return false;
+  if (v.clientOk !== undefined && v.clientOk !== true) return false;
+  return true;
+}
+
+function parsePending(raw: string | null, expectedState?: string): Pending | null {
+  if (!raw) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return isPending(v, expectedState) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function sweepPending(now = Date.now()) {
+  clearShellLegacyPending();
+  const store = pendingStore();
+  if (!store) return;
+  try {
+    for (const k of pendingKeys(store)) {
+      if (k === PENDING_LEGACY_KEY) {
+        store.removeItem(k);
+        continue;
+      }
+      const keyState = k.slice(PENDING_PREFIX.length);
+      const p = parsePending(store.getItem(k), keyState);
+      if (!p || isExpired(p, now)) store.removeItem(k);
+    }
+  } catch { /* storage off */ }
+}
+
+/** Check (before sweeping expired flows) whether a prior unproven fresh sign-in to `issuer` with `cachedClientId`
+ *  stopped at its first step, even if older than PENDING_TTL_MS, so a dead cached registration is dropped on retry. */
+function hasStaleFirstStep(issuer: string, cachedClientId: string): boolean {
+  const store = pendingStore();
+  if (!store) return false;
+  try {
+    for (const k of pendingKeys(store)) {
+      const keyState = k === PENDING_LEGACY_KEY ? undefined : k.slice(PENDING_PREFIX.length);
+      const p = parsePending(store.getItem(k), keyState);
+      if (p && !p.clientOk && !p.reserved && p.issuer === issuer && p.clientId === cachedClientId && (p.step === "list" || (p.step === "open" && p.why === "signin" && p.how === "key"))) {
+        return true;
+      }
+    }
+  } catch { /* storage off */ }
+  return false;
+}
+
+/** Mark waiting flows for the same `issuer` and `clientId` as having a confirmed registration once a sign-in
+ *  succeeds (and drop already-expired ones for that same registration), leaving live concurrent flows completable. */
+function markClientConfirmed(issuer: string, clientId: string, now = Date.now()) {
+  const store = pendingStore();
+  if (!store) return;
+  try {
+    for (const k of pendingKeys(store)) {
+      if (k === PENDING_LEGACY_KEY) continue;
+      const p = parsePending(store.getItem(k), k.slice(PENDING_PREFIX.length));
+      if (!p || p.issuer !== issuer || p.clientId !== clientId) continue;
+      if (isExpired(p, now)) store.removeItem(k);
+      else if (!p.clientOk) store.setItem(k, JSON.stringify({ ...p, clientOk: true }));
+    }
+  } catch { /* storage off */ }
+}
+
+clearShellLegacyPending();
+
+function readPendingByState(state: string | null, now = Date.now()): Pending | null {
+  clearShellLegacyPending();
+  if (!isValidState(state)) return null;
+  const store = pendingStore();
+  if (!store) return null;
+  const key = pendingKey(state);
+  try {
+    const raw = store.getItem(key);
+    if (!raw) return null;
+    const p = parsePending(raw, state);
+    if (!p || isExpired(p, now)) {
+      store.removeItem(key);
+      return null;
+    }
+    return p;
+  } catch {
+    try { store.removeItem(key); } catch { /* storage off */ }
+    return null;
+  }
+}
+
+function hasOtherPending(now = Date.now()): boolean {
+  const store = pendingStore();
+  if (!store) return false;
+  try {
+    for (const k of pendingKeys(store)) {
+      if (k === PENDING_LEGACY_KEY) continue;
+      const p = parsePending(store.getItem(k), k.slice(PENDING_PREFIX.length));
+      if (p && !isExpired(p, now)) return true;
+    }
+  } catch { /* storage off */ }
+  return false;
+}
+
+function writePending(pending: Pending) {
+  sweepPending();
+  const store = pendingStore();
+  if (!store) return;
+  store.setItem(pendingKey(pending.state), JSON.stringify(pending));
+  clearShellLegacyPending();
+}
+
+function clearPending(state: string) {
+  if (!isValidState(state)) return;
+  const key = pendingKey(state);
+  try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(key); } catch { /* storage off */ }
+  try { if (typeof localStorage !== "undefined") localStorage.removeItem(key); } catch { /* storage off */ }
+}
 
 /** A registration is kept per hub and return address, and on Parachute Cloud per name too (`as`): a device that
  *  registered there as plain "Vault app" registers once more under its device's name (cloudClientName). */
@@ -176,19 +388,31 @@ export function forgetClient(issuer: string) {
 }
 
 registerVaultForgetter("oauth", (scope) => {
-  if (typeof localStorage === "undefined") return;
-  if (scope.isLastVaultOnHub) {
+  if (scope.isLastVaultOnHub && typeof localStorage !== "undefined") {
     forgetClient(scope.origin);
     forgetReservedRefused(scope.origin);
   }
-  const p = readJson<Pending>(PENDING_KEY);
-  if (p) {
-    let pOrigin = p.issuer;
-    try { pOrigin = new URL(p.issuer).origin; } catch { /* as-is */ }
-    if (pOrigin === scope.origin && (scope.isLastVaultOnHub || p.vault === scope.vaultName)) {
-      localStorage.removeItem(PENDING_KEY);
+  clearShellLegacyPending();
+  const store = pendingStore();
+  if (!store) return;
+  try {
+    for (const k of pendingKeys(store)) {
+      if (k === PENDING_LEGACY_KEY) {
+        store.removeItem(k);
+        continue;
+      }
+      const p = parsePending(store.getItem(k), k.slice(PENDING_PREFIX.length));
+      if (!p) {
+        store.removeItem(k);
+        continue;
+      }
+      let pOrigin = p.issuer;
+      try { pOrigin = new URL(p.issuer).origin; } catch { /* as-is */ }
+      if (pOrigin === scope.origin && (scope.isLastVaultOnHub || p.vault === scope.vaultName)) {
+        store.removeItem(k);
+      }
     }
-  }
+  } catch { /* storage off */ }
 });
 
 export type Begin = { parachute: Parachute; step: "list" | "open" | "manage"; vault?: string; level?: Level; why?: Why; back?: string; allow?: AllowAfter; home?: boolean; marks?: Pending["marks"]; whose?: "mine" | "theirs"; how: "key" | "page"; applet?: string;
@@ -210,12 +434,6 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   try { named = new URL(String(meta.issuer)).origin; } catch { /* not an address: refused below */ }
   if (named !== parachute.issuer) throw new Error(`That Parachute calls itself ${String(meta.issuer).slice(0, 80)}, not ${parachute.issuer}. Nothing was added.`);
   if (![meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint].every((e) => onOrigin(e, parachute.issuer))) throw new Error("That Parachute's sign-in addresses aren't on the same site. Nothing was added.");
-  // a sign-in that never came back may have died on a registration the hub no longer knows: register again (only at
-  // a new sign-in: its next steps follow at once, with the registration the hub just took)
-  const stale = readJson<Pending>(PENDING_KEY);
-  // (only one that stopped at its first step: the listing, or the consent when the key listed the vaults; past that,
-  // the hub took the registration, kept so a hub whose owner approves new registrations doesn't have to again)
-  if (b.fresh && stale && stale.issuer === parachute.issuer && (stale.step === "list" || (stale.step === "open" && stale.why === "signin" && stale.how === "key"))) forgetClient(parachute.issuer);
   // the hub's reserved id for this app (Parachute Cloud's `parachute-app`, cloud #421), for the return only the shell
   // catches: its pages name it Parachute, not an app that registered itself. Only where the hub says who sent each
   // return (RFC 9207): every hub returns to that one loopback, so a code from another hub under this public id must be
@@ -229,7 +447,15 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   const own = cloudy && !inShell() && servedBy(parachute.issuer);
   let as = cloudy ? (own ? cloudOwnName() : cloudClientName()) : undefined;
   // (a registration kept under the other name, from a Cloud that refused this one, is used as it is)
-  let clientId = reserved ? parachute.appClientId! : cachedClient(parachute.issuer, redirect, as) ?? (own ? cachedClient(parachute.issuer, redirect, cloudClientName()) : null);
+  const cached = reserved ? null : cachedClient(parachute.issuer, redirect, as) ?? (own ? cachedClient(parachute.issuer, redirect, cloudClientName()) : null);
+  // a sign-in that never came back may have died on a registration the hub no longer knows: register again (only at
+  // a new sign-in: its next steps follow at once, with the registration the hub just took). Check before sweeping
+  // expired records so retries after PENDING_TTL_MS still recover from a dead registration.
+  // (only one that stopped at its first step with the same cached clientId, and before a later sign-in confirmed it)
+  const dropped = !!(b.fresh && cached && hasStaleFirstStep(parachute.issuer, cached));
+  if (dropped) forgetClient(parachute.issuer);
+  sweepPending();
+  let clientId = reserved ? parachute.appClientId! : (dropped ? null : cached);
   if (!clientId) {
     try {
       clientId = (await registerClient(meta.registration_endpoint, { clientName: as ?? CLIENT_NAME, redirectUri: redirect }, fetchImpl)).client_id;
@@ -251,7 +477,7 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
     ...(b.step === "list" && b.make ? { make: b.make } : {}), ...(b.step === "open" && b.say ? { say: b.say } : {}), ...(b.step === "open" && b.move ? { move: b.move } : {}),
     issuer: parachute.issuer, tokenEndpoint: meta.token_endpoint, ...(onOrigin(revocation, parachute.issuer) ? { revocationEndpoint: revocation } : {}),
     clientId, codeVerifier, state, redirectUri: redirect, startedAt: Date.now(), how: b.how, ...(b.whose ? { whose: b.whose } : {}), ...(iss ? { iss: true as const } : {}), ...(reserved ? { reserved: true as const } : {}) };
-  localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  writePending(pending);
   const url = new URL(meta.authorization_endpoint);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", clientId);
@@ -267,19 +493,20 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
 /** The flow this app started, if `state` is its state, without using it up (what a sign-in kept so far, before a step
  *  that may fail). */
 export function peekPending(state: string | null): Pending | null {
-  const p = readJson<Pending>(PENDING_KEY);
-  return p && state && p.state === state ? p : null;
+  return readPendingByState(state);
 }
 
-/** Drop the sign-in flow this app started (a key sign-in that the hub refused: the registration is still good). */
-export function dropPending() { localStorage.removeItem(PENDING_KEY); }
+/** Drop only the pending sign-in flow identified by `state` (a key sign-in that the hub refused, or a denied callback). */
+export function dropPending(state: string | null | undefined) {
+  if (state) clearPending(state);
+}
 
-/** The flow this app started, if `state` is its state; it is then used up. A wrong state leaves it waiting (a stray link can't cancel it). */
+/** The flow this app started for `state`, used up once. A missing/unknown state leaves every other flow waiting (a stray link can't cancel it). */
 export function takePending(state: string, now = Date.now()): Pending | "mismatch" | null {
-  const p = readJson<Pending>(PENDING_KEY);
-  if (!p || typeof p.state !== "string" || typeof p.codeVerifier !== "string" || now - (p.startedAt ?? 0) > PENDING_TTL_MS) { localStorage.removeItem(PENDING_KEY); return null; }
-  if (p.state !== state) return "mismatch";
-  localStorage.removeItem(PENDING_KEY);
+  sweepPending(now);
+  const p = readPendingByState(state, now);
+  if (!p) return hasOtherPending(now) ? "mismatch" : null;
+  clearPending(state);
   return p;
 }
 
@@ -306,10 +533,12 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   // it always names itself. Never sent on to a token address
   const named = typeof iss === "string" ? iss : null;
   if ((named !== null && named !== pending.issuer && named !== `${pending.issuer}/`) || (pending.iss && named === null)) throw new Error("This sign-in came back from somewhere other than the Parachute it went to. Nothing was added. Start again.");
+  if (!onOrigin(pending.tokenEndpoint, pending.issuer)) throw new Error("The token address isn't on the Parachute's own site.");
   // someone else's hub is read up to a limit (limited.ts); the person's own (or one they didn't say) as before
   const f = fetchImpl ?? (pending.whose === "theirs" ? limitedFetch() : fetch.bind(globalThis));
   const res = await f(pending.tokenEndpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: pending.codeVerifier, client_id: pending.clientId, redirect_uri: pending.redirectUri }).toString(),
   });
@@ -330,9 +559,13 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (!token.access_token) throw new Error("Your Parachute's answer didn't finish the sign-in.");
   // a token refused below is ended at the hub first: nothing on this device holds it
   const endIt = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
+  const finish = (out: SignedIn): SignedIn => {
+    markClientConfirmed(out.pending.issuer, out.pending.clientId);
+    return out;
+  };
   if (pending.step === "list") {
     if (!canList(token.scope)) { await endIt(); throw new Error("Your Parachute didn't let this app see which vaults are yours. Nothing was added."); }
-    return { pending, token, vault: null, level: null };
+    return finish({ pending, token, vault: null, level: null });
   }
   if (pending.step === "manage") {
     // one vault's admin and nothing else of the hub: anything more (or less) is ended at once, never held
@@ -348,7 +581,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
           ? `Your Parachute didn't give admin of ${vault}, so nothing was added to your home. Try Add to home again, and tick admin on your Parachute's page.`
           : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
-    return { pending, token, vault, level: null };
+    return finish({ pending, token, vault, level: null });
   }
   // what the token holds of the vault asked for: the hub's word (its scope); a token for something else (account-wide,
   // or another vault) is refused, not stored
@@ -361,7 +594,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again and leave the extra access unticked."); }
   const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
   if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
-  return { pending, token, vault, level };
+  return finish({ pending, token, vault, level });
 }
 
 /** The manage step Make it mine asks for (shell/makeMine.ts): the shell's own, never an applet's. */
@@ -387,9 +620,15 @@ export class RefreshError extends Error {
 }
 
 /** A fresh access token (and the rotated refresh token) for a record. */
-export async function refresh(tokenEndpoint: string, clientId: string, refreshToken: string, fetchImpl: typeof fetch = fetch.bind(globalThis)): Promise<TokenResponse> {
+export async function refresh(tokenEndpoint: string, clientId: string, refreshToken: string, fetchImpl: typeof fetch = fetch.bind(globalThis), issuer?: string): Promise<TokenResponse> {
+  let expected = issuer;
+  if (!expected) {
+    try { expected = new URL(tokenEndpoint).origin; } catch { expected = ""; }
+  }
+  if (!expected || !onOrigin(tokenEndpoint, expected)) throw new Error("The token address isn't on the Parachute's own site.");
   const res = await fetchImpl(tokenEndpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId }).toString(),
   });
@@ -414,7 +653,7 @@ export async function revoke(rec: { issuer: string; clientId: string; refreshTok
   if (!rec.refreshToken || !onOrigin(rec.revocationEndpoint, rec.issuer)) return;
   try {
     // keepalive: a revoke made as the page moves on (the sign-in's next step) still reaches the hub
-    await fetchImpl(rec.revocationEndpoint, { method: "POST", keepalive: true, signal: AbortSignal.timeout(5000), headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    await fetchImpl(rec.revocationEndpoint, { method: "POST", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000), headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: rec.refreshToken, token_type_hint: "refresh_token", client_id: rec.clientId }).toString() });
   } catch { /* offline or refused: the local record still goes */ }
 }

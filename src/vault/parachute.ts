@@ -38,6 +38,9 @@ export type Parachute = { hub: string; issuer: string; accountMcp: string; vault
    *  descriptor there and the issuer's own both list it in `bound_origins`. Its account and vaults may be there; every
    *  sign-in, token, key request and record stays on `issuer` (= `hub`), and every list names the hub by the issuer. */
   publicOrigin?: string;
+  /** Origins the door's descriptor lists in `bound_origins` (exact origins, capped at 20). Re-verified on return via
+   *  `describeAgain` before any token is sent; carried here so pending sign-in validation accepts listed vault origins. */
+  boundOrigins?: string[];
   /** What the hub's descriptor says it is (store.ts DoorKind): "cloud" keeps the name "Parachute" for its own pages (the
    *  app registers there as oauth.ts cloudClientName), and so do a personal door's workers (store.ts runsCloudWorkers). */
   door?: DoorKind;
@@ -78,17 +81,18 @@ const boundOrigins = (d: Record<string, unknown>): string[] =>
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Cloud's staging keeps its vaults on a second host and lists none (its descriptor has no `bound_origins`). */
+/** Hosted Cloud and staging keep their vaults on a second host and list none (no `bound_origins`). */
+const CLOUD_VAULTS = "https://my.parachute.computer";
 const STAGING = "https://parachute-identity-staging.parachute-staging.workers.dev";
 const STAGING_VAULTS = "https://parachute-vault-do-staging.parachute-staging.workers.dev";
 /** The one rule for where a door's tokens may go: its issuer, or an origin its descriptor lists in `bound_origins` now
- *  (`listed`). Hosted Parachute Cloud lists none, so its own hosts are known here instead: its domain, and staging's
- *  second host. Never http for an https door. */
-const mayHold = (address: string, issuer: string, listed: readonly string[]): boolean => {
+ *  (`listed`). Hosted Parachute Cloud and staging list none, so their exact vault origins are pinned here instead.
+ *  Never http for an https door. */
+export const mayHold = (address: string, issuer: string, listed: readonly string[]): boolean => {
   const u = new URL(address);
   if (u.origin === issuer) return true;
   if (u.protocol !== new URL(issuer).protocol) return false;
-  return listed.includes(u.origin) || (issuer === CLOUD && u.hostname.endsWith(".parachute.computer")) || (issuer === STAGING && u.origin === STAGING_VAULTS);
+  return listed.includes(u.origin) || (issuer === CLOUD && u.origin === CLOUD_VAULTS) || (issuer === STAGING && u.origin === STAGING_VAULTS);
 };
 
 /** What is kept here follows what a door says now: a public name it no longer lists, and a vault's address where its
@@ -114,7 +118,7 @@ function dropWithdrawn(issuer: string, names: readonly string[], listed: readonl
 /** Does a vault address template keep its host whatever the vault is called? One `{name}`, in the path.
  *  In the host, or behind what a URL parser drops or rewrites (a tab, a line break, an extra slash, a backslash), a
  *  vault's name would choose where its token goes, past any check of the origin. */
-const fixedHost = (template: string) => /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/\\?#{}]+\/[^\s\\?#{}]*\{name\}[^\s\\?#{}]*$/.test(template);
+export const fixedHost = (template: string) => /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/\\?#{}]+\/[^\s\\?#{}]*\{name\}[^\s\\?#{}]*$/.test(template);
 /** The template with its host as a browser writes it (lower case, no default port): vault addresses are compared as text. */
 const plainHost = (template: string) => template.replace(/^[^/]+\/\/[^/]+/, () => new URL(template.replace("{name}", "x")).origin);
 
@@ -227,7 +231,7 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   const door = parseDoor(meta.door);
   // (a later answer has been taken already: what is kept follows that one)
   if (!late) dropWithdrawn(issuer, publicOrigin ? [issuer, publicOrigin] : [issuer], listed, vaultTemplate);
-  return { hub: issuer, issuer, ...(publicOrigin ? { publicOrigin } : {}), accountMcp, vaultTemplate, ...(door ? { door } : {}), ...(appClientId ? { appClientId } : {}),
+  return { hub: issuer, issuer, ...(publicOrigin ? { publicOrigin } : {}), ...(listed.length ? { boundOrigins: listed } : {}), accountMcp, vaultTemplate, ...(door ? { door } : {}), ...(appClientId ? { appClientId } : {}),
     ...(mcp ? { mcp } : {}), ...(accountMcpListed ? { accountMcpListed } : {}),
     ...(typeof meta.account_mcp_brief === "number" && meta.account_mcp_brief > 0 ? { accountMcpBrief: true } : {}) };
 }
@@ -235,9 +239,9 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
 /** May a door's token go to `address` with no word from it now? Its issuer (and hosted Cloud's own hosts) only. */
 export const onIssuer = (address: string, issuer: string) => mayHold(address, issuer, []);
 /** A door as a sign-in read it earlier, with its tokens' addresses on the issuer only. */
-function issuerOnly({ publicOrigin: _, mcp: __, ...p }: Parachute): Parachute {
+function issuerOnly({ publicOrigin: _, boundOrigins: ___, mcp: __, ...p }: Parachute): Parachute {
   return { ...p, accountMcp: onIssuer(p.accountMcp, p.issuer) ? p.accountMcp : `${p.issuer}/account/mcp`,
-    vaultTemplate: onIssuer(p.vaultTemplate.replace("{name}", "x"), p.issuer) ? p.vaultTemplate : `${p.issuer}/vault/{name}` };
+    vaultTemplate: fixedHost(p.vaultTemplate) && onIssuer(p.vaultTemplate.replace("{name}", "x"), p.issuer) ? p.vaultTemplate : `${p.issuer}/vault/{name}` };
 }
 /** The door a sign-in began with, read again before its token is sent: the person may have been a while on its pages, and
  *  what it said then never brings an origin back. One that doesn't answer in time is taken on its issuer only, and

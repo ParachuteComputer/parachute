@@ -17,7 +17,10 @@ import { marksUnreadable } from "./unreadable";
  *  call, so a change of whose it is applies at once. */
 const fetchFor = (rec: Pick<VaultRecord, "issuer" | "vault">): typeof fetch => {
   const limited = limitedFetch();
-  return (input, init) => (whoseOf(rec) === "mine" ? fetch(input, init) : limited(input, init));
+  return (input, init) => {
+    const next: RequestInit = { ...init, redirect: init?.redirect ?? "error" };
+    return whoseOf(rec) === "mine" ? fetch(input, next) : limited(input, next);
+  };
 };
 
 const clients = new Map<string, { at: string; client: VaultClient }>();
@@ -55,7 +58,7 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
     // no refresh token: the app can't ask, so it can't say the hub refused
     if (!cur?.refreshToken) { refreshFailed.set(key, "unreachable"); return null; }
     try {
-      const t = await refresh(cur.tokenEndpoint, cur.clientId, cur.refreshToken, fetchImpl ?? fetchFor(cur));
+      const t = await refresh(cur.tokenEndpoint, cur.clientId, cur.refreshToken, fetchImpl ?? fetchFor(cur), originOf(cur.issuer));
       // the sign-in was replaced while the hub answered (the person gave write back, or was given it: signInFlow.ts
       // keep): what came back belongs to the one that is gone. It is ended at the hub, never laid over the record:
       // a record that says "reads" must not hold a token that writes.

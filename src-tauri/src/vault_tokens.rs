@@ -3,8 +3,11 @@
 //! (`<hub origin> <vault name>`, src/vault/store.ts `slotOf`) to its tokens. The web side keeps the rest of each vault's
 //! record, and asks for the tokens once a start: it is the one that talks to the hubs.
 //!
-//! A write is read back before it is called kept: the web side clears its own copy on that word. Storage that doesn't
-//! answer is an error, never "no tokens" (nothing is written over what couldn't be read).
+//! A write is read back before it is called kept: the web side clears its own copy on that word. Transient storage
+//! errors are never treated as "no tokens" (nothing is written over a locked or unavailable key store). A permanently
+//! unreadable or corrupt entry is logged and recorded for the UI (`vault_tokens_problem`), treated as absent so the
+//! person can sign in again, and never deleted on read (and never copied to a plaintext file on disk, which would leak
+//! tokens out of the key store); only an explicit `put` or `drop` replaces or clears it.
 
 use std::collections::BTreeMap;
 
@@ -28,18 +31,68 @@ pub struct Tokens {
 type Kept = BTreeMap<String, Tokens>;
 
 /// One read-change-write at a time (`one`); `writing` is held by those that write, from before they wait their turn.
+/// `problem` holds a user-facing notice when the key store entry was permanently unreadable or contained corrupt data.
 #[derive(Default)]
 pub struct VaultTokensState {
     one: Mutex<()>,
     writing: Mutex<()>,
+    problem: std::sync::Mutex<Option<String>>,
 }
 
-/// What is kept. An entry that will never read again (its Keystore key gone, damaged) holds nothing anyone can use.
-async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Kept, String> {
-    Ok(match store::load_which(app, Which::VaultTokens).await? {
-        Stored::Secret(s) => serde_json::from_str(&s).unwrap_or_default(),
-        Stored::Nothing | Stored::Unreadable => Kept::new(),
-    })
+const UNREADABLE_MSG: &str = "The sign-ins kept in this device's key store couldn't be read. Sign in again to restore them.";
+const CORRUPT_MSG: &str = "The sign-ins kept in this device's key store were damaged and couldn't be read. Sign in again to restore them.";
+
+fn set_problem(state: &VaultTokensState, msg: Option<String>) {
+    *state.problem.lock().unwrap_or_else(|e| e.into_inner()) = msg;
+}
+
+fn parse_kept(raw: &str) -> (Kept, Option<String>) {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        log::warn!("vault sign-ins: key store entry is corrupt JSON; treating as absent so sign-in can recover");
+        return (Kept::new(), Some(CORRUPT_MSG.to_string()));
+    };
+    let mut kept = Kept::new();
+    let mut bad = 0usize;
+    for (slot, val) in map {
+        match serde_json::from_value::<Tokens>(val) {
+            Ok(t) if !t.access_token.is_empty() => {
+                kept.insert(slot, t);
+            }
+            _ => {
+                bad += 1;
+            }
+        }
+    }
+    if bad > 0 {
+        log::warn!("vault sign-ins: {bad} corrupt entr{} in the key store treated as absent", if bad == 1 { "y" } else { "ies" });
+        let msg = if bad == 1 {
+            "1 sign-in couldn't be read from this device's key store. Sign in again to restore it.".to_string()
+        } else {
+            format!("{bad} sign-ins couldn't be read from this device's key store. Sign in again to restore them.")
+        };
+        (kept, Some(msg))
+    } else {
+        (kept, None)
+    }
+}
+
+/// What is kept. Transient store errors propagate so nothing overwrites a locked or unavailable store. Permanently
+/// unreadable or corrupt entries are logged, surfaced via `state.problem`, and treated as absent without deleting on
+/// read, so sign-in and sign-out can recover.
+async fn read<R: Runtime>(app: &AppHandle<R>, state: &VaultTokensState, clear_if_clean: bool) -> Result<Kept, String> {
+    let (kept, problem) = match store::load_which(app, Which::VaultTokens).await? {
+        Stored::Secret(s) if s.trim().is_empty() => (Kept::new(), None),
+        Stored::Secret(s) => parse_kept(&s),
+        Stored::Nothing => (Kept::new(), None),
+        Stored::Unreadable => {
+            log::warn!("vault sign-ins: key store entry is unreadable; treating as absent so sign-in can recover");
+            (Kept::new(), Some(UNREADABLE_MSG.to_string()))
+        }
+    };
+    if problem.is_some() || clear_if_clean {
+        set_problem(state, problem);
+    }
+    Ok(kept)
 }
 
 async fn write<R: Runtime>(app: &AppHandle<R>, kept: &Kept) -> Result<(), String> {
@@ -57,7 +110,13 @@ async fn write<R: Runtime>(app: &AppHandle<R>, kept: &Kept) -> Result<(), String
 #[tauri::command]
 pub async fn vault_tokens_get<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>) -> Result<Kept, String> {
     let _one = state.one.lock().await;
-    read(&app).await
+    read(&app, &state, true).await
+}
+
+/// Notice for the UI when the last key store read found permanently unreadable or corrupt sign-in data.
+#[tauri::command]
+pub fn vault_tokens_problem(state: State<'_, VaultTokensState>) -> Option<String> {
+    state.problem.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Keep these sign-ins' tokens beside the others kept. Ok only once they read back.
@@ -65,7 +124,7 @@ pub async fn vault_tokens_get<R: Runtime>(app: AppHandle<R>, state: State<'_, Va
 pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, tokens: Kept) -> Result<(), String> {
     let _writing = state.writing.lock().await;
     let _one = state.one.lock().await;
-    let mut kept = read(&app).await?;
+    let mut kept = read(&app, &state, false).await?;
     kept.extend(tokens);
     write(&app, &kept).await
 }
@@ -75,9 +134,13 @@ pub async fn vault_tokens_put<R: Runtime>(app: AppHandle<R>, state: State<'_, Va
 pub async fn vault_tokens_drop<R: Runtime>(app: AppHandle<R>, state: State<'_, VaultTokensState>, slot: String) -> Result<(), String> {
     let _writing = state.writing.lock().await;
     let _one = state.one.lock().await;
-    let mut kept = read(&app).await?;
+    let mut kept = read(&app, &state, false).await?;
     kept.remove(&slot);
-    write(&app, &kept).await
+    write(&app, &kept).await?;
+    if kept.is_empty() {
+        set_problem(&state, None);
+    }
+    Ok(())
 }
 
 /// How long a quit waits for the key store.
@@ -208,5 +271,55 @@ mod tests {
         vault_tokens_put(h.clone(), app.state(), BTreeMap::from([("https://a.example home".to_string(), stamped)])).await.unwrap();
         let back = get(&app).await;
         assert_eq!(serde_json::to_value(&back["https://a.example home"]).unwrap(), serde_json::json!({ "accessToken": "a2", "refreshToken": "a2-r", "issuedAt": 1_700_000_000_123u64 }));
+    }
+
+    #[tokio::test]
+    async fn corrupt_or_unreadable_entries_surface_without_bricking_while_transient_errors_refuse() {
+        let app = mock();
+        let h = app.handle().clone();
+
+        // Corrupt JSON: read reports a problem without deleting, treats as absent, and put/drop can recover.
+        memory::put(memory::id(&h), Which::VaultTokens, Some("{corrupt-json"));
+        assert!(get(&app).await.is_empty());
+        assert!(vault_tokens_problem(app.state()).is_some());
+        assert_eq!(memory::get(memory::id(&h), Which::VaultTokens).as_deref(), Some("{corrupt-json"), "read never deletes silently");
+        vault_tokens_put(h.clone(), app.state(), one("https://b.example home", "b1")).await.unwrap();
+        assert_eq!(get(&app).await["https://b.example home"].access_token, "b1");
+        assert!(vault_tokens_problem(app.state()).is_none());
+
+        // Partial corruption: valid sibling survives, corrupt entry is treated as absent and reported, never treated as valid.
+        let mixed = r#"{"https://good.example home":{"accessToken":"g1"},"https://bad.example home":{"broken":true},"https://empty.example home":{"accessToken":""}}"#;
+        memory::put(memory::id(&h), Which::VaultTokens, Some(mixed));
+        let partial = get(&app).await;
+        assert_eq!(partial.keys().collect::<Vec<_>>(), ["https://good.example home"]);
+        assert_eq!(partial["https://good.example home"].access_token, "g1");
+        assert!(vault_tokens_problem(app.state()).is_some_and(|m| m.contains("2 sign-ins")));
+        assert_eq!(memory::get(memory::id(&h), Which::VaultTokens).as_deref(), Some(mixed));
+        vault_tokens_put(h.clone(), app.state(), one("https://bad.example home", "b2")).await.unwrap();
+        let recovered = get(&app).await;
+        assert_eq!(recovered.len(), 2);
+        assert_eq!(recovered["https://good.example home"].access_token, "g1");
+        assert_eq!(recovered["https://bad.example home"].access_token, "b2");
+        assert!(vault_tokens_problem(app.state()).is_none());
+
+        // Stored::Unreadable: read reports without clearing; put and drop recover cleanly.
+        memory::put(memory::id(&h), Which::VaultTokens, Some(r#"{"https://a.example home":{"accessToken":"a1"}}"#));
+        memory::set_unreadable(memory::id(&h), Which::VaultTokens, true);
+        assert!(get(&app).await.is_empty());
+        assert!(vault_tokens_problem(app.state()).is_some());
+        vault_tokens_drop(h.clone(), app.state(), "https://a.example home".into()).await.unwrap();
+        assert_eq!(memory::get(memory::id(&h), Which::VaultTokens), None, "drop clears an unreadable dead entry");
+        assert!(vault_tokens_problem(app.state()).is_none(), "dropping the last unreadable entry clears the problem notice");
+        memory::set_unreadable(memory::id(&h), Which::VaultTokens, false);
+        vault_tokens_put(h.clone(), app.state(), one("https://c.example home", "c1")).await.unwrap();
+        assert_eq!(get(&app).await["https://c.example home"].access_token, "c1");
+
+        // Transient store errors (locked keyring / unavailable store) still error and never overwrite.
+        memory::refuse_reads(memory::id(&h), true);
+        assert!(vault_tokens_get(h.clone(), app.state()).await.is_err());
+        assert!(vault_tokens_put(h.clone(), app.state(), one("https://d.example home", "d1")).await.is_err());
+        assert!(vault_tokens_drop(h.clone(), app.state(), "https://c.example home".into()).await.is_err());
+        memory::refuse_reads(memory::id(&h), false);
+        assert_eq!(get(&app).await["https://c.example home"].access_token, "c1");
     }
 }

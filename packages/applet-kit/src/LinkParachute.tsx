@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createVaultSurface, PendingApprovalError, type VaultSurface } from "@openparachute/surface-client";
 import { Card, Field } from "../../../src/kit/parts.tsx";
 import { Button, Page, Problem } from "../../../src/kit/screen.tsx";
+import { isLoopback } from "../../../src/vault/address.ts";
 import { forgetSaved, installWebKit, linkClient, type AppletInfo } from "./web.ts";
 import "./link.css";
 
@@ -23,9 +24,38 @@ export function surfaceOptions(app: AppletInfo, link: Link, origin = location.or
   };
 }
 const kept = (app: AppletInfo) => `parachute.link.${app.id}`;
-const readLink = (app: AppletInfo): Link | null => { try { const l = JSON.parse(localStorage.getItem(kept(app)) ?? "null"); return l?.hub && l?.vault ? l : null; } catch { return null; } };
-/** A hub's address as typed: https:// when no scheme was given, no trailing slash. */
-export const hubOf = (typed: string) => { const t = typed.trim().replace(/\/+$/, ""); return t && !/^https?:\/\//i.test(t) ? `https://${t}` : t; };
+const readLink = (app: AppletInfo): Link | null => {
+  try {
+    const l = JSON.parse(localStorage.getItem(kept(app)) ?? "null");
+    const hub = typeof l?.hub === "string" ? hubOf(l.hub) : "";
+    return hub && typeof l?.vault === "string" && l.vault ? { hub, vault: l.vault } : null;
+  } catch { return null; }
+};
+/** A hub's address as typed: https:// when no scheme was given, no trailing slash. Rejects non-http(s), credentials, and plain http:// off loopback. */
+export const hubOf = (typed: string): string => {
+  const t = typed.trim().replace(/\/+$/, "");
+  if (!t || /^(javascript|data|blob|file|vbscript|mailto|about):/i.test(t)) return "";
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(t);
+  const hostPort = /^[a-z0-9.-]+:\d{1,5}(?:\/|$)/i.test(t);
+  const candidate = hasScheme ? t : hostPort ? `https://${t}` : /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+  let u: URL;
+  try { u = new URL(candidate); } catch { return ""; }
+  if (u.username || u.password || !u.hostname) return "";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLoopback(u.hostname))) return "";
+  return candidate;
+};
+/** An approval link from PendingApprovalError: only on the linked hub's own origin and scheme (https, or loopback http). */
+export const safeApproveUrl = (raw: unknown, hub: string | undefined): string | null => {
+  if (typeof raw !== "string" || typeof hub !== "string" || !hub) return null;
+  try {
+    const u = new URL(raw);
+    const h = new URL(hub);
+    if (u.username || u.password) return null;
+    if (u.origin !== h.origin || u.protocol !== h.protocol) return null;
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && isLoopback(u.hostname))) return null;
+    return u.href;
+  } catch { return null; }
+};
 // the code the hub sent back is exchanged once a page load, however often the effect runs (React's StrictMode runs it twice)
 const exchanges = new Map<string, Promise<void>>();
 
@@ -53,8 +83,15 @@ export function LinkParachute({ applet, hub: hubDefault = "", vault: vaultDefaul
   linkClient(client, link ? `${link.hub}|${link.vault}` : "");
 
   const start = async () => {
-    const next = { hub: hubOf(hub), vault: vaultName.trim() };
-    if (!next.hub || !next.vault) return;
+    const rawHub = hub.trim();
+    const vault = vaultName.trim();
+    if (!rawHub || !vault) return;
+    const nextHub = hubOf(rawHub);
+    if (!nextHub) {
+      setError(new Error("Use https:// for your Parachute's address (http:// is allowed only on this machine)."));
+      return;
+    }
+    const next = { hub: nextHub, vault };
     setBusy(true); setError(null);
     try { localStorage.setItem(kept(applet), JSON.stringify(next)); } catch { /* this visit only */ }
     setLink(next);
@@ -69,7 +106,7 @@ export function LinkParachute({ applet, hub: hubDefault = "", vault: vaultDefaul
     linkClient(null);
     setLink(null); setBusy(false);
   };
-  const waiting = error instanceof PendingApprovalError ? error.approveUrl : null;
+  const waiting = error instanceof PendingApprovalError ? safeApproveUrl(error.approveUrl, link?.hub) : null;
 
   if (!client) {
     return (
@@ -78,7 +115,7 @@ export function LinkParachute({ applet, hub: hubDefault = "", vault: vaultDefaul
           <p>{applet.name} reads and writes the vault you link, and nothing else. Your Parachute asks you first.</p>
           <Field label="Your Parachute's address" placeholder="parachute.example.org" value={hub} onChange={setHub} />
           <Field label="Vault" placeholder="home" value={vaultName} onChange={setVaultName} />
-          {waiting ? <p role="status">Your Parachute's admin approves new websites first. <a href={waiting}>Ask for approval</a>, then link again.</p>
+          {waiting ? <p role="status">Your Parachute's admin approves new websites first. <a href={waiting} rel="noopener noreferrer">Ask for approval</a>, then link again.</p>
             : error ? <Problem error={error}>Couldn't link it.</Problem> : null}
           <Button kind="primary" busy={busy} onClick={() => void start()}>{busy ? "Linking…" : "Link your Parachute"}</Button>
         </Card>

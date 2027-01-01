@@ -431,6 +431,7 @@ pub(crate) mod store {
         use std::collections::HashMap;
         use std::sync::Mutex;
         static KEPT: Mutex<Option<HashMap<(String, &'static str), String>>> = Mutex::new(None);
+        static UNREADABLE: Mutex<Vec<(String, &'static str)>> = Mutex::new(Vec::new());
         static LOSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
         /// From now on this app's saves say they went well and keep nothing.
         pub fn lose_writes(app: String) {
@@ -479,6 +480,17 @@ pub(crate) mod store {
         pub fn get(app: String, which: super::Which) -> Option<String> {
             KEPT.lock().unwrap().as_ref().and_then(|m| m.get(&(app, which.name())).cloned())
         }
+        pub fn set_unreadable(app: String, which: super::Which, on: bool) {
+            let mut g = UNREADABLE.lock().unwrap();
+            let k = (app, which.name());
+            g.retain(|x| x != &k);
+            if on {
+                g.push(k);
+            }
+        }
+        pub fn is_unreadable(app: String, which: super::Which) -> bool {
+            UNREADABLE.lock().unwrap().contains(&(app, which.name()))
+        }
         pub fn put(app: String, which: super::Which, v: Option<&str>) {
             if LOSING.lock().unwrap().contains(&app) {
                 return;
@@ -512,6 +524,8 @@ pub(crate) mod store {
             memory::held(&memory::id(_app)).await;
             if memory::refuses(&memory::id(_app)) {
                 Err("The key store couldn't be read.".into())
+            } else if memory::is_unreadable(memory::id(_app), which) {
+                Ok(Stored::Unreadable)
             } else {
                 Ok(memory::get(memory::id(_app), which).map_or(Stored::Nothing, |s| Stored::Secret(Zeroizing::new(s))))
             }

@@ -1162,15 +1162,16 @@ pub(crate) fn token_slot(subject: &str, id: &str, url: &str) -> String {
 pub fn forget_hub_services(dir: &Path, tokens: &[(String, String, String)], slots: &[String], subjects: &[String], posts: &[String], last_on_device: bool) -> std::io::Result<()> {
     let tokens_path = dir.join(TOKENS_FILE);
     let tokens_held = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if tokens_path.exists() {
-        if last_on_device {
-            match std::fs::remove_file(&tokens_path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
-            let mut all: BTreeMap<String, String> = read_json(&tokens_path);
+    if last_on_device {
+        match std::fs::remove_file(&tokens_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        remove_corrupt_files(dir, TOKENS_FILE)?;
+    } else if !tokens.is_empty() || !slots.is_empty() || !subjects.is_empty() {
+        if tokens_path.exists() {
+            let mut all = read_tokens_map(&tokens_path)?;
             let mut changed = false;
             for slot in tokens.iter().map(|(subject, id, url)| token_slot(subject, id, url)).chain(slots.iter().cloned()) {
                 if all.remove(&slot).is_some() {
@@ -1257,8 +1258,283 @@ pub struct LogLine {
 
 // ── files in the app's data directory ──
 
+fn parent_dir(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(parent_dir(path)) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Copy corrupt token bytes to `<name>.corrupt-<ts>` using `create_new(true)` (never overwrites or follows a link).
+/// The original `path` stays intact until the replacement is atomically renamed over it.
+/// Callers must hold [`TOKENS_LOCK`].
+fn backup_corrupt(path: &Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(TOKENS_FILE);
+    let parent = parent_dir(path);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut n = 0u32;
+    loop {
+        let aside = if n == 0 {
+            parent.join(format!("{name}.corrupt-{ts}"))
+        } else {
+            parent.join(format!("{name}.corrupt-{ts}-{n}"))
+        };
+        match opts.open(&aside) {
+            Ok(mut f) => {
+                let res = f.write_all(bytes).and_then(|()| f.sync_all());
+                drop(f);
+                if let Err(e) = res {
+                    let _ = std::fs::remove_file(&aside);
+                    return Err(e);
+                }
+                sync_parent_dir(path);
+                return Ok(aside);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Copy `corrupt_bytes` to a new `*.corrupt-<ts>` file first, then write `valid` entries to a synced temp file and
+/// atomically rename it over `path`. The original is never renamed away first.
+fn replace_corrupt_keeping(path: &Path, corrupt_bytes: &[u8], valid: &BTreeMap<String, String>) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let aside = backup_corrupt(path, corrupt_bytes)?;
+    let bytes = serde_json::to_vec(valid).map_err(std::io::Error::other)?;
+    let (tmp, mut f) = match crate::saved::temp_beside(path, || format!("{}-{}", crate::saved::run_word(), crate::saved::random_word())) {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = std::fs::remove_file(&aside);
+            return Err(e);
+        }
+    };
+    let wrote = f.write_all(&bytes).and_then(|()| f.sync_all());
+    drop(f);
+    if let Err(e) = wrote.and_then(|()| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&aside);
+        return Err(e);
+    }
+    sync_parent_dir(path);
+    Ok(aside)
+}
+
+/// Delete any `<name>.corrupt-*` backups beside `service-tokens.json` on last-vault sign-out.
+/// Callers must hold [`TOKENS_LOCK`].
+fn remove_corrupt_files(dir: &Path, name: &str) -> std::io::Result<()> {
+    let prefix = format!("{name}.corrupt-");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut first_err = None;
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                continue;
+            }
+        };
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(&prefix)) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+    }
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Sorted filenames of `<name>.corrupt-*` backups currently present on disk beside `path`.
+fn corrupt_backup_names(path: &Path) -> Vec<String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(TOKENS_FILE);
+    let prefix = format!("{name}.corrupt-");
+    let Ok(entries) = std::fs::read_dir(parent_dir(path)) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(&prefix))
+        .collect();
+    names.sort();
+    names
+}
+
+fn format_backup_list(backups: &[String]) -> Option<String> {
+    match backups {
+        [] => None,
+        [one] => Some(format!("a backup is kept at {one}")),
+        many => Some(format!("backups are kept at {}", many.join(", "))),
+    }
+}
+
+fn tokens_path_refusal(path: &Path) -> Option<String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => Some(
+            "Saved service sign-ins couldn't be read because the token file is a symlink.".into(),
+        ),
+        Ok(m) if !m.file_type().is_file() => Some(
+            "Saved service sign-ins couldn't be read because the token file isn't a regular file.".into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Read `path` without following symlinks and only if it is a regular file.
+fn read_tokens_file_nofollow(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service tokens file is a symlink",
+        ));
+    }
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service tokens file is not a regular file",
+        ));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut f = opts.open(path)?;
+    if !f.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service tokens file is not a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// Notice listing a symlink/non-regular-file refusal or every `*.corrupt-*` backup currently on disk beside `path`,
+/// never from a cached name.
+pub fn tokens_problem_for(path: &Path) -> Option<String> {
+    if let Some(msg) = tokens_path_refusal(path) {
+        return Some(msg);
+    }
+    let backups = corrupt_backup_names(path);
+    format_backup_list(&backups).map(|where_kept| {
+        format!("Some saved service sign-ins couldn't be read; {where_kept}. Sign in again to restore them.")
+    })
+}
+
+/// Read `service-tokens.json` strictly on symlinks, non-regular files, and I/O errors while recovering from malformed
+/// JSON by copying the corrupt bytes to a new `*.corrupt-<ts>` file and atomically replacing `path` with the surviving
+/// entries (or `{}`). Callers hold [`TOKENS_LOCK`].
+pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<String, String>, Option<String>)> {
+    let Some(bytes) = read_tokens_file_nofollow(path)? else {
+        return Ok((BTreeMap::new(), None));
+    };
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok((BTreeMap::new(), None));
+    }
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(obj)) => {
+            let mut valid = BTreeMap::new();
+            let mut bad = 0usize;
+            for (k, v) in obj {
+                if let Value::String(s) = v {
+                    valid.insert(k, s);
+                } else {
+                    bad += 1;
+                }
+            }
+            if bad == 0 {
+                return Ok((valid, None));
+            }
+            let aside = replace_corrupt_keeping(path, &bytes, &valid)?;
+            let backups = corrupt_backup_names(path);
+            let where_kept = format_backup_list(&backups).unwrap_or_else(|| "a backup was saved".into());
+            log::warn!(
+                "saved service tokens file had {bad} corrupt entr{} and was copied to {}; valid entries kept and corrupt entries treated as absent",
+                if bad == 1 { "y" } else { "ies" },
+                aside.display()
+            );
+            let msg = format!(
+                "{bad} saved service sign-in{} couldn't be read; {where_kept}. Sign in again to restore it.",
+                if bad == 1 { "" } else { "s" }
+            );
+            Ok((valid, Some(msg)))
+        }
+        _ => {
+            let empty = BTreeMap::new();
+            let aside = replace_corrupt_keeping(path, &bytes, &empty)?;
+            let backups = corrupt_backup_names(path);
+            let where_kept = format_backup_list(&backups).unwrap_or_else(|| "a backup was saved".into());
+            log::warn!(
+                "saved service tokens file was corrupt and copied to {}; treating saved tokens as absent so you can sign in again",
+                aside.display()
+            );
+            let msg = format!(
+                "Saved service sign-ins couldn't be read; {where_kept}. Sign in again to restore them."
+            );
+            Ok((empty, Some(msg)))
+        }
+    }
+}
+
+/// Read `service-tokens.json`, backing up corrupt data to `*.corrupt-<ts>` and atomically replacing `path`.
+/// Callers must hold [`TOKENS_LOCK`].
+pub(crate) fn read_tokens_map(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    let (map, _) = read_tokens_map_with(path)?;
+    Ok(map)
+}
+
+/// Read a JSON file strictly: a missing or whitespace-only file returns `T::default()`, while I/O errors
+/// (other than NotFound) and JSON parse failures return an error so callers never overwrite a corrupt or
+/// unreadable file with an empty default.
+pub(crate) fn read_json_checked<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> std::io::Result<T> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e),
+    };
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Best-effort JSON read for non-secret files and tests. Token and credential callers must use [`read_tokens_map`].
 pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    read_json_checked(path).unwrap_or_default()
 }
 
 /// Write whole, so a crash leaves the old file or the new one (saved.rs `synced_write`).
@@ -2077,7 +2353,7 @@ impl Broker {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(TOKENS_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
+        let mut all: BTreeMap<String, String> = read_tokens_map(&path).map_err(|_| no("storage", "The saved tokens couldn't be read."))?;
         let kept = sealed.is_some();
         match sealed {
             Some(v) => all.insert(slot.clone(), v),
@@ -2098,20 +2374,20 @@ impl Broker {
     /// How the token for an applet's `token` service is kept here, if one is.
     pub fn token_kept(&self, subject: &str, service: &Value) -> Result<Option<Kept>, Refusal> {
         let s = Self::token_service(subject, service)?;
-        Ok(self.kept(subject, &s))
+        self.kept(subject, &s)
     }
 
     /// The same for a session's service (`None` too for one that isn't a `token` service).
     pub fn token_kept_for(&self, session: &str, service: &str) -> Result<Option<Kept>, Refusal> {
         let call = self.call(session, service)?;
-        Ok(self.kept(&call.subject, &call.service))
+        self.kept(&call.subject, &call.service)
     }
 
-    fn kept(&self, subject: &str, s: &Service) -> Option<Kept> {
+    fn kept(&self, subject: &str, s: &Service) -> Result<Option<Kept>, Refusal> {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let all: BTreeMap<String, String> = read_json(&self.dir.join(TOKENS_FILE));
-        all.get(&token_slot(subject, &s.id, &s.url)).map(|v| if v.starts_with(DEVICE_SEALED) { Kept::Device } else { Kept::Key })
+        let all: BTreeMap<String, String> = read_tokens_map(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved tokens couldn't be read."))?;
+        Ok(all.get(&token_slot(subject, &s.id, &s.url)).map(|v| if v.starts_with(DEVICE_SEALED) { Kept::Device } else { Kept::Key }))
     }
 
     /// Is a token kept for this applet's service that opens here? (One sealed with the person's key opens only with it,
@@ -2129,7 +2405,7 @@ impl Broker {
         let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.dir.join(TOKENS_FILE);
-        let mut all: BTreeMap<String, String> = read_json(&path);
+        let mut all: BTreeMap<String, String> = read_tokens_map(&path).map_err(|_| no("storage", "The saved tokens couldn't be read."))?;
         let slot = token_slot(subject, &s.id, &s.url);
         let Some(sealed) = all.get(&slot) else { return Ok(None) };
         if sealed.starts_with(DEVICE_SEALED) {
@@ -2366,6 +2642,26 @@ pub async fn svc_token_set<R: Runtime>(app: AppHandle<R>, state: State<'_, Servi
 pub async fn svc_token_has<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, subject: String, service: Value) -> Result<bool, Refusal> {
     let (broker, k) = token_ready(&app, &keys, &state, state.broker(&app)?.token_kept(&subject, &service)?).await?;
     broker.token_has(k.as_ref(), &subject, &service)
+}
+
+/// Read `service-tokens.json` if needed and return any notice for corrupt or unreadable saved service sign-ins.
+#[tauri::command]
+pub async fn svc_tokens_problem<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    let Ok(dir) = app.path().app_data_dir() else { return None };
+    let path = dir.join(TOKENS_FILE);
+    let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if read_tokens_map(&path).is_err() {
+        return tokens_path_refusal(&path).or_else(|| Some("Saved service sign-ins couldn't be read.".into()));
+    }
+    tokens_problem_for(&path)
+}
+
+/// Delete any `*.corrupt-*` backup files beside `service-tokens.json` without touching `service-tokens.json`.
+#[tauri::command]
+pub async fn svc_tokens_clear_backups<R: Runtime>(app: AppHandle<R>) -> Result<(), Refusal> {
+    let dir = app.path().app_data_dir().map_err(|_| no("storage", "The app's data folder couldn't be found."))?;
+    let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    remove_corrupt_files(&dir, TOKENS_FILE).map_err(|_| no("storage", "The saved backup couldn't be deleted."))
 }
 
 #[tauri::command]
@@ -3486,5 +3782,231 @@ mod tests {
         let mut names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["a.json", "b.json"]);
+    }
+
+    #[test]
+    fn corrupt_service_tokens_file_is_moved_aside_and_does_not_brick() {
+        let d = dir("tokens-corrupt");
+        let path = d.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&path, b"{not valid json").unwrap();
+        let log_dir = d.join(LOG_DIR);
+        let posts_dir = d.join(POSTS_DIR);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::create_dir_all(&posts_dir).unwrap();
+        let log_file = log_dir.join(format!("{}.json", sha256_hex(b"applet-a")));
+        let post_file = posts_dir.join("post-a.json");
+        std::fs::write(&log_file, b"[]").unwrap();
+        std::fs::write(&post_file, b"[]").unwrap();
+
+        let b = Broker::new(d.clone()).unwrap();
+        b.hold_token_secret(TokenSecret::new([2; 32]));
+        let k = Keys::generate();
+        assert_eq!(b.token_kept("applet-a", &matrix()).unwrap(), None);
+        let backups: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{not valid json");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}", "wholly corrupt file is atomically replaced with empty object");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(backups[0].path()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(tokens_problem_for(&path).is_some());
+        assert!(!b.token_has(&k, "applet-a", &matrix()).unwrap());
+        assert!(!b.oauth_any("applet-a").unwrap());
+        // Signing in / saving a new token recovers cleanly while leaving the backup file untouched and visible for any other lost sign-ins.
+        b.token_set("applet-a", &matrix(), Some("syt_secret")).unwrap();
+        assert!(b.token_has(&k, "applet-a", &matrix()).unwrap());
+        let b1_name = backups[0].file_name().into_string().unwrap();
+        assert!(
+            tokens_problem_for(&path).is_some_and(|m| m.contains(&b1_name)),
+            "backup notice stays visible from disk for other lost sign-ins until last-vault sign-out"
+        );
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{not valid json");
+
+        // Partially corrupt JSON object: valid sibling survives, corrupt entry is treated as absent, original copied to backup and replaced atomically.
+        let d2 = dir("tokens-corrupt-partial");
+        let path2 = d2.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d2).unwrap();
+        let b2 = Broker::new(d2.clone()).unwrap();
+        b2.hold_token_secret(TokenSecret::new([3; 32]));
+        b2.token_set("applet-good", &matrix(), Some("syt_good")).unwrap();
+        let good_raw: BTreeMap<String, String> = read_json(&path2);
+        let good_val = good_raw.values().next().unwrap().clone();
+        let bad_slot = token_slot("applet-bad", "matrix", URL);
+        let mut mixed = serde_json::Map::new();
+        mixed.insert(token_slot("applet-good", "matrix", URL), Value::String(good_val));
+        mixed.insert(bad_slot, serde_json::json!(12345));
+        let mixed_bytes = serde_json::to_vec(&mixed).unwrap();
+        std::fs::write(&path2, &mixed_bytes).unwrap();
+        let (parsed, problem) = read_tokens_map_with(&path2).unwrap();
+        assert!(problem.is_some_and(|m| m.contains("1 saved service sign-in")));
+        assert_eq!(parsed.len(), 1);
+        assert!(b2.token_has(&k, "applet-good", &matrix()).unwrap());
+        assert!(!b2.token_has(&k, "applet-bad", &matrix()).unwrap());
+        let backups2: Vec<_> = std::fs::read_dir(&d2)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
+            .collect();
+        assert_eq!(backups2.len(), 1);
+        assert_eq!(std::fs::read(backups2[0].path()).unwrap(), mixed_bytes);
+
+        // Partial sign-out (last_on_device = false) never touches *.corrupt-* backups, recovers a corrupt file to `{}`,
+        // clears logs and posts, and the notice lists every backup present on disk right now.
+        std::fs::write(&path, b"{truncated").unwrap();
+        forget_hub_services(
+            &d,
+            &[("applet-a".into(), "matrix".into(), URL.into())],
+            &[],
+            &["applet-a".into()],
+            &["post-a.json".into()],
+            false,
+        )
+        .unwrap();
+        assert!(!path.exists());
+        assert!(!log_file.exists(), "logs are still removed when service-tokens.json was corrupt");
+        assert!(!post_file.exists(), "post indexes are still removed when service-tokens.json was corrupt");
+        let mut backup_names_after: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("service-tokens.json.corrupt-"))
+            .collect();
+        backup_names_after.sort();
+        assert_eq!(backup_names_after.len(), 2, "partial sign-out must keep existing and new backups: {backup_names_after:?}");
+        let notice = tokens_problem_for(&path).expect("notice must list backups on disk");
+        for name in &backup_names_after {
+            assert!(notice.contains(name), "notice {notice:?} should list {name}");
+        }
+
+        // Notice reflects disk dynamically: deleting one backup removes it from the notice without any cached name.
+        std::fs::remove_file(d.join(&backup_names_after[0])).unwrap();
+        let notice_after_del = tokens_problem_for(&path).expect("remaining backup still listed");
+        assert!(
+            notice_after_del.contains(&format!("a backup is kept at {}.", backup_names_after[1])),
+            "notice must list only the remaining backup: {notice_after_del:?} (deleted {}, kept {})",
+            backup_names_after[0],
+            backup_names_after[1]
+        );
+
+        // Partial sign-out on d2 preserves both the *.corrupt-* backup and the other vault's valid token.
+        forget_hub_services(&d2, &[], &[], &["applet-bad".into()], &[], false).unwrap();
+        let backups2_after: Vec<_> = std::fs::read_dir(&d2)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("service-tokens.json.corrupt-"))
+            .collect();
+        assert_eq!(backups2_after.len(), 1, "partial sign-out must not touch backups: {backups2_after:?}");
+        assert!(b2.token_has(&k, "applet-good", &matrix()).unwrap());
+
+        // last_on_device = true deletes all *.corrupt-* backups (even when service-tokens.json is absent) and clears the notice.
+        let leftover = d.join("service-tokens.json.corrupt-999");
+        std::fs::write(&leftover, b"secret").unwrap();
+        forget_hub_services(&d, &[], &[], &[], &[], true).unwrap();
+        assert!(!leftover.exists());
+        assert!(tokens_problem_for(&path).is_none());
+
+        // Backup creation uses create_new and never overwrites an existing file at the same timestamp.
+        let d4 = dir("tokens-corrupt-collision");
+        let path4 = d4.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d4).unwrap();
+        let ts_now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let pre = d4.join(format!("service-tokens.json.corrupt-{ts_now}"));
+        let pre_next = d4.join(format!("service-tokens.json.corrupt-{}", ts_now + 1));
+        std::fs::write(&pre, b"existing-0").unwrap();
+        std::fs::write(&pre_next, b"existing-1").unwrap();
+        std::fs::write(&path4, b"{bad").unwrap();
+        let (parsed4, _) = read_tokens_map_with(&path4).unwrap();
+        assert!(parsed4.is_empty());
+        assert_eq!(std::fs::read(&path4).unwrap(), b"{}");
+        assert_eq!(std::fs::read(&pre).unwrap(), b"existing-0");
+        assert_eq!(std::fs::read(&pre_next).unwrap(), b"existing-1");
+        assert_eq!(corrupt_backup_names(&path4).len(), 3);
+
+        // Genuine non-InvalidData I/O errors still fail and leave the path untouched, with a notice and no backup.
+        let d3 = dir("tokens-io-err");
+        let path3 = d3.join(TOKENS_FILE);
+        std::fs::create_dir_all(&path3).unwrap();
+        let b3 = Broker::new(d3.clone()).unwrap();
+        b3.hold_token_secret(TokenSecret::new([4; 32]));
+        assert_eq!(code(b3.token_set("applet-a", &matrix(), Some("syt_secret"))), "storage");
+        assert!(path3.is_dir());
+        assert!(corrupt_backup_names(&path3).is_empty());
+        assert!(tokens_problem_for(&path3).is_some_and(|m| m.contains("isn't a regular file")));
+    }
+
+    #[test]
+    fn remove_corrupt_backups_clears_notice_without_touching_live_file() {
+        let d_clear = dir("tokens-corrupt-clear");
+        let path_clear = d_clear.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d_clear).unwrap();
+        std::fs::write(&path_clear, b"{}").unwrap();
+        std::fs::write(d_clear.join("service-tokens.json.corrupt-1"), b"old").unwrap();
+        assert!(tokens_problem_for(&path_clear).is_some());
+        remove_corrupt_files(&d_clear, TOKENS_FILE).unwrap();
+        assert!(corrupt_backup_names(&path_clear).is_empty());
+        assert_eq!(std::fs::read(&path_clear).unwrap(), b"{}");
+        assert!(tokens_problem_for(&path_clear).is_none());
+    }
+
+    #[test]
+    fn tokens_file_refuses_symlinks_and_non_regular_files_without_copying() {
+        let k_dir = dir("tokens-dir-check");
+        let dir_path = k_dir.join(TOKENS_FILE);
+        std::fs::create_dir_all(&dir_path).unwrap();
+        assert!(read_tokens_map_with(&dir_path).is_err());
+        assert!(corrupt_backup_names(&dir_path).is_empty());
+        assert!(tokens_problem_for(&dir_path).is_some_and(|m| m.contains("isn't a regular file")));
+
+        // Symlinks (pointing to a readable non-JSON file or dangling) are refused without reading, copying, or replacing.
+        #[cfg(unix)]
+        {
+            let d5 = dir("tokens-symlink");
+            let d5_target = dir("tokens-symlink-target");
+            std::fs::create_dir_all(&d5).unwrap();
+            std::fs::create_dir_all(&d5_target).unwrap();
+            let target = d5_target.join("outside.txt");
+            std::fs::write(&target, b"not json secret").unwrap();
+            let link = d5.join(TOKENS_FILE);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            let b5 = Broker::new(d5.clone()).unwrap();
+            b5.hold_token_secret(TokenSecret::new([5; 32]));
+            assert!(read_tokens_map_with(&link).is_err());
+            assert_eq!(code(b5.token_set("applet-a", &matrix(), Some("syt_secret"))), "storage");
+            assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+            assert_eq!(std::fs::read(&target).unwrap(), b"not json secret");
+            assert!(corrupt_backup_names(&link).is_empty(), "must never copy a symlink target into a backup");
+            assert!(tokens_problem_for(&link).is_some_and(|m| m.contains("symlink")));
+
+            // Dangling symlink is refused (not treated as missing).
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(d5_target.join("missing.txt"), &link).unwrap();
+            assert!(read_tokens_map_with(&link).is_err());
+            assert!(corrupt_backup_names(&link).is_empty());
+            assert!(tokens_problem_for(&link).is_some_and(|m| m.contains("symlink")));
+        }
+
+        // Non-regular special file (FIFO) is refused immediately without blocking or copying.
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+        {
+            let d6 = dir("tokens-fifo");
+            std::fs::create_dir_all(&d6).unwrap();
+            let fifo = d6.join(TOKENS_FILE);
+            let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+            assert!(read_tokens_map_with(&fifo).is_err());
+            assert!(corrupt_backup_names(&fifo).is_empty());
+            assert!(tokens_problem_for(&fifo).is_some_and(|m| m.contains("isn't a regular file")));
+        }
     }
 }
