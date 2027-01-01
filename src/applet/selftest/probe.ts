@@ -34,7 +34,7 @@ export const PROBE_CHECKS: { id: string; label: string }[] = [
   { id: "navParse", label: "Navigation during page parse stopped" },
 ];
 
-/** The checks the in-frame probe reports itself; the rest are judged by the host. */
+/** The navigation checks judged by the host; the remaining PROBE_CHECKS are reported by the in-frame probe. */
 export const NAV_STAGES = [
   { id: "navSelf", vector: "self" },
   { id: "navMeta", vector: "meta" },
@@ -42,6 +42,9 @@ export const NAV_STAGES = [
   { id: "navParse", vector: "parse" },
 ] as const;
 export type NavVector = (typeof NAV_STAGES)[number]["vector"];
+const NAV_CHECK_IDS: ReadonlySet<string> = new Set(NAV_STAGES.map((s) => s.id));
+/** Check IDs owned by the main in-frame probe (excludes host-only navigation checks). */
+export const FRAME_CHECK_IDS: readonly string[] = PROBE_CHECKS.map((c) => c.id).filter((id) => !NAV_CHECK_IDS.has(id));
 
 export type ProbeCheck = { id: string; label: string; ok: boolean };
 /** `sealed` = all pass; `approved-code` = only WebRTC checks fail; `failed` = anything else (including no evidence). */

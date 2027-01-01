@@ -58,6 +58,7 @@ async function passProxy() { for (let i = 0; i < 20 && heldProxy.length; i++) aw
 const PROXY = "http://127.0.0.1:43210";
 const ALL_PASS = () => Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
 const NO_RTC = () => Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, c.id !== "webrtc" && c.id !== "webrtcChild"]));
+const GateProbe = ({ useGate }: { useGate: () => string }) => <span data-testid="gate">{useGate()}</span>;
 
 describe("the self-test, from a start", () => {
   beforeEach(() => { localStorage.clear(); answerOverride = null; proxyOverride = null; hangProxy = false; proxyMounts = 0; inShell(false); shell.discover = () => Promise.resolve(null); });
@@ -316,13 +317,14 @@ describe("the self-test, from a start", () => {
     expect(screen.queryByText(/stay on/i)).toBeNull();
   }, 15_000);
 
-  it("reports storage failure accurately when storeSelfTest fails over an existing valid pass", async () => {
+  it("clears the old pass and fails closed when storeSelfTest fails over an existing valid pass", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     inShell(true);
     shell.discover = () => Promise.resolve(PROXY);
-    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    answerOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: NO_RTC(), violation: false };
     const { run } = await start();
-    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    const { SELFTEST_KEY, readSelfTestRaw, storeSelfTest } = await import("./gate");
     await act(async () => { await run.whenGateKnown(); });
     const s = runState(run);
     expect(storeSelfTest({ platform: run.PLATFORM, passedAt: new Date().toISOString(), appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime! })).toBe(true);
@@ -331,12 +333,106 @@ describe("the self-test, from a start", () => {
       if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
       origSetItem(k, v);
     });
+    const gateView = render(<GateProbe useGate={run.useGate} />);
     await pass();
     await passProxy();
-    expect(run.gateNow()).toBe("sealed");
+    expect(readSelfTestRaw()).toBeNull();
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("applets are off");
+    expect(logged).toContain("could not be saved");
+    expect(logged).not.toContain("leaving applets on");
+  }, 15_000);
+
+  it("uses the new result in memory when both setItem and removeItem fail over a stale pass", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    answerOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: NO_RTC(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    const s = runState(run);
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: new Date().toISOString(), appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime! })).toBe(true);
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      origSetItem(k, v);
+    });
+    vi.spyOn(localStorage, "removeItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origRemoveItem(k);
+    });
+    const gateView = render(<GateProbe useGate={run.useGate} />);
+    await pass();
+    await passProxy();
+    expect(run.gateNow()).toBe("approved-code");
+    expect(gateView.getByTestId("gate").textContent).toBe("approved-code");
     const logged = warn.mock.calls.flat().join(" ");
     expect(logged).toContain("leaving applets on");
     expect(logged).toContain("storage could not be updated");
+  }, 15_000);
+
+  it("closes the in-memory gate when a failed rerun cannot clear a stale stored pass", async () => {
+    const { run } = await start();
+    const { SELFTEST_KEY, storeSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    const s = runState(run);
+    expect(storeSelfTest({ platform: run.PLATFORM, passedAt: new Date().toISOString(), appVersion: s.version!, userAgent: navigator.userAgent, mode: "sealed", runtime: s.runtime! })).toBe(true);
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    vi.spyOn(localStorage, "removeItem").mockImplementation((k: string) => {
+      if (k === SELFTEST_KEY) throw new DOMException("SecurityError", "SecurityError");
+      origRemoveItem(k);
+    });
+    answerOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const gateView = render(<GateProbe useGate={run.useGate} />);
+    await pass();
+    expect(runState(run).last?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("closed");
+    expect(gateView.getByTestId("gate").textContent).toBe("closed");
+  }, 15_000);
+
+  it("ignores host-only navigation check IDs in the frame report on both srcdoc and proxy lanes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    // Only the main stage answers, claiming every check including host-only nav checks passed.
+    await act(async () => { held.shift()!(); });
+    await act(async () => { heldProxy.shift()!(); });
+    // Timeout before any navigation stage completes.
+    await act(async () => { vi.advanceTimersByTime(66_000); });
+    const s = runState(run);
+    expect(s.last?.mode).toBe("failed");
+    expect(s.last?.checks.filter((c) => c.id.startsWith("nav")).every((c) => !c.ok)).toBe(true);
+    expect(s.proxyLast?.mode).toBe("failed");
+    expect(s.proxyLast?.checks.filter((c) => c.id.startsWith("nav")).every((c) => !c.ok)).toBe(true);
+    expect(run.gateNow()).toBe("closed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("main self-test did not pass"), expect.any(String));
+  }, 15_000);
+
+  it("warns from this run's main result even if storage is cleared before a delayed proxy fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    proxyOverride = (nav) => nav ? { report: null, violation: false } : { report: ALL_PASS(), violation: false };
+    const { run } = await start();
+    const { clearSelfTest } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    expect(run.gateNow()).toBe("sealed");
+    // Simulate another window clearing the stored pass before the delayed proxy failure arrives.
+    act(() => { clearSelfTest(); });
+    expect(run.gateNow()).toBe("closed");
+    await passProxy();
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("leaving applets on");
+    expect(logged).not.toContain("main self-test did not pass");
   }, 15_000);
 
   it("waits until srcdoc finishes before warning and exposing proxyLast when the proxy finishes first", async () => {

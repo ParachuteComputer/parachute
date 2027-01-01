@@ -227,4 +227,49 @@ describe("useSealedFrame srcdoc arming gap", () => {
     expect(loadedAgainSpy).not.toHaveBeenCalled();
     expect(readyMsgs(seen)).toHaveLength(1);
   });
+
+  it("ignores an about:blank load fired during layout effect on an in-place srcDoc change", () => {
+    const seen: { uni?: number; event?: string }[] = [];
+    const loadedAgainSpy = vi.spyOn(violations, "loadedAgain");
+    let iframeEl: HTMLIFrameElement | null = null;
+    const sawNoSrcDoc: boolean[] = [];
+    const readyAfterLayoutLoad: number[] = [];
+
+    function Host({ srcDoc, fireLayoutLoad }: { srcDoc: string; fireLayoutLoad: boolean }) {
+      const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant });
+      const attach = (el: HTMLIFrameElement | null) => {
+        frame.current = el;
+        if (el && !iframeEl) {
+          iframeEl = el;
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => {
+            seen.push(msg as { uni?: number; event?: string });
+          }) as typeof window.postMessage);
+        }
+      };
+      useLayoutEffect(() => {
+        if (!fireLayoutLoad || !iframeEl) return;
+        sawNoSrcDoc.push(iframeEl.hasAttribute("srcdoc"));
+        iframeEl.dispatchEvent(new Event("load"));
+        readyAfterLayoutLoad.push(readyMsgs(seen).length);
+      });
+      return <iframe ref={attach} title="srcdoc-layout-change" srcDoc={liveDoc} onLoad={onLoad} />;
+    }
+
+    const view = render(<Host srcDoc="<p>one</p>" fireLayoutLoad={false} />);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    expect(readyMsgs(seen)).toHaveLength(1);
+    seen.length = 0;
+
+    // Re-rendering with a new srcDoc removes the srcdoc attribute during commit; a layout-phase load fires before passive effects update sessionDocRef.
+    view.rerender(<Host srcDoc="<p>two</p>" fireLayoutLoad={true} />);
+    expect(sawNoSrcDoc[0]).toBe(false);
+    expect(readyAfterLayoutLoad[0]).toBe(0);
+    expect(loadedAgainSpy).not.toHaveBeenCalled();
+
+    // Once document two commits and loads, ready fires once with no false second load.
+    expect(iframeEl!.getAttribute("srcdoc")).toBe("<p>two</p>");
+    if (readyMsgs(seen).length === 0) act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    expect(readyMsgs(seen)).toHaveLength(1);
+    expect(loadedAgainSpy).not.toHaveBeenCalled();
+  });
 });

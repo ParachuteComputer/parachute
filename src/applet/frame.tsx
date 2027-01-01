@@ -238,8 +238,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       return;
     }
     const doc = sessionDocRef.current;
-    // Also allow a synchronous srcdoc load fired during React's commit mutation phase before useLayoutEffect runs.
-    if (!doc || (armedRef.current !== doc && frame.current?.getAttribute("srcdoc") !== doc)) return;
+    // Require doc === srcDocRef.current (set during render) so an in-place srcDoc change removing the srcdoc attribute
+    // before passive effects flush cannot look like a load of the old doc; also allow a synchronous srcdoc load fired
+    // during React's commit mutation phase before useLayoutEffect runs.
+    if (!doc || doc !== srcDocRef.current || (armedRef.current !== doc && frame.current?.getAttribute("srcdoc") !== doc)) return;
     docLoaded(doc);
   }, [via, sendDoc, docLoaded]);
   /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */

@@ -48,12 +48,14 @@ export function readSelfTest(): SelfTestPass | null { return parseSelfTest(readS
 export function storeSelfTest(pass: SelfTestPass): boolean {
   let ok = false;
   try { localStorage.setItem(SELFTEST_KEY, JSON.stringify(pass)); ok = true; } catch { /* storage unavailable: the gate stays closed */ }
-  notify();
+  if (ok) notify();
   return ok;
 }
-export function clearSelfTest(): void {
-  try { localStorage.removeItem(SELFTEST_KEY); } catch { /* storage unavailable */ }
-  notify();
+export function clearSelfTest(): boolean {
+  let ok = false;
+  try { localStorage.removeItem(SELFTEST_KEY); ok = true; } catch { /* storage unavailable */ }
+  if (ok) notify();
+  return ok;
 }
 
 export const currentUserAgent = () => (typeof navigator === "undefined" ? "" : navigator.userAgent);
