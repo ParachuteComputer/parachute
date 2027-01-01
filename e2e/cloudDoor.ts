@@ -46,7 +46,9 @@ export async function startCloudDoor(build = "dist"): Promise<CloudDoor> {
     const file = fileIn(DIST, path);
     if (file) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
     // any other address: the app's page (Cloud's not_found_handling = "single-page-application")
-    return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(join(DIST, "index.html")));
+    const page = fileIn(DIST, "/index.html");
+    if (!page) return send(500, "text/plain", "dist/index.html is missing or outside the build");
+    return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(page));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
