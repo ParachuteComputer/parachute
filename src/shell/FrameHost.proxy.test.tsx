@@ -137,6 +137,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "userActivation");
   Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
   vi.useRealTimers();
+  vi.doUnmock("../applet/selftest/run");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -346,6 +347,7 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     await seedPass("sealed", "sealed");
     const { HOST_PROXY_TIMEOUT_MS } = await import("../applet/frame");
     const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
     const { WATCHDOG_MS } = await import("./FrameHost");
     await sandboxOrigin();
     const fh = await mountFrameHost({ from: "vault" });
@@ -360,8 +362,12 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     expect(f.getAttribute("src")).toBe(proxySrc(PROXY));
     expect(b.getAttribute("src")).toBe(proxySrc(PROXY));
 
-    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS - HOST_PROXY_TIMEOUT_MS - 10); });
     expect(fh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
+    // BarHost hides and closes RPC immediately while waiting NAME_WAIT_MS for a queued frame-src violation.
+    expect(b.style.display).toBe("none");
+    expect(bh.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
     expect(bh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
     vi.useRealTimers();
   });
@@ -483,11 +489,14 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     expect(bh.onFailed).toHaveBeenCalledWith("it left its page", false);
     expect(bh.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
 
-    // Fresh BarHost going silent after hello fails at WATCHDOG_MS.
+    // Fresh BarHost going silent after hello hides immediately and waits NAME_WAIT_MS before failing.
     const bh2 = await mountBarHost();
     const b2 = bh2.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
     await proxyHandshake(b2);
     act(() => { vi.advanceTimersByTime(WATCHDOG_MS + 10); });
+    expect(b2.style.display).toBe("none");
+    expect(bh2.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
     expect(bh2.onFailed).toHaveBeenCalledWith("it went silent", false);
     vi.useRealTimers();
   });
@@ -550,15 +559,98 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     await from(b3.contentWindow!, { px: "violation", token: load3.token, directive: "frame-src", blockedURI: OUT });
     expect(bh3.onFailed).toHaveBeenCalledTimes(1);
     expect(bh3.onFailed).toHaveBeenCalledWith("it tried to leave its sealed frame", true);
+    vi.useRealTimers();
+  });
 
-    // Case 4: a persisted violation arriving after a transient watchdog failure (before unmount) is still persisted.
-    const bh4 = await mountBarHost();
-    const b4 = bh4.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]')!;
-    const { load: load4 } = await proxyHandshake(b4);
-    act(() => { vi.advanceTimersByTime(WATCHDOG_MS + 10); });
-    expect(bh4.onFailed).toHaveBeenCalledWith("it went silent", false);
-    await from(b4.contentWindow!, { px: "violation", token: load4.token, directive: "frame-src", blockedURI: OUT });
-    expect(bh4.onFailed).toHaveBeenLastCalledWith("it tried to leave its sealed frame", true);
+  it("waits NAME_WAIT_MS on watchdog expiry through BottomBar/BarSlot so a queued violation persists barFailed", async () => {
+    vi.useFakeTimers();
+    inShell(true);
+    shell.origin = PROXY;
+    // Mock selftest/run before importing BottomBar/FrameHost so frameSource sees an open gate while gate.ts stays real.
+    vi.doMock("../applet/selftest/run", () => ({
+      gateNow: () => "sealed",
+      selfTestRunning: () => false,
+      subscribeGate: () => () => {},
+      useGate: () => "sealed",
+    }));
+    const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
+    const { WATCHDOG_MS } = await import("./FrameHost");
+    const { default: BottomBar } = await import("./BottomBar");
+    const { FRAMES_KEY, FRAME_TAG, allowFrame, currentChoice, readFrameRecord } = await import("./frameSource");
+    const WITH_BAR = "export function Bar() { return null; }\nexport default function Frame() { return null; }";
+    const mountRealBar = async () => {
+      localStorage.clear();
+      dropAllKept();
+      seedVault();
+      await seedPass("sealed", "sealed");
+      await sandboxOrigin();
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("/api/records") || url.endsWith("/api/vault")) {
+          return new Response('{"error":"not_found"}', { status: 404, headers: { "content-type": "application/json" } });
+        }
+        const notes = [{ id: "f1", path: "Parachute/Frame", extension: "tsx", tags: [FRAME_TAG], content: WITH_BAR, metadata: { frame: {} }, createdAt: "2026-12-19T00:00:00Z", updatedAt: "2026-12-19T00:00:00Z" }];
+        return new Response(JSON.stringify(url.includes("/api/notes") ? notes : {}), { status: 200, headers: { "content-type": "application/json" } });
+      }));
+      await readFrameRecord();
+      const choice = currentChoice();
+      if (choice.run !== "built-in" || choice.why !== "ask") {
+        throw new Error(`expected ask choice, got ${JSON.stringify(choice)}`);
+      }
+      expect(await allowFrame(choice.card.vault, choice.card.noteId, choice.card.hash)).toEqual({ ok: true });
+      const view = render(<MemoryRouter initialEntries={["/"]}><BottomBar /></MemoryRouter>);
+      await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+      const iframe = view.container.querySelector<HTMLIFrameElement>('iframe[data-frame="bar"]');
+      if (!iframe) throw new Error("expected BarSlot to mount BarHost iframe");
+      expect(iframe.getAttribute("src")).toBe(proxySrc(PROXY));
+      return { ...view, iframe, hash: choice.card.hash };
+    };
+
+    // Case 4: through the real BottomBar/BarSlot path (production barFailed), when the watchdog expires the iframe is
+    // hidden and RPC is closed while BarHost stays mounted for NAME_WAIT_MS; a queued frame-src violation persists
+    // barFailed in localStorage before unmount.
+    const real1 = await mountRealBar();
+    const { seen: seen4, load: load4 } = await proxyHandshake(real1.iframe);
+    real1.iframe.getClientRects = () => [new DOMRect(0, 0, 300, 56)] as unknown as DOMRectList;
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    real1.iframe.focus();
+    const before4 = seen4.length;
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    // Hidden and RPC closed immediately, but still mounted (production barFailed has not unmounted BarHost yet).
+    expect(real1.iframe.style.display).toBe("none");
+    expect(real1.container.querySelector('iframe[data-frame="bar"]')).toBe(real1.iframe);
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!).barFailed).toBeUndefined();
+    await from(real1.iframe.contentWindow!, { px: "msg", token: load4.token, data: { pf: 1, id: "g-after-wd", method: "nav.go", params: { to: "/v/home/a/r1" } } });
+    expect(seen4.length).toBe(before4);
+    // A beat or visibilitychange during the grace wait must not revive the bar or re-arm the watchdog.
+    await from(real1.iframe.contentWindow!, { px: "msg", token: load4.token, data: { pf: 1, beat: 1 } });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    // A violation arriving within NAME_WAIT_MS persists barFailed in localStorage and unmounts BarHost.
+    act(() => { vi.advanceTimersByTime(25); });
+    await from(real1.iframe.contentWindow!, { px: "violation", token: load4.token, directive: "frame-src", blockedURI: OUT });
+    expect(real1.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!).barFailed).toEqual({
+      hash: real1.hash,
+      why: "it tried to leave its sealed frame",
+    });
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS * 2); });
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!).barFailed).toEqual({
+      hash: real1.hash,
+      why: "it tried to leave its sealed frame",
+    });
+    real1.unmount();
+
+    // Without a violation in NAME_WAIT_MS, the watchdog unmounts BarHost and does NOT persist barFailed.
+    const real2 = await mountRealBar();
+    await proxyHandshake(real2.iframe);
+    act(() => { vi.advanceTimersByTime(WATCHDOG_MS); });
+    expect(real2.iframe.style.display).toBe("none");
+    expect(real2.container.querySelector('iframe[data-frame="bar"]')).toBe(real2.iframe);
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
+    expect(real2.container.querySelector('iframe[data-frame="bar"]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(FRAMES_KEY)!).barFailed).toBeUndefined();
+    real2.unmount();
     vi.useRealTimers();
   });
 
@@ -710,6 +802,7 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     shell.origin = PROXY;
     await seedPass("sealed", "sealed");
     const { sandboxOrigin } = await import("../applet/sandboxTransport");
+    const { NAME_WAIT_MS } = await import("../applet/violations");
     const { WATCHDOG_MS } = await import("./FrameHost");
     await sandboxOrigin();
 
@@ -758,6 +851,9 @@ describe("FrameHost and BarHost proxy selection and fallback", { timeout: 20_000
     act(() => { vi.advanceTimersByTime(WATCHDOG_MS - 100); });
     expect(bh.onFailed).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(200); });
+    expect(b.style.display).toBe("none");
+    expect(bh.onFailed).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(NAME_WAIT_MS); });
     expect(bh.onFailed).toHaveBeenCalledWith("it didn't start in time", false);
     vi.useRealTimers();
   });

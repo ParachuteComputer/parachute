@@ -247,6 +247,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
   const armRef = useRef<() => void>(() => {});
   const failRef = useRef<(why: string, persist: boolean) => void>((why, persist) => failedRef.current(why, persist));
   const clearWatchdogRef = useRef<() => void>(() => {});
+  const graceStopRef = useRef<((why: string) => boolean) | null>(null);
   const [leftToken, setLeftToken] = useState<string | null>(null);
   const loadedTokenRef = useRef<string | null>(null);
   const loadedSrcDocRef = useRef<{ el: HTMLIFrameElement; doc: string } | null>(null);
@@ -289,17 +290,24 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     if (via === undefined || stopped) return;
     heard.current = false;
     let done = false;
-    let persisted = false;
-    let waitingLeft = false;
+    let waitingGrace = false;
     // armed for its first word, and again at each beat; held while the app is in the background (timers are slowed there)
     let timer = 0;
-    // A persisted failure (e.g. a frame-src violation arriving right after a transient watchdog timeout before unmount)
-    // still records itself instead of being dropped by a prior session-only failure.
-    const fail = (why: string, persist: boolean) => { if (persisted || (done && !persist)) return; done = true; if (persist) persisted = true; window.clearTimeout(timer); failedRef.current(why, persist); };
-    const arm = () => { window.clearTimeout(timer); if (!done && !waitingLeft && document.visibilityState !== "hidden") timer = window.setTimeout(() => fail(heard.current ? "it went silent" : "it didn't start in time", false), WATCHDOG_MS); };
+    const fail = (why: string, persist: boolean) => { if (done) return; done = true; window.clearTimeout(timer); failedRef.current(why, persist); };
+    const arm = () => {
+      window.clearTimeout(timer);
+      if (!done && !waitingGrace && document.visibilityState !== "hidden") {
+        timer = window.setTimeout(() => {
+          const why = heard.current ? "it went silent" : "it didn't start in time";
+          // On the proxy, hide the frame and close RPC while waiting NAME_WAIT_MS so a queued frame-src violation still
+          // arrives before barFailed unmounts BarHost; srcdoc has no violation channel and fails immediately.
+          if (!graceStopRef.current?.(why)) fail(why, false);
+        }, WATCHDOG_MS);
+      }
+    };
     armRef.current = arm;
     failRef.current = fail;
-    clearWatchdogRef.current = () => { waitingLeft = true; window.clearTimeout(timer); };
+    clearWatchdogRef.current = () => { waitingGrace = true; window.clearTimeout(timer); };
     const seen = () => { if (document.visibilityState === "hidden") window.clearTimeout(timer); else arm(); };
     document.addEventListener("visibilitychange", seen);
     seen();
@@ -315,12 +323,29 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
       : (m: unknown) => ref.current?.contentWindow?.postMessage(m, "*");
     const host = createFrameHost(post, shellDeps((to, replace) => navRef.current(to, { replace }), () => ref.current, "vault", () => true), { slot: "bar" });
     hostRef.current = host;
-    // A frame-src-blocked navigation emits both px:violation and a second px:load (applet/violations.ts). On a second
-    // px:load, close RPC and hide the iframe immediately, then wait NAME_WAIT_MS before resetting the proxy so a
-    // co-emitted px:violation still arrives and persists barFailed even if px:load won the race.
+    // A frame-src-blocked navigation emits both px:violation and a second px:load (applet/violations.ts), and a
+    // co-emitted px:violation can also sit queued behind a watchdog timeout. Close RPC, stop the watchdog, and hide the
+    // iframe immediately, then wait NAME_WAIT_MS before resetting the proxy and calling onFailed(..., false) so a queued
+    // px:violation still arrives before barFailed unmounts BarHost and persists it.
     let left = false;
     let leftTimer: number | null = null;
     const clearLeft = () => { if (leftTimer !== null) { window.clearTimeout(leftTimer); leftTimer = null; } };
+    const waitThenStop = (why: string): boolean => {
+      if (!via) return false;
+      if (left) return true;
+      left = true;
+      host.close();
+      clearWatchdogRef.current();
+      setLeftToken(activeToken);
+      leftTimer = window.setTimeout(() => {
+        leftTimer = null;
+        proxy.resetProxy();
+        setStopped(true);
+        failRef.current(why, false);
+      }, NAME_WAIT_MS);
+      return true;
+    };
+    if (via) graceStopRef.current = waitThenStop;
     const onMessage = (e: MessageEvent) => {
       let data: unknown;
       if (via) {
@@ -329,18 +354,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
         if (note.px === "ack") return;
         if (note.px === "load") {
           if (loadedTokenRef.current === note.token) {
-            if (!left) {
-              left = true;
-              host.close();
-              clearWatchdogRef.current();
-              setLeftToken(activeToken);
-              leftTimer = window.setTimeout(() => {
-                leftTimer = null;
-                proxy.resetProxy();
-                setStopped(true);
-                failRef.current("it left its page", false);
-              }, NAME_WAIT_MS);
-            }
+            waitThenStop("it left its page");
           } else {
             loadedTokenRef.current = note.token;
           }
@@ -372,7 +386,7 @@ export function BarHost({ hash, js, imports, state, onFailed }: { hash: string; 
     const initialScheme = schemeOf(tokensNow());
     const off = followLook(host, look.current, via ? proxy.sendScheme : undefined, initialScheme);
     if (via) proxy.deliverDoc(activeToken, initialScheme);
-    return () => { clearLeft(); proxy.disarmSession(); host.close(); if (hostRef.current === host) hostRef.current = null; removeEventListener("message", onMessage); off(); };
+    return () => { clearLeft(); if (graceStopRef.current === waitThenStop) graceStopRef.current = null; proxy.disarmSession(); host.close(); if (hostRef.current === host) hostRef.current = null; removeEventListener("message", onMessage); off(); };
   }, [via, activeToken, doc, stopped]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new address, a new count, a place pinned: told at once
