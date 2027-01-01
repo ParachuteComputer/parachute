@@ -105,13 +105,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     }
     return s;
   }, [via, resetProxy]);
-  // Track mount state in a layout effect rather than clearing proxySession in a passive cleanup, so StrictMode's
-  // simulated unmount/remount preserves an early proxy load while real unmount still closes liveProxy().
+  // Track mount state in a layout effect. Cleanup runs on Suspense hide, unmount, and StrictMode's simulated unmount:
+  // end any proxy session immediately so nothing sent or received while hidden carries over, and on setup after a
+  // cleanup always reload sandbox.html from scratch so the document restarts under a fresh token.
   const reconnectPending = useRef(false);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; reconnectPending.current = true; };
-  }, []);
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const prevProxyInputs = useRef<{ via: string | null; srcDoc: string } | null>(null);
   useLayoutEffect(() => {
@@ -124,7 +121,6 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       return;
     }
     if (via && prev.srcDoc !== srcDoc) {
-      reconnectPending.current = false;
       const s = proxySession.current;
       const expected = proxySrc(via);
       const matches = !!s && frame.current === s.el && s.src === expected && s.el.getAttribute("src") === expected;
@@ -144,6 +140,24 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       }
     }
   }, [via, srcDoc, resetProxy]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    if (reconnectPending.current) {
+      reconnectPending.current = false;
+      const v = prevProxyInputs.current?.via;
+      if (v) {
+        resetProxy();
+        if (frame.current) frame.current.src = proxySrc(v);
+      }
+    }
+    return () => {
+      mounted.current = false;
+      if (prevProxyInputs.current?.via) {
+        reconnectPending.current = true;
+        resetProxy();
+      }
+    };
+  }, [resetProxy]);
   const sheetRef = useRef(!!opts.sheet);
   useLayoutEffect(() => { sheetRef.current = !!opts.sheet; }, [opts.sheet]);
   // the Look's own faces the document was made with, and those sent to it since beyond them ("" while they are the
@@ -286,30 +300,12 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     setDocToken(nextToken);
   }, [liveProxy]);
   useEffect(() => { if (via && armed === srcDoc) sendDoc(srcDoc); }, [via, armed, srcDoc, sendDoc]);
-  // After a Suspense hide and reveal (React 19 keeps passive effects connected, so the delivery effect above won't
-  // re-run for the same srcDoc), re-check the committed iframe: adopt a session recorded while hidden (or re-arm one
-  // whose token was never sent), otherwise reload the proxy. (StrictMode disconnects passive effects first, so
-  // sessionDocRef.current is null there and this stays a no-op.)
-  useLayoutEffect(() => {
-    if (!reconnectPending.current) return;
-    reconnectPending.current = false;
-    if (!via || sessionDocRef.current !== srcDoc) return;
-    const el = frame.current;
-    const expected = proxySrc(via);
-    const s = proxySession.current;
-    if (s && el === s.el && s.src === expected && el.getAttribute("src") === expected) {
-      if (!s.sent) { s.doc = null; s.docToken = null; }
-      sendDoc(srcDoc);
-    } else {
-      resetProxy();
-      if (el && el.getAttribute("src") === expected) el.src = expected;
-    }
-  }, [via, srcDoc, resetProxy, sendDoc]);
 
   const onLoad = useCallback((e: SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;
     // through the proxy this is its page (the document's own loads come as messages)
     if (via) {
+      if (!mounted.current) return;
       const expected = proxySrc(via);
       if (el.getAttribute("src") !== expected) {
         resetProxy();

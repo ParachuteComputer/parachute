@@ -42,6 +42,10 @@ describe("useSealedFrame proxy lifecycle", () => {
     }
     const { container } = render(<StrictMode><Host /></StrictMode>);
     const iframe = container.querySelector("iframe")!;
+    if (iframe.contentWindow && !seenWins.has(iframe.contentWindow)) {
+      seenWins.add(iframe.contentWindow);
+      vi.spyOn(iframe.contentWindow, "postMessage").mockImplementation(((msg: unknown) => { seen.push(msg as LoadMsg); }) as typeof window.postMessage);
+    }
     act(() => { iframe.dispatchEvent(new Event("load")); });
     expect(loadMsgs(seen)).toHaveLength(1);
   });
@@ -245,19 +249,27 @@ describe("useSealedFrame proxy lifecycle", () => {
     expect(fromFrameSeen).toEqual([]);
   });
 
-  it("posts only one load message and answers when an early load fires under StrictMode (Claude N1)", () => {
+  it("clears an early load, reloads sandbox.html, and posts one load message under StrictMode", () => {
     const seen: LoadMsg[] = [];
     const states: { answered: boolean }[] = [];
     const seenWins = new Set<Window>();
+    let srcSetCount = 0;
+    const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
     function Host() {
       const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>strict-fast</p>", router, grant, via: PROXY });
       states.push({ answered });
       const fired = useRef(false);
       const attach = (el: HTMLIFrameElement | null) => {
         frame.current = el;
-        if (el?.contentWindow && !seenWins.has(el.contentWindow)) {
-          seenWins.add(el.contentWindow);
-          vi.spyOn(el.contentWindow, "postMessage").mockImplementation(((msg: unknown) => { seen.push(msg as LoadMsg); }) as typeof window.postMessage);
+        if (el && !seenWins.has(el.contentWindow!)) {
+          seenWins.add(el.contentWindow!);
+          Object.defineProperty(el, "src", {
+            configurable: true,
+            get() { return origGet.call(this); },
+            set(v: string) { srcSetCount++; origSet.call(this, v); },
+          });
+          vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((msg: unknown) => { seen.push(msg as LoadMsg); }) as typeof window.postMessage);
         }
       };
       useLayoutEffect(() => {
@@ -269,9 +281,16 @@ describe("useSealedFrame proxy lifecycle", () => {
       return <iframe ref={attach} title="strict-fast" src={src} onLoad={onLoad} />;
     }
     const { container } = render(<StrictMode><Host /></StrictMode>);
+    expect(srcSetCount).toBe(1);
+    expect(loadMsgs(seen)).toHaveLength(0);
+    const iframe = container.querySelector("iframe")!;
+    if (iframe.contentWindow && !seenWins.has(iframe.contentWindow)) {
+      seenWins.add(iframe.contentWindow);
+      vi.spyOn(iframe.contentWindow, "postMessage").mockImplementation(((msg: unknown) => { seen.push(msg as LoadMsg); }) as typeof window.postMessage);
+    }
+    act(() => { iframe.dispatchEvent(new Event("load")); });
     const loads = loadMsgs(seen);
     expect(loads).toHaveLength(1);
-    const iframe = container.querySelector("iframe")!;
     from(iframe.contentWindow!, { px: "load", token: loads[0].token });
     expect(states.at(-1)?.answered).toBe(true);
   });
@@ -867,7 +886,7 @@ describe("useSealedFrame srcdoc arming gap", () => {
     expect(seen.filter((m) => m.px === "msg" && m.data?.uni === 1 && m.data?.event === "sheet")).toHaveLength(1);
   });
 
-  it("delivers the document when an already-mounted Suspense boundary hides while sandbox.html loads and then reveals", async () => {
+  it("ignores a proxy load that arrives while hidden and reloads from scratch on reveal", async () => {
     let iframeEl: HTMLIFrameElement | null = null;
     let release!: () => void;
     let triggerSuspend!: (v: boolean) => void;
@@ -893,6 +912,7 @@ describe("useSealedFrame srcdoc arming gap", () => {
       </Suspense>,
     );
     expect(iframeEl).not.toBeNull();
+    const realSrc = iframeEl!.getAttribute("src")!;
     let srcSetCount = 0;
     const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
     const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
@@ -901,22 +921,27 @@ describe("useSealedFrame srcdoc arming gap", () => {
       get() { return origGet.call(this); },
       set(v: string) { srcSetCount++; origSet.call(this, v); },
     });
-    const posts = recordPosts(iframeEl!.contentWindow!);
+    const hiddenPosts = recordPosts(iframeEl!.contentWindow!);
 
     // Hide the already-mounted Suspense boundary while sandbox.html is still loading.
     act(() => { triggerSuspend(true); });
     expect(view.container.textContent).toBe("waiting");
     expect(iframeEl!.style.display).toBe("none");
 
-    // sandbox.html finishes loading while the Suspense boundary is hidden.
+    // A proxy load arriving while hidden is ignored.
     act(() => { iframeEl!.dispatchEvent(new Event("load")); });
-    expect(loadMsgs(posts)).toHaveLength(0);
+    expect(loadMsgs(hiddenPosts)).toHaveLength(0);
 
-    // Resolve the Suspense boundary; the recorded session is adopted without reloading and the same srcDoc is delivered.
+    // Reveal always reloads sandbox.html from scratch and delivers once the reloaded page loads.
     suspend = false;
     await act(async () => { release(); await gate; });
     expect(iframeEl!.style.display).toBe("");
-    expect(srcSetCount).toBe(0);
+    expect(srcSetCount).toBe(1);
+    expect(iframeEl!.getAttribute("src")).toBe(realSrc);
+    expect(iframeEl!.getAttribute("data-answered")).toBe("false");
+
+    const posts = recordPosts(iframeEl!.contentWindow!);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
     const loads = loadMsgs(posts);
     expect(loads).toHaveLength(1);
     expect(loads[0].srcdoc).toBe("<p>after-suspense</p>");
@@ -980,7 +1005,7 @@ describe("useSealedFrame srcdoc arming gap", () => {
     expect(iframeEl!.getAttribute("data-answered")).toBe("true");
   });
 
-  it("preserves an already-armed session across Suspense hide and reveal without reloading", async () => {
+  it("reloads and redelivers the document when hidden after send before acknowledgement, then revealed", async () => {
     let iframeEl: HTMLIFrameElement | null = null;
     let release!: () => void;
     let triggerSuspend!: (v: boolean) => void;
@@ -995,8 +1020,8 @@ describe("useSealedFrame srcdoc arming gap", () => {
     }
 
     function Host() {
-      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>already-armed</p>", router, grant, via: PROXY });
-      return <iframe ref={(el) => { frame.current = el; if (el) iframeEl = el; }} data-answered={String(answered)} title="proxy-suspense-armed" src={src} onLoad={onLoad} />;
+      const { frame, onLoad, src, answered } = useSealedFrame({ srcDoc: "<p>lost-ack</p>", router, grant, via: PROXY });
+      return <iframe ref={(el) => { frame.current = el; if (el) iframeEl = el; }} data-answered={String(answered)} title="proxy-suspense-lost-ack" src={src} onLoad={onLoad} />;
     }
 
     const view = render(
@@ -1006,6 +1031,7 @@ describe("useSealedFrame srcdoc arming gap", () => {
       </Suspense>,
     );
     expect(iframeEl).not.toBeNull();
+    const realSrc = iframeEl!.getAttribute("src")!;
     let srcSetCount = 0;
     const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
     const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
@@ -1014,21 +1040,153 @@ describe("useSealedFrame srcdoc arming gap", () => {
       get() { return origGet.call(this); },
       set(v: string) { srcSetCount++; origSet.call(this, v); },
     });
-    const posts = recordPosts(iframeEl!.contentWindow!);
-    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
-    const loads = loadMsgs(posts);
-    expect(loads).toHaveLength(1);
-    from(iframeEl!.contentWindow!, { px: "load", token: loads[0].token });
-    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
 
+    const firstWin = iframeEl!.contentWindow!;
+    const firstPosts = recordPosts(firstWin);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const firstLoads = loadMsgs(firstPosts);
+    expect(firstLoads).toHaveLength(1);
+    const firstToken = firstLoads[0].token!;
+    expect(iframeEl!.getAttribute("data-answered")).toBe("false");
+
+    // Hide after loadInProxy was posted, before the proxy's load acknowledgement arrives.
     act(() => { triggerSuspend(true); });
     expect(view.container.textContent).toBe("waiting");
+
+    // The acknowledgement arrives while hidden and is discarded.
+    from(firstWin, { px: "load", token: firstToken });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("false");
+
+    // Reveal reloads sandbox.html from scratch and redelivers the document under a fresh token.
     suspend = false;
     await act(async () => { release(); await gate; });
-
     expect(iframeEl!.style.display).toBe("");
-    expect(srcSetCount).toBe(0);
-    expect(loadMsgs(posts)).toHaveLength(1);
+    expect(srcSetCount).toBe(1);
+    expect(iframeEl!.getAttribute("src")).toBe(realSrc);
+    expect(iframeEl!.getAttribute("data-answered")).toBe("false");
+
+    const secondPosts = recordPosts(iframeEl!.contentWindow!);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const secondLoads = loadMsgs(secondPosts);
+    expect(secondLoads).toHaveLength(1);
+    expect(secondLoads[0].srcdoc).toBe("<p>lost-ack</p>");
+    const secondToken = secondLoads[0].token!;
+    expect(secondToken).not.toBe(firstToken);
+
+    // The old token is ignored; acknowledging the fresh token completes the load and sends ready.
+    from(iframeEl!.contentWindow!, { px: "load", token: firstToken });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("false");
+    from(iframeEl!.contentWindow!, { px: "load", token: secondToken });
     expect(iframeEl!.getAttribute("data-answered")).toBe("true");
+    expect(secondPosts.filter((m) => m.px === "msg" && (m as { data?: { uni?: number; event?: string } }).data?.event === "ready")).toHaveLength(1);
+  });
+
+  it("drops a violation while hidden, reloads away the old document, and starts a new session on reveal", async () => {
+    const pending: { closed: () => boolean; resolve: (v: unknown) => void }[] = [];
+    const violationsSeen: string[] = [];
+    let latestFromFrame!: (e: MessageEvent) => { data: unknown } | null;
+    const rpcRouter = createRouter([{
+      namespace: "test",
+      methods: {
+        slow: {
+          cap: null,
+          validate: () => ({ ok: true, value: null }),
+          run: (_v, _s, ctx) => new Promise((resolve) => { pending.push({ closed: ctx.closed, resolve }); }),
+        },
+      },
+    }]);
+
+    let iframeEl: HTMLIFrameElement | null = null;
+    let release!: () => void;
+    let triggerSuspend!: (v: boolean) => void;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    let suspend = false;
+    function Blocker() {
+      const [, setS] = useState(0);
+      triggerSuspend = (v) => { suspend = v; setS((n) => n + 1); };
+      if (suspend) throw gate;
+      return null;
+    }
+
+    function Host() {
+      const { frame, onLoad, src, answered, stopped, fromFrame } = useSealedFrame({
+        srcDoc: "<p>violate-while-hidden</p>",
+        router: rpcRouter,
+        grant,
+        via: PROXY,
+        stopOnViolation: true,
+        onViolation: (b) => violationsSeen.push(b),
+      });
+      latestFromFrame = fromFrame;
+      if (stopped) return <p>stopped:{stopped}</p>;
+      return <iframe ref={(el) => { frame.current = el; if (el) iframeEl = el; }} data-answered={String(answered)} title="proxy-suspense-violation" src={src} onLoad={onLoad} />;
+    }
+
+    const view = render(
+      <Suspense fallback={<p>waiting</p>}>
+        <Host />
+        <Blocker />
+      </Suspense>,
+    );
+    expect(iframeEl).not.toBeNull();
+    const realSrc = iframeEl!.getAttribute("src")!;
+    let srcSetCount = 0;
+    const origSet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    const origGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.get!;
+    Object.defineProperty(iframeEl!, "src", {
+      configurable: true,
+      get() { return origGet.call(this); },
+      set(v: string) { srcSetCount++; origSet.call(this, v); },
+    });
+
+    const firstWin = iframeEl!.contentWindow!;
+    const firstPosts = recordPosts(firstWin);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const firstToken = loadMsgs(firstPosts)[0].token!;
+    from(firstWin, { px: "load", token: firstToken });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
+
+    // Start an RPC request on the running document before hiding.
+    from(firstWin, { px: "msg", token: firstToken, data: { uni: 1, id: "req-1", ns: "test", method: "slow", params: {} } });
+    expect(pending).toHaveLength(1);
+    expect(pending[0].closed()).toBe(false);
+
+    // Hiding immediately closes the active session.
+    act(() => { triggerSuspend(true); });
+    expect(view.container.textContent).toBe("waiting");
+    expect(pending[0].closed()).toBe(true);
+
+    // A violation and stale reply arriving while hidden are discarded; nothing carries over.
+    from(firstWin, { px: "violation", token: firstToken, directive: "frame-src", blockedURI: OUT });
+    await act(async () => { pending[0].resolve({ from: "old-doc" }); await Promise.resolve(); });
+    expect(violationsSeen).toEqual([]);
+    expect(firstPosts.filter((m) => (m as { data?: { id?: string } }).data?.id === "req-1")).toEqual([]);
+
+    // Reveal reloads sandbox.html from scratch: the old document is gone and old token is rejected.
+    suspend = false;
+    await act(async () => { release(); await gate; });
+    expect(view.container.querySelector("iframe")).toBe(iframeEl);
+    expect(iframeEl!.style.display).toBe("");
+    expect(srcSetCount).toBe(1);
+    expect(iframeEl!.getAttribute("src")).toBe(realSrc);
+    expect(iframeEl!.getAttribute("data-answered")).toBe("false");
+    expect(latestFromFrame(new MessageEvent("message", { source: iframeEl!.contentWindow, origin: "null", data: { px: "msg", token: firstToken, data: { stale: true } } }))).toBeNull();
+
+    // Reload finishes: a fresh document and RPC session run under a new token.
+    const secondPosts = recordPosts(iframeEl!.contentWindow!);
+    act(() => { iframeEl!.dispatchEvent(new Event("load")); });
+    const secondLoads = loadMsgs(secondPosts);
+    expect(secondLoads).toHaveLength(1);
+    const secondToken = secondLoads[0].token!;
+    expect(secondToken).not.toBe(firstToken);
+    from(iframeEl!.contentWindow!, { px: "load", token: secondToken });
+    expect(iframeEl!.getAttribute("data-answered")).toBe("true");
+
+    from(iframeEl!.contentWindow!, { px: "msg", token: secondToken, data: { uni: 1, id: "req-1", ns: "test", method: "slow", params: {} } });
+    expect(pending).toHaveLength(2);
+    expect(pending[1].closed()).toBe(false);
+    await act(async () => { pending[1].resolve({ from: "new-doc" }); await Promise.resolve(); });
+    expect(secondPosts).toContainEqual({ px: "msg", data: { uni: 1, id: "req-1", result: { from: "new-doc" } } });
   });
 });
