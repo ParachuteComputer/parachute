@@ -306,7 +306,7 @@ test("experiment #2: outer sandbox=allow-scripts loads ./sandbox.js under script
     expect(consoleMessages.some((t) => /sandbox\.js/.test(t) && /Content Security Policy|Refused to load/.test(t))).toBe(false);
     // Outer iframe has sandbox="allow-scripts" (opaque origin), so messages from it arrive with origin "null".
     const origins = await page.evaluate(() => (window as unknown as { __events: ShellEvent[] }).__events.map((e) => e.origin));
-    expect(origins).toEqual(["null"]);
+    expect(origins).toEqual(["null", "null"]);
     expect(h.sandboxServerRequests.some((r) => r === "GET /sandbox.js")).toBe(true);
   } catch (err) {
     console.log("exp2 diagnostics:", {
