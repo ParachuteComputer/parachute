@@ -11,7 +11,7 @@ let went: string[];
 beforeEach(() => {
   went = [];
   // the app's own origin, as the shell serves it; where it went is written down instead of loaded
-  Object.defineProperty(window, "location", { configurable: true, value: { href: "http://localhost:1420/add", origin: "http://localhost:1420",
+  Object.defineProperty(window, "location", { configurable: true, value: { href: "http://localhost:1420/add", protocol: "http:", host: "localhost:1420", origin: "http://localhost:1420",
     assign: (u: string) => went.push(`assign ${u}`), replace: (u: string) => went.push(`replace ${u}`) } });
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
 });

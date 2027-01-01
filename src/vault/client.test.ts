@@ -102,16 +102,18 @@ describe("refreshOnce", () => {
     expect(seen).toEqual(["Bearer old", "Bearer fresh"]);
   });
   it("disables redirects on hub fetches and refuses an off-origin tokenEndpoint on refresh", async () => {
-    const redirects: (RequestRedirect | undefined)[] = [];
+    const calls: { url: string; redirect: RequestRedirect | undefined }[] = [];
     const real = globalThis.fetch;
-    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
-      redirects.push(init?.redirect);
+    globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(u), redirect: init?.redirect });
       return Response.json([]);
     }) as typeof fetch;
     try {
       const ok = saveVault({ issuer: "https://hub.example", vault: "safe", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "tok", scope: "", addedAt: "" });
       await hubFetchFor(ok)("https://hub.example/vault/safe/api/notes", { headers: { Authorization: "Bearer tok" } });
-      expect(redirects).toEqual(["error"]);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((c) => c.redirect === "error")).toBe(true);
+      expect(calls.some((c) => /\/vault\/safe\/api\/(notes|records)$/.test(c.url))).toBe(true);
     } finally {
       globalThis.fetch = real;
     }

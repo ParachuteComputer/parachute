@@ -154,6 +154,7 @@ function readPending(): Pending | null {
 }
 function writePending(pending: Pending) {
   sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
 }
 function clearPending() {
   try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }

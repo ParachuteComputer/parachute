@@ -297,7 +297,7 @@ describe("beginSignIn", () => {
   it("a hub that refused the reserved id gets a registration on the next sign-in", async () => {
     const cloud = { ...P, hub: "https://cloud.example", issuer: "https://cloud.example", door: "cloud" as const, appClientId: "parachute-app" };
     const meta = { ...META, issuer: "https://cloud.example", authorization_endpoint: "https://cloud.example/oauth/authorize", token_endpoint: "https://cloud.example/oauth/token", registration_endpoint: "https://cloud.example/oauth/register", authorization_response_iss_parameter_supported: true } as unknown as Record<string, string>;
-    sessionStorage.setItem(PENDING, JSON.stringify(pending({ parachute: cloud, issuer: "https://cloud.example", clientId: "parachute-app", reserved: true, iss: true })));
+    sessionStorage.setItem(PENDING, JSON.stringify(pending({ parachute: cloud, issuer: "https://cloud.example", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "parachute-app", reserved: true, iss: true })));
     await expect(completeSignIn("code", "s1", hub(401, { error: "invalid_client" }), "https://cloud.example")).rejects.toThrow(/refused/);
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     try {
