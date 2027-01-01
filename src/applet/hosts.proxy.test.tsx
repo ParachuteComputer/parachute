@@ -6,7 +6,8 @@
 // - RPC replies come only from the current session (closed or rotated sessions never answer or accept messages).
 // - Later in-memory verdict changes (or unrelated storage changes) never reload a running host or clear `stopped`; newly mounted hosts read this window's verdict.
 // - Real hosts measure only sandbox.js's `px:ack` acknowledgement of `px:load` keyed to the session token (never an applet
-//   reply), call `proxyUnreachable()`, record an in-memory failure (never persisted), and fall back that mount to srcdoc.
+//   reply), record `px:ack` synchronously in a ref (no React state reliance or macrotask yield), call `proxyUnreachable()`,
+//   record an in-memory failure (never persisted), and fall back that mount to srcdoc.
 // - Replacing a proxied document restarts the handshake timer with the new session token.
 // - Hosts pass the shell's light/dark scheme on `px:load` and update it via `px:scheme` on theme changes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -476,6 +477,84 @@ describe("AppletFrame proxy routing and isolation", { timeout: 20_000 }, () => {
     expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
     expect(frame.hasAttribute("srcdoc")).toBe(false);
     const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("handles px:ack synchronously before the deadline without waiting for a React commit or macrotask yield (Codex N1, Claude N1)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const view = await loadAppletFrame();
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    const seen = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok = lastLoad(seen)!.token!;
+
+    // Advance just short of PROXY_ANSWER_MS (5000 ms), then dispatch px:ack directly without act()/React commit
+    // and let the scheduled timeout fire immediately.
+    vi.advanceTimersByTime(4_999);
+    window.dispatchEvent(new MessageEvent("message", { data: { px: "ack", token: tok }, source: frame.contentWindow, origin: "null" }));
+    vi.advanceTimersByTime(1);
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    expect(await sandboxOrigin()).toBe(PROXY);
+
+    // Without px:ack on a new mount, fallback fires right at PROXY_ANSWER_MS (no extra setTimeout(0) yield).
+    view.unmount();
+    const unacked = await loadAppletFrame();
+    const f2 = unacked.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(f2.getAttribute("src")).toBe(proxySrc(PROXY));
+    vi.advanceTimersByTime(4_999);
+    expect(unacked.container.querySelector("iframe.applet-frame")).toBe(f2);
+    act(() => { vi.advanceTimersByTime(1); });
+    const fallback = unacked.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    expect(fallback.getAttribute("src")).toBeNull();
+    expect(fallback.hasAttribute("srcdoc")).toBe(true);
+    expect(proxyAllowedNow()).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("ignores an expiring timer from a previous session after synchronous proxy reload before React commits", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    inShell(true);
+    shell.origin = PROXY;
+    await seedPass("sealed", "sealed");
+    const { sandboxOrigin } = await import("./sandboxTransport");
+    await sandboxOrigin();
+    const view = await loadAppletFrame();
+    const frame = view.container.querySelector("iframe.applet-frame") as HTMLIFrameElement;
+    const seen = recordPosts(frame.contentWindow!);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const tok1 = lastLoad(seen)!.token!;
+
+    // Advance 4999 ms without ack, then trigger a reload directly (rotating sessionTokenRef before React runs effects).
+    vi.advanceTimersByTime(4_999);
+    frame.dispatchEvent(new Event("load"));
+    // tok1's timer fires at 5000 ms before React commits tok2; it must not fail or switch to srcdoc.
+    vi.advanceTimersByTime(1);
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    const { proxyAllowedNow } = await import("./selftest/gate");
+    expect(proxyAllowedNow()).toBe(true);
+    // Let React commit tok2, confirm tok2 is distinct from tok1, and ack tok2 synchronously before its deadline.
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const tok2 = lastLoad(seen)!.token!;
+    expect(tok2).not.toBe(tok1);
+    window.dispatchEvent(new MessageEvent("message", { data: { px: "ack", token: tok2 }, source: frame.contentWindow, origin: "null" }));
+    vi.advanceTimersByTime(5_000);
+    expect(view.container.querySelector("iframe.applet-frame")).toBe(frame);
+    expect(frame.getAttribute("src")).toBe(proxySrc(PROXY));
     expect(proxyAllowedNow()).toBe(true);
     vi.useRealTimers();
   });

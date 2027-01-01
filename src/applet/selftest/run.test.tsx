@@ -858,4 +858,47 @@ describe("the self-test, from a start", () => {
     expect(proxyAllowedNow()).toBe(true);
     expect(view.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
   }, 15_000);
+
+  it("compares the proxy verdict in Settings against the live gate when another window changes the stored pass (Codex N2)", async () => {
+    inShell(true);
+    shell.discover = () => Promise.resolve(PROXY);
+    answerOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    proxyOverride = (nav) => nav ? { report: null, violation: true } : { report: NO_RTC(), violation: false };
+    const { run } = await start();
+    const { SELFTEST_KEY, proxyAllowedNow } = await import("./gate");
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    await passProxy();
+    expect(runState(run).last?.mode).toBe("approved-code");
+    expect(runState(run).proxyLast?.mode).toBe("approved-code");
+    expect(run.gateNow()).toBe("approved-code");
+    expect(proxyAllowedNow()).toBe(true);
+
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    const view = render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(view.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
+
+    // Another window stores a sealed main pass: run.last stays approved-code, but the live gate is now sealed,
+    // so proxyAllowedNow() rejects the approved-code proxy verdict and Settings must show the fallback warning.
+    const sealed = { ...JSON.parse(localStorage.getItem(SELFTEST_KEY)!), mode: "sealed" };
+    act(() => {
+      localStorage.setItem(SELFTEST_KEY, JSON.stringify(sealed));
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(sealed) }));
+    });
+    expect(runState(run).last?.mode).toBe("approved-code");
+    expect(run.gateNow()).toBe("sealed");
+    expect(proxyAllowedNow()).toBe(false);
+    expect(view.getByText("The separate applet frame failed its self-test, so applets use the previous frame and stay on.")).toBeTruthy();
+    expect(view.getByRole("list", { name: "Separate frame checks that failed" })).toBeTruthy();
+
+    // When another window moves the gate back to approved-code, Settings agrees with proxyAllowedNow() and clears the warning.
+    const approved = { ...sealed, mode: "approved-code" };
+    act(() => {
+      localStorage.setItem(SELFTEST_KEY, JSON.stringify(approved));
+      window.dispatchEvent(new StorageEvent("storage", { key: SELFTEST_KEY, newValue: JSON.stringify(approved) }));
+    });
+    expect(run.gateNow()).toBe("approved-code");
+    expect(proxyAllowedNow()).toBe(true);
+    expect(view.queryByText(/The separate applet frame failed its self-test/)).toBeNull();
+  }, 15_000);
 });
