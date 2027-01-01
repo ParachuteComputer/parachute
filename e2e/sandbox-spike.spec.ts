@@ -194,6 +194,7 @@ async function startHarness(sandboxScriptSrc: string) {
 <html>
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Activation Spike</title>
   <style>html, body, #host, #px { margin: 0; padding: 0; border: 0; width: 320px; height: 160px; display: block; overflow: hidden; }</style>
 </head>
@@ -413,11 +414,11 @@ test("experiment #3: anti-spoofing, ArrayBuffer, single load, rapid load replace
   }
 });
 
-test("experiment #3 (activation): real click inside double iframe activates shell from inactive baseline", async ({ page }) => {
+test("experiment #3 (activation): real click or tap inside double iframe activates shell from inactive baseline", async ({ page, hasTouch }) => {
   const h = await startHarness("'self' 'unsafe-inline'");
 
   try {
-    // Zero page.evaluate or locator calls run between goto and mouse.click so Chromium never injects a user gesture.
+    // Zero page.evaluate or locator calls run before ACTIVATION_READY so Chromium never injects a user gesture.
     const readyPromise = page.waitForEvent("console", {
       predicate: (m) => m.text().startsWith("ACTIVATION_READY "),
       timeout: 15_000,
@@ -438,7 +439,11 @@ test("experiment #3 (activation): real click inside double iframe activates shel
       predicate: (m) => m.text().startsWith("ACTIVATION_TAP "),
       timeout: 10_000,
     });
-    await page.mouse.click(60, 20);
+    if (hasTouch) {
+      await page.frameLocator("#px").frameLocator("iframe").locator("#tap").tap();
+    } else {
+      await page.mouse.click(60, 20);
+    }
 
     const tap = JSON.parse((await tapPromise).text().slice("ACTIVATION_TAP ".length)) as {
       hasApi: boolean;
