@@ -34,8 +34,10 @@ function hub(scope: string, create: (name: string) => unknown, seen: Seen) {
 const made = (name: string) => ({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ name, vault_id: "v1" }) }] } });
 const VAULTS_AND_CREATE = "account:u1:vaults:*:write account:u1:vault-create";
 
+const pendingStorage = () => (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window ? sessionStorage : localStorage);
+
 function listingStep(whose: "mine" | "theirs" = "mine") {
-  sessionStorage.setItem(PENDING, JSON.stringify({ parachute: P, step: "list", why: "signin", how: "page", whose, issuer: HUB, tokenEndpoint: `${HUB}/oauth/token`,
+  pendingStorage().setItem(PENDING, JSON.stringify({ parachute: P, step: "list", why: "signin", how: "page", whose, issuer: HUB, tokenEndpoint: `${HUB}/oauth/token`,
     revocationEndpoint: `${HUB}/oauth/revoke`, clientId: "c1", codeVerifier: "v", state: "s1", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
 }
 async function first(seen: Seen, scope = VAULTS_AND_CREATE, create: (name: string) => unknown = made): Promise<FirstVault> {
@@ -59,7 +61,7 @@ describe("a new person's first vault, made in the app", () => {
     expect(seen.revoked).toBe(1);
     expect(go.origin + go.pathname).toBe(`${HUB}/oauth/authorize`);
     expect(go.searchParams.get("scope")).toBe("vault:practice:read vault:practice:write");
-    const next = JSON.parse(sessionStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    const next = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
     expect([next.step, next.vault, next.home]).toEqual(["open", "practice", true]);
     // leaving afterwards ends nothing twice
     await f.end();
@@ -111,7 +113,7 @@ describe("a new person's first vault, made in the app", () => {
 // New vault (T-476): the listing step carries the name; its token makes that vault, is ended, and the vault opens as the
 // person's at write. Only the name asked for opens; a page with Create new vaults unticked makes nothing.
 function makeStep(name: string) {
-  sessionStorage.setItem(PENDING, JSON.stringify({ parachute: P, step: "list", why: "open", how: "page", whose: "mine", make: { name, line: "The podcast I make with Yun" }, back: "/vaults/new", issuer: HUB, tokenEndpoint: `${HUB}/oauth/token`,
+  localStorage.setItem(PENDING, JSON.stringify({ parachute: P, step: "list", why: "open", how: "page", whose: "mine", make: { name, line: "The podcast I make with Yun" }, back: "/vaults/new", issuer: HUB, tokenEndpoint: `${HUB}/oauth/token`,
     revocationEndpoint: `${HUB}/oauth/revoke`, clientId: "c1", codeVerifier: "v", state: "s2", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
 }
 describe("New vault on Parachute Cloud", () => {
@@ -123,7 +125,7 @@ describe("New vault on Parachute Cloud", () => {
     expect(seen.made).toEqual(["podcast"]);
     expect(seen.revoked).toBe(1);
     expect("go" in next && next.go).toContain("scope=vault%3Apodcast%3Aread+vault%3Apodcast%3Awrite");
-    const p = JSON.parse(sessionStorage.getItem(PENDING)!) as { step: string; vault: string; whose: string; say?: string };
+    const p = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; whose: string; say?: string };
     expect([p.step, p.vault, p.whose, p.say]).toEqual(["open", "podcast", "mine", "The podcast I make with Yun"]);
   });
   it("a token that may not make vaults makes nothing and says why; it is ended", async () => {
@@ -174,7 +176,7 @@ function multiHub(
 }
 
 function listPending(p: Parachute, whose: "mine" | "theirs", state = "s-auto") {
-  sessionStorage.setItem(PENDING, JSON.stringify({
+  pendingStorage().setItem(PENDING, JSON.stringify({
     parachute: p, step: "list", why: "signin", how: "page", whose, issuer: p.issuer,
     tokenEndpoint: `${p.hub}/oauth/token`, revocationEndpoint: `${p.hub}/oauth/revoke`,
     clientId: "c1", codeVerifier: "v", state, redirectUri: "http://localhost/oauth/callback", startedAt: Date.now(),
@@ -182,7 +184,7 @@ function listPending(p: Parachute, whose: "mine" | "theirs", state = "s-auto") {
 }
 
 async function completeOpen(p: Parachute) {
-  const pending = JSON.parse(sessionStorage.getItem(PENDING)!) as { state: string; vault: string; level?: "read" | "write" };
+  const pending = JSON.parse(pendingStorage().getItem(PENDING)!) as { state: string; vault: string; level?: "read" | "write" };
   const grantedScope = pending.level === "write" ? `vault:${pending.vault}:read vault:${pending.vault}:write` : `vault:${pending.vault}:read`;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -210,7 +212,7 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     const next = await finishStep("code", "s-auto");
     expect("go" in next).toBe(true);
     expect("pick" in next).toBe(false);
-    const pending = JSON.parse(sessionStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
     expect([pending.step, pending.vault, pending.home]).toEqual(["open", "personal", true]);
 
     const done = await completeOpen(P);
@@ -235,7 +237,7 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
 
     const next = await finishStep("code", "s-auto");
     expect("pick" in next).toBe(false);
-    const pending = JSON.parse(sessionStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
     expect([pending.step, pending.vault, pending.home]).toEqual(["open", "aaron", true]);
 
     await completeOpen(SELF_P);
@@ -396,7 +398,7 @@ describe("native shell Cloud shared-only account and startShared (P0-1 & P0-2)",
       return new Response("not here", { status: 404 });
     }));
     await startShared(HUB, "recipes", "read");
-    const pending = JSON.parse(sessionStorage.getItem(PENDING)!) as { back?: string };
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { back?: string };
     expect(pending.back).toBe("/vault?vault=recipes");
   });
 });
@@ -422,7 +424,7 @@ describe("multi-vault invite target (NEW-4)", () => {
 
     const firstStep = await startSignIn(SELF_HUB, "theirs", false, "studio");
     expect("go" in firstStep).toBe(true);
-    const listPendingNow = JSON.parse(sessionStorage.getItem(PENDING)!) as { state: string };
+    const listPendingNow = JSON.parse(localStorage.getItem(PENDING)!) as { state: string };
 
     const secondStep = await finishStep("code", listPendingNow.state);
     expect("pick" in secondStep).toBe(false);
@@ -430,7 +432,7 @@ describe("multi-vault invite target (NEW-4)", () => {
     if (!("go" in secondStep)) return;
     const authUrl = new URL(secondStep.go);
     expect(authUrl.searchParams.get("vault")).toBe("studio");
-    const openPending = JSON.parse(sessionStorage.getItem(PENDING)!) as { vault?: string; back?: string };
+    const openPending = JSON.parse(localStorage.getItem(PENDING)!) as { vault?: string; back?: string };
     expect(openPending.vault).toBe("studio");
     expect(openPending.back).toBe("/vault?vault=studio");
 
@@ -463,7 +465,7 @@ describe("multi-vault invite target (NEW-4)", () => {
 
     const firstStep = await startSignIn(SELF_HUB, "theirs", false, "studio");
     expect("go" in firstStep).toBe(true);
-    const listPendingNow = JSON.parse(sessionStorage.getItem(PENDING)!) as { state: string };
+    const listPendingNow = JSON.parse(localStorage.getItem(PENDING)!) as { state: string };
 
     const secondStep = await finishStep("code", listPendingNow.state);
     expect("pick" in secondStep).toBe(false);
@@ -472,7 +474,7 @@ describe("multi-vault invite target (NEW-4)", () => {
     const authUrl = new URL(secondStep.go);
     expect(authUrl.searchParams.get("vault")).toBe("studio");
     expect(authUrl.searchParams.get("scope")).toContain("vault:studio:write");
-    const openPending = JSON.parse(sessionStorage.getItem(PENDING)!) as { vault?: string; back?: string };
+    const openPending = JSON.parse(localStorage.getItem(PENDING)!) as { vault?: string; back?: string };
     expect(openPending.vault).toBe("studio");
     expect(openPending.back).toBe("/vault?vault=studio");
 
@@ -787,7 +789,7 @@ describe("a personal door reached by its public name (T-1137)", () => {
     }));
     granted = "account:u1:vaults:*:read account:u1:vault-create";
     await startSignIn(PUBLIC, "mine", false);
-    const step = await finishStep("code", (JSON.parse(sessionStorage.getItem(PENDING)!) as { state: string }).state);
+    const step = await finishStep("code", (JSON.parse(localStorage.getItem(PENDING)!) as { state: string }).state);
     if (!("first" in step)) throw new Error("expected the first vault");
     listed = [ISSUER];
     await step.first.make("first");

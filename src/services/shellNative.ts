@@ -22,6 +22,7 @@ export const shellNative: Native = {
   privateSave: (session, service, d, text) => invoke("svc_private_save", { session, service, d, text }),
   tokenSet: (subject, service, token) => invoke("svc_token_set", { subject: plainSubject(subject), service, token }),
   tokenHas: (subject, service) => invoke("svc_token_has", { subject: plainSubject(subject), service }),
+  tokensProblem: () => invoke("svc_tokens_problem"),
   oauthBegin: (press, subject, service, hubs) => invoke("svc_oauth_begin", { press, subject: plainSubject(subject), service, hubs }),
   oauthFinish: (url) => invoke("svc_oauth_finish", { url }),
   oauthStop: (press) => invoke("svc_oauth_stop", { press }),

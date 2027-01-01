@@ -39,7 +39,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::door::Refusal;
 use crate::program::DpopKey;
-use crate::services::{self, is_loopback, normal_url, only_keys, origin_key, parse_service, read_capped, read_json_checked, sha256_hex, Auth, Broker, HttpRes, Service, ServiceKind, ServicesState, TokenSecret, TOKENS_FILE, TOKENS_LOCK};
+use crate::services::{self, is_loopback, normal_url, only_keys, origin_key, parse_service, read_capped, read_tokens_map, sha256_hex, Auth, Broker, HttpRes, Service, ServiceKind, ServicesState, TokenSecret, TOKENS_FILE, TOKENS_LOCK};
 
 /// Where a server's page sends the person back, on every build that registers the app's link scheme.
 pub const REDIRECT_URI: &str = "computer.parachute:/oauth/callback";
@@ -460,17 +460,26 @@ struct Tokens {
     lifetime: Option<u64>,
 }
 /// A token answer, checked against what was asked. `wider`: it grants a word that wasn't.
-fn read_tokens(v: &Value, asked: &str, dpop: bool) -> Option<Tokens> {
+/// `require_dpop` rejects a `Bearer` downgrade for DPoP servers and already-DPoP-bound sign-ins;
+/// when false (pre-upgrade `Bearer` sign-ins), `Bearer` keeps renewing and `DPoP` upgrades if `have_dpop`.
+fn read_tokens(v: &Value, asked: &str, have_dpop: bool, require_dpop: bool) -> Option<Tokens> {
     let tok = |f: &str| v[f].as_str().filter(|a| !a.is_empty() && a.len() <= MAX_TOKEN && a.bytes().all(|b| b.is_ascii_graphic())).map(|s| Zeroizing::new(s.to_string()));
     let kind = v["token_type"].as_str()?;
     let dpop_bound = kind.eq_ignore_ascii_case("DPoP");
-    let allowed = if dpop { dpop_bound } else { kind.eq_ignore_ascii_case("Bearer") };
+    let bearer = kind.eq_ignore_ascii_case("Bearer");
+    let allowed = if require_dpop { have_dpop && dpop_bound } else { bearer || (have_dpop && dpop_bound) };
     if !allowed {
         return None;
     }
     // RFC 6749 5.1: no scope in the answer means the one asked for
     let wider = v["scope"].as_str().is_some_and(|s| s.split(' ').any(|w| !w.is_empty() && !asked.split(' ').any(|a| a == w)));
     Some(Tokens { access: tok("access_token")?, refresh: tok("refresh_token"), dpop_bound, wider, lifetime: v["expires_in"].as_u64() })
+}
+
+/// Extract raw `access_token` / `refresh_token` strings from a rejected 200 answer so they can be revoked.
+fn unkept_tokens(v: &Value) -> (Option<Zeroizing<String>>, Option<Zeroizing<String>>) {
+    let tok = |f: &str| v[f].as_str().filter(|a| !a.is_empty() && a.len() <= MAX_TOKEN && a.bytes().all(|b| b.is_ascii_graphic())).map(|s| Zeroizing::new(s.to_string()));
+    (tok("refresh_token"), tok("access_token"))
 }
 
 /// Who signed in where (never a token).
@@ -514,7 +523,7 @@ impl Broker {
 
     fn oauth_sealed(&self, slot: &str) -> Result<Option<String>, Refusal> {
         let _t = lock(&TOKENS_LOCK);
-        let all: BTreeMap<String, String> = read_json_checked(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
+        let all: BTreeMap<String, String> = read_tokens_map(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
         Ok(all.get(slot).cloned().filter(|v| v.starts_with(SEALED)))
     }
 
@@ -522,7 +531,7 @@ impl Broker {
     fn oauth_change<T>(&self, f: impl FnOnce(&mut BTreeMap<String, String>) -> Result<(bool, T), Refusal>) -> Result<T, Refusal> {
         let _t = lock(&TOKENS_LOCK);
         let path = self.dir.join(TOKENS_FILE);
-        let mut all: BTreeMap<String, String> = read_json_checked(&path).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
+        let mut all: BTreeMap<String, String> = read_tokens_map(&path).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
         let (changed, out) = f(&mut all)?;
         if changed {
             services::write_json(&path, &all).map_err(|_| no("storage", "The sign-in couldn't be written on this device."))?;
@@ -566,7 +575,7 @@ impl Broker {
     /// Is any sign-in of this applet kept, whatever it was declared as?
     pub fn oauth_any(&self, subject: &str) -> Result<bool, Refusal> {
         let _t = lock(&TOKENS_LOCK);
-        let all: BTreeMap<String, String> = read_json_checked(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
+        let all: BTreeMap<String, String> = read_tokens_map(&self.dir.join(TOKENS_FILE)).map_err(|_| no("storage", "The saved sign-ins couldn't be read."))?;
         Ok(all.values().any(|v| entry_of(v, &[subject.to_string()])))
     }
 
@@ -821,7 +830,12 @@ impl Broker {
         if t.status != 200 {
             return Err(no("refused", format!("{at} didn't finish the sign-in ({}).", t.status)));
         }
-        let tokens = read_tokens(&t.json, &s.scope, key.is_some()).ok_or_else(|| no("bad_server", format!("{at}'s answer isn't a token Parachute can use.")))?;
+        let Some(tokens) = read_tokens(&t.json, &s.scope, key.is_some(), key.is_some()) else {
+            let (refresh, access) = unkept_tokens(&t.json);
+            let hubs: Vec<String> = s.hubs.iter().cloned().collect();
+            self.oauth_end_raw(s.server.revoke.as_ref().map(Url::as_str), &hubs, &s.client, key.as_ref(), refresh.as_deref().map(String::as_str), access.as_deref().map(String::as_str)).await;
+            return Err(no("bad_server", format!("{at}'s answer isn't a token Parachute can use.")));
+        };
         let plain = |u: &Url| format!("{}{}", origin_key(u), u.path());
         let held = Held {
             issuer: s.server.issuer.clone(),
@@ -902,9 +916,12 @@ impl Broker {
             }
             return Err(no("unreachable", format!("{at} didn't renew the sign-in ({}). Try again in a moment.", r.status)));
         }
-        let Some(t) = read_tokens(&r.json, &h.scope, h.dpop.is_some()) else {
-            // the old refresh token may be used up by now, and this answer can't be kept
+        let Some(t) = read_tokens(&r.json, &h.scope, h.dpop.is_some(), h.dpop_bound) else {
+            // the old refresh token may be used up by now, and this answer can't be kept; end the refused tokens too
             self.oauth_swap(slot, &sealed, None)?;
+            let (refresh, access) = unkept_tokens(&r.json);
+            let key = h.key().ok().flatten();
+            self.oauth_end_raw(h.revoke_url.as_deref(), &h.hubs, &h.client, key.as_ref(), refresh.as_deref().map(String::as_str), access.as_deref().map(String::as_str)).await;
             return Err(again(issuer));
         };
         let mut fresh = h.clone();
@@ -984,23 +1001,29 @@ impl Broker {
 
     // ── signing out ──
 
-    /// Ask the server to end a sign-in: true when it said it did.
-    async fn oauth_end(&self, h: &Held) -> bool {
+    /// Ask the server to end raw tokens: true when it said it did.
+    #[allow(clippy::too_many_arguments)]
+    async fn oauth_end_raw(&self, revoke_url: Option<&str>, hubs: &[String], client: &str, key: Option<&DpopKey>, refresh: Option<&str>, access: Option<&str>) -> bool {
         let work = async {
-            let Some(url) = h.revoke_url.as_deref().and_then(|u| Url::parse(u).ok()) else { return false };
-            let Ok(key) = h.key() else { return false };
-            if self.oauth_guard(&h.hubs.iter().cloned().collect(), &url).await.is_err() {
+            let Some(url) = revoke_url.and_then(|u| Url::parse(u).ok()) else { return false };
+            if self.oauth_guard(&hubs.iter().cloned().collect(), &url).await.is_err() {
                 return false;
             }
             let mut all = true;
-            for (token, hint) in [(h.refresh.as_deref(), "refresh_token"), (Some(h.access.as_str()), "access_token")] {
+            for (token, hint) in [(refresh, "refresh_token"), (access, "access_token")] {
                 if let Some(t) = token {
-                    all &= self.oauth_form(key.as_ref(), &url, &[("token", t), ("token_type_hint", hint), ("client_id", &h.client)]).await.is_ok_and(|r| r.status == 200);
+                    all &= self.oauth_form(key, &url, &[("token", t), ("token_type_hint", hint), ("client_id", client)]).await.is_ok_and(|r| r.status == 200);
                 }
             }
             all
         };
         tokio::time::timeout(REVOKE_WAIT, work).await.unwrap_or(false)
+    }
+
+    /// Ask the server to end a sign-in: true when it said it did.
+    async fn oauth_end(&self, h: &Held) -> bool {
+        let Ok(key) = h.key() else { return false };
+        self.oauth_end_raw(h.revoke_url.as_deref(), &h.hubs, &h.client, key.as_ref(), h.refresh.as_deref(), Some(h.access.as_str())).await
     }
 
     /// Tell the server of a sign-in already taken off this device.
@@ -1247,4 +1270,112 @@ pub async fn svc_oauth_forget<R: Runtime>(app: AppHandle<R>, state: State<'_, Se
         }
     }
     Ok(left)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_tokens_enforces_dpop_without_breaking_legacy_bearer() {
+        let dpop = json!({ "access_token": "a1", "refresh_token": "r1", "token_type": "DPoP" });
+        let bearer = json!({ "access_token": "a2", "refresh_token": "r2", "token_type": "Bearer" });
+
+        // DPoP-required (initial exchange on ES256 server, or renewal of an already DPoP-bound sign-in).
+        assert!(read_tokens(&dpop, "read", true, true).is_some_and(|t| t.dpop_bound));
+        assert!(read_tokens(&bearer, "read", true, true).is_none());
+        assert!(read_tokens(&dpop, "read", false, true).is_none());
+
+        // Legacy pre-upgrade Bearer sign-in with a DPoP key: keeps renewing on Bearer and upgrades on DPoP.
+        assert!(read_tokens(&bearer, "read", true, false).is_some_and(|t| !t.dpop_bound));
+        assert!(read_tokens(&dpop, "read", true, false).is_some_and(|t| t.dpop_bound));
+
+        // Non-DPoP sign-in (no key): Bearer only.
+        assert!(read_tokens(&bearer, "read", false, false).is_some_and(|t| !t.dpop_bound));
+        assert!(read_tokens(&dpop, "read", false, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn legacy_bearer_signin_with_dpop_key_renews_and_upgrades_without_downgrading() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        let mode = Arc::new(Mutex::new("Bearer"));
+        let revoked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (mode_srv, rev_srv) = (mode.clone(), revoked.clone());
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let (mode_srv, rev_srv) = (mode_srv.clone(), rev_srv.clone());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first = req.lines().next().unwrap_or("");
+                    let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                    let (status, resp) = if first.starts_with("POST /token ") {
+                        let kind = *mode_srv.lock().unwrap();
+                        ("200 OK", json!({ "access_token": format!("acc-{kind}"), "refresh_token": format!("ref-{kind}"), "token_type": kind, "expires_in": 1 }).to_string())
+                    } else if first.starts_with("POST /revoke ") {
+                        if let Some((_, tok)) = url::form_urlencoded::parse(body.as_bytes()).find(|(k, _)| k == "token") {
+                            rev_srv.lock().unwrap().push(tok.into_owned());
+                        }
+                        ("200 OK", "{}".to_string())
+                    } else {
+                        ("404 Not Found", String::new())
+                    };
+                    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{resp}", resp.len()).as_bytes()).await;
+                });
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("parachute-oauth2-legacy-{}", random_word()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = TokenSecret::new([9; 32]);
+        let broker = Broker::new(dir.clone()).unwrap();
+        broker.hold_token_secret(secret);
+        let (_, pkcs8) = DpopKey::generate().unwrap();
+        let slot = "legacy-slot";
+        let initial = Held {
+            issuer: origin.clone(),
+            client: "c".into(),
+            token_url: format!("{origin}/token"),
+            revoke_url: Some(format!("{origin}/revoke")),
+            own: vec![],
+            scope: "read".into(),
+            dpop_bound: false,
+            access: "old-acc".into(),
+            refresh: Some("old-ref".into()),
+            expires_at: Some(0),
+            lifetime: 60,
+            since: 0,
+            hubs: vec![],
+            dpop: Some(b64u(&pkcs8)),
+        };
+        let sealed = seal(broker.token_secret().unwrap(), "applet-legacy", slot, &initial).unwrap();
+        broker.oauth_change(|all| { all.insert(slot.into(), sealed); Ok((true, ())) }).unwrap();
+
+        // 1. Legacy Bearer sign-in renews cleanly on Bearer instead of being deleted.
+        let r1 = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), None).await.unwrap();
+        assert!(!r1.dpop_bound);
+        assert_eq!(r1.access, "acc-Bearer");
+
+        // 2. When the server upgrades to DPoP, renewal upgrades the stored sign-in to dpop_bound: true.
+        *mode.lock().unwrap() = "DPoP";
+        let r2 = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-Bearer")).await.unwrap();
+        assert!(r2.dpop_bound);
+        assert_eq!(r2.access, "acc-DPoP");
+
+        // 3. Once DPoP-bound, a Bearer downgrade is refused, cleared, and its new tokens are revoked.
+        *mode.lock().unwrap() = "Bearer";
+        let err = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
+        assert_eq!(err.code, "needs_sign_in");
+        assert!(broker.oauth_sealed(slot).unwrap().is_none());
+        let rev = revoked.lock().unwrap().clone();
+        assert!(rev.contains(&"acc-Bearer".to_string()) && rev.contains(&"ref-Bearer".to_string()), "revoked: {rev:?}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

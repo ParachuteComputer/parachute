@@ -147,14 +147,41 @@ export const onOrigin = (raw: unknown, origin: string): raw is string => {
 function readJson<T>(key: string): T | null {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") as T | null; } catch { return null; }
 }
-// Pending OAuth state/PKCE verifier live in sessionStorage (this tab only, not persisted on disk across restarts).
-try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
-function readPending(): Pending | null {
-  try { return typeof sessionStorage === "undefined" ? null : (JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null") as Pending | null); } catch { return null; }
+// Pending OAuth state/PKCE verifier live in sessionStorage in the native shell (one webview, not persisted on disk
+// across restarts), and in localStorage in a browser so emailed sign-in links (Parachute Cloud) opened in another tab
+// can complete /oauth/callback. Expired entries are evicted on read and cleared once used.
+const pendingStore = (): Storage | null =>
+  inShell()
+    ? (typeof sessionStorage === "undefined" ? null : sessionStorage)
+    : (typeof localStorage === "undefined" ? null : localStorage);
+try { if (inShell() && typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+function readPending(now = Date.now()): Pending | null {
+  if (inShell()) {
+    try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+  }
+  const store = pendingStore();
+  if (!store) return null;
+  try {
+    const raw = store.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Pending | null;
+    if (!p || typeof p.state !== "string" || typeof p.codeVerifier !== "string" || now - (p.startedAt ?? 0) > PENDING_TTL_MS) {
+      store.removeItem(PENDING_KEY);
+      return null;
+    }
+    return p;
+  } catch {
+    try { store.removeItem(PENDING_KEY); } catch { /* storage off */ }
+    return null;
+  }
 }
 function writePending(pending: Pending) {
-  sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
-  try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+  const store = pendingStore();
+  if (!store) return;
+  store.setItem(PENDING_KEY, JSON.stringify(pending));
+  if (inShell()) {
+    try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
+  }
 }
 function clearPending() {
   try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
@@ -200,7 +227,7 @@ registerVaultForgetter("oauth", (scope) => {
     if (pOrigin === scope.origin && (scope.isLastVaultOnHub || p.vault === scope.vaultName)) {
       clearPending();
     }
-  } else {
+  } else if (inShell()) {
     try { if (typeof localStorage !== "undefined") localStorage.removeItem(PENDING_KEY); } catch { /* storage off */ }
   }
 });
@@ -290,8 +317,8 @@ export function dropPending() { clearPending(); }
 
 /** The flow this app started, if `state` is its state; it is then used up. A wrong state leaves it waiting (a stray link can't cancel it). */
 export function takePending(state: string, now = Date.now()): Pending | "mismatch" | null {
-  const p = readPending();
-  if (!p || typeof p.state !== "string" || typeof p.codeVerifier !== "string" || now - (p.startedAt ?? 0) > PENDING_TTL_MS) { clearPending(); return null; }
+  const p = readPending(now);
+  if (!p) return null;
   if (p.state !== state) return "mismatch";
   clearPending();
   return p;

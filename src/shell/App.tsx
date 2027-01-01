@@ -94,6 +94,16 @@ function Taps() {
   useEffect(() => { closeMediaViewer(); }, [location.key, location.pathname]);
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
   useEffect(() => { void import("../applet/parachuteSource").then((s) => s.syncParachuteSource()); }, []);
+  // Surface a corrupt service-tokens.json moved aside on startup before any applet settings screen is opened.
+  useEffect(() => {
+    if (!inShell()) return;
+    let on = true;
+    void Promise.all([import("../services/native"), import("../kit/screen")]).then(async ([native, screen]) => {
+      const msg = await (await native.nativeNow())?.tokensProblem?.().catch(() => null);
+      if (on && msg) screen.toast(msg, { error: true });
+    });
+    return () => { on = false; };
+  }, []);
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it
   // is in front of the person is seen)
   useEffect(() => { let off = () => {}; void import("../services/signals").then((s) => { off = s.startSignals(); }); return () => off(); }, []);

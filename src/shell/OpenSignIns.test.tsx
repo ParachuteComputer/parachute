@@ -6,10 +6,14 @@ import { OpenSignIns } from "./OpenSignIns";
 import { _restartTokensForTest, listVaults, VAULTS_KEY } from "../vault/store";
 
 let answer: () => Promise<unknown>;
+let problemAnswer: () => Promise<string | null> = () => Promise.resolve(null);
 beforeEach(() => {
   _restartTokensForTest();
+  problemAnswer = () => Promise.resolve(null);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke: (cmd: string) => (cmd === "vault_tokens_get" ? answer() : Promise.resolve(null)) };
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+    invoke: (cmd: string) => (cmd === "vault_tokens_get" ? answer() : cmd === "vault_tokens_problem" ? problemAnswer() : Promise.resolve(null)),
+  };
   localStorage.setItem(VAULTS_KEY, JSON.stringify([{ key: "home", issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", scope: "", addedAt: "", inKeyStore: true }]));
 });
 afterEach(() => { cleanup(); localStorage.clear(); delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; vi.restoreAllMocks(); });
@@ -54,4 +58,18 @@ it("says a key store that can't be opened, tries again, or opens without the sig
   render(<OpenSignIns><App /></OpenSignIns>);
   fireEvent.click(await screen.findByRole("button", { name: "Open without them" }));
   await screen.findByText("token: none");
+});
+
+it("surfaces corrupt or unreadable vault tokens without bricking startup and allows dismissal", async () => {
+  answer = () => Promise.resolve({});
+  problemAnswer = () => Promise.resolve("The sign-ins kept in this device's key store couldn't be read. Sign in again to restore them.");
+  render(<OpenSignIns><App /></OpenSignIns>);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toMatch(/couldn't be read\. Sign in again/);
+  // App still mounts with the missing sign-in treated as absent so the user can sign in again.
+  screen.getByText("token: none");
+  expect(console.warn).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  screen.getByText("token: none");
 });

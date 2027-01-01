@@ -941,7 +941,7 @@ async fn a_server_with_dpop_and_pushed_requests_gets_both() {
 async fn a_dpop_server_cannot_downgrade_to_bearer() {
     let b = broker("dpop-no-bearer");
 
-    // Initial token exchange returning Bearer when DPoP was negotiated is refused.
+    // Initial token exchange returning Bearer when DPoP was negotiated is refused and revoked.
     let (o2, idp2, _) = stand_in(|i| i.dpop = false).await;
     idp2.lock().unwrap().meta = json!({ "dpop_signing_alg_values_supported": ["ES256"] });
     let d2 = decl(&o2);
@@ -949,8 +949,12 @@ async fn a_dpop_server_cannot_downgrade_to_bearer() {
     let (_, page2) = begin(&b, &d2).await.unwrap();
     assert_eq!(code(b.oauth_finish(&approve(&idp2, &page2, Some(&o2))).await.1), "bad_server");
     assert!(kept(&b).is_empty(), "Bearer answer from a DPoP server must not be stored");
+    {
+        let i = idp2.lock().unwrap();
+        assert!(!i.live.is_empty() && i.live.iter().all(|t| i.revoked.contains(t)), "refused initial Bearer tokens are revoked: live={:?} revoked={:?}", i.live, i.revoked);
+    }
 
-    // On refresh: a DPoP sign-in whose renewal responds with Bearer is rejected and cleared.
+    // On refresh: a DPoP sign-in whose renewal responds with Bearer is rejected, cleared, and revoked.
     let (o3, idp3, _) = stand_in(|i| i.dpop = true).await;
     idp3.lock().unwrap().meta = json!({ "dpop_signing_alg_values_supported": ["ES256"] });
     let d3 = decl(&o3);
@@ -965,6 +969,10 @@ async fn a_dpop_server_cannot_downgrade_to_bearer() {
     }
     assert_eq!(code(get(&b, "rooms").await), "needs_sign_in");
     assert!(kept(&b).is_empty(), "downgraded renewal clears the slot");
+    {
+        let i = idp3.lock().unwrap();
+        assert!(!i.live.is_empty() && i.live.iter().all(|t| i.revoked.contains(t)), "refused renewal Bearer tokens are revoked: live={:?} revoked={:?}", i.live, i.revoked);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

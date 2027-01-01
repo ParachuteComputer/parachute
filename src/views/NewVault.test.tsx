@@ -112,8 +112,8 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     fireEvent.change(screen.getByLabelText(/What it's for/), { target: { value: "Family meals" } });
     fireEvent.click(screen.getByRole("button", { name: "Make the vault" }));
 
-    await waitFor(() => expect(sessionStorage.getItem("parachute.oauth.pending.v1")).not.toBeNull());
-    const pending = JSON.parse(sessionStorage.getItem("parachute.oauth.pending.v1")!) as {
+    await waitFor(() => expect(localStorage.getItem("parachute.oauth.pending.v1")).not.toBeNull());
+    const pending = JSON.parse(localStorage.getItem("parachute.oauth.pending.v1")!) as {
       back?: string;
       make?: { name: string; line?: string; share?: boolean };
     };
@@ -127,7 +127,7 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
 
   it("lands directly on Sharing when finishStep creates a vault with make.share: true", async () => {
     const P = { hub: CLOUD_HUB, issuer: CLOUD_HUB, accountMcp: `${CLOUD_HUB}/account/mcp`, vaultTemplate: `${CLOUD_HUB}/vault/{name}`, door: "cloud" as const };
-    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: P, step: "list", why: "open", how: "page", whose: "mine",
       make: { name: "mara-recipes", line: "Family meals", share: true },
       back: "/vaults/new?who=vault&name=mara-recipes",
@@ -150,7 +150,7 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
 
     const next = await finishStep("code", "s-share");
     expect("go" in next).toBe(true);
-    const openPending = JSON.parse(sessionStorage.getItem("parachute.oauth.pending.v1")!) as { back?: string };
+    const openPending = JSON.parse(localStorage.getItem("parachute.oauth.pending.v1")!) as { back?: string };
     expect(openPending.back).toBe("/vault?vault=mara-recipes&show=sharing");
   });
 
@@ -158,7 +158,7 @@ describe("NewVault Cloud rules and error recovery (P1-4)", () => {
     seedCloudHome();
     const P = { hub: CLOUD_HUB, issuer: CLOUD_HUB, accountMcp: `${CLOUD_HUB}/account/mcp`, vaultTemplate: `${CLOUD_HUB}/vault/{name}`, door: "cloud" as const };
     const back = `/vaults/new?${new URLSearchParams({ who: "people", name: "recipes", line: "Family meals", hub: CLOUD_HUB })}`;
-    sessionStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: P, step: "list", why: "open", how: "page", whose: "mine",
       make: { name: "recipes", line: "Family meals", share: true }, back,
       issuer: CLOUD_HUB, tokenEndpoint: `${CLOUD_HUB}/oauth/token`, revocationEndpoint: `${CLOUD_HUB}/oauth/revoke`,

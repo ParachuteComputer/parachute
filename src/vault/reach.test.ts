@@ -102,7 +102,7 @@ describe("giving write back", () => {
     expect(url.pathname).toBe("/oauth/authorize");
     expect(url.searchParams.get("scope")).toBe("vault:letters:read");
     expect(url.searchParams.get("vault")).toBe("letters");
-    sessionStorage.removeItem("parachute.oauth.pending.v1");
+    localStorage.removeItem("parachute.oauth.pending.v1");
     // Journal allowed: write is needed, nothing is given back
     allow(wide, "journal");
     expect(await narrowIfWider(wide.key, "/settings")).toBeNull();

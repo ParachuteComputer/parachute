@@ -61,6 +61,8 @@ export interface Native {
   /** Keep (or with null, forget) a token for an applet's `token` service. */
   tokenSet(subject: string, service: Service, token: string | null): Promise<void>;
   tokenHas(subject: string, service: Service): Promise<boolean>;
+  /** Notice when `service-tokens.json` was corrupt and moved aside as `*.corrupt-<ts>`. */
+  tokensProblem?(): Promise<string | null>;
   /** An `oauth2` service's sign-in (oauth.ts, src-tauri/src/oauth2.rs). Begin opens the server's page in the system
    *  browser and answers with the sign-in's `state`; `press`: a name for this attempt, to stop it by; `hubs`: this
    *  device's Parachute hubs, never signed in to. */

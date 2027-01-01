@@ -14,7 +14,9 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [err, setErr] = useState("");
-  const read = () => nativeNow().then((n) => (n ? n.tokenHas(subject, service) : false)).then(setHas, () => setHas(false));
+  const [notice, setNotice] = useState<string | null>(null);
+  const checkProblem = (n: Awaited<ReturnType<typeof nativeNow>>) => n?.tokensProblem?.().then((p) => setNotice(p ?? null), () => {});
+  const read = () => nativeNow().then((n) => { void checkProblem(n); return n ? n.tokenHas(subject, service) : false; }).then(setHas, () => setHas(false));
   useEffect(() => { void read(); }, [subject, service.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const keep = async (token: string | null) => {
     setErr("");
@@ -30,6 +32,7 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
       <button type="submit" className="primary">Keep it</button> <button type="button" className="quiet-button" onClick={() => setOpen(false)}>Cancel</button>
       <p className="quiet">The app keeps it sealed on this device and adds it to this applet's requests. The applet never sees it.</p>
     </form>}
+    {notice && <p className="error" role="alert">{notice}</p>}
     {err && <p className="error" role="alert">{err}</p>}
   </div>;
 }
@@ -42,7 +45,10 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const at = signInHost(service);
-  const read = () => nativeNow().then<boolean | "no app">((n) => (n ? n.oauthStatus(subject, service) : "no app")).then(setHas, (e) => { setHas(false); setSaid(words(e)); });
+  const read = () => nativeNow().then<boolean | "no app">((n) => {
+    void n?.tokensProblem?.().then((p) => { if (p) setSaid((cur) => cur ?? p); }, () => {});
+    return n ? n.oauthStatus(subject, service) : "no app";
+  }).then(setHas, (e) => { setHas(false); setSaid(words(e)); });
   useEffect(() => { void read(); }, [subject, service.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (f: () => Promise<string | null>) => {
     setSaid(null); setBusy(true);

@@ -313,7 +313,9 @@ key leaves it working; signing out of the vault is what removes it.
 
 **Signing in with OAuth (`oauth2` services).** One path for every server, no vendor code (`src-tauri/src/oauth2.rs`):
 the server's metadata (RFC 8414, or OpenID discovery), a client registered for this sign-in (RFC 7591), PKCE S256, a
-pushed request when the server wants one, DPoP when it offers ES256. The applet starts nothing and names no client: its
+pushed request when the server wants one, DPoP when it offers ES256 (a `Bearer` answer from a server that advertised
+ES256, or a `Bearer` downgrade on renewal of a DPoP-bound sign-in, is refused and revoked; a pre-upgrade `Bearer`
+sign-in keeps renewing until the server sends DPoP). The applet starts nothing and names no client: its
 request finds no sign-in (`needs_sign_in`), and the shell offers **Sign in** beside it. The press opens the server's own
 page in the system browser; the return link goes to Rust, and the applet starts again.
 

@@ -2,25 +2,43 @@
 // the app runs, so no part of it ever sees a vault without its sign-in. That is a moment, unless the key store asks the
 // person to unlock it (a Linux keyring) or can't be read: then this says so, in place of the app.
 import { useEffect, useState, type ReactNode } from "react";
-import { openTokens } from "../vault/store";
+import { openTokens, vaultTokensProblem } from "../vault/store";
 
 /** Nothing is drawn before this: the usual start shows no flash of words. */
 const SLOW_MS = 1000;
 
 export function OpenSignIns({ children }: { children: ReactNode }) {
   const [at, setAt] = useState<"reading" | "slow" | "failed" | "open">("reading");
+  const [problem, setProblem] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let on = true;
     const slow = setTimeout(() => { if (on) setAt((s) => (s === "reading" ? "slow" : s)); }, SLOW_MS);
-    openTokens().then(() => { if (on) setAt("open"); }, (e: unknown) => {
+    openTokens().then(() => {
+      if (!on) return;
+      setProblem(vaultTokensProblem());
+      setAt("open");
+    }, (e: unknown) => {
       console.warn("the key store couldn't be read", e);
       // (the person may have opened the app without them meanwhile: it stays open)
       if (on) setAt((s) => (s === "open" ? s : "failed"));
     }).finally(() => clearTimeout(slow));
     return () => { on = false; clearTimeout(slow); };
   }, [tries]);
-  if (at === "open") return children;
+  if (at === "open") {
+    if (!problem) return children;
+    return (
+      <>
+        <div className="card" role="alert" style={{ margin: "0.75rem" }}>
+          <p className="error">{problem}</p>
+          <p className="row-buttons">
+            <button type="button" className="quiet-button" onClick={() => setProblem(null)}>Dismiss</button>
+          </p>
+        </div>
+        {children}
+      </>
+    );
+  }
   if (at === "reading") return null;
   return (
     <main className="idle-lock">
