@@ -45,7 +45,7 @@ const from = (source: Window, data: unknown) => act(() => { window.dispatchEvent
 const lastLoad = (seen: { msg: unknown }[]) => seen.map((p) => p.msg as { px?: string; token?: string; srcdoc?: string }).filter((m) => m.px === "load").at(-1);
 
 beforeEach(() => { inShell(false); shell.origin = null; });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const OUT = "http://127.0.0.1:59999";
 /** The page refuses a frame `blocked`. */
@@ -151,6 +151,55 @@ describe("the self-test's frames in the shell, with a sandbox proxy", () => {
     const { sandboxOrigin } = await import("../sandboxTransport");
     expect(await sandboxOrigin()).toBeNull();
   }, 15_000);
+
+  it("a proxy that acknowledges px:load on the main stage and then goes silent fails the proxy without holding the stage", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { sealed, frame, done } = await mount(false);
+    await proxyAnswers(frame);
+    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true } });
+    // Past PROXY_ANSWER_MS (5 s): px:load cancelled that timer, so it must still be bounded.
+    await act(async () => { vi.advanceTimersByTime(5500); });
+    expect(done).toEqual([]);
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(done).toEqual([{ report: { fetch: true }, violation: false, proxy: { report: null, violation: false } }]);
+  });
+
+  it("a proxy that delays px:load on the main stage and then goes silent still finishes at 10 s total", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { sealed, frame, done } = await mount(false);
+    const seen = posts(frame);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const load = lastLoad(seen)!;
+    await act(async () => { vi.advanceTimersByTime(4900); });
+    await from(frame.contentWindow!, { px: "load", token: load.token });
+    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true } });
+    expect(done).toEqual([]);
+    await act(async () => { vi.advanceTimersByTime(5200); });
+    expect(done).toEqual([{ report: { fetch: true }, violation: false, proxy: { report: null, violation: false } }]);
+  });
+
+  it("a proxy that delays px:load on a nav stage and then goes silent is capped at 6 s total", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { frame, done } = await mount(true);
+    const seen = posts(frame);
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    const load = lastLoad(seen)!;
+    // srcdoc fires its own violation before its 2 s nav timer ends.
+    pageRefuses(OUT);
+    await act(async () => { vi.advanceTimersByTime(4900); });
+    await from(frame.contentWindow!, { px: "load", token: load.token });
+    expect(done).toEqual([]);
+    await act(async () => { vi.advanceTimersByTime(1200); });
+    expect(done).toEqual([{ report: null, violation: true, proxy: { report: null, violation: false } }]);
+  });
+
+  it("a partial main-stage report from the proxy settles immediately with both outcomes intact", async () => {
+    const { sealed, frame, done } = await mount(false);
+    await proxyAnswers(frame);
+    await from(sealed.contentWindow!, { probe: 1, results: { fetch: true, xhr: true } });
+    await from(frame.contentWindow!, { px: "msg", data: { probe: 1, results: { fetch: true } } });
+    expect(done).toEqual([{ report: { fetch: true, xhr: true }, violation: false, proxy: { report: { fetch: true }, violation: false } }]);
+  });
 });
 
 describe("the self-test's frame keeps its srcdoc where there is no proxy", () => {

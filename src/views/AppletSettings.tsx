@@ -227,6 +227,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
   const proxyBad = proxySelfTestFailed(run.last, run.proxyLast);
   const proxyFailed = proxyFailedChecks(run.last, run.proxyLast);
+  const staysOn = mode === "sealed" || mode === "approved-code";
   // the shell didn't say its version or webview: no run can start here, so none is offered
   const cantRun = run.known && (!run.version || !run.runtime);
   // what each reaches is a choice only with more than one vault (vault/several.ts)
@@ -243,7 +244,11 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
-      {proxyBad && <p className="selftest-status" role="status">The separate applet frame failed its self-test (applets still use the previous frame, so they stay on).</p>}
+      {proxyBad && <p className="selftest-status" role="status">{staysOn
+        ? "The separate applet frame failed its self-test (applets still use the previous frame, so they stay on)."
+        : run.last?.mode === "failed"
+          ? "The separate applet frame also failed its self-test."
+          : "The separate applet frame failed its self-test."}</p>}
       {proxyBad && proxyFailed.length > 0 && <ul className="check-list" aria-label="Separate frame checks that failed">{proxyFailed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
       {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Check again that applets are sealed</button>}
       <h4 className="settings-sub">Always open with</h4>

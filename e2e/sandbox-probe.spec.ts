@@ -22,7 +22,7 @@ const VAULT = { key: "https://hub.invalid home", issuer: "https://hub.invalid", 
   clientId: "c", accessToken: "t", refreshToken: "r", scope: "vault:home:read vault:home:write", addedAt: "2026-12-31T00:00:00.000Z" };
 
 /** sandbox_server.rs's two pages and their headers (its `sandbox_html_csp` / `other_csp`), framed by `ancestor`. */
-async function proxyServer(ancestor: () => string, frameSrc = "about:") {
+async function proxyServer(ancestor: () => string, frameSrc = "about:", sandboxJs: Buffer | string = SANDBOX_JS) {
   const seen: string[] = [];
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const path = (req.url ?? "/").split("?")[0];
@@ -36,7 +36,7 @@ async function proxyServer(ancestor: () => string, frameSrc = "about:") {
       res.end(SANDBOX_HTML);
     } else if (path === "/sandbox.js") {
       res.writeHead(200, { ...common, "content-type": "text/javascript; charset=utf-8", "content-security-policy": other });
-      res.end(SANDBOX_JS);
+      res.end(sandboxJs);
     } else {
       res.writeHead(404, { ...common, "content-security-policy": other });
       res.end();
@@ -98,9 +98,9 @@ async function run(page: Page) {
 }
 const upstream = () => new URL(test.info().project.use.baseURL!).origin;
 /** The app's page and the proxy it may frame. `ancestor`: who the proxy lets frame it, if not that page. */
-async function both(opts: { ancestor?: string; frameSrc?: string } = {}) {
+async function both(opts: { ancestor?: string; frameSrc?: string; sandboxJs?: Buffer | string } = {}) {
   let page = "";
-  const proxy = await proxyServer(() => opts.ancestor ?? page, opts.frameSrc);
+  const proxy = await proxyServer(() => opts.ancestor ?? page, opts.frameSrc, opts.sandboxJs);
   servers.push(proxy);
   const shell = await shellServer(upstream(), proxy.origin);
   page = shell.origin;
@@ -143,6 +143,23 @@ test("a proxy that answers but lets a document navigate logs it, shows it in Set
   const warnings: string[] = [];
   page.on("console", (msg) => { if (msg.type() === "warning") warnings.push(msg.text()); });
   const { proxy, shell } = await both({ frameSrc: "about: http://127.0.0.1:59999" });
+  await firstStart(page, shell.origin, proxy.origin, false, "/settings/applets");
+  const r = await run(page);
+  expect(r.kept?.mode).toMatch(PASS);
+  expect(warnings.some((w) => w.includes("sandbox proxy self-test failed"))).toBe(true);
+  await expect(page.getByText("The separate applet frame failed its self-test")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Separate frame checks that failed" })).toBeVisible();
+});
+
+test("a proxy that acknowledges px:load and drops the main probe result logs it, shows it in Settings, and leaves applets on", async ({ page }) => {
+  const warnings: string[] = [];
+  page.on("console", (msg) => { if (msg.type() === "warning") warnings.push(msg.text()); });
+  const silentJs = SANDBOX_JS.toString("utf8").replace(
+    'postToShell({ px: "msg", data: e.data });',
+    'if (!e.data || e.data.probe !== 1) postToShell({ px: "msg", data: e.data });',
+  );
+  expect(silentJs).not.toBe(SANDBOX_JS.toString("utf8"));
+  const { proxy, shell } = await both({ sandboxJs: silentJs });
   await firstStart(page, shell.origin, proxy.origin, false, "/settings/applets");
   const r = await run(page);
   expect(r.kept?.mode).toMatch(PASS);

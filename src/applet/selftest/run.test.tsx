@@ -143,4 +143,64 @@ describe("the self-test, from a start", () => {
     expect(runState(run).proxyLast?.mode).toBe("sealed");
     expect(run.gateNow()).toBe("closed");
   });
+
+  it("when both srcdoc and proxy fail, warns and displays off without claiming applets stay on", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
+    answerOverride = (nav) => nav
+      ? { report: null, violation: false, proxy: { report: null, violation: false } }
+      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    expect(runState(run).last?.mode).toBe("failed");
+    expect(runState(run).proxyLast?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("closed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("applets are off"), expect.any(String));
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("leaving applets on");
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText(/Applets are off on this device/)).toBeTruthy();
+    expect(screen.getByText("The separate applet frame also failed its self-test.")).toBeTruthy();
+    expect(screen.queryByText(/stay on/i)).toBeNull();
+    expect(screen.getByRole("list", { name: "Checks that failed" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Separate frame checks that failed" })).toBeTruthy();
+  }, 15_000);
+
+  it("a timed-out or partial main-stage proxy report logs and shows in Settings while keeping applets on", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
+    answerOverride = (nav) => nav
+      ? { report: null, violation: true, proxy: { report: null, violation: true } }
+      : { report: allPass, violation: false, proxy: { report: { fetch: true }, violation: false } };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    expect(runState(run).last?.mode).toBe("sealed");
+    expect(runState(run).proxyLast?.mode).toBe("failed");
+    expect(run.gateNow()).toBe("sealed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaving applets on"), expect.any(String));
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText(/The separate applet frame failed its self-test \(applets still use the previous frame, so they stay on\)\./)).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Separate frame checks that failed" })).toBeTruthy();
+  }, 15_000);
+
+  it("when the gate is closed after a passing srcdoc and failing proxy, AppletSettings does not claim applets stay on", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const allPass = Object.fromEntries(PROBE_CHECKS.map((c) => [c.id, true]));
+    answerOverride = (nav) => nav
+      ? { report: null, violation: true, proxy: { report: null, violation: false } }
+      : { report: allPass, violation: false, proxy: { report: allPass, violation: false } };
+    const { run } = await start();
+    await act(async () => { await run.whenGateKnown(); });
+    await pass();
+    const { clearSelfTest } = await import("./gate");
+    act(() => clearSelfTest());
+    expect(run.gateNow()).toBe("closed");
+    const { default: AppletSettings } = await import("../../views/AppletSettings");
+    render(<MemoryRouter><AppletSettings vaults={[{ ...rec, key: `${rec.issuer} ${rec.vault}` }]} /></MemoryRouter>);
+    expect(screen.getByText("The separate applet frame failed its self-test.")).toBeTruthy();
+    expect(screen.queryByText(/stay on/i)).toBeNull();
+  }, 15_000);
 });

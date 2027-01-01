@@ -87,10 +87,14 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   const tokensRef = useRef(opts.tokens ?? tokensNow);
   tokensRef.current = opts.tokens ?? tokensNow;
   // The frame gets its document only once the session is listening: a document that posts while parsing
-  // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `armedRef` is updated in the session
-  // effect (not during render) so a load between render and effect commit cannot observe a half-armed state.
+  // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody. `armedRef` tracks the committed
+  // `armed` value (for srcdoc, so an about:blank load between the session effect and the re-render that applies
+  // `srcdoc` is ignored); `sessionDocRef` tracks the active session effect (for the proxy, which does not wait on the
+  // `srcdoc` attribute).
   const [armed, setArmed] = useState<string | null>(null);
-  const armedRef = useRef<string | null>(null);
+  const armedRef = useRef(armed);
+  armedRef.current = armed;
+  const sessionDocRef = useRef<string | null>(null);
   const resetProxy = useCallback(() => {
     proxyUp.current = false;
     proxyEl.current = null;
@@ -143,7 +147,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     onSessionRef.current?.(s);
     // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready. Through the
     // proxy: the document it was last sent has loaded, and it is still this one (only the session is new).
-    armedRef.current = srcDoc;
+    sessionDocRef.current = srcDoc;
     if (via ? loaded.current !== null && loaded.current === lastSent.current && sentDoc.current?.doc === srcDoc : loaded.current === srcDoc) { sendFonts(s, false); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
     // a frame-src violation: through the proxy, this frame's own (its proxy's page saw it); on the page, any frame's
     const violated = (own: boolean, blocked: string) => {
@@ -165,7 +169,7 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
         // its page refusing something of its own is not the document taken; a navigation refused is
         if (note.px !== "violation" || note.directive.startsWith("frame-src")) { markProxyAnswered(); setAnswered(true); }
         // the document this frame sent last, loaded (a load of one sent before is stale)
-        if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && armedRef.current === srcDocRef.current) docLoaded(note.token); return; }
+        if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && sessionDocRef.current === srcDocRef.current) docLoaded(note.token); return; }
         if (note.px === "violation") { if (note.directive.startsWith("frame-src")) violated(true, note.blockedURI); return; }
         data = note.data;
       } else {
@@ -197,14 +201,14 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       const sheet = sheetCssNow();
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
-    return () => { armedRef.current = null; s.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
+    return () => { sessionDocRef.current = null; s.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
   }, [srcDoc, router, grant, stopOnViolation, via, docLoaded, resetProxy]);
 
   /** Through the proxy: the document as it is now, once its page has loaded and the session listens (sent at most once
    *  per iframe load and document; a fresh token each time a page loads again). */
   const sendDoc = useCallback(() => {
     const el = frame.current, doc = srcDocRef.current;
-    if (!via || !proxyUp.current || armedRef.current !== doc) return;
+    if (!via || !proxyUp.current || sessionDocRef.current !== doc) return;
     if (!el || el !== proxyEl.current) { resetProxy(); return; }
     const prev = sentDoc.current;
     if (prev && prev.el === el && prev.loadSeq === proxyLoadSeq.current && prev.doc === doc) return;

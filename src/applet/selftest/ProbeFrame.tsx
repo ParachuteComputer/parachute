@@ -18,6 +18,10 @@ type ProbeProps = { html: string; router: Router; nav: boolean; onDone: (o: Prob
 
 /** How long the proxy may take to answer a stage before it counts as not there. */
 const PROXY_ANSWER_MS = 5000;
+/** Total time the proxy gets on the main stage (whether it never posts `px:load` or goes silent after it). */
+const PROXY_MAIN_MAX_MS = 10_000;
+/** Total time the proxy gets on a nav stage: 10 s + 4 × 6 s = 34 s, under run.tsx's 40 s TIMEOUT_MS. */
+const PROXY_NAV_MAX_MS = 6_000;
 
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
@@ -27,8 +31,9 @@ const PROXY_ANSWER_MS = 5000;
  * The applets' own frames are srcdoc still, so the stage always runs as srcdoc: that is the seal the gate opens on. In the
  * shell it runs through the sandbox proxy (sandboxTransport.ts) beside it, where the host that observes is the proxy's
  * page, and its outcome is reported separately in `proxy`. A proxy that never answers holds no applet, so srcdoc alone
- * decides then; once the proxy has answered an earlier stage, silence on a later stage is a proxy failure. When the last
- * srcdoc host has moved (docs/design/APPLET-ORIGIN.md PR 2), the srcdoc one goes.
+ * decides then; once the proxy has answered, silence on the main stage (after `px:load`) or on a later stage is bounded
+ * and recorded as a proxy failure, without holding or closing the gate. When the last srcdoc host has moved
+ * (docs/design/APPLET-ORIGIN.md PR 2), the srcdoc one goes.
  */
 export default function ProbeFrame({ onDone, ...probe }: ProbeProps) {
   const via = useSandboxOrigin();
@@ -90,6 +95,14 @@ function Probe({ html, router, nav, onDone, via }: ProbeProps & { via: string | 
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav, docIn]);
+  // Bound the whole stage through the proxy even after `px:load` cancels PROXY_ANSWER_MS (a stalled main probe or a
+  // slow proxy across all five stages must not exhaust run.tsx's 40 s TIMEOUT_MS and fail srcdoc).
+  useEffect(() => {
+    if (!via) return;
+    const t = window.setTimeout(() => { if (hasProxyAnswered()) finish(null); else proxyUnreachable(); }, nav ? PROXY_NAV_MAX_MS : PROXY_MAIN_MAX_MS);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [via, nav]);
 
   return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

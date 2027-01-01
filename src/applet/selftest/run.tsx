@@ -118,7 +118,9 @@ export function SelfTestRunner() {
     probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
     if (proxySelfTestFailed(res, proxyRes)) {
       const ids = proxyFailedChecks(res, proxyRes).map((c) => c.id).join(", ");
-      console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
+      const staysOn = res.mode !== "failed" && Boolean(state.version && state.runtime);
+      if (staysOn) console.warn("sandbox proxy self-test failed (%s); leaving applets on while only ProbeFrame uses the proxy", ids);
+      else console.warn("sandbox proxy self-test failed (%s); applets are off because the main self-test did not pass", ids);
     }
     // Restore strict gating here when the first real applet host moves onto the proxy, so a proxy failure closes the gate and clears the stored pass.
     if (res.mode !== "failed" && state.version && state.runtime) storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime });

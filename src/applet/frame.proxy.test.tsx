@@ -2,11 +2,12 @@
 // Lifecycle tests for useSealedFrame({ via }) (Gemini review round 1: N2):
 // - StrictMode and a fast load event between render and passive effect must post only one { px: "load" } message.
 // - Re-arming after stopOnViolation unmounted the iframe must not post before the new iframe loads or keep stale answered.
-import { StrictMode, useLayoutEffect, useRef } from "react";
+import { StrictMode, useEffect, useLayoutEffect, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { createRouter } from "./router";
 import { useSealedFrame } from "./frame";
+import * as violations from "./violations";
 
 const PROXY = "http://127.0.0.1:43210";
 const OUT = "http://127.0.0.1:59999";
@@ -102,5 +103,81 @@ describe("useSealedFrame proxy lifecycle", () => {
     expect(secondLoad[0].srcdoc).toBe("<p>v2</p>");
     from(second.contentWindow!, { px: "load", token: secondLoad[0].token });
     expect(states.at(-1)).toEqual({ stopped: false, answered: true });
+  });
+});
+
+describe("useSealedFrame srcdoc arming gap", () => {
+  const readyMsgs = (seen: { uni?: number; event?: string }[]) => seen.filter((m) => m.uni === 1 && m.event === "ready");
+
+  function mountWithSiblingLoad(initialDoc: string) {
+    const seen: { uni?: number; event?: string }[] = [];
+    const seenWins = new Set<Window>();
+    const firedDocs = new Set<string>();
+    const gapState: { doc: string; hasSrcDoc: boolean }[] = [];
+    let iframeEl: HTMLIFrameElement | null = null;
+    const loadedAgainSpy = vi.spyOn(violations, "loadedAgain");
+
+    function attach(frameRef: { current: HTMLIFrameElement | null }, el: HTMLIFrameElement | null) {
+      frameRef.current = el;
+      iframeEl = el;
+      if (el?.contentWindow && !seenWins.has(el.contentWindow)) {
+        seenWins.add(el.contentWindow);
+        vi.spyOn(el.contentWindow, "postMessage").mockImplementation(((msg: unknown) => {
+          seen.push(msg as { uni?: number; event?: string });
+        }) as typeof window.postMessage);
+      }
+    }
+
+    function Host({ srcDoc }: { srcDoc: string }) {
+      const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant });
+      return <iframe ref={(el) => attach(frame, el)} title="srcdoc-gap" srcDoc={liveDoc} onLoad={onLoad} />;
+    }
+
+    // Sibling passive effect runs right after Host's session useEffect and before setArmed(srcDoc) commits.
+    function FireBlankLoad({ targetDoc }: { targetDoc: string | null }) {
+      useEffect(() => {
+        if (!targetDoc || firedDocs.has(targetDoc) || !iframeEl) return;
+        firedDocs.add(targetDoc);
+        gapState.push({ doc: targetDoc, hasSrcDoc: iframeEl.hasAttribute("srcdoc") });
+        iframeEl.dispatchEvent(new Event("load"));
+      }, [targetDoc]);
+      return null;
+    }
+
+    const view = render(<><Host srcDoc={initialDoc} /><FireBlankLoad targetDoc={initialDoc} /></>);
+    return {
+      seen,
+      gapState,
+      loadedAgainSpy,
+      iframe: () => iframeEl!,
+      rerenderDoc: (doc: string, fireGap: boolean) => view.rerender(<><Host srcDoc={doc} /><FireBlankLoad targetDoc={fireGap ? doc : null} /></>),
+    };
+  }
+
+  it("ignores an about:blank load between initial session effect and setArmed commit", () => {
+    const h = mountWithSiblingLoad("<p>first</p>");
+    expect(h.gapState).toEqual([{ doc: "<p>first</p>", hasSrcDoc: false }]);
+    expect(readyMsgs(h.seen)).toHaveLength(0);
+    expect(h.iframe().getAttribute("srcdoc")).toBe("<p>first</p>");
+
+    act(() => { h.iframe().dispatchEvent(new Event("load")); });
+    expect(readyMsgs(h.seen)).toHaveLength(1);
+    expect(h.loadedAgainSpy).not.toHaveBeenCalled();
+  });
+
+  it("ignores an about:blank load between an in-place srcDoc change effect and setArmed commit", () => {
+    const h = mountWithSiblingLoad("<p>one</p>");
+    act(() => { h.iframe().dispatchEvent(new Event("load")); });
+    expect(readyMsgs(h.seen)).toHaveLength(1);
+    h.seen.length = 0;
+
+    h.rerenderDoc("<p>two</p>", true);
+    expect(h.gapState.at(-1)).toEqual({ doc: "<p>two</p>", hasSrcDoc: false });
+    expect(readyMsgs(h.seen)).toHaveLength(0);
+    expect(h.iframe().getAttribute("srcdoc")).toBe("<p>two</p>");
+
+    act(() => { h.iframe().dispatchEvent(new Event("load")); });
+    expect(readyMsgs(h.seen)).toHaveLength(1);
+    expect(h.loadedAgainSpy).not.toHaveBeenCalled();
   });
 });
