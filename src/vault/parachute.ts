@@ -115,7 +115,7 @@ function dropWithdrawn(issuer: string, names: readonly string[], listed: readonl
 /** Does a vault address template keep its host whatever the vault is called? One `{name}`, in the path.
  *  In the host, or behind what a URL parser drops or rewrites (a tab, a line break, an extra slash, a backslash), a
  *  vault's name would choose where its token goes, past any check of the origin. */
-const fixedHost = (template: string) => /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/\\?#{}]+\/[^\s\\?#{}]*\{name\}[^\s\\?#{}]*$/.test(template);
+export const fixedHost = (template: string) => /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/\\?#{}]+\/[^\s\\?#{}]*\{name\}[^\s\\?#{}]*$/.test(template);
 /** The template with its host as a browser writes it (lower case, no default port): vault addresses are compared as text. */
 const plainHost = (template: string) => template.replace(/^[^/]+\/\/[^/]+/, () => new URL(template.replace("{name}", "x")).origin);
 
@@ -238,7 +238,7 @@ export const onIssuer = (address: string, issuer: string) => mayHold(address, is
 /** A door as a sign-in read it earlier, with its tokens' addresses on the issuer only. */
 function issuerOnly({ publicOrigin: _, mcp: __, ...p }: Parachute): Parachute {
   return { ...p, accountMcp: onIssuer(p.accountMcp, p.issuer) ? p.accountMcp : `${p.issuer}/account/mcp`,
-    vaultTemplate: onIssuer(p.vaultTemplate.replace("{name}", "x"), p.issuer) ? p.vaultTemplate : `${p.issuer}/vault/{name}` };
+    vaultTemplate: fixedHost(p.vaultTemplate) && onIssuer(p.vaultTemplate.replace("{name}", "x"), p.issuer) ? p.vaultTemplate : `${p.issuer}/vault/{name}` };
 }
 /** The door a sign-in began with, read again before its token is sent: the person may have been a while on its pages, and
  *  what it said then never brings an origin back. One that doesn't answer in time is taken on its issuer only, and

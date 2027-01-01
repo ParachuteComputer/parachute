@@ -1392,22 +1392,75 @@ fn format_backup_list(backups: &[String]) -> Option<String> {
     }
 }
 
-/// Notice listing every `*.corrupt-*` backup currently on disk beside `path`, never from a cached name.
+fn tokens_path_refusal(path: &Path) -> Option<String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => Some(
+            "Saved service sign-ins couldn't be read because the token file is a symlink.".into(),
+        ),
+        Ok(m) if !m.file_type().is_file() => Some(
+            "Saved service sign-ins couldn't be read because the token file isn't a regular file.".into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Read `path` without following symlinks and only if it is a regular file.
+fn read_tokens_file_nofollow(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service tokens file is a symlink",
+        ));
+    }
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service tokens file is not a regular file",
+        ));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut f = opts.open(path)?;
+    if !f.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service tokens file is not a regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// Notice listing a symlink/non-regular-file refusal or every `*.corrupt-*` backup currently on disk beside `path`,
+/// never from a cached name.
 pub fn tokens_problem_for(path: &Path) -> Option<String> {
+    if let Some(msg) = tokens_path_refusal(path) {
+        return Some(msg);
+    }
     let backups = corrupt_backup_names(path);
     format_backup_list(&backups).map(|where_kept| {
         format!("Some saved service sign-ins couldn't be read; {where_kept}. Sign in again to restore them.")
     })
 }
 
-/// Read `service-tokens.json` strictly on I/O errors while recovering from malformed JSON by copying the corrupt
-/// bytes to a new `*.corrupt-<ts>` file and atomically replacing `path` with the surviving entries (or `{}`).
-/// Callers hold [`TOKENS_LOCK`].
+/// Read `service-tokens.json` strictly on symlinks, non-regular files, and I/O errors while recovering from malformed
+/// JSON by copying the corrupt bytes to a new `*.corrupt-<ts>` file and atomically replacing `path` with the surviving
+/// entries (or `{}`). Callers hold [`TOKENS_LOCK`].
 pub(crate) fn read_tokens_map_with(path: &Path) -> std::io::Result<(BTreeMap<String, String>, Option<String>)> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((BTreeMap::new(), None)),
-        Err(e) => return Err(e),
+    let Some(bytes) = read_tokens_file_nofollow(path)? else {
+        return Ok((BTreeMap::new(), None));
     };
     if bytes.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok((BTreeMap::new(), None));
@@ -2598,9 +2651,17 @@ pub async fn svc_tokens_problem<R: Runtime>(app: AppHandle<R>) -> Option<String>
     let path = dir.join(TOKENS_FILE);
     let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if read_tokens_map(&path).is_err() {
-        return Some("Saved service sign-ins couldn't be read.".into());
+        return tokens_path_refusal(&path).or_else(|| Some("Saved service sign-ins couldn't be read.".into()));
     }
     tokens_problem_for(&path)
+}
+
+/// Delete any `*.corrupt-*` backup files beside `service-tokens.json` without touching `service-tokens.json`.
+#[tauri::command]
+pub async fn svc_tokens_clear_backups<R: Runtime>(app: AppHandle<R>) -> Result<(), Refusal> {
+    let dir = app.path().app_data_dir().map_err(|_| no("storage", "The app's data folder couldn't be found."))?;
+    let _t = TOKENS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    remove_corrupt_files(&dir, TOKENS_FILE).map_err(|_| no("storage", "The saved backup couldn't be deleted."))
 }
 
 #[tauri::command]
@@ -3871,12 +3932,81 @@ mod tests {
         assert_eq!(std::fs::read(&pre_next).unwrap(), b"existing-1");
         assert_eq!(corrupt_backup_names(&path4).len(), 3);
 
-        // Genuine non-InvalidData I/O errors still fail and leave the path untouched.
+        // Genuine non-InvalidData I/O errors still fail and leave the path untouched, with a notice and no backup.
         let d3 = dir("tokens-io-err");
-        std::fs::create_dir_all(d3.join(TOKENS_FILE)).unwrap();
+        let path3 = d3.join(TOKENS_FILE);
+        std::fs::create_dir_all(&path3).unwrap();
         let b3 = Broker::new(d3.clone()).unwrap();
         b3.hold_token_secret(TokenSecret::new([4; 32]));
         assert_eq!(code(b3.token_set("applet-a", &matrix(), Some("syt_secret"))), "storage");
-        assert!(d3.join(TOKENS_FILE).is_dir());
+        assert!(path3.is_dir());
+        assert!(corrupt_backup_names(&path3).is_empty());
+        assert!(tokens_problem_for(&path3).is_some_and(|m| m.contains("isn't a regular file")));
+    }
+
+    #[test]
+    fn remove_corrupt_backups_clears_notice_without_touching_live_file() {
+        let d_clear = dir("tokens-corrupt-clear");
+        let path_clear = d_clear.join(TOKENS_FILE);
+        std::fs::create_dir_all(&d_clear).unwrap();
+        std::fs::write(&path_clear, b"{}").unwrap();
+        std::fs::write(d_clear.join("service-tokens.json.corrupt-1"), b"old").unwrap();
+        assert!(tokens_problem_for(&path_clear).is_some());
+        remove_corrupt_files(&d_clear, TOKENS_FILE).unwrap();
+        assert!(corrupt_backup_names(&path_clear).is_empty());
+        assert_eq!(std::fs::read(&path_clear).unwrap(), b"{}");
+        assert!(tokens_problem_for(&path_clear).is_none());
+    }
+
+    #[test]
+    fn tokens_file_refuses_symlinks_and_non_regular_files_without_copying() {
+        let k_dir = dir("tokens-dir-check");
+        let dir_path = k_dir.join(TOKENS_FILE);
+        std::fs::create_dir_all(&dir_path).unwrap();
+        assert!(read_tokens_map_with(&dir_path).is_err());
+        assert!(corrupt_backup_names(&dir_path).is_empty());
+        assert!(tokens_problem_for(&dir_path).is_some_and(|m| m.contains("isn't a regular file")));
+
+        // Symlinks (pointing to a readable non-JSON file or dangling) are refused without reading, copying, or replacing.
+        #[cfg(unix)]
+        {
+            let d5 = dir("tokens-symlink");
+            let d5_target = dir("tokens-symlink-target");
+            std::fs::create_dir_all(&d5).unwrap();
+            std::fs::create_dir_all(&d5_target).unwrap();
+            let target = d5_target.join("outside.txt");
+            std::fs::write(&target, b"not json secret").unwrap();
+            let link = d5.join(TOKENS_FILE);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            let b5 = Broker::new(d5.clone()).unwrap();
+            b5.hold_token_secret(TokenSecret::new([5; 32]));
+            assert!(read_tokens_map_with(&link).is_err());
+            assert_eq!(code(b5.token_set("applet-a", &matrix(), Some("syt_secret"))), "storage");
+            assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+            assert_eq!(std::fs::read(&target).unwrap(), b"not json secret");
+            assert!(corrupt_backup_names(&link).is_empty(), "must never copy a symlink target into a backup");
+            assert!(tokens_problem_for(&link).is_some_and(|m| m.contains("symlink")));
+
+            // Dangling symlink is refused (not treated as missing).
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(d5_target.join("missing.txt"), &link).unwrap();
+            assert!(read_tokens_map_with(&link).is_err());
+            assert!(corrupt_backup_names(&link).is_empty());
+            assert!(tokens_problem_for(&link).is_some_and(|m| m.contains("symlink")));
+        }
+
+        // Non-regular special file (FIFO) is refused immediately without blocking or copying.
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+        {
+            let d6 = dir("tokens-fifo");
+            std::fs::create_dir_all(&d6).unwrap();
+            let fifo = d6.join(TOKENS_FILE);
+            let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+            assert!(read_tokens_map_with(&fifo).is_err());
+            assert!(corrupt_backup_names(&fifo).is_empty());
+            assert!(tokens_problem_for(&fifo).is_some_and(|m| m.contains("isn't a regular file")));
+        }
     }
 }

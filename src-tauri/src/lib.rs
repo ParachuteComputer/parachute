@@ -353,6 +353,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         services::svc_token_set,
         services::svc_token_has,
         services::svc_tokens_problem,
+        services::svc_tokens_clear_backups,
         services::svc_log,
         oauth2::svc_oauth_begin,
         oauth2::svc_oauth_finish,

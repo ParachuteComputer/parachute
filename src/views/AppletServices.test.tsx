@@ -1,6 +1,6 @@
 // AppletServices must read the token file (tokenHas / oauthStatus) before asking tokensProblem(),
 // so corruption discovered on that first read is surfaced rather than returning null.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppletEntry } from "../applet/discovery";
 import type { Native } from "../services/native";
@@ -13,7 +13,7 @@ vi.mock("../services/native", async () => {
 
 import AppletServices from "./AppletServices";
 
-afterEach(() => { cleanup(); fakeRef.current = null; vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); localStorage.clear(); fakeRef.current = null; vi.restoreAllMocks(); });
 
 const baseEntry = (services: AppletEntry["services"]): AppletEntry => ({
   noteId: "app-1",
@@ -104,5 +104,76 @@ describe("AppletServices corruption notice ordering", () => {
     await screen.findByText(/Signed in to svc\.example\./);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tokensProblem).not.toHaveBeenCalled();
+  });
+
+  it("lets the user dismiss or delete a backup notice, and never suppresses symlink/non-regular-file errors", async () => {
+    const backupMsg = "Some saved service sign-ins couldn't be read; a backup is kept at service-tokens.json.corrupt-1. Sign in again to restore them.";
+    const tokensClearBackups = vi.fn(async () => {});
+    fakeRef.current = {
+      tokenHas: async () => false,
+      tokensProblem: async () => backupMsg,
+      tokensClearBackups,
+    } as unknown as Native;
+
+    const { unmount } = render(
+      <AppletServices
+        subject="home | app-1"
+        allowed
+        entry={baseEntry([{ id: "api", kind: "http", url: "https://api.example/", auth: "token" }])}
+      />,
+    );
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmount();
+
+    // Same backup notice stays dismissed on re-mount.
+    const second = render(
+      <AppletServices
+        subject="home | app-1"
+        allowed
+        entry={baseEntry([{ id: "api", kind: "http", url: "https://api.example/", auth: "token" }])}
+      />,
+    );
+    await screen.findByText(/It needs a token for api\.example\./);
+    expect(screen.queryByRole("alert")).toBeNull();
+    second.unmount();
+
+    // Non-backup refusal (symlink) is never suppressed by the saved dismissal and offers no Delete backup button.
+    const symlinkMsg = "Saved service sign-ins couldn't be read because the token file is a symlink.";
+    fakeRef.current = {
+      tokenHas: async () => false,
+      tokensProblem: async () => symlinkMsg,
+      tokensClearBackups,
+    } as unknown as Native;
+    const third = render(
+      <AppletServices
+        subject="home | app-1"
+        allowed
+        entry={baseEntry([{ id: "api", kind: "http", url: "https://api.example/", auth: "token" }])}
+      />,
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(symlinkMsg);
+    expect(screen.queryByRole("button", { name: "Delete backup" })).toBeNull();
+    third.unmount();
+
+    // Deleting a backup clears it via native command and removes the saved dismissal.
+    localStorage.clear();
+    fakeRef.current = {
+      tokenHas: async () => false,
+      tokensProblem: async () => backupMsg,
+      tokensClearBackups,
+    } as unknown as Native;
+    render(
+      <AppletServices
+        subject="home | app-1"
+        allowed
+        entry={baseEntry([{ id: "api", kind: "http", url: "https://api.example/", auth: "token" }])}
+      />,
+    );
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Delete backup" }));
+    await vi.waitFor(() => expect(tokensClearBackups).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

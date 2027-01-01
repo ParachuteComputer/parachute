@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import type { AppletEntry } from "../applet/discovery";
 import { hostWords, type HttpService, type Service } from "../applet/services";
-import { nativeNow, type LogLine } from "../services/native";
+import { clearDismissedTokensNotice, dismissTokensNotice, isTokensBackupNotice, isTokensNoticeDismissed, nativeNow, type LogLine } from "../services/native";
 import { notConfirmed, OPEN_THE_APP, signInHost, signInTo, stopSignIn } from "../services/oauth";
 
 const when = (s: number) => new Date(s * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -19,15 +19,16 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
     try {
       const n = await nativeNow();
       if (!n) { setHas(false); setNotice(null); return; }
-      // Read the token file first so corruption is discovered and recorded before asking tokensProblem().
+      // Read the token file first so any corrupt file is recovered to a *.corrupt-* backup before tokensProblem() lists backups on disk.
       const ok = await n.tokenHas(subject, service);
       setHas(ok);
       const p = ok ? null : await n.tokensProblem?.().catch(() => null);
-      setNotice(p ?? null);
+      setNotice(p && !isTokensNoticeDismissed(p) ? p : null);
     } catch {
       setHas(false);
       const n = await nativeNow().catch(() => null);
-      setNotice(await n?.tokensProblem?.().catch(() => null) ?? null);
+      const p = await n?.tokensProblem?.().catch(() => null) ?? null;
+      setNotice(p && !isTokensNoticeDismissed(p) ? p : null);
     }
   };
   useEffect(() => { void read(); }, [subject, service.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -35,6 +36,16 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
     setErr("");
     try { const n = await nativeNow(); if (!n) throw new Error("tokens are kept by the Parachute app on a device"); await n.tokenSet(subject, service, token); setValue(""); setOpen(false); await read(); }
     catch (e) { setErr(e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : "it wasn't kept"); }
+  };
+  const clearBackup = async () => {
+    setErr("");
+    try {
+      const n = await nativeNow();
+      if (!n?.tokensClearBackups) throw new Error("the backup couldn't be deleted here");
+      await n.tokensClearBackups();
+      clearDismissedTokensNotice();
+      setNotice(null);
+    } catch (e) { setErr(words(e)); }
   };
   return <div className="service-token">
     <span>{has ? `A token for ${hostWords(service)} is kept here.` : `It needs a token for ${hostWords(service)}.`}</span>{" "}
@@ -45,7 +56,9 @@ function TokenFor({ subject, service }: { subject: string; service: Service }) {
       <button type="submit" className="primary">Keep it</button> <button type="button" className="quiet-button" onClick={() => setOpen(false)}>Cancel</button>
       <p className="quiet">The app keeps it sealed on this device and adds it to this applet's requests. The applet never sees it.</p>
     </form>}
-    {notice && <p className="error" role="alert">{notice}</p>}
+    {notice && <><p className="error" role="alert">{notice}</p>
+      <button type="button" className="quiet-button" onClick={() => { dismissTokensNotice(notice); setNotice(null); }}>Dismiss</button>
+      {isTokensBackupNotice(notice) && <>{" "}<button type="button" className="quiet-button" onClick={() => void clearBackup()}>Delete backup</button></>}</>}
     {err && <p className="error" role="alert">{err}</p>}
   </div>;
 }
@@ -57,17 +70,20 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
   const [has, setHas] = useState<boolean | "no app" | null>(null);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const at = signInHost(service);
   const read = async () => {
     try {
       const n = await nativeNow();
-      if (!n) { setHas("no app"); return; }
-      // Read the token file first so corruption is discovered and recorded before asking tokensProblem().
+      if (!n) { setHas("no app"); setNotice(null); return; }
+      // Read the token file first so any corrupt file is recovered to a *.corrupt-* backup before tokensProblem() lists backups on disk.
       const ok = await n.oauthStatus(subject, service);
       setHas(ok);
       if (!ok) {
         const p = await n.tokensProblem?.().catch(() => null);
-        if (p) setSaid((cur) => cur ?? p);
+        setNotice(p && !isTokensNoticeDismissed(p) ? p : null);
+      } else {
+        setNotice(null);
       }
     } catch (e) {
       setHas(false);
@@ -84,6 +100,16 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
     const r = await n.oauthRevoke(subject, service);
     return r.remote ? null : notConfirmed([r.host]);
   };
+  const clearBackup = async () => {
+    setSaid(null);
+    try {
+      const n = await nativeNow();
+      if (!n?.tokensClearBackups) throw new Error("the backup couldn't be deleted here");
+      await n.tokensClearBackups();
+      clearDismissedTokensNotice();
+      setNotice(null);
+    } catch (e) { setSaid(words(e)); }
+  };
   if (has === null) return null;
   return <div className="service-token">
     <span role="status">{busy && !has ? `Finish signing in on ${at}'s page in your browser.` : has === true ? `Signed in to ${at}.` : `Not signed in to ${at}.`}</span>{" "}
@@ -91,6 +117,9 @@ function SignInFor({ subject, service }: { subject: string; service: HttpService
       : has ? <button type="button" className="quiet-button" disabled={busy} onClick={() => void act(signOut)}>Sign out</button>
       : busy ? <button type="button" className="quiet-button" onClick={() => stopSignIn(subject, service)}>Stop waiting</button>
       : <button type="button" className="quiet-button" onClick={() => void act(() => signInTo(subject, service).then(() => null))}>Sign in</button>}
+    {notice && <><p className="error" role="alert">{notice}</p>
+      <button type="button" className="quiet-button" onClick={() => { dismissTokensNotice(notice); setNotice(null); }}>Dismiss</button>
+      {isTokensBackupNotice(notice) && <>{" "}<button type="button" className="quiet-button" onClick={() => void clearBackup()}>Delete backup</button></>}</>}
     {said && <p className="error" role="alert">{said}</p>}
   </div>;
 }

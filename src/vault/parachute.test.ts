@@ -231,6 +231,12 @@ group("describe", () => {
           expect((await ending).vaultTemplate).toBe(`${ISSUER}/vault/{name}`);
           expect(kept()).toEqual([[PUBLIC, `${PUBLIC}/vault/home`]]);
         }
+        // a persisted vaultTemplate with {name} in the host is replaced on issuerOnly fallback when refresh fails
+        const badTemplate = await describeAgain(
+          { hub: "https://x.example", issuer: "https://x.example", accountMcp: "https://x.example/account/mcp", vaultTemplate: "https://{name}.example/vault" },
+          (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch,
+        );
+        expect(badTemplate.vaultTemplate).toBe("https://x.example/vault/{name}");
       } finally { localStorage.clear(); }
     });
     it("is refused when either side doesn't list the typed name, or lists it in any form but the exact origin", async () => {

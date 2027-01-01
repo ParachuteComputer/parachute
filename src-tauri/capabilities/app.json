@@ -103,6 +103,7 @@
     "allow-svc-token-set",
     "allow-svc-token-has",
     "allow-svc-tokens-problem",
+    "allow-svc-tokens-clear-backups",
     "allow-svc-log",
     "allow-svc-oauth-begin",
     "allow-svc-oauth-finish",

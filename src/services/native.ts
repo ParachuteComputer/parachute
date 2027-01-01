@@ -61,8 +61,10 @@ export interface Native {
   /** Keep (or with null, forget) a token for an applet's `token` service. */
   tokenSet(subject: string, service: Service, token: string | null): Promise<void>;
   tokenHas(subject: string, service: Service): Promise<boolean>;
-  /** Notice when `service-tokens.json` was corrupt and moved aside as `*.corrupt-<ts>`. */
+  /** Notice when `service-tokens.json` was corrupt and copied to `*.corrupt-<ts>` (or refused as a symlink or non-regular file). */
   tokensProblem?(): Promise<string | null>;
+  /** Delete `*.corrupt-*` backup files beside `service-tokens.json` without touching the live file. */
+  tokensClearBackups?(): Promise<void>;
   /** An `oauth2` service's sign-in (oauth.ts, src-tauri/src/oauth2.rs). Begin opens the server's page in the system
    *  browser and answers with the sign-in's `state`; `press`: a name for this attempt, to stop it by; `hubs`: this
    *  device's Parachute hubs, never signed in to. */
@@ -142,6 +144,20 @@ export type InviteView = { vault: string; from: string | null; name: string; can
 
 import { inShell } from "../vault/oauth";
 import { shellNative } from "./shellNative";
+
+const TOKENS_DISMISSED_KEY = "parachute.tokens-problem-dismissed.v1";
+export const isTokensBackupNotice = (msg: string) => msg.includes(".corrupt-");
+export function isTokensNoticeDismissed(msg: string): boolean {
+  if (!isTokensBackupNotice(msg)) return false;
+  try { return localStorage.getItem(TOKENS_DISMISSED_KEY) === msg; } catch { return false; }
+}
+export function dismissTokensNotice(msg: string) {
+  if (!isTokensBackupNotice(msg)) return;
+  try { localStorage.setItem(TOKENS_DISMISSED_KEY, msg); } catch { /* session only */ }
+}
+export function clearDismissedTokensNotice() {
+  try { localStorage.removeItem(TOKENS_DISMISSED_KEY); } catch { /* storage off */ }
+}
 
 let e2e: Native | null | undefined;
 let e2eFor: string | null | undefined;

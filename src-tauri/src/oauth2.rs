@@ -918,12 +918,15 @@ impl Broker {
         }
         let Some(t) = read_tokens(&r.json, &h.scope, h.dpop.is_some(), h.dpop_bound) else {
             let (refresh, access) = unkept_tokens(&r.json);
-            let key = h.key().ok().flatten();
             let is_bearer = r.json["token_type"].as_str().is_some_and(|k| k.eq_ignore_ascii_case("Bearer"));
             if h.dpop_bound && is_bearer && refresh.is_none() {
-                let _ = self.oauth_end_raw(h.revoke_url.as_deref(), &h.hubs, &h.client, key.as_ref(), None, access.as_deref().map(String::as_str)).await;
+                drop(access);
+                log::warn!(
+                    "{at} returned a Bearer token when renewing a DPoP-bound sign-in without a replacement refresh token; discarding it locally and keeping the existing sign-in"
+                );
                 return Err(no("bad_server", format!("{at} didn't return a DPoP token when renewing. Try again later.")));
             }
+            let key = h.key().ok().flatten();
             // the old refresh token may be used up by now, and this answer can't be kept; end the refused tokens too
             self.oauth_swap(slot, &sealed, None)?;
             self.oauth_end_raw(h.revoke_url.as_deref(), &h.hubs, &h.client, key.as_ref(), refresh.as_deref().map(String::as_str), access.as_deref().map(String::as_str)).await;
@@ -1307,13 +1310,12 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let origin = format!("http://127.0.0.1:{port}");
         let mode = Arc::new(Mutex::new("Bearer"));
-        let revoke_status = Arc::new(Mutex::new("200 OK"));
         let revoked = Arc::new(Mutex::new(Vec::<String>::new()));
-        let (mode_srv, rev_status_srv, rev_srv) = (mode.clone(), revoke_status.clone(), revoked.clone());
+        let (mode_srv, rev_srv) = (mode.clone(), revoked.clone());
         let server = tokio::spawn(async move {
             loop {
                 let Ok((mut sock, _)) = listener.accept().await else { break };
-                let (mode_srv, rev_status_srv, rev_srv) = (mode_srv.clone(), rev_status_srv.clone(), rev_srv.clone());
+                let (mode_srv, rev_srv) = (mode_srv.clone(), rev_srv.clone());
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 8192];
                     let n = sock.read(&mut buf).await.unwrap_or(0);
@@ -1322,16 +1324,12 @@ mod tests {
                     let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
                     let (status, resp) = if first.starts_with("POST /token ") {
                         let kind = *mode_srv.lock().unwrap();
-                        if kind == "Bearer-no-refresh" {
-                            ("200 OK", json!({ "access_token": "acc-Bearer-no-ref", "token_type": "Bearer", "expires_in": 1 }).to_string())
-                        } else {
-                            ("200 OK", json!({ "access_token": format!("acc-{kind}"), "refresh_token": format!("ref-{kind}"), "token_type": kind, "expires_in": 1 }).to_string())
-                        }
+                        ("200 OK", json!({ "access_token": format!("acc-{kind}"), "refresh_token": format!("ref-{kind}"), "token_type": kind, "expires_in": 1 }).to_string())
                     } else if first.starts_with("POST /revoke ") {
                         if let Some((_, tok)) = url::form_urlencoded::parse(body.as_bytes()).find(|(k, _)| k == "token") {
                             rev_srv.lock().unwrap().push(tok.into_owned());
                         }
-                        (*rev_status_srv.lock().unwrap(), "{}".to_string())
+                        ("200 OK", "{}".to_string())
                     } else {
                         ("404 Not Found", String::new())
                     };
@@ -1377,30 +1375,96 @@ mod tests {
         assert!(r2.dpop_bound);
         assert_eq!(r2.access, "acc-DPoP");
 
-        // 3. Once DPoP-bound, a Bearer renewal without a replacement refresh token is refused, best-effort revokes the refused access token, and keeps the existing DPoP sign-in untouched.
-        *mode.lock().unwrap() = "Bearer-no-refresh";
-        let err_keep = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
-        assert_eq!(err_keep.code, "bad_server");
-        assert!(broker.oauth_sealed(slot).unwrap().is_some(), "existing DPoP sign-in must stay saved");
-        assert_eq!(revoked.lock().unwrap().clone(), vec!["acc-Bearer-no-ref".to_string()], "refused Bearer access token must be revoked");
-
-        // 3b. Even if revocation fails (500), renewal still fails as bad_server and keeps the old DPoP sign-in untouched.
-        revoked.lock().unwrap().clear();
-        *revoke_status.lock().unwrap() = "500 Internal Server Error";
-        let err_keep_fail = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
-        assert_eq!(err_keep_fail.code, "bad_server");
-        assert!(broker.oauth_sealed(slot).unwrap().is_some(), "existing DPoP sign-in must stay saved when revoke fails");
-        assert_eq!(revoked.lock().unwrap().clone(), vec!["acc-Bearer-no-ref".to_string()]);
-        revoked.lock().unwrap().clear();
-        *revoke_status.lock().unwrap() = "200 OK";
-
-        // 4. Once DPoP-bound, a Bearer downgrade with a replacement refresh token is refused, cleared, and its new tokens are revoked.
+        // 3. Once DPoP-bound, a Bearer downgrade with a replacement refresh token is refused, cleared, and its new tokens are revoked.
         *mode.lock().unwrap() = "Bearer";
         let err = broker.oauth_live("applet-legacy", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
         assert_eq!(err.code, "needs_sign_in");
         assert!(broker.oauth_sealed(slot).unwrap().is_none());
         let rev = revoked.lock().unwrap().clone();
         assert!(rev.contains(&"acc-Bearer".to_string()) && rev.contains(&"ref-Bearer".to_string()), "revoked: {rev:?}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn dpop_renewal_bearer_without_refresh_discards_locally_without_revoking() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("http://127.0.0.1:{port}");
+        let mode = Arc::new(Mutex::new("Bearer-no-refresh"));
+        let grant_revoked = Arc::new(Mutex::new(false));
+        let revoked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (mode_srv, grant_srv, rev_srv) = (mode.clone(), grant_revoked.clone(), revoked.clone());
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let (mode_srv, grant_srv, rev_srv) = (mode_srv.clone(), grant_srv.clone(), rev_srv.clone());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first = req.lines().next().unwrap_or("");
+                    let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                    let (status, resp) = if first.starts_with("POST /token ") {
+                        if *grant_srv.lock().unwrap() {
+                            ("400 Bad Request", json!({ "error": "invalid_grant" }).to_string())
+                        } else if *mode_srv.lock().unwrap() == "Bearer-no-refresh" {
+                            ("200 OK", json!({ "access_token": "acc-Bearer-no-ref", "token_type": "Bearer", "expires_in": 1 }).to_string())
+                        } else {
+                            ("200 OK", json!({ "access_token": "acc-DPoP-retried", "refresh_token": "ref-DPoP-retried", "token_type": "DPoP", "expires_in": 60 }).to_string())
+                        }
+                    } else if first.starts_with("POST /revoke ") {
+                        if let Some((_, tok)) = url::form_urlencoded::parse(body.as_bytes()).find(|(k, _)| k == "token") {
+                            // RFC 7009 §2.1: revoking an access token may end the entire grant.
+                            *grant_srv.lock().unwrap() = true;
+                            rev_srv.lock().unwrap().push(tok.into_owned());
+                        }
+                        ("200 OK", "{}".to_string())
+                    } else {
+                        ("404 Not Found", String::new())
+                    };
+                    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{resp}", resp.len()).as_bytes()).await;
+                });
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("parachute-oauth2-dpop-norev-{}", random_word()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let broker = Broker::new(dir.clone()).unwrap();
+        broker.hold_token_secret(TokenSecret::new([11; 32]));
+        let (_, pkcs8) = DpopKey::generate().unwrap();
+        let slot = "dpop-slot";
+        let initial = Held {
+            issuer: origin.clone(),
+            client: "c".into(),
+            token_url: format!("{origin}/token"),
+            revoke_url: Some(format!("{origin}/revoke")),
+            own: vec![],
+            scope: "read".into(),
+            dpop_bound: true,
+            access: "acc-DPoP".into(),
+            refresh: Some("old-ref".into()),
+            expires_at: Some(0),
+            lifetime: 60,
+            since: 0,
+            hubs: vec![],
+            dpop: Some(b64u(&pkcs8)),
+        };
+        let sealed = seal(broker.token_secret().unwrap(), "applet-dpop", slot, &initial).unwrap();
+        broker.oauth_change(|all| { all.insert(slot.into(), sealed); Ok((true, ())) }).unwrap();
+
+        let err = broker.oauth_live("applet-dpop", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.err().unwrap();
+        assert_eq!(err.code, "bad_server");
+        assert!(broker.oauth_sealed(slot).unwrap().is_some(), "existing DPoP sign-in must stay saved");
+        assert!(revoked.lock().unwrap().is_empty(), "refused Bearer access token must not be revoked");
+        assert!(!*grant_revoked.lock().unwrap(), "grant must remain live");
+
+        *mode.lock().unwrap() = "DPoP";
+        let retried = broker.oauth_live("applet-dpop", slot, &origin, &HashSet::new(), Some("acc-DPoP")).await.unwrap();
+        assert!(retried.dpop_bound);
+        assert_eq!(retried.access, "acc-DPoP-retried");
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

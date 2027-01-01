@@ -15,7 +15,7 @@ import {
   type TokenResponse,
 } from "@openparachute/surface-client";
 import { exactOrigin, isLoopback } from "./address";
-import { canList, levelIn, LIST_SCOPE, scopeFor, type Level, type Parachute } from "./parachute";
+import { canList, fixedHost, levelIn, LIST_SCOPE, onIssuer, scopeFor, type Level, type Parachute } from "./parachute";
 import { servedBy } from "./hosted";
 import { registerVaultForgetter } from "./forget";
 import { runsCloudWorkers } from "./store";
@@ -221,8 +221,12 @@ function isPending(v: unknown, expectedState?: string): v is Pending {
   if (!isRecord(p)) return false;
   if (exactOrigin(p.issuer) !== issuer || exactOrigin(p.hub) !== issuer) return false;
   if (!isSafeHttp(p.accountMcp)) return false;
-  if (typeof p.vaultTemplate !== "string" || !p.vaultTemplate.includes("{name}") || !isSafeHttp(p.vaultTemplate.replace("{name}", "x"))) return false;
-  if (p.publicOrigin !== undefined && exactOrigin(p.publicOrigin) === null) return false;
+  const pub = p.publicOrigin === undefined ? undefined : exactOrigin(p.publicOrigin);
+  if (p.publicOrigin !== undefined && pub === null) return false;
+  const vtSample = typeof p.vaultTemplate === "string" ? p.vaultTemplate.replace("{name}", "x") : "";
+  if (typeof p.vaultTemplate !== "string" || !fixedHost(p.vaultTemplate) || !isSafeHttp(vtSample)) return false;
+  const vtUrl = new URL(vtSample);
+  if (vtUrl.origin !== issuer && !onIssuer(vtSample, issuer) && !(pub !== undefined && pub !== null && vtUrl.origin === pub && vtUrl.protocol === new URL(issuer).protocol)) return false;
   if (p.door !== undefined && p.door !== "cloud" && p.door !== "personal") return false;
   if (p.undescribed !== undefined && p.undescribed !== true) return false;
   if (p.unanswered !== undefined && p.unanswered !== true) return false;
@@ -249,22 +253,6 @@ function parsePending(raw: string | null, expectedState?: string): Pending | nul
   } catch {
     return null;
   }
-}
-
-function clearPendingForIssuer(issuer: string) {
-  const target = exactOrigin(issuer);
-  const store = pendingStore();
-  if (!store || !target) return;
-  try {
-    for (const k of pendingKeys(store)) {
-      if (k === PENDING_LEGACY_KEY) {
-        store.removeItem(k);
-        continue;
-      }
-      const p = parsePending(store.getItem(k), k.slice(PENDING_PREFIX.length));
-      if (!p || exactOrigin(p.issuer) === target) store.removeItem(k);
-    }
-  } catch { /* storage off */ }
 }
 
 function sweepPending(now = Date.now()) {
@@ -550,13 +538,9 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (!token.access_token) throw new Error("Your Parachute's answer didn't finish the sign-in.");
   // a token refused below is ended at the hub first: nothing on this device holds it
   const endIt = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
-  const finish = (out: SignedIn): SignedIn => {
-    clearPendingForIssuer(out.pending.issuer);
-    return out;
-  };
   if (pending.step === "list") {
     if (!canList(token.scope)) { await endIt(); throw new Error("Your Parachute didn't let this app see which vaults are yours. Nothing was added."); }
-    return finish({ pending, token, vault: null, level: null });
+    return { pending, token, vault: null, level: null };
   }
   if (pending.step === "manage") {
     // one vault's admin and nothing else of the hub: anything more (or less) is ended at once, never held
@@ -572,7 +556,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
           ? `Your Parachute didn't give admin of ${vault}, so nothing was added to your home. Try Add to home again, and tick admin on your Parachute's page.`
           : `Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
-    return finish({ pending, token, vault, level: null });
+    return { pending, token, vault, level: null };
   }
   // what the token holds of the vault asked for: the hub's word (its scope); a token for something else (account-wide,
   // or another vault) is refused, not stored
@@ -585,7 +569,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again and leave the extra access unticked."); }
   const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
   if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
-  return finish({ pending, token, vault, level });
+  return { pending, token, vault, level };
 }
 
 /** The manage step Make it mine asks for (shell/makeMine.ts): the shell's own, never an applet's. */
