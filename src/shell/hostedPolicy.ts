@@ -15,7 +15,7 @@ const HEADER_ONLY: Record<string, string> = { "frame-ancestors": "'none'", "base
  *  `frame_src_allows` does on a device); the policy as it is when there is no such origin. */
 export function framing(app: Record<string, string>, sandbox: string | null): Record<string, string> {
   if (!sandbox) return app;
-  if (!app["frame-src"]) throw new Error("the app's policy has no frame-src to add the sandbox origin to");
+  if (!app["frame-src"]) throw new Error("the app's policy has no frame-src to add PARACHUTE_SANDBOX_ORIGIN to");
   return { ...app, "frame-src": `${app["frame-src"]} ${sandbox}` };
 }
 
