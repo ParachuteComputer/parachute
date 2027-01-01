@@ -149,7 +149,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (via) {
         const note = fromProxy(e, frame.current);
         if (!note) return;
-        setAnswered(true);
+        // its page refusing something of its own is not the document taken; a navigation refused is
+        if (note.px !== "violation" || note.directive.startsWith("frame-src")) setAnswered(true);
         // the document this frame sent last, loaded (a load of one sent before is stale)
         if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && armedRef.current === srcDocRef.current) docLoaded(note.token); return; }
         if (note.px === "violation") { if (note.directive.startsWith("frame-src")) violated(true, note.blockedURI); return; }

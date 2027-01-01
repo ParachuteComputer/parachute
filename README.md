@@ -100,6 +100,7 @@ npm run typecheck
 npm test             # unit tests (vitest)
 npm run e2e          # Playwright on the web build, against a real hub (see below)
 npx playwright test -c playwright.bench.config.ts   # the applet bench: every shipped applet × 3 looks × 3 screens × 3 vaults, no hub
+npx playwright test -c playwright.sandbox.config.ts   # the applet self-test through the sandbox proxy, in Chromium, no hub
 npm run bench -- path/to/applet.tsx [--json]        # one applet file through the same matrix (docs/BENCH.md)
 ```
 

@@ -56,7 +56,7 @@ async function shellServer(upstream: string, frameSrc: string | null) {
     r.headers.forEach((v, k) => { if (!["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"].includes(k)) headers[k] = v; });
     const csp = headers["content-security-policy"];
     if (csp && frameSrc) {
-      expect(csp).toMatch(/frame-src about:(;|$)/);
+      if (!/frame-src about:(;|$)/.test(csp)) { res.writeHead(500); res.end(`the page's frame-src is not about: alone: ${csp}`); return; }
       headers["content-security-policy"] = csp.replace(/frame-src about:/, `frame-src about: ${frameSrc}`);
     }
     res.writeHead(r.status, headers);
@@ -78,7 +78,7 @@ async function firstStart(page: Page, shell: string, proxy: string | null, strip
     localStorage.setItem("parachute.vaults.v1", JSON.stringify([vault]));
     (window as unknown as { __appletTest: unknown }).__appletTest = { ...(proxy ? { sandboxOrigin: proxy } : {}), stripCsp };
   }, { vault: VAULT, proxy, stripCsp });
-  await page.goto(`${shell}/`);
+  expect((await page.goto(`${shell}/`))?.status()).toBe(200);
 }
 
 type Seen = { src: string | null; srcdoc: boolean };
