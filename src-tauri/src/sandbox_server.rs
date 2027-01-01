@@ -1,7 +1,7 @@
 //! Static loopback HTTP server serving the sandbox proxy (`sandbox/sandbox.html`, `sandbox/sandbox.js`)
 //! embedded at compile time. Bound strictly to `127.0.0.1:0`, `GET` only, no applet HTML or secrets ever
-//! cross HTTP. Compiled and unit-tested here; wired into `lib.rs` and `capabilities/app.json` in PR 2.
-#![cfg_attr(not(test), allow(dead_code))]
+//! cross HTTP. Started at launch by `lib.rs` (`start_sandbox`), which adds its origin to the page's `frame-src` and hands
+//! it to the page through the `sandbox_origin` command (capabilities/app.json).
 
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -68,10 +68,12 @@ impl SandboxServer {
         Ok(Self { addr, origin, shutdown: Some(tx), task: Some(task) })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn port(&self) -> u16 {
         self.addr.port()
     }
@@ -80,6 +82,7 @@ impl SandboxServer {
         &self.origin
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn stop(mut self) {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());

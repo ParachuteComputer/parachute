@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { frameSrcDoc, useSealedFrame } from "../frame";
 import { CSP_META, NO_DEVICES } from "../srcdoc";
+import { proxyUnreachable, useSandboxOrigin } from "../sandboxTransport";
+import { isNavProbe } from "./probe";
 import type { Router } from "../router";
 
 /** What a probe stage observed. `report` is the in-frame probe's own result (the main probe only). */
@@ -11,13 +13,50 @@ export type ProbeOutcome = { report: unknown; violation: boolean };
 const TEST_HOOKS = import.meta.env.VITE_APPLET_TESTHOOKS === "1";
 const withoutCsp = (doc: string) => doc.replace(CSP_META, "");
 const NO_GRANT = {};
+type ProbeProps = { html: string; router: Router; nav: boolean; onDone: (o: ProbeOutcome) => void };
+
+/** How long the proxy may take to answer a stage before it counts as not there. */
+const PROXY_ANSWER_MS = 5000;
+
+/** What both frames of a stage showed: a check passes, and a navigation was stopped, only where it was in each. */
+function both(a: ProbeOutcome, b: ProbeOutcome): ProbeOutcome {
+  const [x, y] = [a.report, b.report].map((r) => (r && typeof r === "object" ? (r as Record<string, unknown>) : null));
+  return { report: x && y ? Object.fromEntries(Object.keys(x).map((k) => [k, x[k] === true && y[k] === true])) : null, violation: a.violation && b.violation };
+}
 
 /**
  * The self-test's frame: the same sealed host and srcdoc builder as the real
  * frame, plus the probe's report channel. `nav` stages are judged only on what
- * the host observes: a `frame-src` violation of the host's own CSP.
+ * the host observes: a `frame-src` violation of the host's own CSP, for the
+ * probe's own address (the page refusing some other frame is no evidence).
+ * The applets' own frames are srcdoc still, so the stage always runs as srcdoc: that is the seal the gate opens on. In the
+ * shell it runs through the sandbox proxy (sandboxTransport.ts) beside it, where the host that observes is the proxy's
+ * page, and must pass there too. A proxy that never answers holds no applet, so srcdoc alone decides then. When the last
+ * srcdoc host has moved (docs/design/APPLET-ORIGIN.md PR 2), the srcdoc one goes.
  */
-export default function ProbeFrame({ html, router, nav, onDone }: { html: string; router: Router; nav: boolean; onDone: (o: ProbeOutcome) => void }) {
+export default function ProbeFrame({ onDone, ...probe }: ProbeProps) {
+  const via = useSandboxOrigin();
+  const outcomes = useRef<{ srcdoc?: ProbeOutcome; proxy?: ProbeOutcome }>({});
+  const done = useRef(false);
+  const settle = () => {
+    const { srcdoc, proxy } = outcomes.current;
+    if (done.current || via === undefined || !srcdoc || (via && !proxy)) return;
+    done.current = true;
+    onDone(via && proxy ? both(srcdoc, proxy) : srcdoc);
+  };
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
+  // the proxy turned out not to be there after srcdoc was done
+  useEffect(() => settleRef.current(), [via]);
+  const from = (k: "srcdoc" | "proxy") => (o: ProbeOutcome) => { outcomes.current[k] = o; settleRef.current(); };
+  if (via === undefined) return null;
+  return <>
+    <Probe {...probe} via={null} onDone={from("srcdoc")} />
+    {via && <Probe {...probe} via={via} onDone={from("proxy")} />}
+  </>;
+}
+
+function Probe({ html, router, nav, onDone, via }: ProbeProps & { via: string | null }) {
   const srcDoc = useMemo(() => {
     const doc = frameSrcDoc(html);
     return TEST_HOOKS && (window as unknown as { __appletTest?: { stripCsp?: boolean } }).__appletTest?.stripCsp ? withoutCsp(doc) : doc;
@@ -27,20 +66,32 @@ export default function ProbeFrame({ html, router, nav, onDone }: { html: string
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
   const finish = (report: unknown) => { if (done.current) return; done.current = true; doneRef.current({ report, violation: violation.current }); };
-  const { frame, onLoad, srcDoc: liveDoc } = useSealedFrame({ srcDoc, router, grant: NO_GRANT, onViolation: () => { violation.current = true; } });
+  const { frame, onLoad, fromFrame, srcDoc: liveDoc, src, answered } = useSealedFrame({ srcDoc, router, grant: NO_GRANT, via, onViolation: (blocked) => { if (isNavProbe(blocked)) violation.current = true; } });
 
   useEffect(() => {
+    if (nav) return;
     const onMessage = (e: MessageEvent) => {
-      if (nav || e.source === null || e.source !== frame.current?.contentWindow) return;
-      const d = e.data as { probe?: unknown; results?: unknown } | null;
+      const d = fromFrame(e)?.data as { probe?: unknown; results?: unknown } | null | undefined;
       if (d && typeof d === "object" && d.probe === 1) finish(d.results);
     };
     window.addEventListener("message", onMessage);
-    // A nav stage has nothing to report: after a short wait the host judges what it observed.
-    const t = nav ? window.setTimeout(() => finish(null), 2000) : 0;
-    return () => { window.removeEventListener("message", onMessage); window.clearTimeout(t); };
+    return () => window.removeEventListener("message", onMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav]);
+  // A nav stage has nothing to report: a short wait after its document goes in (at once as srcdoc; through the proxy once
+  // it has answered), then the host judges what it observed.
+  const docIn = !via || answered;
+  useEffect(() => {
+    if (docIn) return;
+    const t = window.setTimeout(proxyUnreachable, PROXY_ANSWER_MS);
+    return () => window.clearTimeout(t);
+  }, [docIn]);
+  useEffect(() => {
+    if (!nav || !docIn) return;
+    const t = window.setTimeout(() => finish(null), 2000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nav, docIn]);
 
-  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
+  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" src={src} srcDoc={liveDoc} onLoad={onLoad} />;
 }

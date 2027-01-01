@@ -212,7 +212,7 @@ What it imports (components, two levels; its own files) is read and in its hash,
 
 ### A frame that tries to leave
 
-The shell's CSP (`frame-src about:`) is what stops a frame navigating, and the violation event can't say which frame
+The shell's CSP (`frame-src about:`, in the native app also the sandbox proxy's one loopback origin) is what stops a frame navigating, and the violation event can't say which frame
 tried. Today any violation stops the applet on screen. With embeds: each frame's element reports a `load` after its
 first; the frame whose element loaded again is the one that navigated, and only it is stopped ("«Events» tried to
 leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no second `load`), every

@@ -15,6 +15,7 @@ import type { Resolved } from "./needs";
 import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 import { parseFrameReport, REPORT_MESSAGE, type FrameReport } from "./report";
+import { fromProxy, loadInProxy, proxySrc, toProxy } from "./sandboxTransport";
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
@@ -40,17 +41,30 @@ export const frameSrcDoc = (html: string, { page = true, sheet = false }: { page
  * the `ready`/`theme` events, and a host-side listener for `frame-src`
  * violations: the host CSP is what stops a navigation, and a violation is the
  * evidence that something tried one. The real frame stops on a violation.
+ * With `via` the document goes through the sandbox proxy (sandboxTransport.ts): the frame's `src` is the proxy's page,
+ * the document is posted to it once its page has loaded, the document's messages and loads come back wrapped, and a
+ * violation is the one the proxy's page saw, so it is this frame's own.
  */
-export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Resolved; ready?: unknown; stopOnViolation?: boolean; onViolation?: () => void; onSession?: (s: Session | null) => void;
+export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Resolved; ready?: unknown; stopOnViolation?: boolean; /** A `frame-src` refusal, and the address refused. */ onViolation?: (blocked: string) => void; onSession?: (s: Session | null) => void;
   /** What the frame said of its run (report.ts): it stopped, or it drew. Checked here; a frame without a listener's is dropped. */ onReport?: (r: FrameReport) => void;
   /** The look the frame gets (an embed's is narrower, embeds.ts `embedTokens`); the app's own by default. */ tokens?: () => Record<string, string>;
   /** The person's stylesheet goes to this frame (an applet's own screen, whose srcdoc was made with `sheet: true`). */ sheet?: boolean;
   /** The Look's own faces the srcdoc was made with (`frameSrcDoc`, made in the same moment; not an embed's, which
    *  carries none): when they change, the Look's own go to the frame as a `fonts` event. */ fonts?: string;
-  /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean }) {
+  /** Whether the frame is on screen (an applet's screen kept hidden isn't); on screen unless said. */ shown?: boolean;
+  /** The sandbox proxy's origin (sandboxTransport.ts `useSandboxOrigin`), fixed for the frame's life: the document runs
+   *  there. None: it is the frame's srcdoc. */ via?: string | null }) {
+  const via = opts.via ?? null;
   const frame = useRef<HTMLIFrameElement>(null);
   const session = useRef<Session | null>(null);
+  // the document that loaded: the srcdoc itself, or through the proxy the token it was sent with
   const loaded = useRef<string | null>(null);
+  // through the proxy: its page has loaded, the token of the document last sent to it, and whether it has answered (an
+  // iframe's own load says nothing: a refused page fires it too)
+  const proxyUp = useRef(false);
+  const lastSent = useRef<string | null>(null);
+  const [answered, setAnswered] = useState(false);
+  const sends = useRef(0);
   const srcDocRef = useRef(opts.srcDoc);
   srcDocRef.current = opts.srcDoc;
   const readyRef = useRef(opts.ready);
@@ -71,6 +85,8 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // The frame gets its document only once the session is listening: a document that posts while parsing
   // (WebKit loads srcdoc synchronously on mount) would otherwise talk to nobody.
   const [armed, setArmed] = useState<string | null>(null);
+  const armedRef = useRef(armed);
+  armedRef.current = armed;
   const { srcDoc, router, grant, stopOnViolation } = opts;
   const sheetRef = useRef(!!opts.sheet);
   sheetRef.current = !!opts.sheet;
@@ -93,32 +109,66 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
   // before the frame is painted with it: a sheet that hangs its first layout is marked already
   useLayoutEffect(() => (sheetShown ? sheetFrameShown() : undefined), [sheetShown]);
 
+  /** A document loaded (`key`: the srcdoc, or its token through the proxy): ready, or a second load (a navigation). */
+  const docLoaded = useCallback((key: string) => {
+    // a second load of the same document is a navigation (stopped by the host CSP): say which frame it was. (Through the
+    // proxy the violation is this frame's own already, and naming it here could clear a srcdoc frame that navigated.)
+    if (loaded.current === key) { if (!via) loadedAgain(id.current); return; }
+    loaded.current = key;
+    // the Look's own faces, if they changed since the document was made, before the look that names them
+    sendFonts(session.current, true);
+    session.current?.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
+    // the sheet as it is now (it may have changed since the srcdoc was made)
+    if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
+  }, [sendFonts, via]);
+
   useEffect(() => {
     setStopped(false);
-    // targetOrigin must be "*": a sandboxed srcdoc frame's origin is opaque.
-    const s = createSession({ post: (m) => frame.current?.contentWindow?.postMessage(m, "*"), router, grant });
+    // targetOrigin must be "*": a sandboxed srcdoc frame's origin is opaque (and so is the proxy's frame)
+    const post = via ? (m: unknown) => toProxy(frame.current, m) : (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
+    const s = createSession({ post, router, grant });
     session.current = s;
     onSessionRef.current?.(s);
-    // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready.
-    if (loaded.current === srcDoc) { sendFonts(s, false); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
-    const onMessage = (e: MessageEvent) => {
-      if (e.source === null || e.source !== frame.current?.contentWindow) return;
-      // the kit's report of the run (not a call: no id, no answer, and not counted as one)
-      if (e.data && typeof e.data === "object" && (e.data as { type?: unknown }).type === REPORT_MESSAGE) { const r = parseFrameReport(e.data); if (r) onReportRef.current?.(r); return; }
-      s.handle(e.data);
-    };
-    const onViolation = (e: SecurityPolicyViolationEvent) => {
-      if (!(e.effectiveDirective || e.violatedDirective || "").startsWith("frame-src")) return;
-      onViolationRef.current?.();
+    // The frame can finish loading before this effect runs (WebKit does): tell a late session it is ready. Through the
+    // proxy: the document it was last sent has loaded, and it is still this one (only the session is new).
+    if (via ? loaded.current !== null && loaded.current === lastSent.current && armedRef.current === srcDoc : loaded.current === srcDoc) { sendFonts(s, false); s.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() }); if (sheetRef.current) s.sendEvent("sheet", sheetCssNow()); }
+    // a frame-src violation: through the proxy, this frame's own (its proxy's page saw it); on the page, any frame's
+    const violated = (own: boolean, blocked: string) => {
+      onViolationRef.current?.(blocked);
       // the self-test's own navigation probe, refused as it should be, while the self-test runs: not this frame's doing,
       // so no frame is stopped for it (T-476 demo snag 12: Parachute's own applets no longer wait out the self-test's
       // seconds on a first start). The probe's own frame still hears it above: it is the probe's pass
-      if (probing() && isNavProbe(e.blockedURI ?? "")) return;
+      if (!own && probing() && isNavProbe(blocked)) return;
+      if (!stopOnViolation) return;
+      if (own) { s.close(); setStopped("named"); return; }
       // stop this frame if it is the one that navigated, or if no one frame can be named
-      if (stopOnViolation) void judge(id.current).then((w) => { if (w !== "other") { s.close(); setStopped(w === "mine" ? "named" : "unnamed"); } });
+      void judge(id.current).then((w) => { if (w !== "other") { s.close(); setStopped(w === "mine" ? "named" : "unnamed"); } });
+    };
+    const onMessage = (e: MessageEvent) => {
+      let data: unknown;
+      if (via) {
+        const note = fromProxy(e, frame.current);
+        if (!note) return;
+        setAnswered(true);
+        // the document this frame sent last, loaded (a load of one sent before is stale)
+        if (note.px === "load") { if (note.token !== null && note.token === lastSent.current && armedRef.current === srcDocRef.current) docLoaded(note.token); return; }
+        if (note.px === "violation") { if (note.directive.startsWith("frame-src")) violated(true, note.blockedURI); return; }
+        data = note.data;
+      } else {
+        if (e.source === null || e.source !== frame.current?.contentWindow) return;
+        data = e.data;
+      }
+      // the kit's report of the run (not a call: no id, no answer, and not counted as one)
+      if (data && typeof data === "object" && (data as { type?: unknown }).type === REPORT_MESSAGE) { const r = parseFrameReport(data); if (r) onReportRef.current?.(r); return; }
+      s.handle(data);
+    };
+    const onViolation = (e: SecurityPolicyViolationEvent) => {
+      if (!(e.effectiveDirective || e.violatedDirective || "").startsWith("frame-src")) return;
+      violated(false, e.blockedURI ?? "");
     };
     window.addEventListener("message", onMessage);
-    document.addEventListener("securitypolicyviolation", onViolation);
+    // through the proxy the page's own violations are other frames' (this one's come from its proxy)
+    if (!via) document.addEventListener("securitypolicyviolation", onViolation);
     setArmed(srcDoc);
     // the look changed (the person's theme record, or the device's light/dark): sent only when the tokens did
     let sent = JSON.stringify(tokensRef.current());
@@ -134,28 +184,38 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
       if (sheet !== sheetSent) { sheetSent = sheet; s.sendEvent("sheet", sheet); }
     });
     return () => { s.close(); window.removeEventListener("message", onMessage); document.removeEventListener("securitypolicyviolation", onViolation); offTheme(); session.current = null; onSessionRef.current?.(null); };
-  }, [srcDoc, router, grant, stopOnViolation]);
+  }, [srcDoc, router, grant, stopOnViolation, via, docLoaded]);
 
-  const armedRef = useRef(armed);
-  armedRef.current = armed;
+  /** Through the proxy: the document as it is now, once its page has loaded and the session listens (a fresh token each
+   *  time, so a page that loads again gets it again as a new document). */
+  const sendDoc = useCallback(() => {
+    if (!via || !proxyUp.current || armedRef.current !== srcDocRef.current) return;
+    const token = `${id.current}.${++sends.current}`;
+    lastSent.current = token;
+    loadInProxy(frame.current, srcDocRef.current, token);
+  }, [via]);
+  useEffect(() => { if (via && armed === srcDoc) sendDoc(); }, [via, armed, srcDoc, sendDoc]);
+
   const onLoad = useCallback(() => {
+    // through the proxy this is its page (the document's own loads come as messages)
+    if (via) { proxyUp.current = true; sendDoc(); return; }
     if (armedRef.current !== srcDocRef.current) return;
-    // a second load of the same document is a navigation (stopped by the host CSP): say which frame it was
-    if (loaded.current === srcDocRef.current) { loadedAgain(id.current); return; }
-    loaded.current = srcDocRef.current;
-    // the Look's own faces, if they changed since the document was made, before the look that names them
-    sendFonts(session.current, true);
-    session.current?.sendEvent("ready", { contract: 1, ...(readyRef.current as object), theme: tokensRef.current() });
-    // the sheet as it is now (it may have changed since the srcdoc was made)
-    if (sheetRef.current) session.current?.sendEvent("sheet", sheetCssNow());
-  }, [sendFonts]);
-  return { frame, stopped, onLoad, srcDoc: armed === srcDoc ? srcDoc : undefined };
+    docLoaded(srcDocRef.current);
+  }, [via, sendDoc, docLoaded]);
+  /** The document's own message in this event (unwrapped through the proxy), or null when it isn't from this frame's document. */
+  const fromFrame = useCallback((e: MessageEvent): { data: unknown } | null => {
+    if (via) { const note = fromProxy(e, frame.current); return note?.px === "msg" ? { data: note.data } : null; }
+    return e.source !== null && e.source === frame.current?.contentWindow ? { data: e.data } : null;
+  }, [via]);
+  return { frame, stopped, onLoad, fromFrame, srcDoc: !via && armed === srcDoc ? srcDoc : undefined, src: via ? proxySrc(via) : undefined,
+    /** Through the proxy: it has answered (its page runs, and took a document). */ answered };
 }
 
 /**
 * Applet HTML runs in `sandbox="allow-scripts"` (never allow-same-origin, so it
  * has an opaque origin, no storage, no Tauri) under a CSP that forbids all
- * network, inside a host whose own CSP allows only `frame-src about:`. Its
+ * network, inside a host whose own CSP allows only `frame-src about:` (in the
+ * shell also the sandbox proxy's one origin, lib.rs `start_sandbox`). Its
  * only door is the contract session.
  */
 export default function AppletFrame({ html, title, router, grant, ready, onSession, onElement, height, onReport, sheet = false, shown }: { html: string; title: string; router: Router; grant: Resolved; ready: unknown; /** The live session (null when it ends): the host's way to push events such as `open`. */ onSession?: (s: Session | null) => void;

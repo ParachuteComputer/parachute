@@ -153,6 +153,62 @@ fn key_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+/// The sandbox proxy's loopback server (sandbox_server.rs), kept for the app's life: dropping it stops it. None where
+/// it didn't start, and the shell's frames then keep their srcdoc (src/applet/sandboxTransport.ts).
+struct SandboxState(Option<sandbox_server::SandboxServer>);
+
+/// Starts the sandbox proxy on `127.0.0.1:0` for the app's own origin (its `frame-ancestors`), and lets the app's page
+/// frame that one origin: `frame-src` gains it in the policy Tauri sends with the page (manager/mod.rs `get_asset` reads
+/// the context's config as the page loads), and nothing else in the policy changes. Not under the dev server: the page's
+/// policy is then Vite's (vite.config.ts), which can't name a port picked at launch, so frames stay srcdoc there.
+fn start_sandbox<R: Runtime>(context: &mut tauri::Context<R>) -> SandboxState {
+    if tauri::is_dev() {
+        return SandboxState(None);
+    }
+    let server = match tauri::async_runtime::block_on(sandbox_server::SandboxServer::start(app_base())) {
+        Ok(server) => server,
+        Err(err) => {
+            log::warn!("sandbox proxy: could not start ({err}); frames stay srcdoc");
+            return SandboxState(None);
+        }
+    };
+    if !frame_src_allows(&mut context.config_mut().app.security.csp, server.origin()) {
+        log::warn!("sandbox proxy: the app's policy has no frame-src to add it to; frames stay srcdoc");
+        return SandboxState(None);
+    }
+    SandboxState(Some(server))
+}
+
+/// Adds `origin` to the policy's `frame-src`, and changes nothing else. False when there is a policy without a
+/// `frame-src` (adding one would narrow what `default-src` allows frames today): the policy is then left as it was.
+fn frame_src_allows(csp: &mut Option<tauri::utils::config::Csp>, origin: &str) -> bool {
+    use tauri::utils::config::{Csp, CspDirectiveSources};
+    let Some(policy) = csp.take() else {
+        return true;
+    };
+    let mut map: std::collections::HashMap<String, CspDirectiveSources> = policy.into();
+    let added = match map.get_mut("frame-src") {
+        Some(sources) => {
+            // compared whole (CspDirectiveSources::contains matches a substring of an inline list: :4321 in :43210)
+            if !Vec::<String>::from(sources.clone()).iter().any(|s| s == origin) {
+                sources.push(origin);
+            }
+            true
+        }
+        None => false,
+    };
+    *csp = Some(Csp::DirectiveMap(map));
+    added
+}
+
+/// Where the sandbox proxy is (`http://127.0.0.1:<port>`), for the app's own page to load a frame's document through
+/// (src/applet/sandboxTransport.ts); null where it didn't start. The proxy's own page gets no command (capabilities/
+/// app.json is for the app's origin only: `only_the_apps_own_pages_reach_its_commands`).
+#[tauri::command]
+fn sandbox_origin(state: tauri::State<'_, SandboxState>) -> Option<String> {
+    state.0.as_ref().map(|server| server.origin().to_string())
+}
+
 /// Whether to turn WebKit's DMABUF renderer off: with NVIDIA's driver (`driver` exists) on Wayland the app can exit with
 /// "Error 71 (Protocol error)" before its window shows. `set` is WEBKIT_DISABLE_DMABUF_RENDERER as the person has it: any
 /// value of theirs stands (0 keeps the renderer on).
@@ -173,6 +229,9 @@ pub fn run() {
     }
     // the pairing relay's socket and the hub's key door use rustls; its crypto is ring, installed once
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // before the app is built from its context: the page's policy must name the proxy's port (start_sandbox)
+    let mut context = context();
+    let sandbox = start_sandbox(&mut context);
     let builder = tauri::Builder::default();
     // Linux (and Windows) start a new copy of the app for each parachute:// link the person opens: one copy runs at a
     // time, and a second hands its link to it (the deep-link plugin's open-url, as a cold start's: src/links/LinksIn.tsx)
@@ -220,6 +279,7 @@ pub fn run() {
         .manage(toast::ToastState::default())
         .manage(recovery::RecoveryState::default())
         .manage(techne_oauth::TechneOauthState::default())
+        .manage(sandbox)
         .invoke_handler(commands())
         .setup(|app| {
             #[cfg(any(desktop, target_os = "ios"))]
@@ -239,7 +299,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .build(context())
+        .build(context)
         .expect("error while running Parachute")
         .run(|_app, _event| {
             #[cfg(desktop)]
@@ -259,6 +319,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
     tauri::generate_handler![
         app_version,
         webview_runtime,
+        sandbox_origin,
         updates::update_feed,
         updates::update_install,
         files::open_link,
@@ -560,6 +621,10 @@ mod tests {
             .map_err(|e| e.to_string())
         };
         let local = format!("{}/", app_base());
+        // the sandbox proxy's own page (sandbox_server.rs), as the app starts it: the origin an applet's document runs beside
+        let sandbox = tauri::async_runtime::block_on(sandbox_server::SandboxServer::start(app_base())).unwrap();
+        let proxy = format!("{}/sandbox.html?shell={}", sandbox.origin(), app_base());
+        assert!(proxy.starts_with("http://127.0.0.1:") && sandbox.port() > 0, "{proxy}");
         assert_eq!(ask(&main, "app_version", &local), Ok(serde_json::json!(app.package_info().version.to_string())));
         let granted: serde_json::Value = serde_json::from_str(include_str!("../capabilities/app.json")).unwrap();
         let commands: Vec<String> = granted["permissions"].as_array().unwrap().iter()
@@ -567,11 +632,43 @@ mod tests {
         assert!(commands.len() > 70 && commands.iter().any(|c| c == "key_sign_in"), "{commands:?}");
         for cmd in &commands {
             for (w, url) in [(&main, "https://hub.example/oauth/authorize"), (&main, "http://127.0.0.1:47219/oauth/callback"),
-                (&main, "http://localhost:1421/"), (&hub, "https://hub.example/"), (&hub, local.as_str())] {
+                (&main, "http://localhost:1421/"), (&main, proxy.as_str()), (&hub, "https://hub.example/"), (&hub, local.as_str()),
+                (&hub, proxy.as_str())] {
                 let said = ask(w, cmd, url);
                 assert!(matches!(&said, Err(e) if e.contains("not allowed")), "{cmd} from {url} in {}: {said:?}", w.label());
             }
         }
+        assert!(commands.iter().any(|c| c == "sandbox_origin"), "{commands:?}");
+        tauri::async_runtime::block_on(sandbox.stop());
+    }
+
+    /// The proxy's origin joins the app page's `frame-src` and nothing else in its policy moves (the shell keeps
+    /// 'unsafe-inline' for the frames still on srcdoc).
+    #[test]
+    fn the_page_may_frame_the_proxy_and_nothing_else_changes() {
+        use tauri::utils::config::{Csp, CspDirectiveSources};
+        use std::collections::HashMap;
+        let before: HashMap<String, CspDirectiveSources> = context::<tauri::test::MockRuntime>().config().app.security.csp.clone().unwrap().into();
+        let mut csp = context::<tauri::test::MockRuntime>().config().app.security.csp.clone();
+        assert!(frame_src_allows(&mut csp, "http://127.0.0.1:43210"));
+        assert!(frame_src_allows(&mut csp, "http://127.0.0.1:43210"), "twice adds it once");
+        assert!(frame_src_allows(&mut csp, "http://127.0.0.1:4321"), "a shorter port is another origin");
+        let after: HashMap<String, CspDirectiveSources> = csp.unwrap().into();
+        assert_eq!(Vec::from(after["frame-src"].clone()), vec!["about:", "http://127.0.0.1:43210", "http://127.0.0.1:4321"]);
+        assert_eq!(after.len(), before.len());
+        for (k, v) in &before {
+            if k != "frame-src" {
+                assert_eq!(&after[k], v, "{k}");
+            }
+        }
+        assert!(after["script-src"].contains("'unsafe-inline'"));
+        // no policy: nothing to add to; a policy without frame-src is left alone
+        let mut none = None;
+        assert!(frame_src_allows(&mut none, "http://127.0.0.1:43210") && none.is_none());
+        let mut no_frame_src = Some(Csp::Policy("default-src 'self'".into()));
+        assert!(!frame_src_allows(&mut no_frame_src, "http://127.0.0.1:43210"));
+        let kept: HashMap<String, CspDirectiveSources> = no_frame_src.unwrap().into();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), vec!["default-src"]);
     }
 
     #[test]
